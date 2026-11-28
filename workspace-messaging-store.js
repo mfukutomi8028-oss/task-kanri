@@ -303,10 +303,15 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
       const query=requests[i];
       if(!stillCurrent(token))return;
       if(rangeGeneration!==range){run.again=true;return;}
+      // A failed read keeps the rows (no retry; re-opening recovers).
       let raw;try{raw=await transport.readHistory({...target,...query});}catch(_){return;}
+      // Only a reply of another conversation, person or join time is dropped
+      // (generation). An explicit denial of the current one clears the rows at
+      // once, before the range check: a range changed meanwhile must not defer
+      // it to a later notification or read.
       if(!stillCurrent(token))return;
-      if(rangeGeneration!==range){run.again=true;return;}
       if(raw?.status==='forbidden'||raw?.status==='locked'){lockConversation();return;}
+      if(rangeGeneration!==range){run.again=true;return;}
       // A cursor before a new join time, or a page of another membership.
       if(raw?.status==='missing'){membershipChanged(null);void requestPage('latest');return;}
       let page;try{page=decodePage(raw,target.roomId,query);}catch(_){return;}
