@@ -42,12 +42,28 @@ function decodePage(page,roomId,{before=null,around=null,after=null,from=null}={
   if(nextCursor?!sameCursor(nextCursor,page.nextCursor):page.nextCursor!==null)throw new TypeError('Invalid history cursor');
   return {joinedAt:page.joinedAt,messages,hasMore:page.hasMore,nextCursor,hasNewer:windowed?page.hasNewer:false,newerCursor};
 }
+// Keeps the previous array when nothing changed, so an unchanged refresh does
+// not redraw the screen (and close an open attachment preview).
+const sameRows=(a,b)=>a.length===b.length&&a.every((m,i)=>m===b[i]);
+// The single rule for a shown range built from a page: at most SHOWN_MAX rows
+// (trimming the far end: an older page keeps the oldest rows, everything else
+// keeps the newest), and both cursors derived from the shown ends, so the
+// cursors and the unloaded gap can never disagree with the rows.
+function shapeRange(messages,hasMore,hasNewer,keep){
+  if(messages.length>SHOWN_MAX){
+    if(keep==='oldest'){messages=messages.slice(0,SHOWN_MAX);hasNewer=true;}
+    else{messages=messages.slice(-SHOWN_MAX);hasMore=true;}
+  }
+  hasMore=hasMore&&messages.length>0;hasNewer=hasNewer&&messages.length>0;
+  return {messages,hasMore,nextCursor:hasMore?cursorOf(messages[0]):null,hasNewer,newerCursor:hasNewer?cursorOf(messages.at(-1)):null};
+}
 function mergeMessages(current,incoming){
   const map=new Map(current.map(m=>[m.id,m]));
   for(const item of incoming){
     const old=map.get(item.id);
     if(old&&(old.createdAt!==item.createdAt||old.senderId!==item.senderId))throw new TypeError('Immutable message identity changed');
-    if(!old||item.revision>=old.revision)map.set(item.id,item);
+    // Revisions only move forward; an equal revision is the same content.
+    if(!old||item.revision>old.revision)map.set(item.id,item);
   }
   return [...map.values()].sort(compareCursor);
 }
@@ -95,7 +111,12 @@ export function createMessagingDraftOwner(){
 export function createMessagingStore({session,transport,draftOwner=null,getUid=()=>null}={}){
   if(typeof session?.subscribe!=='function'||['readHistory','observeActivity','send','edit','remove','markRead'].some(k=>typeof transport?.[k]!=='function'))throw new TypeError('Messaging transport and session required');
   const subscribers=new Set(),drafts=draftOwner??createMessagingDraftOwner(),cursors=new Map(),memberships=new Map(),pendingSends=new Map();
-  let identity=null,disposed=false,generation=0,stopActivity=null,stopSession=null,pageRequest=null,refreshQueued=false,rangeGeneration=0,verifying=false,verifyAgain=false,latestFirst=null;
+  // generation: requests of one conversation and membership (bumped when either
+  // changes, so every late reply of the previous one is dropped). watchSerial:
+  // the activity subscription. rangeGeneration: changes of the shown range.
+  // activitySerial/latestSerial: whether the shown latest page already reflects
+  // every activity notification so far. pass: the one running refresh pass.
+  let identity=null,disposed=false,generation=0,watchSerial=0,stopActivity=null,stopSession=null,pageRequest=null,refreshQueued=false,pendingLatest=false,rangeGeneration=0,pass=null,activitySerial=0,latestSerial=-1,latestFirst=null;
   let state=immutable({status:'locked',conversationId:null,messages:emptyMessages,joinedAt:null,hasMore:false,nextCursor:null,hasNewer:false,newerCursor:null,draft:'',readCursor:null,preferences:null,historyReset:false,busy:false,error:null});
   const current=()=>state.conversationId&&identity?{roomId:identity.roomId,conversationId:state.conversationId}:null;
   const stillCurrent=token=>!disposed&&generation===token;
@@ -106,7 +127,7 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
     for(const fn of [...subscribers]){if(state!==next)break;if(subscribers.has(fn))safeCall(()=>fn(next));}
   }
   function detach(){
-    generation++;rangeGeneration++;const stop=stopActivity;stopActivity=null;pageRequest=null;refreshQueued=false;verifyAgain=false;latestFirst=null;safeCall(stop);
+    generation++;watchSerial++;rangeGeneration++;const stop=stopActivity;stopActivity=null;pageRequest=null;refreshQueued=false;pendingLatest=false;pass=null;latestSerial=-1;latestFirst=null;safeCall(stop);
   }
   function reset(status,conversationId=null){
     publish({status,conversationId,messages:emptyMessages,joinedAt:null,hasMore:false,nextCursor:null,hasNewer:false,newerCursor:null,
@@ -116,12 +137,30 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
   function lockConversation(){
     const id=state.conversationId;detach();if(id){cursors.delete(id);memberships.delete(id);}reset('forbidden');
   }
+  // A new membership seen in any reply (a new join time, or a cursor the
+  // server reports as before it): every request issued under the previous
+  // membership is dropped, its rows, draft and read cursor are purged before
+  // anything else is read, and one latest page establishes the new history.
+  // The activity subscription stays (same conversation).
+  function membershipChanged(joinedAt,keepTicket=null){
+    const id=state.conversationId;
+    generation++;rangeGeneration++;pageRequest=keepTicket;refreshQueued=false;pendingLatest=false;pass=null;latestSerial=-1;latestFirst=null;
+    drafts.forget(id);cursors.delete(id);
+    publish({status:'loading',messages:emptyMessages,joinedAt,hasMore:false,nextCursor:null,hasNewer:false,newerCursor:null,draft:'',readCursor:null,preferences:null,historyReset:true,busy:Boolean(keepTicket),error:null});
+  }
   function onIdentity(next){
     if(disposed)return;
     const bound=next?.status==='bound'&&isMessagingRoomId(next.roomId)&&isPersonId(next.personId)?{roomId:next.roomId,personId:next.personId}:null;
     if(bound&&identity&&sameIdentity(identity,bound))return;
     detach();identity=bound;if(bound)drafts.bind(getUid(),bound);else if(!draftOwner)drafts.clear();cursors.clear();memberships.clear();pendingSends.clear();reset(bound?'idle':'locked');
   }
+  // How the shown history changes. Only two functions write the rows:
+  //  - applyPage: a page that changes the range (latest, older, newer, around);
+  //  - mergeShown: updates to rows already shown (refresh reads, edit and
+  //    delete results). It never adds or removes a row.
+  // Pages are requested one at a time (pageRequest). Refreshes run as one pass
+  // at a time (pass). A new membership drops every older request.
+  //
   // kind 'around' replaces the loaded history with one window centred on a known
   // target (however old), leaving an explicit unloaded gap to the latest page
   // (hasNewer). kind 'newer' fills that gap one page at a time. At most
@@ -133,7 +172,7 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
     if(kind==='around'&&state.messages.some(m=>m.id===around))return Promise.resolve(result('ok'));
     if(kind==='older'&&!state.hasMore||kind==='newer'&&!state.hasNewer)return Promise.resolve(result('ignored'));
     if(pageRequest)return pageRequest.kind===kind&&kind!=='around'?pageRequest.promise:Promise.resolve(result('busy'));
-    const before=kind==='older'?state.nextCursor:null,after=kind==='newer'?state.newerCursor:null,token=generation;
+    const before=kind==='older'?state.nextCursor:null,after=kind==='newer'?state.newerCursor:null,serial=activitySerial;let token=generation;
     const ticket={kind,promise:null};pageRequest=ticket;
     ticket.promise=Promise.resolve().then(async()=>{
       if(!stillCurrent(token))return result('locked');
@@ -144,18 +183,20 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
         const raw=await transport.readHistory(windowed?{...target,around}:kind==='newer'?{...target,after,limit:PAGE_SIZE}:{...target,before,limit:PAGE_SIZE});
         if(!stillCurrent(token))return result('locked');
         if(raw?.status==='forbidden'||raw?.status==='locked'){lockConversation();return result('forbidden');}
-        if(windowed&&raw?.status==='missing'){publish({busy:false});return result('missing');}
+        if(raw?.status==='missing'){
+          if(windowed){publish({busy:false});return result('missing');}
+          // A cursor before a new join time.
+          membershipChanged(null);void requestPage('latest');return result('unavailable');
+        }
         const page=decodePage(raw,target.roomId,{before,around:windowed?around:null,after});
         const previousBoundary=memberships.get(target.conversationId);
         const changedBoundary=previousBoundary!==undefined&&previousBoundary!==page.joinedAt;
         memberships.set(target.conversationId,page.joinedAt);
         if(changedBoundary){
-          drafts.forget(target.conversationId);cursors.delete(target.conversationId);rangeGeneration++;
-          // Purge the prior membership before any asynchronous personal-state read.
-          publish({status:'loading',messages:emptyMessages,joinedAt:page.joinedAt,hasMore:false,nextCursor:null,hasNewer:false,newerCursor:null,draft:'',readCursor:null,preferences:null,historyReset:true});
-          if(!stillCurrent(token))return result('locked');
           // Only a latest page can establish a new membership's history.
-          if(kind!=='latest'){refreshQueued=true;return result(kind==='around'?'unavailable':'ok');}
+          if(kind!=='latest'){membershipChanged(page.joinedAt);void requestPage('latest');return result(windowed?'unavailable':'ok');}
+          // Purge the prior membership before any asynchronous personal-state read.
+          membershipChanged(page.joinedAt,ticket);token=generation;
         }
         let preferences=state.preferences;
         // Only the active conversation needs its two small personal-state reads.
@@ -167,63 +208,91 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
           const personal=decodePersonalState(remote,page.joinedAt);preferences=personal.preferences;
           if(personal.cursor!==null)cursors.set(target.conversationId,advanceReadCursor(cursors.get(target.conversationId)??null,personal.cursor));
         }
+        const range=applyPage(kind,page,changedBoundary);
         rangeGeneration++;
-        if(kind==='newer'){
-          // Reaching the latest page closes the gap; the next activity merges live state.
-          let messages=mergeMessages(state.messages,page.messages),hasMore=state.hasMore,nextCursor=state.nextCursor;
-          if(messages.length>SHOWN_MAX){messages=messages.slice(-SHOWN_MAX);hasMore=true;nextCursor=cursorOf(messages[0]);}
-          publish({status:'ready',messages,hasMore,nextCursor,hasNewer:page.hasNewer,newerCursor:page.newerCursor,busy:false,error:null});
-          if(!page.hasNewer)refreshQueued=true;
-          return result('ok');
-        }
-        const existingIds=new Set(state.messages.map(m=>m.id));
-        const overlap=page.messages.some(m=>existingIds.has(m.id));
-        const replace=changedBoundary||state.joinedAt===null||kind==='around'||kind==='latest'&&!overlap;
-        const historyReset=changedBoundary||kind==='latest'&&state.messages.length>0&&!overlap;
-        let messages=replace?page.messages:mergeMessages(state.messages,page.messages);
-        const usePageCursor=replace||kind==='older';
-        let hasMore=usePageCursor?page.hasMore:state.hasMore,nextCursor=usePageCursor?page.nextCursor:state.nextCursor;
-        let hasNewer=kind==='around'?page.hasNewer:kind==='latest'?false:state.hasNewer,newerCursor=kind==='around'?page.newerCursor:kind==='latest'?null:state.newerCursor;
-        if(messages.length>SHOWN_MAX){
-          // An older page trims the newest rows (leaving a gap to the latest);
-          // a live latest page trims the oldest rows.
-          if(kind==='older'){messages=messages.slice(0,SHOWN_MAX);hasNewer=true;newerCursor=cursorOf(messages.at(-1));}
-          else{messages=messages.slice(-SHOWN_MAX);hasMore=true;nextCursor=cursorOf(messages[0]);}
-        }
-        if(kind==='latest')latestFirst=page.messages.length?cursorOf(page.messages[0]):null;
-        publish({status:'ready',messages,joinedAt:page.joinedAt,historyReset:state.historyReset||historyReset,hasMore,nextCursor,hasNewer,newerCursor,
+        if(kind==='latest'){latestFirst=page.messages.length?cursorOf(page.messages[0]):null;latestSerial=serial;}
+        publish({status:'ready',...range,joinedAt:page.joinedAt,historyReset:state.historyReset||range.historyReset,
           draft:drafts.row(target.conversationId,page.joinedAt)?.body??'',readCursor:cursors.get(target.conversationId)??null,preferences,busy:false,error:null});
+        // Reaching the latest page closes the gap; the shown range is then re-verified once.
+        if(kind==='newer'&&!page.hasNewer)refreshQueued=true;
         return result('ok');
       }catch(_){
         if(!stillCurrent(token))return result('locked');
         publish({status:state.status==='loading'||state.joinedAt===null?'unavailable':state.status,error:'unavailable',busy:false});return result('unavailable');
       }
     }).finally(()=>{
-      if(pageRequest===ticket){pageRequest=null;if(stillCurrent(token)){if(state.busy)publish({busy:false});if(refreshQueued){refreshQueued=false;void refreshShown();}}}
+      if(pageRequest!==ticket)return;
+      pageRequest=null;if(!stillCurrent(token))return;
+      if(state.busy)publish({busy:false});
+      // A latest page asked for during this page, if no later range change cancelled it.
+      if(pendingLatest){pendingLatest=false;refreshQueued=false;void showLatest();}
+      else if(refreshQueued){refreshQueued=false;refreshShown();}
     });
     return ticket.promise;
   }
-  // Live activity re-verifies the rows on screen, with no anchor: one pass at a
-  // time; activity during a pass asks for exactly one more pass afterwards.
-  // A user action that changes the shown range wins: the pass stops and is
-  // simply run again later. A failed read stops the pass without retrying.
-  function onActivity(token){if(stillCurrent(token))void refreshShown();}
-  async function refreshShown(){
-    if(verifying){verifyAgain=true;return;}
-    verifying=true;
-    try{do{verifyAgain=false;await verifyShown();}while(verifyAgain&&!disposed);}
-    finally{verifying=false;}
+  // A page that changes the range either replaces the shown rows (a jump, a
+  // first or new-membership page, or a latest page that no longer meets them)
+  // or extends them at the end it continues; each end keeps the flag of the
+  // source that now owns it, and shapeRange trims and derives the cursors.
+  // A row already shown never goes back to an older revision.
+  function applyPage(kind,page,changedBoundary){
+    const shown=new Map(state.messages.map(m=>[m.id,m])),overlap=page.messages.some(m=>shown.has(m.id));
+    const replace=changedBoundary||state.joinedAt===null||kind==='around'||kind==='latest'&&!overlap;
+    const historyReset=changedBoundary||kind==='latest'&&state.messages.length>0&&!overlap;
+    if(replace){
+      const rows=page.messages.map(m=>{const old=shown.get(m.id);return old&&old.revision>=m.revision?old:m;});
+      return {...shapeRange(sameRows(rows,state.messages)?state.messages:rows,page.hasMore,kind==='around'&&page.hasNewer,'newest'),historyReset};
+    }
+    const merged=mergeMessages(state.messages,page.messages),messages=sameRows(merged,state.messages)?state.messages:merged;
+    const ownsOlderEnd=kind==='older'||kind==='latest'&&page.messages.length>0&&compareCursor(page.messages[0],state.messages[0])<0;
+    const hasNewer=kind==='older'?state.hasNewer:kind==='newer'?page.hasNewer:false;
+    return {...shapeRange(messages,ownsOlderEnd?page.hasMore:state.hasMore,hasNewer,kind==='older'?'oldest':'newest'),historyReset};
   }
-  async function verifyShown(){
+  // Updates to rows already shown. A row that left the range meanwhile is not
+  // brought back (a later page read shows it in place), and an update that
+  // changes nothing publishes nothing.
+  function mergeShown(items){
+    const shown=new Map(state.messages.map(m=>[m.id,m])),update=items.filter(m=>shown.has(m.id)&&m.revision>shown.get(m.id).revision);
+    if(update.length)publish({messages:mergeMessages(state.messages,update)});
+  }
+  // The user asks for the current state: re-opening the shown conversation or
+  // the latest button. The latest page is read at once; then the older shown
+  // rows are re-read by a pass (bounded). This is also the manual recovery
+  // after a failed refresh. While another page loads it runs right after it,
+  // unless a later range change (older, newer, jump) cancels it.
+  function showLatest(){
+    if(pageRequest&&pageRequest.kind!=='latest'){pendingLatest=true;return Promise.resolve(result('busy'));}
+    const fresh=!pageRequest,token=generation,run=requestPage('latest');
+    if(fresh)void run.then(r=>{if(r.status==='ok'&&stillCurrent(token))refreshShown();});
+    return run;
+  }
+  // Live activity re-verifies the rows on screen, with no anchor: one pass at a
+  // time per conversation; activity during a pass asks for exactly one more
+  // pass afterwards. A user action that changes the shown range wins: the pass
+  // stops and is simply run again. A failed read stops the pass without
+  // retrying (free tier); re-opening the conversation recovers.
+  function onActivity(watch){if(!disposed&&watch===watchSerial){activitySerial++;refreshShown();}}
+  function refreshShown(){
+    if(pass&&pass.generation===generation){pass.again=true;return;}
+    const run={generation,again:false};pass=run;
+    void (async()=>{
+      try{do{run.again=false;await verifyShown(run);}while(run.again&&pass===run&&run.generation===generation&&!disposed);}
+      finally{if(pass===run)pass=null;}
+    })();
+  }
+  async function verifyShown(run){
     const target=current();if(!target||disposed||state.status!=='ready')return;
     const token=generation;
-    if(!state.hasNewer){
+    if(!state.hasNewer&&latestSerial!==activitySerial){
       // Normal view: the latest page brings new rows and re-verifies the newest
       // ones; older shown rows are then re-read backwards from it.
       const latest=await requestPage('latest');
-      if(latest.status==='busy'){refreshQueued=true;return;}
-      if(latest.status!=='ok'||!stillCurrent(token)||state.hasNewer||!latestFirst)return;
+      if(latest.status==='busy'){if(pageRequest)refreshQueued=true;else run.again=true;return;}
+      if(latest.status!=='ok'||!stillCurrent(token))return;
+      // The page joined a read issued before the latest notification: once more.
+      if(latestSerial!==activitySerial){run.again=true;return;}
     }
+    if(state.status!=='ready'||!state.hasNewer&&!latestFirst)return;
     const range=rangeGeneration,joinedAt=state.joinedAt,rows=state.messages;
     const requests=state.hasNewer
       // A gap is shown: re-read the whole shown range from fixed starting rows.
@@ -232,18 +301,17 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
       :rows.some(m=>compareCursor(m,latestFirst)<0)?[{before:latestFirst,limit:PAGE_SIZE}]:[];
     for(let i=0;i<requests.length;i++){
       const query=requests[i];
-      if(!stillCurrent(token)||rangeGeneration!==range){verifyAgain=true;return;}
+      if(!stillCurrent(token))return;
+      if(rangeGeneration!==range){run.again=true;return;}
       let raw;try{raw=await transport.readHistory({...target,...query});}catch(_){return;}
       if(!stillCurrent(token))return;
-      if(rangeGeneration!==range){verifyAgain=true;return;}
+      if(rangeGeneration!==range){run.again=true;return;}
       if(raw?.status==='forbidden'||raw?.status==='locked'){lockConversation();return;}
-      // A cursor before a new join time: let the latest page apply the new membership once.
-      if(raw?.status==='missing'){void requestPage('latest');return;}
+      // A cursor before a new join time, or a page of another membership.
+      if(raw?.status==='missing'){membershipChanged(null);void requestPage('latest');return;}
       let page;try{page=decodePage(raw,target.roomId,query);}catch(_){return;}
-      if(page.joinedAt!==joinedAt){void requestPage('latest');return;}
-      // Merge only rows still shown now; trimmed rows never come back this way.
-      const shown=new Set(state.messages.map(m=>m.id));
-      publish({messages:mergeMessages(state.messages,page.messages.filter(m=>shown.has(m.id)))});
+      if(page.joinedAt!==joinedAt){membershipChanged(null);void requestPage('latest');return;}
+      try{mergeShown(page.messages);}catch(_){return;}
       // Walk further back only while older shown rows remain unread.
       if(query.before&&page.hasMore&&state.messages.some(m=>compareCursor(m,page.nextCursor)<0)&&requests.length<3)requests.push({before:page.nextCursor,limit:PAGE_SIZE});
     }
@@ -252,11 +320,13 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
     if(disposed||!identity)return Promise.resolve(result('locked'));
     if(id===null){detach();reset('idle');return Promise.resolve(result('ok'));}
     if(!isConversationId(id))return Promise.resolve(result('invalid'));
-    if(state.conversationId===id)return requestPage('latest');
-    detach();const token=generation;reset('loading',id);
+    // Re-opening the shown conversation re-reads the shown range (bounded):
+    // the user's way to recover after a failed refresh.
+    if(state.conversationId===id)return showLatest();
+    detach();const token=generation,watch=watchSerial;reset('loading',id);
     if(!stillCurrent(token))return Promise.resolve(result('locked'));
     try{
-      const stop=transport.observeActivity(current(),()=>onActivity(token),()=>{if(stillCurrent(token))lockConversation();});
+      const stop=transport.observeActivity(current(),()=>onActivity(watch),()=>{if(!disposed&&watch===watchSerial)lockConversation();});
       if(typeof stop!=='function')throw new TypeError('Missing activity disposer');
       if(!stillCurrent(token)){safeCall(stop);return Promise.resolve(result('forbidden'));}stopActivity=stop;
     }catch(_){if(stillCurrent(token))lockConversation();return Promise.resolve(result('unavailable'));}
@@ -284,7 +354,7 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
           if(!preserveDraft&&draft&&draft.version===version&&draft===drafts.row(conversationId,joinedAt)&&draft.body===normalized.body){
             draft.body='';draft.version++;publish({draft:''});
           }
-          onActivity(token);return {status:'sent',id:response.id};
+          activitySerial++;refreshShown();return {status:'sent',id:response.id};
         }
         if(response?.status==='limit')return {status:'limit',retryAfter:response.retryAfter};
         return result(['conflict','invalid'].includes(response?.status)?response.status:'failed');
@@ -307,7 +377,9 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
       if(response?.status!=='ok')return result(response?.status==='conflict'?'conflict':'failed');
       const next=safeMessage(response.message,target.roomId,state.joinedAt);
       if(next.id!==old.id||next.revision!==old.revision+1||kind==='remove'&&next.deletedAt==null||kind==='edit'&&next.deletedAt!=null)return result('failed');
-      publish({messages:mergeMessages(state.messages,[next])});return result('ok');
+      // The row may have left the shown range meanwhile (a page trimmed it or a
+      // jump replaced the range); it is then not brought back.
+      mergeShown([next]);return result('ok');
     }catch(_){return result(stillMember(token,joinedAt)?'failed':'locked');}
   }
   async function markRead({conversationId,cursor,visible}={}){
@@ -337,7 +409,8 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
       return row.composer??={refs:[],replyTo:null,editing:null,confirmationRequested:false,files:[],attachmentIds:[],fileVersion:0,attempt:null};
     },
     canRetainFiles:(current,files)=>drafts.canRetainFiles(current,files),
-    setActiveConversation,loadOlder:()=>requestPage('older'),loadAround:messageId=>requestPage('around',messageId),loadNewer:()=>requestPage('newer'),refreshLatest:()=>requestPage('latest'),setDraft,send,
+        // A range change by the user cancels a latest page still waiting for a busy page.
+    setActiveConversation,loadOlder:()=>{pendingLatest=false;return requestPage('older');},loadAround:messageId=>{pendingLatest=false;return requestPage('around',messageId);},loadNewer:()=>{pendingLatest=false;return requestPage('newer');},refreshLatest:showLatest,setDraft,send,
     edit:request=>mutate('edit',request),remove:request=>mutate('remove',request),markRead,
     dispose(){if(disposed)return;disposed=true;detach();safeCall(stopSession);stopSession=null;identity=null;if(!draftOwner)drafts.clear();cursors.clear();memberships.clear();pendingSends.clear();reset('locked');subscribers.clear();}
   });

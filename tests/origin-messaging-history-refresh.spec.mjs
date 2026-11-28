@@ -16,7 +16,7 @@ async function mount(page){
     const boardSnapshot={roomId,currentUser:'Synthetic',connectionMode:'remote-online',tasks:[],schedules:[]};
     const make=i=>({id:'msg_'+(i%2?personId:peerId)+'_q_'+i.toString(16).padStart(32,'0'),senderId:i%2?personId:peerId,createdAt:2000+i,body:'History note '+i+(i%7===0?'\nwith a second line to vary heights':''),refs:[],replyTo:null,revision:1,attachmentIds:[],confirmationRequested:false});
     const records=Array.from({length:300},(_,i)=>make(i+1));
-    const subscriptions=new Set(),history=[],writes=[];let ticks=1,marker='00000000-0000-4000-8000-000000000001';
+    const subscriptions=new Set(),history=[],writes=[],edits=[];let ticks=1,marker='00000000-0000-4000-8000-000000000001',editGate=null,failHistory=0,editsDone=0;
     const bindingKey='messagingAccessV1/'+roomId+'/'+uid;
     const value=path=>path==='.info/connected'?true:path==='messagingControlV1/enabled'?true:path===bindingKey?binding:
       path==='messagingV1/'+roomId+'/control/'+directId+'/members/'+personId?{active:true,joinedAt:1000,role:'member'}:
@@ -36,9 +36,18 @@ async function mount(page){
       if(action==='people')return Response.json({...scope,people:[{personId,displayName:'Synthetic'},{personId:peerId,displayName:'Peer'}]});
       if(action==='directory')return Response.json({...scope,conversations:[{id:directId,kind:'direct',peerId,status:'active',role:'member',memberCount:2,joinedAt:1000,revision:1,controlUpdatedAt:1000}],invites:[],hasMore:false,nextCursor:null});
       if(action==='unread')return Response.json({...scope,conversationId:payload.conversationId,joinedAt:1000,unread:0,complete:true,muted:false,latestIncoming:null});
+      if(action==='message'&&payload.command?.type==='edit'){
+        // The edit is stored at once; its response can be held back by the test.
+        const {messageId,expectedRevision,input}=payload.command,i=records.findIndex(m=>m.id===messageId);edits.push(messageId);
+        if(i<0||records[i].revision!==expectedRevision)return Response.json({status:'conflict'},{status:409});
+        records[i]={...records[i],...input,revision:records[i].revision+1,editedAt:9000};const message=structuredClone(records[i]);
+        if(editGate)await editGate.promise;editsDone++;
+        return Response.json({status:'ok',message});
+      }
       if(action==='history'){
         history.push(payload);
-        if(payload.from){const next=records.filter(m=>cmp(m,payload.from)>=0).slice(0,payload.limit+1),list=next.slice(0,payload.limit);
+        if(failHistory>0&&--failHistory===0)return Response.json({status:'unavailable'},{status:503});
+        if(payload.from||payload.after){const start=payload.from??payload.after,next=records.filter(m=>payload.from?cmp(m,start)>=0:cmp(m,start)>0).slice(0,payload.limit+1),list=next.slice(0,payload.limit);
           return Response.json({status:'ok',joinedAt:1000,messages:list,hasNewer:next.length>payload.limit,newerCursor:next.length>payload.limit?cursorOf(list.at(-1)):null});}
         const list=records.filter(m=>!payload.before||cmp(m,payload.before)<0).slice(-payload.limit);
         return Response.json({status:'ok',joinedAt:1000,messages:list,hasMore:list.length===payload.limit,nextCursor:list.length===payload.limit?cursorOf(list[0]):null});
@@ -46,7 +55,10 @@ async function mount(page){
       throw Error('Unexpected request '+action);
     };
     const handle=mountCloudOriginMessaging({root,endpoint:'https://example.invalid/messaging',sdk,auth,board,fetchImpl,keepNotificationSession:true});
-    window.__history={handle,history,writes,records,
+    window.__history={handle,history,writes,records,edits,get editsDone(){return editsDone;},
+      holdEdits(){let resolve;editGate={promise:new Promise(r=>{resolve=r;}),resolve:()=>resolve()};},
+      releaseEdits(){const g=editGate;editGate=null;g?.resolve();},
+      failHistory(k=1){failHistory=k;},
       remove(i){records[i-1]={id:records[i-1].id,senderId:records[i-1].senderId,createdAt:records[i-1].createdAt,revision:2,deletedAt:9000};},
       edit(i,body){records[i-1]={...records[i-1],revision:2,body,editedAt:9000};},
       activity(){marker='00000000-0000-4000-8000-'+String(++ticks).padStart(12,'0');for(const row of [...subscriptions])if(row.path==='messagingV1/'+roomId+'/activity/'+directId)row.fn(snapshot(row.path));},
@@ -95,4 +107,48 @@ test('a search over added pages keeps its term and shows the edit after activity
   await expect(row(root,210)).toContainText('History note 210 edited');
   await expect(root.locator('#om-message-search')).toHaveValue('History note 210');
   await expect(root.locator('.om-search-bar .om-coverage')).toContainText('表示中の範囲（最大150件）');
+});
+
+test('an edit answered after an older page trimmed its row does not bring it back; newer pages read it normally',async({page})=>{
+  const root=await mount(page);
+  for(let n=0;n<2;n++){await root.getByRole('button',{name:'以前のメッセージを表示'}).click();await expect(root.locator('.om-message')).toHaveCount(50*(n+2));}
+  // Edit my own row 299 and hold its response.
+  await page.evaluate(()=>window.__history.holdEdits());
+  await row(root,299).hover();
+  await row(root,299).getByRole('button',{name:'編集'}).click();
+  await root.locator('#om-body').fill('Edited while older pages load');
+  await root.locator('[data-om="send"]').click();
+  await expect.poll(()=>page.evaluate(()=>window.__history.edits.length)).toBe(1);
+  // Another older page trims the newest rows and shows a gap.
+  await root.getByRole('button',{name:'以前のメッセージを表示'}).click();
+  await expect(root.getByText('ここから最新までのメッセージは未取得です。')).toBeVisible();
+  await expect(root.locator('.om-message')).toHaveCount(150);
+  await page.evaluate(()=>window.__history.releaseEdits());
+  await expect.poll(()=>page.evaluate(()=>window.__history.editsDone)).toBe(1);
+  await page.waitForTimeout(300);
+  await expect(root.locator('.om-message')).toHaveCount(150);
+  await expect(row(root,299)).toHaveCount(0);await expect(row(root,300)).toHaveCount(0);
+  await expect(row(root,101)).toBeAttached();await expect(row(root,250)).toBeAttached();
+  await expect(root.getByText('ここから最新までのメッセージは未取得です。')).toBeVisible();
+  // Closing the gap page by page shows the edited row in its place.
+  for(let n=0;n<4&&!(await row(root,299).count());n++){await root.getByRole('button',{name:'新しいメッセージを読み込む'}).click();await page.waitForTimeout(200);}
+  await expect(row(root,299)).toContainText('Edited while older pages load');
+  expect(await root.locator('.om-message').count()).toBeLessThanOrEqual(150);
+});
+
+test('after a failed refresh, opening the same conversation again shows a deletion in an older page',async({page})=>{
+  const root=await mount(page);
+  await root.getByRole('button',{name:'以前のメッセージを表示'}).click();
+  await expect(root.locator('.om-message')).toHaveCount(100);
+  await expect(row(root,210)).toBeAttached();
+  // The notification's pass reads the latest page, then its older-page read fails.
+  await page.evaluate(()=>{window.__history.failHistory(2);window.__history.remove(210);window.__history.activity();});
+  await page.waitForTimeout(400);
+  await expect(row(root,210)).not.toContainText('メッセージは削除されました');
+  // Opening the same conversation again re-reads the shown range (bounded).
+  const before=await page.evaluate(()=>window.__history.history.length);
+  await root.getByRole('button',{name:/Peer/}).first().click();
+  await expect(row(root,210)).toContainText('メッセージは削除されました');
+  expect(await page.evaluate(n=>window.__history.history.length-n,before)).toBeLessThanOrEqual(3);
+  await expect(root.locator('.om-message')).toHaveCount(100);
 });
