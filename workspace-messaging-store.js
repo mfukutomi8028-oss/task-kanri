@@ -311,6 +311,10 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
       // it to a later notification or read.
       if(!stillCurrent(token))return;
       if(raw?.status==='forbidden'||raw?.status==='locked'){lockConversation();return;}
+      // Any other status (unavailable, limit, none, ...) is a failed read like
+      // an exception: the rows stay and the pass stops, also after a range
+      // change (no automatic retry of the same read; R8-I1).
+      if(raw?.status!=='ok'&&raw?.status!=='missing')return;
       if(rangeGeneration!==range){run.again=true;return;}
       // A cursor before a new join time, or a page of another membership.
       if(raw?.status==='missing'){membershipChanged(null);void requestPage('latest');return;}

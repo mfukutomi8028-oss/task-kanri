@@ -574,7 +574,7 @@ test('round7: a failed read after a range change keeps the rows; only an explici
     await flush(40);await drain();
     let s=checkShown(w,failure+' kept');assert.equal(s.status,'ready',failure+': still ready');assert.equal(s.messages,shown.messages,failure+': the rows stay');
     assert.equal(w.watches.at(-1).closed,false,failure+': the subscription stays');
-    if(failure==='offline')assert.equal(w.reads.length,reads,'offline: no automatic retry');
+    assert.equal(w.reads.length,reads,failure+': no automatic retry');
     await w.settle();s=await checkSettled(w,failure+' settled');assert.equal(s.status,'ready');
     // Manual recovery still works; an explicit denial on that read then clears.
     w.run(w.store.setActiveConversation(conv));await w.settle();checkFresh(w,failure+' re-open');
@@ -600,4 +600,135 @@ test('round7: a denial of a page read or an edit from before a conversation swit
     assert.equal(w.watches.at(-1).closed,false,label+': the current subscription stays');
     await checkSettled(w,label);w.store.dispose();
   }
+});
+
+// Round 8 (R8-I1): a failed read of a refresh pass stops the pass with no
+// automatic retry, also when the shown range changed while it was outstanding:
+// an exception, `unavailable` or any other answer that is neither a page nor an
+// explicit denial. The rows and the subscription stay. A new notification, the
+// user's own actions (re-open, the latest button) and a successful reply after
+// a range change still read as before.
+const failWith=(entry,failure)=>{if(failure==='offline')entry.reject(new Error('offline'));else entry.resolve({status:failure});};
+// Each opens a held pass, then changes the shown range without asking for a pass.
+const heldThenChanged={
+  older:async()=>{const w=await openAt(300);w.run(w.store.loadOlder());await w.settle();const verify=await heldVerifyRead(w);await rangeChanges.older(w);return {w,verify};},
+  around:async()=>{const w=await openAt(300);w.run(w.store.loadOlder());await w.settle();const verify=await heldVerifyRead(w);await rangeChanges.around(w);return {w,verify};},
+  // A window with a gap: the pass reads from fixed rows; a newer page moves the range.
+  newer:async()=>{
+    const w=await openAt(300);w.run(w.store.loadAround(w.server[120].id));await w.settle();w.run(w.store.loadOlder());await w.settle();
+    assert.equal(w.store.getSnapshot().hasNewer,true);const verify=await heldVerifyRead(w);
+    w.run(w.store.loadNewer());await flush();await w.deliverWhere(e=>e.kind==='read'&&e.q.after);return {w,verify};
+  }
+};
+
+test('round8: a failed refresh read after a range change keeps the rows and issues no read on its own',async()=>{
+  // Every case runs; the failing ones are listed together.
+  const failed=[];
+  for(const failure of ['offline','unavailable','limit'])for(const [change,open] of Object.entries(heldThenChanged)){
+    const label=failure+' after '+change,{w,verify}=await open();
+    try{
+      const shown=w.store.getSnapshot(),reads=w.reads.length;
+      assert.equal(w.pending.length,0,label+': nothing else outstanding');
+      failWith(verify,failure);await flush(40);await drain();
+      let s=checkShown(w,label);
+      assert.equal(w.reads.length,reads,label+': no read without a notification or an action');
+      assert.equal(s.status,'ready',label+': still ready');assert.equal(s.messages,shown.messages,label+': the rows stay');
+      assert.equal(w.watches.at(-1).closed,false,label+': the subscription stays');
+      s=await checkSettled(w,label+' settled');assert.equal(w.reads.length,reads,label+': still no read once settled');
+      // A new notification still re-verifies; re-opening recovers.
+      w.remote.add();await w.settle();assert.ok(w.reads.length>reads,label+': a new notification reads again');checkFresh(w,label+' after the notification');
+      w.run(w.store.setActiveConversation(conv));await w.settle();checkFresh(w,label+' re-open');
+    }catch(error){failed.push(error.message);}
+    finally{w.store.dispose();}
+  }
+  assert.deepEqual(failed,[]);
+});
+
+test('round8: the R8-I1 case: 100 shown rows, an older page to 150 while the pass waits, then unavailable',async()=>{
+  for(const failure of ['offline','unavailable']){
+    const w=await openAt(300);w.run(w.store.loadOlder());await w.settle();
+    assert.equal(w.store.getSnapshot().messages.length,100);
+    const verify=await heldVerifyRead(w),first=w.store.getSnapshot().messages.length;
+    await rangeChanges.older(w);
+    const s=w.store.getSnapshot();assert.ok(s.messages.length===150&&s.messages.length>first,failure+': the range grew to 150');
+    const reads=w.reads.length;failWith(verify,failure);await flush(40);await drain();await w.settle();
+    assert.equal(w.reads.length,reads,failure+': the failed read is not sent again');
+    w.store.dispose();
+  }
+});
+
+test('round8: after a range change, a successful reply and a notification during a failed read still re-verify',async()=>{
+  // A successful reply after a range change: the pass runs again for the new range.
+  for(const change of Object.keys(heldThenChanged)){
+    const {w,verify}=await heldThenChanged[change](),reads=w.reads.length;
+    verify.resolve(verify.compute?verify.compute():verify.value);await flush(40);await drain();
+    assert.ok(w.reads.length>reads,change+': an ok reply after a range change re-runs the pass');
+    await w.settle();checkFresh(w,change+' ok then re-run');await checkSettled(w,change+' ok settled');
+    w.store.dispose();
+  }
+  // A notification that arrives while the failed read waits asks for one more pass.
+  for(const failure of ['offline','unavailable']){
+    const {w,verify}=await heldThenChanged.older();
+    w.remote.add();await w.deliverWhere(e=>e.kind==='activity');
+    const reads=w.reads.length;failWith(verify,failure);await flush(40);await drain();
+    assert.ok(w.reads.length>reads,failure+': the newer notification still reads');
+    await w.settle();checkFresh(w,failure+' notification during the failure');await checkSettled(w,failure+' settled');
+    w.store.dispose();
+  }
+});
+
+test('round8: the latest button during a pass asks for its re-read whether the pass read failed by exception or unavailable',async()=>{
+  const counts={};
+  for(const failure of ['offline','unavailable']){
+    const w=await openAt(300);w.run(w.store.loadOlder());await w.settle();
+    const verify=await heldVerifyRead(w);await rangeChanges.latest(w);
+    const reads=w.reads.length;failWith(verify,failure);await flush(40);await drain();await w.settle();
+    counts[failure]=w.reads.length-reads;
+    checkFresh(w,failure+' latest button');await checkSettled(w,failure+' latest settled');
+    w.store.dispose();
+  }
+  assert.equal(counts.unavailable,counts.offline,'unavailable reads the same as an exception');
+  assert.ok(counts.offline<=2,'the latest button re-reads a bounded number of pages: '+counts.offline);
+});
+
+// QA follow-up: the same holds for a later read of the pass (the second older
+// read of 150 shown rows, the second fixed-row read of a window with a gap) and
+// for answers that carry no status at all. `missing` after a range change keeps
+// its earlier handling (the pass runs again for the new range).
+async function heldSecondRead(w,gap){
+  w.remote.add();await w.deliverWhere(e=>e.kind==='activity');
+  if(!gap){await w.deliverWhere(isLatestRead);await w.deliverWhere(e=>e.kind==='personal');}
+  const kind=e=>e.kind==='read'&&(gap?e.q.from:e.q.before);
+  await w.deliverWhere(kind);
+  const second=w.pending.find(kind);assert.ok(second,'the pass issues a second read');return park(w,second);
+}
+test('round8: a failed later read of a pass after a range change issues no read either; missing still re-runs the pass',async()=>{
+  const failed=[];
+  for(const gap of [false,true])for(const failure of ['offline','unavailable','limit','no status']){
+    const label=failure+(gap?' on the second fixed-row read':' on the second older read');
+    const w=await openAt(300);
+    try{
+      if(gap){w.run(w.store.loadAround(w.server[120].id));await w.settle();w.run(w.store.loadOlder());await w.settle();}
+      else{w.run(w.store.loadOlder());await w.settle();w.run(w.store.loadOlder());await w.settle();assert.equal(w.store.getSnapshot().messages.length,150);}
+      const verify=await heldSecondRead(w,gap);
+      if(gap){w.run(w.store.loadNewer());await flush();await w.deliverWhere(e=>e.kind==='read'&&e.q.after);}
+      else{w.run(w.store.loadOlder());await flush();await w.deliverWhere(e=>e.kind==='read'&&e.q.before);}
+      const shown=w.store.getSnapshot(),reads=w.reads.length;
+      if(failure==='no status')verify.resolve(null);else failWith(verify,failure);
+      await flush(40);await drain();
+      const s=checkShown(w,label);
+      assert.equal(w.reads.length,reads,label+': no read without a notification or an action');
+      assert.equal(s.messages,shown.messages,label+': the rows stay');assert.equal(w.watches.at(-1).closed,false,label+': the subscription stays');
+      await checkSettled(w,label+' settled');
+      w.run(w.store.refreshLatest());await w.settle();checkFresh(w,label+' latest button');
+    }catch(error){failed.push(error.message.split('\n')[0]);}
+    finally{w.store.dispose();}
+  }
+  assert.deepEqual(failed,[]);
+  // missing after a range change: unchanged handling, the pass runs again at once and settles.
+  const {w,verify}=await heldThenChanged.older(),reads=w.reads.length;
+  verify.resolve({status:'missing'});await flush(40);await drain();
+  assert.equal(w.reads.length,reads+1,'missing after a range change re-runs the pass with one read');
+  await w.settle();await checkSettled(w,'missing settled');assert.deepEqual(w.errors,[]);
+  w.store.dispose();
 });
