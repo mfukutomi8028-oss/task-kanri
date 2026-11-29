@@ -1,91 +1,84 @@
-name: Deploy static site to GitHub Pages
-
+name: Deploy limited Origin pilot while preserving main
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
-# Keep a deployment and its live-verification job running to completion.
-# GitHub Actions retains one pending run per concurrency group, replacing
-# an older pending run with the newest push. This avoids starvation when
-# Classic, Origin and JOURNAL land frequent main commits.
 concurrency:
-  group: "pages"
+  group: pages
   cancel-in-progress: false
-
 jobs:
   build:
+    if: github.ref == 'refs/heads/pilot/origin-messaging-20261129'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          path: operator
+      - uses: actions/checkout@v4
+        with:
+          ref: fdbe111e11f45cc747dc4af68f791609dcb3e63f
+          path: operator/baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: dcb1dce47645f26501c652e390f36369079e9d0c
+          path: operator/candidate
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      # Reuse npm downloads for the exact pinned dependency tree.
-      - name: Restore npm package cache
-        uses: actions/cache@v4
+      - name: Confirm main has not changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/mfukutomi8028-oss/task-kanri/commits/main --jq .sha)" = fdbe111e11f45cc747dc4af68f791609dcb3e63f
+      - name: Build pinned main and candidate payloads
+        working-directory: operator
+        run: node prepare-pilot.mjs baseline candidate payload
+      - name: Verify every local asset and exact configuration delta
+        working-directory: operator
+        run: node verify-pilot.mjs
+      - uses: actions/upload-artifact@v4
         with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
-      # Fail closed on deterministic release/data contracts before any Pages artifact is uploaded.
-      # Full browser/Firebase suites still run in their independent regression workflow.
-      - name: Install protocol test dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Preflight release contracts
-        run: npm run test:protocol
-
-      - name: Stage verified runtime artifact
-        run: node test-harness/build-pages-runtime-v382.mjs
-
-      - name: Fingerprint exact Pages payload (read-only)
-        run: node test-harness/pages-payload-fingerprint-v506.mjs .pages-runtime
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+          name: limited-pilot-evidence
+          path: operator/payload-manifest.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
-          path: .pages-runtime
-
+          path: operator/payload
   deploy:
-    outputs:
-      page_url: ${{ steps.deployment.outputs.page_url }}
+    needs: build
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy to GitHub Pages
+      - name: Check main again before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/mfukutomi8028-oss/task-kanri/commits/main --jq .sha)" = fdbe111e11f45cc747dc4af68f791609dcb3e63f
+      - uses: actions/deploy-pages@v4
         id: deployment
-        uses: actions/deploy-pages@v4
-
   verify-live:
-    name: Verify public Pages assets (read-only)
     needs: deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 4
-    permissions:
-      contents: read
     steps:
-      - name: Checkout exact deployed source
-        uses: actions/checkout@v4
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          path: operator
+      - uses: actions/checkout@v4
+        with:
+          ref: fdbe111e11f45cc747dc4af68f791609dcb3e63f
+          path: operator/baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: dcb1dce47645f26501c652e390f36369079e9d0c
+          path: operator/candidate
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify public HTML, manifest and motion CSS bytes
-        env:
-          PAGES_BASE_URL: ${{ needs.deploy.outputs.page_url }}
-        run: node test-harness/pages-live-smoke-v534.mjs
+      - working-directory: operator
+        run: node prepare-pilot.mjs baseline candidate payload
+      - working-directory: operator
+        run: node verify-pilot.mjs --live-all
