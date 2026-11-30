@@ -1,0 +1,47 @@
+import {test,expect} from '@playwright/test';
+
+// The real preview uses the production stylesheet and message renderer.
+// Compact text and bubbles must not shrink the composer or touch targets.
+for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740,'dark']]){
+  test('compact message density '+width+' '+theme,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?theme='+theme);
+    const conversation=page.getByRole('button',{name:'自分宛てメッセージ',exact:true});
+    await expect(conversation).toBeVisible();
+    const listHeight=(await conversation.boundingBox()).height;
+    expect(listHeight).toBeGreaterThanOrEqual(44);
+    expect(listHeight).toBeLessThanOrEqual(60);
+    await conversation.click();
+    const timeline=page.getByRole('log'),composer=page.getByRole('textbox',{name:'メッセージ本文'});
+    const send=page.getByRole('button',{name:'送信',exact:true});
+    const short='表示密度の確認です。';
+    await composer.fill(short);
+    await send.click();
+    const row=timeline.locator('.om-message').filter({hasText:short});
+    const body=row.locator('.om-message-text');
+    await expect(body).toHaveText(short);
+    await expect(body).toHaveCSS('font-size','13px');
+    const metrics=await body.evaluate(el=>({
+      line:parseFloat(getComputedStyle(el).lineHeight),
+      bubble:el.closest('.om-message-body').getBoundingClientRect().height,
+      gap:parseFloat(getComputedStyle(el.closest('.om-timeline')).rowGap)
+    }));
+    expect(metrics.line).toBeGreaterThanOrEqual(20);
+    expect(metrics.bubble).toBeLessThanOrEqual(width<=760?35:39);
+    expect(metrics.gap).toBeLessThanOrEqual(width<=760?6:10);
+    const control=row.getByRole('button',{name:width<=760?'その他':'返信',exact:true});
+    await expect(control).toBeVisible();
+    expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    expect((await send.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    if(width<=760)await expect(composer).toHaveCSS('font-size','16px');
+
+    const long='長い日本語の文章も折り返して表示します。'.repeat(5)+'W'.repeat(90);
+    await composer.fill(long);
+    await send.click();
+    const wrapped=timeline.locator('.om-message-text').filter({hasText:long});
+    await expect(wrapped).toHaveText(long);
+    expect(await wrapped.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true);
+  });
+}
