@@ -44,7 +44,19 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   function expandHistory(open){disclosure(searchToggle,'historyOpen',open);searchToggle.textContent=open?'検索を閉じる':'検索';}
   const expandTools=open=>disclosure(composeToggle,'toolsOpen',open);
   expandHistory(false);expandTools(false);
-  let conversations=[],invites=[],filter='all',disposed=false,listGeneration=0,renderGeneration=0,state=store.getSnapshot(),lastMessages=null,lastId=null,sendPending=false,query='',focusBeforeDialog=null,sharedGeneration=0,sharedAttachmentOffset=0,listScope=null,pendingShare=null;
+  let conversations=[],invites=[],filter='all',disposed=false,listGeneration=0,renderGeneration=0,state=store.getSnapshot(),lastMessages=null,lastId=null,sendPending=false,query='',focusBeforeDialog=null,sharedGeneration=0,sharedAttachmentOffset=0,listScope=null,pendingShare=null,outgoing=null;
+  // Latency: the person's own new message is shown at once as a pending row,
+  // kept until the verified history contains it (no flicker between the send
+  // reply and the refresh). It is display only and never treated as stored.
+  const OUTGOING_LIMIT_MS=30000;
+  function outgoingRow(c){
+    if(!outgoing||outgoing.roomId!==c.roomId||outgoing.personId!==c.personId||outgoing.conversationId!==c.conversationId||outgoing.joinedAt!==c.joinedAt||Date.now()-outgoing.at>OUTGOING_LIMIT_MS||outgoing.id&&state.messages.some(m=>m.id===outgoing.id)){outgoing=null;return null;}
+    const article=el('article','om-message om-own om-pending'),meta=el('div','om-message-meta'),content=el('div','om-message-body');
+    article.setAttribute('aria-busy','true');meta.append(el('span','',outgoing.id?'送信済み・表示を更新中…':'送信中…'));
+    if(outgoing.text)content.append(el('p','om-message-text',outgoing.text));
+    if(outgoing.files)content.append(el('p','om-deleted','添付 '+outgoing.files+'件'));
+    article.append(meta,content);return article;
+  }
   const inviteArea=el('section','om-invites');inviteArea.setAttribute('aria-label','グループ招待');inviteArea.hidden=true;list.before(inviteArea);
   const refreshButton=button('更新',()=>void reloadList({retryUnread:true}),'om-outline');refreshButton.hidden=typeof commands.respondInvite!=='function';$('.om-list-head').append(refreshButton);
   const fileInput=el('input','om-file-input');fileInput.type='file';fileInput.multiple=true;fileInput.accept=messagingFileAccept;fileInput.hidden=true;composer.append(fileInput);
@@ -392,6 +404,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     if(state.hasMore)timeline.append(button(searching?'以前の履歴を追加して検索':'以前のメッセージを表示',async()=>{await store.loadOlder();},'om-load-more'));
     if(!matches.length)timeline.append(el('div','om-empty',searching?'読み込んだ履歴に一致するメッセージがありません。':'まだメッセージがありません。最初のメッセージを送信しましょう。'));
     let lastDay='';for(const m of matches){const day=dateText(m.createdAt);if(day!==lastDay){timeline.append(el('div','om-date',day));lastDay=day;}timeline.append(renderMessage(m,c));}
+    const pendingRow=!searching&&!state.hasNewer?outgoingRow(c):null;if(pendingRow)timeline.append(pendingRow);
     // An older window shown after a jump: the unloaded span up to the latest
     // message is explicit, and is filled only when the person asks.
     if(state.hasNewer){
@@ -402,7 +415,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     // Rows can be added or trimmed at either end (at most 150 are kept) and edited
     // in place, so the first visible message is kept where it was on screen.
     const restorePin=()=>{timeline.scrollTop=beforeTop;const again=pin&&timeline.querySelector('[data-message-id="'+pin.id+'"]');if(again)timeline.scrollTop+=again.getBoundingClientRect().top-timeline.getBoundingClientRect().top-pin.offset;return Boolean(again);};
-    if(lastId!==state.conversationId||!older&&!state.hasNewer&&nearBottom)timeline.scrollTop=timeline.scrollHeight;
+    if(lastId!==state.conversationId||!older&&!state.hasNewer&&(nearBottom||pendingRow))timeline.scrollTop=timeline.scrollHeight;
     else if(older){if(!restorePin())timeline.scrollTop=beforeTop+timeline.scrollHeight-beforeHeight;}
     else{restorePin();if(!state.hasNewer)$('.om-newer').hidden=false;}
     scheduleVisibleRead();
@@ -530,6 +543,8 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     }
     const preserveDraft=retry&&attempt.fingerprint!==fingerprint;
     sendPending=true;renderComposeContext();notice(files.length&&!attempt?.payload?'ファイルを保存しています…':'保存しています…');
+    // A retry sends the stored payload, so the pending row shows that, not the current draft.
+    if(!editing){const sending=attempt?.payload??null;outgoing={roomId:c.roomId,personId:c.personId,conversationId:c.conversationId,joinedAt:c.joinedAt,id:null,at:Date.now(),text:String((sending??input).body??'').trim(),files:sending?(sending.attachmentIds?.length??0):files.length+input.attachmentIds.length};void renderTimeline();}
     try{
       const current=()=>messageContextValid(c)&&compose()===d&&(editing||d.attempt===attempt);
       if(!editing&&attempt.payload)input=attempt.payload;
@@ -549,6 +564,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         input=attempt.payload;
       }
       const result=editing?await store.edit({conversationId:c.conversationId,...editing,input}):await store.send({conversationId:c.conversationId,requestId:attempt.id,input,preserveDraft});
+      if(!editing&&outgoing&&outgoing.conversationId===c.conversationId)outgoing=result?.status==='sent'&&typeof result.id==='string'?{...outgoing,id:result.id}:null;
       // Sending from an older window returns to the latest messages, where the new one appears.
       if(result?.status==='sent'&&store.getSnapshot().hasNewer)void store.refreshLatest();
       if(!current()){
@@ -565,7 +581,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         if(!editing)d.attempt=null;
         notice('送信内容または更新の競合を確認してください。');
       }else notice(editing?'保存できませんでした。入力内容は保持されています。':'送信結果を確認できません。入力内容を保持しています。'+(retry?' 解消しない場合は管理者へご連絡ください。':''));
-    }finally{sendPending=false;renderComposeContext();}
+    }finally{sendPending=false;renderComposeContext();if(!editing){if(outgoing&&!outgoing.id)outgoing=null;void renderTimeline();}}
   }
   async function chooseReferences(){const c=context();if(!c||!compose())return;const snapshot=readBusinessData();if(snapshot?.roomId!==c.roomId)return;const panel=openDialog('業務データを添付'),q=el('input');q.type='search';q.placeholder='件名で検索';q.setAttribute('aria-label','業務データを検索');panel.append(q);const choices=el('div','om-choice-list'),chosen=new Map(compose().refs.map(r=>[key(r),r]));panel.append(choices);const candidates=[['task',snapshot.tasks],['schedule',snapshot.schedules],['memo',snapshot.memos]].flatMap(([type,items])=>(items||[]).map(item=>({roomId:c.roomId,type,recordId:item.id})));const rows=[];for(const ref of candidates){const resolved=await resolver.resolve(ref,c);if(resolved.status==='available')rows.push({title:resolved.title,ref});}if(!dialog.open||!messageContextValid(c)||!choices.isConnected)return;
     function render(){const needle=q.value.trim().toLocaleLowerCase();choices.replaceChildren();for(const {title,ref} of rows.filter(r=>String(r.title).toLocaleLowerCase().includes(needle))){const label=el('label','om-choice');const checkbox=el('input');checkbox.type='checkbox';checkbox.checked=chosen.has(key(ref));checkbox.setAttribute('aria-label',title);checkbox.addEventListener('change',()=>{if(checkbox.checked)chosen.set(key(ref),ref);else chosen.delete(key(ref));});label.append(checkbox,el('span','',title),el('small','',labels[ref.type]));choices.append(label);}}q.addEventListener('input',render);render();const error=el('p','om-feedback');error.setAttribute('role','status');panel.append(error,button('添付する',async()=>{if(!messageContextValid(c))return;if(chosen.size>20){error.textContent='業務データは20件まで添付できます。選択を減らしてください。';return;}const refs=[];for(const ref of chosen.values()){const value=await resolver.shareRecord(ref,c);if(value)refs.push(value);}if(!messageContextValid(c))return;compose().refs=refs;renderComposeContext();closeDialog();},'om-primary'));}

@@ -6,6 +6,7 @@ import { getAuth } from 'npm:firebase-admin@14.5.0/auth';
 import { getDatabase, ServerValue } from 'npm:firebase-admin@14.5.0/database';
 import { createClient } from 'npm:@supabase/supabase-js@2.95.0';
 import { createMessagingRuntime } from '../../messaging-runtime.mjs';
+import { createCachedTokenVerifier } from '../../messaging-token-cache.mjs';
 import { createFirebaseMessagingHistoryService } from '../../messaging-history-service.mjs';
 import { createFirebaseMessagingMutationService } from '../../messaging-mutation-service.mjs';
 import { createFirebaseMessagingDirectoryServices } from '../../messaging-directory-service.mjs';
@@ -17,7 +18,7 @@ import { createFirebaseMessagingRecordOriginService } from '../../messaging-reco
 // Option shapes come from the trusted service factories themselves, so the
 // adapters passed by the runtime stay checked against each service contract.
 // What createMessagingRuntime passes to each factory (security/messaging-runtime.mjs).
-type SharedAdmin = { auth: ReturnType<typeof getAuth>; database: ReturnType<typeof getDatabase> };
+type SharedAdmin = { auth: ReturnType<typeof createCachedTokenVerifier>; database: ReturnType<typeof getDatabase> };
 type MutationOptions = SharedAdmin & {
   withActorDatabase: (override: unknown, operation: (database: unknown) => Promise<unknown>) => Promise<unknown>;
   digestKey: Uint8Array;
@@ -29,7 +30,10 @@ type RecordOriginOptions = SharedAdmin;
 
 Deno.serve(createMessagingRuntime({
   getEnv: (name: string) => Deno.env.get(name),
-  cert, initializeApp, deleteApp, getAuth, getDatabase,
+  cert, initializeApp, deleteApp, getDatabase,
+  // Services only call verifyIdToken; repeated checks of one token within a
+  // request are served from a short-lived cache (see messaging-token-cache.mjs).
+  getAuth: (app: Parameters<typeof getAuth>[0]) => createCachedTokenVerifier(getAuth(app)),
   createHistory: createFirebaseMessagingHistoryService,
   createMutation: (options: MutationOptions) => createFirebaseMessagingMutationService({...options,diagnostic: (event: {stage: string; kind: string}) => console.warn('WB_MESSAGE_FAILURE', JSON.stringify(event))}),
   createDirectory: createFirebaseMessagingDirectoryServices,

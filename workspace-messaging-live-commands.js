@@ -75,7 +75,11 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
     }catch(_){if(current(token)&&seq===listSequence){roster.clear();invitations.clear();projection=null;unreadSync?.setDirectory(null);}return fail(current(token)?'unavailable':'locked');}
     finally{if(pendingSeq===seq){pendingSeq=null;if(projectionQueued){projectionQueued=false;notifyProjection();}}}
   }
-  async function users(){const token=generation;try{const people=await loadPeople(token);if(!people||!current(token))return [];roster=people;return [...people].filter(([id])=>id!==actor.personId).map(([personId,displayName])=>({personId,displayName}));}catch(_){return [];}}
+  // The roster loaded with the conversation list (refreshed on every list load)
+  // is shown at once; only a missing roster waits for the server (latency).
+  // The server re-validates every chosen person when the conversation is made.
+  const others=people=>[...people].filter(([id])=>id!==actor.personId).map(([personId,displayName])=>({personId,displayName}));
+  async function users(){const token=generation;if(current(token)&&roster.has(actor.personId))return others(roster);try{const people=await loadPeople(token);if(!people||!current(token))return [];roster=people;return others(people);}catch(_){return [];}}
   async function execute(conversationId,command){
     const token=generation;if(!current(token))return fail('locked');if(commandPending)return fail('busy');commandPending=true;
     try{const result=await api.executeConversation({roomId:actor.roomId,conversationId,command});if(!current(token))return fail('locked');if(result?.status==='ok'){if(result.conversationId!==conversationId)return fail('unavailable');changed();}return result??fail('unavailable');}catch(_){return fail(current(token)?'unavailable':'locked');}finally{if(current(token))commandPending=false;}

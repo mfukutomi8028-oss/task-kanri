@@ -27,6 +27,17 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
     if(!isRecord(member)||member.active!==true||!isMessagingTimestamp(member.joinedAt)||member.joinedAt>=Number.MAX_SAFE_INTEGER)return null;
     return {uid,personId,joinedAt:member.joinedAt};
   }
+  // Final re-check for an already authorized access. The person is known, so
+  // the binding and membership are read together (latency). The result must
+  // match the first check exactly, as the sequential form did.
+  async function stillAuthorized({token,roomId,conversationId},access) {
+    let identity;
+    try{identity=await verifyToken(token);}catch(_){return false;}
+    if(identity?.uid!==access.uid)return false;
+    const [binding,member]=await Promise.all([readBinding({roomId,uid:access.uid}),readMember({roomId,conversationId,personId:access.personId})]);
+    return isRecord(binding)&&binding.uid===access.uid&&binding.roomId===roomId&&binding.approved===true&&binding.active===true&&binding.personId===access.personId
+      &&isRecord(member)&&member.active===true&&member.joinedAt===access.joinedAt;
+  }
   async function readHistory(request) {
     if(!isRecord(request)||Object.keys(request).some(field=>!requestFields.has(field)))return status('invalid');
     const {token,roomId,conversationId,before=null,limit=50,expectedPersonId,around=null,after=null,from=null}=request;
@@ -73,8 +84,7 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
       // binding, person, membership and join time must still be the same, or no
       // history is returned. This is not a transactional guarantee against all
       // races; real deployments must additionally validate the revocation boundary.
-      const latest=await authorize({token,roomId,conversationId});
-      if(!latest||latest.uid!==access.uid||latest.personId!==access.personId||latest.joinedAt!==access.joinedAt)return status('forbidden');
+      if(!await stillAuthorized({token,roomId,conversationId},access))return status('forbidden');
       const cursorOf=item=>({createdAt:item.createdAt,id:item.id});
       if(after!==null||from!==null)return {status:'ok',joinedAt:access.joinedAt,messages,hasNewer:newerMore,newerCursor:newerMore&&messages.length?cursorOf(messages.at(-1)):null};
       const hasMore=olderMore??messages.length===limit;

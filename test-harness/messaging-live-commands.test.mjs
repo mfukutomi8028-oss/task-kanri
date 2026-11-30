@@ -70,3 +70,12 @@ test('the saved mute preference takes precedence over an old unread projection',
     assert.equal(result.conversations[1].muted,true);
   }finally{f.dispose();}
 });
+test('the composer shows the roster loaded with the list at once, and loads it only when missing or after an identity change',async()=>{
+  const f=fixture(),people=()=>f.calls.filter(x=>x[0]==='people').length;
+  assert.deepEqual(await f.commands.users(),[{personId:peer,displayName:'Peer'}]);assert.equal(people(),1);
+  await f.commands.list();assert.equal(people(),2);
+  assert.deepEqual(await f.commands.users(),[{personId:peer,displayName:'Peer'}]);assert.equal(people(),2);
+  f.change({status:'bound',roomId,personId:peer});f.change({status:'bound',roomId,personId:p});
+  await f.commands.users();assert.equal(people(),3);
+  f.dispose();assert.deepEqual(await f.commands.users(),[]);
+});
