@@ -10,6 +10,14 @@ window.firebaseConfig = {
   measurementId: "G-R0GQ65214Z"
 };
 
+// Public configuration only. Do not include service-role keys or Firebase credentials.
+// Initial Origin release candidate: merge only after exact-head release and live authorization checks.
+// recordLinksEnabled: links from tasks/schedules to their source message are
+// deferred to the formal-login release (docs/messaging-record-origin-design.md).
+// Keep false; enable only together with WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED
+// on the Edge function, after review findings I1-I3 are resolved.
+window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-messaging', attachmentsEnabled: true, recordLinksEnabled: false, region: 'us-east-1' });
+
 // Ver.241: CSSは宣言順を保ったまま並列読込し、JSは依存順を守って逐次読込する。
 // version表示はrelease manifestを唯一の値ソースとして、通常起動・復帰時ともこのloaderが同期する。
 // desktop起動後に860px以下へ遷移した場合も、conditional mobile scriptを既存loaderから一度だけ補完する。
