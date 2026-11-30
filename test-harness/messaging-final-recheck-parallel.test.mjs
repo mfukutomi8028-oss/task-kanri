@@ -201,3 +201,47 @@ test('directory: the final authorization starts only with the last revision re-c
   assert.equal(doneAtFinal,16,'final authorization must start after the first two re-check batches (16 reads) and with the last one');
   assert.equal(recheckDone,17);
 });
+
+// QA (c98cda68) mutations that no test detected: each re-check comparison and
+// the hook position are pinned here.
+test('QA: a denied attachment re-authorization stops before the write',async()=>{
+  const attachmentId='00000000-0000-4000-8000-000000000001';let claimed=false,written=false;
+  const service=createFirebaseMessagingMutationService({auth:{async verifyIdToken(){return {uid};}},digestKey:new Uint8Array(32).fill(7),clock:()=>2000,reserveSend:async()=>({status:'ok'}),
+    database:{ref(path){return {async get(){return {val:()=>path.startsWith('messagingAccessV1/')?(claimed?{...binding(),active:false}:binding()):control()};},async set(){}};}},
+    withActorDatabase:async(_o,operation)=>operation({ref:()=>({on(){},off(){},async once(){return {val:()=>null};},async transaction(decide){decide(null);written=true;return {committed:true};}})}),
+    claimAttachments:async()=>{claimed=true;return {status:'ok'};},acquireAttachmentLease:async()=>({status:'ok',release:async()=>({status:'ok'})})});
+  assert.deepEqual(await service.mutate({...send,command:{...send.command,input:{body:'synthetic body',attachmentIds:[attachmentId]}}}),{status:'forbidden'});
+  assert.equal(written,false);
+});
+
+test('QA: a token of another uid at the final re-check is forbidden (mutation and people)',async()=>{
+  let verifications=0;
+  const service=createFirebaseMessagingMutationService({auth:{async verifyIdToken(){return {uid:++verifications>1?'uidB':uid};}},digestKey:new Uint8Array(32).fill(7),clock:()=>2000,reserveSend:async()=>({status:'ok'}),
+    database:{ref(path){return {async get(){return {val:()=>path.startsWith('messagingAccessV1/')?binding():control()};},async set(){}};}},
+    withActorDatabase:async(_o,operation)=>operation({ref:()=>({on(){},off(){},async once(){return {val:()=>null};},async transaction(decide){decide(null);return {committed:true};}})})});
+  assert.deepEqual(await service.mutate(send),{status:'forbidden'});
+  let peopleChecks=0;
+  const people=createMessagingConversationService({verifyToken:async()=>({uid:++peopleChecks>1?'uidB':uid}),readBinding:async()=>binding(),
+    readRoster:async()=>({revision:2,people:{[personId]:{displayName:'Synthetic A'}}}),transactControl:async()=>({status:'unavailable'}),reconcileIndex:async()=>({status:'ok'})});
+  assert.deepEqual(await people.readPeople(peopleRequest),{status:'forbidden'});
+});
+
+test('QA: a binding moved to another rostered person at the final people check is forbidden',async()=>{
+  let reads=0;
+  const people=createMessagingConversationService({verifyToken:async()=>({uid}),readBinding:async()=>++reads>1?{...binding(),personId:peer}:binding(),
+    readRoster:async()=>({revision:2,people:{[personId]:{displayName:'Synthetic A'},[peer]:{displayName:'Synthetic B'}}}),transactControl:async()=>({status:'unavailable'}),reconcileIndex:async()=>({status:'ok'})});
+  assert.deepEqual(await people.readPeople(peopleRequest),{status:'forbidden'});
+});
+
+test('QA: the unread final re-checks start only after the page read finished',async()=>{
+  let pageDone=false;const seen=[];
+  const service=createMessagingDirectoryService({verifyToken:async()=>({uid}),
+    readBinding:async()=>{seen.push(pageDone);return binding();},
+    readControl:async()=>{seen.push(pageDone);return control();},
+    readIndexPage:async()=>[],
+    readPersonal:async()=>({cursor:null,muted:false}),
+    readUnreadPage:async()=>{await tick();pageDone=true;return [];}});
+  assert.equal((await service.readUnread(unreadRequest)).status,'ok');
+  // First authorization (binding) and first control read happen before the page; the final two after it.
+  assert.deepEqual(seen,[false,false,true,true]);
+});
