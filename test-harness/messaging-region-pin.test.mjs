@@ -39,9 +39,9 @@ test('a region pins JSON requests and leaves file uploads and downloads on the d
 });
 
 test('an unknown or malformed region is rejected instead of being sent',()=>{
-  for(const region of ['us-east-9','US-EAST-1','us-east-1&x=1','',' us-east-1',1,{}])
+  for(const region of ['us-east-9','US-EAST-1','us-east-1&x=1','',' us-east-1',1,{},'eu-west-1','sa-east-1','ap-southeast-1'])
     assert.throws(()=>createMessagingApiTransport({endpoint,session,getToken:async()=>'t',fetchImpl:async()=>{},region}),TypeError);
-  assert.ok(MESSAGING_FUNCTION_REGIONS.includes('us-east-1')&&MESSAGING_FUNCTION_REGIONS.includes('ap-northeast-1'));
+  assert.deepEqual([...MESSAGING_FUNCTION_REGIONS].sort(),['ap-northeast-1','us-east-1','us-west-1','us-west-2']);
   assert.ok(Object.isFrozen(MESSAGING_FUNCTION_REGIONS));
 });
 

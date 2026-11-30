@@ -57,14 +57,21 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
   // The first check stays sequential (no control read before an approved
   // binding). Here the person is known, so the binding and the conversation
   // control are read together (one round trip instead of two). The decision
-  // equals authorize() followed by the uid, person and join-time comparison.
+  // equals authorize() followed by the uid, person and join-time comparison:
+  // the binding is judged first, so a revoked binding is denied even when the
+  // control read fails, and a control read error only matters after a valid
+  // binding (as when control was read afterwards).
   async function stillAuthorized(token,roomId,conversationId,access){
     let identity;
     try{identity=await verifyToken(token);}catch(_){return false;}
     if(identity?.uid!==access.uid)return false;
-    const [binding,control]=await Promise.all([readBinding({roomId,uid:access.uid}),readControl({roomId,conversationId})]);
+    const [bindingRead,controlRead]=await Promise.allSettled([readBinding({roomId,uid:access.uid}),readControl({roomId,conversationId})]);
+    if(bindingRead.status==='rejected')throw bindingRead.reason;
+    const binding=bindingRead.value;
     if(!binding||typeof binding!=='object'||Array.isArray(binding)||binding.uid!==access.uid||binding.roomId!==roomId
       ||binding.approved!==true||binding.active!==true||binding.personId!==access.personId)return false;
+    if(controlRead.status==='rejected')throw controlRead.reason;
+    const control=controlRead.value;
     const member=control?.members?.[access.personId];
     return control?.status==='active'&&member?.active===true&&member.joinedAt===access.joinedAt;
   }

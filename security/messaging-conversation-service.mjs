@@ -32,13 +32,17 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   }
   // Final re-check of an actor authorized earlier in this request: the uid is
   // known, so the binding and the roster are read together. The result is what
-  // authorize() would return for the same reads (null when not authorized).
+  // authorize() would return for the same reads (null when not authorized):
+  // the binding is judged before a roster read error or an invalid roster.
   async function reauthorize(token,roomId,first){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(identity?.uid!==first.uid)return null;
-    const [binding,rawRoster]=await Promise.all([readBinding({roomId,uid:first.uid}),readRoster({roomId})]);
+    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid}),readRoster({roomId})]);
+    if(bindingRead.status==='rejected')throw bindingRead.reason;
+    const binding=bindingRead.value;
     if(!record(binding)||binding.uid!==first.uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
-    const roster=decodeRoster(rawRoster);
+    if(rosterRead.status==='rejected')throw rosterRead.reason;
+    const roster=decodeRoster(rosterRead.value);
     if(!roster.people.some(p=>p.personId===binding.personId))return null;
     return {uid:first.uid,personId:binding.personId,roster};
   }

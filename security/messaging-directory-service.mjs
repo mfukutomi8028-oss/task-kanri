@@ -12,6 +12,15 @@ const validIndexRow=row=>record(row)&&isConversationId(row.id)&&Number.isSafeInt
 const requestFields=new Set(['token','roomId','after','limit','expectedPersonId']);
 const unreadFields=new Set(['token','roomId','conversationId','expectedPersonId']);
 async function batches(items,fn){const result=[];for(let i=0;i<items.length;i+=8)result.push(...await Promise.all(items.slice(i,i+8).map(fn)));return result;}
+// Like batches, but starts final() together with the last batch only, so a
+// final check still begins after every earlier read (latency without moving
+// it earlier for long lists). Resolves to [results, final value].
+async function batchesThenFinal(items,fn,final){
+  const result=[];let last=0;
+  for(;last+8<items.length;last+=8)result.push(...await Promise.all(items.slice(last,last+8).map(fn)));
+  const [tail,value]=await Promise.all([Promise.all(items.slice(last).map(fn)),final()]);
+  return [[...result,...tail],value];
+}
 function project(control,personId,includePeople=false){
   const member=control.members[personId],invite=control.invites?.[personId];
   if(member?.active===true){
@@ -88,11 +97,12 @@ export function createMessagingDirectoryService({verifyToken,readBinding,readCon
       // Recheck the canonical revision before returning. This detects changes
       // during collection, but cannot revoke a response already delivered.
       // The revision re-check and the final authorization are independent final
-      // reads, so they run together; the result precedence is unchanged.
-      const [unchanged,final]=await Promise.all([batches(projections,async p=>{
+      // reads: the authorization runs with the last re-check batch; the result
+      // precedence is unchanged.
+      const [unchanged,final]=await batchesThenFinal(projections,async p=>{
         const latest=await readControl({roomId,conversationId:p.item.id});
         return latest===null?p.revision===null:isValidConversationControl(latest,p.item.id,roomId)&&latest.revision===p.revision;
-      }),authorize(token,roomId)]);
+      },()=>authorize(token,roomId));
       if(!final||final.uid!==access.uid||final.personId!==access.personId)return fail('forbidden');
       if(unchanged.some(value=>!value))return fail('stale');
       return {status:'ok',roomId,personId:access.personId,conversations:projections.filter(p=>p.state==='member').map(p=>p.row),invites:projections.filter(p=>p.state==='pending').map(p=>p.row),hasMore:rows.length>limit,nextCursor:rows.length>limit?page.at(-1).id:null};

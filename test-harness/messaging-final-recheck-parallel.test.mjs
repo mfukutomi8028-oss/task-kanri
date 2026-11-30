@@ -163,3 +163,41 @@ test('people: final revocation, a person outside the roster and a new roster rev
   assert.deepEqual(await peopleSetup({rosterFinal:{revision:3,people:{[personId]:{displayName:'Synthetic A'}}}}).service.readPeople(peopleRequest),{status:'stale'});
   assert.deepEqual(await peopleSetup({rosterFinal:{revision:2,people:'broken'}}).service.readPeople(peopleRequest),{status:'unavailable'});
 });
+
+// Independent security review (c98cda68) L1: the binding decides first.
+test('a revoked binding wins over a failing parallel read (mutation and people), a failing binding read is unavailable',async()=>{
+  let committed=false;
+  const service=(bindingAfter,controlFails)=>createFirebaseMessagingMutationService({auth:{async verifyIdToken(){return {uid};}},digestKey:new Uint8Array(32).fill(7),clock:()=>2000,reserveSend:async()=>({status:'ok'}),
+    database:{ref(path){return {async get(){
+      if(path.startsWith('messagingAccessV1/')){if(committed&&bindingAfter==='throw')throw Error('synthetic binding failure');return {val:()=>committed?bindingAfter():binding()};}
+      if(committed&&controlFails)throw Error('synthetic control failure');return {val:()=>control()};},async set(){}};}},
+    withActorDatabase:async(_o,operation)=>operation({ref:()=>({on(){},off(){},async once(){return {val:()=>null};},async transaction(decide){decide(null);committed=true;return {committed:true};}})})});
+  assert.deepEqual(await service(()=>({...binding(),active:false}),true).mutate(send),{status:'forbidden'});
+  committed=false;assert.deepEqual(await service('throw',false).mutate(send),{status:'unavailable'});
+  committed=false;assert.deepEqual(await service(binding,true).mutate(send),{status:'unavailable'});
+  let calls=0;
+  const people=(bindingFinal,rosterFails)=>createMessagingConversationService({verifyToken:async()=>({uid}),
+    readBinding:async()=>{calls++;return calls>=2?bindingFinal():binding();},
+    readRoster:async()=>{if(calls>=2&&rosterFails)throw Error('synthetic roster failure');return {revision:2,people:{[personId]:{displayName:'Synthetic A'}}};},
+    transactControl:async()=>({status:'unavailable'}),reconcileIndex:async()=>({status:'ok'})});
+  calls=0;assert.deepEqual(await people(()=>({...binding(),active:false}),true).readPeople(peopleRequest),{status:'forbidden'});
+  calls=0;assert.deepEqual(await people(binding,true).readPeople(peopleRequest),{status:'unavailable'});
+});
+
+// Review L2: on a long list the final authorization starts with the last
+// revision batch, after every earlier re-check read finished.
+test('directory: the final authorization starts only with the last revision re-check batch',async()=>{
+  const peers=Array.from({length:17},(_,i)=>'p_'+'c'.repeat(30)+i.toString(16).padStart(2,'0'));
+  const ids=peers.map(p=>'dm_'+personId+'_'+p);
+  const controlOf=(id,p)=>({id,roomId,kind:'direct',status:'active',revision:3,updatedAt:1000,members:{[personId]:{active:true,joinedAt:1000,role:'member'},[p]:{active:true,joinedAt:1000,role:'member'}}});
+  let recheckDone=0,doneAtFinal=null,bindingCalls=0;
+  // Collection reads all 17 controls first; everything after that is the re-check.
+  let reads=0;const wrapped=createMessagingDirectoryService({verifyToken:async()=>({uid}),
+    readBinding:async()=>{if(++bindingCalls===2)doneAtFinal=recheckDone;await tick();return binding();},
+    readControl:async({conversationId:id})=>{reads++;const late=reads>17;await tick();if(late)recheckDone++;return controlOf(id,peers[ids.indexOf(id)]);},
+    readIndexPage:async()=>ids.map(id=>({id,revision:3,state:'member'}))});
+  const result=await wrapped.readDirectory({token:'synthetic-token',roomId,expectedPersonId:personId});
+  assert.equal(result.status,'ok');assert.equal(result.conversations.length,17);
+  assert.equal(doneAtFinal,16,'final authorization must start after the first two re-check batches (16 reads) and with the last one');
+  assert.equal(recheckDone,17);
+});
