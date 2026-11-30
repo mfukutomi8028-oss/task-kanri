@@ -271,14 +271,51 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
   // pass afterwards. A user action that changes the shown range wins: the pass
   // stops and is simply run again. A failed read stops the pass without
   // retrying (free tier); re-opening the conversation recovers.
-  function onActivity(watch){if(!disposed&&watch===watchSerial){activitySerial++;refreshShown();}}
-  function refreshShown(){
+  function onActivity(watch,kind){
+    if(disposed||watch!==watchSerial)return;
+    // Only an idle, current latest range may skip the history API. Initial,
+    // unknown, mixed or racing notifications retain the existing full pass.
+    if(kind==='personal'&&state.status==='ready'&&!state.hasNewer&&state.error===null
+        &&latestSerial===activitySerial&&!pageRequest&&!pass&&typeof transport.readPersonalState==='function'){
+      refreshShown(true);return;
+    }
+    activitySerial++;refreshShown();
+  }
+  function refreshShown(personalOnly=false){
     if(pass&&pass.generation===generation){pass.again=true;return;}
     const run={generation,again:false};pass=run;
     void (async()=>{
-      try{do{run.again=false;await verifyShown(run);}while(run.again&&pass===run&&run.generation===generation&&!disposed);}
+      try{do{
+        run.again=false;
+        if(personalOnly){personalOnly=false;await verifyPersonal(run);}
+        else await verifyShown(run);
+      }while(run.again&&pass===run&&run.generation===generation&&!disposed);}
       finally{if(pass===run)pass=null;}
     })();
+  }
+  async function verifyPersonal(run){
+    const target=current();if(!target||disposed||state.status!=='ready')return;
+    const token=generation,joinedAt=state.joinedAt,range=rangeGeneration;
+    const fallback=()=>{
+      if(stillMember(token,joinedAt)&&pass===run){
+        if(latestSerial===activitySerial)activitySerial++;
+        run.again=true;
+      }
+    };
+    try{
+      const remote=await transport.readPersonalState({...target,personId:identity.personId,joinedAt});
+      if(!stillMember(token,joinedAt))return;
+      // A denial is authoritative even if the visible range changed meanwhile.
+      if(remote?.status==='forbidden'||remote?.status==='locked'){lockConversation();return;}
+      if(pageRequest||rangeGeneration!==range||run.again){fallback();return;}
+      const personal=decodePersonalState(remote,joinedAt);
+      const prior=cursors.get(target.conversationId)??null;
+      const next=personal.cursor===null?prior:advanceReadCursor(prior,personal.cursor);
+      if(next!==null)cursors.set(target.conversationId,next);
+      const cursorChanged=state.readCursor===null?next!==null:!sameCursor(state.readCursor,next);
+      if(cursorChanged||state.preferences===null||preferenceKeys.some(key=>state.preferences[key]!==personal.preferences[key]))
+        publish({readCursor:next,preferences:personal.preferences});
+    }catch(_){fallback();}
   }
   async function verifyShown(run){
     const target=current();if(!target||disposed||state.status!=='ready')return;
@@ -335,7 +372,7 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
     detach();const token=generation,watch=watchSerial;reset('loading',id);
     if(!stillCurrent(token))return Promise.resolve(result('locked'));
     try{
-      const stop=transport.observeActivity(current(),()=>onActivity(watch),()=>{if(!disposed&&watch===watchSerial)lockConversation();});
+      const stop=transport.observeActivity(current(),kind=>onActivity(watch,kind),()=>{if(!disposed&&watch===watchSerial)lockConversation();});
       if(typeof stop!=='function')throw new TypeError('Missing activity disposer');
       if(!stillCurrent(token)){safeCall(stop);return Promise.resolve(result('forbidden'));}stopActivity=stop;
     }catch(_){if(stillCurrent(token))lockConversation();return Promise.resolve(result('unavailable'));}

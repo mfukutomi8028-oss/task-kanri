@@ -16,13 +16,22 @@ export function createFirebaseMessagingActivityTransport({db,session,ref,onValue
     const personId=isMessagingRoomId(roomId)&&isConversationId(conversationId)?bound(session,roomId):null;
     if(!personId){safely(onError);return noop;}
     const root='messagingV1/'+roomId,stops=new Set();
-    let closed=false,queued=false,epoch=null;
+    let closed=false,queuedKind=null,epoch=null;
+    const initialized=new Set();
     const current=()=>!closed&&bound(session,roomId)===personId;
     function stop(){if(closed)return;closed=true;for(const dispose of stops)safely(dispose);stops.clear();}
     function fail(){if(closed)return;const report=current();stop();if(report)safely(onError);}
-    function refresh(){
-      if(queued||!current())return;queued=true;
-      queueMicrotask(()=>{queued=false;if(current())safely(onChange);});
+    function refresh(kind='history'){
+      if(!current())return;
+      if(queuedKind!==null){if(kind==='history')queuedKind='history';return;}
+      queuedKind=kind;
+      queueMicrotask(()=>{const reason=queuedKind;queuedKind=null;if(current())safely(()=>onChange(reason));});
+    }
+    // First snapshots (including a new subscription after reconnect) and any
+    // mixed burst keep the full history verification. Only established personal
+    // changes are hints for a narrower, independently authorized personal read.
+    function personalChanged(field){
+      const ready=initialized.size===3;initialized.add(field);refresh(ready?'personal':'history');
     }
     function watch(path,receive){
       if(!current())return;
@@ -38,9 +47,9 @@ export function createFirebaseMessagingActivityTransport({db,session,ref,onValue
       if(epoch!==null)return;
       epoch=member.joinedAt;
       const personal=root+'/personal/'+personId+'/'+conversationId+'/'+epoch;
-      watch(root+'/activity/'+conversationId,value=>{if(value!==null&&!isMessagingActivityToken(value)){fail();return;}refresh();});
-      watch(personal+'/readCursor',refresh);
-      watch(personal+'/preferences',refresh);
+      watch(root+'/activity/'+conversationId,value=>{if(value!==null&&!isMessagingActivityToken(value)){fail();return;}initialized.add('activity');refresh();});
+      watch(personal+'/readCursor',()=>personalChanged('cursor'));
+      watch(personal+'/preferences',()=>personalChanged('preferences'));
       refresh();
     });
     return stop;
