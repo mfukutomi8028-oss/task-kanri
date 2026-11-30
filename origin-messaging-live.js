@@ -24,7 +24,7 @@ const validUid=v=>typeof v==='string'&&v.length>=1&&v.length<=128&&!/[.#$/\[\]\u
 const validLabel=v=>typeof v==='string'&&v.length>=1&&v.length<=64&&v===v.trim()&&!/[\u0000-\u001f\u007f]/.test(v);
 
 const newRequestId=()=>'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-export function mountCloudOriginMessaging({root,endpoint,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
+export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
   if(!root||!sdk?.db||['ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof sdk[k]!=='function')||['getUid','getToken','observeAuth'].some(k=>typeof auth?.[k]!=='function')||['readSnapshot','readMemos','canReadRecord','openRecord','restoreConversation','subscribe'].some(k=>typeof board?.[k]!=='function')||[onClose,onSummary,onNotification,onIdentityInvalidated].some(fn=>typeof fn!=='function'))throw new TypeError('Cloud messaging host adapters required');
   const stops=[];let disposed=false,online=false,control=null,lastContext=null,store=null,view=null,resolver=null,returnScope=null,stopStore=null;
   // Approval details may change while the authorization projection stays locked.
@@ -67,7 +67,7 @@ export function mountCloudOriginMessaging({root,endpoint,sdk,auth,board,fetchImp
         }catch(error){safely(stopAuth);safely(stopConnection);safely(stopControl);throw error;}
       },onLock:()=>{},onBindingRejected:identityInvalidated,onBindingReassigned:identityInvalidated
     }));
-    const api=own(createMessagingApiTransport({endpoint,session,getToken:()=>auth.getToken(),...(fetchImpl?{fetchImpl}:{})}));
+    const api=own(createMessagingApiTransport({endpoint,region,session,getToken:()=>auth.getToken(),...(fetchImpl?{fetchImpl}:{})}));
     function scopeActor(scope){const actor=session.getSnapshot();return !disposed&&actor.status==='bound'&&actor.roomId===scope?.roomId&&actor.personId===scope?.personId?actor:null;}
     function currentConversation(scope){const s=store?.getSnapshot();return Boolean(scopeActor(scope)&&s?.status==='ready'&&s.conversationId===scope.conversationId&&(scope.joinedAt===undefined||s.joinedAt===scope.joinedAt));}
     function guard(fn){return async scope=>{const before=scopeActor(scope);if(!before)return fail('locked');try{const value=await fn(scope);return scopeActor(scope)===before?value:fail('locked');}catch(_){return fail(scopeActor(scope)===before?'unavailable':'locked');}};}

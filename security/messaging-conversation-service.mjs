@@ -30,6 +30,18 @@ export function createMessagingConversationService({verifyToken,readBinding,read
     if(!roster.people.some(p=>p.personId===binding.personId))return null;
     return {uid,personId:binding.personId,roster};
   }
+  // Final re-check of an actor authorized earlier in this request: the uid is
+  // known, so the binding and the roster are read together. The result is what
+  // authorize() would return for the same reads (null when not authorized).
+  async function reauthorize(token,roomId,first){
+    let identity;try{identity=await verifyToken(token);}catch(_){return null;}
+    if(identity?.uid!==first.uid)return null;
+    const [binding,rawRoster]=await Promise.all([readBinding({roomId,uid:first.uid}),readRoster({roomId})]);
+    if(!record(binding)||binding.uid!==first.uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
+    const roster=decodeRoster(rawRoster);
+    if(!roster.people.some(p=>p.personId===binding.personId))return null;
+    return {uid:first.uid,personId:binding.personId,roster};
+  }
   const sameActor=(first,second)=>second!==null&&second.uid===first.uid&&second.personId===first.personId;
   async function execute(request){
     if(!record(request)||Object.keys(request).some(k=>!fields.has(k)))return fail('invalid');
@@ -46,7 +58,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
       // the caller to create a duplicate group. Repair is separately retryable.
       let indexPending=true;
       try{indexPending=(await reconcileIndex({roomId,conversationId}))?.status!=='ok';}catch(_){/* repair worker can retry */}
-      if(!sameActor(actor,await authorize(token,roomId)))return fail('forbidden');
+      if(!sameActor(actor,await reauthorize(token,roomId,actor)))return fail('forbidden');
       return {status:'ok',conversationId,revision:decision.control.revision,indexPending};
     }catch(_){return fail('unavailable');}
   }
@@ -54,7 +66,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
     if(!record(request)||Object.keys(request).some(k=>!peopleFields.has(k))||!validToken(request.token)||!isMessagingRoomId(request.roomId)||request.expectedPersonId!==undefined&&!isPersonId(request.expectedPersonId))return fail('invalid');
     try{
       const actor=await authorize(request.token,request.roomId);if(!actor||request.expectedPersonId!==undefined&&actor.personId!==request.expectedPersonId)return fail('forbidden');
-      const final=await authorize(request.token,request.roomId);if(!sameActor(actor,final))return fail('forbidden');
+      const final=await reauthorize(request.token,request.roomId,actor);if(!sameActor(actor,final))return fail('forbidden');
       if(final.roster.revision!==actor.roster.revision)return fail('stale');
       return {status:'ok',roomId:request.roomId,personId:actor.personId,people:[...actor.roster.people].sort((a,b)=>a.personId.localeCompare(b.personId))};
     }catch(_){return fail('unavailable');}

@@ -7,10 +7,16 @@ const same=(a,b)=>a===null&&b===null||a!==null&&b!==null&&a.roomId===b.roomId&&a
 const MAX_FILE_BYTES=5000000;
 const validFileSize=v=>Number.isSafeInteger(v)&&v>=1&&v<=MAX_FILE_BYTES;
 const safeFilename=v=>typeof v==='string'&&v===v.trim()&&Array.from(v).length>=1&&Array.from(v).length<=200&&!/[\\/:\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v);
+// Supabase Edge regions that accept forceFunctionRegion. Pinning the JSON API
+// near the Firebase database shortens its many server-side reads; file bytes
+// keep the default (nearest) routing. Routing only: authorization is unchanged.
+export const MESSAGING_FUNCTION_REGIONS=Object.freeze(['ap-northeast-1','ap-northeast-2','ap-south-1','ap-southeast-1','ap-southeast-2','ca-central-1','eu-central-1','eu-central-2','eu-west-1','eu-west-2','eu-west-3','sa-east-1','us-east-1','us-west-1','us-west-2']);
 const codes=Object.freeze({ok:200,sent:200,invalid:400,forbidden:403,conflict:409,stale:409,limit:429,expired:409,'storage-limit':429,'daily-limit':429,full:409,missing:404,unavailable:503});
-export function createMessagingApiTransport({endpoint,session,getToken,fetchImpl=globalThis.fetch}={}){
+export function createMessagingApiTransport({endpoint,session,getToken,fetchImpl=globalThis.fetch,region=null}={}){
   let url;try{url=new URL(endpoint);}catch(_){throw new TypeError('HTTPS endpoint required');}
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||typeof session?.subscribe!=='function'||typeof session?.getSnapshot!=='function'||typeof getToken!=='function'||typeof fetchImpl!=='function')throw new TypeError('HTTPS endpoint and bound session required');
+  if(region!==null&&!MESSAGING_FUNCTION_REGIONS.includes(region))throw new TypeError('Unknown function region');
+  const pinned=region===null?url.href:url.href+'?forceFunctionRegion='+region;
   let identity=null,generation=0,disposed=false;const active=new Set(),retryUntil=new Map();
   function invalidate(){generation++;for(const controller of active)controller.abort();active.clear();retryUntil.clear();}
   const stop=session.subscribe(value=>{const next=bound(value);if(!same(identity,next)){invalidate();identity=next;}});
@@ -27,7 +33,7 @@ export function createMessagingApiTransport({endpoint,session,getToken,fetchImpl
       if(typeof token!=='string'||!token||token.length>16384||/[\s,]/.test(token))return fail('locked');
       const headers={Authorization:'Bearer '+token,'Content-Type':file?'application/octet-stream':'application/json'};
       if(file)headers['X-Workboard-Upload']=encodeURIComponent(JSON.stringify({...payload,expectedPersonId:actor.personId}));
-      const response=await fetchImpl(url.href,{method:'POST',headers,body:file??JSON.stringify({action,payload,expectedPersonId:actor.personId}),mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
+      const response=await fetchImpl(file||action==='attachmentDownload'?url.href:pinned,{method:'POST',headers,body:file??JSON.stringify({action,payload,expectedPersonId:actor.personId}),mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
       if(!current())return fail('locked');if(controller.signal.aborted)return fail('unavailable');
       if(action==='attachmentDownload'&&response.status===200){
         const length=response.headers.get('Content-Length'),count=Number(length),mime=response.headers.get('X-Workboard-Mime');

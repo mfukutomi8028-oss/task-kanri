@@ -87,11 +87,12 @@ export function createMessagingDirectoryService({verifyToken,readBinding,readCon
       });
       // Recheck the canonical revision before returning. This detects changes
       // during collection, but cannot revoke a response already delivered.
-      const unchanged=await batches(projections,async p=>{
+      // The revision re-check and the final authorization are independent final
+      // reads, so they run together; the result precedence is unchanged.
+      const [unchanged,final]=await Promise.all([batches(projections,async p=>{
         const latest=await readControl({roomId,conversationId:p.item.id});
         return latest===null?p.revision===null:isValidConversationControl(latest,p.item.id,roomId)&&latest.revision===p.revision;
-      });
-      const final=await authorize(token,roomId);
+      }),authorize(token,roomId)]);
       if(!final||final.uid!==access.uid||final.personId!==access.personId)return fail('forbidden');
       if(unchanged.some(value=>!value))return fail('stale');
       return {status:'ok',roomId,personId:access.personId,conversations:projections.filter(p=>p.state==='member').map(p=>p.row),invites:projections.filter(p=>p.state==='pending').map(p=>p.row),hasMore:rows.length>limit,nextCursor:rows.length>limit?page.at(-1).id:null};
@@ -109,10 +110,16 @@ export function createMessagingDirectoryService({verifyToken,readBinding,readCon
       if(!isValidConversationControl(control,conversationId,roomId))return fail('unavailable');
       const member=control.members[actor.personId];if(member?.active!==true)return fail('forbidden');
       const scope={roomId,conversationId,personId:actor.personId,joinedAt:member.joinedAt};
-      const summary=await readUnreadForMember({scope,readPersonal,readUnreadPage});
+      // The membership and identity re-checks start together with the summary's
+      // final read (after its page read). A summary that is not ok still wins,
+      // exactly as when these checks ran afterwards.
+      let rechecks=null;
+      const summary=await readUnreadForMember({scope,readPersonal,readUnreadPage,beforeFinalRead(){
+        rechecks=Promise.all([readControl({roomId,conversationId}),authorize(token,roomId)]);
+        rechecks.catch(()=>{/* Awaited below only when the summary is ok. */});
+      }});
       if(summary.status!=='ok')return summary;
-      const latest=await readControl({roomId,conversationId});
-      const final=await authorize(token,roomId);
+      const [latest,final]=await (rechecks??Promise.all([readControl({roomId,conversationId}),authorize(token,roomId)]));
       if(!final||final.uid!==actor.uid||final.personId!==actor.personId||latest===null)return fail('forbidden');
       if(!isValidConversationControl(latest,conversationId,roomId))return fail('unavailable');
       const current=latest.members[actor.personId];

@@ -53,6 +53,23 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
     if(control?.status!=='active'||member?.active!==true||!isMessagingTimestamp(member.joinedAt))return null;
     return {uid,roomId,conversationId,personId,joinedAt:member.joinedAt,members:control.members,controlRevision:control.revision};
   }
+  // Re-check of an access that authorize() already granted in this request.
+  // The first check stays sequential (no control read before an approved
+  // binding). Here the person is known, so the binding and the conversation
+  // control are read together (one round trip instead of two). The decision
+  // equals authorize() followed by the uid, person and join-time comparison.
+  async function stillAuthorized(token,roomId,conversationId,access){
+    let identity;
+    try{identity=await verifyToken(token);}catch(_){return false;}
+    if(identity?.uid!==access.uid)return false;
+    const [binding,control]=await Promise.all([readBinding({roomId,uid:access.uid}),readControl({roomId,conversationId})]);
+    if(!binding||typeof binding!=='object'||Array.isArray(binding)||binding.uid!==access.uid||binding.roomId!==roomId
+      ||binding.approved!==true||binding.active!==true||binding.personId!==access.personId)return false;
+    const member=control?.members?.[access.personId];
+    return control?.status==='active'&&member?.active===true&&member.joinedAt===access.joinedAt;
+  }
+  // Starts an operation now and always settles (sync throws become rejections).
+  const start=operation=>{try{return Promise.resolve(operation());}catch(error){return Promise.reject(error);}};
   async function mutate(request){
     if(!record(request)||Object.keys(request).some(k=>!requestFields.has(k)))return fail('invalid');
     const {token,roomId,conversationId,command,expectedPersonId}=request;
@@ -104,8 +121,7 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
         }
         const claimed=await timed('attachmentClaim',()=>claimAttachments(claim));
         if(claimed?.status!=='ok')return fail(['invalid','conflict','forbidden'].includes(claimed?.status)?claimed.status:claimed?.status==='expired'?'conflict':'unavailable');
-        const fresh=await timed('attachmentReauthorize',()=>authorize(token,roomId,conversationId));
-        if(!fresh||fresh.uid!==access.uid||fresh.personId!==access.personId||fresh.joinedAt!==access.joinedAt)return fail('forbidden');
+        if(!await timed('attachmentReauthorize',()=>stillAuthorized(token,roomId,conversationId,access)))return fail('forbidden');
       }
       stage='transact';
       const scope=Object.freeze({...actor,messageId,...(requested?{controlRevision}:{})});
@@ -117,13 +133,17 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
       // The message is already committed. A failed invalidation must not
       // change its outcome or invite a duplicate send. An idempotent send
       // retry also republishes the signal after a lost response or write.
-      let activityPending=false;
-      if(success&&publishActivity){
-        try{activityPending=(await timed('publishActivity',()=>publishActivity({roomId,conversationId})))?.status!=='ok';}catch(_){activityPending=true;}
-      }
+      // The signal and the final re-check are independent (the signal carries no
+      // data and is published for a committed message either way), so they run
+      // together. Both settle before any answer is returned.
+      const publishing=success&&publishActivity
+        ?start(()=>timed('publishActivity',()=>publishActivity({roomId,conversationId}))).then(value=>value?.status!=='ok',()=>true)
+        :Promise.resolve(false);
       stage='reauthorize';
-      const latest=await timed('reauthorize',()=>authorize(token,roomId,conversationId));
-      if(!latest||latest.uid!==access.uid||latest.personId!==access.personId||latest.joinedAt!==access.joinedAt)return fail('forbidden');
+      const [activity,latest]=await Promise.allSettled([publishing,start(()=>timed('reauthorize',()=>stillAuthorized(token,roomId,conversationId,access)))]);
+      if(latest.status==='rejected')throw latest.reason;
+      const activityPending=activity.status!=='fulfilled'||activity.value===true;
+      if(!latest.value)return fail('forbidden');
       if(success)return activityPending?{...success,activityPending:true}:success;
       if(!['invalid','conflict','forbidden'].includes(decision?.status))report(diagnostic,'decision-result');
       return fail(['invalid','conflict','forbidden'].includes(decision?.status)?decision.status:'unavailable');

@@ -1,13 +1,17 @@
 // Only an explicit, configured launch may start messaging authentication.
 // The legacy board remains the owner of its existing Firebase app and database.
 import {isMessagingRoomId} from './workspace-messaging-core.js';
+import {MESSAGING_FUNCTION_REGIONS} from './workspace-messaging-api.js';
 const status=value=>({status:value});
 const safeDispose=handle=>{try{handle?.dispose();}catch(_){/* Closing must invalidate pending work. */}};
 export function resolveMessagingLaunchConfig(value){
   if(value?.enabled!==true||typeof value.endpoint!=='string')return null;
   let url;try{url=new URL(value.endpoint);}catch(_){return null;}
   if(!/^https:\/\/[a-z0-9]{20}\.supabase\.co\/functions\/v1\/workboard-messaging$/.test(value.endpoint)||url.href!==value.endpoint)return null;
-  return Object.freeze({endpoint:url.href,attachmentsEnabled:value.attachmentsEnabled===true});
+  // Optional routing pin; an unknown value disables messaging like a bad endpoint.
+  const region=value.region===undefined||value.region===null||value.region===''?null:value.region;
+  if(region!==null&&!MESSAGING_FUNCTION_REGIONS.includes(region))return null;
+  return Object.freeze({endpoint:url.href,attachmentsEnabled:value.attachmentsEnabled===true,...(region===null?{}:{region})});
 }
 function context(snapshot){
   const user=snapshot?.currentUser;
@@ -26,7 +30,7 @@ export function createOriginMessagingLauncher({readConfig,readBoard,connect,moun
     if(handle)return Promise.resolve(status('opened'));
     if(pending)return pending;
     const token=++generation;activeKey=start;
-    const stillCurrent=()=>{const current=resolveMessagingLaunchConfig(readConfig());return generation===token&&key()===start&&current?.endpoint===config.endpoint&&current.attachmentsEnabled===config.attachmentsEnabled;};
+    const stillCurrent=()=>{const current=resolveMessagingLaunchConfig(readConfig());return generation===token&&key()===start&&current?.endpoint===config.endpoint&&current.attachmentsEnabled===config.attachmentsEnabled&&current.region===config.region;};
     const job=Promise.resolve().then(async()=>{
       try{
         if(!stillCurrent())return status('cancelled');

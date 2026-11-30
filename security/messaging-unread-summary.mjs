@@ -12,8 +12,11 @@ function personalState(raw,joinedAt){
   return {cursor:raw.cursor===null?null:cursorOf(raw.cursor),muted:raw.muted===true};
 }
 const sameCursor=(a,b)=>a===null?b===null:b!==null&&compareCursor(a,b)===0;
-export async function readUnreadForMember({scope,readPersonal,readUnreadPage}={}){
-  if(!isMessagingRoomId(scope?.roomId)||!isConversationId(scope?.conversationId)||!isPersonId(scope?.personId)||!isMessagingTimestamp(scope?.joinedAt)||typeof readPersonal!=='function'||typeof readUnreadPage!=='function')return fail('unavailable');
+// beforeFinalRead (optional) is called once, right before the final personal
+// read, so the caller can start its own final re-checks at the same point:
+// after every page read and together with the last read here (latency).
+export async function readUnreadForMember({scope,readPersonal,readUnreadPage,beforeFinalRead=null}={}){
+  if(!isMessagingRoomId(scope?.roomId)||!isConversationId(scope?.conversationId)||!isPersonId(scope?.personId)||!isMessagingTimestamp(scope?.joinedAt)||typeof readPersonal!=='function'||typeof readUnreadPage!=='function'||beforeFinalRead!==null&&typeof beforeFinalRead!=='function')return fail('unavailable');
   const {roomId,conversationId,personId,joinedAt}=scope,target={roomId,conversationId,personId,joinedAt};
   try{
     const first=personalState(await readPersonal(target),joinedAt);
@@ -27,6 +30,7 @@ export async function readUnreadForMember({scope,readPersonal,readUnreadPage}={}
       previous=cursor;
       if(row.senderId!==personId&&row.deletedAt==null){unread=Math.min(BADGE_CAP,unread+1);latestIncoming=cursor;}
     }
+    beforeFinalRead?.();
     const final=personalState(await readPersonal(target),joinedAt);
     if(!sameCursor(first.cursor,final.cursor)||first.muted!==final.muted)return fail('stale');
     // The latest bounded page can hide older unread messages behind own sends
