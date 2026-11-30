@@ -27,9 +27,16 @@ const newRequestId=()=>'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)
 export function mountCloudOriginMessaging({root,endpoint,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
   if(!root||!sdk?.db||['ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof sdk[k]!=='function')||['getUid','getToken','observeAuth'].some(k=>typeof auth?.[k]!=='function')||['readSnapshot','readMemos','canReadRecord','openRecord','restoreConversation','subscribe'].some(k=>typeof board?.[k]!=='function')||[onClose,onSummary,onNotification,onIdentityInvalidated].some(fn=>typeof fn!=='function'))throw new TypeError('Cloud messaging host adapters required');
   const stops=[];let disposed=false,online=false,control=null,lastContext=null,store=null,view=null,resolver=null,returnScope=null,stopStore=null;
+  // Approval details may change while the authorization projection stays locked.
+  // Notify only host observers; never relax the session's authorization gate.
+  const hostListeners=new Set();let hostUpdateQueued=false;
+  function notifyHost(){
+    if(disposed||hostUpdateQueued)return;hostUpdateQueued=true;
+    queueMicrotask(()=>{hostUpdateQueued=false;if(disposed)return;for(const listener of [...hostListeners]){if(disposed)break;if(hostListeners.has(listener))safely(listener);}});
+  }
   function disposeWorkspace(){const previousView=view,previousStore=store,previousStop=stopStore;view=null;store=null;resolver=null;returnScope=null;stopStore=null;safely(previousStop);safely(()=>previousView?.dispose());safely(()=>previousStore?.dispose());}
   function own(resource){stops.push(()=>resource.dispose());return resource;}
-  function dispose(){if(disposed)return;disposed=true;disposeWorkspace();for(const stop of stops.reverse())safely(stop);stops.length=0;}
+  function dispose(){if(disposed)return;disposed=true;hostListeners.clear();disposeWorkspace();for(const stop of stops.reverse())safely(stop);stops.length=0;}
   try{
     const bindingPath=({roomId,uid})=>{if(!isMessagingRoomId(roomId)||!validUid(uid))throw new TypeError('Invalid binding scope');return 'messagingAccessV1/'+roomId+'/'+uid;};
     const read=async path=>(await sdk.get(sdk.ref(sdk.db,path))).val();
@@ -45,13 +52,14 @@ export function mountCloudOriginMessaging({root,endpoint,sdk,auth,board,fetchImp
       observeAuth(changed){
         let stopAuth,stopConnection,stopControl;
         try{
-          stopAuth=auth.observeAuth(()=>{const uid=auth.getUid();if(lastUid!==null&&lastUid!==uid)identityInvalidated();lastUid=uid;changed();});
-          stopConnection=sdk.onValue(sdk.ref(sdk.db,'.info/connected'),snapshot=>{const next=snapshot.val()===true;if(online!==next){online=next;changed();}},()=>{online=false;changed();});
+          stopAuth=auth.observeAuth(()=>{const uid=auth.getUid();if(lastUid!==null&&lastUid!==uid)identityInvalidated();lastUid=uid;changed();notifyHost();});
+          stopConnection=sdk.onValue(sdk.ref(sdk.db,'.info/connected'),snapshot=>{const next=snapshot.val()===true;if(online!==next){online=next;changed();notifyHost();}},()=>{online=false;changed();notifyHost();});
           const applyControl=value=>{
             if(value===control)return;
             control=value;
             changed();
             onAvailability(control);
+            notifyHost();
           };
           stopControl=sdk.onValue(sdk.ref(sdk.db,'messagingControlV1/enabled'),snapshot=>applyControl(snapshot.val()===true),()=>applyControl(false));
           if(typeof stopAuth!=='function'||typeof stopConnection!=='function'||typeof stopControl!=='function')throw new TypeError('Disposable auth and connection required');
@@ -146,7 +154,7 @@ export function mountCloudOriginMessaging({root,endpoint,sdk,auth,board,fetchImp
     function syncContext(snapshot){
       const selected=isMessagingRoomId(snapshot?.roomId)&&validLabel(snapshot.currentUser)?{roomId:snapshot.roomId,selectedDisplayName:snapshot.currentUser}:null;
       const next=snapshot?.connectionMode==='remote-online'?selected:null;
-      if(JSON.stringify(next)===JSON.stringify(lastContext))return;lastContext=next;void session.setContext(next);
+      if(JSON.stringify(next)===JSON.stringify(lastContext))return;lastContext=next;void session.setContext(next);notifyHost();
     }
     let draftScope=JSON.stringify([board.readSnapshot()?.roomId,board.readSnapshot()?.currentUser]);
     const stopBoard=board.subscribe(snapshot=>{
@@ -155,7 +163,11 @@ export function mountCloudOriginMessaging({root,endpoint,sdk,auth,board,fetchImp
       syncContext(snapshot);
     });if(typeof stopBoard!=='function')throw new TypeError('Disposable canonical board required');stops.push(stopBoard);
     syncContext(board.readSnapshot());
-    return Object.freeze({getSnapshot:()=>session.getSnapshot(),getAvailability:()=>control,getApprovalRequest(){const uid=auth.getUid();return !disposed&&control===true&&online&&session.getSnapshot().status==='locked'&&lastContext&&validUid(uid)?{roomId:lastContext.roomId,displayName:lastContext.selectedDisplayName,uid}:null;},subscribe:fn=>session.subscribe(fn),hideWorkspace,showWorkspace,share:ref=>view?.share(ref)??false,open:id=>view?.open(id)??Promise.resolve(false),
+    return Object.freeze({getSnapshot:()=>session.getSnapshot(),getAvailability:()=>control,getApprovalRequest(){const uid=auth.getUid();return !disposed&&online&&session.getSnapshot().status==='locked'&&lastContext&&validUid(uid)?{roomId:lastContext.roomId,displayName:lastContext.selectedDisplayName,uid}:null;},subscribe(fn){
+      const stop=session.subscribe(fn);const listener=()=>fn(session.getSnapshot());
+      if(!disposed)hostListeners.add(listener);
+      return ()=>{hostListeners.delete(listener);stop();};
+    },hideWorkspace,showWorkspace,share:ref=>view?.share(ref)??false,open:id=>view?.open(id)??Promise.resolve(false),
       // Called by the board right before it saves a new record from a message
       // (after its own checks and confirmations). Returns ids issued by the server
       // whose links already exist, or a status when no link can be attached.
