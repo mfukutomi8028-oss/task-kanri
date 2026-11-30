@@ -38,7 +38,13 @@ Deno.serve(createMessagingRuntime({
   createMutation: (options: MutationOptions) => createFirebaseMessagingMutationService({...options,diagnostic: (event: {stage: string; kind: string}) => console.warn('WB_MESSAGE_FAILURE', JSON.stringify(event))}),
   createDirectory: createFirebaseMessagingDirectoryServices,
   createConversations: createFirebaseMessagingConversationService,
-  createApiHandler: createMessagingApiHandler,
+  // Opt-in, bounded diagnostics: never log message text, identity or request data.
+  createApiHandler: (options: Parameters<typeof createMessagingApiHandler>[0]) => createMessagingApiHandler({
+    ...options,
+    reportTiming: Deno.env.get('WORKBOARD_MESSAGING_TIMING_ENABLED')==='true'
+      ? (event: {action:string;httpStatus:number;stageMs:Record<string,number>;totalMs:number})=>console.info('WB_MESSAGE_TIMING',JSON.stringify(event))
+      : null,
+  }),
   createSupabase: (url: string, key: string) => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }),
   createAttachments: createFirebaseSupabaseAttachmentUploadService,
   // Deferred feature: wired only when WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED is 'true'.

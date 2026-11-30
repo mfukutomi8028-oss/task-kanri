@@ -30,11 +30,21 @@ function workUnits(action,payload){
   if(action==='attachmentUpload'||action==='attachmentDownload')return 64;
   return 24;
 }
-export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null}={}){
+export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
   if(!Array.isArray(allowedOrigins)||!allowedOrigins.length||allowedOrigins.some(origin=>{try{const url=new URL(origin);return url.protocol!=='https:'||url.origin!==origin;}catch(_){return true;}}))throw new TypeError('Explicit HTTPS origins required');
   if(checkAvailable!==null&&typeof checkAvailable!=='function')throw new TypeError('Invalid messaging stop control');
   if(authorizeRequest!==null&&typeof authorizeRequest!=='function')throw new TypeError('Invalid messaging request authorization');
   if(reserveRequest!==null&&(typeof reserveRequest!=='function'||!authorizeRequest))throw new TypeError('Invalid messaging request budget');
+  if(reportTiming!==null&&typeof reportTiming!=='function')throw new TypeError('Invalid messaging timing reporter');
+  // Temporary diagnostics only: bound the records per warm handler, not per user.
+  // No identifiers, input, response data, or exception text enter a timing record.
+  let timingWindow=-Infinity,timingCount=0;
+  function claimTiming(){
+    if(!reportTiming)return null;
+    const now=performance.now();
+    if(now-timingWindow>=60000){timingWindow=now;timingCount=0;}
+    return timingCount++<30?now:null;
+  }
   const origins=new Set(allowedOrigins);
   const attachmentHttp=attachments===null?null:createMessagingAttachmentHttp({attachments});
   const operations={history:history?.readHistory,message:mutation?.mutate,directory:directory?.readDirectory,unread:directory?.readUnread,people:conversations?.readPeople,conversation:conversations?.execute,...(typeof attachments?.metadata==='function'?{attachmentMetadata:attachments.metadata}:{}),...(typeof attachments?.usage==='function'?{attachmentUsage:attachments.usage}:{}),...(recordOrigins?{recordReserve:recordOrigins.reserve}:{})};
@@ -52,17 +62,31 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
     const unavailable=()=>json(503,{status:'unavailable'});
     const enabled=async()=>!checkAvailable||await checkAvailable()===true;
     async function protect(action,payload,expectedPersonId,perform){
-      let actor=null;
-      if(authorizeRequest){
-        if(!isMessagingRoomId(payload.roomId))return json(400,{status:'invalid'});
-        actor=await authorizeRequest({token:bearer[1],roomId:payload.roomId});
-        if(!actor||actor.personId!==expectedPersonId)return json(403,{status:'forbidden'});
+      const started=claimTiming(),stageMs=started===null?null:{};
+      let httpStatus=503;
+      const finish=response=>{httpStatus=response.status;return response;};
+      async function measured(stage,operation){
+        const begin=performance.now();
+        try{return await operation();}finally{stageMs[stage]=Math.round(performance.now()-begin);}
       }
-      if(!await enabled())return unavailable();
-      const limited=await budget(action,payload,actor);
-      if(limited)return limited;
-      const response=await perform();
-      return response.ok&&!await enabled()?unavailable():response;
+      const timed=(stage,operation)=>stageMs===null?operation():measured(stage,operation);
+      try{
+        let actor=null;
+        if(authorizeRequest){
+          if(!isMessagingRoomId(payload.roomId))return finish(json(400,{status:'invalid'}));
+          actor=await timed('authorize',()=>authorizeRequest({token:bearer[1],roomId:payload.roomId}));
+          if(!actor||actor.personId!==expectedPersonId)return finish(json(403,{status:'forbidden'}));
+        }
+        if(!await timed('stopBefore',enabled))return finish(unavailable());
+        const limited=await timed('budget',()=>budget(action,payload,actor));
+        if(limited)return finish(limited);
+        const response=await timed('operation',perform);
+        return finish(response.ok&&!await timed('stopAfter',enabled)?unavailable():response);
+      }finally{
+        if(stageMs!==null){
+          try{Promise.resolve(reportTiming({action,httpStatus,stageMs,totalMs:Math.round(performance.now()-started)})).catch(()=>{});}catch(_){/* Diagnostics cannot affect a request. */}
+        }
+      }
     }
     if(!allowed)return json(403,{status:'forbidden'});
     if(request.method==='OPTIONS'){
