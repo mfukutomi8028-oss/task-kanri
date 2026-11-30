@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 export const MAIN = 'fdbe111e11f45cc747dc4af68f791609dcb3e63f';
-export const CANDIDATE = 'd0255ee2f1bd7c76955dad44016412476e489c2b';
+export const CANDIDATE = '57f6479f053b2c8f18f5d43e1543f1ed2e8c31e1';
+// Edge routing pin near the Firebase database (us-central1); see the r2 latency history.
+export const REGION = 'us-east-1';
 export const PILOT_PATH = 'messaging-pilot-dcb1dce4';
 export const ENDPOINT = 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-messaging';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,11 +41,11 @@ export async function stage(baseline, candidate, output, report) {
   const original = fs.readFileSync(configPath,'utf8');
   const oldLine = "window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: false, endpoint: '', attachmentsEnabled: false, recordLinksEnabled: false });";
   assert.equal(original.split(oldLine).length,2,'Exactly one approved configuration declaration');
-  const enabledLine = `window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: '${ENDPOINT}', attachmentsEnabled: true, recordLinksEnabled: false });`;
+  const enabledLine = `window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: '${ENDPOINT}', attachmentsEnabled: true, recordLinksEnabled: false, region: '${REGION}' });`;
   fs.writeFileSync(configPath,original.replace(oldLine,enabledLine));
   const config = {};
   vm.runInNewContext(enabledLine,{window:config,Object});
-  assert.deepEqual(JSON.parse(JSON.stringify(config.WORK_BOARD_MESSAGING)),{enabled:true,endpoint:ENDPOINT,attachmentsEnabled:true,recordLinksEnabled:false});
+  assert.deepEqual(JSON.parse(JSON.stringify(config.WORK_BOARD_MESSAGING)),{enabled:true,endpoint:ENDPOINT,attachmentsEnabled:true,recordLinksEnabled:false,region:REGION});
   const after = inventory(output).filter(item=>!item.file.startsWith(PILOT_PATH+'/'));
   assert.deepEqual(after,before,'Every existing root asset is byte-identical');
   const pilot = inventory(path.join(output,PILOT_PATH));
@@ -56,10 +58,10 @@ export async function stage(baseline, candidate, output, report) {
   const manifest = {main:MAIN,candidate:CANDIDATE,pilotPath:PILOT_PATH,
     deployment:'NOT_DEPLOYED',backendEnabled:false,
     rootFiles:before.length,pilotFiles:pilot.length,
-    configDifference:{enabled:[false,true],endpoint:['',ENDPOINT],attachmentsEnabled:[false,true],recordLinksEnabled:[false,false]},
+    configDifference:{enabled:[false,true],endpoint:['',ENDPOINT],attachmentsEnabled:[false,true],recordLinksEnabled:[false,false],region:[null,REGION]},
     root:before,pilot};
   fs.writeFileSync(report,JSON.stringify(manifest,null,2)+'\n');
-  console.log(JSON.stringify({rootFiles:before.length,pilotFiles:pilot.length,rootUnchanged:true,configChanges:3,recordLinksEnabled:false,report}));
+  console.log(JSON.stringify({rootFiles:before.length,pilotFiles:pilot.length,rootUnchanged:true,configChanges:4,region:REGION,recordLinksEnabled:false,report}));
   return manifest;
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
