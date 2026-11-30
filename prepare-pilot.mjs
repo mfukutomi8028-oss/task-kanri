@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 export const MAIN = 'fdbe111e11f45cc747dc4af68f791609dcb3e63f';
-export const CANDIDATE = '9277687ebabac28fe9d9b69bd87334076206f914';
+export const CANDIDATE = 'd0255ee2f1bd7c76955dad44016412476e489c2b';
 export const PILOT_PATH = 'messaging-pilot-dcb1dce4';
 export const ENDPOINT = 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-messaging';
 const here = path.dirname(fileURLToPath(import.meta.url));

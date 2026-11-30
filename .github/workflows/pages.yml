@@ -22,7 +22,7 @@ jobs:
           path: operator/baseline
       - uses: actions/checkout@v4
         with:
-          ref: 9277687ebabac28fe9d9b69bd87334076206f914
+          ref: d0255ee2f1bd7c76955dad44016412476e489c2b
           path: operator/candidate
       - uses: actions/setup-node@v4
         with:
@@ -73,7 +73,7 @@ jobs:
           path: operator/baseline
       - uses: actions/checkout@v4
         with:
-          ref: 9277687ebabac28fe9d9b69bd87334076206f914
+          ref: d0255ee2f1bd7c76955dad44016412476e489c2b
           path: operator/candidate
       - uses: actions/setup-node@v4
         with:
