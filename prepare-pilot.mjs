@@ -54,7 +54,7 @@ export async function stage(baseline, candidate, output, report) {
     if(fs.existsSync(source)) assert.equal(item.sha256,sha(fs.readFileSync(source)),'Exact candidate '+item.file);
   }
   const manifest = {main:MAIN,candidate:CANDIDATE,pilotPath:PILOT_PATH,
-    deployment:'NOT_DEPLOYED',room:'sys-zum3y8-qlrv',backendEnabled:false,
+    deployment:'NOT_DEPLOYED',backendEnabled:false,
     rootFiles:before.length,pilotFiles:pilot.length,
     configDifference:{enabled:[false,true],endpoint:['',ENDPOINT],attachmentsEnabled:[false,true],recordLinksEnabled:[false,false]},
     root:before,pilot};
