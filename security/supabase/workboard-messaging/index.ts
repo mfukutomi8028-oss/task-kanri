@@ -35,7 +35,13 @@ Deno.serve(createMessagingRuntime({
   // request are served from a short-lived cache (see messaging-token-cache.mjs).
   getAuth: (app: Parameters<typeof getAuth>[0]) => createCachedTokenVerifier(getAuth(app)),
   createHistory: createFirebaseMessagingHistoryService,
-  createMutation: (options: MutationOptions) => createFirebaseMessagingMutationService({...options,diagnostic: (event: {stage: string; kind: string}) => console.warn('WB_MESSAGE_FAILURE', JSON.stringify(event))}),
+  createMutation: (options: MutationOptions) => createFirebaseMessagingMutationService({
+    ...options,
+    diagnostic: (event: {stage: string; kind: string}) => console.warn('WB_MESSAGE_FAILURE', JSON.stringify(event)),
+    reportTiming: Deno.env.get('WORKBOARD_MESSAGING_TIMING_ENABLED')==='true'
+      ? (event: {command:string;stageMs:Record<string,number>;totalMs:number})=>console.info('WB_MESSAGE_MUTATION_TIMING',JSON.stringify(event))
+      : null,
+  }),
   createDirectory: createFirebaseMessagingDirectoryServices,
   createConversations: createFirebaseMessagingConversationService,
   // Opt-in, bounded diagnostics: never log message text, identity or request data.

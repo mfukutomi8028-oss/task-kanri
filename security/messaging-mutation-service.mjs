@@ -31,8 +31,18 @@ function report(diagnostic,stage,error=null){
   }catch(_){/* Observability must not change the result. */}
 }
 
-export function createMessagingMutationService({verifyToken,readBinding,readControl,transactMessage,digestKey,clock=Date.now,publishActivity=null,claimAttachments=null,reserveSend=null,acquireAttachmentLease=null,diagnostic=null}={}){
+export function createMessagingMutationService({verifyToken,readBinding,readControl,transactMessage,digestKey,clock=Date.now,publishActivity=null,claimAttachments=null,reserveSend=null,acquireAttachmentLease=null,diagnostic=null,reportTiming=null}={}){
   if([verifyToken,readBinding,readControl,transactMessage,clock].some(fn=>typeof fn!=='function')||publishActivity!==null&&typeof publishActivity!=='function'||claimAttachments!==null&&typeof claimAttachments!=='function'||reserveSend!==null&&typeof reserveSend!=='function'||acquireAttachmentLease!==null&&typeof acquireAttachmentLease!=='function')throw new TypeError('Trusted mutation adapters required');
+  if(reportTiming!==null&&typeof reportTiming!=='function')throw new TypeError('Invalid mutation timing reporter');
+  // Bound timing records per warm service. All labels are fixed and no request
+  // data, paths, identifiers or exceptions are included in the record.
+  let timingWindow=-Infinity,timingCount=0;
+  function claimTiming(){
+    if(!reportTiming)return null;
+    const now=performance.now();
+    if(now-timingWindow>=60000){timingWindow=now;timingCount=0;}
+    return timingCount++<30?now:null;
+  }
   const commands=createMessagingMessageCommands({digestKey});
   async function authorize(token,roomId,conversationId){
     const actor=await readApprovedMessagingActor({token,roomId,verifyToken,readBinding});
@@ -59,16 +69,22 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
         if(type==='edit')clean.input=validateRoomMessageInput(command.input,roomId);
       }
     }catch(_){return fail('invalid');}
+    const started=claimTiming(),stageMs=started===null?null:{};
+    async function measured(label,operation){
+      const begin=performance.now();
+      try{return await operation();}finally{stageMs[label]=Math.round(performance.now()-begin);}
+    }
+    const timed=(label,operation)=>stageMs===null?operation():measured(label,operation);
     let stage='authorize',releaseAttachmentLease=null;
     try{
-      const access=await authorize(token,roomId,conversationId);
+      const access=await timed('authorize',()=>authorize(token,roomId,conversationId));
       if(!access||expectedPersonId!==undefined&&access.personId!==expectedPersonId)return fail('forbidden');
       stage='prepare';
       const messageId=type==='send'?messageIdFor(access.personId,clean.requestId):clean.messageId;
       if(!messageId.startsWith('msg_'+access.personId+'_'))return fail('forbidden');
       if(type==='send'&&reserveSend){
         stage='send-budget';
-        const budget=messagingBudgetDecision(await reserveSend(access.personId));
+        const budget=messagingBudgetDecision(await timed('sendBudget',()=>reserveSend(access.personId)));
         if(budget.status!=='ok')return budget;
       }
       const now=clock();if(!isMessagingTimestamp(now)||now<=access.joinedAt)return fail('conflict');
@@ -82,18 +98,18 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
         if(proposed.status!=='sent')return fail(proposed.status);
         const claim={roomId,conversationId,personId:access.personId,joinedAt:access.joinedAt,requestId:clean.requestId,messageId,attachmentIds:clean.input.attachmentIds};
         if(acquireAttachmentLease){
-          const lease=await acquireAttachmentLease(claim);
+          const lease=await timed('attachmentLease',()=>acquireAttachmentLease(claim));
           if(lease?.status!=='ok'||typeof lease.release!=='function')return fail('unavailable');
           releaseAttachmentLease=lease.release;
         }
-        const claimed=await claimAttachments(claim);
+        const claimed=await timed('attachmentClaim',()=>claimAttachments(claim));
         if(claimed?.status!=='ok')return fail(['invalid','conflict','forbidden'].includes(claimed?.status)?claimed.status:claimed?.status==='expired'?'conflict':'unavailable');
-        const fresh=await authorize(token,roomId,conversationId);
+        const fresh=await timed('attachmentReauthorize',()=>authorize(token,roomId,conversationId));
         if(!fresh||fresh.uid!==access.uid||fresh.personId!==access.personId||fresh.joinedAt!==access.joinedAt)return fail('forbidden');
       }
       stage='transact';
       const scope=Object.freeze({...actor,messageId,...(requested?{controlRevision}:{})});
-      const result=await transactMessage(scope,current=>commands.apply(current,clean,{...access,now,active:true,conversationStatus:'active'}));
+      const result=await timed('transaction',()=>transactMessage(scope,current=>commands.apply(current,clean,{...access,now,active:true,conversationStatus:'active'}),timed));
       if(result?.status!=='ok'){if(result?.status!=='forbidden')report(diagnostic,'transact-result');return fail(result?.status==='forbidden'?'forbidden':'unavailable');}
       stage='result';
       const decision=result.decision;
@@ -103,10 +119,10 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
       // retry also republishes the signal after a lost response or write.
       let activityPending=false;
       if(success&&publishActivity){
-        try{activityPending=(await publishActivity({roomId,conversationId}))?.status!=='ok';}catch(_){activityPending=true;}
+        try{activityPending=(await timed('publishActivity',()=>publishActivity({roomId,conversationId})))?.status!=='ok';}catch(_){activityPending=true;}
       }
       stage='reauthorize';
-      const latest=await authorize(token,roomId,conversationId);
+      const latest=await timed('reauthorize',()=>authorize(token,roomId,conversationId));
       if(!latest||latest.uid!==access.uid||latest.personId!==access.personId||latest.joinedAt!==access.joinedAt)return fail('forbidden');
       if(success)return activityPending?{...success,activityPending:true}:success;
       if(!['invalid','conflict','forbidden'].includes(decision?.status))report(diagnostic,'decision-result');
@@ -114,8 +130,11 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
     }catch(error){report(diagnostic,stage,error);return fail('unavailable');}
     finally{
       if(releaseAttachmentLease)try{
-        if((await releaseAttachmentLease())?.status!=='ok')report(diagnostic,'attachment-fence-release');
+        if((await timed('attachmentRelease',releaseAttachmentLease))?.status!=='ok')report(diagnostic,'attachment-fence-release');
       }catch(error){report(diagnostic,'attachment-fence-release',error);}
+      if(stageMs!==null){
+        try{Promise.resolve(reportTiming({command:type,stageMs,totalMs:Math.round(performance.now()-started)})).catch(()=>{});}catch(_){/* Diagnostics cannot affect a request. */}
+      }
     }
   }
   return Object.freeze({mutate});
@@ -128,17 +147,18 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
  * @param {{
  *   auth:any, database:any, withActorDatabase:any, digestKey:Uint8Array, clock?:()=>number,
  *   claimAttachments?:any, reserveSend?:any, acquireAttachmentLease?:any,
- *   diagnostic?:((event:{stage:string,kind:string})=>void)|null
+ *   diagnostic?:((event:{stage:string,kind:string})=>void)|null,
+ *   reportTiming?:((event:{command:string,stageMs:Record<string,number>,totalMs:number})=>unknown)|null
  * }} options
  */
-export function createFirebaseMessagingMutationService({auth,database,withActorDatabase,digestKey,clock,claimAttachments=null,reserveSend=null,acquireAttachmentLease=null,diagnostic=null}={}){
+export function createFirebaseMessagingMutationService({auth,database,withActorDatabase,digestKey,clock,claimAttachments=null,reserveSend=null,acquireAttachmentLease=null,diagnostic=null,reportTiming=null}={}){
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||typeof withActorDatabase!=='function')throw new TypeError('Scoped Firebase adapters required');
   const read=async path=>(await database.ref(path).get()).val();
-  return createMessagingMutationService({digestKey,clock,claimAttachments,reserveSend,acquireAttachmentLease,diagnostic,publishActivity:createFirebaseMessagingActivityPublisher({database}),
+  return createMessagingMutationService({digestKey,clock,claimAttachments,reserveSend,acquireAttachmentLease,diagnostic,reportTiming,publishActivity:createFirebaseMessagingActivityPublisher({database}),
     verifyToken:token=>auth.verifyIdToken(token,true),
     readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
     readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId),
-    async transactMessage(scope,decide){
+    async transactMessage(scope,decide,timed){
       const override={uid:scope.uid,token:{workboardMessageMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,joinedAt:scope.joinedAt,messageId:scope.messageId,...(scope.controlRevision===undefined?{}:{controlRevision:scope.controlRevision})}};
       let stage='scoped-app';
       try{
@@ -148,12 +168,12 @@ export function createFirebaseMessagingMutationService({auth,database,withActorD
           const listener=()=>{};let decision;
           ref.on('value',listener,()=>{});
           try{
-            await ref.once('value');
+            await timed('scopedRead',()=>ref.once('value'));
             stage='scoped-transaction';
-            const result=await ref.transaction(current=>{
+            const result=await timed('scopedTransaction',()=>ref.transaction(current=>{
               try{decision=decide(current);return decision.changed?decision.record:undefined;}
               catch(error){report(diagnostic,'scoped-decision',error);throw error;}
-            },undefined,false);
+            },undefined,false));
             if(!decision||decision.changed&&!result.committed){report(diagnostic,'scoped-abort');return fail('unavailable');}
             stage='scoped-release';
             return {status:'ok',decision};
