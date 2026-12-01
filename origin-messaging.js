@@ -198,9 +198,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   // Reuse the authorized reads, one membership snapshot per cycle, without
   // rebuilding the timeline or issuing a write/read-receipt on behalf of anyone.
   const confirmationRows=new Map();
-  let confirmationTimer=null,confirmationRefreshing=false;
+  let confirmationTimer=null,confirmationRefreshing=false,confirmationGeneration=0;
   function clearConfirmationRows(){
-    clearTimeout(confirmationTimer);confirmationTimer=null;confirmationRows.clear();
+    clearTimeout(confirmationTimer);confirmationTimer=null;confirmationGeneration++;confirmationRows.clear();
   }
   function scheduleConfirmationRefresh(delay=10000){
     if(disposed||!confirmationRows.size)return;
@@ -218,16 +218,17 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     }).map(([,entry])=>entry);
     if(!rows.length){scheduleConfirmationRefresh();return;}
     confirmationRefreshing=true;
+    const generation=confirmationGeneration;
     try{
       const members=Promise.resolve().then(()=>confirmations.readMembers(rows[0].scope)).catch(()=>({status:'unavailable'}));
       // Bound concurrent requests, even on a very tall screen.
       for(let i=0;i<rows.length;i+=4){
-        if(disposed)break;
+        if(disposed||generation!==confirmationGeneration)break;
         await Promise.all(rows.slice(i,i+4).filter(entry=>entry.current()).map(entry=>entry.refresh(members)));
       }
     }finally{
       confirmationRefreshing=false;
-      scheduleConfirmationRefresh();
+      scheduleConfirmationRefresh(generation===confirmationGeneration?10000:0);
     }
   }
   function confirmationVisibilityChanged(){if(document.visibilityState==='visible')scheduleConfirmationRefresh(0);}
