@@ -2,7 +2,8 @@
 import {isConversationId,isMessageId,summarizeMessageConfirmation,validateRoomMessageInput} from './workspace-messaging-core.js';
 import {searchLoadedMessages,selectSharedData} from './workspace-messaging-refs.js';
 import {buildDailyReport} from './workspace-messaging-report.js';
-import {decodeInlineBody,inlineBodyPreview} from './workspace-messaging-inline-refs.js';
+import {decodeInlineBody,inlineBodyPreview,readInlineDraft,serializeInlineDraft} from './workspace-messaging-inline-refs.js';
+import {createInlineComposer} from './workspace-messaging-inline-editor.js';
 import {projectPickerRow,filterSortPickerRows,createPickerSelection,pickerPeriod} from './workspace-messaging-reference-picker.js';
 import {messagingReactionTypes} from './workspace-messaging-shared.js';
 import {createMessagingNotificationAdapter} from './workspace-messaging-notifications.js';
@@ -17,7 +18,7 @@ const newRequest=()=> 'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16))
 export function mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson,confirmations=null,personal=null,decorations=null,attachments=null,canShareRecord=null,readGroup=null,summaryOwner=null,onClose=()=>{}}){
   if(!root||!store||!session||!commands||!resolver||typeof readBusinessData!=='function'||typeof resolvePerson!=='function')throw new TypeError('Messaging view adapters required');
   const shell=el('section','om-shell');shell.setAttribute('aria-label','メッセージワークスペース');
-  shell.innerHTML=`<aside class="om-list" aria-label="会話一覧"><div class="om-list-head"><h1>メッセージ</h1><button type="button" class="om-primary" data-om="new">新規</button><button type="button" class="om-list-close om-close" data-om="list-close" aria-label="メッセージを閉じる">閉じる</button></div><p class="om-unread-total" aria-label="メッセージの未読件数" aria-live="polite"></p><p class="om-list-notice" role="status" hidden></p><label class="om-label" for="om-list-search">会話を検索</label><input id="om-list-search" type="search" autocomplete="off" placeholder="名前・グループ名"><div class="om-filters" aria-label="会話の絞り込み"></div><div class="om-conversations" aria-live="polite"></div></aside><main class="om-chat" aria-label="会話"><header class="om-chat-head"><button type="button" data-om="back" class="om-back">一覧</button><div class="om-chat-title"><h2>会話を選択</h2><p></p></div><button type="button" data-om="search-toggle" class="om-outline" aria-expanded="false" aria-controls="om-history-search">検索</button><button type="button" data-om="shared" class="om-outline">共有データ</button><button type="button" data-om="close" class="om-close" aria-label="メッセージを閉じる">閉じる</button></header><div class="om-search-bar" id="om-history-search" hidden><label for="om-message-search" class="om-label">読み込んだ履歴を検索</label><input id="om-message-search" type="search" autocomplete="off" placeholder="本文・件名"><button type="button" class="om-outline om-settings" data-om="settings" hidden>会話設定</button></div><div class="om-timeline" role="log" aria-label="メッセージ履歴" tabindex="0"></div><div class="om-newer" hidden><button type="button">新着メッセージへ</button></div><footer class="om-composer" hidden><div class="om-compose-context"></div><button type="button" data-om="compose-toggle" class="om-mobile-only om-outline" aria-label="入力オプション" aria-expanded="false" aria-controls="om-compose-tools">＋</button><label for="om-body" class="om-label">メッセージ本文</label><textarea id="om-body" rows="3" maxlength="6000" placeholder="メッセージを入力"></textarea><div class="om-compose-actions"><div id="om-compose-tools" class="om-compose-tools"><button type="button" data-om="refs" class="om-outline">業務を添付</button><button type="button" data-om="report" class="om-outline">日次報告</button><label class="om-confirm"><input type="checkbox" data-om="confirm">確認依頼</label></div><span class="om-spacer"></span><button type="button" class="om-primary" data-om="send">送信</button></div><p class="om-feedback" role="status"></p></footer></main><aside class="om-shared" aria-label="共有データ" hidden><div class="om-shared-head"><h2>共有データ</h2><button type="button" class="om-outline" data-om="hide-shared" aria-label="共有データを閉じる">閉じる</button></div><label for="om-shared-filter" class="om-label">種類</label><select id="om-shared-filter"><option value="">すべて</option><option value="task">タスク</option><option value="schedule">予定</option><option value="memo">業務メモ</option><option value="url">リンク</option></select><div class="om-shared-list"></div></aside><dialog class="om-dialog" aria-labelledby="om-dialog-title"><div class="om-dialog-content"></div></dialog>`;
+  shell.innerHTML=`<aside class="om-list" aria-label="会話一覧"><div class="om-list-head"><h1>メッセージ</h1><button type="button" class="om-primary" data-om="new">新規</button><button type="button" class="om-list-close om-close" data-om="list-close" aria-label="メッセージを閉じる">閉じる</button></div><p class="om-unread-total" aria-label="メッセージの未読件数" aria-live="polite"></p><p class="om-list-notice" role="status" hidden></p><label class="om-label" for="om-list-search">会話を検索</label><input id="om-list-search" type="search" autocomplete="off" placeholder="名前・グループ名"><div class="om-filters" aria-label="会話の絞り込み"></div><div class="om-conversations" aria-live="polite"></div></aside><main class="om-chat" aria-label="会話"><header class="om-chat-head"><button type="button" data-om="back" class="om-back">一覧</button><div class="om-chat-title"><h2>会話を選択</h2><p></p></div><button type="button" data-om="search-toggle" class="om-outline" aria-expanded="false" aria-controls="om-history-search">検索</button><button type="button" data-om="shared" class="om-outline">共有データ</button><button type="button" data-om="close" class="om-close" aria-label="メッセージを閉じる">閉じる</button></header><div class="om-search-bar" id="om-history-search" hidden><label for="om-message-search" class="om-label">読み込んだ履歴を検索</label><input id="om-message-search" type="search" autocomplete="off" placeholder="本文・件名"><button type="button" class="om-outline om-settings" data-om="settings" hidden>会話設定</button></div><div class="om-timeline" role="log" aria-label="メッセージ履歴" tabindex="0"></div><div class="om-newer" hidden><button type="button">新着メッセージへ</button></div><footer class="om-composer" hidden><div class="om-compose-context"></div><button type="button" data-om="compose-toggle" class="om-mobile-only om-outline" aria-label="入力オプション" aria-expanded="false" aria-controls="om-compose-tools">＋</button><label id="om-body-label" class="om-label">メッセージ本文</label><div id="om-body" role="textbox" aria-labelledby="om-body-label" aria-multiline="true" contenteditable="false" data-placeholder="メッセージを入力"></div><div class="om-compose-actions"><div id="om-compose-tools" class="om-compose-tools"><button type="button" data-om="refs" class="om-outline">業務リンク挿入</button><button type="button" data-om="report" class="om-outline">日次報告</button><label class="om-confirm"><input type="checkbox" data-om="confirm">確認依頼</label></div><span class="om-spacer"></span><button type="button" class="om-primary" data-om="send">送信</button></div><p class="om-feedback" role="status"></p></footer></main><aside class="om-shared" aria-label="共有データ" hidden><div class="om-shared-head"><h2>共有データ</h2><button type="button" class="om-outline" data-om="hide-shared" aria-label="共有データを閉じる">閉じる</button></div><label for="om-shared-filter" class="om-label">種類</label><select id="om-shared-filter"><option value="">すべて</option><option value="task">タスク</option><option value="schedule">予定</option><option value="memo">業務メモ</option><option value="url">リンク</option></select><div class="om-shared-list"></div></aside><dialog class="om-dialog" aria-labelledby="om-dialog-title"><div class="om-dialog-content"></div></dialog>`;
   root.append(shell);
   const fileEnabled=typeof attachments?.uploadAttachment==='function'&&typeof attachments?.downloadAttachment==='function';
   const $=s=>shell.querySelector(s),timeline=$('.om-timeline'),composer=$('.om-composer'),body=$('#om-body'),dialog=$('.om-dialog'),dialogContent=$('.om-dialog-content');
@@ -98,6 +99,21 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   composeTools.append(discard);
   const messageContextValid=(c)=>{const now=context();return !disposed&&now&&c.roomId===now.roomId&&c.personId===now.personId&&c.conversationId===now.conversationId&&c.joinedAt===now.joinedAt;};
   const notice=text=>{feedback.textContent=text||'';};
+  // Draft owner + encoded body/refs remain the single persistence contract.
+  function commitDraftPayload(next,owner){
+    const c=context();
+    if(!c||compose()!==owner||sendPending||archivedGroup())return false;
+    const previous=owner.refs;owner.refs=next.refs;
+    if(store.setDraft(next.body))return true;
+    owner.refs=previous;return false;
+  }
+  const editor=createInlineComposer({surface:body,onCommit:commitDraftPayload,onError:notice,
+    async resolveTitle(ref,owner){
+      const c=context();if(!c||ref.roomId!==c.roomId||compose()!==owner)return null;
+      const result=await resolver.resolve(ref,c);
+      return messageContextValid(c)&&compose()===owner&&result?.status==='available'?result.title:null;
+    }
+  });
   let previewUrl=null;
   function clearPreview(){
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
@@ -214,8 +230,10 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   function renderComposeContext(){
     const c=context(),node=$('.om-compose-context');node.replaceChildren();
-    if(!c)return;
+    if(!c){editor.setEnabled(false);editor.sync();return;}
     const draft=compose();
+    editor.setEnabled(Boolean(draft)&&!sendPending&&!archivedGroup());
+    editor.sync(draft?{owner:draft,roomId:c.roomId,body:state.draft||'',refs:draft.refs}:undefined);
     for(const action of composer.querySelectorAll('button,input,textarea'))action.disabled=!draft||sendPending;
     if(!draft){notice('下書きの保持上限に達しました。別の下書きを送信または削除してください。');return;}
     if(draft.attempt?.payload){
@@ -226,7 +244,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     discard.hidden=!Boolean(state.draft||draft.replyTo||draft.refs.length||draft.files.length||draft.editing||draft.confirmationRequested);
     if(draft.replyTo){const tag=el('div','om-draft-ref');tag.append(el('span','','返信を作成中'),button('解除',()=>{draft.replyTo=null;renderComposeContext();}));node.append(tag);}if(draft.editing){const tag=el('div','om-draft-ref');tag.append(el('span','','メッセージを編集中'),button('取消',()=>{draft.editing=null;draft.attachmentIds=[];store.setDraft('');renderComposeContext();}));node.append(tag);}
     fileButton.disabled=sendPending||Boolean(draft.editing);if(fileEnabled){for(const [i,item] of draft.files.entries()){const tag=el('div','om-draft-ref');const remove=button('解除',()=>{if(sendPending)return;draft.files.splice(i,1);draft.fileVersion++;renderComposeContext();});remove.disabled=sendPending;tag.append(el('span','',item.filename),remove);node.append(tag);}}if(draft.editing&&draft.attachmentIds.length)node.append(el('div','om-draft-ref','添付ファイル '+draft.attachmentIds.length+'件を維持'));
-    for(const ref of draft.refs){const tag=el('div','om-draft-ref');const name=el('span','',labels[ref.type]);tag.append(name,button('解除',()=>{draft.refs=draft.refs.filter(r=>key(r)!==key(ref));renderComposeContext();}));node.append(tag);void resolver.resolve(ref,c).then(value=>{if(tag.isConnected&&messageContextValid(c)&&value.status==='available')name.textContent=value.title;});}const confirm=$('[data-om=confirm]');confirm.disabled=!confirmations||selected()?.kind==='self';if(confirm.disabled)draft.confirmationRequested=false;confirm.checked=draft.confirmationRequested;sendButton.textContent=draft.editing?'更新':'送信';}
+    for(const ref of readInlineDraft({body:state.draft||'',refs:draft.refs}).legacyRefs){const tag=el('div','om-draft-ref');const name=el('span','',labels[ref.type]);tag.append(name,button('解除',()=>{draft.refs=draft.refs.filter(r=>key(r)!==key(ref));renderComposeContext();}));node.append(tag);void resolver.resolve(ref,c).then(value=>{if(tag.isConnected&&messageContextValid(c)&&value.status==='available')name.textContent=value.title;});}const confirm=$('[data-om=confirm]');confirm.disabled=!confirmations||selected()?.kind==='self';if(confirm.disabled)draft.confirmationRequested=false;confirm.checked=draft.confirmationRequested;sendButton.textContent=draft.editing?'更新':'送信';}
   // Only the active conversation's visible confirmation requests are refreshed.
   // Reuse the authorized reads, one membership snapshot per cycle, without
   // rebuilding the timeline or issuing a write/read-receipt on behalf of anyone.
@@ -646,8 +664,8 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   let readFrame=0;
   function scheduleVisibleRead(){cancelAnimationFrame(readFrame);readFrame=requestAnimationFrame(()=>{const c=context();if(!c||state.status!=='ready'||state.hasNewer||document.visibilityState!=='visible'||timeline.clientHeight===0||query||historyDates.fields.some(field=>field.value))return;const rect=timeline.getBoundingClientRect(),nodes=[...timeline.querySelectorAll('[data-message-id]')];const visible=nodes.filter(n=>{const r=n.getBoundingClientRect();return r.bottom>rect.top&&r.top<rect.bottom;}).at(-1);const m=state.messages.find(x=>x.id===visible?.dataset.messageId);if(m)void store.markRead({conversationId:c.conversationId,cursor:{id:m.id,createdAt:m.createdAt},visible:true});});}
-  function renderState(next){const previous=state;state=next;renderUsage();if(previewUrl&&previous.messages!==next.messages)closeDialog();const identityChanged=syncListIdentity();if(previous.conversationId!==state.conversationId||previous.joinedAt!==state.joinedAt&&previous.joinedAt!==null)closeDialog();renderHeader();const ready=state.status==='ready'&&Boolean(context());composer.hidden=!ready||archivedGroup();body.disabled=!ready||sendPending;sendButton.disabled=!ready||sendPending;if(!context()&&(state.status==='locked'||state.status==='forbidden')){closeDialog();dialogContent.replaceChildren();if(state.status==='locked'){conversations=[];listLoading=false;listGeneration++;renderList();}shared.hidden=true;shell.dataset.shared='false';}
-    if(state.conversationId!==lastId){body.value=state.draft||'';renderList();}else if(body.value!==state.draft)body.value=state.draft;
+  function renderState(next){const previous=state;state=next;renderUsage();if(previewUrl&&previous.messages!==next.messages)closeDialog();const identityChanged=syncListIdentity();if(previous.conversationId!==state.conversationId||previous.joinedAt!==state.joinedAt&&previous.joinedAt!==null)closeDialog();renderHeader();const ready=state.status==='ready'&&Boolean(context());composer.hidden=!ready||archivedGroup();sendButton.disabled=!ready||sendPending;if(!ready){editor.setEnabled(false);editor.sync();}if(!context()&&(state.status==='locked'||state.status==='forbidden')){closeDialog();dialogContent.replaceChildren();if(state.status==='locked'){conversations=[];listLoading=false;listGeneration++;renderList();}shared.hidden=true;shell.dataset.shared='false';}
+    if(state.conversationId!==lastId)renderList();
     if(ready)renderComposeContext();
     if(identityChanged&&listScope)void reloadList({preferCache:true});
     if(state.conversationId!==lastId)resetOriginal();
@@ -681,9 +699,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   async function submit(retry=false){
     const c=context(),d=compose();
-    if(!c||!d||sendPending||archivedGroup())return;
+    if(!c||!d||sendPending||archivedGroup()||editor.isComposing())return;
     const editing=retry?null:d.editing,files=[...d.files];
-    let input={body:body.value,replyTo:d.replyTo,refs:d.refs,confirmationRequested:d.confirmationRequested,attachmentIds:editing?[...d.attachmentIds]:[]};
+    let input={body:state.draft||'',replyTo:d.replyTo,refs:d.refs,confirmationRequested:d.confirmationRequested,attachmentIds:editing?[...d.attachmentIds]:[]};
     const fingerprint=JSON.stringify([input,d.fileVersion]);
     let attempt=d.attempt;
     if(retry&&!attempt?.payload)return;
@@ -740,12 +758,13 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   let pickerPreferences=null;
   async function chooseReferences(){
     const c=context(),draft=compose();
-    if(!c||!draft||sendPending)return;
+    if(!c||!draft||sendPending||editor.isComposing())return;
+    const insertionRange=editor.range(),originalBody=state.draft,originalRefs=JSON.stringify(draft.refs);
     const snapshot=readBusinessData();
     if(snapshot?.roomId!==c.roomId)return;
-    const panel=openDialog('業務リンクを選択'),picker=el('section','om-picker'),chosen=createPickerSelection(draft.refs);
+    const panel=openDialog('業務リンクを選択'),picker=el('section','om-picker'),chosen=createPickerSelection();
     panel.append(picker);
-    const valid=()=>dialog.open&&picker.isConnected&&messageContextValid(c)&&compose()===draft&&!sendPending;
+    const valid=()=>dialog.open&&picker.isConnected&&messageContextValid(c)&&compose()===draft&&!sendPending&&state.draft===originalBody&&JSON.stringify(draft.refs)===originalRefs;
     const scope=JSON.stringify([c.roomId,c.personId]);
     const defaults={type:'all',sort:'updated-desc'};
     let {type,sort}=pickerPreferences?.scope===scope?pickerPreferences:defaults;
@@ -780,9 +799,11 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const feedback=el('p','om-feedback');feedback.setAttribute('role','status');
     const footer=el('div','om-picker-footer');
     const cancel=button('取消',closeDialog,'om-outline');
-    const apply=button('添付する',async()=>{
-      if(!valid()||loading||committing)return;
-      committing=true;apply.disabled=true;renderSelected();syncChecks();feedback.textContent='選択した業務データを確認しています…';
+    const apply=button('本文に挿入',()=>void applySelection(true),'om-primary');
+    const attach=button('添付する',()=>void applySelection(false),'om-outline');
+    async function applySelection(inline){
+      if(!valid()||loading||committing||!chosen.values().length)return;
+      committing=true;renderSelected();syncChecks();feedback.textContent='選択した業務データを確認しています…';
       const refs=[];
       try{
         for(const ref of chosen.values()){
@@ -793,11 +814,26 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
           refs.push(value);
         }
         if(!valid())return;
-        draft.refs=refs;renderComposeContext();closeDialog();
+        let saved=false;
+        if(inline){
+          const parts=refs.flatMap((ref,index)=>index?[{type:'text',text:'、'},{type:'reference',ref}]:[{type:'reference',ref}]);
+          saved=editor.replace(parts,insertionRange,{focus:false});
+        }else{
+          const model=readInlineDraft({body:originalBody||'',refs:draft.refs});
+          const next=serializeInlineDraft({...model,legacyRefs:[...model.legacyRefs,...refs]},c.roomId);
+          saved=commitDraftPayload(next,draft);
+        }
+        if(!saved){feedback.textContent='本文または業務リンクの上限を確認してください。下書きは保持されています。';return;}
+        notice('');
+        if(inline){
+          focusBeforeDialog=body;
+          dialog.addEventListener('close',()=>{if(messageContextValid(c)&&compose()===draft)editor.focusRange();},{once:true});
+        }
+        closeDialog();
       }catch(_){if(valid())feedback.textContent='業務データを確認できません。入力内容は保持されています。';}
-      finally{committing=false;if(valid()){apply.disabled=loading;renderSelected();syncChecks();}}
-    },'om-primary');
-    footer.append(cancel,apply);
+      finally{committing=false;if(valid()){renderSelected();syncChecks();}}
+    }
+    footer.append(cancel,attach,apply);
     picker.append(tabs,q,filters,dateRange,dateHelp,resultHead,choices,more,selectedSection,feedback,footer);
     function options(node,entries,want){
       node.replaceChildren(...entries.map(([value,label])=>{const option=el('option','',label);option.value=value;return option;}));
@@ -840,6 +876,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     function renderSelected(focusRef=null,direction=null){
       selectedTitle.textContent='選択中 '+chosen.values().length+'件 / 20件';
       clearSelection.disabled=committing||!chosen.values().length;
+      apply.disabled=attach.disabled=loading||committing||!chosen.values().length;
       selectedList.replaceChildren();
       const values=chosen.values();
       values.forEach((ref,index)=>{
@@ -885,7 +922,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     function refresh(){if(!committing)renderResults();}
     options(period.node,[['all','すべての期間'],['today','今日'],['week','今週'],['month','今月'],['custom','期間指定']],'all');
     dateRange.hidden=true;
-    renderFilters();renderSelected();renderResults();apply.disabled=true;
+    renderFilters();renderSelected();renderResults();
     q.addEventListener('input',refresh);
     for(const node of [owner.node,status.node,from,to])node.addEventListener('change',refresh);
     order.node.addEventListener('change',()=>{sort=order.node.value;remember();refresh();});
@@ -901,9 +938,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         rows.push(...batch.filter(Boolean));unavailableCount+=batch.filter(row=>!row).length;
       }
       if(!valid())return;
-      loading=false;renderFilters();renderSelected();renderResults();apply.disabled=false;
+      loading=false;renderFilters();renderSelected();renderResults();
     }catch(_){
-      if(valid()){rows=[];loading=false;renderSelected();renderResults();count.textContent='業務データを取得できません。';feedback.textContent='画面を閉じて再試行してください。';apply.disabled=true;}
+      if(valid()){rows=[];loading=false;renderSelected();renderResults();count.textContent='業務データを取得できません。';feedback.textContent='画面を閉じて再試行してください。';apply.disabled=attach.disabled=true;}
     }
   }
   function reportDialog(){const c=context();if(!c||!compose())return;const panel=openDialog('日次業務報告'),date=el('input');date.type='date';date.value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());date.setAttribute('aria-label','報告日');panel.append(date);const list=el('div','om-choice-list');panel.append(list);const supplement=el('textarea');supplement.rows=2;supplement.setAttribute('aria-label','補足');supplement.placeholder='補足事項';panel.append(supplement);let report,selectedIds=new Set();
@@ -911,7 +948,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     date.addEventListener('change',()=>{try{build();}catch(_){list.replaceChildren(el('p','','日付を確認してください。'));}});build();panel.append(button('下書きに入れる',()=>{if(!messageContextValid(c))return;const s=readBusinessData(),r=buildDailyReport({dayISO:date.value,personId:c.personId,roomId:c.roomId,tasks:s.tasks||[],schedules:s.schedules||[],resolvePerson,selectedIds:[...selectedIds],supplement:supplement.value});if(!r.withinMessageLimits){notice('報告内容が長すぎます。対象を減らしてください。');return;}compose().refs=r.refs;compose().replyTo=null;compose().editing=null;compose().attachmentIds=[];store.setDraft(r.body);renderComposeContext();closeDialog();},'om-primary'));}
   async function newConversation(){const scope=listIdentity();if(!scope)return;const panel=openDialog('新規メッセージ'),form=el('form','om-new-form'),kind=el('select'),title=el('input'),people=el('div','om-choice-list');kind.setAttribute('aria-label','会話の種類');for(const [value,text] of [['direct','1対1'],['group','グループ'],['self','自分宛て']]){const o=el('option','',text);o.value=value;kind.append(o);}title.placeholder='グループ名';title.setAttribute('aria-label','グループ名');title.maxLength=80;title.hidden=true;form.append(kind,title,people);const openingHead=panel.firstChild,users=await commands.users();if(disposed||!dialog.open||panel.firstChild!==openingHead||!sameScope(scope,listIdentity()))return;function renderPeople(){title.hidden=kind.value!=='group';people.hidden=kind.value==='self';people.replaceChildren();for(const user of users){const label=el('label','om-choice'),input=el('input');input.type=kind.value==='direct'?'radio':'checkbox';input.name='participants';input.value=user.personId;label.append(input,el('span','',user.displayName));people.append(label);}}kind.addEventListener('change',renderPeople);renderPeople();const submit=el('button','om-primary','作成する');submit.type='submit';form.append(submit);const error=el('p','om-feedback');form.append(error);form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const ids=[...people.querySelectorAll('input:checked')].map(x=>x.value);const result=kind.value==='self'?await commands.openSelf():kind.value==='direct'&&ids.length===1?await commands.openDirect(ids[0]):kind.value==='group'&&title.value.trim()?await commands.createGroup({title:title.value.trim(),invitees:ids}):{status:'invalid'};if(disposed||!sameScope(scope,listIdentity())||!form.isConnected)return;if(result?.status==='ok'){closeDialog();await reloadList();if(sameScope(scope,listIdentity()))await openConversation(result.conversationId);}else error.textContent='会話の種類と参加者を確認してください。';}finally{submit.disabled=false;}});panel.append(form);}
   // A queued scroll notification may arrive after the menu has opened. Close only for movement since opening.
-  timeline.addEventListener('scroll',()=>{if(menuAnchor&&timeline.scrollTop!==menuScrollTop)dismissMessageMenu();scheduleVisibleRead();scheduleConfirmationRefresh(150);},{passive:true});$('#om-list-search').addEventListener('input',renderList);search.addEventListener('input',()=>{query=search.value;if(query)expandHistory(true);void renderTimeline();});body.addEventListener('input',()=>{store.setDraft(body.value);});body.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}});$('[data-om=confirm]').addEventListener('change',e=>{compose().confirmationRequested=e.target.checked;});sendButton.addEventListener('click',()=>void submit());$('[data-om=refs]').addEventListener('click',chooseReferences);$('[data-om=report]').addEventListener('click',reportDialog);$('[data-om=new]').addEventListener('click',()=>void newConversation());$('[data-om=back]').addEventListener('click',()=>{shell.dataset.mobileView='list';});$('[data-om=close]').addEventListener('click',onClose);$('[data-om=list-close]').addEventListener('click',onClose);$('[data-om=settings]').addEventListener('click',conversationSettings);$('[data-om=shared]').addEventListener('click',()=>{sharedAttachmentOffset=0;shared.hidden=false;shell.dataset.shared='true';void renderShared();});$('[data-om=hide-shared]').addEventListener('click',()=>{shared.hidden=true;shell.dataset.shared='false';});$('#om-shared-filter').addEventListener('change',()=>{sharedAttachmentOffset=0;void renderShared();});$('.om-newer button').addEventListener('click',()=>{timeline.scrollTop=timeline.scrollHeight;$('.om-newer').hidden=true;});
+  timeline.addEventListener('scroll',()=>{if(menuAnchor&&timeline.scrollTop!==menuScrollTop)dismissMessageMenu();scheduleVisibleRead();scheduleConfirmationRefresh(150);},{passive:true});$('#om-list-search').addEventListener('input',renderList);search.addEventListener('input',()=>{query=search.value;if(query)expandHistory(true);void renderTimeline();});body.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&!editor.isComposing()&&e.keyCode!==229){e.preventDefault();void submit();}});$('[data-om=confirm]').addEventListener('change',e=>{compose().confirmationRequested=e.target.checked;});sendButton.addEventListener('click',()=>void submit());$('[data-om=refs]').addEventListener('click',chooseReferences);$('[data-om=report]').addEventListener('click',reportDialog);$('[data-om=new]').addEventListener('click',()=>void newConversation());$('[data-om=back]').addEventListener('click',()=>{shell.dataset.mobileView='list';});$('[data-om=close]').addEventListener('click',onClose);$('[data-om=list-close]').addEventListener('click',onClose);$('[data-om=settings]').addEventListener('click',conversationSettings);$('[data-om=shared]').addEventListener('click',()=>{sharedAttachmentOffset=0;shared.hidden=false;shell.dataset.shared='true';void renderShared();});$('[data-om=hide-shared]').addEventListener('click',()=>{shared.hidden=true;shell.dataset.shared='false';});$('#om-shared-filter').addEventListener('change',()=>{sharedAttachmentOffset=0;void renderShared();});$('.om-newer button').addEventListener('click',()=>{timeline.scrollTop=timeline.scrollHeight;$('.om-newer').hidden=true;});
   searchToggle.addEventListener('click',()=>{
     const open=shell.dataset.historyOpen!=='true';expandHistory(open);
     if(open)search.focus();else{clearHistoryQuery();void renderTimeline();}
@@ -952,5 +989,5 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     if(jump.status!=='ok'||!messageContextValid(c)){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}
     await renderTimeline();return messageContextValid(c)&&focusMessage(messageId);
   }
-  return {open:openConversation,openMessage,share,announce,lastJump:()=>lastJump,async restoreLocation(location){if(disposed||!context()||state.conversationId!==location?.conversationId||!isMessageId(location.messageId)||typeof location.query!=='string'||!Number.isFinite(location.scrollTop)||location.scrollTop<0)return false;const c=context();const jump=await loadWindow(c,location.messageId);if(jump.status!=='ok'){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}query=location.query;search.value=query;const dates=Array.isArray(location.dates)&&location.dates.length===historyDates.fields.length?location.dates:null;historyDates.fields.forEach((field,i)=>{field.value=dates?.[i]??'';});expandHistory(Boolean(query||dates?.some(Boolean)));shell.dataset.mobileView='chat';await renderTimeline();if(!messageContextValid(c))return false;if(!jump.loaded){timeline.scrollTop=location.scrollTop;const target=timeline.querySelector('[data-message-id="'+location.messageId+'"]');if(!target)return false;target.tabIndex=-1;target.focus({preventScroll:true});return true;}return focusMessage(location.messageId);},dispose(){disposed=true;clearConfirmationRows();document.removeEventListener('visibilitychange',confirmationVisibilityChanged);document.removeEventListener('pointerdown',outsideMessageMenu,true);document.removeEventListener('keydown',escapeMessageMenu,true);window.removeEventListener('resize',resizeMessageMenu);dismissMessageMenu();cancelAnimationFrame(readFrame);listGeneration++;renderGeneration++;sharedGeneration++;stopStore?.();stopList?.();if(!summaryOwner)notifications.dispose();resolver.clear?.();closeDialog();shell.remove();}};
+  return {open:openConversation,openMessage,share,announce,lastJump:()=>lastJump,async restoreLocation(location){if(disposed||!context()||state.conversationId!==location?.conversationId||!isMessageId(location.messageId)||typeof location.query!=='string'||!Number.isFinite(location.scrollTop)||location.scrollTop<0)return false;const c=context();const jump=await loadWindow(c,location.messageId);if(jump.status!=='ok'){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}query=location.query;search.value=query;const dates=Array.isArray(location.dates)&&location.dates.length===historyDates.fields.length?location.dates:null;historyDates.fields.forEach((field,i)=>{field.value=dates?.[i]??'';});expandHistory(Boolean(query||dates?.some(Boolean)));shell.dataset.mobileView='chat';await renderTimeline();if(!messageContextValid(c))return false;if(!jump.loaded){timeline.scrollTop=location.scrollTop;const target=timeline.querySelector('[data-message-id="'+location.messageId+'"]');if(!target)return false;target.tabIndex=-1;target.focus({preventScroll:true});return true;}return focusMessage(location.messageId);},dispose(){disposed=true;clearConfirmationRows();document.removeEventListener('visibilitychange',confirmationVisibilityChanged);document.removeEventListener('pointerdown',outsideMessageMenu,true);document.removeEventListener('keydown',escapeMessageMenu,true);window.removeEventListener('resize',resizeMessageMenu);dismissMessageMenu();cancelAnimationFrame(readFrame);listGeneration++;renderGeneration++;sharedGeneration++;stopStore?.();stopList?.();editor.dispose();if(!summaryOwner)notifications.dispose();resolver.clear?.();closeDialog();shell.remove();}};
 }

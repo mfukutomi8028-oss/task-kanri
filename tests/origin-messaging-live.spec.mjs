@@ -92,13 +92,13 @@ test('cloud composition clears the authorized directory on disconnect and dispos
   expect(await page.evaluate(()=>window.__liveCloudTest.handle.hideWorkspace())).toBe(true);
   expect(await page.evaluate(()=>window.__liveCloudTest.handle.showWorkspace())).toBe(true);
   await root.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
-  await expect(draft).toHaveValue('Synthetic unsent draft',{timeout:2500});
+  await expect(draft).toHaveText('Synthetic unsent draft',{timeout:2500});
   expect(await page.evaluate(()=>window.__liveCloudTest.sentRequests.length)).toBe(0);
   await root.getByRole('button',{name:'送信',exact:true}).click();
   await expect(root.getByText('送信結果を確認できません。入力内容を保持しています。')).toBeVisible();
   await page.evaluate(()=>{window.__liveCloudTest.handle.hideWorkspace();window.__liveCloudTest.handle.showWorkspace();});
   await root.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
-  await expect(draft).toHaveValue('Synthetic unsent draft');
+  await expect(draft).toHaveText('Synthetic unsent draft');
   await draft.fill('Synthetic newer draft');
   await root.getByRole('button',{name:'前回の送信を確認・再試行'}).click();
   await expect.poll(()=>page.evaluate(()=>window.__liveCloudTest.sentRequests.length)).toBe(2);
@@ -106,7 +106,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
     const {sentRequests,sentRecords}=window.__liveCloudTest;
     return {samePayload:JSON.stringify(sentRequests[0])===JSON.stringify(sentRequests[1]),records:sentRecords.size};
   })).toEqual({samePayload:true,records:1});
-  await expect(draft).toHaveValue('Synthetic newer draft');
+  await expect(draft).toHaveText('Synthetic newer draft');
   await page.evaluate(()=>{window.__liveCloudTest.handle.hideWorkspace();window.__liveCloudTest.handle.showWorkspace();});
   const watched=await page.evaluate(()=>window.__liveCloudTest.subscriptionCount());
   expect(await page.evaluate(()=>window.__liveCloudTest.handle.hideWorkspace())).toBe(true);

@@ -31,7 +31,7 @@ test('a compact mobile composer leaves room to read several recent messages', as
   await expect(timeline.locator('.om-message')).toHaveCount(1);
   await page.getByRole('button',{name:'検索を閉じる',exact:true}).click();
   await expect(timeline.locator('.om-message')).toHaveCount(6);
-  await expect(body).toHaveValue('まだ送信していない下書き');
+  await expect(body).toHaveText('まだ送信していない下書き');
 });
 
 async function exposeMobileControl(page,name){
@@ -88,7 +88,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await page.getByRole('button',{name:'送信',exact:true}).click();
     await expect(timeline.getByText('確認テスト',{exact:true})).toBeVisible();
     await exposeMobileControl(page,'入力オプション');
-    await page.getByRole('button',{name:'業務を添付',exact:true}).click();
+    await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
     await page.getByRole('button',{name:'添付する',exact:true}).click();
@@ -105,7 +105,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(page.getByRole('dialog').getByText('外来PC初期設定',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'下書きに入れる',exact:true}).click();
-    await expect(body).toHaveValue(/日次業務報告/);
+    await expect(body).toHaveText(/日次業務報告/);
     if(width<680)await page.getByRole('button',{name:'一覧',exact:true}).click();
     await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
     await exposeMobileControl(page,'入力オプション');
@@ -378,7 +378,7 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await expect(selected.getByRole('listitem')).toHaveCount(2);
     expect(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
     await picker.getByRole('button',{name:'取消',exact:true}).click();
-    await expect(body).toHaveValue('更新のない業務も含めて報告します。');
+    await expect(body).toHaveText('更新のない業務も含めて報告します。');
     await expect(page.getByRole('dialog')).toBeHidden();
   });
 }
@@ -417,3 +417,84 @@ for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
     expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth+1)).toBe(true);
   });
 }
+
+
+// Check the actual composer/store/resolver path, not only the codec.
+for(const [width,height] of [[1366,900],[320,740]]){
+  test('inline composer inserts at the selected position, retains draft, edits and sends '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html');
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'});
+    const report='1.  完了しました。\n2. 電話対応を実施しました。';
+    await body.fill(report);
+    await body.evaluate(e=>{
+      e.focus();
+      if(e instanceof HTMLTextAreaElement){e.setSelectionRange(3,3);return;}
+      const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+      s.setBaseAndExtent(e.firstChild,3,e.firstChild,3);
+    });
+    await exposeMobileControl(page,'入力オプション');
+    await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+    const picker=page.getByRole('dialog');
+    await picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true}).check();
+    await picker.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
+    await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();
+    await expect(picker).toBeHidden();
+    await expect(body).toContainText('1. 外来PC初期設定、PC初期設定手順書 完了しました。');
+    await expect(body).toContainText('2. 電話対応を実施しました。');
+    await expect(body.locator('[contenteditable=false]')).toHaveCount(2);
+    await expect(body).not.toContainText('業務リンク形式:1');
+    await page.keyboard.insertText('について');
+    await expect(body).toContainText('PC初期設定手順書について 完了しました。');
+    await page.keyboard.press('Control+z');
+    await expect(body).not.toContainText('について');
+    await page.keyboard.press('Control+Shift+z');
+    await expect(body).toContainText('PC初期設定手順書について');
+    if(width<680)await page.getByRole('button',{name:'一覧',exact:true}).click();
+    await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+    await expect(body).toHaveText('');
+    if(width<680)await page.getByRole('button',{name:'一覧',exact:true}).click();
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    await expect(body).toContainText('PC初期設定手順書について');
+    await expect(body.locator('[contenteditable=false]')).toHaveCount(2);
+    await page.getByRole('button',{name:'送信',exact:true}).click();
+    const timeline=page.getByRole('log');
+    const sent=timeline.locator('.om-message').filter({has:page.locator('.om-message-text').filter({hasText:'2. 電話対応を実施しました。'})});
+    await expect(sent.locator('.om-message-text').getByRole('button',{name:'外来PC初期設定',exact:true})).toBeEnabled();
+    await expect(sent.locator('.om-message-text').getByRole('button',{name:'PC初期設定手順書',exact:true})).toBeEnabled();
+    await expect(sent.locator('.om-reference')).toHaveCount(0);
+    await expect(body).toHaveText('');
+    await sent.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
+    await expect(body.locator('[contenteditable=false]')).toHaveCount(2);
+    await body.evaluate(e=>{
+      e.focus();const atom=e.querySelector('[contenteditable=false]'),i=[...e.childNodes].indexOf(atom);
+      const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+      s.setBaseAndExtent(e,i,e,i+1);
+    });
+    await page.keyboard.press('Backspace');
+    await expect(body.locator('[contenteditable=false]')).toHaveCount(1);
+    await page.getByRole('button',{name:'更新',exact:true}).click();
+    await expect(sent.locator('.om-message-text').getByRole('button',{name:'外来PC初期設定',exact:true})).toHaveCount(0);
+    await expect(sent.locator('.om-message-text').getByRole('button',{name:'PC初期設定手順書',exact:true})).toBeEnabled();
+    await expect(sent.locator('.om-message-text')).toContainText('電話対応を実施しました。');
+  });
+}
+
+test('inline composer treats pasted markup and typed marker strings as plain text',async({page})=>{
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('貼付検査：');
+  await body.evaluate(e=>{
+    const data=new DataTransfer();data.setData('text/plain','<b>literal</b>');data.setData('text/html','<img src=x onerror=alert(1)>');
+    e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await expect(body).toContainText('<b>literal</b>');
+  await expect(body.locator('b,img')).toHaveCount(0);
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await expect(page.getByRole('log').getByText('貼付検査：<b>literal</b>',{exact:true})).toBeVisible();
+});
