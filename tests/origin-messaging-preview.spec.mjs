@@ -743,3 +743,43 @@ test('composition inherits the selected next-input marks at a style boundary',as
   await page.getByRole('button',{name:'送信',exact:true}).click();
   await expect(page.getByRole('log').getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
 });
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('collapsible formatting tools apply and clear styles without losing text or selection '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'}),panel=page.getByRole('group',{name:'文字書式',exact:true});
+    await expect(panel).toBeHidden();
+    await body.fill('通常重要末尾');
+    await body.evaluate(e=>{e.focus();const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();s.setBaseAndExtent(e.firstChild,2,e.firstChild,4);});
+    await exposeMobileControl(page,'入力オプション');
+    const toggle=page.getByRole('button',{name:'書式',exact:true});
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    const bold=panel.getByRole('button',{name:'太字',exact:true});
+    await bold.click();await expect(bold).toHaveAttribute('aria-pressed','true');
+    const important=body.getByText('重要',{exact:true});
+    await expect(important).toHaveCSS('font-weight','700');
+    await panel.getByRole('combobox',{name:'文字色',exact:true}).selectOption('red');
+    await panel.getByRole('combobox',{name:'文字サイズ',exact:true}).selectOption('huge');
+    await panel.getByRole('combobox',{name:'フォント',exact:true}).selectOption('serif');
+    await panel.getByRole('button',{name:'下線',exact:true}).click();
+    await expect(important).toHaveCSS('font-size','24px');
+    await expect(important).toHaveCSS('text-decoration-line','underline');
+    expect(await important.evaluate(e=>getComputedStyle(e).color!==getComputedStyle(e.parentElement).color)).toBe(true);
+    expect(await important.evaluate(e=>getComputedStyle(e).fontFamily.toLowerCase().includes('serif'))).toBe(true);
+    await panel.getByRole('button',{name:'書式解除',exact:true}).click();
+    await expect(body).toHaveText('通常重要末尾');
+    await expect(body.locator('.om-format-run')).toHaveCount(0);
+    await panel.getByRole('button',{name:'元に戻す',exact:true}).click();
+    await expect(important).toHaveCSS('font-size','24px');
+    await panel.getByRole('button',{name:'やり直す',exact:true}).click();
+    await expect(body.locator('.om-format-run')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    await expect(panel).toBeHidden();
+    expect(await page.locator('html').evaluate(e=>e.scrollWidth<=innerWidth)).toBe(true);
+  });
+}
