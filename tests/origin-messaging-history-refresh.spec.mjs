@@ -116,7 +116,8 @@ test('an edit answered after an older page trimmed its row does not bring it bac
   // Edit my own row 299 and hold its response.
   await page.evaluate(()=>window.__history.holdEdits());
   await row(root,299).hover();
-  await row(root,299).getByRole('button',{name:'編集'}).click();
+  await row(root,299).locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
   await root.locator('#om-body').fill('Edited while older pages load');
   await root.locator('[data-om="send"]').click();
   await expect.poll(()=>page.evaluate(()=>window.__history.edits.length)).toBe(1);

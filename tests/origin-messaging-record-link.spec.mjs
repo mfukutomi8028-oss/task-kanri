@@ -170,7 +170,8 @@ async function openSource(page){
 async function createTaskFromMessage(page,{prepare,submit=true}={}){
   const {root,dialog}=ui(page);
   const msg=await openSource(page);
-  await msg.getByRole('button',{name:'その他',exact:true}).click();
+  await msg.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
   await dialog.getByRole('button',{name:'タスクを作成',exact:true}).click();
   const form=root.locator('#editForm[data-kind="tasks"]');
   await expect(form.locator('[name=title]')).toHaveValue(TITLE);
@@ -382,7 +383,8 @@ test('single and multi-day schedules created from a message each get their own l
   const {root,dialog}=ui(page);
   const createSchedule=async batch=>{
     const msg=await openSource(page);
-    await msg.getByRole('button',{name:'その他',exact:true}).click();
+    await msg.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await dialog.getByRole('button',{name:'予定を作成',exact:true}).click();
     const form=root.locator('#editForm[data-kind="events"]');
     await expect(form.locator('[name=title]')).toHaveValue(TITLE);
@@ -458,7 +460,8 @@ test('first release (links deferred): creating from a message is an ordinary cre
   // A single schedule and a three-day batch from the same message.
   const createSchedule=async batch=>{
     const msg=await openSource(page);
-    await msg.getByRole('button',{name:'その他',exact:true}).click();
+    await msg.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await dialog.getByRole('button',{name:'予定を作成',exact:true}).click();
     const form=root.locator('#editForm[data-kind="events"]');
     await expect(form.locator('[name=title]')).toHaveValue(TITLE);

@@ -90,7 +90,7 @@ test('opening with a warm authorized list reuses it without another directory or
   const second=await f.commands.list({preferCache:true});
   assert.deepEqual(second,first);assert.equal(f.calls.length,count);
   await f.commands.list({preferCache:true,retryUnread:true});
-  assert.ok(f.calls.length>count);assert.equal(sync.scopes.at(-1).refresh,true);
+  assert.ok(f.calls.length>count);assert.equal(sync.scopes.at(-1).options.refresh,true);
   f.change({status:'locked'});
   assert.equal((await f.commands.list({preferCache:true})).status,'locked');
  }finally{f.dispose();}
