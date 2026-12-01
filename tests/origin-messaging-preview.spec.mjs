@@ -823,3 +823,25 @@ for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
     await expect(page.getByRole('log').getByText('• 確認✅',{exact:true})).toBeVisible();
   });
 }
+
+test('composer refresh respects formatting control history and selection state',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await page.getByRole('button',{name:'書式',exact:true}).click();
+  const panel=page.getByRole('group',{name:'文字書式',exact:true}),undo=panel.getByRole('button',{name:'元に戻す',exact:true}),redo=panel.getByRole('button',{name:'やり直す',exact:true}),outdent=panel.getByRole('button',{name:'字下げ解除',exact:true});
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
+  await body.fill('確認');await body.press('End');
+  await expect(undo).toBeEnabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
+  await panel.getByRole('button',{name:'字下げ',exact:true}).click();
+  await expect(outdent).toBeEnabled();
+  await undo.click();await expect(body).toHaveText('確認');await expect(outdent).toBeDisabled();await expect(redo).toBeEnabled();
+  await page.keyboard.insertText('済');
+  await expect(body).toHaveText('確認済');await expect(redo).toBeDisabled();
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await expect(page.getByRole('log').getByText('確認済',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'書式',exact:true}).click();
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
+});

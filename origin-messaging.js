@@ -235,7 +235,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const draft=compose();
     editor.setEnabled(Boolean(draft)&&!sendPending&&!archivedGroup());
     editor.sync(draft?{owner:draft,roomId:c.roomId,body:state.draft||'',refs:draft.refs}:undefined);
-    for(const action of composer.querySelectorAll('button,input,textarea'))action.disabled=!draft||sendPending;
+    // Formatting controls derive their disabled state from the editor's
+    // selection, composition and undo/redo history, not just draft presence.
+    for(const action of composer.querySelectorAll('button,input,textarea'))if(!action.closest('.om-format-panel,[data-om=format-toggle]'))action.disabled=!draft||sendPending;
     if(!draft){notice('下書きの保持上限に達しました。別の下書きを送信または削除してください。');return;}
     if(draft.attempt?.payload){
       const retry=button('前回の送信を確認・再試行',()=>void submit(true),'om-outline');

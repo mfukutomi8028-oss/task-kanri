@@ -1,7 +1,7 @@
 // Resolve current business data through the canonical board bridge. The host
 // provides current authorization, not a saved title or the selected name alone.
 import {prepareBusinessDraftFromMessage} from './workspace-messaging-business-draft.js';
-import {inlineBodyPreview} from './workspace-messaging-inline-refs.js';
+import {inlineBodyPreview,decodeInlineBody} from './workspace-messaging-inline-refs.js';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId,projectMessagingMessage,validateRoomMessageInput,compareCursor} from './workspace-messaging-core.js';
 const unavailable=()=>({status:'unavailable'});
 const types=new Set(['task','schedule','memo']);
@@ -114,7 +114,9 @@ export async function selectSharedData(messages,{context,resolver,type=null,from
       rows.push({type:kind,title:item.filename,attachmentId,messageId:m.id,createdAt:m.createdAt});
       if(rows.length>=limitOf(limit))return result;
     }
-    if(type===null||type==='url')for(const token of m.body.match(/https?:\/\/[^\s<>"']+/gi)??[]){
+    // Use visible text, not stored style markers or opaque reference IDs.
+    // A reference atom separates URLs; a style boundary does not.
+    if(type===null||type==='url')for(const token of decodeInlineBody(m.body,m.refs).map(part=>part.type==='text'?part.text:' ').join('').match(/https?:\/\/[^\s<>"']+/gi)??[]){
       try{const url=new URL(token);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||seen.has(url.href))continue;seen.add(url.href);rows.push({type:'url',url:url.href,messageId:m.id,createdAt:m.createdAt});if(rows.length>=limitOf(limit))return result;}catch(_){}
     }
   }
