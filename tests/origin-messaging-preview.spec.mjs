@@ -622,3 +622,27 @@ test('daily report generator is retired while historical inline reports and manu
   await page.getByRole('dialog').getByRole('button',{name:'本文に挿入',exact:true}).click();
   await expect(body).toHaveText('自由記述の報告：PC初期設定手順書');
 });
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('stored rich messages project only validated styles and preserve authorized links '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?richFormatting=1&theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const timeline=page.getByRole('log'), paragraph=timeline.locator('.om-message-text').filter({hasText:'通常文：'});
+    const emphasis=paragraph.getByText('強調書式',{exact:true}), normal=paragraph.getByText('通常に戻る。',{exact:false});
+    await expect(emphasis).toBeVisible();
+    await expect(emphasis).toHaveCSS('font-weight','700');
+    await expect(emphasis).toHaveCSS('font-style','italic');
+    await expect(emphasis).toHaveCSS('text-decoration-line','underline');
+    expect(await emphasis.evaluate(e=>parseFloat(getComputedStyle(e).fontSize)>parseFloat(getComputedStyle(e.parentElement).fontSize))).toBe(true);
+    await expect(paragraph.getByText('取消書式',{exact:true})).toHaveCSS('text-decoration-line','line-through');
+    await expect(normal).not.toHaveCSS('font-style','italic');
+    await expect(paragraph.getByRole('button',{name:'外来PC初期設定',exact:true})).toBeEnabled();
+    await expect(paragraph).not.toContainText('書式:');
+    const unsafe=timeline.locator('.om-message-text').filter({hasText:'安全な強調'});
+    await expect(unsafe).toContainText('<img src=x onerror=alert(1)>');
+    await expect(unsafe.locator('img')).toHaveCount(0);
+    await expect(unsafe).not.toContainText('書式:');
+  });
+}
