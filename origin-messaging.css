@@ -90,3 +90,46 @@
 .om-message.om-pending{opacity:.85}.om-message.om-pending .om-message-meta span{font-weight:650}
 
 :root[data-theme=dark] .om-shell,.om-shell[data-theme=dark]{--om-confirm-success:#91d5ab}
+
+
+/* Shared business picker: compact rows, persistent selection, a visible
+   action bar, and no horizontal scrolling on narrow phones. */
+.om-dialog:has(.om-picker){max-width:min(780px,calc(100% - 24px))}
+.om-dialog:has(.om-picker) .om-dialog-content{gap:8px}
+.om-picker{display:grid;gap:8px;min-width:0}
+.om-picker-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;border-bottom:1px solid var(--line)}
+.om-shell .om-picker-tab{padding:6px 4px;min-height:44px;font-size:13px;color:var(--muted);border-radius:8px 8px 0 0}
+.om-shell .om-picker-tab[aria-selected=true]{background:var(--accent-bg);color:var(--accent-dark);border-bottom:2px solid var(--accent)}
+.om-picker-filters,.om-picker-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
+.om-picker-field{display:grid;gap:2px;min-width:0}
+.om-shell .om-picker-field select,.om-shell .om-picker-field input{width:100%;min-width:0;min-height:44px;padding:5px 8px;font-size:13px}
+.om-picker-muted{font-size:12px;color:var(--muted);line-height:1.45}
+.om-picker-result-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.om-picker-result-head strong{font-size:13px}
+.om-shell .om-picker-result-head button{font-size:12px;padding:4px 8px}
+.om-picker-list{max-height:min(37dvh,340px);min-height:92px;overflow:auto;align-content:start;border:1px solid var(--line);border-radius:9px;padding:2px 4px;scrollbar-width:thin}
+.om-picker-choice{min-height:48px;padding:5px 6px;gap:8px;cursor:pointer;border-bottom:1px solid var(--line-soft)}
+.om-picker-choice:last-child{border-bottom:0}
+.om-picker-choice:has(input:checked){background:var(--accent-bg)}
+.om-picker-copy{display:grid;flex:1;gap:2px;min-width:0;overflow-wrap:anywhere}
+.om-picker-copy strong{font-size:13px;font-weight:650;line-height:1.35}
+.om-picker-copy small{font-size:11px;white-space:normal}
+.om-picker-date{flex:none;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:11px}
+.om-picker-selected{border-top:1px solid var(--line);padding-top:5px;min-width:0}
+.om-picker-selected-list{display:grid;gap:3px;max-height:min(20dvh,148px);overflow:auto;margin:0;padding:0;list-style:none;scrollbar-width:thin}
+.om-picker-selected-row{display:flex;align-items:center;gap:4px;padding:3px 0}
+.om-picker-selected-row>span{flex:1;font-size:13px;overflow-wrap:anywhere;line-height:1.4}
+.om-shell .om-picker-selected-row button{min-width:44px;min-height:44px;padding:3px 5px;font-size:12px;flex:none}
+.om-picker-footer{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:8px;padding-block:6px;background:var(--paper);border-top:1px solid var(--line);z-index:1}
+@media(min-width:650px){.om-picker-filters{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:480px){
+  .om-dialog:has(.om-picker){max-width:calc(100% - 12px);max-height:calc(100dvh - 12px)}
+  .om-dialog:has(.om-picker) .om-dialog-content{padding:10px}
+  .om-picker{gap:5px}
+  .om-shell .om-picker-tab{font-size:12px;padding-inline:1px}
+  .om-picker-list{max-height:34dvh}
+  .om-picker-choice{flex-wrap:wrap;column-gap:6px;row-gap:2px}
+  .om-picker-copy{min-width:0;flex:1}
+  .om-picker-date{font-size:10px}
+  .om-picker-selected-list{max-height:16dvh}
+}
