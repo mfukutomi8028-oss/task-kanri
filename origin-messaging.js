@@ -818,7 +818,17 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
           if(!valid())return;
           const value=await resolver.shareRecord(ref,c);
           if(!valid())return;
-          if(!value){feedback.textContent='参照できない業務データがあります。選択を解除して再試行してください。';return;}
+          if(!value){
+            // Remove both the authorized projection and the selection when a
+            // fresh read no longer permits the reference. Keep the draft and
+            // all other selections intact; require explicit confirmation again.
+            const denied=key(ref);
+            rows=rows.filter(row=>key(row.ref)!==denied);
+            chosen.remove(ref);unavailableCount++;
+            renderFilters();renderResults(false);renderSelected();
+            feedback.textContent='参照できない業務データを除外しました。選択内容を確認して再試行してください。';
+            return;
+          }
           refs.push(value);
         }
         if(!valid())return;
