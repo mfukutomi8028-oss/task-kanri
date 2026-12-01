@@ -1,7 +1,6 @@
 // Origin messaging view. Storage and authorization belong to injected services.
 import {isConversationId,isMessageId,summarizeMessageConfirmation,validateRoomMessageInput} from './workspace-messaging-core.js';
 import {searchLoadedMessages,selectSharedData} from './workspace-messaging-refs.js';
-import {buildDailyReport} from './workspace-messaging-report.js';
 import {decodeInlineBody,inlineBodyPreview,readInlineDraft,serializeInlineDraft} from './workspace-messaging-inline-refs.js';
 import {createInlineComposer} from './workspace-messaging-inline-editor.js';
 import {projectPickerRow,filterSortPickerRows,createPickerSelection,pickerPeriod} from './workspace-messaging-reference-picker.js';
@@ -18,7 +17,7 @@ const newRequest=()=> 'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16))
 export function mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson,confirmations=null,personal=null,decorations=null,attachments=null,canShareRecord=null,readGroup=null,summaryOwner=null,onClose=()=>{}}){
   if(!root||!store||!session||!commands||!resolver||typeof readBusinessData!=='function'||typeof resolvePerson!=='function')throw new TypeError('Messaging view adapters required');
   const shell=el('section','om-shell');shell.setAttribute('aria-label','メッセージワークスペース');
-  shell.innerHTML=`<aside class="om-list" aria-label="会話一覧"><div class="om-list-head"><h1>メッセージ</h1><button type="button" class="om-primary" data-om="new">新規</button><button type="button" class="om-list-close om-close" data-om="list-close" aria-label="メッセージを閉じる">閉じる</button></div><p class="om-unread-total" aria-label="メッセージの未読件数" aria-live="polite"></p><p class="om-list-notice" role="status" hidden></p><label class="om-label" for="om-list-search">会話を検索</label><input id="om-list-search" type="search" autocomplete="off" placeholder="名前・グループ名"><div class="om-filters" aria-label="会話の絞り込み"></div><div class="om-conversations" aria-live="polite"></div></aside><main class="om-chat" aria-label="会話"><header class="om-chat-head"><button type="button" data-om="back" class="om-back">一覧</button><div class="om-chat-title"><h2>会話を選択</h2><p></p></div><button type="button" data-om="search-toggle" class="om-outline" aria-expanded="false" aria-controls="om-history-search">検索</button><button type="button" data-om="shared" class="om-outline">共有データ</button><button type="button" data-om="close" class="om-close" aria-label="メッセージを閉じる">閉じる</button></header><div class="om-search-bar" id="om-history-search" hidden><label for="om-message-search" class="om-label">読み込んだ履歴を検索</label><input id="om-message-search" type="search" autocomplete="off" placeholder="本文・件名"><button type="button" class="om-outline om-settings" data-om="settings" hidden>会話設定</button></div><div class="om-timeline" role="log" aria-label="メッセージ履歴" tabindex="0"></div><div class="om-newer" hidden><button type="button">新着メッセージへ</button></div><footer class="om-composer" hidden><div class="om-compose-context"></div><button type="button" data-om="compose-toggle" class="om-mobile-only om-outline" aria-label="入力オプション" aria-expanded="false" aria-controls="om-compose-tools">＋</button><label id="om-body-label" class="om-label">メッセージ本文</label><div id="om-body" role="textbox" aria-labelledby="om-body-label" aria-multiline="true" contenteditable="false" data-placeholder="メッセージを入力"></div><div class="om-compose-actions"><div id="om-compose-tools" class="om-compose-tools"><button type="button" data-om="refs" class="om-outline">業務リンク挿入</button><button type="button" data-om="report" class="om-outline">日次報告</button><label class="om-confirm"><input type="checkbox" data-om="confirm">確認依頼</label></div><span class="om-spacer"></span><button type="button" class="om-primary" data-om="send">送信</button></div><p class="om-feedback" role="status"></p></footer></main><aside class="om-shared" aria-label="共有データ" hidden><div class="om-shared-head"><h2>共有データ</h2><button type="button" class="om-outline" data-om="hide-shared" aria-label="共有データを閉じる">閉じる</button></div><label for="om-shared-filter" class="om-label">種類</label><select id="om-shared-filter"><option value="">すべて</option><option value="task">タスク</option><option value="schedule">予定</option><option value="memo">業務メモ</option><option value="url">リンク</option></select><div class="om-shared-list"></div></aside><dialog class="om-dialog" aria-labelledby="om-dialog-title"><div class="om-dialog-content"></div></dialog>`;
+  shell.innerHTML=`<aside class="om-list" aria-label="会話一覧"><div class="om-list-head"><h1>メッセージ</h1><button type="button" class="om-primary" data-om="new">新規</button><button type="button" class="om-list-close om-close" data-om="list-close" aria-label="メッセージを閉じる">閉じる</button></div><p class="om-unread-total" aria-label="メッセージの未読件数" aria-live="polite"></p><p class="om-list-notice" role="status" hidden></p><label class="om-label" for="om-list-search">会話を検索</label><input id="om-list-search" type="search" autocomplete="off" placeholder="名前・グループ名"><div class="om-filters" aria-label="会話の絞り込み"></div><div class="om-conversations" aria-live="polite"></div></aside><main class="om-chat" aria-label="会話"><header class="om-chat-head"><button type="button" data-om="back" class="om-back">一覧</button><div class="om-chat-title"><h2>会話を選択</h2><p></p></div><button type="button" data-om="search-toggle" class="om-outline" aria-expanded="false" aria-controls="om-history-search">検索</button><button type="button" data-om="shared" class="om-outline">共有データ</button><button type="button" data-om="close" class="om-close" aria-label="メッセージを閉じる">閉じる</button></header><div class="om-search-bar" id="om-history-search" hidden><label for="om-message-search" class="om-label">読み込んだ履歴を検索</label><input id="om-message-search" type="search" autocomplete="off" placeholder="本文・件名"><button type="button" class="om-outline om-settings" data-om="settings" hidden>会話設定</button></div><div class="om-timeline" role="log" aria-label="メッセージ履歴" tabindex="0"></div><div class="om-newer" hidden><button type="button">新着メッセージへ</button></div><footer class="om-composer" hidden><div class="om-compose-context"></div><button type="button" data-om="compose-toggle" class="om-mobile-only om-outline" aria-label="入力オプション" aria-expanded="false" aria-controls="om-compose-tools">＋</button><label id="om-body-label" class="om-label">メッセージ本文</label><div id="om-body" role="textbox" aria-labelledby="om-body-label" aria-multiline="true" contenteditable="false" data-placeholder="メッセージを入力"></div><div class="om-compose-actions"><div id="om-compose-tools" class="om-compose-tools"><button type="button" data-om="refs" class="om-outline">業務リンク挿入</button><label class="om-confirm"><input type="checkbox" data-om="confirm">確認依頼</label></div><span class="om-spacer"></span><button type="button" class="om-primary" data-om="send">送信</button></div><p class="om-feedback" role="status"></p></footer></main><aside class="om-shared" aria-label="共有データ" hidden><div class="om-shared-head"><h2>共有データ</h2><button type="button" class="om-outline" data-om="hide-shared" aria-label="共有データを閉じる">閉じる</button></div><label for="om-shared-filter" class="om-label">種類</label><select id="om-shared-filter"><option value="">すべて</option><option value="task">タスク</option><option value="schedule">予定</option><option value="memo">業務メモ</option><option value="url">リンク</option></select><div class="om-shared-list"></div></aside><dialog class="om-dialog" aria-labelledby="om-dialog-title"><div class="om-dialog-content"></div></dialog>`;
   root.append(shell);
   const fileEnabled=typeof attachments?.uploadAttachment==='function'&&typeof attachments?.downloadAttachment==='function';
   const $=s=>shell.querySelector(s),timeline=$('.om-timeline'),composer=$('.om-composer'),body=$('#om-body'),dialog=$('.om-dialog'),dialogContent=$('.om-dialog-content');
@@ -963,116 +962,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       if(valid()){rows=[];loading=false;renderSelected();renderResults();count.textContent='業務データを取得できません。';feedback.textContent='画面を閉じて再試行してください。';apply.disabled=attach.disabled=true;}
     }
   }
-  function reportDialog(){
-    const c=context(),draft=compose();
-    if(!c||!draft||sendPending||archivedGroup()||editor.isComposing())return;
-    const originalBody=state.draft||'',originalRefs=JSON.stringify(draft.refs);
-    const panel=openDialog('日次業務報告'),section=el('section','om-report');
-    const date=el('input');date.type='date';date.value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());date.setAttribute('aria-label','報告日');
-    const help=el('p','om-picker-muted','日次報告を現在の下書きの末尾に追加します。個別の業務は「業務リンク挿入」から追加できます。送信は行いません。');
-    const list=el('div','om-choice-list om-report-list');
-    const supplement=el('textarea');supplement.rows=3;supplement.setAttribute('aria-label','補足');supplement.placeholder='タスクに紐付かない業務や補足事項';
-    const result=el('p','om-feedback');result.setAttribute('role','status');
-    const footer=el('div','om-picker-footer');
-    const refresh=button('対象を再取得',()=>void build(),'om-outline');
-    const cancel=button('取消',closeDialog,'om-outline');
-    const apply=button('下書きに入れる',()=>void insert(),'om-primary');
-    footer.append(refresh,cancel,apply);section.append(help,date,list,supplement,result,footer);panel.append(section);
-    let generation=0,loading=false,committing=false,ready=false;
-    const selected=new Map(),rows=new Map();
-    const active=()=>dialog.open&&section.isConnected&&messageContextValid(c)&&compose()===draft&&!sendPending&&!archivedGroup();
-    const unchanged=()=>active()&&(state.draft||'')===originalBody&&JSON.stringify(draft.refs)===originalRefs;
-    function controls(){
-      date.disabled=committing;refresh.disabled=committing||loading;
-      supplement.disabled=committing;apply.disabled=loading||committing||!ready;
-      for(const row of rows.values())row.input.disabled=committing||loading;
-    }
-    function reportArgs(snapshot,extra={}){
-      if(snapshot?.roomId!==c.roomId)throw new Error('Report snapshot unavailable');
-      return {dayISO:date.value,personId:c.personId,roomId:c.roomId,tasks:snapshot.tasks||[],schedules:snapshot.schedules||[],resolvePerson,...extra};
-    }
-    async function build(){
-      if(!unchanged()||committing)return;
-      const stamp=++generation;loading=true;ready=false;selected.clear();rows.clear();list.replaceChildren();result.textContent='業務データを確認しています…';controls();
-      const valid=()=>unchanged()&&stamp===generation;
-      try{
-        const report=buildDailyReport(reportArgs(readBusinessData()));
-        const groups=[['完了タスク','task',report.completedTasks],['本日の予定（実施未確認）','schedule',report.plannedSchedules],['進行中','task',report.inProgress]];
-        let denied=0;
-        for(const [heading,type,items] of groups){
-          if(!valid())return;
-          list.append(el('h3','om-group-label',heading));let visible=0;
-          for(let i=0;i<items.length;i+=8){
-            const batch=await Promise.all(items.slice(i,i+8).map(async item=>{
-              const ref={roomId:c.roomId,type,recordId:item.id};
-              const found=await resolver.resolve(ref,c);
-              return {ref,found};
-            }));
-            if(!valid())return;
-            for(const {ref,found} of batch){
-              if(found?.status!=='available'){denied++;continue;}
-              const id=key(ref);
-              if(rows.has(id))continue;
-              const label=el('label','om-choice'),input=el('input');input.type='checkbox';input.checked=true;
-              label.append(input,el('span','',found.title));list.append(label);visible++;
-              selected.set(id,found.ref);rows.set(id,{label,input});
-              input.addEventListener('change',()=>{if(!unchanged()||committing)return;if(input.checked)selected.set(id,found.ref);else selected.delete(id);});
-            }
-          }
-          if(!visible)list.append(el('p','om-empty-small','なし'));
-        }
-        // Unknown completion dates are not sent as tasks. Count only records
-        // that are still readable by this identity.
-        let unknown=0;
-        for(let i=0;i<report.unknownCompletion.length;i+=8){
-          const found=await Promise.all(report.unknownCompletion.slice(i,i+8).map(item=>resolver.resolve({roomId:c.roomId,type:'task',recordId:item.id},c)));
-          if(!valid())return;
-          unknown+=found.filter(item=>item?.status==='available').length;
-        }
-        if(unknown)list.append(el('p','om-empty-small','完了日時不明：'+unknown+'件（集計対象外）'));
-        result.textContent=denied?'参照できない業務データは候補から除外しました。':'';
-        ready=true;
-      }catch(_){if(valid())result.textContent='日付または業務データを確認し、再取得してください。';}
-      finally{if(stamp===generation&&active()){loading=false;controls();}}
-    }
-    async function insert(){
-      if(!unchanged()||loading||committing||!ready)return;
-      committing=true;controls();result.textContent='選択した業務データを再確認しています…';
-      try{
-        const chosen=[];
-        for(const ref of selected.values()){
-          if(!unchanged())return;
-          const allowed=await resolver.shareRecord(ref,c);
-          if(!unchanged())return;
-          if(!allowed){
-            const id=key(ref);rows.get(id)?.label.remove();rows.delete(id);selected.delete(id);
-            result.textContent='参照できない業務データを除外しました。選択内容を確認して再試行してください。';return;
-          }
-          chosen.push(allowed);
-        }
-        const report=buildDailyReport(reportArgs(readBusinessData(),{selectedRefs:chosen,supplement:supplement.value}));
-        const expected=new Set(chosen.map(key)),actual=new Set(report.refs.map(key));
-        if(expected.size!==actual.size||[...expected].some(id=>!actual.has(id))){
-          ready=false;result.textContent='業務データが変更されました。「対象を再取得」から確認してください。';return;
-        }
-        if(!report.withinMessageLimits){result.textContent='報告内容が長すぎます。対象または補足を減らしてください。';return;}
-        if(!unchanged())return;
-        const current=readInlineDraft({body:originalBody,refs:draft.refs});
-        const end=current.parts.reduce((n,part)=>n+(part.type==='text'?part.text.length:1),0);
-        const generated=readInlineDraft(report);
-        const parts=end?[{type:'text',text:'\n\n'},...generated.parts]:generated.parts;
-        if(!editor.replace(parts,{start:end,end},{focus:false})){
-          result.textContent='下書きと報告を合わせた文字数・業務リンク数の上限を確認してください。下書きは保持されています。';return;
-        }
-        finishDraftInsertion(c,draft);
-      }catch(_){if(active())result.textContent='報告を追加できません。入力内容は保持されています。';}
-      finally{committing=false;if(active())controls();}
-    }
-    date.addEventListener('change',()=>void build());void build();
-  }
   async function newConversation(){const scope=listIdentity();if(!scope)return;const panel=openDialog('新規メッセージ'),form=el('form','om-new-form'),kind=el('select'),title=el('input'),people=el('div','om-choice-list');kind.setAttribute('aria-label','会話の種類');for(const [value,text] of [['direct','1対1'],['group','グループ'],['self','自分宛て']]){const o=el('option','',text);o.value=value;kind.append(o);}title.placeholder='グループ名';title.setAttribute('aria-label','グループ名');title.maxLength=80;title.hidden=true;form.append(kind,title,people);const openingHead=panel.firstChild,users=await commands.users();if(disposed||!dialog.open||panel.firstChild!==openingHead||!sameScope(scope,listIdentity()))return;function renderPeople(){title.hidden=kind.value!=='group';people.hidden=kind.value==='self';people.replaceChildren();for(const user of users){const label=el('label','om-choice'),input=el('input');input.type=kind.value==='direct'?'radio':'checkbox';input.name='participants';input.value=user.personId;label.append(input,el('span','',user.displayName));people.append(label);}}kind.addEventListener('change',renderPeople);renderPeople();const submit=el('button','om-primary','作成する');submit.type='submit';form.append(submit);const error=el('p','om-feedback');form.append(error);form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const ids=[...people.querySelectorAll('input:checked')].map(x=>x.value);const result=kind.value==='self'?await commands.openSelf():kind.value==='direct'&&ids.length===1?await commands.openDirect(ids[0]):kind.value==='group'&&title.value.trim()?await commands.createGroup({title:title.value.trim(),invitees:ids}):{status:'invalid'};if(disposed||!sameScope(scope,listIdentity())||!form.isConnected)return;if(result?.status==='ok'){closeDialog();await reloadList();if(sameScope(scope,listIdentity()))await openConversation(result.conversationId);}else error.textContent='会話の種類と参加者を確認してください。';}finally{submit.disabled=false;}});panel.append(form);}
   // A queued scroll notification may arrive after the menu has opened. Close only for movement since opening.
-  timeline.addEventListener('scroll',()=>{if(menuAnchor&&timeline.scrollTop!==menuScrollTop)dismissMessageMenu();scheduleVisibleRead();scheduleConfirmationRefresh(150);},{passive:true});$('#om-list-search').addEventListener('input',renderList);search.addEventListener('input',()=>{query=search.value;if(query)expandHistory(true);void renderTimeline();});body.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&!editor.isComposing()&&e.keyCode!==229){e.preventDefault();void submit();}});$('[data-om=confirm]').addEventListener('change',e=>{compose().confirmationRequested=e.target.checked;});sendButton.addEventListener('click',()=>void submit());$('[data-om=refs]').addEventListener('click',chooseReferences);$('[data-om=report]').addEventListener('click',reportDialog);$('[data-om=new]').addEventListener('click',()=>void newConversation());$('[data-om=back]').addEventListener('click',()=>{shell.dataset.mobileView='list';});$('[data-om=close]').addEventListener('click',onClose);$('[data-om=list-close]').addEventListener('click',onClose);$('[data-om=settings]').addEventListener('click',conversationSettings);$('[data-om=shared]').addEventListener('click',()=>{sharedAttachmentOffset=0;shared.hidden=false;shell.dataset.shared='true';void renderShared();});$('[data-om=hide-shared]').addEventListener('click',()=>{shared.hidden=true;shell.dataset.shared='false';});$('#om-shared-filter').addEventListener('change',()=>{sharedAttachmentOffset=0;void renderShared();});$('.om-newer button').addEventListener('click',()=>{timeline.scrollTop=timeline.scrollHeight;$('.om-newer').hidden=true;});
+  timeline.addEventListener('scroll',()=>{if(menuAnchor&&timeline.scrollTop!==menuScrollTop)dismissMessageMenu();scheduleVisibleRead();scheduleConfirmationRefresh(150);},{passive:true});$('#om-list-search').addEventListener('input',renderList);search.addEventListener('input',()=>{query=search.value;if(query)expandHistory(true);void renderTimeline();});body.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&!editor.isComposing()&&e.keyCode!==229){e.preventDefault();void submit();}});$('[data-om=confirm]').addEventListener('change',e=>{compose().confirmationRequested=e.target.checked;});sendButton.addEventListener('click',()=>void submit());$('[data-om=refs]').addEventListener('click',chooseReferences);$('[data-om=new]').addEventListener('click',()=>void newConversation());$('[data-om=back]').addEventListener('click',()=>{shell.dataset.mobileView='list';});$('[data-om=close]').addEventListener('click',onClose);$('[data-om=list-close]').addEventListener('click',onClose);$('[data-om=settings]').addEventListener('click',conversationSettings);$('[data-om=shared]').addEventListener('click',()=>{sharedAttachmentOffset=0;shared.hidden=false;shell.dataset.shared='true';void renderShared();});$('[data-om=hide-shared]').addEventListener('click',()=>{shared.hidden=true;shell.dataset.shared='false';});$('#om-shared-filter').addEventListener('change',()=>{sharedAttachmentOffset=0;void renderShared();});$('.om-newer button').addEventListener('click',()=>{timeline.scrollTop=timeline.scrollHeight;$('.om-newer').hidden=true;});
   searchToggle.addEventListener('click',()=>{
     const open=shell.dataset.historyOpen!=='true';expandHistory(open);
     if(open)search.focus();else{clearHistoryQuery();void renderTimeline();}

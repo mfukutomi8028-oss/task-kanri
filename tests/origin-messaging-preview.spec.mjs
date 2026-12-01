@@ -101,11 +101,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await expect(page.locator('.om-shared').getByRole('button',{name:'PC初期設定手順書',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'共有データを閉じる'}).click();
     await exposeMobileControl(page,'入力オプション');
-    await page.getByRole('button',{name:'日次報告',exact:true}).click();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByRole('dialog').getByText('外来PC初期設定',{exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'下書きに入れる',exact:true}).click();
-    await expect(body).toHaveText(/日次業務報告/);
+    await expect(page.getByRole('button',{name:'日次報告',exact:true})).toHaveCount(0);
     if(width<680)await page.getByRole('button',{name:'一覧',exact:true}).click();
     await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
     await exposeMobileControl(page,'入力オプション');
@@ -501,10 +497,10 @@ test('inline composer treats pasted markup and typed marker strings as plain tex
 
 
 for(const [width,height] of [[1366,900],[320,740]]){
-  test('daily report appends authorized inline links without replacing the free draft or attachments '+width,async({page})=>{
+  test('manual inline link insertion preserves the free draft, attachment and confirmation request '+width,async({page})=>{
     await page.setViewportSize({width,height});
     await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-    await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+    await page.goto('/test-harness/messaging-preview/index.html?referenceControls=1');
     await page.getByRole('button',{name:'システム課',exact:true}).click();
     const body=page.getByRole('textbox',{name:'メッセージ本文'});
     await body.fill('電話対応を実施。既存の下書きです。');
@@ -515,14 +511,16 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await page.getByRole('dialog').getByRole('button',{name:'添付する',exact:true}).click();
     await expect(page.locator('.om-compose-context').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
     await exposeMobileControl(page,'入力オプション');
-    await page.getByRole('button',{name:'日次報告',exact:true}).click();
+    await body.press('End');
+    await body.press('Enter');
+    await page.keyboard.insertText('追加の自由記述です。');
+    await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
     const dialog=page.getByRole('dialog');
-    await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
-    await dialog.getByRole('textbox',{name:'補足'}).fill('追加の自由記述です。');
-    await dialog.getByRole('button',{name:'下書きに入れる',exact:true}).click();
+    await dialog.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true}).check();
+    await dialog.getByRole('checkbox',{name:'外来PC設置作業',exact:true}).check();
+    await dialog.getByRole('button',{name:'本文に挿入',exact:true}).click();
     await expect(dialog).toBeHidden();
     await expect(body).toContainText('電話対応を実施。既存の下書きです。');
-    await expect(body).toContainText('日次業務報告');
     await expect(body).toContainText('追加の自由記述です。');
     await expect(body.locator('[contenteditable=false]').getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
     await expect(body.locator('[contenteditable=false]').getByText('外来PC設置作業',{exact:true})).toBeVisible();
@@ -536,27 +534,6 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await expect(sent.locator('.om-reference').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
   });
 }
-
-test('daily report rejects revoked records atomically and can be cancelled without losing the draft',async({page})=>{
-  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-  await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
-  await page.getByRole('button',{name:'システム課',exact:true}).click();
-  const body=page.getByRole('textbox',{name:'メッセージ本文'});
-  await body.fill('消してはいけない下書き');
-  await page.getByRole('button',{name:'日次報告',exact:true}).click();
-  const dialog=page.getByRole('dialog');
-  await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
-  await page.evaluate(()=>globalThis.__previewReport.deny('task','task2'));
-  await dialog.getByRole('button',{name:'下書きに入れる',exact:true}).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/参照できない業務データ/)).toBeVisible();
-  await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
-  await expect(body).toHaveText('消してはいけない下書き');
-  await page.getByRole('button',{name:'日次報告',exact:true}).click();
-  await expect(dialog.getByText('外来PC設置作業',{exact:true})).toBeVisible();
-  await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toHaveCount(0);
-});
-
 
 test('large business picker exposes every result and preserves selected records across owner filters',async({page})=>{
   await page.setViewportSize({width:320,height:740});
@@ -593,7 +570,7 @@ test('large business picker exposes every result and preserves selected records 
 
 test('revoked picker record is removed from choices and selection without modifying the existing draft',async({page})=>{
   await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-  await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+  await page.goto('/test-harness/messaging-preview/index.html?referenceControls=1');
   await page.getByRole('button',{name:'システム課',exact:true}).click();
   const body=page.getByRole('textbox',{name:'メッセージ本文'});
   await body.fill('維持する下書き');
@@ -601,7 +578,7 @@ test('revoked picker record is removed from choices and selection without modify
   const picker=page.getByRole('dialog');
   await picker.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true}).check();
   await picker.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
-  await page.evaluate(()=>globalThis.__previewReport.deny('task','task2'));
+  await page.evaluate(()=>globalThis.__previewReferences.deny('task','task2'));
   await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();
   await expect(picker).toBeVisible();
   await expect(picker.getByText(/参照できない業務データ/)).toBeVisible();
@@ -617,12 +594,12 @@ test('revoked picker record is removed from choices and selection without modify
 
 test('revoked received inline reference cannot open a detail or retain its title after activation',async({page})=>{
   await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&reportControls=1');
+  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&referenceControls=1');
   await page.getByRole('button',{name:'システム課',exact:true}).click();
   const message=page.getByRole('log').locator('.om-message-text').filter({hasText:'電話対応も実施しました。'});
   const link=message.getByRole('button',{name:'外来PC初期設定',exact:true});
   await expect(link).toBeEnabled();
-  await page.evaluate(()=>globalThis.__previewReport.deny('task','task1'));
+  await page.evaluate(()=>globalThis.__previewReferences.deny('task','task1'));
   await link.click();
   await expect(page.locator('.preview-detail')).toBeHidden();
   await expect(link).toHaveCount(0);

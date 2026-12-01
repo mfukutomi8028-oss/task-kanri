@@ -1,6 +1,6 @@
 // Resolve current business data through the canonical board bridge. The host
 // provides current authorization, not a saved title or the selected name alone.
-import {prepareBusinessDraftFromMessage} from './workspace-messaging-report.js';
+import {prepareBusinessDraftFromMessage} from './workspace-messaging-business-draft.js';
 import {inlineBodyPreview} from './workspace-messaging-inline-refs.js';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId,projectMessagingMessage,validateRoomMessageInput,compareCursor} from './workspace-messaging-core.js';
 const unavailable=()=>({status:'unavailable'});
