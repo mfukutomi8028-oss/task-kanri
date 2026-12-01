@@ -71,3 +71,78 @@ test('safe preview retains human text without exposing reference identity or mar
   assert.equal(preview(body,refs),'A \uff3b\u696d\u52d9\u30ea\u30f3\u30af\uff3d B');
   assert.equal(preview('plain body',refs),'plain body');
 });
+
+
+// Editor offsets are UTF-16 text units and one unit per atomic reference.
+// Expectations are independent of the stored marker format.
+const atom=ref=>({type:'reference',ref});
+const readDraft=(...args)=>{assert.equal(typeof codec.readInlineDraft,'function','draft projection must be implemented');return codec.readInlineDraft(...args);};
+const editDraft=(...args)=>{assert.equal(typeof codec.replaceInlineDraftRange,'function','atomic range editing must be implemented');return codec.replaceInlineDraftRange(...args);};
+const serializeDraft=(...args)=>{assert.equal(typeof codec.serializeInlineDraft,'function','draft serialization must be implemented');return codec.serializeInlineDraft(...args);};
+
+test('draft projection separates atomic links from legacy reference cards',()=>{
+  const draft=readDraft({body:encode([text('前'),link(1),text('後')],refs),refs});
+  assert.deepEqual(draft,{parts:[text('前'),atom(refs[1]),text('後')],legacyRefs:[refs[0],refs[2]]});
+});
+
+test('insert multiple links in selection order at an arbitrary caret, retaining unrelated text',()=>{
+  const draft={parts:[text('1.  完了\n2. 電話対応')],legacyRefs:[]};
+  const result=editDraft(draft,{start:3,end:3,insert:[atom(refs[1]),text(' / '),atom(refs[0])]},'test-room');
+  assert.deepEqual(result.draft,{parts:[text('1. '),atom(refs[1]),text(' / '),atom(refs[0]),text(' 完了\n2. 電話対応')],legacyRefs:[]});
+  assert.equal(result.caret,8);
+  assert.deepEqual(result.payload.refs,[refs[1],refs[0]]);
+  assert.deepEqual(decode(result.payload.body,result.payload.refs),[text('1. '),link(0),text(' / '),link(1),text(' 完了\n2. 電話対応')]);
+});
+
+test('replacing a selection deletes only covered atomic links and retains unconsumed legacy refs',()=>{
+  const draft={parts:[text('A'),atom(refs[0]),text('B'),atom(refs[1]),text('C')],legacyRefs:[refs[2]]};
+  const result=editDraft(draft,{start:1,end:3,insert:[text('修正')]},'test-room');
+  assert.deepEqual(result.draft,{parts:[text('A修正'),atom(refs[1]),text('C')],legacyRefs:[refs[2]]});
+  assert.equal(result.caret,3);
+  assert.deepEqual(result.payload.refs,[refs[1],refs[2]]);
+});
+
+test('deleting one repeated link retains its reference until the last occurrence is removed',()=>{
+  const draft={parts:[atom(refs[0]),text('x'),atom(refs[0])],legacyRefs:[]};
+  const first=editDraft(draft,{start:0,end:1,insert:[]},'test-room');
+  assert.deepEqual(first.payload.refs,[refs[0]]);
+  assert.deepEqual(first.draft.parts,[text('x'),atom(refs[0])]);
+  const last=editDraft(first.draft,{start:1,end:2,insert:[]},'test-room');
+  assert.deepEqual(last.payload,{body:'x',refs:[]});
+});
+
+test('typed marker-like text is escaped, not interpreted as another authorized link',()=>{
+  const literal=PREFIX+marker('task','same')+' <b>literal</b>';
+  const result=serializeDraft({parts:[text(literal),atom(refs[0])],legacyRefs:[]},'test-room');
+  assert.deepEqual(decode(result.body,result.refs),[text(literal),link(0)]);
+  assert.deepEqual(readDraft(result).parts,[text(literal),atom(refs[0])]);
+});
+
+test('UTF-16 caret offsets preserve complete surrogate pairs and reject split emoji',()=>{
+  const draft={parts:[text('A😀B')],legacyRefs:[]};
+  assert.throws(()=>editDraft(draft,{start:2,end:2,insert:[atom(refs[0])]},'test-room'),TypeError);
+  const result=editDraft(draft,{start:3,end:3,insert:[atom(refs[0])]},'test-room');
+  assert.deepEqual(result.draft.parts,[text('A😀'),atom(refs[0]),text('B')]);
+  assert.equal(result.caret,4);
+});
+
+test('invalid ranges, foreign refs, and encoded length or count overflow are rejected without mutation',()=>{
+  const draft={parts:[text('x'.repeat(6000))],legacyRefs:[]};
+  const before=JSON.stringify(draft);
+  assert.throws(()=>editDraft(draft,{start:6000,end:6000,insert:[atom(refs[0])]},'test-room'),TypeError);
+  assert.throws(()=>editDraft(draft,{start:-1,end:1,insert:[]},'test-room'),TypeError);
+  assert.throws(()=>editDraft(draft,{start:0,end:6001,insert:[]},'test-room'),TypeError);
+  assert.throws(()=>serializeDraft({parts:[atom(ref('task','foreign','other'))],legacyRefs:[]},'test-room'),TypeError);
+  const twenty={parts:[],legacyRefs:Array.from({length:20},(_,i)=>ref('task','r'+i))};
+  assert.throws(()=>editDraft(twenty,{start:0,end:0,insert:[atom(ref('memo','extra'))]},'test-room'),TypeError);
+  assert.equal(JSON.stringify(draft),before);
+  assert.equal(twenty.legacyRefs.length,20);
+  assert.deepEqual(serializeDraft({parts:[],legacyRefs:[]},'test-room'),{body:'',refs:[]});
+});
+
+test('moving a legacy reference into the body does not duplicate it in the payload or cards',()=>{
+  const draft={parts:[text('確認: ')],legacyRefs:[refs[0],refs[2]]};
+  const result=editDraft(draft,{start:4,end:4,insert:[atom(refs[0])]},'test-room');
+  assert.deepEqual(result.payload.refs,[refs[0],refs[2]]);
+  assert.deepEqual(readDraft(result.payload),{parts:[text('確認: '),atom(refs[0])],legacyRefs:[refs[2]]});
+});

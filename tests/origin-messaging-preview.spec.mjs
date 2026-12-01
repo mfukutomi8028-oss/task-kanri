@@ -390,7 +390,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
     await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&theme='+theme);
     await page.getByRole('button',{name:'システム課',exact:true}).click();
     const timeline=page.getByRole('log');
-    const message=timeline.locator('.om-message').filter({hasText:'電話対応も実施しました。'});
+    const message=timeline.locator('.om-message').filter({has:page.locator('.om-message-text').filter({hasText:'電話対応も実施しました。'})});
     const paragraph=message.locator('.om-message-text');
     const task=paragraph.getByRole('button',{name:'外来PC初期設定',exact:true});
     const memo=paragraph.getByRole('button',{name:'PC初期設定手順書',exact:true});
