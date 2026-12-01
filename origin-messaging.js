@@ -2,6 +2,7 @@
 import {isConversationId,isMessageId,summarizeMessageConfirmation,validateRoomMessageInput} from './workspace-messaging-core.js';
 import {searchLoadedMessages,selectSharedData} from './workspace-messaging-refs.js';
 import {buildDailyReport} from './workspace-messaging-report.js';
+import {projectPickerRow,filterSortPickerRows,createPickerSelection,pickerPeriod} from './workspace-messaging-reference-picker.js';
 import {messagingReactionTypes} from './workspace-messaging-shared.js';
 import {createMessagingNotificationAdapter} from './workspace-messaging-notifications.js';
 import {messagingFileAccept,prepareMessagingFiles,selectMessagingFiles,uploadMessagingFiles} from './workspace-messaging-file-draft.js';
@@ -689,8 +690,176 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       }else notice(editing?'保存できませんでした。入力内容は保持されています。':'送信結果を確認できません。入力内容を保持しています。'+(retry?' 解消しない場合は管理者へご連絡ください。':''));
     }finally{sendPending=false;renderComposeContext();if(!editing){if(outgoing&&!outgoing.id)outgoing=null;void renderTimeline();}}
   }
-  async function chooseReferences(){const c=context();if(!c||!compose())return;const snapshot=readBusinessData();if(snapshot?.roomId!==c.roomId)return;const panel=openDialog('業務データを添付'),q=el('input');q.type='search';q.placeholder='件名で検索';q.setAttribute('aria-label','業務データを検索');panel.append(q);const choices=el('div','om-choice-list'),chosen=new Map(compose().refs.map(r=>[key(r),r]));panel.append(choices);const candidates=[['task',snapshot.tasks],['schedule',snapshot.schedules],['memo',snapshot.memos]].flatMap(([type,items])=>(items||[]).map(item=>({roomId:c.roomId,type,recordId:item.id})));const rows=[];for(const ref of candidates){const resolved=await resolver.resolve(ref,c);if(resolved.status==='available')rows.push({title:resolved.title,ref});}if(!dialog.open||!messageContextValid(c)||!choices.isConnected)return;
-    function render(){const needle=q.value.trim().toLocaleLowerCase();choices.replaceChildren();for(const {title,ref} of rows.filter(r=>String(r.title).toLocaleLowerCase().includes(needle))){const label=el('label','om-choice');const checkbox=el('input');checkbox.type='checkbox';checkbox.checked=chosen.has(key(ref));checkbox.setAttribute('aria-label',title);checkbox.addEventListener('change',()=>{if(checkbox.checked)chosen.set(key(ref),ref);else chosen.delete(key(ref));});label.append(checkbox,el('span','',title),el('small','',labels[ref.type]));choices.append(label);}}q.addEventListener('input',render);render();const error=el('p','om-feedback');error.setAttribute('role','status');panel.append(error,button('添付する',async()=>{if(!messageContextValid(c))return;if(chosen.size>20){error.textContent='業務データは20件まで添付できます。選択を減らしてください。';return;}const refs=[];for(const ref of chosen.values()){const value=await resolver.shareRecord(ref,c);if(value)refs.push(value);}if(!messageContextValid(c))return;compose().refs=refs;renderComposeContext();closeDialog();},'om-primary'));}
+  // Remember only harmless display preferences in this mounted identity.
+  let pickerPreferences=null;
+  async function chooseReferences(){
+    const c=context(),draft=compose();
+    if(!c||!draft||sendPending)return;
+    const snapshot=readBusinessData();
+    if(snapshot?.roomId!==c.roomId)return;
+    const panel=openDialog('業務リンクを選択'),picker=el('section','om-picker'),chosen=createPickerSelection(draft.refs);
+    panel.append(picker);
+    const valid=()=>dialog.open&&picker.isConnected&&messageContextValid(c)&&compose()===draft&&!sendPending;
+    const scope=JSON.stringify([c.roomId,c.personId]);
+    const defaults={type:'all',sort:'updated-desc'};
+    let {type,sort}=pickerPreferences?.scope===scope?pickerPreferences:defaults;
+    let rows=[],loading=true,committing=false,unavailableCount=0,pageSize=60;
+    const tabs=el('div','om-picker-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','業務データの種類');
+    const kinds=[['all','すべて'],['task','タスク'],['schedule','予定'],['memo','業務メモ']];
+    const q=el('input');q.type='search';q.placeholder='件名・担当者で検索';q.setAttribute('aria-label','業務データを検索');
+    const filters=el('div','om-picker-filters');
+    function selectField(name){
+      const label=el('label','om-picker-field');label.append(el('span','om-label',name));
+      const node=el('select');node.setAttribute('aria-label',name);label.append(node);filters.append(label);return {node,label};
+    }
+    const owner=selectField('担当者・更新者'),status=selectField('状態'),period=selectField('期間'),order=selectField('並び替え');
+    const dateRange=el('div','om-picker-dates');
+    function dateField(name){
+      const label=el('label','om-picker-field');label.append(el('span','om-label',name));
+      const node=el('input');node.type='date';node.setAttribute('aria-label',name);label.append(node);dateRange.append(label);return node;
+    }
+    const from=dateField('開始日'),to=dateField('終了日');
+    const dateHelp=el('p','om-picker-muted');
+    const resultHead=el('div','om-picker-result-head'),count=el('span','om-picker-muted');
+    count.setAttribute('role','status');
+    const clear=button('絞り込み解除',()=>{q.value='';owner.node.value='';status.node.value='all';period.node.value='all';from.value='';to.value='';sort='updated-desc';order.node.value=sort;dateRange.hidden=true;remember();refresh();},'om-outline');
+    resultHead.append(count,clear);
+    const choices=el('div','om-choice-list om-picker-list');choices.id='om-picker-results';choices.setAttribute('role','tabpanel');
+    const more=button('さらに表示',()=>{pageSize+=60;renderResults(false);},'om-outline');
+    const selectedSection=el('section','om-picker-selected'),selectedHead=el('div','om-picker-result-head'),selectedTitle=el('strong','','選択中 0件');
+    const clearSelection=button('全解除',()=>{chosen.clear();renderSelected();syncChecks();},'om-outline');
+    selectedHead.append(selectedTitle,clearSelection);
+    const selectedList=el('ol','om-picker-selected-list');selectedList.setAttribute('aria-label','選択済みの業務データ');
+    selectedSection.append(selectedHead,selectedList);
+    const feedback=el('p','om-feedback');feedback.setAttribute('role','status');
+    const footer=el('div','om-picker-footer');
+    const cancel=button('取消',closeDialog,'om-outline');
+    const apply=button('添付する',async()=>{
+      if(!valid()||loading||committing)return;
+      committing=true;apply.disabled=true;feedback.textContent='選択した業務データを確認しています…';
+      const refs=[];
+      try{
+        for(const ref of chosen.values()){
+          if(!valid())return;
+          const value=await resolver.shareRecord(ref,c);
+          if(!valid())return;
+          if(!value){feedback.textContent='参照できない業務データがあります。選択を解除して再試行してください。';return;}
+          refs.push(value);
+        }
+        if(!valid())return;
+        draft.refs=refs;renderComposeContext();closeDialog();
+      }catch(_){if(valid())feedback.textContent='業務データを確認できません。入力内容は保持されています。';}
+      finally{committing=false;if(valid())apply.disabled=loading;}
+    },'om-primary');
+    footer.append(cancel,apply);
+    picker.append(tabs,q,filters,dateRange,dateHelp,resultHead,choices,more,selectedSection,feedback,footer);
+    function options(node,entries,want){
+      node.replaceChildren(...entries.map(([value,label])=>{const option=el('option','',label);option.value=value;return option;}));
+      node.value=entries.some(([value])=>value===want)?want:entries[0][0];
+    }
+    function remember(){pickerPreferences={scope,type,sort};}
+    function sortOptions(){
+      const base=[['updated-desc','更新が新しい順'],['updated-asc','更新が古い順'],['created-desc','作成が新しい順'],['created-asc','作成が古い順'],['title','件名順']];
+      if(type!=='memo')base.push(['date-asc',type==='task'?'期限が近い順':type==='schedule'?'予定日が近い順':'業務日付が近い順'],['date-desc',type==='task'?'期限が遠い順':type==='schedule'?'予定日が遠い順':'業務日付が遠い順']);
+      if(type==='task')base.push(['priority','優先度が高い順']);
+      return base;
+    }
+    function renderFilters(){
+      const subset=rows.filter(row=>type==='all'||row.ref.type===type);
+      const people=[...new Set(subset.map(row=>row.assignee).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
+      const currentUser=snapshot.currentUser;
+      const peopleOptions=[['','全員'],...people.map(name=>[name,name===currentUser?name+'（自分）':name])];
+      options(owner.node,peopleOptions,owner.node.value);
+      owner.label.firstElementChild.textContent=type==='memo'?'更新者':type==='all'?'担当者・更新者':'担当者';
+      const statuses=[...new Set(rows.filter(row=>row.ref.type==='task').map(row=>row.status).filter(Boolean))];
+      status.label.hidden=type!=='task';
+      options(status.node,[['all','全状態'],['未完了','未完了'],...statuses.filter(v=>v!=='未完了').map(v=>[v,v])],type==='task'?status.node.value:'all');
+      options(order.node,sortOptions(),sort);sort=order.node.value;
+      const periodLabel=type==='task'?'タスクの期限日':type==='schedule'?'予定日（期間が重なる予定を含む）':type==='memo'?'業務メモの更新日':'タスク期限・予定日・メモ更新日';
+      dateHelp.textContent='期間の基準：'+periodLabel+'。日付不明の項目は期間指定時のみ対象外です。';
+    }
+    function changeType(value,focus=false){
+      type=value;for(const node of tabs.children){const active=node.dataset.type===type;node.setAttribute('aria-selected',String(active));node.tabIndex=active?0:-1;if(active&&focus)node.focus();}
+      status.node.value='all';owner.node.value='';renderFilters();remember();refresh();
+    }
+    for(const [value,label] of kinds){
+      const node=button(label,()=>changeType(value),'om-picker-tab');node.dataset.type=value;node.id='om-picker-tab-'+value;node.setAttribute('role','tab');node.setAttribute('aria-controls',choices.id);node.setAttribute('aria-selected',String(type===value));node.tabIndex=type===value?0:-1;tabs.append(node);
+    }
+    tabs.addEventListener('keydown',event=>{
+      const index=kinds.findIndex(([v])=>v===type);
+      let next=event.key==='ArrowRight'?(index+1)%kinds.length:event.key==='ArrowLeft'?(index+kinds.length-1)%kinds.length:event.key==='Home'?0:event.key==='End'?kinds.length-1:null;
+      if(next!==null){event.preventDefault();changeType(kinds[next][0],true);}
+    });
+    function syncChecks(){for(const input of choices.querySelectorAll('input[type=checkbox]')){input.checked=chosen.has(rows.find(row=>key(row.ref)===input.value)?.ref);input.disabled=committing;}}
+    function renderSelected(focusRef=null,direction=null){
+      selectedTitle.textContent='選択中 '+chosen.values().length+'件 / 20件';
+      clearSelection.disabled=committing||!chosen.values().length;
+      selectedList.replaceChildren();
+      const values=chosen.values();
+      values.forEach((ref,index)=>{
+        const row=rows.find(r=>key(r.ref)===key(ref)),name=row?.title||'参照できない業務データ',item=el('li','om-picker-selected-row');
+        item.append(el('span','',name));
+        for(const [delta,caption,label] of [[-1,'↑','上へ'],[1,'↓','下へ']]){
+          const move=button(caption,()=>{if(committing)return;chosen.move(ref,delta);renderSelected(ref,delta);},'om-outline');
+          move.setAttribute('aria-label',name+'を'+label);move.disabled=committing||index+delta<0||index+delta>=values.length;item.append(move);
+          if(focusRef&&key(focusRef)===key(ref)&&direction===delta&&!move.disabled)queueMicrotask(()=>{if(move.isConnected)move.focus();});
+        }
+        const remove=button('解除',()=>{if(committing)return;chosen.remove(ref);renderSelected();syncChecks();},'om-outline');
+        remove.setAttribute('aria-label',name+'を解除');remove.disabled=committing;item.append(remove);selectedList.append(item);
+      });
+    }
+    function readPeriod(){
+      if(period.node.value==='custom')return {from:from.value,to:to.value};
+      return pickerPeriod(period.node.value);
+    }
+    function renderResults(reset=true){
+      if(!valid())return;
+      if(reset){pageSize=60;choices.scrollTop=0;}
+      choices.setAttribute('aria-labelledby','om-picker-tab-'+type);
+      choices.replaceChildren();
+      const range=readPeriod();
+      if(period.node.value==='custom'&&(!range.from||!range.to||range.from>range.to)){
+        count.textContent='開始日と終了日を指定してください。';more.hidden=true;return;
+      }
+      const filtered=filterSortPickerRows(rows,{type,query:q.value,assignee:owner.node.value,status:type==='task'?status.node.value:'all',period:range,sort});
+      count.textContent=loading?'業務データを確認中…':filtered.length+'件'+(unavailableCount?'（参照できない項目は除外）':'');
+      if(!filtered.length)choices.append(el('p','om-empty-small',loading?'閲覧権限を確認しています…':'一致する業務データがありません。'));
+      for(const row of filtered.slice(0,pageSize)){
+        const label=el('label','om-choice om-picker-choice'),checkbox=el('input');checkbox.type='checkbox';checkbox.value=key(row.ref);checkbox.checked=chosen.has(row.ref);checkbox.disabled=committing;checkbox.setAttribute('aria-label',row.title);
+        const copy=el('div','om-picker-copy');copy.append(el('strong','',row.title),el('small','',[labels[row.ref.type],row.assignee,row.status,row.priority?row.priority+'優先度':''].filter(Boolean).join(' · ')));
+        label.append(checkbox,copy,el('small','om-picker-date',row.day||'日付なし'));
+        checkbox.addEventListener('change',()=>{
+          if(!valid()||committing)return;
+          if(checkbox.checked&&!chosen.add(row.ref)){checkbox.checked=false;feedback.textContent='業務データは20件まで選択できます。';return;}
+          if(!checkbox.checked)chosen.remove(row.ref);feedback.textContent='';renderSelected();
+        });choices.append(label);
+      }
+      more.hidden=filtered.length<=pageSize;more.textContent='さらに表示（残り '+Math.max(0,filtered.length-pageSize)+'件）';
+    }
+    function refresh(){if(!committing)renderResults();}
+    options(period.node,[['all','すべての期間'],['today','今日'],['week','今週'],['month','今月'],['custom','期間指定']],'all');
+    dateRange.hidden=true;
+    renderFilters();renderSelected();renderResults();apply.disabled=true;
+    q.addEventListener('input',refresh);
+    for(const node of [owner.node,status.node,from,to])node.addEventListener('change',refresh);
+    order.node.addEventListener('change',()=>{sort=order.node.value;remember();refresh();});
+    period.node.addEventListener('change',()=>{dateRange.hidden=period.node.value!=='custom';refresh();});
+    const candidates=[['task',snapshot.tasks],['schedule',snapshot.schedules],['memo',snapshot.memos]].flatMap(([type,items])=>(Array.isArray(items)?items:[]).map(item=>({item,ref:{roomId:c.roomId,type,recordId:item.id}})));
+    try{
+      // Authorization checks are local-bridge reads. Limit fan-out, and discard
+      // results if the conversation, identity or draft changes during selection.
+      for(let i=0;i<candidates.length;i+=8){
+        if(!valid())return;
+        const batch=await Promise.all(candidates.slice(i,i+8).map(async ({item,ref})=>projectPickerRow(item,ref,await resolver.resolve(ref,c))));
+        if(!valid())return;
+        rows.push(...batch.filter(Boolean));unavailableCount+=batch.filter(row=>!row).length;
+      }
+      if(!valid())return;
+      loading=false;renderFilters();renderSelected();renderResults();apply.disabled=false;
+    }catch(_){
+      if(valid()){rows=[];loading=false;renderSelected();renderResults();count.textContent='業務データを取得できません。';feedback.textContent='画面を閉じて再試行してください。';apply.disabled=true;}
+    }
+  }
   function reportDialog(){const c=context();if(!c||!compose())return;const panel=openDialog('日次業務報告'),date=el('input');date.type='date';date.value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());date.setAttribute('aria-label','報告日');panel.append(date);const list=el('div','om-choice-list');panel.append(list);const supplement=el('textarea');supplement.rows=2;supplement.setAttribute('aria-label','補足');supplement.placeholder='補足事項';panel.append(supplement);let report,selectedIds=new Set();
     function build(){const s=readBusinessData();if(s?.roomId!==c.roomId)return;report=buildDailyReport({dayISO:date.value,personId:c.personId,roomId:c.roomId,tasks:s.tasks||[],schedules:s.schedules||[],resolvePerson});list.replaceChildren();selectedIds=new Set();for(const [title,items] of [['完了タスク',report.completedTasks],['本日の予定（実施未確認）',report.plannedSchedules],['進行中',report.inProgress]]){list.append(el('h3','om-group-label',title));for(const item of items){selectedIds.add(item.id);const label=el('label','om-choice'),input=el('input');input.type='checkbox';input.checked=true;input.addEventListener('change',()=>{if(input.checked)selectedIds.add(item.id);else selectedIds.delete(item.id);});label.append(input,el('span','',item.title));list.append(label);}}if(report.unknownCompletion.length)list.append(el('p','om-empty-small','完了日時不明：'+report.unknownCompletion.length+'件（集計対象外）'));}
     date.addEventListener('change',()=>{try{build();}catch(_){list.replaceChildren(el('p','','日付を確認してください。'));}});build();panel.append(button('下書きに入れる',()=>{if(!messageContextValid(c))return;const s=readBusinessData(),r=buildDailyReport({dayISO:date.value,personId:c.personId,roomId:c.roomId,tasks:s.tasks||[],schedules:s.schedules||[],resolvePerson,selectedIds:[...selectedIds],supplement:supplement.value});if(!r.withinMessageLimits){notice('報告内容が長すぎます。対象を減らしてください。');return;}compose().refs=r.refs;compose().replyTo=null;compose().editing=null;compose().attachmentIds=[];store.setDraft(r.body);renderComposeContext();closeDialog();},'om-primary'));}
