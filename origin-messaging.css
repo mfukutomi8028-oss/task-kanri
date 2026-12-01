@@ -169,3 +169,10 @@
   .om-shell .om-composer #om-body{height:auto;min-height:44px;max-height:96px;resize:none;overflow:auto}
   .om-picker-footer{flex-wrap:wrap}
 }
+
+
+/* Daily report is an optional template using the same compact modal controls. */
+.om-report{display:grid;gap:8px;min-width:0}
+.om-report-list{max-height:min(38dvh,360px);overflow:auto}
+.om-report-list .om-group-label{margin-top:6px}
+.om-report textarea{min-height:76px}
