@@ -133,3 +133,19 @@
   .om-picker-date{font-size:10px}
   .om-picker-selected-list{max-height:16dvh}
 }
+
+
+/* Inline references have the message's own text metrics. Long Japanese titles
+   wrap rather than forcing the compact bubble or mobile viewport wider.
+   Real buttons preserve keyboard/touch activation without arbitrary hrefs. */
+.om-shell .om-message-text .om-inline-reference{
+  display:inline;min-width:0;min-height:0;max-width:100%;
+  margin:0;padding:0;border:0;border-radius:2px;background:transparent;
+  font:inherit;line-height:inherit;color:var(--accent-dark);
+  text-decoration:underline;text-underline-offset:.15em;text-decoration-thickness:1px;
+  white-space:normal;overflow-wrap:anywhere;vertical-align:baseline;cursor:pointer
+}
+.om-shell .om-message-text .om-inline-reference:hover:not(:disabled){background:var(--hover);color:var(--accent-dark)}
+.om-shell .om-message-text .om-inline-reference:active:not(:disabled){background:var(--accent-bg)}
+.om-shell .om-message-text .om-inline-reference:disabled{opacity:1;color:var(--muted);text-decoration:none;cursor:default}
+.om-shell .om-message-text .om-inline-reference:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

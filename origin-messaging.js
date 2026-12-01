@@ -2,6 +2,7 @@
 import {isConversationId,isMessageId,summarizeMessageConfirmation,validateRoomMessageInput} from './workspace-messaging-core.js';
 import {searchLoadedMessages,selectSharedData} from './workspace-messaging-refs.js';
 import {buildDailyReport} from './workspace-messaging-report.js';
+import {decodeInlineBody,inlineBodyPreview} from './workspace-messaging-inline-refs.js';
 import {projectPickerRow,filterSortPickerRows,createPickerSelection,pickerPeriod} from './workspace-messaging-reference-picker.js';
 import {messagingReactionTypes} from './workspace-messaging-shared.js';
 import {createMessagingNotificationAdapter} from './workspace-messaging-notifications.js';
@@ -179,7 +180,38 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     return true;
   }
   function renderHeader(){const c=selected();$('.om-chat-title h2').textContent=c?.title||'会話を選択';$('.om-chat-title p').textContent=c?.kind==='group'?(c.memberCount||0)+'人のグループ':c?.kind==='self'?'自分だけのメッセージ':c?'個人メッセージ':'';$('[data-om=shared]').disabled=!c;searchToggle.disabled=!c;historyBar.hidden=!c||shell.dataset.historyOpen!=='true';const settings=$('[data-om=settings]');settings.hidden=!personal;settings.disabled=!c||state.status!=='ready';composer.hidden=!context()||archivedGroup();}
-  function refButton(ref,c,location){const b=button(labels[ref.type]||'業務データ',()=>void resolver.open(ref,c,{...location,scrollTop:timeline.scrollTop,query}),'om-reference');b.disabled=true;const stamp=renderGeneration;void resolver.resolve(ref,c).then(result=>{if(!b.isConnected||stamp!==renderGeneration||!messageContextValid(c))return;if(result.status==='available'){b.replaceChildren(el('span','om-reference-type',labels[ref.type]),el('strong','',result.title),el('small','',result.currentState||''));b.disabled=false;}else b.textContent='参照できない業務データ';});return b;}
+  // Cards and inline links use the same authorized record resolver. Inline
+  // positions do not create another attachment card for the same reference.
+  function refButton(ref,c,location,{inline=false,message=null}={}){
+    const stamp=renderGeneration;
+    const current=()=>b.isConnected&&stamp===renderGeneration&&messageContextValid(c)&&(!message||currentMessage(message,c));
+    const unavailable=()=>{b.textContent='参照できない業務データ';b.disabled=true;};
+    let opening=false;
+    const b=button(inline?'業務リンクを確認中…':labels[ref.type]||'業務データ',async()=>{
+      if(!current()||opening||b.disabled)return;
+      opening=true;
+      try{
+        const opened=await resolver.open(ref,c,{...location,scrollTop:timeline.scrollTop,query,dates:historyDates.fields.map(field=>field.value)});
+        if(!opened&&current()){
+          unavailable();
+          // An open may fail for a reason other than denial. A fresh authorized
+          // read can restore the title; never leave an unverified title visible.
+          const result=await resolver.resolve(ref,c);
+          if(current())show(result);
+        }
+      }catch(_){if(current())unavailable();}
+      finally{opening=false;}
+    },inline?'om-inline-reference':'om-reference');
+    b.disabled=true;
+    function show(result){
+      if(result?.status!=='available'||typeof result.title!=='string'||!result.title.trim()){unavailable();return;}
+      if(inline)b.textContent=result.title;
+      else b.replaceChildren(el('span','om-reference-type',labels[ref.type]),el('strong','',result.title),el('small','',result.currentState||''));
+      b.disabled=false;
+    }
+    void resolver.resolve(ref,c).then(result=>{if(current())show(result);}).catch(()=>{if(current())unavailable();});
+    return b;
+  }
   function renderComposeContext(){
     const c=context(),node=$('.om-compose-context');node.replaceChildren();
     if(!c)return;
@@ -399,7 +431,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     return choices;
   }
   function messageActions(m,c){
-    const panel=openDialog('メッセージの操作'),content=el('div','om-message-options');panel.append(el('p','om-option-excerpt',Array.from(m.body||'業務データを共有').slice(0,120).join('')),content);
+    const panel=openDialog('メッセージの操作'),content=el('div','om-message-options');panel.append(el('p','om-option-excerpt',Array.from(inlineBodyPreview(m.body,m.refs)||'業務データを共有').slice(0,120).join('')),content);
     const scope={...c,messageId:m.id};
     const current=()=>dialog.open&&content.isConnected&&state.status==='ready'&&messageContextValid(c)&&state.messages.some(x=>x.id===m.id&&x.revision===m.revision&&x.deletedAt==null);
     function section(title){const node=el('section','om-option-section'),status=el('p','om-feedback');status.setAttribute('role','status');node.append(el('h3','',title));content.append(node);return {node,status};}
@@ -494,7 +526,21 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const stamp=el('div','om-message-stamp');stamp.append(el('time','',timeText(m.createdAt)));if(m.editedAt)stamp.append(el('span','','編集済み'));byline.append(name,stamp);header.append(byline);article.append(header);
     const content=el('div','om-message-body');if(m.deletedAt!=null){content.append(el('p','om-deleted','メッセージは削除されました'));article.append(content);return article;}
     if(m.replyTo){const quote=el('div','om-quote','返信');content.append(quote);void resolver.resolveQuote(m.replyTo,c).then(r=>{if(quote.isConnected&&messageContextValid(c))quote.textContent=r.status==='available'?r.excerpt:'元のメッセージを参照できません';});}
-    if(m.body)content.append(el('p','om-message-text',m.body));for(const ref of m.refs??[])content.append(refButton(ref,c,{conversationId:c.conversationId,messageId:m.id,scrollTop:timeline.scrollTop,query}));
+    const references=m.refs??[],used=new Set(),location={conversationId:c.conversationId,messageId:m.id,scrollTop:timeline.scrollTop,query};
+    if(m.body){
+      const paragraph=el('p','om-message-text');
+      for(const part of decodeInlineBody(m.body,references)){
+        if(part.type==='text')paragraph.append(document.createTextNode(part.text));
+        else{
+          const ref=references[part.index];
+          if(!ref){paragraph.append(document.createTextNode('参照できない業務データ'));continue;}
+          used.add(key(ref));
+          paragraph.append(refButton(ref,c,location,{inline:true,message:m}));
+        }
+      }
+      content.append(paragraph);
+    }
+    for(const ref of references)if(!used.has(key(ref)))content.append(refButton(ref,c,location,{message:m}));
     for(const [i,attachmentId] of (m.attachmentIds??[]).entries())content.append(attachmentButton('添付ファイル '+(i+1)+' をダウンロード',m.id,attachmentId,c));
     if(m.confirmationRequested)renderConfirmation(m,c,content);article.append(content);bindMessageMenu(article,content,header,m,c);return article;
   }
@@ -651,7 +697,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const preserveDraft=retry&&attempt.fingerprint!==fingerprint;
     sendPending=true;renderComposeContext();notice(files.length&&!attempt?.payload?'ファイルを保存しています…':'保存しています…');
     // A retry sends the stored payload, so the pending row shows that, not the current draft.
-    if(!editing){const sending=attempt?.payload??null;outgoing={roomId:c.roomId,personId:c.personId,conversationId:c.conversationId,joinedAt:c.joinedAt,id:null,at:Date.now(),text:String((sending??input).body??'').trim(),files:sending?(sending.attachmentIds?.length??0):files.length+input.attachmentIds.length};void renderTimeline();}
+    if(!editing){const sending=attempt?.payload??null;outgoing={roomId:c.roomId,personId:c.personId,conversationId:c.conversationId,joinedAt:c.joinedAt,id:null,at:Date.now(),text:inlineBodyPreview((sending??input).body,(sending??input).refs).trim(),files:sending?(sending.attachmentIds?.length??0):files.length+input.attachmentIds.length};void renderTimeline();}
     try{
       const current=()=>messageContextValid(c)&&compose()===d&&(editing||d.attempt===attempt);
       if(!editing&&attempt.payload)input=attempt.payload;
