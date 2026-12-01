@@ -711,3 +711,35 @@ test('collapsed formatting controls next input and does not leak to another conv
   await page.getByRole('button',{name:'システム課',exact:true}).click();
   await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
 });
+
+test('composition inherits the selected next-input marks at a style boundary',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('標準');
+  await body.press('End');
+  await page.keyboard.press('Control+b');
+  await body.evaluate(e=>{
+    const t=e.firstChild,s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    t.appendData('日本');s.setBaseAndExtent(t,t.length,t,t.length);
+    e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+    e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'日本'}));
+  });
+  await expect(body.getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+b');
+  await body.evaluate(e=>{
+    const t=e.lastChild.firstChild,s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    t.appendData('終了');s.setBaseAndExtent(t,t.length,t,t.length);
+    e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'終了'}));
+  });
+  await expect(body).toHaveText('標準日本終了');
+  await expect(body.getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+z');
+  await expect(body).toHaveText('標準日本');
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await expect(page.getByRole('log').getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
+});
