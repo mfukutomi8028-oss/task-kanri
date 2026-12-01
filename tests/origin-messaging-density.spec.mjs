@@ -13,6 +13,12 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     expect(listHeight).toBeGreaterThanOrEqual(44);
     expect(listHeight).toBeLessThanOrEqual(60);
     await conversation.click();
+    const search=page.getByRole('searchbox',{name:'読み込んだ履歴を検索'});
+    await expect(search).toBeHidden();
+    await page.getByRole('button',{name:'検索',exact:true}).click();
+    await expect(search).toBeVisible();
+    await page.getByRole('button',{name:'検索を閉じる',exact:true}).click();
+    await expect(search).toBeHidden();
     const timeline=page.getByRole('log'),composer=page.getByRole('textbox',{name:'メッセージ本文'});
     const send=page.getByRole('button',{name:'送信',exact:true});
     const short='表示密度の確認です。';
@@ -29,7 +35,13 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     }));
     expect(metrics.line).toBeGreaterThanOrEqual(20);
     expect(metrics.bubble).toBeLessThanOrEqual(width<=760?35:39);
-    expect(metrics.gap).toBeLessThanOrEqual(width<=760?6:10);
+    expect(metrics.gap).toBeLessThanOrEqual(width<=760?6:8);
+    const rowMetrics=await row.evaluate(el=>{
+      const r=el.getBoundingClientRect(),b=el.querySelector('.om-message-body').getBoundingClientRect(),a=el.querySelector('.om-message-actions').getBoundingClientRect();
+      return {height:r.height,overlap:Math.min(b.bottom,a.bottom)-Math.max(b.top,a.top)};
+    });
+    expect(rowMetrics.height).toBeLessThanOrEqual(74);
+    expect(rowMetrics.overlap).toBeGreaterThan(0);
     const control=row.getByRole('button',{name:width<=760?'その他':'返信',exact:true});
     await expect(control).toBeVisible();
     expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
