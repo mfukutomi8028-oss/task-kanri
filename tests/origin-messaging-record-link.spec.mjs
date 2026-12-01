@@ -146,7 +146,7 @@ const ui=page=>{const root=page.locator('#modernOriginRoot');return {root,trigge
 async function openTask(page,title){
   const {root,dialog}=ui(page);
   // After a save from a message the board returns to the open messaging dialog.
-  if(await dialog.evaluate(el=>el.open))await dialog.locator('.origin-message-dismiss').click();
+  if(await dialog.evaluate(el=>el.open))await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
   // A detail left open (or restored after a reload) covers the navigation.
   if(await root.locator('#overlay').isVisible())await root.locator('#sheet .sheet-close').click();
   await expect(root.locator('#overlay')).toBeHidden();
@@ -157,7 +157,7 @@ async function openTask(page,title){
 async function openSource(page){
   const {root,trigger,dialog}=ui(page);
   // After a save from a message, the board returns to the open messaging dialog.
-  if(!(await dialog.evaluate(el=>el.open))){await trigger.click();await expect(root.getByText('接続済み',{exact:true})).toBeVisible();}
+  if(!(await dialog.evaluate(el=>el.open))){await trigger.click();await expect(dialog.locator('.origin-message-host-head')).toBeHidden();}
   await dialog.getByRole('button',{name:'検証グループ',exact:true}).click();
   await expect(dialog.locator('.om-message').last()).toBeVisible();
   // The source is older than the latest page; load it through the screen.
@@ -281,13 +281,13 @@ test('revocation while open and a reload while revoked: told to connect, no furt
   const check=await openTask(page,TITLE);
   await check.click();
   await expect(dialog.locator('.om-message[data-message-id="'+sourceId+'"]')).toBeFocused();
-  await dialog.locator('.origin-message-dismiss').click();
+  await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
   await page.evaluate(()=>window.__businessTest.revoke());
   const reads=await page.evaluate(()=>window.__businessTest.reads.filter(p=>p.includes('/recordLinks/')).length);
   await check.click();
   await expect(root.getByText('メッセージに接続できないため確認できません',{exact:false})).toBeVisible({timeout:20000});
   expect(await page.evaluate(()=>window.__businessTest.reads.filter(p=>p.includes('/recordLinks/')).length)).toBe(reads);
-  await dialog.locator('.origin-message-dismiss').click();
+  await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
   await boot(page,{reload:true});await install(page,{approved:false});
   await (await openTask(page,TITLE)).click();
   await expect(root.getByText('メッセージに接続できないため確認できません',{exact:false})).toBeVisible({timeout:20000});
@@ -307,7 +307,7 @@ test('leaving hides the link, rejoining restores it, deleting the source hides i
   await boot(page,{reload:true});await install(page);
   await (await openTask(page,TITLE)).click();
   await expect(dialog.locator('.om-message[data-message-id="'+sourceId+'"]')).toBeFocused();
-  await dialog.locator('.origin-message-dismiss').click();
+  await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
   await page.evaluate(()=>window.__businessTest.deleteSource());
   // The task detail is still open: check again from the same detail.
   await root.locator('#sheet .origin-message-link').click();
