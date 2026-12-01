@@ -628,3 +628,20 @@ test('revoked received inline reference cannot open a detail or retain its title
   await expect(link).toHaveCount(0);
   await expect(message.getByRole('button',{name:'参照できない業務データ',exact:true})).toHaveCount(2);
 });
+
+
+test('daily report generator is retired while historical inline reports and manual business links remain available',async({page})=>{
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  await expect(page.getByRole('button',{name:'日次報告',exact:true})).toHaveCount(0);
+  const message=page.getByRole('log').locator('.om-message-text').filter({hasText:'電話対応も実施しました。'});
+  await expect(message.getByRole('button',{name:'外来PC初期設定',exact:true})).toBeEnabled();
+  await expect(message).toContainText('電話対応も実施しました。');
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('自由記述の報告：');
+  await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+  await page.getByRole('dialog').getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
+  await page.getByRole('dialog').getByRole('button',{name:'本文に挿入',exact:true}).click();
+  await expect(body).toHaveText('自由記述の報告：PC初期設定手順書');
+});
