@@ -511,9 +511,17 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await page.getByRole('dialog').getByRole('button',{name:'添付する',exact:true}).click();
     await expect(page.locator('.om-compose-context').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
     await exposeMobileControl(page,'入力オプション');
-    await body.press('End');
+    // End moves to the end of a visual line, not the entire draft on narrow screens.
+    await body.press('Control+End');
+    await expect.poll(()=>body.evaluate(e=>{
+      const selection=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+      if(!selection?.isCollapsed||!e.contains(selection.anchorNode))return null;
+      const rest=e.ownerDocument.createRange();rest.selectNodeContents(e);rest.setStart(selection.anchorNode,selection.anchorOffset);
+      return rest.toString();
+    })).toBe('');
     await body.press('Enter');
     await page.keyboard.insertText('追加の自由記述です。');
+    await expect(body).toHaveText('電話対応を実施。既存の下書きです。\n追加の自由記述です。');
     await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
     const dialog=page.getByRole('dialog');
     await dialog.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true}).check();
