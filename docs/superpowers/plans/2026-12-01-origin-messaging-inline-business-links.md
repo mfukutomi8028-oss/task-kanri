@@ -73,3 +73,27 @@
 - [ ] Synchronize index.html cache tags, release-manifest.js inventory/version, patch-responsibilities.json baseline, release-notes.md; version depends on actual latest main.
 - [ ] Execute npm run test:protocol, npm run test:ui, required Firebase and authorization gate (repo CI); confirm exact SHA and all required jobs. Inspect actual Chromium/WebKit logs. No production data or identity changes.
 - [ ] Merge only after green, verify deployed exact assets and post-merge regression. Real PC/iPhone checks remain separate; never report them as done without evidence.
+
+
+---
+
+## 2026-12-02 公開候補の検証記録
+
+実装検証対象: `744a528accf6221c217141a32b9a3cefe048fada`、比較元 `7a9cca3f77a8c0ae9b448fd9dd0c30d7aa37de56` (Ver.680)。PR #1019 の検査用マージコミット `cc71bfe2a5872161a73241921bf1bf80c8a96533` と実装検証対象の tree は同一 (`00ebc53791d46b055903f2beff7d286a35eab58d`)。回帰 run 46723472353 の全10ジョブが成功。
+
+| 項目 | 確認結果 |
+| --- | --- |
+| Protocol | 1570/1570、補助24/24・32/32 |
+| Chromium/WebKit メッセージ | 128/128（再試行なし） |
+| 全体ブラウザ | 1319/1319（68件スキップ） |
+| Firebase・認可・総合 | 成功 |
+| 任意位置挿入・編集・日次報告・従来添付 | 実装済み、回帰合格 |
+| 125件の候補、担当者範囲・選択順・狭幅 | 回帰合格 |
+| 選択確定時の権限失効・受信リンクのクリック時再認可 | 回帰合格 |
+| リンクを含む送信失敗・通信断・再接続・再試行 | 回帰合格 |
+| リリース資産 | index/importmap、manifest、patch inventoryの版番号681。新規3モジュールを配信資産に登録済み |
+| 差分範囲 | メッセージUI・関連モジュール・正規化メタデータ・テスト・リリース文書のみ。サーバー側認可、Rules、Edge、実データの変更なし |
+
+残る制約: 独立レビュアーを起動できないため直接レビューで確認。実機のIME・タッチは未実施。表示設定は同一利用者の同一マウント中のみ保持し、端末永続化は行わない。権限失効は再確認時に表示へ反映し、常時の即時監視ではない。旧クライアントは本文内形式を平文表示する可能性があり、更新を案内する。全体ブラウザの68件はCIのスキップであり合格件数に含めない。
+
+この記録とリリースノートの確定後、最終候補SHAに対して必須検査を再実行する。mainへの統合、Pagesの実配信資産検査、公開後回帰は、実際の結果を確認してから完了と記録する。元の工程チェックリストは計画時の内容として保持し、実行証跡は本節とPRの履歴を正とする。
