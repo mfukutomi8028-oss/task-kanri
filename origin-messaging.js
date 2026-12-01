@@ -727,16 +727,16 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const choices=el('div','om-choice-list om-picker-list');choices.id='om-picker-results';choices.setAttribute('role','tabpanel');
     const more=button('さらに表示',()=>{pageSize+=60;renderResults(false);},'om-outline');
     const selectedSection=el('section','om-picker-selected'),selectedHead=el('div','om-picker-result-head'),selectedTitle=el('strong','','選択中 0件');
-    const clearSelection=button('全解除',()=>{chosen.clear();renderSelected();syncChecks();},'om-outline');
+    const clearSelection=button('全解除',()=>{if(committing)return;chosen.clear();renderSelected();syncChecks();},'om-outline');
     selectedHead.append(selectedTitle,clearSelection);
-    const selectedList=el('ol','om-picker-selected-list');selectedList.setAttribute('aria-label','選択済みの業務データ');
+    const selectedList=el('ol','om-picker-selected-list');selectedList.setAttribute('role','list');selectedList.setAttribute('aria-label','選択済みの業務データ');
     selectedSection.append(selectedHead,selectedList);
     const feedback=el('p','om-feedback');feedback.setAttribute('role','status');
     const footer=el('div','om-picker-footer');
     const cancel=button('取消',closeDialog,'om-outline');
     const apply=button('添付する',async()=>{
       if(!valid()||loading||committing)return;
-      committing=true;apply.disabled=true;feedback.textContent='選択した業務データを確認しています…';
+      committing=true;apply.disabled=true;renderSelected();syncChecks();feedback.textContent='選択した業務データを確認しています…';
       const refs=[];
       try{
         for(const ref of chosen.values()){
@@ -749,7 +749,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         if(!valid())return;
         draft.refs=refs;renderComposeContext();closeDialog();
       }catch(_){if(valid())feedback.textContent='業務データを確認できません。入力内容は保持されています。';}
-      finally{committing=false;if(valid())apply.disabled=loading;}
+      finally{committing=false;if(valid()){apply.disabled=loading;renderSelected();syncChecks();}}
     },'om-primary');
     footer.append(cancel,apply);
     picker.append(tabs,q,filters,dateRange,dateHelp,resultHead,choices,more,selectedSection,feedback,footer);
@@ -844,7 +844,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     for(const node of [owner.node,status.node,from,to])node.addEventListener('change',refresh);
     order.node.addEventListener('change',()=>{sort=order.node.value;remember();refresh();});
     period.node.addEventListener('change',()=>{dateRange.hidden=period.node.value!=='custom';refresh();});
-    const candidates=[['task',snapshot.tasks],['schedule',snapshot.schedules],['memo',snapshot.memos]].flatMap(([type,items])=>(Array.isArray(items)?items:[]).map(item=>({item,ref:{roomId:c.roomId,type,recordId:item.id}})));
+    const candidates=[['task',snapshot.tasks],['schedule',snapshot.schedules],['memo',snapshot.memos]].flatMap(([type,items])=>(Array.isArray(items)?items:[]).filter(item=>item&&typeof item.id==='string').map(item=>({item,ref:{roomId:c.roomId,type,recordId:item.id}})));
     try{
       // Authorization checks are local-bridge reads. Limit fan-out, and discard
       // results if the conversation, identity or draft changes during selection.
