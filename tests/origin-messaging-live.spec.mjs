@@ -15,7 +15,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
     const imageBytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0foAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
     const group={id:groupId,roomId,status:'active',kind:'group',title:'Synthetic group',revision:1,members:{[personId]:{active:true,joinedAt:1000,role:'owner'},[peerId]:{active:true,joinedAt:1000,role:'member'}}};
     const binding={uid,roomId,personId,displayName:'Synthetic',approved:true,active:true};
-    const boardSnapshot={roomId,currentUser:'Synthetic',connectionMode:'remote-online',tasks:[],schedules:[]};
+    const boardSnapshot={roomId,currentUser:'Synthetic',connectionMode:'remote-online',tasks:[{id:'retry-task',title:'Synthetic retry task',assignee:'Synthetic',status:'完了',completed:true}],schedules:[]};
     const subscriptions=new Set(),calls=[],summaries=[],notices=[],sentRequests=[],sentRecords=new Map();
     let online=true,serviceEnabled=true,seedHistory=false,unread=2,marker='00000000-0000-4000-8000-000000000001';const unreadCalls=[];
     const bindingKey='messagingAccessV1/'+roomId+'/'+uid;
@@ -29,7 +29,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
       async set(){throw Error('Unexpected write');},async update(){throw Error('Unexpected write');},
       async runTransaction(){throw Error('Unexpected write');},serverTimestamp:()=>({'.sv':'timestamp'})};
     const auth={getUid:()=>uid,getToken:async()=> 'synthetic-token',observeAuth(fn){queueMicrotask(fn);return ()=>{};}};
-    const board={readSnapshot:()=>boardSnapshot,readMemos:()=>[],canReadRecord:async()=>false,openRecord:()=>false,restoreConversation:()=>false,subscribe(fn){fn(boardSnapshot);return ()=>{};}};
+    const board={readSnapshot:()=>boardSnapshot,readMemos:()=>[],canReadRecord:async ref=>ref.roomId===roomId&&ref.type==='task'&&ref.recordId==='retry-task',openRecord:()=>false,restoreConversation:()=>false,subscribe(fn){fn(boardSnapshot);return ()=>{};}};
     const fetchImpl=async(url,options)=>{
       if(url!=='https://example.invalid/messaging'||options.headers.Authorization!=='Bearer synthetic-token')throw Error('Unexpected authorization');
       const {action,payload,expectedPersonId}=JSON.parse(options.body);
@@ -73,7 +73,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
       throw Error('Unexpected request '+action);
     };
     const handle=mountCloudOriginMessaging({root,endpoint:'https://example.invalid/messaging',sdk,auth,board,fetchImpl,attachmentsEnabled:true,keepNotificationSession:true,onSummary:s=>summaries.push(s),onNotification:kind=>notices.push(kind)});
-    window.__liveCloudTest={handle,calls,sentRequests,sentRecords,showGroup(){groupVisible=true;},seedHistory(){seedHistory=true;},setService(value){serviceEnabled=value;for(const row of [...subscriptions])if(row.path==='messagingControlV1/enabled')row.fn(snapshot(row.path));},unreadCalls,selfId,directId,summaries,notices,incoming(){unread++;marker='00000000-0000-4000-8000-'+String(unread).padStart(12,'0');for(const row of [...subscriptions])if(row.path==='messagingV1/'+roomId+'/activity/'+directId)row.fn(snapshot(row.path));},disconnect(){online=false;for(const row of [...subscriptions])if(row.path==='.info/connected')row.fn(snapshot(row.path));},subscriptionCount:()=>subscriptions.size};
+    window.__liveCloudTest={handle,calls,sentRequests,sentRecords,showGroup(){groupVisible=true;},seedHistory(){seedHistory=true;},setService(value){serviceEnabled=value;for(const row of [...subscriptions])if(row.path==='messagingControlV1/enabled')row.fn(snapshot(row.path));},unreadCalls,selfId,directId,summaries,notices,incoming(){unread++;marker='00000000-0000-4000-8000-'+String(unread).padStart(12,'0');for(const row of [...subscriptions])if(row.path==='messagingV1/'+roomId+'/activity/'+directId)row.fn(snapshot(row.path));},disconnect(){online=false;for(const row of [...subscriptions])if(row.path==='.info/connected')row.fn(snapshot(row.path));},reconnect(){online=true;for(const row of [...subscriptions])if(row.path==='.info/connected')row.fn(snapshot(row.path));},subscriptionCount:()=>subscriptions.size};
   });
   const root=page.locator('#liveCloud');
   await expect(root.getByText('自分宛てメッセージ',{exact:true})).toBeVisible();
@@ -89,16 +89,26 @@ test('cloud composition clears the authorized directory on disconnect and dispos
   await root.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
   const draft=root.locator('#om-body');
   await draft.fill('Synthetic unsent draft');
+  await root.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+  await root.getByRole('dialog').getByRole('checkbox',{name:'Synthetic retry task',exact:true}).check();
+  await root.getByRole('dialog').getByRole('button',{name:'本文に挿入',exact:true}).click();
+  await expect(draft.locator('[contenteditable=false]')).toHaveText('Synthetic retry task');
   expect(await page.evaluate(()=>window.__liveCloudTest.handle.hideWorkspace())).toBe(true);
   expect(await page.evaluate(()=>window.__liveCloudTest.handle.showWorkspace())).toBe(true);
   await root.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
-  await expect(draft).toHaveText('Synthetic unsent draft',{timeout:2500});
+  await expect(draft).toHaveText('Synthetic unsent draftSynthetic retry task',{timeout:2500});
   expect(await page.evaluate(()=>window.__liveCloudTest.sentRequests.length)).toBe(0);
   await root.getByRole('button',{name:'送信',exact:true}).click();
   await expect(root.getByText('送信結果を確認できません。入力内容を保持しています。')).toBeVisible();
+  await page.evaluate(()=>window.__liveCloudTest.disconnect());
+  await expect.poll(()=>page.evaluate(()=>window.__liveCloudTest.handle.getSnapshot().status)).toBe('locked');
+  await expect(draft).toBeHidden();
+  await expect(draft).toHaveText('');
+  await page.evaluate(()=>window.__liveCloudTest.reconnect());
+  await expect.poll(()=>page.evaluate(()=>window.__liveCloudTest.handle.getSnapshot().status)).toBe('bound');
   await page.evaluate(()=>{window.__liveCloudTest.handle.hideWorkspace();window.__liveCloudTest.handle.showWorkspace();});
   await root.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
-  await expect(draft).toHaveText('Synthetic unsent draft');
+  await expect(draft).toHaveText('Synthetic unsent draftSynthetic retry task');
   await draft.fill('Synthetic newer draft');
   await root.getByRole('button',{name:'前回の送信を確認・再試行'}).click();
   await expect.poll(()=>page.evaluate(()=>window.__liveCloudTest.sentRequests.length)).toBe(2);
@@ -106,6 +116,8 @@ test('cloud composition clears the authorized directory on disconnect and dispos
     const {sentRequests,sentRecords}=window.__liveCloudTest;
     return {samePayload:JSON.stringify(sentRequests[0])===JSON.stringify(sentRequests[1]),records:sentRecords.size};
   })).toEqual({samePayload:true,records:1});
+  expect(await page.evaluate(()=>window.__liveCloudTest.sentRequests[0].input.refs)).toEqual([{roomId:'live-room',type:'task',recordId:'retry-task'}]);
+  expect(await page.evaluate(()=>window.__liveCloudTest.sentRequests[0].input.body)).toBe('［業務リンク形式:1］\nSynthetic unsent draft［業務リンク:task:retry-task］');
   await expect(draft).toHaveText('Synthetic newer draft');
   await page.evaluate(()=>{window.__liveCloudTest.handle.hideWorkspace();window.__liveCloudTest.handle.showWorkspace();});
   const watched=await page.evaluate(()=>window.__liveCloudTest.subscriptionCount());

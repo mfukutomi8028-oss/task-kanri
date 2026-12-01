@@ -61,3 +61,12 @@ test('selection retains distinct kinds, insertion order, and rejects a 21st dist
   assert.equal(selection.values().length,20);
   selection.clear();assert.deepEqual(selection.values(),[]);
 });
+
+
+test('self and other-person filters distinguish actual assignees from missing metadata',()=>{
+  assert.deepEqual(ids(filter({assigneeScope:'self',currentUser:'担当A'})),['task:same','task:undated','schedule:future']);
+  assert.deepEqual(ids(filter({assigneeScope:'others',currentUser:'担当A'})),['task:new','schedule:overlap']);
+  assert.deepEqual(ids(filter({assigneeScope:'unassigned',currentUser:'担当A'})),['memo:same']);
+  assert.deepEqual(filter({assigneeScope:'self',currentUser:''}),[]);
+  assert.deepEqual(filter({assigneeScope:'others',currentUser:''}),[]);
+});

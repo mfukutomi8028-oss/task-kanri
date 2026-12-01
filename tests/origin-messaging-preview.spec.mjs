@@ -556,3 +556,75 @@ test('daily report rejects revoked records atomically and can be cancelled witho
   await expect(dialog.getByText('外来PC設置作業',{exact:true})).toBeVisible();
   await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toHaveCount(0);
 });
+
+
+test('large business picker exposes every result and preserves selected records across owner filters',async({page})=>{
+  await page.setViewportSize({width:320,height:740});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?largePicker=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  await exposeMobileControl(page,'入力オプション');
+  await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+  const picker=page.getByRole('dialog');
+  await picker.getByRole('tab',{name:'タスク',exact:true}).click();
+  await picker.getByRole('searchbox',{name:'業務データを検索'}).fill('大量候補');
+  await picker.getByRole('combobox',{name:'並び替え',exact:true}).selectOption({label:'件名順'});
+  const results=picker.getByRole('tabpanel');
+  await expect(results.getByRole('checkbox')).toHaveCount(60);
+  await results.getByRole('checkbox',{name:'大量候補001',exact:true}).check();
+  await picker.getByRole('button',{name:/さらに表示/}).click();
+  await expect(results.getByRole('checkbox')).toHaveCount(120);
+  await picker.getByRole('button',{name:/さらに表示/}).click();
+  await expect(results.getByRole('checkbox')).toHaveCount(125);
+  await results.getByRole('checkbox',{name:'大量候補125',exact:true}).check();
+  const owner=picker.getByRole('combobox',{name:'担当者・更新者',exact:true});
+  await owner.selectOption({label:'自分以外'});
+  await expect(results.getByRole('checkbox',{name:'大量候補002',exact:true})).toBeVisible();
+  await expect(results.getByRole('checkbox',{name:'大量候補001',exact:true})).toHaveCount(0);
+  await expect(results.getByRole('checkbox',{name:'大量候補125',exact:true})).toHaveCount(0);
+  await expect(picker.getByRole('list',{name:'選択済みの業務データ'}).getByRole('listitem')).toHaveCount(2);
+  await owner.selectOption({label:'担当者・更新者なし'});
+  await expect(results.getByRole('checkbox')).toHaveCount(1);
+  await expect(results.getByRole('checkbox',{name:'大量候補125',exact:true})).toBeChecked();
+  await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByRole('textbox',{name:'メッセージ本文'})).toHaveText('大量候補001、大量候補125');
+});
+
+test('revoked picker record is removed from choices and selection without modifying the existing draft',async({page})=>{
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('維持する下書き');
+  await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+  const picker=page.getByRole('dialog');
+  await picker.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true}).check();
+  await picker.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
+  await page.evaluate(()=>globalThis.__previewReport.deny('task','task2'));
+  await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();
+  await expect(picker).toBeVisible();
+  await expect(picker.getByText(/参照できない業務データ/)).toBeVisible();
+  await expect(picker.getByText('ネットワーク障害調査',{exact:true})).toHaveCount(0);
+  await expect(picker.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true})).toHaveCount(0);
+  await expect(picker.getByRole('list',{name:'選択済みの業務データ'}).getByRole('listitem')).toHaveCount(1);
+  await expect(body).toHaveText('維持する下書き');
+  await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();
+  await expect(picker).toBeHidden();
+  await expect(body).toContainText('維持する下書き');
+  await expect(body.locator('[contenteditable=false]')).toHaveText('PC初期設定手順書');
+});
+
+test('revoked received inline reference cannot open a detail or retain its title after activation',async({page})=>{
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&reportControls=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const message=page.getByRole('log').locator('.om-message-text').filter({hasText:'電話対応も実施しました。'});
+  const link=message.getByRole('button',{name:'外来PC初期設定',exact:true});
+  await expect(link).toBeEnabled();
+  await page.evaluate(()=>globalThis.__previewReport.deny('task','task1'));
+  await link.click();
+  await expect(page.locator('.preview-detail')).toBeHidden();
+  await expect(link).toHaveCount(0);
+  await expect(message.getByRole('button',{name:'参照できない業務データ',exact:true})).toHaveCount(2);
+});

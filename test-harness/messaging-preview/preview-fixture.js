@@ -12,6 +12,10 @@ const users=[{personId:b,displayName:'担当者B'},{personId:c,displayName:'担�
 const tasks=[{id:'task1',title:'外来PC初期設定',assignee:'自分',completed:true,status:'完了',completedAt:now-30000},{id:'task2',title:'ネットワーク障害調査',assignee:'自分',completed:false,status:'進行中'}];
 const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
 const schedules=[{id:'schedule1',title:'外来PC設置作業',assignee:'自分',startAt:today+'T10:00:00+09:00',endAt:today+'T11:00:00+09:00'}];const memos=[{id:'memo1',title:'PC初期設定手順書',body:'架空の手順書です。'}];
+// Large, isolated dataset exercises pagination without relying on real records.
+if(new URLSearchParams(location.search).get('largePicker')==='1'){
+  for(let i=1;i<=125;i++)tasks.push({id:'bulk'+i,title:'大量候補'+String(i).padStart(3,'0'),assignee:i===125?'':i%2?'自分':'担当者B',status:'完了',completed:true,completedAt:now-86400000*7,createdAt:now-86400000*60,updatedAt:now-86400000*30});
+}
 const ref=(type,recordId)=>({roomId,type,recordId});
 const message=(sender,index,body,createdAt,extra={})=>({id:messageIdFor(sender,'q_'+index.toString(16).padStart(32,'0')),senderId:sender,body,createdAt,revision:1,refs:[],replyTo:null,attachmentIds:[],confirmationRequested:false,...extra});
 const conversations=new Map([[self,{id:self,kind:'self',title:'自分宛てメッセージ',unread:0,preview:'後で確認する項目'}],[direct,{id:direct,kind:'direct',title:'担当者B',unread:0,preview:'明日の作業について'}],[group,{id:group,kind:'group',title:'システム課',role:'owner',unread:2,memberCount:3,updatedAt:now-300000,preview:'本日の作業を共有します。'}],[project,{id:project,kind:'group',title:'院内PC更新プロジェクト',role:'member',memberCount:3,unread:0,preview:'スケジュールを確認しました。'}]]);
