@@ -1227,6 +1227,7 @@
         category: memo.category || '', tags: Array.isArray(memo.tags) ? [...memo.tags] : [],
         pinned: Boolean(memo.pinned), paperColor: MEMO_PAPER_COLORS.includes(memo.paperColor) ? memo.paperColor : 'ivory',
         revision: finiteRevision(memo.revision),
+        createdAt: Number(memo.createdAt || 0),
         updatedAt: Number(memo.updatedAt || memo.createdAt || 0),
         updatedBy: String(memo.updatedBy || memo.createdBy || '')
       };

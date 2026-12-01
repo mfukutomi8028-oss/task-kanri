@@ -12912,6 +12912,7 @@ function paletteNextSnapshot() {
       endAt: item.endAt, location: item.location || '', memo: item.memo || '',
       category: item.category || '', assignee: item.assignee || '',
       relatedTaskId: item.relatedTaskId || '', revision: item.revision,
+      createdAt: item.createdAt || 0, updatedAt: item.updatedAt || 0,
       recurrenceSeriesId: item.recurrenceSeriesId || '', recurrenceDate: item.recurrenceDate || ''
     })),
     notices: getActivityItems().slice(0, 16).map(item => ({

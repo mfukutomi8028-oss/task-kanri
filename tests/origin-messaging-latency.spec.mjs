@@ -125,7 +125,7 @@ for(const [width,height] of [[1366,900],[390,844]]){
     await expect(root.locator('.om-timeline .om-message').filter({hasText:text})).toHaveCount(1);
     await page.waitForTimeout(300);
     await expect(root.locator('.om-timeline .om-message').filter({hasText:text})).toHaveCount(1);
-    await expect(root.locator('#om-body')).toHaveValue('');
+    await expect(root.locator('#om-body')).toHaveText('');
     expect(errors).toEqual([]);
   });
 }
@@ -141,7 +141,7 @@ for(const [reply,message] of [['limit','送信回数の上限に達しました'
     await expect(root.getByText(message)).toBeVisible();
     await expect(pending(root)).toHaveCount(0);
     await expect(root.locator('.om-timeline .om-message').filter({hasText:text})).toHaveCount(0);
-    await expect(root.locator('#om-body')).toHaveValue(text);
+    await expect(root.locator('#om-body')).toHaveText(text);
     expect(errors).toEqual([]);
   });
 }

@@ -1,6 +1,7 @@
 // Resolve current business data through the canonical board bridge. The host
 // provides current authorization, not a saved title or the selected name alone.
 import {prepareBusinessDraftFromMessage} from './workspace-messaging-report.js';
+import {inlineBodyPreview} from './workspace-messaging-inline-refs.js';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId,projectMessagingMessage,validateRoomMessageInput,compareCursor} from './workspace-messaging-core.js';
 const unavailable=()=>({status:'unavailable'});
 const types=new Set(['task','schedule','memo']);
@@ -32,7 +33,7 @@ export function createMessagingReferenceResolver({readSnapshot,readMemos,canRead
       if(!validContext(context)||!isMessageId(messageId)||await canRead({kind:'message',messageId},context)!==true)return unavailable();
       const raw=await readMessage({roomId:context.roomId,conversationId:context.conversationId,messageId});const m=project(raw,context);
       if(!m||m.id!==messageId||m.deletedAt!=null||await canRead({kind:'message',messageId},context)!==true)return unavailable();
-      return {status:'available',messageId,senderId:m.senderId,excerpt:Array.from(m.body.replace(/\s+/g,' ').trim()).slice(0,160).join('')};
+      return {status:'available',messageId,senderId:m.senderId,excerpt:Array.from(inlineBodyPreview(m.body,m.refs).replace(/\s+/g,' ').trim()).slice(0,160).join('')};
     }catch(_){return unavailable();}
   }
   async function openFromMessage(open,context,location){
@@ -73,7 +74,7 @@ export async function searchLoadedMessages(messages,{query='',context,resolver,f
   const matches=[];const needle=String(query).trim().toLocaleLowerCase();
   for(const m of readableMessages(messages,context)){
     if(!within(m,from,to)||senderId!==null&&m.senderId!==senderId)continue;
-    let hit=!needle||m.body.toLocaleLowerCase().includes(needle)||String(resolvePerson?.(m.senderId)??'').toLocaleLowerCase().includes(needle);
+    let hit=!needle||inlineBodyPreview(m.body,m.refs).toLocaleLowerCase().includes(needle)||String(resolvePerson?.(m.senderId)??'').toLocaleLowerCase().includes(needle);
     if(!hit&&resolver)for(const ref of m.refs){const item=await resolver.resolve(ref,context);if(item.status==='available'&&item.title.toLocaleLowerCase().includes(needle)){hit=true;break;}}
     if(hit)matches.push(m);if(matches.length>=limitOf(limit))break;
   }
