@@ -24,7 +24,7 @@ const validUid=v=>typeof v==='string'&&v.length>=1&&v.length<=128&&!/[.#$/\[\]\u
 const validLabel=v=>typeof v==='string'&&v.length>=1&&v.length<=64&&v===v.trim()&&!/[\u0000-\u001f\u007f]/.test(v);
 
 const newRequestId=()=>'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
+export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,initiallyOpen=true,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
   if(!root||!sdk?.db||['ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof sdk[k]!=='function')||['getUid','getToken','observeAuth'].some(k=>typeof auth?.[k]!=='function')||['readSnapshot','readMemos','canReadRecord','openRecord','restoreConversation','subscribe'].some(k=>typeof board?.[k]!=='function')||[onClose,onSummary,onNotification,onIdentityInvalidated].some(fn=>typeof fn!=='function'))throw new TypeError('Cloud messaging host adapters required');
   const stops=[];let disposed=false,online=false,control=null,lastContext=null,store=null,view=null,resolver=null,returnScope=null,stopStore=null;
   // Approval details may change while the authorization projection stays locked.
@@ -143,11 +143,11 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       if(ready())return Promise.resolve(ready());
       return new Promise(resolve=>{let stop=null,done=false;const finish=value=>{if(done)return;done=true;clearTimeout(timer);try{stop?.();}catch(_){}resolve(value);};const timer=setTimeout(()=>finish(ready()),ms);stop=session.subscribe(()=>{if(ready())queueMicrotask(()=>finish(ready()));});});
     }
-    showWorkspace();
+    if(initiallyOpen)showWorkspace();else summaryOwner.setWorkspaceOpen(false);
     directory.setVisible(true);
     // New memberships and invitations have no existing conversation watcher.
     // Reconcile while the board is visible, without scanning history.
-    const refreshDirectory=()=>{if(!disposed&&document.visibilityState==='visible'&&root.isConnected&&session.getSnapshot().status==='bound')commands.invalidate();};
+    const refreshDirectory=()=>{if(!disposed&&document.visibilityState==='visible'&&root.isConnected&&session.getSnapshot().status==='bound')commands.invalidate({retryUnread:true});};
     const directoryTimer=setInterval(refreshDirectory,120000);
     document.addEventListener('visibilitychange',refreshDirectory);
     stops.push(()=>{clearInterval(directoryTimer);document.removeEventListener('visibilitychange',refreshDirectory);});

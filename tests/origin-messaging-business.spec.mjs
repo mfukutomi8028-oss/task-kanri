@@ -79,14 +79,16 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
   const root=page.locator('#modernOriginRoot'),trigger=root.locator('.origin-message-trigger'),dialog=root.locator('dialog.origin-message-host');
   await expect(trigger).toBeVisible();
-  expect(await page.evaluate(()=>window.__startupConnections)).toBe(0);
+  await expect.poll(()=>page.evaluate(()=>window.__startupConnections)).toBe(1);
+  await expect(dialog).not.toHaveAttribute('open','');
   await trigger.click();
   await expect(dialog).toHaveAttribute('open','');
   await expect(root.getByText('接続済み',{exact:true})).toBeVisible();
 
   await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
   const msg=dialog.locator('.om-message', {hasText:'Review summary'});
-  await msg.getByRole('button',{name:'その他',exact:true}).click();
+  await msg.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
   await dialog.getByRole('button',{name:'予定を作成',exact:true}).click();
   const schedule=root.locator('#editForm[data-kind="events"]');
   await expect(schedule.locator('[name=title]')).toHaveValue('Synthetic task from a message');
@@ -98,7 +100,8 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await page.evaluate(()=>window.__businessTest.setConnected(true));
   await expect(msg).toBeVisible();
   expect(await page.evaluate(()=>window.__businessTest.base.readSnapshot().schedules.some(t=>t.title==='Synthetic task from a message'))).toBe(false);
-  await msg.getByRole('button',{name:'その他',exact:true}).click();
+  await msg.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
   await dialog.getByRole('button',{name:'タスクを作成',exact:true}).click({timeout:2500});
   const form=root.locator('#editForm[data-kind="tasks"]');
   await expect(form.locator('[name=title]')).toHaveValue('Synthetic task from a message');
@@ -150,7 +153,8 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await expect(dialog).not.toHaveAttribute('open','');
   await trigger.click();
   await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
-  await msg.getByRole('button',{name:'その他',exact:true}).click();
+  await msg.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
   await dialog.getByRole('button',{name:'タスクを作成',exact:true}).click();
   await form.locator('[name=title]').fill('Synthetic form revoked while saving');
   await page.evaluate(()=>window.__businessTest.holdSave());

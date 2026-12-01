@@ -77,6 +77,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
   });
   const root=page.locator('#liveCloud');
   await expect(root.getByText('自分宛てメッセージ',{exact:true})).toBeVisible();
+  await expect(root.getByText('会話を開始する',{exact:true})).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>window.__liveCloudTest.handle.getSnapshot().status)).toBe('bound');
   expect(await page.evaluate(()=>window.__liveCloudTest.calls.includes('directory'))).toBe(true);
   await expect(root.getByLabel('メッセージの未読件数')).toHaveText('未読 2件');
@@ -122,6 +123,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
   expect(await page.evaluate(()=>window.__liveCloudTest.subscriptionCount())).toBe(watched);
   await page.evaluate(()=>window.__liveCloudTest.seedHistory());
   await root.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+  await root.getByRole('button',{name:'検索',exact:true}).click();
   await root.locator('#om-message-search').fill('Older searchable');
   await expect(root.locator('.om-timeline')).toContainText('一致するメッセージがありません');
   await root.getByRole('button',{name:'以前の履歴を追加して検索'}).click();
@@ -152,6 +154,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
   await page.evaluate(()=>window.__liveCloudTest.showGroup());
   await root.getByRole('button',{name:'更新',exact:true}).click();
   await root.getByRole('button',{name:'Synthetic group',exact:true}).click();
+  await root.getByRole('button',{name:'検索',exact:true}).click();
   await root.getByRole('button',{name:'会話設定',exact:true}).click();
   await root.getByRole('button',{name:'グループ管理',exact:true}).click();
   const groupDialog=root.getByRole('dialog',{name:'グループ管理'});

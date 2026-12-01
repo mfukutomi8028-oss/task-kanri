@@ -101,6 +101,7 @@ test('a search over added pages keeps its term and shows the edit after activity
   const root=await mount(page);
   await root.getByRole('button',{name:'以前のメッセージを表示'}).click();
   await expect(root.locator('.om-message')).toHaveCount(100);
+  await root.getByRole('button',{name:'検索',exact:true}).click();
   await root.locator('#om-message-search').fill('History note 210');
   await expect(row(root,210)).toBeVisible();
   await page.evaluate(()=>{window.__history.edit(210,'History note 210 edited');window.__history.activity();});
@@ -115,7 +116,8 @@ test('an edit answered after an older page trimmed its row does not bring it bac
   // Edit my own row 299 and hold its response.
   await page.evaluate(()=>window.__history.holdEdits());
   await row(root,299).hover();
-  await row(root,299).getByRole('button',{name:'編集'}).click();
+  await row(root,299).locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
   await root.locator('#om-body').fill('Edited while older pages load');
   await root.locator('[data-om="send"]').click();
   await expect.poll(()=>page.evaluate(()=>window.__history.edits.length)).toBe(1);

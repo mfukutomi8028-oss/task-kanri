@@ -69,10 +69,8 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await page.getByRole('button',{name:'送信',exact:true}).click();
     const fresh=timeline.locator('.om-message').filter({hasText:'新しい確認依頼です'});
     await expect(fresh.getByRole('button',{name:'確認状況',exact:true})).toBeVisible();
-    if(width<=760){
-      await fresh.getByRole('button',{name:'その他',exact:true}).click();
-      await dialog.getByRole('button',{name:'編集',exact:true}).click();
-    }else await fresh.getByRole('button',{name:'編集',exact:true}).click();
+    await fresh.getByRole('button',{name:'確認状況',exact:true}).click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
     await body.fill('更新した確認依頼です');
     await page.getByRole('button',{name:'更新',exact:true}).click();
     const edited=timeline.locator('.om-message').filter({hasText:'更新した確認依頼です'});
@@ -122,7 +120,8 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     const group=page.getByRole('button',{name:'システム課',exact:true});await group.click();
     const incoming=page.locator('.om-message').filter({hasText:'外来PCの設定が完了しました。'});
     const menu=page.getByRole('dialog',{name:'メッセージの操作'});
-    await incoming.getByRole('button',{name:'その他',exact:true}).click();
+    await incoming.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     const like=menu.getByRole('button',{name:'いいね',exact:true});
     await expect(like).toBeEnabled();await like.click();await expect(like).toHaveAttribute('aria-pressed','true');
     await menu.getByRole('button',{name:'ブックマークに追加',exact:true}).click();
@@ -130,7 +129,8 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await menu.getByRole('button',{name:'会話に固定',exact:true}).click();
     await expect(menu.getByRole('button',{name:'固定を解除',exact:true})).toBeEnabled();
     await menu.getByRole('button',{name:'閉じる',exact:true}).click();
-    await incoming.getByRole('button',{name:'その他',exact:true}).click();
+    await incoming.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await expect(like).toHaveAttribute('aria-pressed','true');
     await expect(menu.getByRole('button',{name:'固定を解除',exact:true})).toBeEnabled();
     await like.click();await expect(like).toHaveAttribute('aria-pressed','false');
@@ -159,7 +159,8 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await archive.uncheck();await expect(archive).toBeEnabled();await closeSettings();await back();
     await page.getByRole('button',{name:'すべて',exact:true}).click();await expect(group).toBeVisible();
     await page.getByRole('button',{name:'院内PC更新プロジェクト',exact:true}).click();
-    await page.locator('.om-message').filter({hasText:'更新計画を確認してください。'}).getByRole('button',{name:'その他',exact:true}).click();
+    await page.locator('.om-message').filter({hasText:'更新計画を確認してください。'}).locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await expect(menu.getByRole('button',{name:'会話に固定',exact:true})).toHaveCount(0);
     await expect(menu.getByText('共有固定は管理者が変更できます。',{exact:true})).toBeVisible();
     await menu.getByRole('button',{name:'閉じる',exact:true}).click();
@@ -187,7 +188,8 @@ test('messaging invitation and file controls keep unknown unread totals and atta
   await composer.getByRole('button',{name:'送信',exact:true}).click();
   const message=page.getByLabel('メッセージ履歴').locator('.om-message').filter({hasText:'添付ファイル 1 をダウンロード'});
   await expect(message).toHaveCount(1);
-  await message.getByRole('button',{name:'編集',exact:true}).click();
+  await message.getByRole('button',{name:'添付ファイル 1 をダウンロード',exact:true}).click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
   await expect(composer.getByText('添付ファイル 1件を維持',{exact:true})).toBeVisible();
   await composer.getByRole('textbox',{name:'メッセージ本文'}).fill('添付の説明');
   await composer.getByRole('button',{name:'更新',exact:true}).click();

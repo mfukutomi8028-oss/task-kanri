@@ -2144,6 +2144,24 @@ let originInboxSection='important',originInboxGenre='all',originInboxReadFilter=
 let originInboxBusy=false,originInboxUser='',originInboxPreviousOverflow='';
 // Temporary return target for an inspector opened from the inbox; never persisted.
 let originInboxReturn=null;
+// Messaging unread counts are a live projection of the approved session.
+// Do not copy private message contents into the legacy workflow inbox.
+let originMessagingUnreadSummary=null;
+function currentOriginMessagingUnread(){
+ const current=bridge.readSnapshot(),saved=originMessagingUnreadSummary;
+ if(!saved||window.WORK_BOARD_MESSAGING?.enabled!==true||document.documentElement.dataset.wbDisplay!=='modern'
+  ||current?.connectionMode!=='remote-online'||saved.roomId!==current.roomId||saved.user!==current.currentUser
+  ||saved.roomId!==snapshot?.roomId||saved.user!==snapshot?.currentUser)return null;
+ return saved.value;
+}
+function originMessagingUnreadCount(){const value=currentOriginMessagingUnread();return value?value.unread+value.invites:0;}
+function originInboxUnreadWeight(row){return row.notification&&!row.readAt?(row.messageCount??1):0;}
+function setOriginMessagingUnreadSummary(value){
+ const current=bridge.readSnapshot();
+ originMessagingUnreadSummary=value?{roomId:current.roomId,user:current.currentUser,value}:null;
+ originInboxUpdateBadge();
+ if($('#originInboxDialog')?.open)renderOriginInbox();
+}
 function originInboxStamp(value){
  const n=Number(value);
  if(Number.isFinite(n)&&n>0)return n<1e11?n*1000:n;
@@ -2153,6 +2171,7 @@ function originInboxStamp(value){
 // In Origin, the subject is the work item, not the generic event verb.
 // Keep the original title/body on each row for backwards-compatible searching.
 function originInboxDisplay(row){
+ if(row.kind==='messaging')return {subject:row.title,detail:'会話を開いて確認してください。'};
  const title=String(row.title||'').trim(),body=String(row.body||'').trim();
  const generic=new Set(['予定を作成','予定を更新','タスクを作成','タスクを更新',
   'コメントが追加されました','コメントに返信がありました',
@@ -2193,6 +2212,14 @@ function originInboxData(){
  const taskNames=new Map((snapshot?.tasks||[]).filter(t=>t?.id)
   .map(t=>[String(t.id),String(t.title||'').trim()]));
  const important=[],activity=[];
+ const messaging=currentOriginMessagingUnread(),messageCount=messaging?messaging.unread+messaging.invites:0;
+ if(messageCount>0){
+  const parts=[];
+  if(messaging.unread)parts.push((messaging.complete?'未読メッセージ ':'取得済みの未読メッセージ ')+(messaging.unread>=100?'99+':messaging.unread)+'件');
+  if(messaging.invites)parts.push('グループ招待 '+messaging.invites+'件');
+  important.push({id:'messaging:unread-summary',type:'message',createdAt:0,readAt:0,notification:true,
+   title:parts.join(' / '),body:'',actor:'',label:'メッセージ',targetTitle:'',category:'message',kind:'messaging',targetId:'',messageCount});
+ }
  const labels={mention:'メンション',reply:'返信',comment:'コメント',reaction:'リアクション',assign:'担当依頼',status:'状態変更',update:'通知',create:'新規作成'};
  for(const [id,x] of Object.entries(inbox)){
   if(!x||typeof x!=='object')continue;
@@ -2238,10 +2265,10 @@ function originInboxData(){
   }
  }
  const sorter=(a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id);
- return {important:important.sort(sorter),activity:activity.sort(sorter),unread:Object.values(inbox).filter(x=>x&&!Number(x.readAt)).length};
+ return {important:important.sort(sorter),activity:activity.sort(sorter),unread:Object.values(inbox).filter(x=>x&&!Number(x.readAt)).length,messageCount};
 }
 function originInboxUpdateBadge(){
- const count=Number(window.WorkBoardWorkflowV152?.unreadCount?.()||0);
+ const count=Number(window.WorkBoardWorkflowV152?.unreadCount?.()||0)+originMessagingUnreadCount();
  const badge=$('#originInboxBadge'),trigger=$('#originInboxButton');
  if(badge){badge.hidden=count===0;badge.textContent=count>99?'99+':String(count)}
  if(trigger)trigger.setAttribute('aria-label',count?'受信箱を開く・未読'+count+'件':'受信箱を開く');
@@ -2253,19 +2280,20 @@ function renderOriginInbox(){
  const all=originInboxData(),important=originInboxSection==='important',rows=important?all.important:all.activity;
  const options=important?[['all','すべて'],['mention','メンション'],['reply','返信'],['assign','担当依頼'],['conversation','コメント・反応']]
   :[['all','すべて'],['task','タスク'],['schedule','予定'],['status','状態変更'],['notice','その他']];
+ if(important&&(all.messageCount||originInboxGenre==='message'))options.push(['message','メッセージ']);
  const query=originInboxQuery.trim().toLocaleLowerCase();
  const found=rows.filter(row=>(originInboxGenre==='all'||row.category===originInboxGenre)
   &&(!important||originInboxReadFilter==='all'||(originInboxReadFilter==='unread'?!row.readAt:!!row.readAt))
   &&(!query||[row.title,row.body,row.targetTitle,row.label,row.actor].join(' ').toLocaleLowerCase().includes(query)))
   // Unread notification records come first; activity projections are not treated as unread.
   // Keep the original newest-first order inside both groups.
-  .sort((a,b)=>Number(Boolean(b.notification&&!b.readAt))-Number(Boolean(a.notification&&!a.readAt))
+  .sort((a,b)=>Number(b.kind==='messaging')-Number(a.kind==='messaging')||Number(Boolean(b.notification&&!b.readAt))-Number(Boolean(a.notification&&!a.readAt))
    ||b.createdAt-a.createdAt||a.id.localeCompare(b.id));
  const list=$('#originInboxList'),genre=$('#originInboxGenres'),active=mount.activeElement,scroll=list.scrollTop;
  const fromList=Boolean(active&&list.contains(active)),fromGenre=Boolean(active&&genre.contains(active));
  const focusId=active?.dataset?.id,focusAction=active?.dataset?.action,focusValue=active?.dataset?.value;
  const focusNotification=fromList?active.closest('[data-inbox-id]')?.dataset.inboxId:undefined;
- $('#originInboxImportantCount').textContent=all.important.filter(row=>!row.readAt).length+'件未読';
+ $('#originInboxImportantCount').textContent=all.important.reduce((sum,row)=>sum+originInboxUnreadWeight(row),0)+'件未読';
  $('#originInboxActivityCount').textContent=all.activity.length+'件';
  dialog.querySelectorAll('[data-action="origin-inbox-section"]').forEach(button=>{
   const isSelected=button.dataset.value===originInboxSection;
@@ -2275,36 +2303,36 @@ function renderOriginInbox(){
  $('#originInboxReadFilter').value=originInboxReadFilter;
  genre.innerHTML=options.map(([id,label])=>{
   const categoryRows=rows.filter(row=>id==='all'||row.category===id);
-  const unread=categoryRows.filter(row=>row.notification&&!row.readAt).length;
+  const unread=categoryRows.reduce((sum,row)=>sum+originInboxUnreadWeight(row),0);
   const aria=label+' '+categoryRows.length+'件'+(unread?'、未読'+unread+'件':'');
   return `<button type="button" data-action="origin-inbox-genre" data-value="${id}" aria-label="${esc(aria)}" aria-pressed="${originInboxGenre===id}">${esc(label)} <small>${categoryRows.length}</small>${unread?` <span class="origin-inbox-unread-count" aria-hidden="true">未読${unread}</span>`:''}</button>`;
  }).join('');
- const unreadVisible=found.filter(row=>row.notification&&!row.readAt).length;
+ const unreadVisible=found.reduce((sum,row)=>sum+originInboxUnreadWeight(row),0);
  $('#originInboxSummary').textContent=found.length+'件の'+(important?'重要な通知':'アクティビティ')
   +(unreadVisible&&originInboxReadFilter==='all'?' · 未読'+unreadVisible+'件を先に表示':'')
   +(found.length>originInboxLimit?'（先頭'+originInboxLimit+'件を表示）':'');
  const quick=$('#originInboxUnreadQuick');
  quick.hidden=!important||originInboxReadFilter==='read'||(originInboxReadFilter==='all'&&!unreadVisible);
  quick.textContent=originInboxReadFilter==='unread'?'すべて表示':'未読'+unreadVisible+'件だけ表示';
- $('#originInboxFootNote').textContent=important?'通知の既読状態は利用者別に保存されます。':
+ $('#originInboxFootNote').textContent=important?(all.messageCount?'メッセージは会話を読むと既読になります。業務通知の既読操作とは別に管理されます。':'通知の既読状態は利用者別に保存されます。'):
   '保存済みの作成・最新更新を表示しています。すべての変更を記録した監査ログではありません。';
  const bulk=dialog.querySelector('[data-action="origin-inbox-read-all"]');
  bulk.disabled=originInboxBusy||all.unread===0;
- bulk.textContent=originInboxBusy?'保存中…':all.unread?'通知をすべて既読（'+all.unread+'件）':'未読通知はありません';
+ bulk.textContent=originInboxBusy?'保存中…':all.unread?(all.messageCount?'業務通知':'通知')+'をすべて既読（'+all.unread+'件）':all.messageCount?'未読の業務通知はありません':'未読通知はありません';
  const html=found.slice(0,originInboxLimit).map(x=>{
   const target=x.targetId&&findItem(x.kind,x.targetId);
   const display=originInboxDisplay(x);
   const read=x.notification&&Boolean(x.readAt);
   const unread=x.notification&&!read;
-  const date=x.createdAt?new Date(x.createdAt).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'日時不明';
+  const date=x.kind==='messaging'?'現在の未読':x.createdAt?new Date(x.createdAt).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'日時不明';
   const meta=[x.actor,date].filter(Boolean).join(' · ');
-  const glyph=x.category==='schedule'?'calendar':x.category==='mention'?'mail':x.category==='reply'?'notes':x.category==='status'?'check':x.category==='conversation'?'spark':'tasks';
+  const glyph=x.category==='schedule'?'calendar':x.category==='message'||x.category==='mention'?'mail':x.category==='reply'?'notes':x.category==='status'?'check':x.category==='conversation'?'spark':'tasks';
   return `<article class="origin-inbox-item${read?' is-read':''}${unread?' is-unread':''}" data-inbox-id="${esc(x.id)}">
    <div class="origin-inbox-avatar">${icon(glyph,20)}</div><div class="origin-inbox-item-body">
      <div class="origin-inbox-item-meta"><span class="origin-inbox-label">${esc(x.label)}</span>${x.notification&&!read?'<span class="origin-inbox-unread">未読</span>':''}<time>${esc(meta)}</time></div>
      <strong class="origin-inbox-subject">${esc(display.subject)}</strong>${display.detail?`<p class="origin-inbox-detail">${esc(display.detail)}</p>`:''}
-     <div class="origin-inbox-actions">${target?`<button type="button" class="origin-inbox-open" data-action="origin-inbox-open" data-kind="${x.kind}" data-id="${esc(x.targetId)}">${icon('right',14)} ${x.kind==='tasks'?'タスク':'予定'}を開く</button>`:''}
-     ${x.notification?`<button type="button" data-action="origin-inbox-read" data-id="${esc(x.id)}" ${originInboxBusy?'disabled':''}>${read?'未読に戻す':'既読にする'}</button>`:''}</div>
+     <div class="origin-inbox-actions">${x.kind==='messaging'?`<button type="button" class="origin-inbox-open" data-action="origin-inbox-message-open">${icon('right',14)} メッセージを開く</button>`:''}${target?`<button type="button" class="origin-inbox-open" data-action="origin-inbox-open" data-kind="${x.kind}" data-id="${esc(x.targetId)}">${icon('right',14)} ${x.kind==='tasks'?'タスク':'予定'}を開く</button>`:''}
+     ${x.notification&&x.kind!=='messaging'?`<button type="button" data-action="origin-inbox-read" data-id="${esc(x.id)}" ${originInboxBusy?'disabled':''}>${read?'未読に戻す':'既読にする'}</button>`:''}</div>
     </div></article>`;
  }).join('');
  list.innerHTML=html?(html+(found.length>originInboxLimit?`<button type="button" class="origin-inbox-more" data-action="origin-inbox-more">さらに表示（${originInboxLimit} / ${found.length}件）</button>`:''))
@@ -4291,6 +4319,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='origin-inbox-unread-quick'){originInboxReadFilter=originInboxReadFilter==='unread'?'all':'unread';originInboxLimit=40;return renderOriginInbox()}
  if(a==='origin-inbox-read')return originInboxRead(id);
  if(a==='origin-inbox-read-all')return originInboxReadAll();
+ if(a==='origin-inbox-message-open'){if(originMessagingEntry&&originMessagingUnreadCount()>0){closeOriginInbox(false);void originMessagingEntry.open();}return;}
  if(a==='origin-inbox-open'){
   if(!findItem(kind,id))return notify('該当の記録が見つかりません。');
   const list=$('#originInboxList');
@@ -4681,6 +4710,7 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
    isActive:()=>document.documentElement.dataset.wbDisplay==='modern',
    cssUrl:new URL('origin-messaging.css?v='+window.WORK_BOARD_RELEASE_VERSION,document.baseURI).href,
    connect:()=>bridge.getMessagingConnection(),mountCloud:cloud.mountCloudOriginMessaging,
+   warmOnStart:true,onUnreadSummary:setOriginMessagingUnreadSummary,
    onNotification:kind=>notify(kind==='invite'?'新しいグループ招待があります。':'新着メッセージがあります。'),
    board:{readSnapshot:()=>bridge.readSnapshot(),readMemos:()=>memoBridge.readSnapshot(),subscribe:fn=>bridge.subscribe(fn),
     canReadRecord,

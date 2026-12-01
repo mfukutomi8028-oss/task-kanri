@@ -170,7 +170,8 @@ async function openSource(page){
 async function createTaskFromMessage(page,{prepare,submit=true}={}){
   const {root,dialog}=ui(page);
   const msg=await openSource(page);
-  await msg.getByRole('button',{name:'その他',exact:true}).click();
+  await msg.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
   await dialog.getByRole('button',{name:'タスクを作成',exact:true}).click();
   const form=root.locator('#editForm[data-kind="tasks"]');
   await expect(form.locator('[name=title]')).toHaveValue(TITLE);
@@ -198,12 +199,13 @@ test('normal launch: a created task carries a server-issued link; the detail che
   expect(await page.evaluate(()=>window.__businessTest.clientWrites)).toEqual([]);
   // Nothing about the message is kept in this browser.
   expect(await page.evaluate(id=>Object.entries(localStorage).filter(([k,v])=>!k.startsWith('__fakeMessagingServer')&&(v.includes(id)||k.includes('pending-links'))).length,sourceId)).toBe(0);
-  // Normal launch after a reload: messaging is not connected until asked.
+  // Normal launch after a reload: restore notifications, but do not read message history or links until asked.
   await boot(page,{reload:true});await install(page);
   const {dialog}=ui(page);
   const check=await openTask(page,TITLE);
   await expect(check).toHaveText('元メッセージを確認');
-  expect(await page.evaluate(()=>window.__businessTest.connections)).toBe(0);
+  await expect.poll(()=>page.evaluate(()=>window.__businessTest.connections)).toBe(1);
+  expect(await page.evaluate(()=>window.__businessTest.history)).toHaveLength(0);
   await check.click();
   await expect(dialog).toHaveAttribute('open','');
   await expect(dialog.locator('.om-message[data-message-id="'+sourceId+'"]')).toBeFocused();
@@ -381,7 +383,8 @@ test('single and multi-day schedules created from a message each get their own l
   const {root,dialog}=ui(page);
   const createSchedule=async batch=>{
     const msg=await openSource(page);
-    await msg.getByRole('button',{name:'その他',exact:true}).click();
+    await msg.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await dialog.getByRole('button',{name:'予定を作成',exact:true}).click();
     const form=root.locator('#editForm[data-kind="events"]');
     await expect(form.locator('[name=title]')).toHaveValue(TITLE);
@@ -457,7 +460,8 @@ test('first release (links deferred): creating from a message is an ordinary cre
   // A single schedule and a three-day batch from the same message.
   const createSchedule=async batch=>{
     const msg=await openSource(page);
-    await msg.getByRole('button',{name:'その他',exact:true}).click();
+    await msg.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await dialog.getByRole('button',{name:'予定を作成',exact:true}).click();
     const form=root.locator('#editForm[data-kind="events"]');
     await expect(form.locator('[name=title]')).toHaveValue(TITLE);

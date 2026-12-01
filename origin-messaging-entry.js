@@ -4,11 +4,11 @@ import {createOriginMessagingLauncher,connectFirebaseMessagingAuth,resolveMessag
 import {createMessagingDraftOwner} from './workspace-messaging-store.js';
 import {removeLegacyPendingLinks} from './workspace-messaging-record-links.js';
 const context=s=>JSON.stringify([s?.roomId,s?.currentUser]);
-export function installOriginMessagingEntry({root,anchor,readConfig,board,connect,mountCloud,cssUrl,isActive=()=>true,onNotification=()=>{}}={}){
+export function installOriginMessagingEntry({root,anchor,readConfig,board,connect,mountCloud,cssUrl,isActive=()=>true,onNotification=()=>{},onUnreadSummary=()=>{},warmOnStart=false}={}){
   // Remove link intents an earlier candidate stored in this browser, at Origin start.
   removeLegacyPendingLinks(globalThis.localStorage);
   if(typeof readConfig!=='function'||!resolveMessagingLaunchConfig(readConfig()))return null;
-  if(!root||!anchor?.parentNode||['readSnapshot','readMemos','canReadRecord','openRecord','subscribe'].some(k=>typeof board?.[k]!=='function')||typeof connect!=='function'||typeof mountCloud!=='function'||typeof isActive!=='function'||typeof onNotification!=='function')throw new TypeError('Origin host adapters required');
+  if(!root||!anchor?.parentNode||['readSnapshot','readMemos','canReadRecord','openRecord','subscribe'].some(k=>typeof board?.[k]!=='function')||typeof connect!=='function'||typeof mountCloud!=='function'||typeof isActive!=='function'||typeof onNotification!=='function'||typeof onUnreadSummary!=='function')throw new TypeError('Origin host adapters required');
   const make=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;if(text!==undefined)e.textContent=text;return e;};
   const trigger=make('button','icon-button origin-message-trigger');trigger.type='button';trigger.title='\u30e1\u30c3\u30bb\u30fc\u30b8\u3092\u958b\u304f';trigger.setAttribute('aria-label',trigger.title);trigger.setAttribute('aria-haspopup','dialog');trigger.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.6-4.5A8.5 8.5 0 1 1 21 11.5Z"/><path d="M9 11.5h7"/></svg>';
   const badge=make('span','origin-message-badge');badge.hidden=true;badge.setAttribute('aria-hidden','true');trigger.append(badge);
@@ -20,13 +20,14 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     badge.textContent=badge.hidden?'':count>=100?'99+':!summary.complete?(count?count+'+':'…'):String(count);
     const description=valid?'（未読 '+(summary.unread>=100?'99+':summary.unread)+'件、招待 '+summary.invites+'件'+(summary.complete?'':'、一部未取得')+'）':'';
     trigger.title=triggerLabel+description;trigger.setAttribute('aria-label',trigger.title);
+    try{onUnreadSummary(valid?Object.freeze({...summary}):null);}catch(_){/* Inbox rendering cannot change message authorization. */}
   }
   const dialog=make('dialog','origin-message-host');dialog.setAttribute('aria-label','\u696d\u52d9\u30e1\u30c3\u30bb\u30fc\u30b8');
   const header=make('header','origin-message-host-head'),notice=make('p','origin-message-host-notice'),dismiss=make('button','origin-message-dismiss','\u9589\u3058\u308b');dismiss.type='button';dismiss.setAttribute('aria-label','\u30e1\u30c3\u30bb\u30fc\u30b8\u3092\u9589\u3058\u308b');notice.setAttribute('role','status');const statusBox=make('div','origin-message-host-status'),approval=make('details','origin-message-approval'),approvalTitle=make('summary','','端末承認情報'),approvalText=make('textarea','');approvalText.readOnly=true;approvalText.rows=3;approvalText.setAttribute('aria-label','管理者へ伝える端末承認情報');approval.append(approvalTitle,make('p','','本人確認のため、管理者だけに以下を伝えてください。'),approvalText);approval.hidden=true;statusBox.append(notice,approval);header.append(statusBox,dismiss);const target=make('div','origin-message-host-content');dialog.append(header,target);
   const style=make('style','');style.textContent='.origin-message-trigger{position:relative}.origin-message-trigger[hidden],.origin-message-badge[hidden]{display:none!important}.origin-message-badge{position:absolute;inset-block-start:-4px;inset-inline-end:-5px;min-inline-size:17px;block-size:17px;box-sizing:border-box;padding:0 4px;border:1px solid var(--paper,#fff);border-radius:999px;background:#b52b43;color:white;font:700 10px/15px system-ui,sans-serif;text-align:center;white-space:nowrap;pointer-events:none}.origin-message-host{box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(1480px,calc(100% - 32px));height:min(900px,calc(100dvh - 32px));max-width:none;max-height:none;border:1px solid var(--line,#ddd);border-radius:16px;background:var(--paper,#fff);color:var(--ink,#222);padding:0;overflow:hidden}.origin-message-host[open]{display:flex;flex-direction:column}.origin-message-host::backdrop{background:rgba(20,25,40,.42)}.origin-message-host-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 12px;min-height:48px;border-bottom:1px solid var(--line,#ddd)}.origin-message-host-status{flex:1;min-width:0}.origin-message-approval{font-size:12px;max-width:480px}.origin-message-approval[hidden]{display:none!important}.origin-message-approval textarea{box-sizing:border-box;width:100%;max-width:100%;font:inherit;color:inherit;background:var(--bg,#f5f5f5);border:1px solid var(--line,#ccc);border-radius:6px;padding:6px}.origin-message-host-notice{margin:0;font-size:12px;color:var(--muted,#666);overflow-wrap:anywhere}.origin-message-dismiss{min-height:44px;min-width:64px;border:1px solid var(--line,#ddd);border-radius:8px;background:var(--paper,#fff);color:inherit;font:inherit;cursor:pointer}.origin-message-dismiss:focus-visible{outline:2px solid var(--accent,#535fd0);outline-offset:2px}.origin-message-host-content{min-height:0;flex:1;overflow:hidden}.origin-message-host-content .om-shell{height:100%;min-height:0;max-width:none;border:0;border-radius:0}@media(max-width:760px){.origin-message-host{width:100%;height:100dvh;border:0;border-radius:0}.origin-message-host-head{padding:2px 8px}}';
   const link=make('link','');link.rel='stylesheet';link.href=cssUrl;
   anchor.after(trigger);root.append(link,style,dialog);
-  let disposed=false,suspended=false,returnRequested=false,restoring=false,workspaceOpen=false,openingKey=null,sessionStop=null,epoch=0,connectionEpoch=0;
+  let disposed=false,suspended=false,returnRequested=false,restoring=false,workspaceOpen=false,openingKey=null,sessionStop=null,epoch=0,connectionEpoch=0,warmAttemptKey=null;
   const usable=()=>!disposed&&isActive()&&Boolean(resolveMessagingLaunchConfig(readConfig()));
   const draftOwner=createMessagingDraftOwner();
   let draftKey=null;
@@ -38,7 +39,7 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
   const show=()=>{if(!dialog.open)dialog.showModal();};
   function close(restoreFocus=true,terminate=false){
     epoch++;workspaceOpen=false;suspended=false;returnRequested=false;restoring=false;safeStop();const handle=launcher.getHandle();let retained=false;
-    if(!terminate&&current()&&handle?.getSnapshot()?.status==='bound')try{retained=handle.hideWorkspace?.()===true;}catch(_){}
+    if(!terminate&&current()&&(warmOnStart||handle?.getSnapshot()?.status==='bound'))try{retained=handle?.hideWorkspace?.()===true;}catch(_){}
     if(!retained){connectionEpoch++;openingKey=null;launcher.close();renderBadge(null);}
     if(dialog.open)dialog.close();target.replaceChildren();approval.hidden=true;approval.open=false;approvalText.value='';
     if(restoreFocus&&trigger.isConnected&&!trigger.hidden&&isActive())trigger.focus({preventScroll:true});
@@ -50,9 +51,9 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     if(token===epoch&&current()){suspended=false;show();}
     return false;
   }
-  const launcher=createOriginMessagingLauncher({readConfig,readBoard:board.readSnapshot,async connect(){const connection=await connect();const authSdk=connection.authSdk??await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js");const auth=await connectFirebaseMessagingAuth({...connection,authSdk});return {sdk:connection.sdk,auth};},mount(options){
+  const launcher=createOriginMessagingLauncher({readConfig,readBoard:board.readSnapshot,async connect({restoreOnly=false}={}){const connection=await connect();const authSdk=connection.authSdk??await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js");const auth=await connectFirebaseMessagingAuth({...connection,authSdk,restoreOnly});return auth?{sdk:connection.sdk,auth}:null;},mount(options){
     const generation=++connectionEpoch;
-    return mountCloud({...options,draftOwner,root:target,keepNotificationSession:true,onIdentityInvalidated(){if(generation===connectionEpoch&&current()&&suspended)board.closeMessagingDraft?.();},onSummary(value){if(generation===connectionEpoch&&current())renderBadge(value);},onAvailability(value){if(generation===connectionEpoch&&current()&&value===false)notice.textContent='メッセージ機能を停止中です。';},onNotification(kind){if(generation===connectionEpoch&&current())onNotification(kind);},board:{...board,
+    return mountCloud({...options,draftOwner,root:target,keepNotificationSession:true,initiallyOpen:workspaceOpen,onIdentityInvalidated(){if(generation===connectionEpoch&&current()&&suspended)board.closeMessagingDraft?.();},onSummary(value){if(generation===connectionEpoch&&current())renderBadge(value);},onAvailability(value){if(generation===connectionEpoch&&current()&&value===false)notice.textContent='メッセージ機能を停止中です。';},onNotification(kind){if(generation===connectionEpoch&&current())onNotification(kind);},board:{...board,
       openRecord:(ref,scope)=>suspend(()=>board.openRecord(ref,scope)),
       ...(typeof board.openBusinessDraft==='function'?{openBusinessDraft:(draft,scope)=>suspend(()=>board.openBusinessDraft(draft,scope))}:{}),
       restoreConversation(){if(!suspended||!current())return false;suspended=false;returnRequested=false;show();return true;}
@@ -86,7 +87,19 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     }
     return false;
   }
-  function sync(){if(disposed)return;const enabled=usable(),key=scopeKey();if(draftKey!==null&&draftKey!==key){draftKey=null;draftOwner.clear();}trigger.hidden=!enabled;if(!enabled||openingKey!==null&&openingKey!==scopeKey()){if(suspended)board.closeMessagingDraft?.();close(false,true);}}
+  // Preload only an already-restored Firebase identity; first-time registration
+  // remains an explicit dialog action. A single controller owns both modes.
+  function warm(){
+    if(!warmOnStart||!usable()||workspaceOpen||suspended||openingKey!==null||board.readSnapshot()?.connectionMode!=='remote-online')return;
+    const key=scopeKey();if(warmAttemptKey===key)return;
+    warmAttemptKey=key;openingKey=key;
+    const token=epoch;
+    void launcher.open({restoreOnly:true}).then(result=>{
+      if(token!==epoch||!current()||workspaceOpen)return;
+      if(result.status!=='opened'){openingKey=null;renderBadge(null);}
+    });
+  }
+  function sync(){if(disposed)return;const enabled=usable(),key=scopeKey();if(draftKey!==null&&draftKey!==key){draftKey=null;draftOwner.clear();}trigger.hidden=!enabled;if(!enabled||openingKey!==null&&openingKey!==key){if(suspended)board.closeMessagingDraft?.();close(false,true);}if(!enabled||board.readSnapshot()?.connectionMode!=='remote-online'){warmAttemptKey=null;return;}warm();}
   trigger.addEventListener('click',()=>void open());dismiss.addEventListener('click',()=>close());dialog.addEventListener('cancel',event=>{if(event.target===dialog){event.preventDefault();close();}});dialog.addEventListener('close',()=>{if(!dialog.open&&!suspended&&workspaceOpen)close();});
   const stop=board.subscribe(sync);sync();
   return Object.freeze({open,close,resume,sync,

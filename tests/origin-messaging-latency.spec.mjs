@@ -152,7 +152,8 @@ test('editing an existing message never shows a pending row',async({page})=>{
   const row=root.locator('.om-message[data-message-id="'+id+'"]');
   await page.evaluate(()=>window.__lat.hold('edit'));
   await row.hover();
-  await row.getByRole('button',{name:'編集'}).click();
+  await row.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
   await root.locator('#om-body').fill('Edited without a pending row');
   await root.locator('[data-om="send"]').click();
   await expect.poll(()=>page.evaluate(()=>window.__lat.edits.length)).toBe(1);
@@ -168,6 +169,7 @@ test('editing an existing message never shows a pending row',async({page})=>{
 
 test('no pending row is shown while searching; it is shown again when the search closes',async({page})=>{
   const {root}=await mount(page);
+  await root.getByRole('button',{name:'検索',exact:true}).click();
   await root.locator('#om-message-search').fill('History note');
   await page.evaluate(()=>window.__lat.hold('send'));
   await send(root,'Sent while searching');
