@@ -101,6 +101,7 @@ test('a search over added pages keeps its term and shows the edit after activity
   const root=await mount(page);
   await root.getByRole('button',{name:'以前のメッセージを表示'}).click();
   await expect(root.locator('.om-message')).toHaveCount(100);
+  await root.getByRole('button',{name:'検索',exact:true}).click();
   await root.locator('#om-message-search').fill('History note 210');
   await expect(row(root,210)).toBeVisible();
   await page.evaluate(()=>{window.__history.edit(210,'History note 210 edited');window.__history.activity();});

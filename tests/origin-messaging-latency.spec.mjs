@@ -168,6 +168,7 @@ test('editing an existing message never shows a pending row',async({page})=>{
 
 test('no pending row is shown while searching; it is shown again when the search closes',async({page})=>{
   const {root}=await mount(page);
+  await root.getByRole('button',{name:'検索',exact:true}).click();
   await root.locator('#om-message-search').fill('History note');
   await page.evaluate(()=>window.__lat.hold('send'));
   await send(root,'Sent while searching');
