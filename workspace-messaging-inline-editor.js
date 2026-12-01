@@ -25,7 +25,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   if(!surface||typeof onCommit!=='function'||typeof resolveTitle!=='function')throw new TypeError('Inline composer adapters required');
   const doc=surface.ownerDocument,controller=new AbortController(),atoms=new WeakMap(),sentinels=new WeakSet(),markedRuns=new WeakMap();
   let owner=null,roomId=null,payload=empty(),draft=readInlineDraft(payload),enabled=false,composing=false,generation=0;
-  let remembered={start:0,end:0},undo=[],redo=[],typingStyle=null;
+  let remembered={start:0,end:0},undo=[],redo=[],typingStyle=null,compositionEdit=null;
   const listen=(target,type,fn)=>target.addEventListener(type,fn,{signal:controller.signal});
   const selection=()=>surface.getRootNode().getSelection?.()||doc.getSelection();
   const active=()=>surface.getRootNode().activeElement===surface;
@@ -188,7 +188,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   function sync({owner:nextOwner=null,roomId:nextRoom=null,body='',refs=[]}={}){
     const next={body,refs};const changed=owner!==nextOwner||roomId!==nextRoom;
     if(!changed&&fingerprint(next)===fingerprint(payload))return;
-    owner=nextOwner;roomId=nextRoom;composing=false;typingStyle=null;undo=[];redo=[];
+    owner=nextOwner;roomId=nextRoom;composing=false;compositionEdit=null;typingStyle=null;undo=[];redo=[];
     if(changed)surface.replaceChildren();
     payload=nextOwner?next:empty();draft=readInlineDraft(payload);
     const end=lengthOf(draft.parts);remembered={start:end,end};render(!changed&&active());
@@ -197,7 +197,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     enabled=Boolean(value);const mode=enabled?'true':'false';
     if(surface.contentEditable!==mode)surface.contentEditable=mode;
     surface.tabIndex=enabled?0:-1;surface.setAttribute('aria-disabled',String(!enabled));
-    if(!enabled){typingStyle=null;if(composing){composing=false;render(false);}}
+    if(!enabled){typingStyle=null;compositionEdit=null;if(composing){composing=false;render(false);}}
   }
   function history(back){
     if(composing||!enabled)return false;
@@ -205,11 +205,31 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     range();const previous=snapshot(),next=from.at(-1);
     if(commit(next.payload,next.range,{record:false})){typingStyle=null;from.pop();to.push(previous);return true;}return false;
   }
-  function commitNative(){
+  // Native composition may insert text in the neighboring DOM run, whose
+  // formatting need not match the explicitly selected next-input marks.
+  // Rebuild only when the edit is confined to the captured range. Compare
+  // reference identities as distinct units, never their resolved titles.
+  function compositionPayload(view,edit){
+    const units=parts=>parts.flatMap(part=>part.type==='text'?part.text.split('').map(char=>'T'+char):['R'+refKey(part.ref)]);
+    const same=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
+    const before=units(draft.parts),after=units(view.parts),{start,end}=edit.range;
+    if(same(before,after))return payload;
+    const prefix=before.slice(0,start),suffix=before.slice(end),stop=after.length-suffix.length;
+    if(stop<start||!same(prefix,after.slice(0,start))||!same(suffix,after.slice(stop)))return null;
+    const inserted=after.slice(start,stop);
+    if(inserted.some(unit=>unit[0]!=='T'))return null;
+    const text=inserted.map(unit=>unit.slice(1)).join('');
+    return replaceInlineDraftRange(draft,{start,end,insert:text?[textPart(text,edit.marks)]:[]},roomId).payload;
+  }
+  function commitNative(edit=null){
     if(!enabled||!owner)return;
     const view=scan(),r=readRange(view)||{start:view.length,end:view.length};
-    try{const next=serializeInlineDraft({parts:view.parts,legacyRefs:draft.legacyRefs},roomId);commit(next,r,{focus:active()});}
-    catch(_){render(active());onError(errorText);}
+    try{
+      const reconstructed=edit&&compositionPayload(view,edit);
+      const next=reconstructed||serializeInlineDraft({parts:view.parts,legacyRefs:draft.legacyRefs},roomId);
+      const changed=commit(next,r,{focus:active()});
+      if(changed&&reconstructed&&r.start===r.end)typingStyle={at:remembered.start,marks:edit.marks};
+    }catch(_){render(active());onError(errorText);}
   }
   function deletionRange(r,forward){
     if(r.start!==r.end)return r;
@@ -221,8 +241,8 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   }
   listen(doc,'selectionchange',()=>{if(active()&&!composing)range();});
   listen(surface,'pointerup',range);listen(surface,'keyup',range);listen(surface,'blur',()=>{const r=readRange();if(r&&!composing)remember(r);});
-  listen(surface,'compositionstart',()=>{if(enabled){range();composing=true;}});
-  listen(surface,'compositionend',()=>{if(composing){composing=false;commitNative();}});
+  listen(surface,'compositionstart',()=>{if(enabled&&owner&&!composing){const r=range();compositionEdit={range:r,marks:typingMarks(r)};composing=true;}});
+  listen(surface,'compositionend',()=>{if(composing){const edit=compositionEdit;compositionEdit=null;composing=false;commitNative(edit);}});
   listen(surface,'beforeinput',event=>{
     if(!enabled){event.preventDefault();return;}
     if(composing||event.isComposing)return;
@@ -254,5 +274,5 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     const flag={b:1,i:2,u:4}[key];
     if(flag&&!event.shiftKey){event.preventDefault();toggleFlag(flag);}
   });
-  return Object.freeze({sync,setEnabled,range,replace,focusRange,format,toggleFlag,insertText,undo:()=>history(true),redo:()=>history(false),isComposing:()=>composing,dispose(){controller.abort();generation++;owner=null;typingStyle=null;undo=[];redo=[];payload=empty();draft=readInlineDraft(payload);surface.replaceChildren();}});
+  return Object.freeze({sync,setEnabled,range,replace,focusRange,format,toggleFlag,insertText,undo:()=>history(true),redo:()=>history(false),isComposing:()=>composing,dispose(){controller.abort();generation++;owner=null;typingStyle=null;compositionEdit=null;undo=[];redo=[];payload=empty();draft=readInlineDraft(payload);surface.replaceChildren();}});
 }
