@@ -56,7 +56,10 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await confirm.click();
     await expect(incoming.getByText(/確認済み/)).toBeVisible();
     const outgoing=timeline.locator('.om-message').filter({hasText:'ありがとうございます。明日の設置作業も確認をお願いします。'});
-    await outgoing.getByRole('button',{name:'確認状況',exact:true}).click();
+    await expect(outgoing.getByText(/0\s*\/\s*2人\s*(?:未確認|確認済み)/)).toBeVisible();
+    await expect(outgoing.getByText('担当者B',{exact:true})).toHaveCount(0);
+    await expect(outgoing.getByText('担当者C',{exact:true})).toHaveCount(0);
+    await outgoing.getByRole('button',{name:'詳細',exact:true}).click();
     const dialog=page.getByRole('dialog');
     await expect(dialog.getByText('担当者B',{exact:true})).toBeVisible();
     await expect(dialog.getByText('担当者C',{exact:true})).toBeVisible();
@@ -68,13 +71,15 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await page.getByRole('checkbox',{name:'確認依頼',exact:true}).check();
     await page.getByRole('button',{name:'送信',exact:true}).click();
     const fresh=timeline.locator('.om-message').filter({hasText:'新しい確認依頼です'});
-    await expect(fresh.getByRole('button',{name:'確認状況',exact:true})).toBeVisible();
-    await fresh.getByRole('button',{name:'確認状況',exact:true}).click({button:'right'});
+    await expect(fresh.getByText(/0\s*\/\s*2人\s*(?:未確認|確認済み)/)).toBeVisible();
+    await expect(fresh.getByRole('button',{name:'詳細',exact:true})).toBeVisible();
+    await fresh.locator('.om-message-body').click({button:'right'});
     await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
     await body.fill('更新した確認依頼です');
     await page.getByRole('button',{name:'更新',exact:true}).click();
     const edited=timeline.locator('.om-message').filter({hasText:'更新した確認依頼です'});
-    await edited.getByRole('button',{name:'確認状況',exact:true}).click();
+    await expect(edited.getByText(/0\s*\/\s*2人\s*(?:未確認|確認済み)/)).toBeVisible();
+    await edited.getByRole('button',{name:'詳細',exact:true}).click();
     await expect(dialog.getByText('未確認',{exact:true})).toHaveCount(2);
     await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
     await body.fill('確認テスト');
@@ -324,4 +329,22 @@ test('the original choice covers one attach action only and never carries to the
   await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
   await expect(original).not.toBeChecked();
   expect(errors).toEqual([]);
+});
+
+test('confirmation counts update without opening details or reloading history',async({page})=>{
+  test.setTimeout(60000);
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?confirmationControls=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const request=page.getByRole('log').locator('.om-message').filter({hasText:'ありがとうございます。明日の設置作業も確認をお願いします。'});
+  const summary=request.locator('.om-confirm-summary');
+  await expect(summary).toHaveText('0 / 2人 未確認');
+  await page.evaluate(()=>window.__previewConfirmation.setCount(1));
+  await expect(summary).toHaveText('1 / 2人 確認済み',{timeout:18000});
+  await page.evaluate(()=>window.__previewConfirmation.setCount(2));
+  await expect(summary).toHaveText('2 / 2人 確認済み',{timeout:18000});
+  await expect(request.getByText('担当者B',{exact:true})).toHaveCount(0);
+  await request.getByRole('button',{name:'詳細',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'確認状況'}).getByText('確認済み',{exact:true})).toHaveCount(2);
 });

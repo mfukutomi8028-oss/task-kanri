@@ -83,7 +83,18 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await expect(dialog).not.toHaveAttribute('open','');
   await trigger.click();
   await expect(dialog).toHaveAttribute('open','');
-  await expect(root.getByText('接続済み',{exact:true})).toBeVisible();
+  const hostHeader=dialog.locator('.origin-message-host-head');
+  await expect(dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true})).toBeVisible();
+  await expect(hostHeader).toBeHidden();
+  await expect(dialog.getByRole('button',{name:'メッセージを閉じる',exact:true})).toBeVisible();
+  // A narrow viewport must still have exactly one usable close action in
+  // the list and chat, without reintroducing the outer connected row.
+  await page.setViewportSize({width:390,height:844});
+  await expect(dialog.getByRole('button',{name:'メッセージを閉じる',exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'メッセージを閉じる',exact:true})).toBeVisible();
+  await expect(hostHeader).toBeHidden();
+  await page.setViewportSize({width:1366,height:900});
 
   await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
   const msg=dialog.locator('.om-message', {hasText:'Review summary'});
@@ -109,17 +120,18 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await form.locator('[name=desc]').fill('Synthetic unsaved business edit');
   for(const method of ['setConnected','setEnabled']){
     await page.evaluate(method=>window.__businessTest[method](false),method);
+    await expect(hostHeader).not.toHaveAttribute('hidden','',{timeout:3000});
     await expect(dialog.locator('.origin-message-host-notice')).not.toHaveText('接続済み',{timeout:3000});
     await expect(form.locator('[name=desc]')).toHaveValue('Synthetic unsaved business edit',{timeout:3000});
     await page.evaluate(method=>window.__businessTest[method](true),method);
-    await expect(dialog.locator('.origin-message-host-notice')).toHaveText('接続済み',{timeout:3000});
+    await expect(hostHeader).toHaveAttribute('hidden','',{timeout:3000});
   }
   expect(await page.evaluate(()=>window.__businessTest.base.readSnapshot().tasks.some(t=>t.title==='Synthetic task from a message'))).toBe(false);
   await root.locator('#sheet button[form=editForm]').click();
   await expect(dialog).toBeVisible();
   await expect(msg).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>window.__businessTest.base.readSnapshot().tasks.some(t=>t.title==='Synthetic task from a message'))).toBe(true);
-  await dialog.locator('.origin-message-dismiss').click();
+  await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
   await root.locator('#desktopNav [data-route=tasks]').click();
   await root.locator('.origin-task-collection .item-name',{hasText:'Synthetic task from a message'}).click();
   const sheet=root.locator('#sheet');
@@ -134,7 +146,7 @@ test('Origin creates a canonical task and shares its reference from the detail',
     const t=window.__businessTest.base.readSnapshot().tasks.find(t=>t.title==='Synthetic task from a message');
     return window.__businessTest.requests[0].input.refs[0].recordId===t.id;
   })).toBe(true);
-  await dialog.locator('.origin-message-dismiss').click();
+  await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
   await sheet.locator('.sheet-close').click({timeout:5000});
   await trigger.click();
   await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();

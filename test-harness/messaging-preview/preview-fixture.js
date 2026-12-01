@@ -27,6 +27,16 @@ function confirmationFor(input,old,conversationId,revision){
 }
 const receiptRows=new Map(),receiptKey=scope=>JSON.stringify([scope.conversationId,scope.messageId,scope.round]);
 const currentConfirmation=scope=>{const m=records.get(scope.conversationId)?.find(m=>m.id===scope.messageId);return scope.personId===p&&m?.deletedAt==null&&m?.confirmation?.round===scope.round?m:null;};
+// Optional isolated fixture control: a remote recipient confirms without
+// modifying the message or notifying the history store.
+if(new URLSearchParams(location.search).get('confirmationControls')==='1'){
+  globalThis.__previewConfirmation={setCount(count){
+    if(!Number.isInteger(count)||count<0||count>2)throw new TypeError('Invalid fixture count');
+    const m=records.get(group).find(row=>row.senderId===p&&row.confirmation);
+    const ids=[b,c].slice(0,count),key=receiptKey({conversationId:group,messageId:m.id,round:m.confirmation.round});
+    receiptRows.set(key,Object.fromEntries(ids.map(id=>[id,Date.now()])));
+  }};
+}
 const confirmations={
   async readOwnConfirmation(scope){const m=currentConfirmation(scope);return m?.confirmation.targets[p]===joinedAt?{status:'ok',confirmedAt:receiptRows.get(receiptKey(scope))?.[p]??null}:{status:'forbidden'};},
   async confirm(scope){const m=currentConfirmation(scope);if(m?.confirmation.targets[p]!==joinedAt)return {status:'forbidden'};const k=receiptKey(scope),row=receiptRows.get(k)??{};row[p]??=Date.now();receiptRows.set(k,row);return {status:'ok',confirmedAt:row[p]};},
