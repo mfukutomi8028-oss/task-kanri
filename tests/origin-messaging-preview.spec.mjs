@@ -498,3 +498,61 @@ test('inline composer treats pasted markup and typed marker strings as plain tex
   await page.getByRole('button',{name:'送信',exact:true}).click();
   await expect(page.getByRole('log').getByText('貼付検査：<b>literal</b>',{exact:true})).toBeVisible();
 });
+
+
+for(const [width,height] of [[1366,900],[320,740]]){
+  test('daily report appends authorized inline links without replacing the free draft or attachments '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'});
+    await body.fill('電話対応を実施。既存の下書きです。');
+    await exposeMobileControl(page,'入力オプション');
+    await page.getByRole('checkbox',{name:'確認依頼',exact:true}).check();
+    await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+    await page.getByRole('dialog').getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
+    await page.getByRole('dialog').getByRole('button',{name:'添付する',exact:true}).click();
+    await expect(page.locator('.om-compose-context').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
+    await exposeMobileControl(page,'入力オプション');
+    await page.getByRole('button',{name:'日次報告',exact:true}).click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
+    await dialog.getByRole('textbox',{name:'補足'}).fill('追加の自由記述です。');
+    await dialog.getByRole('button',{name:'下書きに入れる',exact:true}).click();
+    await expect(dialog).toBeHidden();
+    await expect(body).toContainText('電話対応を実施。既存の下書きです。');
+    await expect(body).toContainText('日次業務報告');
+    await expect(body).toContainText('追加の自由記述です。');
+    await expect(body.locator('[contenteditable=false]').getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
+    await expect(body.locator('[contenteditable=false]').getByText('外来PC設置作業',{exact:true})).toBeVisible();
+    await expect(page.locator('.om-compose-context').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
+    await exposeMobileControl(page,'入力オプション');
+    await expect(page.getByRole('checkbox',{name:'確認依頼',exact:true})).toBeChecked();
+    const sent=page.getByRole('log').locator('.om-message').filter({has:page.locator('.om-message-text').filter({hasText:'追加の自由記述です。'})});
+    await expect(sent).toHaveCount(0);
+    await page.getByRole('button',{name:'送信',exact:true}).click();
+    await expect(sent.locator('.om-message-text').getByRole('button',{name:'ネットワーク障害調査',exact:true})).toBeEnabled();
+    await expect(sent.locator('.om-reference').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
+  });
+}
+
+test('daily report rejects revoked records atomically and can be cancelled without losing the draft',async({page})=>{
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('消してはいけない下書き');
+  await page.getByRole('button',{name:'日次報告',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
+  await page.evaluate(()=>globalThis.__previewReport.deny('task','task2'));
+  await dialog.getByRole('button',{name:'下書きに入れる',exact:true}).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/参照できない業務データ/)).toBeVisible();
+  await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
+  await expect(body).toHaveText('消してはいけない下書き');
+  await page.getByRole('button',{name:'日次報告',exact:true}).click();
+  await expect(dialog.getByText('外来PC設置作業',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toHaveCount(0);
+});
