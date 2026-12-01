@@ -37,14 +37,22 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     expect(metrics.bubble).toBeLessThanOrEqual(width<=760?35:39);
     expect(metrics.gap).toBeLessThanOrEqual(width<=760?6:8);
     const rowMetrics=await row.evaluate(el=>{
-      const r=el.getBoundingClientRect(),b=el.querySelector('.om-message-body').getBoundingClientRect(),a=el.querySelector('.om-message-actions').getBoundingClientRect();
-      return {height:r.height,overlap:Math.min(b.bottom,a.bottom)-Math.max(b.top,a.top)};
+      const r=el.getBoundingClientRect(),b=el.querySelector('.om-message-body').getBoundingClientRect(),meta=el.querySelector('.om-message-meta').getBoundingClientRect();
+      return {height:r.height,side:meta.right<=b.left,overlap:Math.min(b.bottom,meta.bottom)-Math.max(b.top,meta.top)};
     });
-    expect(rowMetrics.height).toBeLessThanOrEqual(74);
+    expect(rowMetrics.height).toBeLessThanOrEqual(width<=760?50:44);
+    expect(rowMetrics.side).toBe(true);
     expect(rowMetrics.overlap).toBeGreaterThan(0);
-    const control=row.getByRole('button',{name:width<=760?'その他':'返信',exact:true});
-    await expect(control).toBeVisible();
-    expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    for(const action of ['返信','編集','削除','その他'])await expect(row.getByRole('button',{name:action,exact:true})).toHaveCount(0);
+    const menu=page.getByRole('group',{name:'メッセージの操作',exact:true});
+    const control=row.getByRole('button',{name:'メッセージの操作',exact:true});
+    if(width<=760){await expect(control).toBeVisible();expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);await control.click();}
+    else{await expect(control).toBeHidden();await row.locator('.om-message-body').click({button:'right'});}
+    await expect(menu).toBeVisible();
+    for(const action of ['返信','編集','削除','その他']){const item=menu.getByRole('button',{name:action,exact:true});await expect(item).toBeVisible();expect((await item.boundingBox()).height).toBeGreaterThanOrEqual(44);}
+    const menuBox=await menu.boundingBox();expect(menuBox.x).toBeGreaterThanOrEqual(0);expect(menuBox.y).toBeGreaterThanOrEqual(0);expect(menuBox.x+menuBox.width).toBeLessThanOrEqual(width);expect(menuBox.y+menuBox.height).toBeLessThanOrEqual(height);
+    await page.keyboard.press('Escape');await expect(menu).toBeHidden();
+    await row.focus();await page.keyboard.press('Shift+F10');await expect(menu).toBeVisible();await page.keyboard.press('Escape');await expect(menu).toBeHidden();
     expect((await send.boundingBox()).height).toBeGreaterThanOrEqual(44);
     if(width<=760)await expect(composer).toHaveCSS('font-size','16px');
 

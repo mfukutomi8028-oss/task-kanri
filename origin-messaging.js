@@ -19,6 +19,23 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   root.append(shell);
   const fileEnabled=typeof attachments?.uploadAttachment==='function'&&typeof attachments?.downloadAttachment==='function';
   const $=s=>shell.querySelector(s),timeline=$('.om-timeline'),composer=$('.om-composer'),body=$('#om-body'),dialog=$('.om-dialog'),dialogContent=$('.om-dialog-content');
+  // One transient menu per workspace. Manual popover avoids the right-button
+  // release being interpreted as an outside click immediately after opening.
+  const actionMenu=el('div','om-context-menu');actionMenu.setAttribute('popover','manual');actionMenu.setAttribute('role','dialog');actionMenu.setAttribute('aria-label','メッセージの操作');actionMenu.hidden=true;shell.append(actionMenu);
+  let menuAnchor=null;
+  function dismissMessageMenu(restore=false){
+    const anchor=menuAnchor;menuAnchor=null;
+    if(typeof actionMenu.hidePopover==='function'&&actionMenu.matches(':popover-open'))actionMenu.hidePopover();
+    actionMenu.hidden=true;actionMenu.replaceChildren();
+    if(restore&&anchor?.isConnected)anchor.focus({preventScroll:true});
+  }
+  const outsideMessageMenu=event=>{if(!actionMenu.hidden&&!event.composedPath().includes(actionMenu))dismissMessageMenu();};
+  const escapeMessageMenu=event=>{if(event.key==='Escape'&&!actionMenu.hidden){event.preventDefault();event.stopPropagation();dismissMessageMenu(true);}};
+  const resizeMessageMenu=()=>dismissMessageMenu();
+  document.addEventListener('pointerdown',outsideMessageMenu,true);
+  document.addEventListener('keydown',escapeMessageMenu,true);
+  window.addEventListener('resize',resizeMessageMenu);
+  actionMenu.addEventListener('toggle',event=>{if(event.newState==='closed'&&typeof actionMenu.showPopover==='function'&&!actionMenu.matches(':popover-open')){menuAnchor=null;actionMenu.hidden=true;actionMenu.replaceChildren();}});
   function dateFields(prefix){
     const box=el('div','om-date-fields');
     const fields=['開始日','終了日'].map(label=>{
@@ -83,7 +100,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   function clearPreview(){
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
   }
-  const closeDialog=()=>{clearPreview();if(dialog.open)dialog.close();};
+  const closeDialog=()=>{dismissMessageMenu();clearPreview();if(dialog.open)dialog.close();};
   function attachmentStillVisible(c,messageId,attachmentId){
     return messageContextValid(c)&&state.messages.some(row=>row.id===messageId&&row.deletedAt==null&&row.attachmentIds?.includes(attachmentId));
   }
@@ -101,7 +118,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     }catch(_){if(status.isConnected)status.textContent='画像を取得できません。';}
   }
   dialog.addEventListener('close',()=>{clearPreview();if(focusBeforeDialog?.isConnected)focusBeforeDialog.focus({preventScroll:true});focusBeforeDialog=null;});
-  function openDialog(title){clearPreview();const alreadyOpen=dialog.open;if(!alreadyOpen)focusBeforeDialog=shell.getRootNode().activeElement||document.activeElement;dialogContent.replaceChildren();const head=el('div','om-dialog-head'),h=el('h2','',title);h.id='om-dialog-title';head.append(h,button('閉じる',closeDialog,'om-outline'));dialogContent.append(head);if(alreadyOpen)head.querySelector('button').focus();else dialog.showModal();return dialogContent;}
+  function openDialog(title){dismissMessageMenu(true);clearPreview();const alreadyOpen=dialog.open;if(!alreadyOpen)focusBeforeDialog=shell.getRootNode().activeElement||document.activeElement;dialogContent.replaceChildren();const head=el('div','om-dialog-head'),h=el('h2','',title);h.id='om-dialog-title';head.append(h,button('閉じる',closeDialog,'om-outline'));dialogContent.append(head);if(alreadyOpen)head.querySelector('button').focus();else dialog.showModal();return dialogContent;}
   const listIdentity=()=>{const value=session.getSnapshot();return value?.status==='bound'?{roomId:value.roomId,personId:value.personId}:null;};
   const sameScope=(a,b)=>a===null&&b===null||a&&b&&a.roomId===b.roomId&&a.personId===b.personId;
   function announce(event){if(disposed)return;const node=$('.om-list-notice');node.hidden=false;node.textContent=event.kind==='invite'?'新しいグループ招待があります。':'新着メッセージがあります。';}
@@ -287,21 +304,22 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     void load();
   }
   const reactionLabels={like:'いいね',thanks:'ありがとう',agree:'賛成',checking:'確認中',question:'質問'};
+  function currentMessage(m,c){return state.status==='ready'&&messageContextValid(c)&&state.messages.some(row=>row.id===m.id&&row.revision===m.revision&&row.deletedAt==null);}
   function messageQuickActions(m,c,style,onEdit=()=>{}){
     const choices=[button('返信',()=>{
-      const draft=compose();if(!draft||!messageContextValid(c))return;
+      const draft=compose();if(!draft||!currentMessage(m,c))return;
       onEdit();draft.replyTo=m.id;draft.editing=null;draft.attachmentIds=[];
       renderComposeContext();body.focus();
     },style)];
     if(m.senderId===c.personId&&!archivedGroup()){
       choices.push(button('編集',()=>{
-        const draft=compose();if(!draft||!messageContextValid(c))return;
+        const draft=compose();if(!draft||!currentMessage(m,c))return;
         onEdit();draft.editing={messageId:m.id,expectedRevision:m.revision};
         draft.attachmentIds=[...(m.attachmentIds??[])];draft.files=[];draft.fileVersion++;
         draft.refs=[...(m.refs??[])];draft.replyTo=m.replyTo;draft.confirmationRequested=Boolean(m.confirmationRequested);
         store.setDraft(m.body);renderComposeContext();body.focus();
       },style),button('削除',()=>{
-        if(!messageContextValid(c))return;
+        if(!currentMessage(m,c))return;
         const panel=openDialog('メッセージを削除');
         panel.append(el('p','','削除すると本文と参照は表示されなくなります。'),
           button('削除する',async()=>{
@@ -317,9 +335,6 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const scope={...c,messageId:m.id};
     const current=()=>dialog.open&&content.isConnected&&state.status==='ready'&&messageContextValid(c)&&state.messages.some(x=>x.id===m.id&&x.revision===m.revision&&x.deletedAt==null);
     function section(title){const node=el('section','om-option-section'),status=el('p','om-feedback');status.setAttribute('role','status');node.append(el('h3','',title));content.append(node);return {node,status};}
-    const quick=el('div','om-mobile-only om-mobile-message-actions');
-    quick.append(...messageQuickActions(m,c,'om-outline',()=>{focusBeforeDialog=null;closeDialog();}));
-    content.append(quick);
     if(resolver.openDraft&&m.body?.trim()){
       const {node,status}=section('業務を作成');
       for(const [kind,label] of [['task','タスクを作成'],['schedule','予定を作成']]){
@@ -376,23 +391,45 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     },'om-outline');
     download.disabled=!fileEnabled;return download;
   }
+  function openMessageMenu(m,c,article,x,y){
+    if(!article.isConnected||!currentMessage(m,c)||dialog.open)return;
+    dismissMessageMenu();article.focus({preventScroll:true});
+    const controls=el('div','om-context-actions');controls.setAttribute('role','group');controls.setAttribute('aria-label','メッセージの操作');
+    const quick=messageQuickActions(m,c,'om-context-choice',()=>{if(dialog.open){focusBeforeDialog=null;closeDialog();}else dismissMessageMenu();});
+    controls.append(...quick);
+    if(personal||decorations||resolver.openDraft&&m.body?.trim())controls.append(button('その他',()=>{if(currentMessage(m,c))messageActions(m,c);else dismissMessageMenu();},'om-context-choice'));
+    if(typeof actionMenu.showPopover!=='function'){openDialog('メッセージの操作').append(controls);return;}
+    actionMenu.replaceChildren(controls);actionMenu.hidden=false;menuAnchor=article;
+    try{actionMenu.showPopover();}catch(_){dismissMessageMenu();openDialog('メッセージの操作').append(controls);return;}
+    const size=actionMenu.getBoundingClientRect(),left=Math.max(8,Math.min(x,innerWidth-size.width-8)),top=Math.max(8,Math.min(y,innerHeight-size.height-8));
+    actionMenu.style.left=left+'px';actionMenu.style.top=top+'px';controls.querySelector('button')?.focus({preventScroll:true});
+  }
+  function bindMessageMenu(article,content,header,m,c){
+    article.tabIndex=0;article.setAttribute('aria-haspopup','dialog');article.setAttribute('aria-keyshortcuts','Shift+F10 ContextMenu');
+    const atBubble=()=>{const r=content.getBoundingClientRect();openMessageMenu(m,c,article,r.left,r.bottom);};
+    const trigger=button('',atBubble,'om-message-menu-trigger');trigger.setAttribute('aria-label','メッセージの操作');trigger.setAttribute('aria-haspopup','dialog');
+    trigger.innerHTML='<svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>';header.append(trigger);
+    const interactive=target=>target instanceof Element&&Boolean(target.closest('button,a,input,select,textarea,[contenteditable]'));
+    content.addEventListener('contextmenu',event=>{if(interactive(event.target))return;const selection=document.getSelection();if(selection&&!selection.isCollapsed&&content.contains(selection.anchorNode)&&content.contains(selection.focusNode))return;event.preventDefault();openMessageMenu(m,c,article,event.clientX,event.clientY);});
+    article.addEventListener('keydown',event=>{if(event.target!==article)return;if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey||event.key==='Enter'){event.preventDefault();event.stopPropagation();atBubble();}});
+    // A stationary touch held for at least 500ms opens on release, not while scrolling.
+    let press=null;
+    content.addEventListener('pointerdown',event=>{press=event.pointerType==='touch'&&event.isPrimary&&!interactive(event.target)?{id:event.pointerId,x:event.clientX,y:event.clientY,at:performance.now()}:null;});
+    content.addEventListener('pointermove',event=>{if(press&&event.pointerId===press.id&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>8)press=null;});
+    content.addEventListener('pointercancel',()=>{press=null;});content.addEventListener('pointerleave',()=>{press=null;});
+    content.addEventListener('pointerup',event=>{const held=press;press=null;if(!held||event.pointerId!==held.id||performance.now()-held.at<500||Math.hypot(event.clientX-held.x,event.clientY-held.y)>8)return;event.preventDefault();openMessageMenu(m,c,article,event.clientX,event.clientY);});
+  }
   function renderMessage(m,c){const own=m.senderId===c.personId,article=el('article','om-message'+(own?' om-own':''));article.dataset.messageId=m.id;
-    const header=el('div','om-message-meta');header.append(el('strong','',resolvePerson(m.senderId)||'利用者'),el('time','',timeText(m.createdAt)));if(m.editedAt)header.append(el('span','','編集済み'));article.append(header);
+    const header=el('div','om-message-meta'),byline=el('div','om-message-byline'),name=el('strong','',resolvePerson(m.senderId)||'利用者');name.title=name.textContent;
+    const stamp=el('div','om-message-stamp');stamp.append(el('time','',timeText(m.createdAt)));if(m.editedAt)stamp.append(el('span','','編集済み'));byline.append(name,stamp);header.append(byline);article.append(header);
     const content=el('div','om-message-body');if(m.deletedAt!=null){content.append(el('p','om-deleted','メッセージは削除されました'));article.append(content);return article;}
     if(m.replyTo){const quote=el('div','om-quote','返信');content.append(quote);void resolver.resolveQuote(m.replyTo,c).then(r=>{if(quote.isConnected&&messageContextValid(c))quote.textContent=r.status==='available'?r.excerpt:'元のメッセージを参照できません';});}
     if(m.body)content.append(el('p','om-message-text',m.body));for(const ref of m.refs??[])content.append(refButton(ref,c,{conversationId:c.conversationId,messageId:m.id,scrollTop:timeline.scrollTop,query}));
     for(const [i,attachmentId] of (m.attachmentIds??[]).entries())content.append(attachmentButton('添付ファイル '+(i+1)+' をダウンロード',m.id,attachmentId,c));
-    if(m.confirmationRequested)renderConfirmation(m,c,content);article.append(content);
-    const actions=el('div','om-message-actions');
-    actions.append(...messageQuickActions(m,c,'om-message-quick'));
-    const more=button('その他',()=>messageActions(m,c),'om-message-more');
-    more.setAttribute('aria-label','その他');
-    const mark=el('span','om-mobile-only','⋯');mark.setAttribute('aria-hidden','true');
-    more.replaceChildren(el('span','om-more-label','その他'),mark);
-    if(!personal&&!decorations&&!resolver.openDraft)more.classList.add('om-mobile-only');
-    actions.append(more);article.append(actions);return article;
+    if(m.confirmationRequested)renderConfirmation(m,c,content);article.append(content);bindMessageMenu(article,content,header,m,c);return article;
   }
   async function renderTimeline({older=false}={}){
+    dismissMessageMenu();
     const generation=++renderGeneration,c=context(),beforeHeight=timeline.scrollHeight,beforeTop=timeline.scrollTop,nearBottom=beforeHeight-beforeTop-timeline.clientHeight<90;
     const viewTop=timeline.getBoundingClientRect().top,pinned=[...timeline.querySelectorAll('[data-message-id]')].find(n=>n.getBoundingClientRect().bottom>viewTop);
     const pin=pinned?{id:pinned.dataset.messageId,offset:pinned.getBoundingClientRect().top-viewTop}:null;
@@ -589,7 +626,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     function build(){const s=readBusinessData();if(s?.roomId!==c.roomId)return;report=buildDailyReport({dayISO:date.value,personId:c.personId,roomId:c.roomId,tasks:s.tasks||[],schedules:s.schedules||[],resolvePerson});list.replaceChildren();selectedIds=new Set();for(const [title,items] of [['完了タスク',report.completedTasks],['本日の予定（実施未確認）',report.plannedSchedules],['進行中',report.inProgress]]){list.append(el('h3','om-group-label',title));for(const item of items){selectedIds.add(item.id);const label=el('label','om-choice'),input=el('input');input.type='checkbox';input.checked=true;input.addEventListener('change',()=>{if(input.checked)selectedIds.add(item.id);else selectedIds.delete(item.id);});label.append(input,el('span','',item.title));list.append(label);}}if(report.unknownCompletion.length)list.append(el('p','om-empty-small','完了日時不明：'+report.unknownCompletion.length+'件（集計対象外）'));}
     date.addEventListener('change',()=>{try{build();}catch(_){list.replaceChildren(el('p','','日付を確認してください。'));}});build();panel.append(button('下書きに入れる',()=>{if(!messageContextValid(c))return;const s=readBusinessData(),r=buildDailyReport({dayISO:date.value,personId:c.personId,roomId:c.roomId,tasks:s.tasks||[],schedules:s.schedules||[],resolvePerson,selectedIds:[...selectedIds],supplement:supplement.value});if(!r.withinMessageLimits){notice('報告内容が長すぎます。対象を減らしてください。');return;}compose().refs=r.refs;compose().replyTo=null;compose().editing=null;compose().attachmentIds=[];store.setDraft(r.body);renderComposeContext();closeDialog();},'om-primary'));}
   async function newConversation(){const scope=listIdentity();if(!scope)return;const panel=openDialog('新規メッセージ'),form=el('form','om-new-form'),kind=el('select'),title=el('input'),people=el('div','om-choice-list');kind.setAttribute('aria-label','会話の種類');for(const [value,text] of [['direct','1対1'],['group','グループ'],['self','自分宛て']]){const o=el('option','',text);o.value=value;kind.append(o);}title.placeholder='グループ名';title.setAttribute('aria-label','グループ名');title.maxLength=80;title.hidden=true;form.append(kind,title,people);const openingHead=panel.firstChild,users=await commands.users();if(disposed||!dialog.open||panel.firstChild!==openingHead||!sameScope(scope,listIdentity()))return;function renderPeople(){title.hidden=kind.value!=='group';people.hidden=kind.value==='self';people.replaceChildren();for(const user of users){const label=el('label','om-choice'),input=el('input');input.type=kind.value==='direct'?'radio':'checkbox';input.name='participants';input.value=user.personId;label.append(input,el('span','',user.displayName));people.append(label);}}kind.addEventListener('change',renderPeople);renderPeople();const submit=el('button','om-primary','作成する');submit.type='submit';form.append(submit);const error=el('p','om-feedback');form.append(error);form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const ids=[...people.querySelectorAll('input:checked')].map(x=>x.value);const result=kind.value==='self'?await commands.openSelf():kind.value==='direct'&&ids.length===1?await commands.openDirect(ids[0]):kind.value==='group'&&title.value.trim()?await commands.createGroup({title:title.value.trim(),invitees:ids}):{status:'invalid'};if(disposed||!sameScope(scope,listIdentity())||!form.isConnected)return;if(result?.status==='ok'){closeDialog();await reloadList();if(sameScope(scope,listIdentity()))await openConversation(result.conversationId);}else error.textContent='会話の種類と参加者を確認してください。';}finally{submit.disabled=false;}});panel.append(form);}
-  timeline.addEventListener('scroll',scheduleVisibleRead,{passive:true});$('#om-list-search').addEventListener('input',renderList);search.addEventListener('input',()=>{query=search.value;if(query)expandHistory(true);void renderTimeline();});body.addEventListener('input',()=>{store.setDraft(body.value);});body.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}});$('[data-om=confirm]').addEventListener('change',e=>{compose().confirmationRequested=e.target.checked;});sendButton.addEventListener('click',()=>void submit());$('[data-om=refs]').addEventListener('click',chooseReferences);$('[data-om=report]').addEventListener('click',reportDialog);$('[data-om=new]').addEventListener('click',()=>void newConversation());$('[data-om=back]').addEventListener('click',()=>{shell.dataset.mobileView='list';});$('[data-om=close]').addEventListener('click',onClose);$('[data-om=settings]').addEventListener('click',conversationSettings);$('[data-om=shared]').addEventListener('click',()=>{sharedAttachmentOffset=0;shared.hidden=false;shell.dataset.shared='true';void renderShared();});$('[data-om=hide-shared]').addEventListener('click',()=>{shared.hidden=true;shell.dataset.shared='false';});$('#om-shared-filter').addEventListener('change',()=>{sharedAttachmentOffset=0;void renderShared();});$('.om-newer button').addEventListener('click',()=>{timeline.scrollTop=timeline.scrollHeight;$('.om-newer').hidden=true;});
+  timeline.addEventListener('scroll',()=>{dismissMessageMenu();scheduleVisibleRead();},{passive:true});$('#om-list-search').addEventListener('input',renderList);search.addEventListener('input',()=>{query=search.value;if(query)expandHistory(true);void renderTimeline();});body.addEventListener('input',()=>{store.setDraft(body.value);});body.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}});$('[data-om=confirm]').addEventListener('change',e=>{compose().confirmationRequested=e.target.checked;});sendButton.addEventListener('click',()=>void submit());$('[data-om=refs]').addEventListener('click',chooseReferences);$('[data-om=report]').addEventListener('click',reportDialog);$('[data-om=new]').addEventListener('click',()=>void newConversation());$('[data-om=back]').addEventListener('click',()=>{shell.dataset.mobileView='list';});$('[data-om=close]').addEventListener('click',onClose);$('[data-om=settings]').addEventListener('click',conversationSettings);$('[data-om=shared]').addEventListener('click',()=>{sharedAttachmentOffset=0;shared.hidden=false;shell.dataset.shared='true';void renderShared();});$('[data-om=hide-shared]').addEventListener('click',()=>{shared.hidden=true;shell.dataset.shared='false';});$('#om-shared-filter').addEventListener('change',()=>{sharedAttachmentOffset=0;void renderShared();});$('.om-newer button').addEventListener('click',()=>{timeline.scrollTop=timeline.scrollHeight;$('.om-newer').hidden=true;});
   searchToggle.addEventListener('click',()=>{
     const open=shell.dataset.historyOpen!=='true';expandHistory(open);
     if(open)search.focus();else{clearHistoryQuery();void renderTimeline();}
@@ -630,5 +667,5 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     if(jump.status!=='ok'||!messageContextValid(c)){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}
     await renderTimeline();return messageContextValid(c)&&focusMessage(messageId);
   }
-  return {open:openConversation,openMessage,share,announce,lastJump:()=>lastJump,async restoreLocation(location){if(disposed||!context()||state.conversationId!==location?.conversationId||!isMessageId(location.messageId)||typeof location.query!=='string'||!Number.isFinite(location.scrollTop)||location.scrollTop<0)return false;const c=context();const jump=await loadWindow(c,location.messageId);if(jump.status!=='ok'){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}query=location.query;search.value=query;const dates=Array.isArray(location.dates)&&location.dates.length===historyDates.fields.length?location.dates:null;historyDates.fields.forEach((field,i)=>{field.value=dates?.[i]??'';});expandHistory(Boolean(query||dates?.some(Boolean)));shell.dataset.mobileView='chat';await renderTimeline();if(!messageContextValid(c))return false;if(!jump.loaded){timeline.scrollTop=location.scrollTop;const target=timeline.querySelector('[data-message-id="'+location.messageId+'"]');if(!target)return false;target.tabIndex=-1;target.focus({preventScroll:true});return true;}return focusMessage(location.messageId);},dispose(){disposed=true;cancelAnimationFrame(readFrame);listGeneration++;renderGeneration++;sharedGeneration++;stopStore?.();stopList?.();if(!summaryOwner)notifications.dispose();resolver.clear?.();closeDialog();shell.remove();}};
+  return {open:openConversation,openMessage,share,announce,lastJump:()=>lastJump,async restoreLocation(location){if(disposed||!context()||state.conversationId!==location?.conversationId||!isMessageId(location.messageId)||typeof location.query!=='string'||!Number.isFinite(location.scrollTop)||location.scrollTop<0)return false;const c=context();const jump=await loadWindow(c,location.messageId);if(jump.status!=='ok'){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}query=location.query;search.value=query;const dates=Array.isArray(location.dates)&&location.dates.length===historyDates.fields.length?location.dates:null;historyDates.fields.forEach((field,i)=>{field.value=dates?.[i]??'';});expandHistory(Boolean(query||dates?.some(Boolean)));shell.dataset.mobileView='chat';await renderTimeline();if(!messageContextValid(c))return false;if(!jump.loaded){timeline.scrollTop=location.scrollTop;const target=timeline.querySelector('[data-message-id="'+location.messageId+'"]');if(!target)return false;target.tabIndex=-1;target.focus({preventScroll:true});return true;}return focusMessage(location.messageId);},dispose(){disposed=true;document.removeEventListener('pointerdown',outsideMessageMenu,true);document.removeEventListener('keydown',escapeMessageMenu,true);window.removeEventListener('resize',resizeMessageMenu);dismissMessageMenu();cancelAnimationFrame(readFrame);listGeneration++;renderGeneration++;sharedGeneration++;stopStore?.();stopList?.();if(!summaryOwner)notifications.dispose();resolver.clear?.();closeDialog();shell.remove();}};
 }
