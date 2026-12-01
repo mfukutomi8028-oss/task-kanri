@@ -382,3 +382,38 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await expect(page.getByRole('dialog')).toBeHidden();
   });
 }
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('stored inline business links render in text, open the exact record and preserve legacy attachments '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const timeline=page.getByRole('log');
+    const message=timeline.locator('.om-message').filter({hasText:'電話対応も実施しました。'});
+    const paragraph=message.locator('.om-message-text');
+    const task=paragraph.getByRole('button',{name:'外来PC初期設定',exact:true});
+    const memo=paragraph.getByRole('button',{name:'PC初期設定手順書',exact:true});
+    await expect(task).toBeEnabled();
+    await expect(memo).toBeEnabled();
+    await expect(paragraph).toContainText('業務報告：外来PC初期設定は完了しました。');
+    await expect(paragraph).toContainText('参照できない業務データ');
+    await expect(paragraph).not.toContainText('missing-record');
+    await expect(paragraph).not.toContainText('業務リンク形式:1');
+    await expect(message.locator('.om-reference')).toHaveCount(1);
+    await expect(message.locator('.om-reference').getByText('外来PC設置作業',{exact:true})).toBeVisible();
+    expect(await task.evaluate(el=>getComputedStyle(el).fontSize===getComputedStyle(el.parentElement).fontSize)).toBe(true);
+    await task.click();
+    const detail=page.locator('.preview-detail');
+    await expect(detail.getByRole('heading',{name:'外来PC初期設定',exact:true})).toBeVisible();
+    await detail.getByRole('button',{name:'会話に戻る'}).click();
+    await expect(detail).toBeHidden();
+    await memo.click();
+    await expect(detail.getByRole('heading',{name:'PC初期設定手順書',exact:true})).toBeVisible();
+    await detail.getByRole('button',{name:'会話に戻る'}).click();
+    await expect(timeline.locator('.om-quote')).toContainText('業務報告：［業務リンク］は完了しました。');
+    await expect(timeline.locator('.om-quote')).not.toContainText('task1');
+    await expect(timeline.locator('.om-message').filter({hasText:'外来PCの設定が完了しました。'}).locator('.om-reference')).toHaveCount(1);
+    expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth+1)).toBe(true);
+  });
+}

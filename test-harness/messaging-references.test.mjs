@@ -70,3 +70,15 @@ test('shared attachment metadata can page past 20 files to find an older authori
   assert.deepEqual(second.attachments,{offset:20,checked:1,total:21});
   assert.deepEqual(calls,[20,1]);
 });
+
+
+test('inline references do not expose stored markers or record identifiers in quotes and search',async()=>{
+  const f=fixture();
+  const m=message(1,{body:'［業務リンク形式:1］\n報告：［業務リンク:task:t1］を確認しました。',refs:[ref('task','t1')]});
+  f.messages.set(id(1),m);
+  assert.equal((await f.resolver.resolveQuote(id(1),context)).excerpt,'報告：［業務リンク］を確認しました。');
+  assert.deepEqual((await searchLoadedMessages([m],{query:'t1',context,resolver:f.resolver})).matches,[]);
+  assert.deepEqual((await searchLoadedMessages([m],{query:'PC setup',context,resolver:f.resolver})).matches.map(row=>row.id),[id(1)]);
+  f.setAllowed(false);
+  assert.deepEqual((await searchLoadedMessages([m],{query:'PC setup',context,resolver:f.resolver})).matches,[]);
+});
