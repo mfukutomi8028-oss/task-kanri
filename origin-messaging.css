@@ -192,3 +192,18 @@
 .om-format-run.om-format-font-sans{font-family:var(--origin-font-sans)}
 .om-format-run.om-format-font-serif{font-family:"Yu Mincho","Noto Serif JP",serif}
 .om-format-run.om-format-font-mono{font-family:ui-monospace,Consolas,monospace}
+
+/* Collapsible compose formatting shares the existing tool row and editor. */
+.om-shell .om-format-panel{display:flex;order:10;flex:1 0 100%;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;padding:4px 0 0;border-top:1px solid var(--line-soft);max-height:min(30dvh,168px);overflow:auto;scrollbar-width:thin}
+.om-shell .om-format-control{min-width:44px;min-height:44px;padding:4px 8px;font-size:14px;color:var(--ink-soft);border-color:var(--line);background:var(--paper)}
+.om-shell .om-format-control[aria-pressed=true],.om-shell .om-format-toggle[aria-expanded=true]{background:var(--accent-bg);color:var(--accent-dark);border-color:var(--accent-dark)}
+.om-shell .om-format-control[aria-pressed=mixed]{border-style:dashed;border-color:var(--accent-dark);color:var(--accent-dark)}
+.om-shell .om-format-control[data-format-flag=bold]{font-weight:700}
+.om-shell .om-format-control[data-format-flag=italic]{font-style:italic}
+.om-shell .om-format-control[data-format-flag=underline]{text-decoration:underline}
+.om-shell .om-format-control[data-format-flag=strike]{text-decoration:line-through}
+.om-shell .om-format-control.om-format-clear{font-size:12px;font-weight:600;white-space:nowrap}
+.om-shell .om-format-panel .om-format-select{width:auto;max-width:100%;min-width:80px;min-height:44px;padding:4px 6px;font-size:13px}
+@media(max-width:760px){
+  .om-shell .om-format-panel .om-format-select{flex:1 1 84px;min-width:0;font-size:16px}
+}

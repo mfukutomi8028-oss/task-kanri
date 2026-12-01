@@ -1,7 +1,7 @@
 // A single editable surface projects the existing canonical body/refs draft.
 // Only nodes created by this adapter are reference atoms; pasted or native
 // markup cannot introduce a reference identity. Never serialize DOM HTML.
-import {readInlineDraft,serializeInlineDraft,replaceInlineDraftRange,normalizeInlineMarks,MESSAGE_FORMAT_FLAGS,formatInlineDraftRange,patchInlineMarks} from './workspace-messaging-inline-refs.js';
+import {readInlineDraft,serializeInlineDraft,replaceInlineDraftRange,normalizeInlineMarks,MESSAGE_FORMAT_FLAGS,formatInlineDraftRange,patchInlineMarks,MESSAGE_FORMAT_COLORS,MESSAGE_FORMAT_SIZES,MESSAGE_FORMAT_FONTS} from './workspace-messaging-inline-refs.js';
 
 // Shared projection: only codec-validated marks become finite CSS classes.
 export function createInlineTextNode(doc,part){
@@ -26,6 +26,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   const doc=surface.ownerDocument,controller=new AbortController(),atoms=new WeakMap(),sentinels=new WeakSet(),markedRuns=new WeakMap();
   let owner=null,roomId=null,payload=empty(),draft=readInlineDraft(payload),enabled=false,composing=false,generation=0;
   let remembered={start:0,end:0},undo=[],redo=[],typingStyle=null,compositionEdit=null;
+  const formatObservers=new Set();let lastFormatState="";
   const listen=(target,type,fn)=>target.addEventListener(type,fn,{signal:controller.signal});
   const selection=()=>surface.getRootNode().getSelection?.()||doc.getSelection();
   const active=()=>surface.getRootNode().activeElement===surface;
@@ -70,7 +71,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   }
   function remember(r){
     if(typingStyle&&(r.start!==typingStyle.at||r.end!==typingStyle.at))typingStyle=null;
-    remembered=r;
+    remembered=r;notifyFormat();
   }
   function range(){if(active()){const r=readRange();if(r)remember(r);}return {...remembered};}
   function focusRange(r=remembered){
@@ -116,7 +117,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     });
     if(draft.parts.at(-1)?.type==='text'&&draft.parts.at(-1).text.endsWith('\n')){const br=doc.createElement('br');sentinels.add(br);nodes.push(br);}
     surface.replaceChildren(...nodes);surface.scrollTop=scroll;
-    if(focus)focusRange();
+    if(focus)focusRange();notifyFormat();
   }
   const snapshot=()=>({payload,range:{...remembered}});
   function commit(next,caret,{record=true,focus=true}={}){
@@ -154,16 +155,39 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     }
     return undefined;
   }
+  function formatState(){
+    const r=remembered,marks=r.start===r.end?[typingMarks(r)]:selectedText(r).map(part=>part.marks);
+    const ready=Boolean(enabled&&owner&&!composing),flags={},values={};
+    for(const flag of Object.values(MESSAGE_FORMAT_FLAGS)){
+      const count=marks.filter(mark=>Boolean((mark?.flags||0)&flag)).length;
+      flags[flag]=count===0?'false':count===marks.length?'true':'mixed';
+    }
+    for(const key of ['font','size','color']){
+      const first=marks[0]?.[key]||'';
+      values[key]=marks.every(mark=>(mark?.[key]||'')===first)?first:'mixed';
+    }
+    return {ready,canApply:ready&&marks.length>0,flags,values,canUndo:ready&&undo.length>0,canRedo:ready&&redo.length>0};
+  }
+  function notifyFormat(){
+    if(!formatObservers.size)return;
+    const state=formatState(),fingerprint=JSON.stringify(state);
+    if(fingerprint===lastFormatState)return;lastFormatState=fingerprint;
+    for(const listener of formatObservers)listener(state);
+  }
+  function subscribeFormat(listener){
+    formatObservers.add(listener);listener(formatState());
+    return ()=>formatObservers.delete(listener);
+  }
   function format(patch){
     if(!enabled||!owner||composing)return false;
     const r=range();
     try{
       if(r.start===r.end){
         typingStyle={at:r.start,marks:patchInlineMarks(typingMarks(r),patch)};
-        focusRange(r);return true;
+        focusRange(r);notifyFormat();return true;
       }
       const next=formatInlineDraftRange(draft,{...r,patch},roomId);
-      const changed=commit(next.payload,r);if(changed)typingStyle=null;
+      const changed=commit(next.payload,r);if(changed)typingStyle=null;notifyFormat();
       return changed;
     }catch(_){onError(errorText);return false;}
   }
@@ -178,11 +202,11 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     const marks=typingMarks(r),text=normalize(value);
     if(!text)return false;
     if(!replace([textPart(text,marks)],r))return false;
-    typingStyle={at:remembered.start,marks};return true;
+    typingStyle={at:remembered.start,marks};notifyFormat();return true;
   }
   function replace(insert,r=range(),options={}){
     if(!enabled||!owner||composing)return false;
-    try{const next=replaceInlineDraftRange(draft,{...r,insert},roomId);const changed=commit(next.payload,{start:next.caret,end:next.caret},options);if(changed)typingStyle=null;return changed;}
+    try{const next=replaceInlineDraftRange(draft,{...r,insert},roomId);const changed=commit(next.payload,{start:next.caret,end:next.caret},options);if(changed)typingStyle=null;notifyFormat();return changed;}
     catch(_){onError(errorText);return false;}
   }
   function sync({owner:nextOwner=null,roomId:nextRoom=null,body='',refs=[]}={}){
@@ -197,13 +221,13 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     enabled=Boolean(value);const mode=enabled?'true':'false';
     if(surface.contentEditable!==mode)surface.contentEditable=mode;
     surface.tabIndex=enabled?0:-1;surface.setAttribute('aria-disabled',String(!enabled));
-    if(!enabled){typingStyle=null;compositionEdit=null;if(composing){composing=false;render(false);}}
+    if(!enabled){typingStyle=null;compositionEdit=null;if(composing){composing=false;render(false);}}notifyFormat();
   }
   function history(back){
     if(composing||!enabled)return false;
     const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;
     range();const previous=snapshot(),next=from.at(-1);
-    if(commit(next.payload,next.range,{record:false})){typingStyle=null;from.pop();to.push(previous);return true;}return false;
+    if(commit(next.payload,next.range,{record:false})){typingStyle=null;from.pop();to.push(previous);notifyFormat();return true;}return false;
   }
   // Native composition may insert text in the neighboring DOM run, whose
   // formatting need not match the explicitly selected next-input marks.
@@ -228,7 +252,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
       const reconstructed=edit&&compositionPayload(view,edit);
       const next=reconstructed||serializeInlineDraft({parts:view.parts,legacyRefs:draft.legacyRefs},roomId);
       const changed=commit(next,r,{focus:active()});
-      if(changed&&reconstructed&&r.start===r.end)typingStyle={at:remembered.start,marks:edit.marks};
+      if(changed&&reconstructed&&r.start===r.end)typingStyle={at:remembered.start,marks:edit.marks};notifyFormat();
     }catch(_){render(active());onError(errorText);}
   }
   function deletionRange(r,forward){
@@ -241,8 +265,8 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   }
   listen(doc,'selectionchange',()=>{if(active()&&!composing)range();});
   listen(surface,'pointerup',range);listen(surface,'keyup',range);listen(surface,'blur',()=>{const r=readRange();if(r&&!composing)remember(r);});
-  listen(surface,'compositionstart',()=>{if(enabled&&owner&&!composing){const r=range();compositionEdit={range:r,marks:typingMarks(r)};composing=true;}});
-  listen(surface,'compositionend',()=>{if(composing){const edit=compositionEdit;compositionEdit=null;composing=false;commitNative(edit);}});
+  listen(surface,'compositionstart',()=>{if(enabled&&owner&&!composing){const r=range();compositionEdit={range:r,marks:typingMarks(r)};composing=true;notifyFormat();}});
+  listen(surface,'compositionend',()=>{if(composing){const edit=compositionEdit;compositionEdit=null;composing=false;commitNative(edit);notifyFormat();}});
   listen(surface,'beforeinput',event=>{
     if(!enabled){event.preventDefault();return;}
     if(composing||event.isComposing)return;
@@ -274,5 +298,49 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     const flag={b:1,i:2,u:4}[key];
     if(flag&&!event.shiftKey){event.preventDefault();toggleFlag(flag);}
   });
-  return Object.freeze({sync,setEnabled,range,replace,focusRange,format,toggleFlag,insertText,undo:()=>history(true),redo:()=>history(false),isComposing:()=>composing,dispose(){controller.abort();generation++;owner=null;typingStyle=null;compositionEdit=null;undo=[];redo=[];payload=empty();draft=readInlineDraft(payload);surface.replaceChildren();}});
+  return Object.freeze({sync,setEnabled,range,replace,focusRange,format,toggleFlag,insertText,undo:()=>history(true),redo:()=>history(false),subscribeFormat,isComposing:()=>composing,dispose(){controller.abort();generation++;owner=null;typingStyle=null;compositionEdit=null;undo=[];redo=[];formatObservers.clear();payload=empty();draft=readInlineDraft(payload);surface.replaceChildren();}});
+}
+
+// Compact disclosure, not a second editor. Native controls retain keyboard
+// access; the editor remembers the range while a control has focus.
+export function mountInlineFormatControls({editor,toggle,panel}){
+  if(!editor||!toggle||!panel)throw new TypeError('Format controls require editor, toggle and panel');
+  const doc=panel.ownerDocument,controller=new AbortController(),signal=controller.signal;
+  const listen=(target,type,fn)=>target.addEventListener(type,fn,{signal});
+  const setOpen=open=>{panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));};
+  panel.setAttribute('role','group');panel.setAttribute('aria-label','文字書式');
+  toggle.setAttribute('aria-controls',panel.id);setOpen(false);
+  const makeButton=(label,caption,action)=>{
+    const button=doc.createElement('button');button.type='button';button.className='om-format-control';
+    button.textContent=caption;button.title=label;button.setAttribute('aria-label',label);
+    listen(button,'mousedown',event=>{if(event.button===0)event.preventDefault();});
+    listen(button,'click',()=>action());panel.append(button);return button;
+  };
+  const undo=makeButton('元に戻す','↶',editor.undo),redo=makeButton('やり直す','↷',editor.redo),flagButtons=[];
+  for(const [name,flag,label,caption] of [['bold',1,'太字','B'],['italic',2,'斜体','I'],['underline',4,'下線','U'],['strike',8,'取り消し線','S']]){
+    const button=makeButton(label,caption,()=>editor.toggleFlag(flag));button.dataset.formatFlag=name;button.setAttribute('aria-pressed','false');flagButtons.push({flag,button});
+  }
+  const fields=[];
+  function makeSelect(key,label,allowed,labels,standard){
+    const select=doc.createElement('select');select.className='om-format-select';select.dataset.formatField=key;
+    select.title=label;select.setAttribute('aria-label',label);
+    for(const [value,text] of [['',standard],...allowed.map((value,i)=>[value,labels[i]]),['mixed','混在']]){
+      const option=doc.createElement('option');option.value=value;option.textContent=text;option.disabled=value==='mixed';select.append(option);
+    }
+    listen(select,'change',()=>{if(select.value!=='mixed')editor.format({[key]:select.value||null});});
+    panel.append(select);fields.push({key,select});
+  }
+  makeSelect('font','フォント',MESSAGE_FORMAT_FONTS,['ゴシック','明朝','等幅'],'フォント：標準');
+  makeSelect('size','文字サイズ',MESSAGE_FORMAT_SIZES,['11 px','16 px','18 px','20 px','24 px','28 px'],'サイズ：標準');
+  makeSelect('color','文字色',MESSAGE_FORMAT_COLORS,['赤','青','緑','紫','橙'],'文字色：標準');
+  const clear=makeButton('書式解除','書式解除',()=>editor.format({clear:true}));
+  clear.classList.add('om-format-clear');
+  listen(toggle,'mousedown',event=>{if(event.button===0)event.preventDefault();});
+  listen(toggle,'click',()=>setOpen(panel.hidden));
+  const stop=editor.subscribeFormat(state=>{
+    toggle.disabled=!state.ready;undo.disabled=!state.canUndo;redo.disabled=!state.canRedo;clear.disabled=!state.canApply;
+    for(const {flag,button} of flagButtons){button.disabled=!state.canApply;button.setAttribute('aria-pressed',state.flags[flag]);}
+    for(const {key,select} of fields){select.disabled=!state.canApply;select.value=state.values[key];}
+  });
+  return Object.freeze({close:()=>setOpen(false),dispose(){stop();controller.abort();panel.replaceChildren();setOpen(false);}});
 }
