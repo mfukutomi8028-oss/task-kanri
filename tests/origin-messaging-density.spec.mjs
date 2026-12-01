@@ -65,3 +65,30 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true);
   });
 }
+
+test('a queued scroll event does not dismiss a new menu, but actual movement does',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?theme=light');
+  await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+  const timeline=page.getByRole('log'),composer=page.getByRole('textbox',{name:'メッセージ本文'});
+  const tall=Array.from({length:60},(_,i)=>'Scroll fixture '+i).join('\n');
+  await composer.fill(tall);
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await expect(timeline.locator('.om-message:not(.om-pending) .om-message-text').filter({hasText:'Scroll fixture 59'})).toBeVisible();
+  await expect.poll(()=>timeline.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(100);
+  // Write scrollTop synchronously; its notification can arrive after contextmenu.
+  // Use the real renderer and event handlers, with a deterministic event order.
+  const opened=await timeline.evaluate(el=>{
+    el.scrollTop=0;
+    const bubble=el.querySelector('.om-message:not(.om-pending) .om-message-body'),r=bubble.getBoundingClientRect();
+    bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:r.left+5,clientY:r.top+5}));
+    el.dispatchEvent(new Event('scroll'));
+    return !el.closest('.om-shell').querySelector('.om-context-menu').hidden;
+  });
+  expect(opened).toBe(true);
+  const menu=page.getByRole('group',{name:'メッセージの操作',exact:true});
+  await expect(menu).toBeVisible();
+  await timeline.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await expect(menu).toBeHidden();
+});

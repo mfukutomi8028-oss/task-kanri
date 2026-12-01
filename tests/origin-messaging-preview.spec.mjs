@@ -69,7 +69,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await page.getByRole('button',{name:'送信',exact:true}).click();
     const fresh=timeline.locator('.om-message').filter({hasText:'新しい確認依頼です'});
     await expect(fresh.getByRole('button',{name:'確認状況',exact:true})).toBeVisible();
-    await fresh.locator('.om-message-body').click({button:'right'});
+    await fresh.getByRole('button',{name:'確認状況',exact:true}).click({button:'right'});
     await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
     await body.fill('更新した確認依頼です');
     await page.getByRole('button',{name:'更新',exact:true}).click();
@@ -188,7 +188,7 @@ test('messaging invitation and file controls keep unknown unread totals and atta
   await composer.getByRole('button',{name:'送信',exact:true}).click();
   const message=page.getByLabel('メッセージ履歴').locator('.om-message').filter({hasText:'添付ファイル 1 をダウンロード'});
   await expect(message).toHaveCount(1);
-  await message.locator('.om-message-body').click({button:'right'});
+  await message.getByRole('button',{name:'添付ファイル 1 をダウンロード',exact:true}).click({button:'right'});
   await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
   await expect(composer.getByText('添付ファイル 1件を維持',{exact:true})).toBeVisible();
   await composer.getByRole('textbox',{name:'メッセージ本文'}).fill('添付の説明');
