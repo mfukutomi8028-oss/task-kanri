@@ -196,3 +196,64 @@ test('range editing retains styled runs after replacement, and size overflow is 
   assert.throws(()=>codec.formatInlineDraftRange(long,{start:0,end:1,patch:{flags:1}},'test-room'),TypeError);
   assert.equal(long.parts[0].text.length,6000);
 });
+
+
+const paragraphRoom='test-room',paragraphDraft=(...parts)=>({parts,legacyRefs:[]}),paragraphRef={type:'reference',ref:{roomId:paragraphRoom,type:'task',recordId:'t1'}};
+const editLines=(draft,start,end,command)=>codec.editInlineDraftLines(draft,{start,end,command},paragraphRoom);
+const enterList=(draft,at,marks)=>codec.continueInlineDraftList(draft,{start:at,end:at},paragraphRoom,marks);
+const paragraphText=result=>result.draft.parts.map(part=>part.type==='text'?part.text:'@').join('');
+test('number selected lines and retain selection content',()=>{
+  const result=editLines(paragraphDraft(text('Alpha\nBeta\nGamma')),0,10,'number');
+  assert.equal(paragraphText(result),'1. Alpha\n2. Beta\nGamma');assert.deepEqual(result.range,{start:3,end:16});
+});
+test('toggle selected numbers off and convert bullets',()=>{
+  const draft=paragraphDraft(text('1. A\n2. B'));
+  assert.equal(paragraphText(editLines(draft,0,9,'number')),'A\nB');
+  assert.equal(paragraphText(editLines(draft,0,9,'bullet')),'\u2022 A\n\u2022 B');
+});
+test('selection ending at the next line start excludes that line',()=>{
+  assert.equal(paragraphText(editLines(paragraphDraft(text('Alpha\nBeta\nGamma')),0,6,'bullet')),'\u2022 Alpha\nBeta\nGamma');
+});
+test('indent and outdent preserve content and marker',()=>{
+  const result=editLines(paragraphDraft(text('1. A')),4,4,'indent');
+  assert.equal(paragraphText(result),'  1. A');assert.deepEqual(result.range,{start:6,end:6});
+  assert.equal(paragraphText(editLines(result.draft,6,6,'outdent')),'1. A');
+});
+test('paragraph formatting preserves styled runs and reference atoms',()=>{
+  const result=editLines(paragraphDraft(styled('A',{flags:1}),paragraphRef,styled('B\nC',{color:'red'})),0,5,'bullet');
+  assert.deepEqual(result.draft.parts,[text('\u2022 '),styled('A',{flags:1}),paragraphRef,styled('B\n',{color:'red'}),text('\u2022 '),styled('C',{color:'red'})]);
+  assert.deepEqual(result.payload.refs,[paragraphRef.ref]);assert.deepEqual(codec.readInlineDraft(result.payload),result.draft);
+});
+test('continue numbered item and renumber following items',()=>{
+  const result=enterList(paragraphDraft(text('1. A\n2. B\n3. C')),4);
+  assert.equal(paragraphText(result),'1. A\n2. \n3. B\n4. C');assert.deepEqual(result.range,{start:8,end:8});
+});
+test('continue bullet or manual Japanese bullet and preserve indentation',()=>{
+  assert.equal(paragraphText(enterList(paragraphDraft(text('  \u2022 A')),5)),'  \u2022 A\n  \u2022 ');
+  assert.equal(paragraphText(enterList(paragraphDraft(text('\u30fbA')),2)),'\u30fbA\n\u30fb');
+});
+test('empty list item exits without deleting preceding content',()=>{
+  const result=enterList(paragraphDraft(text('1. A\n2. ')),8);
+  assert.equal(paragraphText(result),'1. A\n');assert.deepEqual(result.range,{start:5,end:5});
+});
+test('normal paragraph and nonempty selection do not trigger list continuation',()=>{
+  assert.equal(enterList(paragraphDraft(text('A')),1),null);
+  assert.equal(codec.continueInlineDraftList(paragraphDraft(text('1. A')),{start:0,end:4},paragraphRoom),null);
+});
+test('list limit failure is atomic',()=>{
+  const draft=paragraphDraft(text('A'.repeat(6000)));
+  assert.throws(()=>editLines(draft,0,0,'bullet'),TypeError);
+  assert.equal(draft.parts[0].text.length,6000);
+});
+test('unrelated manual leading zero numbers stay intact',()=>{
+  assert.equal(paragraphText(editLines(paragraphDraft(text('001. old\n\nA')),11,11,'bullet')),'001. old\n\n\u2022 A');
+});
+test('number list can continue above four digits',()=>{
+  const result=enterList(paragraphDraft(text('9999. A')),7);
+  assert.equal(paragraphText(result),'9999. A\n10000. ');
+  assert.equal(paragraphText(enterList(result.draft,15)),'9999. A\n');
+});
+test('list state distinguishes mixed and uniform selections',()=>{
+  assert.deepEqual(codec.inlineDraftLineState(paragraphDraft(text('1. A\nB')),{start:0,end:6}),{number:'mixed',bullet:'false',outdent:false});
+  assert.deepEqual(codec.inlineDraftLineState(paragraphDraft(text('  \u2022 A')),{start:5,end:5}),{number:'false',bullet:'true',outdent:true});
+});

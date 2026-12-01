@@ -783,3 +783,43 @@ for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
     expect(await page.locator('html').evaluate(e=>e.scrollWidth<=innerWidth)).toBe(true);
   });
 }
+
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('paragraph and emoji controls retain editable text, history and layout '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'}),panel=page.getByRole('group',{name:'文字書式',exact:true});
+    await body.fill('Alpha\nBeta');
+    await body.press('Control+a');
+    await exposeMobileControl(page,'入力オプション');
+    await page.getByRole('button',{name:'書式',exact:true}).click();
+    const number=panel.getByRole('button',{name:'番号付きリスト',exact:true});
+    await number.click();await expect(number).toHaveAttribute('aria-pressed','true');
+    await expect(body).toHaveText('1. Alpha\n2. Beta');
+    await page.keyboard.press('Control+z');await expect(body).toHaveText('Alpha\nBeta');
+    await page.keyboard.press('Control+Shift+z');await expect(body).toHaveText('1. Alpha\n2. Beta');
+    await body.press('Control+End');await body.press('Enter');
+    await expect(body).toHaveText('1. Alpha\n2. Beta\n3.');
+    await body.press('Enter');await expect(body).toHaveText('1. Alpha\n2. Beta');
+    await body.fill('確認');
+    await body.press('End');
+    const bullet=panel.getByRole('button',{name:'箇条書き',exact:true});
+    await bullet.click();await panel.getByRole('button',{name:'字下げ',exact:true}).click();
+    expect(await body.evaluate(e=>e.textContent)).toBe('  • 確認');
+    await panel.getByRole('button',{name:'字下げ解除',exact:true}).click();
+    await expect(body).toHaveText('• 確認');
+    const emoji=panel.getByRole('combobox',{name:'絵文字',exact:true});
+    await emoji.selectOption('✅');await expect(body).toHaveText('• 確認✅');
+    await expect(emoji).toHaveValue('');
+    await page.keyboard.insertText('👩🏽‍💻');
+    await body.press('Backspace');await expect(body).toHaveText('• 確認✅');
+    await page.getByRole('button',{name:'書式',exact:true}).click();
+    await expect(panel).toBeHidden();
+    expect(await page.locator('html').evaluate(e=>e.scrollWidth<=innerWidth)).toBe(true);
+    await page.getByRole('button',{name:'送信',exact:true}).click();
+    await expect(page.getByRole('log').getByText('• 確認✅',{exact:true})).toBeVisible();
+  });
+}

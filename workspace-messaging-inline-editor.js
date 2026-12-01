@@ -1,7 +1,7 @@
 // A single editable surface projects the existing canonical body/refs draft.
 // Only nodes created by this adapter are reference atoms; pasted or native
 // markup cannot introduce a reference identity. Never serialize DOM HTML.
-import {readInlineDraft,serializeInlineDraft,replaceInlineDraftRange,normalizeInlineMarks,MESSAGE_FORMAT_FLAGS,formatInlineDraftRange,patchInlineMarks,MESSAGE_FORMAT_COLORS,MESSAGE_FORMAT_SIZES,MESSAGE_FORMAT_FONTS} from './workspace-messaging-inline-refs.js';
+import {readInlineDraft,serializeInlineDraft,replaceInlineDraftRange,normalizeInlineMarks,MESSAGE_FORMAT_FLAGS,formatInlineDraftRange,patchInlineMarks,MESSAGE_FORMAT_COLORS,MESSAGE_FORMAT_SIZES,MESSAGE_FORMAT_FONTS,editInlineDraftLines,continueInlineDraftList,inlineDraftLineState} from './workspace-messaging-inline-refs.js';
 
 // Shared projection: only codec-validated marks become finite CSS classes.
 export function createInlineTextNode(doc,part){
@@ -27,6 +27,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   let owner=null,roomId=null,payload=empty(),draft=readInlineDraft(payload),enabled=false,composing=false,generation=0;
   let remembered={start:0,end:0},undo=[],redo=[],typingStyle=null,compositionEdit=null;
   const formatObservers=new Set();let lastFormatState="";
+  const graphemes=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
   const listen=(target,type,fn)=>target.addEventListener(type,fn,{signal:controller.signal});
   const selection=()=>surface.getRootNode().getSelection?.()||doc.getSelection();
   const active=()=>surface.getRootNode().activeElement===surface;
@@ -166,7 +167,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
       const first=marks[0]?.[key]||'';
       values[key]=marks.every(mark=>(mark?.[key]||'')===first)?first:'mixed';
     }
-    return {ready,canApply:ready&&marks.length>0,flags,values,canUndo:ready&&undo.length>0,canRedo:ready&&redo.length>0};
+    return {ready,canApply:ready&&marks.length>0,flags,values,lines:inlineDraftLineState(draft,r),canUndo:ready&&undo.length>0,canRedo:ready&&redo.length>0};
   }
   function notifyFormat(){
     if(!formatObservers.size)return;
@@ -203,6 +204,26 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     if(!text)return false;
     if(!replace([textPart(text,marks)],r))return false;
     typingStyle={at:remembered.start,marks};notifyFormat();return true;
+  }
+  function lineCommand(command){
+    if(!enabled||!owner||composing)return false;
+    const r=range(),marks=typingMarks(r);
+    try{
+      const next=editInlineDraftLines(draft,{...r,command},roomId),changed=commit(next.payload,next.range);
+      if(changed)typingStyle=r.start===r.end?{at:remembered.start,marks}:null;
+      notifyFormat();return changed;
+    }catch(_){onError(errorText);return false;}
+  }
+  function insertParagraph(r=range()){
+    if(!enabled||!owner||composing)return false;
+    const marks=typingMarks(r);
+    try{
+      const next=continueInlineDraftList(draft,r,roomId,marks);
+      if(!next)return insertText('\n',r);
+      const changed=commit(next.payload,next.range);
+      if(changed)typingStyle={at:remembered.start,marks};
+      notifyFormat();return changed;
+    }catch(_){onError(errorText);return false;}
   }
   function replace(insert,r=range(),options={}){
     if(!enabled||!owner||composing)return false;
@@ -257,6 +278,23 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
   }
   function deletionRange(r,forward){
     if(r.start!==r.end)return r;
+    // Segment contiguous text runs together; references are always indivisible
+    // and must never merge with adjacent combining characters or emoji.
+    if(graphemes){
+      const target=forward?r.start:r.start-1;
+      let at=0,chunk='';
+      function match(){
+        if(target<at||target>=at+chunk.length)return null;
+        const segment=graphemes.segment(chunk).containing(target-at);
+        return segment?{start:at+segment.index,end:at+segment.index+segment.segment.length}:null;
+      }
+      for(const part of draft.parts){
+        if(part.type==='text'){chunk+=part.text;continue;}
+        const found=match();if(found)return found;
+        at+=chunk.length;chunk='';if(target===at)return {start:at,end:at+1};at++;
+      }
+      const found=match();if(found)return found;
+    }
     const units=draft.parts.map(part=>part.type==='text'?part.text:'\ufffc').join('');
     let start=r.start,end=r.end;
     if(forward&&end<units.length){end++;if(/[\uD800-\uDBFF]/.test(units[end-1])&&/[\uDC00-\uDFFF]/.test(units[end]))end++;}
@@ -273,7 +311,8 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     const type=event.inputType,r=range();
     if(type==='historyUndo'||type==='historyRedo'){event.preventDefault();history(type==='historyUndo');return;}
     if(type==='insertText'||type==='insertParagraph'||type==='insertLineBreak'){
-      if(!event.cancelable)return;event.preventDefault();insertText(type==='insertText'?event.data??'':'\n',r);return;
+      if(!event.cancelable)return;event.preventDefault();
+      if(type==='insertParagraph')insertParagraph(r);else insertText(type==='insertText'?event.data??'':'\n',r);return;
     }
     if(type==='deleteContentBackward'||type==='deleteContentForward'||type==='deleteByCut'){
       if(!event.cancelable)return;event.preventDefault();replace([],type==='deleteByCut'?r:deletionRange(r,type==='deleteContentForward'));return;
@@ -298,7 +337,7 @@ export function createInlineComposer({surface,onCommit,resolveTitle,onError=()=>
     const flag={b:1,i:2,u:4}[key];
     if(flag&&!event.shiftKey){event.preventDefault();toggleFlag(flag);}
   });
-  return Object.freeze({sync,setEnabled,range,replace,focusRange,format,toggleFlag,insertText,undo:()=>history(true),redo:()=>history(false),subscribeFormat,isComposing:()=>composing,dispose(){controller.abort();generation++;owner=null;typingStyle=null;compositionEdit=null;undo=[];redo=[];formatObservers.clear();payload=empty();draft=readInlineDraft(payload);surface.replaceChildren();}});
+  return Object.freeze({sync,setEnabled,range,replace,focusRange,format,toggleFlag,insertText,lineCommand,undo:()=>history(true),redo:()=>history(false),subscribeFormat,isComposing:()=>composing,dispose(){controller.abort();generation++;owner=null;typingStyle=null;compositionEdit=null;undo=[];redo=[];formatObservers.clear();payload=empty();draft=readInlineDraft(payload);surface.replaceChildren();}});
 }
 
 // Compact disclosure, not a second editor. Native controls retain keyboard
@@ -333,6 +372,19 @@ export function mountInlineFormatControls({editor,toggle,panel}){
   makeSelect('font','フォント',MESSAGE_FORMAT_FONTS,['ゴシック','明朝','等幅'],'フォント：標準');
   makeSelect('size','文字サイズ',MESSAGE_FORMAT_SIZES,['11 px','16 px','18 px','20 px','24 px','28 px'],'サイズ：標準');
   makeSelect('color','文字色',MESSAGE_FORMAT_COLORS,['赤','青','緑','紫','橙'],'文字色：標準');
+  const listButtons=[];
+  for(const [command,label,caption] of [['number','番号付きリスト','1.'],['bullet','箇条書き','・'],['indent','字下げ','⇥'],['outdent','字下げ解除','⇤']]){
+    const button=makeButton(label,caption,()=>editor.lineCommand(command));
+    if(command==='number'||command==='bullet')button.setAttribute('aria-pressed','false');
+    listButtons.push({command,button});
+  }
+  // A small local palette, stored as Unicode text. Native keyboard input
+  // remains available for any other emoji, with no network or image provider.
+  const emoji=doc.createElement('select');emoji.className='om-format-select';emoji.title='絵文字';emoji.setAttribute('aria-label','絵文字');
+  for(const [value,label] of [['','絵文字'],['😀','😀 笑顔'],['😊','😊 微笑み'],['👍','👍 了解'],['🙏','🙏 お願い'],['✅','✅ 完了'],['⚠️','⚠️ 注意'],['❗','❗ 重要'],['❓','❓ 確認'],['📌','📌 メモ'],['📅','📅 予定'],['📎','📎 添付'],['💻','💻 PC'],['☎️','☎️ 電話'],['🔧','🔧 作業'],['💡','💡 アイデア'],['🎉','🎉 お祝い']]){
+    const option=doc.createElement('option');option.value=value;option.textContent=label;emoji.append(option);
+  }
+  listen(emoji,'change',()=>{const value=emoji.value;emoji.value='';if(value)editor.insertText(value);});panel.append(emoji);
   const clear=makeButton('書式解除','書式解除',()=>editor.format({clear:true}));
   clear.classList.add('om-format-clear');
   listen(toggle,'mousedown',event=>{if(event.button===0)event.preventDefault();});
@@ -341,6 +393,11 @@ export function mountInlineFormatControls({editor,toggle,panel}){
     toggle.disabled=!state.ready;undo.disabled=!state.canUndo;redo.disabled=!state.canRedo;clear.disabled=!state.canApply;
     for(const {flag,button} of flagButtons){button.disabled=!state.canApply;button.setAttribute('aria-pressed',state.flags[flag]);}
     for(const {key,select} of fields){select.disabled=!state.canApply;select.value=state.values[key];}
+    for(const {command,button} of listButtons){
+      button.disabled=!state.ready||(command==='outdent'&&!state.lines.outdent);
+      if(command==='number'||command==='bullet')button.setAttribute('aria-pressed',state.lines[command]);
+    }
+    emoji.disabled=!state.ready;
   });
   return Object.freeze({close:()=>setOpen(false),dispose(){stop();controller.abort();panel.replaceChildren();setOpen(false);}});
 }

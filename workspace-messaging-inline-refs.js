@@ -229,3 +229,88 @@ export function formatInlineDraftRange(draft,{start,end,patch}={},roomId){
   const next=canonicalDraft({parts:[...left,...edited,...right],legacyRefs:base.legacyRefs},roomId);
   return {draft:next.draft,payload:serializeCanonical(next)};
 }
+
+// Paragraph prefixes are ordinary text, not HTML or a second storage format.
+// Reference atoms occupy one unit, including while computing line boundaries.
+function inlineLines(parts){
+  const value=parts.map(p=>p.type==='text'?p.text:'\ufffc').join('');
+  let start=0;
+  return value.split('\n').map(line=>{
+    const match=/^( *)(?:(\d{1,12})\. |([\u2022\u30fb] ?))?/.exec(line);
+    const row={start,end:start+line.length,prefix:match[0],indent:match[1],kind:match[2]?'number':match[3]?'bullet':'plain',number:Number(match[2]||1),bullet:match[3]||'\u2022 ',content:line.slice(match[0].length)};
+    start=row.end+1;return row;
+  });
+}
+const linePrefix=row=>row.indent+(row.kind==='number'?row.number+'. ':row.kind==='bullet'?row.bullet:'');
+function checkLineRange(parts,start,end){
+  const length=parts.reduce((n,p)=>n+partLength(p),0);
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||end>length)throw new TypeError('Invalid paragraph range');
+  splitParts(parts,start);splitParts(parts,end);
+}
+function applyLineEdits(base,edits,range,roomId){
+  const sorted=edits.filter(e=>e.old!==e.text).sort((a,b)=>a.start-b.start);
+  let parts=base.parts;
+  // Work from the end so original positions stay valid. Validate and encode
+  // only the final result: a rejected command must not partially edit a list.
+  for(const edit of [...sorted].reverse()){
+    const [left,rest]=splitParts(parts,edit.start),[,right]=splitParts(rest,edit.old.length);
+    parts=[...left,...(edit.text?[textPart(edit.text,edit.marks)]:[]),...right];
+  }
+  const next=canonicalDraft({parts,legacyRefs:base.legacyRefs},roomId);
+  const map=offset=>{
+    let delta=0;
+    for(const e of sorted){
+      if(offset<e.start)break;
+      if(offset<=e.start+e.old.length)return e.start+delta+e.text.length;
+      delta+=e.text.length-e.old.length;
+    }
+    return offset+delta;
+  };
+  return {draft:next.draft,payload:serializeCanonical(next),range:{start:map(range.start),end:map(range.end)}};
+}
+function selectedInlineLines(rows,start,end){
+  const first=rows.findIndex(row=>start<=row.end),last=rows.findIndex(row=>(end>start?end-1:end)<=row.end);
+  return {first,last,selected:rows.slice(first,last+1)};
+}
+export function inlineDraftLineState(draft,{start,end}){
+  const {selected}=selectedInlineLines(inlineLines(draft.parts),start,end);
+  const state=kind=>selected.every(row=>row.kind===kind)?'true':selected.some(row=>row.kind===kind)?'mixed':'false';
+  return {number:state('number'),bullet:state('bullet'),outdent:selected.some(row=>row.indent.length>0)};
+}
+export function editInlineDraftLines(draft,{start,end,command}={},roomId){
+  if(!['number','bullet','indent','outdent'].includes(command))throw new TypeError('Invalid paragraph command');
+  const base=canonicalDraft(draft,roomId).draft;checkLineRange(base.parts,start,end);
+  const rows=inlineLines(base.parts),{first,last,selected}=selectedInlineLines(rows,start,end),toggleOff=selected.every(row=>row.kind===command);
+  for(const row of selected){
+    row.dirty=true;
+    if(command==='indent')row.indent+='  ';
+    else if(command==='outdent')row.indent=row.indent.slice(0,Math.max(0,row.indent.length-2));
+    else{row.kind=toggleOff?'plain':command;row.number=1;row.bullet='\u2022 ';}
+  }
+  // Renumber only numbered runs intersecting the edited lines or their
+  // immediate neighbors. Unrelated manually numbered paragraphs stay intact.
+  for(let i=0;i<rows.length;){
+    if(rows[i].kind!=='number'){i++;continue;}
+    let j=i+1;while(j<rows.length&&rows[j].kind==='number'&&rows[j].indent===rows[i].indent)j++;
+    if(i<=last+1&&j>first-1){let n=rows[i].number;for(let k=i;k<j;k++){if(rows[k].number!==n)rows[k].dirty=true;rows[k].number=n++;}}
+    i=j;
+  }
+  const edits=rows.filter(row=>row.dirty).map(row=>({start:row.start,old:row.prefix,text:linePrefix(row)}));
+  return applyLineEdits(base,edits,{start,end},roomId);
+}
+export function continueInlineDraftList(draft,{start,end}={},roomId,marks){
+  const base=canonicalDraft(draft,roomId).draft;checkLineRange(base.parts,start,end);
+  if(start!==end)return null;
+  const rows=inlineLines(base.parts),i=rows.findIndex(row=>start<=row.end),row=rows[i];
+  if(!row||row.kind==='plain'||start<row.start+row.prefix.length)return null;
+  if(!row.content.trim())return applyLineEdits(base,[{start:row.start,old:row.prefix+row.content,text:''}],{start,end},roomId);
+  const prefix=linePrefix({...row,number:row.number+1});
+  const edits=[{start,old:'',text:'\n'+prefix,marks:normalizeInlineMarks(marks)}];
+  if(row.kind==='number'){
+    let number=row.number+2;
+    for(let j=i+1;j<rows.length&&rows[j].kind==='number'&&rows[j].indent===row.indent;j++){
+      const r=rows[j];edits.push({start:r.start,old:r.prefix,text:linePrefix({...r,number:number++})});
+    }
+  }
+  return applyLineEdits(base,edits,{start,end},roomId);
+}
