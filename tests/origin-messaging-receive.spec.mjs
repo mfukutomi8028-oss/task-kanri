@@ -96,7 +96,7 @@ test('restored device receives unread messages before its first dialog open',asy
  await expect(trigger).toHaveAttribute('aria-label',/未読 0件/);
  await expect(badge).toBeHidden();
  await expect(root.locator('#originInboxBadge')).toBeHidden();
- await dialog.locator('.origin-message-dismiss').click();
+ await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
  await page.evaluate(()=>window.__receiveTest.incoming());
  await expect(badge).toHaveText('1');
  await page.evaluate(()=>window.__receiveTest.revoke());
