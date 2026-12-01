@@ -87,6 +87,14 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await expect(dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true})).toBeVisible();
   await expect(hostHeader).toBeHidden();
   await expect(dialog.getByRole('button',{name:'メッセージを閉じる',exact:true})).toBeVisible();
+  // A narrow viewport must still have exactly one usable close action in
+  // the list and chat, without reintroducing the outer connected row.
+  await page.setViewportSize({width:390,height:844});
+  await expect(dialog.getByRole('button',{name:'メッセージを閉じる',exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'メッセージを閉じる',exact:true})).toBeVisible();
+  await expect(hostHeader).toBeHidden();
+  await page.setViewportSize({width:1366,height:900});
 
   await dialog.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
   const msg=dialog.locator('.om-message', {hasText:'Review summary'});
