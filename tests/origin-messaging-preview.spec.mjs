@@ -330,3 +330,21 @@ test('the original choice covers one attach action only and never carries to the
   await expect(original).not.toBeChecked();
   expect(errors).toEqual([]);
 });
+
+test('confirmation counts update without opening details or reloading history',async({page})=>{
+  test.setTimeout(60000);
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?confirmationControls=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const request=page.getByRole('log').locator('.om-message').filter({hasText:'ありがとうございます。明日の設置作業も確認をお願いします。'});
+  const summary=request.locator('.om-confirm-summary');
+  await expect(summary).toHaveText('0 / 2人 未確認');
+  await page.evaluate(()=>window.__previewConfirmation.setCount(1));
+  await expect(summary).toHaveText('1 / 2人 確認済み',{timeout:18000});
+  await page.evaluate(()=>window.__previewConfirmation.setCount(2));
+  await expect(summary).toHaveText('2 / 2人 確認済み',{timeout:18000});
+  await expect(request.getByText('担当者B',{exact:true})).toHaveCount(0);
+  await request.getByRole('button',{name:'詳細',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'確認状況'}).getByText('確認済み',{exact:true})).toHaveCount(2);
+});
