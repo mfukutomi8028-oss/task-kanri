@@ -26,6 +26,11 @@ if(new URLSearchParams(location.search).get('inlineLinks')==='1'){
   records.get(group).push(message(b,71,'［業務リンク形式:1］\n業務報告：［業務リンク:task:task1］は完了しました。\n電話対応も実施しました。\n手順：［業務リンク:memo:memo1］\n参照不可：［業務リンク:task:missing-record］',now-200000,{refs:references}));
   records.get(group).push(message(c,72,'確認しました。',now-100000,{replyTo:messageIdFor(b,'q_'+(71).toString(16).padStart(32,'0'))}));
 }
+// Stored rich-format samples are written independently of the production codec.
+if(new URLSearchParams(location.search).get('richFormatting')==='1'){
+  records.get(group).push(message(b,73,'［業務リンク形式:2］\n通常文：［書式:7,red,large,serif］強調書式［書式:0,,,］通常に戻る。\n［業務リンク:task:task1］\n［書式:8,blue,small,mono］取消書式［書式:0,,,］',now-200000,{refs:[ref('task','task1')]}));
+  records.get(group).push(message(c,74,'［業務リンク形式:2］\n［書式:1,red,large,sans］安全な強調［書式:15,url(https://invalid.example),huge,serif］<img src=x onerror=alert(1)>',now-100000));
+}
 const listeners=new Set(),watches=new Map(),sent=new Map();const notify=id=>{for(const fn of watches.get(id)||[])fn();for(const fn of listeners)fn();};
 const binding={uid:'preview-uid',roomId,personId:p,displayName:'自分',approved:true,active:true};const session=createMessagingSession({getAuthUid:()=>binding.uid,readBinding:async()=>binding,observeAuth:()=>()=>{},observeBinding:()=>()=>{},onLock:()=>{}});await session.setContext({roomId,selectedDisplayName:'自分'});globalThis.__previewSession=session;globalThis.__previewContext={roomId,selectedDisplayName:'自分'};
 const membersFor=id=>Object.fromEntries((id===group||id===project?[p,b,c]:id.startsWith('dm_')?id.slice(3).match(/p_[0-9a-f]{32}/g):[p]).map(personId=>[personId,{active:true,joinedAt}]));
