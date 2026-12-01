@@ -854,7 +854,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       const subset=rows.filter(row=>type==='all'||row.ref.type===type);
       const people=[...new Set(subset.map(row=>row.assignee).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
       const currentUser=snapshot.currentUser;
-      const peopleOptions=[['','全員'],...people.map(name=>[name,name===currentUser?name+'（自分）':name])];
+      const peopleOptions=[['','全員']];
+      if(typeof currentUser==='string'&&currentUser.trim())peopleOptions.push(['self','自分'],['others','自分以外']);
+      peopleOptions.push(['unassigned','担当者・更新者なし'],...people.filter(name=>name!==currentUser).map(name=>['person:'+name,name]));
       options(owner.node,peopleOptions,owner.node.value);
       owner.label.firstElementChild.textContent=type==='memo'?'更新者':type==='all'?'担当者・更新者':'担当者';
       const statuses=[...new Set(rows.filter(row=>row.ref.type==='task').map(row=>row.status).filter(Boolean))];
@@ -908,7 +910,11 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       if(period.node.value==='custom'&&(!range.from||!range.to||range.from>range.to)){
         count.textContent='開始日と終了日を指定してください。';more.hidden=true;return;
       }
-      const filtered=filterSortPickerRows(rows,{type,query:q.value,assignee:owner.node.value,status:type==='task'?status.node.value:'all',period:range,sort});
+      const ownerValue=owner.node.value;
+      const filtered=filterSortPickerRows(rows,{type,query:q.value,
+        assignee:ownerValue.startsWith('person:')?ownerValue.slice(7):'',
+        assigneeScope:['self','others','unassigned'].includes(ownerValue)?ownerValue:'all',
+        currentUser:snapshot.currentUser||'',status:type==='task'?status.node.value:'all',period:range,sort});
       count.textContent=loading?'業務データを確認中…':filtered.length+'件'+(unavailableCount?'（参照できない項目は除外）':'');
       if(!filtered.length)choices.append(el('p','om-empty-small',loading?'閲覧権限を確認しています…':'一致する業務データがありません。'));
       for(const row of filtered.slice(0,pageSize)){
