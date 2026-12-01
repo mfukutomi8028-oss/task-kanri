@@ -348,3 +348,37 @@ test('confirmation counts update without opening details or reloading history',a
   await request.getByRole('button',{name:'詳細',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'確認状況'}).getByText('確認済み',{exact:true})).toHaveCount(2);
 });
+
+for(const [width,height] of [[1366,900],[320,740]]){
+  test('business reference picker preserves selection across search and type filters at '+width+'px',async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html');
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'});
+    await body.fill('更新のない業務も含めて報告します。');
+    await exposeMobileControl(page,'入力オプション');
+    await page.getByRole('button',{name:/^(業務を添付|業務リンク挿入)$/}).click();
+    const picker=page.getByRole('dialog');
+    await expect(picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true})).toBeVisible();
+    await picker.getByRole('tab',{name:'タスク',exact:true}).click();
+    await picker.getByLabel('状態',{exact:true}).selectOption({label:'完了'});
+    await expect(picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true})).toBeVisible();
+    await expect(picker.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true})).toHaveCount(0);
+    await picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true}).check();
+    await picker.getByRole('tab',{name:'業務メモ',exact:true}).click();
+    await picker.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
+    const selected=picker.getByRole('list',{name:'選択済みの業務データ'});
+    await expect(selected.getByRole('listitem')).toHaveCount(2);
+    await picker.getByRole('button',{name:'PC初期設定手順書を上へ',exact:true}).click();
+    await expect(selected.getByRole('listitem').first()).toContainText('PC初期設定手順書');
+    await picker.getByRole('tab',{name:'タスク',exact:true}).click();
+    await picker.getByRole('searchbox',{name:'業務データを検索'}).fill('外来PC');
+    await expect(picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true})).toBeChecked();
+    await expect(selected.getByRole('listitem')).toHaveCount(2);
+    expect(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await picker.getByRole('button',{name:'取消',exact:true}).click();
+    await expect(body).toHaveValue('更新のない業務も含めて報告します。');
+    await expect(page.getByRole('dialog')).toBeHidden();
+  });
+}
