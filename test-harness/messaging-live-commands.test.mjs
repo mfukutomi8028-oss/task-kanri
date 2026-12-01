@@ -7,7 +7,8 @@ function fixture({unreadSync}={}){
   let identity={status:'bound',roomId,personId:p},listener,active=direct,disposed=false,unread={status:'ok',roomId,personId:p,conversationId:direct,joinedAt:1000,unread:2,muted:false,complete:true,latestIncoming:{id:incoming,createdAt:2000}},result=null;
   const calls=[],rows=[member(self),member(direct,{kind:'direct',peerId:peer,memberCount:2})],invites=[{conversationId:group,title:'Team',invitedBy:peer,invitedAt:2000,revision:3}];
   const session={getSnapshot:()=>identity,subscribe(fn){listener=fn;fn(identity);return ()=>{listener=null;};}};
-  const directory={async refresh(){calls.push(['directory']);return {status:'ok'};},getSnapshot(){return {status:'ready',roomId,personId:p,conversations:rows,invites,complete:true,nextCursor:null};}};
+  let snapshot={status:'ready',roomId,personId:p,conversations:rows,invites,complete:true,nextCursor:null};
+  const directory={async refresh(){calls.push(['directory']);snapshot={status:'ready',roomId,personId:p,conversations:rows,invites,complete:true,nextCursor:null};return {status:'ok'};},getSnapshot(){return snapshot;}};
   const api={async readPeople(scope){calls.push(['people',scope]);return {status:'ok',roomId,personId:p,people:[{personId:p,displayName:'Me'},{personId:peer,displayName:'Peer'}]};},async readUnread(scope){calls.push(['unread',scope]);return unread;},async executeConversation(scope){calls.push(['command',scope]);return result??{status:'ok',conversationId:scope.conversationId,revision:4,indexPending:false};}};
   const personal={async readPersonalState(scope){calls.push(['preferences',scope]);return {status:'ok',preferences:{favorite:true,muted:false,pinned:false,archived:false},cursor:null};}};
   const commands=live.createMessagingLiveCommands({session,directory,api,personal,activeConversation:()=>active,makeGroupId:()=> 'g_'+'e'.repeat(32),...(unreadSync?{unreadSync}:{})});
@@ -78,4 +79,19 @@ test('the composer shows the roster loaded with the list at once, and loads it o
   f.change({status:'bound',roomId,personId:peer});f.change({status:'bound',roomId,personId:p});
   await f.commands.users();assert.equal(people(),3);
   f.dispose();assert.deepEqual(await f.commands.users(),[]);
+});
+
+test('opening with a warm authorized list reuses it without another directory or people request',async()=>{
+ const sync=syncFixture(),f=fixture({unreadSync:sync});
+ try{
+  const first=await f.commands.list({preferCache:true});
+  assert.equal(first.status,'ok');assert.equal(first.conversations[1].title,'Peer');
+  const count=f.calls.length;
+  const second=await f.commands.list({preferCache:true});
+  assert.deepEqual(second,first);assert.equal(f.calls.length,count);
+  await f.commands.list({preferCache:true,retryUnread:true});
+  assert.ok(f.calls.length>count);assert.equal(sync.scopes.at(-1).refresh,true);
+  f.change({status:'locked'});
+  assert.equal((await f.commands.list({preferCache:true})).status,'locked');
+ }finally{f.dispose();}
 });

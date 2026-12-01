@@ -76,8 +76,8 @@ export function createMessagingSummaryOwner({session,readList,onSummary,notify}=
   }
   function refresh(options={}){
     if(!current()||workspaceOpen)return;
-    const cached=options.cached===true;
-    queued={cached:queued===null?cached:queued.cached&&cached};
+    const retryUnread=options.retryUnread===true,cached=options.cached===true&&!retryUnread,preferCache=options.preferCache===true&&!retryUnread;
+    queued={cached:queued===null?cached:queued.cached&&cached,retryUnread:retryUnread||queued?.retryUnread===true,preferCache:queued===null?preferCache:queued.preferCache&&preferCache};
     if(pending)return;
     pending=true;
     queueMicrotask(async()=>{
@@ -88,7 +88,7 @@ export function createMessagingSummaryOwner({session,readList,onSummary,notify}=
       }}finally{pending=false;if(queued&&current()&&!workspaceOpen)refresh(queued);}
     });
   }
-  function setWorkspaceOpen(value){if(disposed||workspaceOpen===(value===true))return;workspaceOpen=value===true;epoch++;queued=null;if(!workspaceOpen)refresh();}
+  function setWorkspaceOpen(value){if(disposed||workspaceOpen===(value===true))return;workspaceOpen=value===true;epoch++;queued=null;if(!workspaceOpen)refresh({preferCache:true});}
   const stop=session.subscribe(value=>{const next=bound(value);if(actor===null&&next===null||sameIdentity(actor,next))return;epoch++;queued=null;actor=next;adapter.bind(next);unavailable();if(!workspaceOpen)refresh();});
   if(typeof stop!=='function'){adapter.dispose();throw new TypeError('Disposable identity required');}
   return Object.freeze({sync,unavailable,refresh,setWorkspaceOpen,getSnapshot:()=>summary,dispose(){if(disposed)return;disposed=true;epoch++;queued=null;safely(stop);actor=null;adapter.dispose();unavailable();}});
