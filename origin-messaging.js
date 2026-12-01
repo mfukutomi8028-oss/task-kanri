@@ -496,7 +496,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   function renderState(next){const previous=state;state=next;renderUsage();if(previewUrl&&previous.messages!==next.messages)closeDialog();const identityChanged=syncListIdentity();if(previous.conversationId!==state.conversationId||previous.joinedAt!==state.joinedAt&&previous.joinedAt!==null)closeDialog();renderHeader();const ready=state.status==='ready'&&Boolean(context());composer.hidden=!ready||archivedGroup();body.disabled=!ready||sendPending;sendButton.disabled=!ready||sendPending;if(!context()&&(state.status==='locked'||state.status==='forbidden')){closeDialog();dialogContent.replaceChildren();if(state.status==='locked'){conversations=[];listLoading=false;listGeneration++;renderList();}shared.hidden=true;shell.dataset.shared='false';}
     if(state.conversationId!==lastId){body.value=state.draft||'';renderList();}else if(body.value!==state.draft)body.value=state.draft;
     if(ready)renderComposeContext();
-    if(identityChanged&&listScope)void reloadList();
+    if(identityChanged&&listScope)void reloadList({preferCache:true});
     if(state.conversationId!==lastId)resetOriginal();
     if(state.messages!==lastMessages||state.conversationId!==lastId||state.status!==previous.status){const older=state.messages.length>previous.messages.length&&previous.messages[0]&&state.messages[0]?.id!==previous.messages[0].id&&state.messages.at(-1)?.id===previous.messages.at(-1)?.id;void renderTimeline({older:Boolean(older)});lastMessages=state.messages;lastId=state.conversationId;if(!shared.hidden)void renderShared();}
   }

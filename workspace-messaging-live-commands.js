@@ -52,9 +52,12 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
     }
     return {status:'ok',...scope,conversations:rows,invites:[...invitations.values()],directoryComplete,complete:directoryComplete&&rows.every(row=>row.unread!==null)};
   }
-  async function list({cached=false,retryUnread=false}={}){
+  async function list({cached=false,retryUnread=false,preferCache=false}={}){
     const token=generation;if(!current(token))return fail('locked');
     if(cached&&unreadSync)return projection?project(projection):fail('unavailable');
+    // Reuse only an in-memory projection for this bound identity, with its
+    // directory snapshot still current. Every history read is authorized separately.
+    if(preferCache&&!retryUnread&&unreadSync&&projection&&pendingSeq===null&&directory.getSnapshot()===projection.snapshot)return project(projection);
     const seq=++listSequence;pendingSeq=seq;
     const scope=actor,selected=activeConversation();
     try{
@@ -70,7 +73,7 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
       }
       roster=people;invitations=new Map(snapshot.invites.map(row=>[row.conversationId,row]));
       projection={scope,snapshot,people,selected,preferences,summary};
-      unreadSync?.setDirectory(snapshot,selected,{retryFailed:retryUnread,refresh:retryUnread});
+      unreadSync?.setDirectory(snapshot,selected,{retryFailed:true,refresh:retryUnread});
       return project(projection);
     }catch(_){if(current(token)&&seq===listSequence){roster.clear();invitations.clear();projection=null;unreadSync?.setDirectory(null);}return fail(current(token)?'unavailable':'locked');}
     finally{if(pendingSeq===seq){pendingSeq=null;if(projectionQueued){projectionQueued=false;notifyProjection();}}}

@@ -62,5 +62,5 @@ export function createMessagingUnreadSync({session,observeActivity,readUnread,ma
     for(const entry of [...entries.values()])if(!desired.has(entry.id)||desired.get(entry.id).joinedAt!==entry.joinedAt||retryFailed&&entry.failed)remove(entry);
     for(const row of prioritized){const entry=entries.get(row.id);if(!entry)watch(row);else if(refresh)enqueue(entry);}
   }
-  return Object.freeze({setDirectory,read(id,joinedAt){const entry=entries.get(id);return entry&&current(entry)&&entry.joinedAt===joinedAt?entry.summary:null;},subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');if(disposed)return ()=>{};listeners.add(fn);return ()=>listeners.delete(fn);},dispose(){if(disposed)return;disposed=true;clear();safely(stopSession);listeners.clear();actor=null;}});
+  return Object.freeze({setDirectory,read(id,joinedAt){const entry=entries.get(id);return entry&&!disposed&&actor&&same(actor,bound(session.getSnapshot()))&&entry.joinedAt===joinedAt?(entry.failed?{status:'locked'}:entry.summary):null;},subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');if(disposed)return ()=>{};listeners.add(fn);return ()=>listeners.delete(fn);},dispose(){if(disposed)return;disposed=true;clear();safely(stopSession);listeners.clear();actor=null;}});
 }
