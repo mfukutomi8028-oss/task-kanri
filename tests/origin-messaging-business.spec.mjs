@@ -79,7 +79,8 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
   const root=page.locator('#modernOriginRoot'),trigger=root.locator('.origin-message-trigger'),dialog=root.locator('dialog.origin-message-host');
   await expect(trigger).toBeVisible();
-  expect(await page.evaluate(()=>window.__startupConnections)).toBe(0);
+  await expect.poll(()=>page.evaluate(()=>window.__startupConnections)).toBe(1);
+  await expect(dialog).not.toHaveAttribute('open','');
   await trigger.click();
   await expect(dialog).toHaveAttribute('open','');
   await expect(root.getByText('接続済み',{exact:true})).toBeVisible();

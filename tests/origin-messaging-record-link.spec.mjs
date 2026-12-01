@@ -198,12 +198,13 @@ test('normal launch: a created task carries a server-issued link; the detail che
   expect(await page.evaluate(()=>window.__businessTest.clientWrites)).toEqual([]);
   // Nothing about the message is kept in this browser.
   expect(await page.evaluate(id=>Object.entries(localStorage).filter(([k,v])=>!k.startsWith('__fakeMessagingServer')&&(v.includes(id)||k.includes('pending-links'))).length,sourceId)).toBe(0);
-  // Normal launch after a reload: messaging is not connected until asked.
+  // Normal launch after a reload: restore notifications, but do not read message history or links until asked.
   await boot(page,{reload:true});await install(page);
   const {dialog}=ui(page);
   const check=await openTask(page,TITLE);
   await expect(check).toHaveText('元メッセージを確認');
-  expect(await page.evaluate(()=>window.__businessTest.connections)).toBe(0);
+  await expect.poll(()=>page.evaluate(()=>window.__businessTest.connections)).toBe(1);
+  expect(await page.evaluate(()=>window.__businessTest.history)).toHaveLength(0);
   await check.click();
   await expect(dialog).toHaveAttribute('open','');
   await expect(dialog.locator('.om-message[data-message-id="'+sourceId+'"]')).toBeFocused();
