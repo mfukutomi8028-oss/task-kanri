@@ -169,3 +169,26 @@
   .om-shell .om-composer #om-body{height:auto;min-height:44px;max-height:96px;resize:none;overflow:auto}
   .om-picker-footer{flex-wrap:wrap}
 }
+
+/* Shared, finite message format projection. No persisted arbitrary CSS. */
+.om-shell{--om-format-blue:#2456a6;--om-format-green:#17643d;--om-format-purple:#7041a5}
+:root[data-theme=dark] .om-shell,.om-shell[data-theme=dark]{--om-format-blue:#a4c5ff;--om-format-green:#91d5ab;--om-format-purple:#d5b5ff}
+.om-format-run.om-format-bold{font-weight:700}
+.om-format-run.om-format-italic{font-style:italic}
+.om-format-run.om-format-underline{text-decoration-line:underline}
+.om-format-run.om-format-strike{text-decoration-line:line-through}
+.om-format-run.om-format-underline.om-format-strike{text-decoration-line:underline line-through}
+.om-format-run.om-format-color-red{color:var(--red)}
+.om-format-run.om-format-color-blue{color:var(--om-format-blue)}
+.om-format-run.om-format-color-green{color:var(--om-format-green)}
+.om-format-run.om-format-color-purple{color:var(--om-format-purple)}
+.om-format-run.om-format-color-amber{color:var(--warn)}
+.om-format-run.om-format-size-small{font-size:11px}
+.om-format-run.om-format-size-large{font-size:16px}
+.om-format-run.om-format-size-xlarge{font-size:18px}
+.om-format-run.om-format-size-xxlarge{font-size:20px}
+.om-format-run.om-format-size-huge{font-size:24px}
+.om-format-run.om-format-size-display{font-size:28px}
+.om-format-run.om-format-font-sans{font-family:var(--origin-font-sans)}
+.om-format-run.om-format-font-serif{font-family:"Yu Mincho","Noto Serif JP",serif}
+.om-format-run.om-format-font-mono{font-family:ui-monospace,Consolas,monospace}

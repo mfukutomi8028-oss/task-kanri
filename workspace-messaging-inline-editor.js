@@ -1,7 +1,18 @@
 // A single editable surface projects the existing canonical body/refs draft.
 // Only nodes created by this adapter are reference atoms; pasted or native
 // markup cannot introduce a reference identity. Never serialize DOM HTML.
-import {readInlineDraft,serializeInlineDraft,replaceInlineDraftRange} from './workspace-messaging-inline-refs.js';
+import {readInlineDraft,serializeInlineDraft,replaceInlineDraftRange,normalizeInlineMarks,MESSAGE_FORMAT_FLAGS} from './workspace-messaging-inline-refs.js';
+
+// Shared projection: only codec-validated marks become finite CSS classes.
+export function createInlineTextNode(doc,part){
+  let marks;
+  try{marks=normalizeInlineMarks(part.marks);}catch(_){/* Invalid marks remain plain text. */}
+  if(!marks)return doc.createTextNode(part.text);
+  const node=doc.createElement('span');node.className='om-format-run';node.textContent=part.text;
+  for(const [name,bit] of Object.entries(MESSAGE_FORMAT_FLAGS))if((marks.flags||0)&bit)node.classList.add('om-format-'+name);
+  for(const name of ['color','size','font'])if(marks[name])node.classList.add('om-format-'+name+'-'+marks[name]);
+  return node;
+}
 const plain=text=>({type:'text',text});
 const refKey=ref=>JSON.stringify([ref.roomId,ref.type,ref.recordId]);
 const lengthOf=parts=>parts.reduce((n,p)=>n+(p.type==='text'?p.text.length:1),0);

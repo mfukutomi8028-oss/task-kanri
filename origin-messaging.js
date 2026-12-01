@@ -2,7 +2,7 @@
 import {isConversationId,isMessageId,summarizeMessageConfirmation,validateRoomMessageInput} from './workspace-messaging-core.js';
 import {searchLoadedMessages,selectSharedData} from './workspace-messaging-refs.js';
 import {decodeInlineBody,inlineBodyPreview,readInlineDraft,serializeInlineDraft} from './workspace-messaging-inline-refs.js';
-import {createInlineComposer} from './workspace-messaging-inline-editor.js';
+import {createInlineComposer,createInlineTextNode} from './workspace-messaging-inline-editor.js';
 import {projectPickerRow,filterSortPickerRows,createPickerSelection,pickerPeriod} from './workspace-messaging-reference-picker.js';
 import {messagingReactionTypes} from './workspace-messaging-shared.js';
 import {createMessagingNotificationAdapter} from './workspace-messaging-notifications.js';
@@ -547,7 +547,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     if(m.body){
       const paragraph=el('p','om-message-text');
       for(const part of decodeInlineBody(m.body,references)){
-        if(part.type==='text')paragraph.append(document.createTextNode(part.text));
+        if(part.type==='text')paragraph.append(createInlineTextNode(document,part));
         else{
           const ref=references[part.index];
           if(!ref){paragraph.append(document.createTextNode('参照できない業務データ'));continue;}
