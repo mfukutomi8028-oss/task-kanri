@@ -646,3 +646,68 @@ for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
     await expect(unsafe).not.toContainText('書式:');
   });
 }
+
+test('keyboard formatting keeps selection, history and sent text runs intact',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('ABCDEF');
+  await body.evaluate(e=>{
+    e.focus();const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    s.setBaseAndExtent(e.firstChild,1,e.firstChild,3);
+  });
+  await page.keyboard.press('Control+b');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-weight','700');
+  expect(await body.evaluate(e=>(e.getRootNode().getSelection?.()||e.ownerDocument.getSelection()).toString())).toBe('BC');
+  await page.keyboard.press('Control+i');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-style','italic');
+  await page.keyboard.press('Control+z');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-style','normal');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-style','italic');
+  await page.keyboard.insertText('XY');
+  await expect(body).toHaveText('AXYDEF');
+  await expect(body.getByText('XY',{exact:true})).toHaveCSS('font-weight','700');
+  await expect(body.getByText('XY',{exact:true})).toHaveCSS('font-style','italic');
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  const sent=page.getByRole('log').locator('.om-message').filter({has:page.locator('.om-message-text').filter({hasText:'AXYDEF'})});
+  await expect(sent.getByText('XY',{exact:true})).toHaveCSS('font-weight','700');
+  await sent.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
+  await expect(body.getByText('XY',{exact:true})).toHaveCSS('font-style','italic');
+  await body.getByText('XY',{exact:true}).evaluate(e=>{
+    const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    e.closest('[contenteditable]').focus();s.setBaseAndExtent(e.firstChild,1,e.firstChild,1);
+  });
+  await page.keyboard.insertText('Z');
+  await expect(body.getByText('XZY',{exact:true})).toHaveCSS('font-weight','700');
+  await page.getByRole('button',{name:'更新',exact:true}).click();
+  await expect(sent.locator('.om-message-text')).toHaveCount(0);
+  await expect(page.getByRole('log').getByText('XZY',{exact:true})).toHaveCSS('font-style','italic');
+});
+
+test('collapsed formatting controls next input and does not leak to another conversation',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('通常');
+  await body.press('End');
+  await page.keyboard.press('Control+b');
+  await page.keyboard.insertText('強調');
+  await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+b');
+  await page.keyboard.insertText('標準');
+  await expect(body).toHaveText('通常強調標準');
+  await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+b');
+  await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+  await body.fill('別会話');
+  await expect(body).toHaveText('別会話');
+  await expect(body.locator('.om-format-bold')).toHaveCount(0);
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
+});
