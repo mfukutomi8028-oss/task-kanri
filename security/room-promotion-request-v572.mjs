@@ -33,7 +33,7 @@ function bearerToken(header) {
 
 // Shared Auth and SDK transaction-result gates. Service remains a trusted
 // server injection; browser callers cannot supply identity/role or credentials.
-async function verifiedUidV578(header,service){
+async function verifiedIdentityV578(header,service){
   const idToken=bearerToken(header);
   if(!idToken)return null;
   try{
@@ -41,10 +41,17 @@ async function verifiedUidV578(header,service){
     if(!isRecord(decoded)||!validKey(decoded.uid)
       ||decoded.aud!==service.expectedProjectId
       ||decoded.iss!=='https://securetoken.google.com/'+service.expectedProjectId)return null;
-    return decoded.uid;
+    // Keep only the identity facts needed by trusted callers; do not pass
+    // raw claims, email addresses or credentials across the session boundary.
+    return Object.freeze({uid:decoded.uid,
+      passwordEmailVerified:decoded.email_verified===true
+        &&isRecord(decoded.firebase)&&decoded.firebase.sign_in_provider==='password'});
   }catch{return null;}
 }
-export { verifiedUidV578, validKey };
+async function verifiedUidV578(header,service){
+  return (await verifiedIdentityV578(header,service))?.uid??null;
+}
+export { verifiedIdentityV578, verifiedUidV578, validKey };
 function transactionSnapshotV578(result){
   try{
     if(result===null||typeof result!=='object'||Array.isArray(result)
