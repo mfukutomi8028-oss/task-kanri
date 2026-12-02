@@ -24,8 +24,8 @@ try {
   const auth = getAuth(app), database = getDatabase(app);
   const service = createDemoAdminServiceV573(app);
   const email = 'alice@example.invalid', password = 'V573-Only-Demo!123';
-  await auth.createUser({ uid: 'alice', email, password });
-  await auth.createUser({ uid: 'bob', email: 'bob@example.invalid', password: 'V579-Demo-Only!123' });
+  await auth.createUser({ uid: 'alice', email, password, emailVerified: true });
+  await auth.createUser({ uid: 'bob', email: 'bob@example.invalid', password: 'V579-Demo-Only!123', emailVerified: true });
   const signIn = await fetch(
     'http://' + authHost + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',
     { method: 'POST', headers: { 'content-type':'application/json' },
@@ -222,6 +222,26 @@ try {
   assert.equal(operation.digest.length,64);
   assert.equal(operation.title,undefined);
   assert.equal(operation.description,undefined);
+  // An approved membership cannot override the current token's email policy.
+  await auth.updateUser('alice',{emailVerified:false});
+  const unverifiedLogin=await fetch(
+    'http://' + authHost + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',
+    {method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({email,password,returnSecureToken:true})});
+  assert.equal(unverifiedLogin.ok,true);
+  const unverifiedToken=(await unverifiedLogin.json()).idToken;
+  assert.equal(typeof unverifiedToken,'string');
+  assert.deepEqual(await handleRoomTodoPromotionV572({...request,authorizationHeader:'Bearer '+unverifiedToken},service),{status:'unauthenticated'});
+  assert.deepEqual(await handleRoomTaskEditV578({...editRequest,authorizationHeader:'Bearer '+unverifiedToken},service),{status:'unauthenticated'});
+  await auth.updateUser('alice',{emailVerified:true});
+  // Revocation of room approval denies both saved requests without requiring
+  // token renewal; compare the entire post-revocation room before/after.
+  await database.ref('roomsV2/room-a/internal/identities/alice/approved').set(false);
+  const revokedRoom=(await database.ref('roomsV2/room-a').get()).val();
+  assert.deepEqual(await handleRoomTodoPromotionV572(request,service),{status:'forbidden'});
+  assert.deepEqual(await handleRoomTaskEditV578(editRequest,service),{status:'forbidden'});
+  assert.deepEqual((await database.ref('roomsV2/room-a').get()).val(),revokedRoom);
+  await database.ref('roomsV2/room-a/internal/identities/alice/approved').set(true);
   await database.ref('roomsV2/room-a/access/members/alice').set('viewer');
   assert.equal((await handleRoomTaskEditV578(editRequest,service)).status,'forbidden');
   await database.ref('roomsV2/room-a/access/members/alice').set('editor');

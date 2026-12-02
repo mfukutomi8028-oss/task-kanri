@@ -52,6 +52,22 @@ async function verifiedUidV578(header,service){
   return (await verifiedIdentityV578(header,service))?.uid??null;
 }
 export { verifiedIdentityV578, verifiedUidV578, validKey };
+// Formal write requests use the same verified identity facts as the session gate.
+async function verifiedFormalUid(header,service){
+  const identity=await verifiedIdentityV578(header,service);
+  return identity?.passwordEmailVerified===true?identity.uid:null;
+}
+// Check server-owned approval in every transaction attempt and on its final
+// snapshot. Membership, ownership, revision and replay remain the existing
+// planners' responsibility. Never accept approval or role from the request.
+function planApprovedWrite(planner,room,intent,trusted){
+  if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
+  const identities=room.internal?.identities;
+  if(!isRecord(identities)||!Object.hasOwn(identities,trusted.uid)
+    ||!isRecord(identities[trusted.uid])||identities[trusted.uid].approved!==true)
+    return {action:'deny',reason:'not-authorized'};
+  return planner(room,intent,trusted);
+}
 function transactionSnapshotV578(result){
   try{
     if(result===null||typeof result!=='object'||Array.isArray(result)
@@ -76,7 +92,7 @@ export async function handleRoomTodoPromotionV572(request, service) {
     || !validKey(request.roomId) || !validCommand(request.intent)) {
     return { status: 'invalid-request' };
   }
-  const uid = await verifiedUidV578(request.authorizationHeader, service);
+  const uid = await verifiedFormalUid(request.authorizationHeader, service);
   if (!uid) return { status: 'unauthenticated' };
 
   // Generate once outside the retryable transaction callback. Never use the
@@ -99,7 +115,7 @@ export async function handleRoomTodoPromotionV572(request, service) {
   let result;
   try {
     result = await service.transactRoom(request.roomId, currentRoom => {
-      const planned = planRoomTodoPromotionV570(currentRoom, request.intent, trusted);
+      const planned = planApprovedWrite(planRoomTodoPromotionV570,currentRoom,request.intent,trusted);
       return planned.action === 'commit' ? planned.room : undefined;
     });
   } catch {
@@ -115,7 +131,7 @@ export async function handleRoomTodoPromotionV572(request, service) {
   // "last callback result" which might describe an earlier retry.
   let finalState;
   try {
-    finalState = planRoomTodoPromotionV570(state, request.intent, trusted);
+    finalState = planApprovedWrite(planRoomTodoPromotionV570,state,request.intent,trusted);
   } catch {
     return indeterminate();
   }
@@ -147,7 +163,7 @@ export async function handleRoomTaskEditV578(request,service){
       ||!validKey(request.roomId)||!validTaskEditCommandV578(request.intent))
       return {status:'invalid-request'};
   }catch{return {status:'invalid-request'};}
-  const uid=await verifiedUidV578(request.authorizationHeader,service);
+  const uid=await verifiedFormalUid(request.authorizationHeader,service);
   if(!uid)return {status:'unauthenticated'};
   let now;
   try{now=service.now();}catch{return {status:'unavailable'};}
@@ -156,14 +172,14 @@ export async function handleRoomTaskEditV578(request,service){
   let result;
   try{
     result=await service.transactRoom(request.roomId,current=>{
-      const planned=planRoomTaskEditV578(current,request.intent,trusted);
+      const planned=planApprovedWrite(planRoomTaskEditV578,current,request.intent,trusted);
       return planned.action==='commit'?planned.room:undefined;
     });
   }catch{return indeterminate();} // Lost ACK can occur after commit.
   const parsed=transactionSnapshotV578(result);
   if(!parsed)return indeterminate();
   let finalState;
-  try{finalState=planRoomTaskEditV578(parsed.state,request.intent,trusted);}
+  try{finalState=planApprovedWrite(planRoomTaskEditV578,parsed.state,request.intent,trusted);}
   catch{return indeterminate();}
   if(parsed.committed){
     return finalState.action==='replayed'
