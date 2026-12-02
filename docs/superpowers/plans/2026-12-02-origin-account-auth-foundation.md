@@ -53,3 +53,10 @@
 
 ## 後続計画の境界
 次の独立計画で権限Rules、公開アプリのFirebase SDKセッション管理、Origin UI、管理者操作、個人付箋を含む移行契約をそれぞれ扱う。この計画だけで本番公開しない。Task 2 のインターフェース確定と本番 SDK の既存接続詳細は未完であり、実装前に明文化する。
+
+## Task 2 実装記録（隔離サービス、2026-12-02）
+- 確定した command: `{action:'approve-account',roomId,uid,personId,displayName}`。reactivate は不可。既存 createMessagingDeviceAdmin に任意の trusted readApprovedAccount({roomId,uid}) を追加し、結果の uid/roomId/personId/displayName/role/approved をすべて照合する。Admin SDK UserRecord の disabled=false、emailVerified=true、非空email、password provider を要求する。
+- 既存 roster を書き換えず、既存 binding transaction を再利用する。既存匿名端末の binding を変更しない。同一入力の再試行は no-op。独立した本人確認済みの対応表が存在しない場合は拒否。名前だけで personId を決めない。
+- 現行 CLI は approve-account を受理せず、既存 Firebase adapter も新しい readApprovedAccount を供給しない。本番接続は未実装であり、この工程では隔離した service contract のみ。
+- ローカル Node 22 で対象サービス/既存テストの元 blob SHA 一致を確認。識別子の依存モジュールは取得した該当2関数をそのまま使用。元テスト7件成功、新規5件 RED、実装後12件 GREEN。全 clone は DNS 解決不能のため不可。Emulator 結合、Node 24 CI、独立レビューは未確認。
+- **本番ゲート追加:** 正式アカウント用 adapter と実データの対応表は後続工程。アカウント承認と messaging binding の別ノード間の変更競合、失効と再登録を検証する。実行時にアカウントの承認・所属・personId をメッセージAPI/Rulesでも再照合する設計が必要。旧 approve-device CLI は信頼済み管理者専用で残るため、正式アカウント登録の迂回経路にならないよう本番前に統合・廃止条件を定める。実機、会話/添付/リアクションの移行回帰を未実施。本番 NO_GO。

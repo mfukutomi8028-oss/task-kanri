@@ -12,10 +12,11 @@ const decision=(value,changed)=>({status:'ok',value,changed});
 const fields={
   'register-person':['action','roomId','personId','displayName'],
   'approve-device':['action','roomId','personId','uid','displayName','reactivate'],
+  'approve-account':['action','roomId','personId','uid','displayName'],
   'revoke-device':['action','roomId','personId','uid']
 };
 function validCommand(command){
-  if(!record(command)||!Object.hasOwn(fields,command.action)||Object.keys(command).some(key=>!fields[command.action].includes(key))||!safeRoom(command.roomId)||!isPersonId(command.personId))return false;
+  if(!record(command)||!Object.hasOwn(fields,command.action)||Reflect.ownKeys(command).some(key=>!fields[command.action].includes(key))||!safeRoom(command.roomId)||!isPersonId(command.personId))return false;
   if(command.action==='register-person')return safeName(command.displayName);
   if(!safeUid(command.uid))return false;
   return command.action==='revoke-device'||safeName(command.displayName)&&(command.reactivate===undefined||typeof command.reactivate==='boolean');
@@ -43,23 +44,39 @@ function revokeBinding(current,command){
   if(current.approved===false&&current.active===false)return decision(current,false);
   return decision({...current,approved:false,active:false},true);
 }
-export function createMessagingDeviceAdmin({lookupUid,readRoster,readBinding,transactRoster,transactBinding}={}){
+// Formal accounts require both verified password credentials and an independent
+// administrator-approved UID/person/room mapping. A matching label is not proof.
+function approvedAccountMatches(account,{uid,roomId,personId,displayName}){
+  return record(account)&&account.approved===true&&account.uid===uid&&account.roomId===roomId
+    &&account.personId===personId&&account.displayName===displayName
+    &&['viewer','editor','admin'].includes(account.role);
+}
+function verifiedPasswordUser(user){
+  return user.emailVerified===true&&typeof user.email==='string'&&user.email.trim().length>0
+    &&Array.isArray(user.providerData)&&user.providerData.some(provider=>provider?.providerId==='password');
+}
+export function createMessagingDeviceAdmin({lookupUid,readRoster,readBinding,transactRoster,transactBinding,readApprovedAccount}={}){
   if([lookupUid,readRoster,readBinding,transactRoster,transactBinding].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted device administration adapters required');
   async function run(command,{apply=false}={}){
     if(typeof apply!=='boolean'||!validCommand(command))return fail('invalid');
     try{
       const {action,roomId,personId,uid,displayName}=command;
       const scope=Object.freeze(uid===undefined?{roomId}:{roomId,uid});
-      if(action==='approve-device'){
+      const formal=action==='approve-account',isApproval=formal||action==='approve-device';
+      // No live CLI supplies this adapter. The formal association stays staged
+      // until account provisioning and runtime authorization are ready.
+      if(formal&&typeof readApprovedAccount!=='function')return fail('unavailable');
+      if(isApproval){
         const roster=await readRoster({roomId});
         if(roster===null)return fail('forbidden');
         if(!rosterValid(roster))return fail('unavailable');
         if(roster.people[personId]?.displayName!==displayName)return fail('forbidden');
         const user=await lookupUid(uid);
         if(user?.uid!==uid||user.disabled!==false)return fail('forbidden');
+        if(formal&&(!verifiedPasswordUser(user)||!approvedAccountMatches(await readApprovedAccount(scope),command)))return fail('forbidden');
       }
       const isRoster=action==='register-person';
-      const plan=current=>isRoster?registerRoster(current,command):action==='approve-device'?approveBinding(current,command):revokeBinding(current,command);
+      const plan=current=>isRoster?registerRoster(current,command):isApproval?approveBinding(current,command):revokeBinding(current,command);
       if(!apply){const result=plan(await (isRoster?readRoster(scope):readBinding(scope)));return result.status==='ok'?{status:'ok',changed:result.changed,applied:false}:fail(result.status);}
       const tx=await (isRoster?transactRoster(scope,plan):transactBinding(scope,plan));
       const result=tx?.decision;
