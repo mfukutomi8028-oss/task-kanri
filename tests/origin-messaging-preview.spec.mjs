@@ -101,11 +101,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await expect(page.locator('.om-shared').getByRole('button',{name:'PC初期設定手順書',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'共有データを閉じる'}).click();
     await exposeMobileControl(page,'入力オプション');
-    await page.getByRole('button',{name:'日次報告',exact:true}).click();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByRole('dialog').getByText('外来PC初期設定',{exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'下書きに入れる',exact:true}).click();
-    await expect(body).toHaveText(/日次業務報告/);
+    await expect(page.getByRole('button',{name:'日次報告',exact:true})).toHaveCount(0);
     if(width<680)await page.getByRole('button',{name:'一覧',exact:true}).click();
     await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
     await exposeMobileControl(page,'入力オプション');
@@ -501,10 +497,10 @@ test('inline composer treats pasted markup and typed marker strings as plain tex
 
 
 for(const [width,height] of [[1366,900],[320,740]]){
-  test('daily report appends authorized inline links without replacing the free draft or attachments '+width,async({page})=>{
+  test('manual inline link insertion preserves the free draft, attachment and confirmation request '+width,async({page})=>{
     await page.setViewportSize({width,height});
     await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-    await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+    await page.goto('/test-harness/messaging-preview/index.html?referenceControls=1');
     await page.getByRole('button',{name:'システム課',exact:true}).click();
     const body=page.getByRole('textbox',{name:'メッセージ本文'});
     await body.fill('電話対応を実施。既存の下書きです。');
@@ -515,14 +511,24 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await page.getByRole('dialog').getByRole('button',{name:'添付する',exact:true}).click();
     await expect(page.locator('.om-compose-context').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
     await exposeMobileControl(page,'入力オプション');
-    await page.getByRole('button',{name:'日次報告',exact:true}).click();
+    // End moves to the end of a visual line, not the entire draft on narrow screens.
+    await body.press('Control+End');
+    await expect.poll(()=>body.evaluate(e=>{
+      const selection=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+      if(!selection?.isCollapsed||!e.contains(selection.anchorNode))return null;
+      const rest=e.ownerDocument.createRange();rest.selectNodeContents(e);rest.setStart(selection.anchorNode,selection.anchorOffset);
+      return rest.toString();
+    })).toBe('');
+    await body.press('Enter');
+    await page.keyboard.insertText('追加の自由記述です。');
+    await expect(body).toHaveText('電話対応を実施。既存の下書きです。\n追加の自由記述です。');
+    await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
     const dialog=page.getByRole('dialog');
-    await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
-    await dialog.getByRole('textbox',{name:'補足'}).fill('追加の自由記述です。');
-    await dialog.getByRole('button',{name:'下書きに入れる',exact:true}).click();
+    await dialog.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true}).check();
+    await dialog.getByRole('checkbox',{name:'外来PC設置作業',exact:true}).check();
+    await dialog.getByRole('button',{name:'本文に挿入',exact:true}).click();
     await expect(dialog).toBeHidden();
     await expect(body).toContainText('電話対応を実施。既存の下書きです。');
-    await expect(body).toContainText('日次業務報告');
     await expect(body).toContainText('追加の自由記述です。');
     await expect(body.locator('[contenteditable=false]').getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
     await expect(body.locator('[contenteditable=false]').getByText('外来PC設置作業',{exact:true})).toBeVisible();
@@ -536,27 +542,6 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await expect(sent.locator('.om-reference').getByText('PC初期設定手順書',{exact:true})).toBeVisible();
   });
 }
-
-test('daily report rejects revoked records atomically and can be cancelled without losing the draft',async({page})=>{
-  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-  await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
-  await page.getByRole('button',{name:'システム課',exact:true}).click();
-  const body=page.getByRole('textbox',{name:'メッセージ本文'});
-  await body.fill('消してはいけない下書き');
-  await page.getByRole('button',{name:'日次報告',exact:true}).click();
-  const dialog=page.getByRole('dialog');
-  await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toBeVisible();
-  await page.evaluate(()=>globalThis.__previewReport.deny('task','task2'));
-  await dialog.getByRole('button',{name:'下書きに入れる',exact:true}).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/参照できない業務データ/)).toBeVisible();
-  await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
-  await expect(body).toHaveText('消してはいけない下書き');
-  await page.getByRole('button',{name:'日次報告',exact:true}).click();
-  await expect(dialog.getByText('外来PC設置作業',{exact:true})).toBeVisible();
-  await expect(dialog.getByText('ネットワーク障害調査',{exact:true})).toHaveCount(0);
-});
-
 
 test('large business picker exposes every result and preserves selected records across owner filters',async({page})=>{
   await page.setViewportSize({width:320,height:740});
@@ -593,7 +578,7 @@ test('large business picker exposes every result and preserves selected records 
 
 test('revoked picker record is removed from choices and selection without modifying the existing draft',async({page})=>{
   await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-  await page.goto('/test-harness/messaging-preview/index.html?reportControls=1');
+  await page.goto('/test-harness/messaging-preview/index.html?referenceControls=1');
   await page.getByRole('button',{name:'システム課',exact:true}).click();
   const body=page.getByRole('textbox',{name:'メッセージ本文'});
   await body.fill('維持する下書き');
@@ -601,7 +586,7 @@ test('revoked picker record is removed from choices and selection without modify
   const picker=page.getByRole('dialog');
   await picker.getByRole('checkbox',{name:'ネットワーク障害調査',exact:true}).check();
   await picker.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
-  await page.evaluate(()=>globalThis.__previewReport.deny('task','task2'));
+  await page.evaluate(()=>globalThis.__previewReferences.deny('task','task2'));
   await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();
   await expect(picker).toBeVisible();
   await expect(picker.getByText(/参照できない業務データ/)).toBeVisible();
@@ -617,14 +602,254 @@ test('revoked picker record is removed from choices and selection without modify
 
 test('revoked received inline reference cannot open a detail or retain its title after activation',async({page})=>{
   await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
-  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&reportControls=1');
+  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1&referenceControls=1');
   await page.getByRole('button',{name:'システム課',exact:true}).click();
   const message=page.getByRole('log').locator('.om-message-text').filter({hasText:'電話対応も実施しました。'});
   const link=message.getByRole('button',{name:'外来PC初期設定',exact:true});
   await expect(link).toBeEnabled();
-  await page.evaluate(()=>globalThis.__previewReport.deny('task','task1'));
+  await page.evaluate(()=>globalThis.__previewReferences.deny('task','task1'));
   await link.click();
   await expect(page.locator('.preview-detail')).toBeHidden();
   await expect(link).toHaveCount(0);
   await expect(message.getByRole('button',{name:'参照できない業務データ',exact:true})).toHaveCount(2);
+});
+
+
+test('daily report generator is retired while historical inline reports and manual business links remain available',async({page})=>{
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html?inlineLinks=1');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  await expect(page.getByRole('button',{name:'日次報告',exact:true})).toHaveCount(0);
+  const message=page.getByRole('log').locator('.om-message-text').filter({hasText:'電話対応も実施しました。'});
+  await expect(message.getByRole('button',{name:'外来PC初期設定',exact:true})).toBeEnabled();
+  await expect(message).toContainText('電話対応も実施しました。');
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('自由記述の報告：');
+  await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+  await page.getByRole('dialog').getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
+  await page.getByRole('dialog').getByRole('button',{name:'本文に挿入',exact:true}).click();
+  await expect(body).toHaveText('自由記述の報告：PC初期設定手順書');
+});
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('stored rich messages project only validated styles and preserve authorized links '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?richFormatting=1&theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const timeline=page.getByRole('log'), paragraph=timeline.locator('.om-message-text').filter({hasText:'通常文：'});
+    const emphasis=paragraph.getByText('強調書式',{exact:true}), normal=paragraph.getByText('通常に戻る。',{exact:false});
+    await expect(emphasis).toBeVisible();
+    await expect(emphasis).toHaveCSS('font-weight','700');
+    await expect(emphasis).toHaveCSS('font-style','italic');
+    await expect(emphasis).toHaveCSS('text-decoration-line','underline');
+    expect(await emphasis.evaluate(e=>parseFloat(getComputedStyle(e).fontSize)>parseFloat(getComputedStyle(e.parentElement).fontSize))).toBe(true);
+    await expect(paragraph.getByText('取消書式',{exact:true})).toHaveCSS('text-decoration-line','line-through');
+    await expect(normal).not.toHaveCSS('font-style','italic');
+    await expect(paragraph.getByRole('button',{name:'外来PC初期設定',exact:true})).toBeEnabled();
+    await expect(paragraph).not.toContainText('書式:');
+    const unsafe=timeline.locator('.om-message-text').filter({hasText:'安全な強調'});
+    await expect(unsafe).toContainText('<img src=x onerror=alert(1)>');
+    await expect(unsafe.locator('img')).toHaveCount(0);
+    await expect(unsafe).not.toContainText('書式:');
+  });
+}
+
+test('keyboard formatting keeps selection, history and sent text runs intact',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('ABCDEF');
+  await body.evaluate(e=>{
+    e.focus();const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    s.setBaseAndExtent(e.firstChild,1,e.firstChild,3);
+  });
+  await page.keyboard.press('Control+b');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-weight','700');
+  expect(await body.evaluate(e=>(e.getRootNode().getSelection?.()||e.ownerDocument.getSelection()).toString())).toBe('BC');
+  await page.keyboard.press('Control+i');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-style','italic');
+  await page.keyboard.press('Control+z');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-style','normal');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(body.getByText('BC',{exact:true})).toHaveCSS('font-style','italic');
+  await page.keyboard.insertText('XY');
+  await expect(body).toHaveText('AXYDEF');
+  await expect(body.getByText('XY',{exact:true})).toHaveCSS('font-weight','700');
+  await expect(body.getByText('XY',{exact:true})).toHaveCSS('font-style','italic');
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  const sent=page.getByRole('log').locator('.om-message').filter({has:page.locator('.om-message-text').filter({hasText:'AXYDEF'})});
+  await expect(sent.getByText('XY',{exact:true})).toHaveCSS('font-weight','700');
+  await sent.locator('.om-message-body').click({button:'right'});
+  await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'編集',exact:true}).click();
+  await expect(body.getByText('XY',{exact:true})).toHaveCSS('font-style','italic');
+  await body.getByText('XY',{exact:true}).evaluate(e=>{
+    const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    e.closest('[contenteditable]').focus();s.setBaseAndExtent(e.firstChild,1,e.firstChild,1);
+  });
+  await page.keyboard.insertText('Z');
+  await expect(body.getByText('XZY',{exact:true})).toHaveCSS('font-weight','700');
+  await page.getByRole('button',{name:'更新',exact:true}).click();
+  await expect(sent.locator('.om-message-text')).toHaveCount(0);
+  await expect(page.getByRole('log').getByText('XZY',{exact:true})).toHaveCSS('font-style','italic');
+});
+
+test('collapsed formatting controls next input and does not leak to another conversation',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('通常');
+  await body.press('End');
+  await page.keyboard.press('Control+b');
+  await page.keyboard.insertText('強調');
+  await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+b');
+  await page.keyboard.insertText('標準');
+  await expect(body).toHaveText('通常強調標準');
+  await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+b');
+  await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+  await body.fill('別会話');
+  await expect(body).toHaveText('別会話');
+  await expect(body.locator('.om-format-bold')).toHaveCount(0);
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  await expect(body.getByText('強調',{exact:true})).toHaveCSS('font-weight','700');
+});
+
+test('composition inherits the selected next-input marks at a style boundary',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await body.fill('標準');
+  await body.press('End');
+  await page.keyboard.press('Control+b');
+  await body.evaluate(e=>{
+    const t=e.firstChild,s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    t.appendData('日本');s.setBaseAndExtent(t,t.length,t,t.length);
+    e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+    e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'日本'}));
+  });
+  await expect(body.getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+b');
+  await body.evaluate(e=>{
+    const t=e.lastChild.firstChild,s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();
+    e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    t.appendData('終了');s.setBaseAndExtent(t,t.length,t,t.length);
+    e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'終了'}));
+  });
+  await expect(body).toHaveText('標準日本終了');
+  await expect(body.getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
+  await page.keyboard.press('Control+z');
+  await expect(body).toHaveText('標準日本');
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await expect(page.getByRole('log').getByText('日本',{exact:true})).toHaveCSS('font-weight','700');
+});
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('collapsible formatting tools apply and clear styles without losing text or selection '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'}),panel=page.getByRole('group',{name:'文字書式',exact:true});
+    await expect(panel).toBeHidden();
+    await body.fill('通常重要末尾');
+    await body.evaluate(e=>{e.focus();const s=e.getRootNode().getSelection?.()||e.ownerDocument.getSelection();s.setBaseAndExtent(e.firstChild,2,e.firstChild,4);});
+    await exposeMobileControl(page,'入力オプション');
+    const toggle=page.getByRole('button',{name:'書式',exact:true});
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    const bold=panel.getByRole('button',{name:'太字',exact:true});
+    await bold.click();await expect(bold).toHaveAttribute('aria-pressed','true');
+    const important=body.getByText('重要',{exact:true});
+    await expect(important).toHaveCSS('font-weight','700');
+    await panel.getByRole('combobox',{name:'文字色',exact:true}).selectOption('red');
+    await panel.getByRole('combobox',{name:'文字サイズ',exact:true}).selectOption('huge');
+    await panel.getByRole('combobox',{name:'フォント',exact:true}).selectOption('serif');
+    await panel.getByRole('button',{name:'下線',exact:true}).click();
+    await expect(important).toHaveCSS('font-size','24px');
+    await expect(important).toHaveCSS('text-decoration-line','underline');
+    expect(await important.evaluate(e=>getComputedStyle(e).color!==getComputedStyle(e.parentElement).color)).toBe(true);
+    expect(await important.evaluate(e=>getComputedStyle(e).fontFamily.toLowerCase().includes('serif'))).toBe(true);
+    await panel.getByRole('button',{name:'書式解除',exact:true}).click();
+    await expect(body).toHaveText('通常重要末尾');
+    await expect(body.locator('.om-format-run')).toHaveCount(0);
+    await panel.getByRole('button',{name:'元に戻す',exact:true}).click();
+    await expect(important).toHaveCSS('font-size','24px');
+    await panel.getByRole('button',{name:'やり直す',exact:true}).click();
+    await expect(body.locator('.om-format-run')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    await expect(panel).toBeHidden();
+    expect(await page.locator('html').evaluate(e=>e.scrollWidth<=innerWidth)).toBe(true);
+  });
+}
+
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('paragraph and emoji controls retain editable text, history and layout '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const body=page.getByRole('textbox',{name:'メッセージ本文'}),panel=page.getByRole('group',{name:'文字書式',exact:true});
+    await body.fill('Alpha\nBeta');
+    await body.press('Control+a');
+    await exposeMobileControl(page,'入力オプション');
+    await page.getByRole('button',{name:'書式',exact:true}).click();
+    const number=panel.getByRole('button',{name:'番号付きリスト',exact:true});
+    await number.click();await expect(number).toHaveAttribute('aria-pressed','true');
+    await expect(body).toHaveText('1. Alpha\n2. Beta');
+    await page.keyboard.press('Control+z');await expect(body).toHaveText('Alpha\nBeta');
+    await page.keyboard.press('Control+Shift+z');await expect(body).toHaveText('1. Alpha\n2. Beta');
+    await body.press('Control+End');await body.press('Enter');
+    await expect(body).toHaveText('1. Alpha\n2. Beta\n3.');
+    await body.press('Enter');await expect(body).toHaveText('1. Alpha\n2. Beta');
+    await body.fill('確認');
+    await body.press('End');
+    const bullet=panel.getByRole('button',{name:'箇条書き',exact:true});
+    await bullet.click();await panel.getByRole('button',{name:'字下げ',exact:true}).click();
+    expect(await body.evaluate(e=>e.textContent)).toBe('  • 確認');
+    await panel.getByRole('button',{name:'字下げ解除',exact:true}).click();
+    await expect(body).toHaveText('• 確認');
+    const emoji=panel.getByRole('combobox',{name:'絵文字',exact:true});
+    await emoji.selectOption('✅');await expect(body).toHaveText('• 確認✅');
+    await expect(emoji).toHaveValue('');
+    await page.keyboard.insertText('👩🏽‍💻');
+    await body.press('Backspace');await expect(body).toHaveText('• 確認✅');
+    await page.getByRole('button',{name:'書式',exact:true}).click();
+    await expect(panel).toBeHidden();
+    expect(await page.locator('html').evaluate(e=>e.scrollWidth<=innerWidth)).toBe(true);
+    await page.getByRole('button',{name:'送信',exact:true}).click();
+    await expect(page.getByRole('log').getByText('• 確認✅',{exact:true})).toBeVisible();
+  });
+}
+
+test('composer refresh respects formatting control history and selection state',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+  await page.goto('/test-harness/messaging-preview/index.html');
+  await page.getByRole('button',{name:'システム課',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'メッセージ本文'});
+  await page.getByRole('button',{name:'書式',exact:true}).click();
+  const panel=page.getByRole('group',{name:'文字書式',exact:true}),undo=panel.getByRole('button',{name:'元に戻す',exact:true}),redo=panel.getByRole('button',{name:'やり直す',exact:true}),outdent=panel.getByRole('button',{name:'字下げ解除',exact:true});
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
+  await body.fill('確認');await body.press('End');
+  await expect(undo).toBeEnabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
+  await panel.getByRole('button',{name:'字下げ',exact:true}).click();
+  await expect(outdent).toBeEnabled();
+  await undo.click();await expect(body).toHaveText('確認');await expect(outdent).toBeDisabled();await expect(redo).toBeEnabled();
+  await page.keyboard.insertText('済');
+  await expect(body).toHaveText('確認済');await expect(redo).toBeDisabled();
+  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await expect(page.getByRole('log').getByText('確認済',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'書式',exact:true}).click();
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
 });

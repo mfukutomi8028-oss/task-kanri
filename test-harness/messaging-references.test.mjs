@@ -82,3 +82,21 @@ test('inline references do not expose stored markers or record identifiers in qu
   f.setAllowed(false);
   assert.deepEqual((await searchLoadedMessages([m],{query:'PC setup',context,resolver:f.resolver})).matches,[]);
 });
+
+
+test('shared URLs use visible text across style boundaries and exclude inline reference markers',async()=>{
+  const f=fixture(),m=message(1,{body:'［業務リンク形式:2］\nhttps://example.invalid/［書式:1,,,］path［書式:0,,,］［業務リンク:task:t1］続き',refs:[ref('task','t1')]});
+  const {rows}=await selectSharedData([m],{context,resolver:f.resolver,type:'url'});
+  assert.deepEqual(rows,[{type:'url',url:'https://example.invalid/path',messageId:id(1),createdAt:1001}]);
+});
+test('unrendered malformed style tokens cannot become shared URLs',async()=>{
+  const f=fixture(),m=message(1,{body:'［業務リンク形式:2］\n［書式:15,url(https://hidden.invalid/path),huge,serif］hello https://example.invalid/visible'});
+  const {rows}=await selectSharedData([m],{context,resolver:f.resolver,type:'url'});
+  assert.deepEqual(rows.map(row=>row.url),['https://example.invalid/visible']);
+});
+test('plain and format-one URL extraction still separates reference atoms and rejects credentials',async()=>{
+  const f=fixture();
+  const messages=[message(1,{body:'https://example.invalid/legacy https://name:secret@example.invalid/private'}),message(2,{body:'［業務リンク形式:1］\nhttps://example.invalid/old［業務リンク:task:t1］',refs:[ref('task','t1')]})];
+  const {rows}=await selectSharedData(messages,{context,resolver:f.resolver,type:'url'});
+  assert.deepEqual(rows.map(row=>row.url),['https://example.invalid/old','https://example.invalid/legacy']);
+});

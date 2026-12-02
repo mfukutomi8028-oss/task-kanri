@@ -170,9 +170,40 @@
   .om-picker-footer{flex-wrap:wrap}
 }
 
+/* Shared, finite message format projection. No persisted arbitrary CSS. */
+.om-shell{--om-format-blue:#2456a6;--om-format-green:#17643d;--om-format-purple:#7041a5}
+:root[data-theme=dark] .om-shell,.om-shell[data-theme=dark]{--om-format-blue:#a4c5ff;--om-format-green:#91d5ab;--om-format-purple:#d5b5ff}
+.om-format-run.om-format-bold{font-weight:700}
+.om-format-run.om-format-italic{font-style:italic}
+.om-format-run.om-format-underline{text-decoration-line:underline}
+.om-format-run.om-format-strike{text-decoration-line:line-through}
+.om-format-run.om-format-underline.om-format-strike{text-decoration-line:underline line-through}
+.om-format-run.om-format-color-red{color:var(--red)}
+.om-format-run.om-format-color-blue{color:var(--om-format-blue)}
+.om-format-run.om-format-color-green{color:var(--om-format-green)}
+.om-format-run.om-format-color-purple{color:var(--om-format-purple)}
+.om-format-run.om-format-color-amber{color:var(--warn)}
+.om-format-run.om-format-size-small{font-size:11px}
+.om-format-run.om-format-size-large{font-size:16px}
+.om-format-run.om-format-size-xlarge{font-size:18px}
+.om-format-run.om-format-size-xxlarge{font-size:20px}
+.om-format-run.om-format-size-huge{font-size:24px}
+.om-format-run.om-format-size-display{font-size:28px}
+.om-format-run.om-format-font-sans{font-family:var(--origin-font-sans)}
+.om-format-run.om-format-font-serif{font-family:"Yu Mincho","Noto Serif JP",serif}
+.om-format-run.om-format-font-mono{font-family:ui-monospace,Consolas,monospace}
 
-/* Daily report is an optional template using the same compact modal controls. */
-.om-report{display:grid;gap:8px;min-width:0}
-.om-report-list{max-height:min(38dvh,360px);overflow:auto}
-.om-report-list .om-group-label{margin-top:6px}
-.om-report textarea{min-height:76px}
+/* Collapsible compose formatting shares the existing tool row and editor. */
+.om-shell .om-format-panel{display:flex;order:10;flex:1 0 100%;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;padding:4px 0 0;border-top:1px solid var(--line-soft);max-height:min(30dvh,168px);overflow:auto;scrollbar-width:thin}
+.om-shell .om-format-control{min-width:44px;min-height:44px;padding:4px 8px;font-size:14px;color:var(--ink-soft);border-color:var(--line);background:var(--paper)}
+.om-shell .om-format-control[aria-pressed=true],.om-shell .om-format-toggle[aria-expanded=true]{background:var(--accent-bg);color:var(--accent-dark);border-color:var(--accent-dark)}
+.om-shell .om-format-control[aria-pressed=mixed]{border-style:dashed;border-color:var(--accent-dark);color:var(--accent-dark)}
+.om-shell .om-format-control[data-format-flag=bold]{font-weight:700}
+.om-shell .om-format-control[data-format-flag=italic]{font-style:italic}
+.om-shell .om-format-control[data-format-flag=underline]{text-decoration:underline}
+.om-shell .om-format-control[data-format-flag=strike]{text-decoration:line-through}
+.om-shell .om-format-control.om-format-clear{font-size:12px;font-weight:600;white-space:nowrap}
+.om-shell .om-format-panel .om-format-select{width:auto;max-width:100%;min-width:80px;min-height:44px;padding:4px 6px;font-size:13px}
+@media(max-width:760px){
+  .om-shell .om-format-panel .om-format-select{flex:1 1 84px;min-width:0;font-size:16px}
+}
