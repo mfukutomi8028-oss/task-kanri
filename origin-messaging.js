@@ -285,7 +285,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       scheduleConfirmationRefresh(generation===confirmationGeneration?10000:0);
     }
   }
-  function confirmationVisibilityChanged(){if(document.visibilityState==='visible')scheduleConfirmationRefresh(0);}
+  function confirmationVisibilityChanged(){if(document.visibilityState==='visible')scheduleConfirmationRefresh(0);reactionVisibilityChanged();}
   document.addEventListener('visibilitychange',confirmationVisibilityChanged);
   function renderConfirmation(m,c,content){
     const row=el('div','om-confirm-action');row.append(el('span','om-confirm-request','確認依頼'));content.append(row);
@@ -426,6 +426,56 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   const reactionLabels={like:'いいね',thanks:'ありがとう',agree:'賛成',checking:'確認中',question:'質問'};
   function currentMessage(m,c){return state.status==='ready'&&messageContextValid(c)&&state.messages.some(row=>row.id===m.id&&row.revision===m.revision&&row.deletedAt==null);}
+  const reactionIcons={like:'\ud83d\udc4d',thanks:'\ud83d\ude4f',agree:'\u2705',checking:'\ud83d\udc40',question:'\u2753'};
+  const reactionRows=new Map();
+  function paintReactionSummary(entry,response){
+    if(!entry.article.isConnected||!currentMessage(entry.message,entry.context))return;
+    const {node,context:c}=entry,values=response?.status==='ok'&&response.reactions?response.reactions:{};
+    const chips=[];
+    for(const type of messagingReactionTypes){
+      const count=Object.values(values).filter(value=>value===type).length;
+      if(!count)continue;
+      const own=values[c.personId]===type,caption=reactionLabels[type]+' '+count+'\u4ef6'+(own?'\uff08\u81ea\u5206\u3082\u30ea\u30a2\u30af\u30b7\u30e7\u30f3\u6e08\u307f\uff09':'');
+      const chip=el('span','om-reaction-chip');chip.dataset.own=String(own);chip.title=caption;chip.setAttribute('role','img');chip.setAttribute('aria-label',caption);
+      const icon=el('span','',reactionIcons[type]),number=el('span','',String(count));icon.setAttribute('aria-hidden','true');number.setAttribute('aria-hidden','true');chip.append(icon,number);
+      if(own){const mark=el('span','om-reaction-own','\u2713');mark.setAttribute('aria-hidden','true');chip.append(mark);}
+      chips.push(chip);
+    }
+    node.replaceChildren(...chips);node.hidden=!chips.length;
+  }
+  function stopReaction(entry){const watch=entry.watch;entry.watch=null;watch?.stop?.();}
+  function startReaction(entry){
+    if(entry.watch||!entry.article.isConnected||!currentMessage(entry.message,entry.context))return;
+    const watch={stop:null};entry.watch=watch;
+    try{
+      const stop=decorations.observeReactions({...entry.context,messageId:entry.message.id},response=>{
+        if(entry.watch===watch)paintReactionSummary(entry,response);
+      });
+      if(typeof stop!=='function')throw new TypeError('Disposable reaction observer required');
+      if(entry.watch===watch)watch.stop=stop;else stop();
+    }catch(_){if(entry.watch===watch){stopReaction(entry);paintReactionSummary(entry,null);}}
+  }
+  // Subscribe only at the existing, authorized per-message boundary while
+  // a row intersects the timeline. No room-wide read or polling timer.
+  const reactionObserver=typeof decorations?.observeReactions==='function'&&typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+    for(const record of entries){
+      const entry=reactionRows.get(record.target.dataset.messageId);
+      if(!entry||entry.article!==record.target)continue;
+      if(record.isIntersecting&&record.intersectionRatio>0&&document.visibilityState==='visible')startReaction(entry);else stopReaction(entry);
+    }
+  },{root:timeline}):null;
+  function clearReactionRows(){reactionObserver?.disconnect();for(const entry of reactionRows.values())stopReaction(entry);reactionRows.clear();}
+  function reactionVisibilityChanged(){
+    for(const entry of reactionRows.values()){
+      if(document.visibilityState==='visible'){reactionObserver?.unobserve(entry.article);reactionObserver?.observe(entry.article);}
+      else stopReaction(entry);
+    }
+  }
+  function renderReactionSummary(article,content,m,c){
+    if(!decorations)return;
+    const node=el('div','om-reaction-summary');node.hidden=true;node.setAttribute('role','group');node.setAttribute('aria-label','\u30ea\u30a2\u30af\u30b7\u30e7\u30f3');content.append(node);
+    const entry={article,node,message:m,context:c,watch:null};reactionRows.set(m.id,entry);reactionObserver?.observe(article);
+  }
   function messageQuickActions(m,c,style,onEdit=()=>{}){
     const choices=[button('返信',()=>{
       const draft=compose();if(!draft||!currentMessage(m,c))return;
@@ -485,8 +535,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       async function load(){
         if(!current())return;holder.replaceChildren();status.textContent='読み込み中…';
         try{const response=await decorations.readReactions(scope);if(!current())return;if(response?.status!=='ok'||!response.reactions)throw Error('Unavailable');const reactions=response.reactions;status.textContent='';
+          const entry=reactionRows.get(m.id);if(entry&&!entry.watch)paintReactionSummary(entry,response);
           for(const type of messagingReactionTypes){const active=reactions[c.personId]===type,count=Object.values(reactions).filter(v=>v===type).length;
-            const choice=button(reactionLabels[type]+(count?' '+count:''),async()=>{if(!current())return;const controls=[...holder.querySelectorAll('button')];controls.forEach(x=>x.disabled=true);status.textContent='保存しています…';try{const saved=await decorations.setReaction({...scope,reaction:active?null:type});if(!current())return;if(saved?.status!=='ok')throw Error('Unavailable');await load();}catch(_){if(current()){status.textContent='保存できませんでした。再試行してください。';controls.forEach(x=>x.disabled=false);}}},'om-outline');choice.setAttribute('aria-label',reactionLabels[type]);choice.setAttribute('aria-pressed',String(active));holder.append(choice);}
+            const choice=button(reactionIcons[type]+' '+reactionLabels[type]+(count?' '+count:''),async()=>{if(!current())return;const controls=[...holder.querySelectorAll('button')];controls.forEach(x=>x.disabled=true);status.textContent='保存しています…';try{const saved=await decorations.setReaction({...scope,reaction:active?null:type});if(!current())return;if(saved?.status!=='ok')throw Error('Unavailable');await load();}catch(_){if(current()){status.textContent='保存できませんでした。再試行してください。';controls.forEach(x=>x.disabled=false);}}},'om-outline');choice.setAttribute('aria-label',reactionLabels[type]);choice.setAttribute('aria-pressed',String(active));holder.append(choice);}
         }catch(_){if(current()){status.textContent='リアクションを取得できません。';holder.append(button('再試行',()=>void load(),'om-outline'));}}
       }
       void load();
@@ -563,17 +614,17 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     }
     for(const ref of references)if(!used.has(key(ref)))content.append(refButton(ref,c,location,{message:m}));
     for(const [i,attachmentId] of (m.attachmentIds??[]).entries())content.append(attachmentButton('添付ファイル '+(i+1)+' をダウンロード',m.id,attachmentId,c));
-    if(m.confirmationRequested)renderConfirmation(m,c,content);article.append(content);bindMessageMenu(article,content,header,m,c);return article;
+    if(m.confirmationRequested)renderConfirmation(m,c,content);renderReactionSummary(article,content,m,c);article.append(content);bindMessageMenu(article,content,header,m,c);return article;
   }
   async function renderTimeline({older=false}={}){
     dismissMessageMenu();
     const generation=++renderGeneration,c=context(),beforeHeight=timeline.scrollHeight,beforeTop=timeline.scrollTop,nearBottom=beforeHeight-beforeTop-timeline.clientHeight<90;
     const viewTop=timeline.getBoundingClientRect().top,pinned=[...timeline.querySelectorAll('[data-message-id]')].find(n=>n.getBoundingClientRect().bottom>viewTop);
     const pin=pinned?{id:pinned.dataset.messageId,offset:pinned.getBoundingClientRect().top-viewTop}:null;
-    if(!c){clearConfirmationRows();timeline.replaceChildren(el('div','om-empty',state.status==='loading'?'会話を読み込み中…':state.status==='forbidden'||state.status==='locked'?'この会話は利用できません。':'会話を選ぶか、新規メッセージを作成してください。'));return;}
+    if(!c){clearConfirmationRows();clearReactionRows();timeline.replaceChildren(el('div','om-empty',state.status==='loading'?'会話を読み込み中…':state.status==='forbidden'||state.status==='locked'?'この会話は利用できません。':'会話を選ぶか、新規メッセージを作成してください。'));return;}
     const dates=historyDates.read(),searching=Boolean(query||dates.from!==null||dates.to!==null);
     const matches=searching?(await searchLoadedMessages(state.messages,{query,context:c,resolver,resolvePerson,...dates})).matches.slice().reverse():state.messages;
-    if(disposed||generation!==renderGeneration||!messageContextValid(c))return;clearConfirmationRows();timeline.replaceChildren();
+    if(disposed||generation!==renderGeneration||!messageContextValid(c))return;clearConfirmationRows();clearReactionRows();timeline.replaceChildren();
     searchCoverage.textContent=searching?'表示中の範囲（最大150件）の '+state.messages.length+'件から表示 '+matches.length+'件。'+(state.hasMore?'以前の履歴を追加できます。':'取得可能な履歴の先頭です。')+(state.hasNewer?'表示中の範囲より新しいメッセージは未取得のため、検索対象外です。':''):'';
     if(state.hasMore)timeline.append(button(searching?'以前の履歴を追加して検索':'以前のメッセージを表示',async()=>{await store.loadOlder();},'om-load-more'));
     if(!matches.length)timeline.append(el('div','om-empty',searching?'読み込んだ履歴に一致するメッセージがありません。':'まだメッセージがありません。最初のメッセージを送信しましょう。'));
@@ -1009,5 +1060,5 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     if(jump.status!=='ok'||!messageContextValid(c)){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}
     await renderTimeline();return messageContextValid(c)&&focusMessage(messageId);
   }
-  return {open:openConversation,openMessage,share,announce,lastJump:()=>lastJump,async restoreLocation(location){if(disposed||!context()||state.conversationId!==location?.conversationId||!isMessageId(location.messageId)||typeof location.query!=='string'||!Number.isFinite(location.scrollTop)||location.scrollTop<0)return false;const c=context();const jump=await loadWindow(c,location.messageId);if(jump.status!=='ok'){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}query=location.query;search.value=query;const dates=Array.isArray(location.dates)&&location.dates.length===historyDates.fields.length?location.dates:null;historyDates.fields.forEach((field,i)=>{field.value=dates?.[i]??'';});expandHistory(Boolean(query||dates?.some(Boolean)));shell.dataset.mobileView='chat';await renderTimeline();if(!messageContextValid(c))return false;if(!jump.loaded){timeline.scrollTop=location.scrollTop;const target=timeline.querySelector('[data-message-id="'+location.messageId+'"]');if(!target)return false;target.tabIndex=-1;target.focus({preventScroll:true});return true;}return focusMessage(location.messageId);},dispose(){disposed=true;clearConfirmationRows();document.removeEventListener('visibilitychange',confirmationVisibilityChanged);document.removeEventListener('pointerdown',outsideMessageMenu,true);document.removeEventListener('keydown',escapeMessageMenu,true);window.removeEventListener('resize',resizeMessageMenu);dismissMessageMenu();cancelAnimationFrame(readFrame);listGeneration++;renderGeneration++;sharedGeneration++;stopStore?.();stopList?.();formatControls?.dispose();editor.dispose();if(!summaryOwner)notifications.dispose();resolver.clear?.();closeDialog();shell.remove();}};
+  return {open:openConversation,openMessage,share,announce,lastJump:()=>lastJump,async restoreLocation(location){if(disposed||!context()||state.conversationId!==location?.conversationId||!isMessageId(location.messageId)||typeof location.query!=='string'||!Number.isFinite(location.scrollTop)||location.scrollTop<0)return false;const c=context();const jump=await loadWindow(c,location.messageId);if(jump.status!=='ok'){if(messageContextValid(c))notice(jumpNotice[jump.status]||jumpNotice.unavailable);return false;}query=location.query;search.value=query;const dates=Array.isArray(location.dates)&&location.dates.length===historyDates.fields.length?location.dates:null;historyDates.fields.forEach((field,i)=>{field.value=dates?.[i]??'';});expandHistory(Boolean(query||dates?.some(Boolean)));shell.dataset.mobileView='chat';await renderTimeline();if(!messageContextValid(c))return false;if(!jump.loaded){timeline.scrollTop=location.scrollTop;const target=timeline.querySelector('[data-message-id="'+location.messageId+'"]');if(!target)return false;target.tabIndex=-1;target.focus({preventScroll:true});return true;}return focusMessage(location.messageId);},dispose(){disposed=true;clearConfirmationRows();clearReactionRows();document.removeEventListener('visibilitychange',confirmationVisibilityChanged);document.removeEventListener('pointerdown',outsideMessageMenu,true);document.removeEventListener('keydown',escapeMessageMenu,true);window.removeEventListener('resize',resizeMessageMenu);dismissMessageMenu();cancelAnimationFrame(readFrame);listGeneration++;renderGeneration++;sharedGeneration++;stopStore?.();stopList?.();formatControls?.dispose();editor.dispose();if(!summaryOwner)notifications.dispose();resolver.clear?.();closeDialog();shell.remove();}};
 }

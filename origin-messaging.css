@@ -207,3 +207,9 @@
 @media(max-width:760px){
   .om-shell .om-format-panel .om-format-select{flex:1 1 84px;min-width:0;font-size:16px}
 }
+
+/* Compact, read-only message decoration; empty rows take no space. */
+.om-reaction-summary{display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:100%;min-width:0;justify-self:start}
+.om-reaction-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;min-height:23px;max-width:100%;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink-soft);font-size:12px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
+.om-reaction-chip[data-own=true]{border-color:var(--accent-dark);background:var(--accent-bg);color:var(--accent-dark)}
+.om-reaction-own{font-size:11px;font-weight:750}
