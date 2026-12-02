@@ -177,3 +177,52 @@ test('Ver.581: same-user validation preserves drafts; role change and revocation
   await expect(page.locator('#authPanel')).toBeVisible();
   await expect(page.locator('#status')).toContainText('権限の変更または認証の失効');
 });
+
+test('Ver.581: a delayed session response cannot restore private UI after logout in another tab',async ({context,page})=>{
+  let account={status:'signed-in',displayName:'職員A',role:'editor',canWriteShared:true};
+  await context.route('**/api/session',route=>json(route,200,account));
+  await context.route('**/api/logout',route=>{
+    account={status:'signed-out'};
+    return json(route,200,account);
+  });
+  let holdNext=false, entered, release;
+  const captured=new Promise(resolve=>{entered=resolve;});
+  const wait=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/session',async route=>{
+    if(!holdNext)return json(route,200,account);
+    holdNext=false;
+    const old={...account};
+    entered();
+    await wait;
+    return json(route,200,old);
+  });
+  await page.goto(path);
+  await expect(page.locator('#privatePanel')).toBeVisible();
+  const other=await context.newPage();
+  try{
+    await other.goto(path);
+    await expect(other.locator('#privatePanel')).toBeVisible();
+    await page.locator('#draft').fill('古い本人の未保存メモ');
+    await expect(page.locator('#signOut')).toBeEnabled();
+    holdNext=true;
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await captured;
+    await other.locator('#signOut').click();
+    await expect(other.locator('#authPanel')).toBeVisible();
+    await expect(page.locator('#privatePanel')).toBeHidden();
+    await expect(page.locator('#draft')).toHaveValue('');
+    await page.evaluate(()=>{
+      window.__stalePrivateVisible=false;
+      const panel=document.getElementById('privatePanel');
+      new MutationObserver(records=>{
+        if(records.some(record=>record.oldValue===null)||!panel.hidden)
+          window.__stalePrivateVisible=true;
+      }).observe(panel,{attributes:true,attributeFilter:['hidden'],attributeOldValue:true});
+    });
+    release();
+    await expect(page.locator('#authPanel')).toBeVisible();
+    await expect(page.locator('#displayName')).toHaveText('-');
+    await expect(page.locator('#draft')).toHaveValue('');
+    expect(await page.evaluate(()=>window.__stalePrivateVisible)).toBe(false);
+  }finally{release();await other.close();}
+});

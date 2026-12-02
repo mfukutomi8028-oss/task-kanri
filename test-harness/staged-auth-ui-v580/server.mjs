@@ -10,7 +10,7 @@ import { getDatabase } from 'firebase-admin/database';
 import {
   createDemoAdminServiceV573, DEMO_PROJECT_V573, DEMO_DB_URL_V573
 } from '../../security/firebase-admin-staging-v573.mjs';
-import { inspectStagedIdentityV579 } from '../../security/staged-identity-session-v579.mjs';
+import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -82,11 +82,11 @@ const publicAccount = session => ({
 async function seedDemo(app) {
   const auth = getAuth(app), db = getDatabase(app);
   for (const user of USERS) {
-    try { await auth.createUser({uid:user.uid,email:user.email,password:user.password}); }
+    try { await auth.createUser({uid:user.uid,email:user.email,password:user.password,emailVerified:true}); }
     catch (error) {
       if (error?.code !== 'auth/uid-already-exists'
         && error?.code !== 'auth/email-already-exists') throw error;
-      await auth.updateUser(user.uid,{email:user.email,password:user.password,disabled:false});
+      await auth.updateUser(user.uid,{email:user.email,password:user.password,disabled:false,emailVerified:true});
     }
   }
   const members = {}, identities = {};
@@ -116,33 +116,51 @@ export async function startStagedAuthPreviewV580() {
     const service = createDemoAdminServiceV573(app);
     await seedDemo(app);
     const sessions = new Map();
-    let simulateOffline = false;
+    let simulateOffline = false, sessionPause = null;
 
-    async function inspectSession(req, res) {
-      const id = cookieId(req), stored = id && sessions.get(id);
-      if (!stored) {
-        json(res, 200, {status:'signed-out'}, {'set-cookie':makeCookie('',0)});
-        return;
+    // A GET must not modify the browser cookie. A delayed response for an old
+    // session could otherwise erase a newly issued cookie in another tab.
+    function rejectStaleSession(id, stored, res) {
+      if (!stored || sessions.get(id) !== stored) {
+        json(res,200,{status:'signed-out'});
+        return true;
       }
       if (stored.expiresAt <= Date.now()) {
         sessions.delete(id);
-        json(res,401,{status:'session-expired'}, {'set-cookie':makeCookie('',0)});
-        return;
+        json(res,401,{status:'session-expired'});
+        return true;
       }
+      return false;
+    }
+
+    async function inspectSession(req, res) {
+      const id = cookieId(req), stored = id && sessions.get(id);
+      if (rejectStaleSession(id, stored, res)) return;
       if (simulateOffline) {
         json(res,503,{status:'offline'});
         return;
       }
-      const verified = await inspectStagedIdentityV579({
+      const verified = await inspectApprovedAccount({
         authorizationHeader:'Bearer ' + stored.idToken, roomId:ROOM
       },service);
-      if (verified.status === 'unavailable') {
+      // The demo-only Node test harness can pause this exact boundary.
+      const pause = sessionPause;
+      if (pause && !pause.claimed) {
+        pause.claimed = true;
+        pause.enter();
+        await pause.wait;
+        if (sessionPause === pause) sessionPause = null;
+      }
+      // Auth and membership checks are asynchronous. Recheck session identity
+      // and expiry before publishing any private account information.
+      if (rejectStaleSession(id, stored, res)) return;
+      if (simulateOffline || verified.status === 'unavailable') {
         json(res,503,{status:'offline'});
         return;
       }
       if (verified.status !== 'bound' || verified.session.uid !== stored.uid) {
         sessions.delete(id);
-        json(res,401,{status:'sign-in-required'}, {'set-cookie':makeCookie('',0)});
+        json(res,401,{status:'sign-in-required'});
         return;
       }
       json(res,200,publicAccount(verified.session));
@@ -186,7 +204,7 @@ export async function startStagedAuthPreviewV580() {
         json(res,503,{status:'offline'});
         return;
       }
-      const verified = await inspectStagedIdentityV579({
+      const verified = await inspectApprovedAccount({
         authorizationHeader:'Bearer ' + payload.idToken, roomId:ROOM
       },service);
       if (verified.status !== 'bound') {
@@ -267,6 +285,20 @@ export async function startStagedAuthPreviewV580() {
         await getDatabase(app).ref('roomsV2/' + ROOM + '/internal/identities/'
           + uid + '/approved').set(approved);
       },
+      async setDemoEmailVerifiedForTest(uid, emailVerified) {
+        if (!USERS.some(user => user.uid === uid) || typeof emailVerified !== 'boolean') {
+          throw new Error('Invalid demo-only email verification state');
+        }
+        await getAuth(app).updateUser(uid,{emailVerified});
+      },
+      pauseNextSessionCheckForTest() {
+        if (sessionPause) throw new Error('A demo-only session check is already paused');
+        let enter, release;
+        const entered = new Promise(resolve => { enter = resolve; });
+        const wait = new Promise(resolve => { release = resolve; });
+        sessionPause = {enter,wait,release,claimed:false};
+        return Object.freeze({entered,release});
+      },
       expireSessionForTest(cookieHeader) {
         const id = cookieId({headers:{cookie:String(cookieHeader || '')}});
         const stored = id && sessions.get(id);
@@ -274,6 +306,7 @@ export async function startStagedAuthPreviewV580() {
         stored.expiresAt = Date.now() - 1;
       },
       async close() {
+        sessionPause?.release();
         sessions.clear();
         await new Promise(resolve => server.close(resolve));
         await deleteApp(app);

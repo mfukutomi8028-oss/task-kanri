@@ -60,3 +60,10 @@
 - 現行 CLI は approve-account を受理せず、既存 Firebase adapter も新しい readApprovedAccount を供給しない。本番接続は未実装であり、この工程では隔離した service contract のみ。
 - ローカル Node 22 で対象サービス/既存テストの元 blob SHA 一致を確認。識別子の依存モジュールは取得した該当2関数をそのまま使用。元テスト7件成功、新規5件 RED、実装後12件 GREEN。全 clone は DNS 解決不能のため不可。Emulator 結合、Node 24 CI、独立レビューは未確認。
 - **本番ゲート追加:** 正式アカウント用 adapter と実データの対応表は後続工程。アカウント承認と messaging binding の別ノード間の変更競合、失効と再登録を検証する。実行時にアカウントの承認・所属・personId をメッセージAPI/Rulesでも再照合する設計が必要。旧 approve-device CLI は信頼済み管理者専用で残るため、正式アカウント登録の迂回経路にならないよう本番前に統合・廃止条件を定める。実機、会話/添付/リアクションの移行回帰を未実施。本番 NO_GO。
+
+## Task 3 実装記録（隔離プレビュー、2026-12-02）
+- `test-harness/staged-auth-ui-v580/server.mjs` を直接修正。ログイン・再検証とも `inspectApprovedAccount` に接続し、架空ユーザーのみ emailVerified=true で seed。新規依存なし。
+- GET /api/session は Cookie を変更しない。非同期本人照合後に同一の session object が Map に残っているか、有効期限内か、通信状態が有効かを再確認。ログアウト・切替・期限切れ中に開始済みの認証確認が古い本人を返す競合を防止。
+- Node 22 の実 HTTP サーバーで Firebase SDK/通信だけを模擬したローカル検証: 元 server blob b5a292c8256becea433cfcc5e1d081d53e13e6f8 一致、修正前 1/7、修正後 7/7。実装済み test-only pause hook で再検証も 7/7。実 Firebase Emulator ではない。実サーバー用統合テストに未確認メール拒否・3種類の遅延競合を追加し、ブラウザ試験に旧応答による画面復活防止を追加。
+- 公開 UI・既存認証デモの client API・本番 Rules・認証プロバイダ設定は変更しない。隔離 Cookie セッションは引き続き15分固定であり、本番 Web SDK の session/local persistence・トークン更新・失効時の全端末連携は後続工程。未確定ログアウトの再試行と複数タブで同時に行う認証変更要求の順序制御も本番設計で検証する。
+- 全体 clone は DNS 解決不能。実 Emulator・Playwright CI・独立レビューは未確認。本番 NO_GO。
