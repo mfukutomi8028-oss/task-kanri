@@ -130,6 +130,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await menu.getByRole('button',{name:'会話に固定',exact:true}).click();
     await expect(menu.getByRole('button',{name:'固定を解除',exact:true})).toBeEnabled();
     await menu.getByRole('button',{name:'閉じる',exact:true}).click();
+    await expect(incoming.getByRole('img',{name:'いいね 1件（自分もリアクション済み）',exact:true})).toBeVisible();
     await incoming.locator('.om-message-body').click({button:'right'});
     await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
     await expect(like).toHaveAttribute('aria-pressed','true');
@@ -140,6 +141,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'light'],[320,740
     await menu.getByRole('button',{name:'固定を解除',exact:true}).click();
     await expect(menu.getByRole('button',{name:'会話に固定',exact:true})).toBeEnabled();
     await menu.getByRole('button',{name:'閉じる',exact:true}).click();
+    await expect(incoming.getByRole('group',{name:'リアクション',exact:true})).toBeHidden();
     const settings=page.getByRole('dialog',{name:'会話設定'});
     const openSettings=async()=>{await exposeMobileControl(page,'検索');await page.getByRole('button',{name:'会話設定',exact:true}).click();};
     const closeSettings=()=>settings.getByRole('button',{name:'閉じる',exact:true}).click();
@@ -853,3 +855,31 @@ test('composer refresh respects formatting control history and selection state',
   await page.getByRole('button',{name:'書式',exact:true}).click();
   await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();await expect(outdent).toBeDisabled();
 });
+
+for(const [width,height,theme] of [[1366,900,'light'],[320,740,'dark']]){
+  test('visible reactions update for remote users and disappear on denial or conversation change '+width,async({page})=>{
+    await page.setViewportSize({width,height});
+    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort('blockedbyclient'));
+    await page.goto('/test-harness/messaging-preview/index.html?reactionControls=1&theme='+theme);
+    await page.getByRole('button',{name:'システム課',exact:true}).click();
+    const own=page.getByRole('log').locator('.om-message').filter({hasText:'ありがとうございます。明日の設置作業も確認をお願いします。'});
+    await own.scrollIntoViewIfNeeded();
+    await expect(own.getByRole('img',{name:'いいね 1件',exact:true})).toBeVisible();
+    const group=own.getByRole('group',{name:'リアクション',exact:true});
+    await page.evaluate(()=>window.__previewReactions.setPeer('thanks'));
+    await expect(group.getByRole('img',{name:'ありがとう 1件',exact:true})).toBeVisible();
+    await expect(group.getByRole('img',{name:'いいね 1件',exact:true})).toHaveCount(0);
+    await page.evaluate(()=>window.__previewReactions.setPeer(null));
+    await expect(group).toBeHidden();
+    await page.evaluate(()=>window.__previewReactions.setPeer('like'));
+    await expect(own.getByRole('img',{name:'いいね 1件',exact:true})).toBeVisible();
+    await page.evaluate(()=>window.__previewReactions.deny());
+    await expect(group).toBeHidden();
+    if(width<=760)await page.getByRole('button',{name:'一覧',exact:true}).click();
+    await page.getByRole('button',{name:'自分宛てメッセージ',exact:true}).click();
+    await expect(page.getByRole('log').getByText('後で手順書を確認する。',{exact:true})).toBeVisible();
+    await expect.poll(()=>page.evaluate(()=>window.__previewReactions.watches().some(path=>path.includes('group_g_'+'d'.repeat(32))))).toBe(false);
+    await expect(page.getByRole('log').getByRole('group',{name:'リアクション',exact:true})).toHaveCount(0);
+    expect(await page.locator('html').evaluate(e=>e.scrollWidth<=innerWidth)).toBe(true);
+  });
+}

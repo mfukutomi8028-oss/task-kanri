@@ -77,7 +77,13 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
     // record type and count, so a retried save receives the same issued ids.
     const recordLinks=createMessagingRecordLinkTransport(sdk);
     const linkActor=scope=>{const actor=session.getSnapshot();return !disposed&&control===true&&actor.status==='bound'&&actor.roomId===scope?.roomId&&actor.personId===scope.personId?actor:null;};
-    const personal=guardMethods(createMessagingPersonalStateTransport(sdk)),decorations=guardMethods(createMessagingSharedTransport(sdk));
+    const personal=guardMethods(createMessagingPersonalStateTransport(sdk));
+    const {observeReactions,...sharedMethods}=createMessagingSharedTransport(sdk);
+    const decorations=Object.freeze({...guardMethods(sharedMethods),observeReactions(scope,changed){
+      const before=scopeActor(scope);
+      if(!before||!currentConversation(scope)){changed(fail('locked'));return ()=>{};}
+      return observeReactions(scope,value=>changed(scopeActor(scope)===before&&currentConversation(scope)?value:fail('locked')));
+    }});
     const receiptTransport=createMessagingConfirmationTransport(sdk);
     const confirmations=guardMethods({...receiptTransport,async readMembers(scope){
       if(!currentConversation(scope)||!isConversationId(scope.conversationId))return fail('forbidden');

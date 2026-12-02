@@ -40,3 +40,20 @@ test('server authorization errors never produce local success',async()=>{
   const f=shared.createMessagingSharedTransport({db:{},ref:(_,p)=>p,get:denied,set:denied});
   assert.deepEqual(await f.setReaction({...scope,reaction:'like'}),{status:'forbidden'});assert.deepEqual(await f.readSharedPin(scope),{status:'forbidden'});
 });
+
+test('reaction observation validates the exact message path, data and teardown',()=>{
+  let subscribed=[],callback,denied,stops=0;
+  const transport=shared.createMessagingSharedTransport({db:{},ref:(_,path)=>path,get:async()=>({val:()=>null}),set:async()=>{},onValue(path,change,error){subscribed.push(path);callback=change;denied=error;return()=>{stops++;};}});
+  const events=[],stop=transport.observeReactions(scope,v=>events.push(v));
+  assert.deepEqual(subscribed,[root+'reactions/'+group+'/'+messageId]);
+  callback({val:()=>null});
+  callback({val:()=>({[p]:'like',[other]:'thanks'})});
+  callback({val:()=>({[p]:'invalid'})});
+  denied({code:'PERMISSION_DENIED'});
+  assert.deepEqual(events,[{status:'ok',reactions:{}},{status:'ok',reactions:{[p]:'like',[other]:'thanks'}},{status:'unavailable'},{status:'forbidden'}]);
+  stop();stop();
+  callback({val:()=>({[p]:'like'})});
+  assert.equal(stops,1);assert.equal(events.length,4);
+  const invalid=transport.observeReactions({...scope,conversationId:'invalid'},v=>events.push(v));
+  assert.deepEqual(events.at(-1),{status:'invalid'});assert.equal(subscribed.length,1);invalid();
+});
