@@ -5,6 +5,7 @@ import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
 import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
+import {reviewStagedScheduleOverlap} from '../../security/staged-schedule-write.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
 const preview=await startStagedAuthPreviewV580({formalMode:true});
 const app=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-write-test');
@@ -230,6 +231,47 @@ try{
   for(const [command,revision] of [[scheduleCreate,1],[scheduleEdit,2],[scheduleDelete,3]])assert.deepEqual(await send('schedule-write',alice,command,200),{status:'already-applied',scheduleId,revision});
   assert.equal(await read(schedulePath),null);assert.equal(await read('operations/scheduleTombstones/'+scheduleId),3);
   assert.ok(!(await readBoard(alice)).schedules.some(row=>row.id===scheduleId));
+
+  // The choice source is the migrated legacy metadata, not an identity or
+  // permission grant. This fixture is confined to the local demo room.
+  const metaRef=room.child('internal/meta'),metaBefore=await read('internal/meta');
+  const demoMeta={users:['職員A','職員B'],categories:['会議','その他'],roomName:'検証ルーム'};
+  const selectedCreate={...scheduleCreate,requestId:'scheduleSelectionA',title:'Synthetic selected schedule',startAt:'2026-12-03T00:30:00.000Z',endAt:'2026-12-03T01:30:00.000Z',assignment:{assignee:'職員B',category:'会議'}};
+  try{
+   await metaRef.set(demoMeta);
+   assert.deepEqual(await send('schedule-write',bob,selectedCreate,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-write',alice,{...selectedCreate,assignment:{assignee:'Unknown',category:'会議'}},409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-write',alice,{...selectedCreate,assignment:{assignee:'職員B',category:'Unknown'}},409),{status:'conflict'});
+   const selected=await send('schedule-write',alice,selectedCreate,200);
+   assert.equal(selected.status,'applied');assert.equal(selected.revision,1);
+   const selectedId=selected.scheduleId,selectedPath='shared/schedules/'+selectedId;
+   const chosen=await read(selectedPath);
+   assert.equal(chosen.assignee,'職員B');assert.equal(chosen.category,'会議');assert.equal(chosen.createdBy,'職員A');
+   const reassigned={...selectedCreate,kind:'update',requestId:'scheduleSelectionEditA',scheduleId:selectedId,expectedRevision:1,assignment:{assignee:'職員A',category:'その他'}};
+   assert.deepEqual(await send('schedule-write',alice,reassigned,409),{status:'conflict'});
+   const candidate={...chosen,id:selectedId,revision:2,assignee:'職員A',category:'その他'};
+   const review=reviewStagedScheduleOverlap(await read('shared/schedules'),candidate);
+   assert.equal(review.status,'overlap');
+   assert.deepEqual(review.conflicts,[{id:'sample-schedule',revision:2,title:scheduleOldSaved.title,startAt:scheduleOldSaved.startAt,endAt:scheduleOldSaved.endAt,assignee:'職員A'}]);
+   const confirmed={...reassigned,overlapApproval:review.confirmation};
+   await sampleScheduleRef.child('revision').set(3);
+   assert.deepEqual(await send('schedule-write',alice,confirmed,409),{status:'conflict'});
+   assert.deepEqual(await read(selectedPath),chosen);
+   await sampleScheduleRef.set(scheduleOldSaved);
+   assert.deepEqual(await send('schedule-write',alice,confirmed,200),{status:'applied',scheduleId:selectedId,revision:2});
+   const assigned=await read(selectedPath);
+   assert.equal(assigned.assignee,'職員A');assert.equal(assigned.category,'その他');assert.equal(assigned.updatedBy,'職員A');
+   assert.ok(assigned.lastChange.details.includes('担当変更'));assert.ok(assigned.lastChange.details.includes('分類変更'));
+   assert.equal((await readBoard(alice)).schedules.find(row=>row.id===selectedId).editor.revision,2);
+   await metaRef.child('users').set(['職員A']);
+   assert.deepEqual(await send('schedule-write',alice,selectedCreate,200),{status:'already-applied',scheduleId:selectedId,revision:1});
+   assert.deepEqual(await send('schedule-write',alice,confirmed,200),{status:'already-applied',scheduleId:selectedId,revision:2});
+   assert.deepEqual(await send('schedule-write',alice,{...confirmed,overlapApproval:'0'.repeat(64)},409),{status:'conflict'});
+   const deleteSelected={kind:'delete',requestId:'scheduleSelectionDeleteA',scheduleId:selectedId,expectedRevision:2};
+   assert.deepEqual(await send('schedule-write',alice,deleteSelected,200),{status:'applied',scheduleId:selectedId,revision:3});
+   assert.equal(await read(selectedPath),null);
+   console.log('FORMAL_ORIGIN_SCHEDULE_SELECTION_OVERLAP_EMULATOR_PASSED: demo only');
+  }finally{await metaRef.set(metaBefore);}
  }finally{await sampleScheduleRef.set(sampleSchedule);}
  assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
  assert.equal((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule').editor,undefined);

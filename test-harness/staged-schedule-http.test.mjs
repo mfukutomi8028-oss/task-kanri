@@ -56,3 +56,30 @@ test('HTTP verifies deterministic creation ID, exact revision and current scope 
  f.reply({status:'applied',scheduleId:'different',revision:2});expect(await f.run(update),503,unknown);f.reply({status:'applied',scheduleId,revision:1,record:{memo:'must not be returned'}});expect(await f.run(create),200,{status:'applied',scheduleId,revision:1});
  f.reply(null);f.after(()=>{f.room().access.members.alice='admin';});expect(await f.run(create),503,unknown);assert.equal(f.room().shared.schedules[scheduleId].revision,1);
 });
+test('schedule assignment selection is validated inside the authenticated room transaction',async()=>{
+ const f=fixture();f.room().internal.meta={users:['Alice','Bob'],categories:['Meeting','Other'],roomName:'System Team'};
+ const command={...create,assignment:{assignee:'Bob',category:'Meeting'}};
+ expect(await f.run(command,{authorizationHeader:'Bearer synthetic-token-bob'}),403,{status:'forbidden'});
+ expect(await f.run({...command,assignment:{assignee:'Bob',category:'Meeting',uid:'bob'}}),400,{status:'invalid-request'});
+ f.before(()=>{f.room().internal.meta.users=['Alice'];});expect(await f.run(command),409,{status:'conflict'});assert.equal(f.room().shared.schedules[scheduleId],undefined);
+ f.before(()=>{});f.room().internal.meta.users=['Alice','Bob'];
+ expect(await f.run(command),200,{status:'applied',scheduleId,revision:1});assert.equal(f.room().shared.schedules[scheduleId].assignee,'Bob');assert.equal(f.room().shared.schedules[scheduleId].createdBy,'Alice');
+ f.room().internal.meta.users=['Alice'];expect(await f.run(command),200,{status:'already-applied',scheduleId,revision:1});
+ expect(await f.run({...command,assignment:{assignee:'Alice',category:'Meeting'}}),409,{status:'conflict'});
+});
+test('HTTP overlap approval is bound to the candidate and latest overlapping records',async()=>{
+ const f=fixture();const command={...create,startAt:'2026-12-04T00:30:00.000Z',overlapApproval:'ccd31f690f2074cc76c973942a10c5e8551576309adf2dec6d59abffed428ca5'};
+ expect(await f.run({...command,overlapApproval:true}),400,{status:'invalid-request'});
+ expect(await f.run({...command,overlapApproval:'0'.repeat(64)}),409,{status:'conflict'});
+ f.before(()=>{f.room().shared.schedules.old.revision=5;});expect(await f.run(command),409,{status:'conflict'});assert.equal(f.room().shared.schedules[scheduleId],undefined);
+ f.before(()=>{});f.room().shared.schedules.old.revision=4;
+ expect(await f.run(command,{authorizationHeader:'Bearer synthetic-token-bob'}),403,{status:'forbidden'});
+ f.loseAck(true);expect(await f.run(command),503,unknown);assert.equal(f.room().shared.schedules[scheduleId].revision,1);
+ f.loseAck(false);f.room().shared.schedules.old.revision=5;expect(await f.run(command),200,{status:'already-applied',scheduleId,revision:1});
+ expect(await f.run({...command,overlapApproval:'0'.repeat(64)}),409,{status:'conflict'});
+});
+test('previous v1 receipt remains replayable after the assignment and confirmation extension',async()=>{
+ const f=fixture();f.room().shared.schedules[scheduleId]={...old,id:scheduleId,revision:1,title:create.title,startAt:create.startAt,endAt:create.endAt};
+ f.room().operations={scheduleWrites:{alice:{create1:{kind:'create',scheduleId,revision:1,digest:'acfe80a8075f5f6ed1bef995fb14c45e36d568cfc64f2fbeee4fc4d59b54e06d',authorUid:'alice',committedAt:1000}}}};
+ const before=structuredClone(f.room());expect(await f.run(create),200,{status:'already-applied',scheduleId,revision:1});assert.deepEqual(f.room(),before);
+});

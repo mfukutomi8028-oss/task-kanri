@@ -1,6 +1,6 @@
 // Trusted planner for isolated standalone schedule mutations. No direct DB
-// writes. Linked schedules, recurrence, assignee/category changes and explicit
-// overlap acceptance require their own reviewed contracts before release.
+// writes. Linked schedules and recurrence require separate reviewed contracts.
+// Assignment and overlap approval are optional, bounded standalone extensions.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 const fields=['title','startAt','endAt','location','memo'];
@@ -14,9 +14,45 @@ const range=v=>instant(v.startAt)&&instant(v.endAt)&&v.startAt<v.endAt;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export const stagedScheduleCreateKey=(uid,requestId)=>'formalSchedule_'+hash([uid,requestId]);
 const map=(parent,k)=>!own(parent,k)?{}:record(parent[k])?parent[k]:null;
+// Match the existing Origin label rules without silently normalizing stored
+// choices or merging ambiguous users. These labels grant no access rights.
+const normalizedLabel=v=>v.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+const userLabel=v=>v.normalize('NFKC').replace(/\s+/g,'').slice(0,12);
+const categoryLabel=v=>v.normalize('NFKC').trim().slice(0,20);
+function configuredLabels(values,canonical){
+  if(!Array.isArray(values)||values.length===0||values.length>500||Object.keys(values).length!==values.length)return null;
+  const seen=new Set(),result=[];
+  for(const value of values){
+    if(!label(value)||canonical(value)!==value||seen.has(normalizedLabel(value)))return null;
+    seen.add(normalizedLabel(value));result.push(value);
+  }
+  return result;
+}
+export function projectStagedScheduleOptions(meta){
+  if(!record(meta))return null;
+  const assignees=configuredLabels(meta.users,userLabel),categories=configuredLabels(meta.categories,categoryLabel);
+  if(!assignees||!categories)return null;
+  if(own(meta,'roomName')){
+    if(typeof meta.roomName!=='string'||meta.roomName.length>256||/[\u0000-\u001f\u007f]/.test(meta.roomName))return null;
+    const group=userLabel(meta.roomName);
+    if(group&&!assignees.some(name=>normalizedLabel(name)===normalizedLabel(group)))assignees.unshift(group);
+  }
+  return {assignees,categories};
+}
+const validAssignment=value=>record(value)&&Reflect.ownKeys(value).length===2&&own(value,'assignee')&&own(value,'category')&&label(value.assignee)&&label(value.category);
+function selectedAssignment(room,intent,before,author){
+  if(!own(intent,'assignment'))return {assignee:before?.assignee??author,category:before?.category??'\u305d\u306e\u4ed6'};
+  const options=projectStagedScheduleOptions(room.internal?.meta),{assignee,category}=intent.assignment;
+  if(!options||(!options.assignees.includes(assignee)&&assignee!==before?.assignee)||(!options.categories.includes(category)&&category!==before?.category))return null;
+  return {assignee,category};
+}
 export function validStagedScheduleIntent(intent){
   if(!record(intent)||typeof intent.kind!=='string'||!own(shapes,intent.kind)||!safeKey(intent.requestId))return false;
-  const keys=shapes[intent.kind];
+  const keys=[...shapes[intent.kind]];
+  if(intent.kind!=='delete'){
+    if(own(intent,'assignment')){if(!validAssignment(intent.assignment))return false;keys.push('assignment');}
+    if(own(intent,'overlapApproval')){if(typeof intent.overlapApproval!=='string'||! /^[0-9a-f]{64}$/.test(intent.overlapApproval))return false;keys.push('overlapApproval');}
+  }
   if(Reflect.ownKeys(intent).length!==keys.length||!keys.every(k=>own(intent,k)))return false;
   if(intent.kind!=='create'&&(!key(intent.scheduleId)||!revision(intent.expectedRevision)))return false;
   return intent.kind==='delete'||(text(intent.title,80,true)&&range(intent)&&text(intent.location,60)&&text(intent.memo,1000));
@@ -49,20 +85,42 @@ function hasDependency(room,rows,id){
   }
   return false;
 }
-function overlapProblem(rows,id,candidate){
-  for(const [otherId,row] of Object.entries(rows)){
-    if(otherId===id)continue;
-    // An unknown assignee or ambiguous interval is not proof of availability.
-    if(!record(row)||!label(row.assignee))return 'unreviewed-overlap';
-    if(row.assignee!==candidate.assignee)continue;
-    if(!range(row))return 'unreviewed-overlap';
-    if(candidate.startAt<row.endAt&&candidate.endAt>row.startAt)return 'overlap-unreviewed';
+// Bind confirmation to the complete, deterministically ordered overlapping
+// set and the exact normalized candidate. This is a freshness check, not
+// an authentication token; the room transaction still checks authority.
+export function reviewStagedScheduleOverlap(rows,candidate){
+  const unavailable={status:'unreviewed'};
+  if(!record(rows)||!record(candidate)||!key(candidate.id)||!Number.isSafeInteger(candidate.revision)||candidate.revision<1||!range(candidate)||!label(candidate.assignee)||!label(candidate.category)||!text(candidate.title,80,true)||!text(candidate.location,60)||!text(candidate.memo,1000))return unavailable;
+  const conflicts=[];
+  for(const [id,row] of Object.entries(rows)){
+    if(id===candidate.id)continue;
+    if(!record(row)||!label(row.assignee))return unavailable;
+    // Keep the existing exact label match, but do not silently ignore an
+    // ambiguous spelling of the same configured assignee.
+    if(row.assignee!==candidate.assignee){
+      if(normalizedLabel(row.assignee)===normalizedLabel(candidate.assignee))return unavailable;
+      continue;
+    }
+    if(!range(row))return unavailable;
+    if(candidate.startAt<row.endAt&&candidate.endAt>row.startAt){
+      if(conflicts.length>=500||!key(id)||(own(row,'id')&&row.id!==id)||!revision(row.revision)||!text(row.title,80,true))return unavailable;
+      conflicts.push({id,revision:row.revision,title:row.title,startAt:row.startAt,endAt:row.endAt,assignee:row.assignee});
+    }
   }
-  return null;
+  if(!conflicts.length)return {status:'clear',conflicts};
+  conflicts.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  const confirmation=hash(['schedule-overlap-v1',candidate.id,candidate.revision,candidate.assignee,candidate.category,...fields.map(k=>candidate[k]),conflicts.map(row=>[row.id,row.revision,row.title,row.startAt,row.endAt,row.assignee])]);
+  return {status:'overlap',conflicts,confirmation};
+}
+function overlapProblem(rows,candidate,approval){
+  const review=reviewStagedScheduleOverlap(rows,candidate);
+  if(review.status==='unreviewed')return 'unreviewed-overlap';
+  if(review.status==='overlap')return approval===review.confirmation?null:'overlap-unreviewed';
+  return approval===undefined?null:'overlap-unreviewed';
 }
 function activity(before,after){
-  const labels=['\u65e5\u6642\u5909\u66f4','\u5834\u6240\u5909\u66f4','\u4ef6\u540d\u5909\u66f4','\u30e1\u30e2\u66f4\u65b0'];
-  const details=before?[before.startAt!==after.startAt||before.endAt!==after.endAt,before.location!==after.location,before.title!==after.title,before.memo!==after.memo].flatMap((changed,i)=>changed?[labels[i]]:[]):['\u65b0\u898f\u4e88\u5b9a'];
+  const labels=['\u65e5\u6642\u5909\u66f4','\u5834\u6240\u5909\u66f4','\u4ef6\u540d\u5909\u66f4','\u30e1\u30e2\u66f4\u65b0','\u62c5\u5f53\u5909\u66f4','\u5206\u985e\u5909\u66f4'];
+  const details=before?[before.startAt!==after.startAt||before.endAt!==after.endAt,before.location!==after.location,before.title!==after.title,before.memo!==after.memo,before.assignee!==after.assignee,before.category!==after.category].flatMap((changed,i)=>changed?[labels[i]]:[]):['\u65b0\u898f\u4e88\u5b9a'];
   const label=details[0],summary=details.slice(0,2).join(' / ');
   return {label,summary,details,historyText:details.join('\u3001')};
 }
@@ -79,7 +137,12 @@ export function planStagedScheduleWrite(room,intent,trusted){
     const writes=map(allWrites,uid);if(!writes)return deny('room-unavailable');
     const id=kind==='create'?stagedScheduleCreateKey(uid,requestId):intent.scheduleId,rev=kind==='create'?1:intent.expectedRevision+1;
     const values=kind==='delete'?{}:Object.fromEntries(fields.map(k=>[k,intent[k].trim()]));
-    const digest=hash(['schedule-write-v1',kind,id,rev,...fields.map(k=>values[k]??null)]);
+    // Preserve historical v1 receipts exactly. Explicit choices and approvals
+    // use a new digest shape, including the distinction between omitted and
+    // supplied values; never reinterpret an earlier request ID.
+    const extended=own(intent,'assignment')||own(intent,'overlapApproval');
+    const digest=hash([extended?'schedule-write-v2':'schedule-write-v1',kind,id,rev,...fields.map(k=>values[k]??null),
+      ...(extended?[intent.assignment?.assignee??null,intent.assignment?.category??null,intent.overlapApproval??null]:[])]);
     if(own(writes,requestId)){
       const previous=writes[requestId];
       if(!record(previous)||previous.digest!==digest||previous.kind!==kind||previous.scheduleId!==id||previous.revision!==rev||previous.authorUid!==uid||!receiptState(rows,tombstones,id,kind,rev))return deny('request-id-reused');
@@ -89,8 +152,9 @@ export function planStagedScheduleWrite(room,intent,trusted){
     const nextRows={...rows},nextTombstones={...tombstones};
     if(kind==='create'){
       if(own(rows,id))return deny('record-conflict');
-      const row={id,...values,assignee:author,category:'\u305d\u306e\u4ed6',relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',revision:1,createdAt:now,createdBy:author,updatedAt:now,updatedBy:author};
-      const problem=overlapProblem(rows,id,row);if(problem)return deny(problem);
+      const assignment=selectedAssignment(room,intent,null,author);if(!assignment)return deny('unreviewed-assignment');
+      const row={id,...values,...assignment,relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',revision:1,createdAt:now,createdBy:author,updatedAt:now,updatedBy:author};
+      const problem=overlapProblem(rows,row,intent.overlapApproval);if(problem)return deny(problem);
       nextRows[id]={...row,lastChange:activity(null,row)};
     }else{
       const before=own(rows,id)?rows[id]:null;
@@ -101,9 +165,10 @@ export function planStagedScheduleWrite(room,intent,trusted){
         if(hasDependency(room,rows,id))return deny('dependent-schedule');
         delete nextRows[id];nextTombstones[id]=rev;
       }else{
-        if(fields.every(k=>before[k]===values[k]))return deny('no-change');
-        const after={...before,...values,revision:rev,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),updatedBy:author};
-        if(before.startAt!==after.startAt||before.endAt!==after.endAt){const problem=overlapProblem(rows,id,after);if(problem)return deny(problem);}
+        const assignment=selectedAssignment(room,intent,before,author);if(!assignment)return deny('unreviewed-assignment');
+        if(fields.every(k=>before[k]===values[k])&&before.assignee===assignment.assignee&&before.category===assignment.category)return deny('no-change');
+        const after={...before,...values,...assignment,revision:rev,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),updatedBy:author};
+        if(before.startAt!==after.startAt||before.endAt!==after.endAt||before.assignee!==after.assignee||own(intent,'overlapApproval')){const problem=overlapProblem(rows,{...after,id},intent.overlapApproval);if(problem)return deny(problem);}
         nextRows[id]={...after,lastChange:activity(before,after)};
       }
     }
