@@ -269,6 +269,19 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
             writeSticky:request=>handlePersonalStickyWrite(request,service),
             writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
             writeSchedule:request=>handleRoomScheduleWrite(request,service),
+            async readScheduleSettings(roomId){
+              // Fixed leaves only. No caller-selected metadata path, full
+              // internal/meta snapshot, identity map or other private data.
+              if(simulateOffline||roomId!==ROOM)throw Error('Schedule settings unavailable');
+              const base='roomsV2/'+ROOM+'/internal/meta/';
+              const [users,categories,roomName]=await Promise.all([
+                getDatabase(app).ref(base+'users').orderByKey().limitToFirst(501).get(),
+                getDatabase(app).ref(base+'categories').orderByKey().limitToFirst(501).get(),
+                getDatabase(app).ref(base+'roomName').get()
+              ]);
+              const name=roomName.val();
+              return {users:users.val(),categories:categories.val(),...(name===null?{}:{roomName:name})};
+            },
             async readCollection(path){
               // Restrict even trusted adapter inputs to the synthetic room's
               // reviewed leaf collection types and known fixture identities.

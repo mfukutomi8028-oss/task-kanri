@@ -33,14 +33,48 @@ async function scheduleResult(uid,intent,result){
   const expected=creating?'formalSchedule_'+await digestHex(JSON.stringify([uid,intent.requestId])):intent.scheduleId;
   return result.scheduleId===expected?result:unknown();
 }
+const unavailable=()=>({status:'unavailable'});
+const readStatuses=new Map([['ok',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unreviewed',409],['unavailable',503]]);
+const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
+const scheduleLabel=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value.trim()===value&&!/[\u0000-\u001f\u007f]/.test(value);
+const scheduleKey=value=>typeof value==='string'&&value.length>0&&new TextEncoder().encode(value).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+const scheduleRevision=value=>Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER;
+const scheduleInstant=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+function scheduleChoiceList(values,max){
+  return Array.isArray(values)&&values.length>0&&values.length<=max&&values.every(scheduleLabel)&&
+    new Set(values.map(value=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,''))).size===values.length;
+}
+function scheduleReadResult(body,scope,intent){
+  if(body?.status!=='ok')return exact(body,['status'])&&readStatuses.has(body.status)?body:unavailable();
+  const field=intent===undefined?'options':'review';
+  if(!exact(body,['status','scope',field])||!exact(body.scope,scopeKeys)||scopeKeys.some(key=>body.scope[key]!==scope[key]))return unavailable();
+  if(field==='options'){
+    const value=body.options;
+    return value===null||exact(value,['assignees','categories'])&&scheduleChoiceList(value.assignees,501)&&scheduleChoiceList(value.categories,500)?{status:'ok',options:value}:unavailable();
+  }
+  const value=body.review;
+  if(exact(value,['status','conflicts'])&&value.status==='clear'&&Array.isArray(value.conflicts)&&!value.conflicts.length)return {status:'ok',review:value};
+  if(!exact(value,['status','conflicts','confirmation'])||value.status!=='overlap'||typeof value.confirmation!=='string'||! /^[0-9a-f]{64}$/.test(value.confirmation)||
+    !Array.isArray(value.conflicts)||value.conflicts.length<1||value.conflicts.length>500)return unavailable();
+  const assignee=intent.assignment?.assignee??(intent.kind==='create'?scope.displayName:value.conflicts[0]?.assignee);
+  if(!scheduleLabel(assignee)||!value.conflicts.every((row,i)=>exact(row,['id','revision','title','startAt','endAt','assignee'])&&scheduleKey(row.id)&&row.id!==intent.scheduleId&&
+    (!i||value.conflicts[i-1].id<row.id)&&scheduleRevision(row.revision)&&typeof row.title==='string'&&row.title.trim().length>0&&row.title.length<=80&&
+    row.assignee===assignee&&scheduleInstant(row.startAt)&&scheduleInstant(row.endAt)&&row.startAt<row.endAt&&row.startAt<intent.endAt&&row.endAt>intent.startAt))return unavailable();
+  return {status:'ok',review:value};
+}
 export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}={}){
-  async function request(path,token,intent){
+  async function request(path,token,intent,scheduleRead=false){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
     try{
       const headers={authorization:'Bearer '+token};
       const options={method:'POST',credentials:'omit',cache:'no-store',headers,signal:controller.signal};
       if(intent!==undefined){headers['content-type']='application/json';options.body=JSON.stringify(intent);}
       const response=await fetcher(path,options);
+      if(scheduleRead){
+        const body=await response.json();
+        return body&&readStatuses.get(body.status)===response.status?body:unavailable();
+      }
       if(intent!==undefined){
         const body=await response.json();
         return body&&statuses.get(body.status)===response.status?body:unknown();
@@ -55,7 +89,25 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     const credential=await sdk.getIdTokenResult(user,false);
     return userFor(scope)===user&&credential.signInProvider==='password'&&credential.claims?.sub===scope.uid&&credential.claims?.email_verified===true&&typeof credential.token==='string'&&credential.token?credential.token:null;
   }
+  async function readSchedule(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||scope?.canWriteShared!==true||!['editor','admin'].includes(scope.role))return unavailable();
+      scope={...scope};
+      if(intent!==undefined){
+        intent=JSON.parse(JSON.stringify(intent));
+        if(!['create','update'].includes(intent?.kind)||!stickyRequestId(intent.requestId)||Object.hasOwn(intent,'overlapApproval')||
+          (intent.kind==='update'&&(!scheduleKey(intent.scheduleId)||!scheduleRevision(intent.expectedRevision))))return unavailable();
+      }
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      const body=await request(intent===undefined?'/formal/schedule-options':'/formal/schedule-review',token,intent,true);
+      return isCurrent()&&userFor(scope)===user?scheduleReadResult(body,scope,intent):unavailable();
+    }catch{return unavailable();}
+  }
   return Object.freeze({
+    readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
+    reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
     async readAccess({uid,roomId:scope,token}){
       if(scope!==roomId)return null;
       const body=await request('/formal/access',token);

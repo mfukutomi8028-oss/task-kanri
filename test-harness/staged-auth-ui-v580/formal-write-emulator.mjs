@@ -5,7 +5,6 @@ import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
 import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
-import {reviewStagedScheduleOverlap} from '../../security/staged-schedule-write.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
 const preview=await startStagedAuthPreviewV580({formalMode:true});
 const app=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-write-test');
@@ -235,10 +234,19 @@ try{
   // The choice source is the migrated legacy metadata, not an identity or
   // permission grant. This fixture is confined to the local demo room.
   const metaRef=room.child('internal/meta'),metaBefore=await read('internal/meta');
-  const demoMeta={users:['職員A','職員B'],categories:['会議','その他'],roomName:'検証ルーム'};
+  const demoMeta={users:['職員A','職員B'],categories:['会議','その他'],roomName:'検証ルーム',privateSettings:{synthetic:'never disclose'}};
   const selectedCreate={...scheduleCreate,requestId:'scheduleSelectionA',title:'Synthetic selected schedule',startAt:'2026-12-03T00:30:00.000Z',endAt:'2026-12-03T01:30:00.000Z',assignment:{assignee:'職員B',category:'会議'}};
   try{
    await metaRef.set(demoMeta);
+   const scheduleScope={uid:'alice',roomId:'room-a',displayName:'職員A',role:'editor',canWriteShared:true};
+   const beforeReview=(await room.get()).val();
+   assert.deepEqual(await send('schedule-options',alice,undefined,200),{status:'ok',scope:scheduleScope,options:{assignees:['検証ルーム','職員A','職員B'],categories:['会議','その他']}});
+   assert.deepEqual(await send('schedule-options',bob,undefined,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-review',bob,selectedCreate,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-review',alice,selectedCreate,200),{status:'ok',scope:scheduleScope,review:{status:'clear',conflicts:[]}});
+   assert.deepEqual(await send('schedule-review',alice,{...selectedCreate,assignment:{assignee:'Unknown',category:'会議'}},409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-review',alice,{...selectedCreate,overlapApproval:'0'.repeat(64)},400),{status:'invalid-request'});
+   assert.deepEqual((await room.get()).val(),beforeReview);
    assert.deepEqual(await send('schedule-write',bob,selectedCreate,403),{status:'forbidden'});
    assert.deepEqual(await send('schedule-write',alice,{...selectedCreate,assignment:{assignee:'Unknown',category:'会議'}},409),{status:'conflict'});
    assert.deepEqual(await send('schedule-write',alice,{...selectedCreate,assignment:{assignee:'職員B',category:'Unknown'}},409),{status:'conflict'});
@@ -249,12 +257,19 @@ try{
    assert.equal(chosen.assignee,'職員B');assert.equal(chosen.category,'会議');assert.equal(chosen.createdBy,'職員A');
    const reassigned={...selectedCreate,kind:'update',requestId:'scheduleSelectionEditA',scheduleId:selectedId,expectedRevision:1,assignment:{assignee:'職員A',category:'その他'}};
    assert.deepEqual(await send('schedule-write',alice,reassigned,409),{status:'conflict'});
-   const candidate={...chosen,id:selectedId,revision:2,assignee:'職員A',category:'その他'};
-   const review=reviewStagedScheduleOverlap(await read('shared/schedules'),candidate);
+   const preflightBefore=(await room.get()).val();
+   const reviewed=await send('schedule-review',alice,reassigned,200);
+   assert.deepEqual(reviewed.scope,scheduleScope);assert.equal(reviewed.status,'ok');
+   const review=reviewed.review;
+   assert.deepEqual(Object.keys(review).sort(),['confirmation','conflicts','status']);
+   assert.match(review.confirmation,/^[0-9a-f]{64}$/);
+   assert.deepEqual((await room.get()).val(),preflightBefore);
    assert.equal(review.status,'overlap');
    assert.deepEqual(review.conflicts,[{id:'sample-schedule',revision:2,title:scheduleOldSaved.title,startAt:scheduleOldSaved.startAt,endAt:scheduleOldSaved.endAt,assignee:'職員A'}]);
    const confirmed={...reassigned,overlapApproval:review.confirmation};
    await sampleScheduleRef.child('revision').set(3);
+   const changedReview=(await send('schedule-review',alice,reassigned,200)).review;
+   assert.notEqual(changedReview.confirmation,review.confirmation);assert.equal(changedReview.conflicts[0].revision,3);
    assert.deepEqual(await send('schedule-write',alice,confirmed,409),{status:'conflict'});
    assert.deepEqual(await read(selectedPath),chosen);
    await sampleScheduleRef.set(scheduleOldSaved);
@@ -271,6 +286,7 @@ try{
    assert.deepEqual(await send('schedule-write',alice,deleteSelected,200),{status:'applied',scheduleId:selectedId,revision:3});
    assert.equal(await read(selectedPath),null);
    console.log('FORMAL_ORIGIN_SCHEDULE_SELECTION_OVERLAP_EMULATOR_PASSED: demo only');
+   console.log('FORMAL_ORIGIN_SCHEDULE_REVIEW_HTTP_EMULATOR_PASSED: demo only');
   }finally{await metaRef.set(metaBefore);}
  }finally{await sampleScheduleRef.set(sampleSchedule);}
  assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
@@ -318,6 +334,8 @@ try{
  assert.deepEqual(await send('task-lifecycle',alice,makeTask,403),{status:'forbidden'});
  assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:makeTask},service),{status:'forbidden'});
  assert.deepEqual(await send('schedule-write',alice,scheduleCreate,403),{status:'forbidden'});
+ assert.deepEqual(await send('schedule-options',alice,undefined,403),{status:'forbidden'});
+ assert.deepEqual(await send('schedule-review',alice,scheduleCreate,403),{status:'forbidden'});
  assert.deepEqual(await handleRoomScheduleWrite({authorizationHeader:alice,roomId:'room-a',intent:scheduleCreate},service),{status:'forbidden'});
  assert.deepEqual((await room.get()).val(),stopped);
  await preview.setDemoSuspensionForTest('bob',true);

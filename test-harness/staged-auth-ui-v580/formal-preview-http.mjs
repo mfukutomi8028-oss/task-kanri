@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
-import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor} from '../../security/staged-schedule-write.mjs';
+import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor,projectStagedScheduleOptions,validStagedScheduleReviewIntent,reviewStagedScheduleIntent} from '../../security/staged-schedule-write.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
 // Sticky content supports 512 formatting runs plus up to 2000 UTF-16 units.
@@ -230,6 +230,25 @@ async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit){
     return plain(value)?value:null;
   }catch{return null;}
 }
+// These read-only routes disclose only the reviewed option/conflict projection,
+// never the full legacy metadata, identity map, private data or receipts.
+async function readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings}){
+  const reviewing=pathname==='/formal/schedule-review';
+  const intent=reviewing&&hasBody?await readWriteIntent(contentType,bodyStream):null;
+  if(reviewing&&!validStagedScheduleReviewIntent(intent))return json(400,{status:'invalid-request'});
+  const first=await inspect(authorizationHeader),scope=boardScope(first);
+  if(!scope)return deniedAuthority(first);
+  if(!scope.canWriteShared)return json(403,{status:'forbidden'});
+  if(typeof readScheduleSettings!=='function'||(reviewing&&typeof readCollection!=='function'))return json(503,{status:'unavailable'});
+  const meta=await readScheduleSettings(scope.roomId);
+  const raw=reviewing?await readCollection('roomsV2/'+scope.roomId+'/shared/schedules'):null;
+  const result=reviewing?reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope):projectStagedScheduleOptions(meta);
+  const last=await inspect(authorizationHeader),current=boardScope(last);
+  if(!current)return deniedAuthority(last);
+  if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  if(reviewing&&['unreviewed','conflict'].includes(result.status))return json(409,{status:result.status});
+  return json(200,{status:'ok',scope,...(reviewing?{review:result}:{options:result})});
+}
 async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule}){
   const edit=pathname==='/formal/task-edit',lifecycle=pathname==='/formal/task-lifecycle',task=edit||lifecycle;
   const sticky=pathname==='/formal/sticky-write',schedule=pathname==='/formal/schedule-write';
@@ -267,7 +286,7 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     return json(200,{status:result.status,[key]:id,...(sticky?{}:{revision:result.revision})});
   }catch{return uncertain();}
 }
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,now=Date.now}){
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,readScheduleSettings,now=Date.now}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -278,12 +297,13 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
     }
     return response(200,body,name==='index.html'?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
   }
-  if(method!=='POST'||!['/formal/access','/formal/board',...writePaths].includes(pathname))return null;
+  if(method!=='POST'||!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review',...writePaths].includes(pathname))return null;
   if(originHeader!==origin)return json(403,{status:'forbidden'});
-  if(hasBody&&!writePaths.has(pathname))return json(400,{status:'invalid-request'});
+  if(hasBody&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review')return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
     if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule});
+    if(pathname==='/formal/schedule-options'||pathname==='/formal/schedule-review')return await readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings});
     if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now);
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){

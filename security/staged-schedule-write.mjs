@@ -40,9 +40,9 @@ export function projectStagedScheduleOptions(meta){
   return {assignees,categories};
 }
 const validAssignment=value=>record(value)&&Reflect.ownKeys(value).length===2&&own(value,'assignee')&&own(value,'category')&&label(value.assignee)&&label(value.category);
-function selectedAssignment(room,intent,before,author){
+function selectedAssignment(meta,intent,before,author){
   if(!own(intent,'assignment'))return {assignee:before?.assignee??author,category:before?.category??'\u305d\u306e\u4ed6'};
-  const options=projectStagedScheduleOptions(room.internal?.meta),{assignee,category}=intent.assignment;
+  const options=projectStagedScheduleOptions(meta),{assignee,category}=intent.assignment;
   if(!options||(!options.assignees.includes(assignee)&&assignee!==before?.assignee)||(!options.categories.includes(category)&&category!==before?.category))return null;
   return {assignee,category};
 }
@@ -118,6 +118,36 @@ function overlapProblem(rows,candidate,approval){
   if(review.status==='overlap')return approval===review.confirmation?null:'overlap-unreviewed';
   return approval===undefined?null:'overlap-unreviewed';
 }
+const scheduleValues=intent=>Object.fromEntries(fields.map(k=>[k,intent[k].trim()]));
+// Use the same candidate for the read-only review and the actual mutation.
+// Receipts/tombstones remain exclusive to the trusted write transaction.
+function prepareScheduleCandidate(rows,meta,intent,uid,author,values){
+  const creating=intent.kind==='create',id=creating?stagedScheduleCreateKey(uid,intent.requestId):intent.scheduleId;
+  const rev=creating?1:intent.expectedRevision+1;
+  const before=creating?null:own(rows,id)?rows[id]:null;
+  if(creating){if(own(rows,id))return deny('record-conflict');}
+  else{
+    if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-schedule');
+    if(!standalone(before,id))return deny('unreviewed-schedule');
+  }
+  const assignment=selectedAssignment(meta,intent,before,author);if(!assignment)return deny('unreviewed-assignment');
+  if(before&&fields.every(k=>before[k]===values[k])&&before.assignee===assignment.assignee&&before.category===assignment.category)return deny('no-change');
+  const candidate={id,...values,...assignment,revision:rev};
+  const checkOverlap=creating||before.startAt!==candidate.startAt||before.endAt!==candidate.endAt||before.assignee!==candidate.assignee||own(intent,'overlapApproval');
+  return {before,assignment,candidate,checkOverlap};
+}
+export function validStagedScheduleReviewIntent(intent){
+  return validStagedScheduleIntent(intent)&&intent.kind!=='delete'&&!own(intent,'overlapApproval');
+}
+// Called only by the verified read boundary. This result is not a reservation,
+// a receipt, or proof that any future write will be accepted.
+export function reviewStagedScheduleIntent(rows,meta,intent,scope){
+  if(!validStagedScheduleReviewIntent(intent)||!record(scope)||!safeKey(scope.uid)||!label(scope.displayName)||!['editor','admin'].includes(scope.role)||scope.canWriteShared!==true)return {status:'unreviewed'};
+  if(!record(rows)||Object.keys(rows).length>500)return {status:'unreviewed'};
+  const draft=prepareScheduleCandidate(rows,meta,intent,scope.uid,scope.displayName,scheduleValues(intent));
+  if(draft.action==='deny')return {status:'conflict'};
+  return draft.checkOverlap?reviewStagedScheduleOverlap(rows,draft.candidate):{status:'clear',conflicts:[]};
+}
 function activity(before,after){
   const labels=['\u65e5\u6642\u5909\u66f4','\u5834\u6240\u5909\u66f4','\u4ef6\u540d\u5909\u66f4','\u30e1\u30e2\u66f4\u65b0','\u62c5\u5f53\u5909\u66f4','\u5206\u985e\u5909\u66f4'];
   const details=before?[before.startAt!==after.startAt||before.endAt!==after.endAt,before.location!==after.location,before.title!==after.title,before.memo!==after.memo,before.assignee!==after.assignee,before.category!==after.category].flatMap((changed,i)=>changed?[labels[i]]:[]):['\u65b0\u898f\u4e88\u5b9a'];
@@ -136,7 +166,7 @@ export function planStagedScheduleWrite(room,intent,trusted){
     if(!rows||!allWrites||!tombstones)return deny('room-unavailable');
     const writes=map(allWrites,uid);if(!writes)return deny('room-unavailable');
     const id=kind==='create'?stagedScheduleCreateKey(uid,requestId):intent.scheduleId,rev=kind==='create'?1:intent.expectedRevision+1;
-    const values=kind==='delete'?{}:Object.fromEntries(fields.map(k=>[k,intent[k].trim()]));
+    const values=kind==='delete'?{}:scheduleValues(intent);
     // Preserve historical v1 receipts exactly. Explicit choices and approvals
     // use a new digest shape, including the distinction between omitted and
     // supplied values; never reinterpret an earlier request ID.
@@ -150,27 +180,21 @@ export function planStagedScheduleWrite(room,intent,trusted){
     }
     if(own(tombstones,id))return deny('deleted-id');
     const nextRows={...rows},nextTombstones={...tombstones};
-    if(kind==='create'){
-      if(own(rows,id))return deny('record-conflict');
-      const assignment=selectedAssignment(room,intent,null,author);if(!assignment)return deny('unreviewed-assignment');
-      const row={id,...values,...assignment,relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',revision:1,createdAt:now,createdBy:author,updatedAt:now,updatedBy:author};
-      const problem=overlapProblem(rows,row,intent.overlapApproval);if(problem)return deny(problem);
-      nextRows[id]={...row,lastChange:activity(null,row)};
-    }else{
+    if(kind==='delete'){
       const before=own(rows,id)?rows[id]:null;
       if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-schedule');
       if(!standalone(before,id))return deny('unreviewed-schedule');
-      if(kind==='delete'){
-        if(!createdHere(allWrites,id)||Object.keys(before).some(k=>!createdFields.has(k)))return deny('unreviewed-schedule');
-        if(hasDependency(room,rows,id))return deny('dependent-schedule');
-        delete nextRows[id];nextTombstones[id]=rev;
-      }else{
-        const assignment=selectedAssignment(room,intent,before,author);if(!assignment)return deny('unreviewed-assignment');
-        if(fields.every(k=>before[k]===values[k])&&before.assignee===assignment.assignee&&before.category===assignment.category)return deny('no-change');
-        const after={...before,...values,...assignment,revision:rev,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),updatedBy:author};
-        if(before.startAt!==after.startAt||before.endAt!==after.endAt||before.assignee!==after.assignee||own(intent,'overlapApproval')){const problem=overlapProblem(rows,{...after,id},intent.overlapApproval);if(problem)return deny(problem);}
-        nextRows[id]={...after,lastChange:activity(before,after)};
-      }
+      if(!createdHere(allWrites,id)||Object.keys(before).some(k=>!createdFields.has(k)))return deny('unreviewed-schedule');
+      if(hasDependency(room,rows,id))return deny('dependent-schedule');
+      delete nextRows[id];nextTombstones[id]=rev;
+    }else{
+      const draft=prepareScheduleCandidate(rows,room.internal?.meta,intent,uid,author,values);
+      if(draft.action==='deny')return draft;
+      const {before,assignment,candidate,checkOverlap}=draft;
+      if(checkOverlap){const problem=overlapProblem(rows,candidate,intent.overlapApproval);if(problem)return deny(problem);}
+      const after=before?{...before,...values,...assignment,revision:rev,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),updatedBy:author}:
+        {...candidate,relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',createdAt:now,createdBy:author,updatedAt:now,updatedBy:author};
+      nextRows[id]={...after,lastChange:activity(before,after)};
     }
     return {action:'commit',scheduleId:id,revision:rev,room:{...room,shared:{...shared,schedules:nextRows},operations:{...operations,scheduleWrites:{...allWrites,[uid]:{...writes,[requestId]:{kind,scheduleId:id,revision:rev,digest,authorUid:uid,committedAt:now}}},...(kind==='delete'?{scheduleTombstones:nextTombstones}:{})}}};
   }catch{return deny('invalid-room-or-intent');}
