@@ -107,7 +107,11 @@
             <div id="formalTaskActions" hidden>
               <label for="formalTaskSelect">編集する共有タスク</label>
               <select id="formalTaskSelect" disabled></select>
-              <button id="formalTaskEdit" type="button" class="secondary" disabled>タスクを編集</button>
+              <div class="actions editor-actions">
+                <button id="formalTaskEdit" type="button" class="secondary" disabled>タスクを編集</button>
+                <button id="formalTaskAdd" type="button" class="text-button" disabled>タスクを作成</button>
+                <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
+              </div>
             </div>
             <label for="formalTodoSelect">本人のToDo</label>
             <select id="formalTodoSelect" disabled></select>
@@ -120,6 +124,8 @@
               <h4 id="formalEditHeading"></h4>
               <label id="formalEditTextLabel" for="formalEditText">件名</label>
               <input id="formalEditText" required maxlength="120" disabled>
+              <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
+              <select id="formalEditTaskState" hidden disabled></select>
               <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
               <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
               <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>

@@ -43,6 +43,23 @@ export function installFormalUiFixture(win=window){
         if(scope.role==='viewer')return {status:'forbidden'};
         const row=tasks.find(r=>r.id===command.taskKey);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
         Object.assign(row,{title:command.title,description:command.description,revision:row.revision+1});result={status:'updated',taskKey:row.id,revision:row.revision};
+      }else if(route==='task-lifecycle'){
+        if(scope.role==='viewer')return {status:'forbidden'};
+        if(command.kind==='create'){
+          const id='formalTask_'+command.requestId.split('-').at(-1).padStart(64,'0');
+          const row={id,title:command.title,description:command.description,revision:1,lifecycleStatus:'未着手'};
+          tasks.push(row);result={status:'applied',taskKey:id,revision:1};
+        }else{
+          const row=tasks.find(r=>r.id===command.taskKey);
+          if(!row||!row.lifecycleStatus||row.revision!==command.expectedRevision)return {status:'conflict'};
+          const revision=row.revision+1;
+          if(command.kind==='delete'){
+            if(!/^formalTask_[0-9a-f]{64}$/.test(row.id))return {status:'conflict'};
+            tasks.splice(tasks.indexOf(row),1);
+          }else if(command.kind==='status'&&command.status!==row.lifecycleStatus)Object.assign(row,{lifecycleStatus:command.status,revision});
+          else return {status:'invalid-request'};
+          result={status:'applied',taskKey:row.id,revision};
+        }
       }else{
         const rows=todos[scope.uid];let row=rows.find(r=>r.id===command.todoId);
         if(command.kind==='create'){row={id:'formalTodo_'+'a'.repeat(64),text:command.text,memo:command.memo,completed:command.completed,revision:1};rows.push(row);result={status:'applied',todoId:row.id,revision:1};}

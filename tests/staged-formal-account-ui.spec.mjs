@@ -123,3 +123,47 @@ test('same UID authority revalidation retains an open editor draft',async({page}
 test('late save completion cannot restore an earlier account editor or private rows',async({page})=>{
  await login(page);await bound(page);await openTodo(page);await el(page,'formalEditText').fill('Old private input');await page.evaluate(()=>fixture.pauseWrite());await el(page,'formalEditSave').click();await expect(el(page,'formalEditSave')).toBeDisabled();await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'formalTodos')).toContainText('Bob only');await page.evaluate(()=>fixture.resumeWrite());await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditText')).toHaveValue('');await expect(el(page,'formalTodos')).not.toContainText('Old private input');expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
 });
+
+const addLifecycleTask=async(page,title='Synthetic lifecycle task')=>{
+ await el(page,'formalTaskAdd').click();await el(page,'formalEditText').fill(title);await el(page,'formalEditDetail').fill('Preserved body');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalTasks')).toContainText(title+' / 未着手');await expect(el(page,'formalEditForm')).toBeHidden();
+ const key=await page.evaluate(title=>Array.from(document.querySelectorAll('#formalTaskSelect option')).find(o=>o.textContent===title)?.value,title);
+ expect(key).toMatch(/^formalTask_[0-9a-f]{64}$/);return key;
+};
+const openLifecycleState=async(page,key)=>{
+ await el(page,'formalTaskSelect').selectOption(key);await el(page,'formalTaskStatus').click();await expect(el(page,'formalEditTaskState')).toBeVisible();
+};
+test('shared lifecycle creates, completes and reopens with exact displayed revision and leaves legacy edit intact',async({page})=>{
+ await login(page);await bound(page);await expect(el(page,'formalTaskStatus')).toBeDisabled();
+ const key=await addLifecycleTask(page);await openLifecycleState(page,key);await expect(el(page,'formalEditTaskState')).toHaveValue('未着手');await expect(el(page,'formalEditSave')).toBeDisabled();await expect(el(page,'formalEditText')).toBeDisabled();
+ await el(page,'formalEditTaskState').selectOption('完了');await el(page,'formalEditDetail').fill('Completion memo');await el(page,'formalEditSave').click();await expect(el(page,'formalTasks')).toContainText('Synthetic lifecycle task / 完了');
+ await openLifecycleState(page,key);await el(page,'formalEditTaskState').selectOption('対応中');await expect(el(page,'formalEditDetail')).toBeHidden();await el(page,'formalEditSave').click();await expect(el(page,'formalTasks')).toContainText('Synthetic lifecycle task / 対応中');
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes.map(w=>w.route)).toEqual(['task-lifecycle','task-lifecycle','task-lifecycle']);
+ expect(writes.map(w=>w.intent)).toEqual([{kind:'create',requestId:'fixture-1',title:'Synthetic lifecycle task',description:'Preserved body'},{kind:'status',requestId:'fixture-2',taskKey:key,expectedRevision:1,status:'完了',completedMemo:'Completion memo'},{kind:'status',requestId:'fixture-3',taskKey:key,expectedRevision:2,status:'対応中',completedMemo:''}]);
+ await el(page,'formalTaskSelect').selectOption(key);await el(page,'formalTaskEdit').click();await expect(el(page,'formalEditDetail')).toHaveValue('Preserved body');
+});
+test('staged task deletion requires confirmation and never treats a server conflict as success',async({page})=>{
+ await login(page);await bound(page);const key=await addLifecycleTask(page);await openLifecycleState(page,key);
+ page.once('dialog',dialog=>dialog.dismiss());await el(page,'formalEditDelete').click();expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+ await page.evaluate(()=>fixture.setWriteResult('conflict'));page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('競合');await expect(el(page,'formalTasks')).toContainText('Synthetic lifecycle task');await expect(el(page,'formalEditSave')).toBeDisabled();
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditCancel').click();await page.evaluate(()=>fixture.setWriteResult(null));await openLifecycleState(page,key);
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalTasks')).not.toContainText('Synthetic lifecycle task');await expect(el(page,'formalTasks')).toContainText('Shared task');
+ expect((await page.evaluate(()=>fixture.writes)).at(-1).intent).toEqual({kind:'delete',requestId:'fixture-3',taskKey:key,expectedRevision:1});
+});
+test('viewer cannot open shared lifecycle operations and legacy tasks remain outside status operations',async({page})=>{
+ await login(page);await bound(page);await el(page,'formalTaskSelect').selectOption('task-a');await expect(el(page,'formalTaskStatus')).toBeDisabled();
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await expect(el(page,'formalTaskAdd')).toBeHidden();await expect(el(page,'formalTaskStatus')).toBeHidden();expect(await page.evaluate(()=>fixture.writes.length)).toBe(0);
+});
+test('unknown lifecycle write retains immutable command and never duplicates request ID on retry',async({page})=>{
+ await login(page);await bound(page);await el(page,'formalTaskAdd').click();await el(page,'formalEditText').fill('Retry lifecycle');
+ await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditText')).toBeDisabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalTasks')).toContainText('Retry lifecycle / 未着手');const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+});
+test('late shared lifecycle ACK after account switch does not restore the former editor',async({page})=>{
+ await login(page);await bound(page);await el(page,'formalTaskAdd').click();await el(page,'formalEditText').fill('Former editor');await page.evaluate(()=>fixture.pauseWrite());await el(page,'formalEditSave').click();await expect(el(page,'formalEditSave')).toBeDisabled();
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeWrite());await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditText')).toHaveValue('');await expect(el(page,'formalTaskAdd')).toBeHidden();expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('lifecycle editor and actions fit narrow phone widths and desktop',async({page})=>{
+ await login(page);await bound(page);const key=await addLifecycleTask(page);await openLifecycleState(page,key);await el(page,'formalEditTaskState').selectOption('完了');
+ for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
+});

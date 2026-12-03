@@ -95,9 +95,20 @@ try{
   await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
   await edit('formalTaskSelect').selectOption('sample');await edit('formalTaskEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic existing task body');
   reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
+  // Actual formal browser lifecycle through the trusted HTTP and room transaction.
+  await expect(edit('formalTaskStatus')).toBeDisabled();
+  await edit('formalTaskAdd').click();await edit('formalEditText').fill('Synthetic browser lifecycle');await edit('formalEditDetail').fill('Synthetic lifecycle body');await edit('formalEditSave').click();
+  await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle / 未着手',{timeout:15000});
+  await edit('formalTaskSelect').selectOption({label:'Synthetic browser lifecycle'});await edit('formalTaskStatus').click();await expect(edit('formalEditTaskState')).toHaveValue('未着手');
+  await edit('formalEditTaskState').selectOption('完了');await edit('formalEditDetail').fill('Synthetic completion memo');await edit('formalEditSave').click();await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle / 完了',{timeout:15000});
+  await edit('formalTaskSelect').selectOption({label:'Synthetic browser lifecycle'});await edit('formalTaskStatus').click();await edit('formalEditTaskState').selectOption('対応中');await expect(edit('formalEditDetail')).toBeHidden();await edit('formalEditSave').click();await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle / 対応中',{timeout:15000});
+  await edit('formalTaskSelect').selectOption({label:'Synthetic browser lifecycle'});await edit('formalTaskStatus').click();
+  reopened.once('dialog',dialog=>dialog.dismiss());await edit('formalEditDelete').click();await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle');
+  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
+  console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_BROWSER_EMULATOR_PASSED: demo only');
   await edit('signOut').click();await expectLogin(reopened);
   await loginAs(reopened,'bob@example.invalid','Demo-Only-B!580');
-  await expect(edit('formalTaskEdit')).toBeHidden();
+  await expect(edit('formalTaskEdit')).toBeHidden();await expect(edit('formalTaskAdd')).toBeHidden();await expect(edit('formalTaskStatus')).toBeHidden();
   await edit('formalTodoSelect').selectOption('sample-bob');await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic Bob memo');
   await edit('formalEditCompleted').check();await edit('formalEditSave').click();await expect(edit('formalTodos')).toContainText('完了 Synthetic Bob ToDo',{timeout:15000});
   await edit('formalTodoAdd').click();await edit('formalEditText').fill('Synthetic browser ToDo');await edit('formalEditDetail').fill('Synthetic browser memo');await edit('formalEditSave').click();
