@@ -28,6 +28,37 @@ try{
   // Actual OOB application was covered by the preceding SDK emulator scenario.
   await preview.setDemoEmailVerifiedForTest('bob',true);await el('checkVerification').click();await bound();await expect(el('displayName')).toHaveText('職員B');await expect(el('role')).toHaveText('閲覧者');
   await el('switchAccount').click();await authPanel();await login('alice@example.invalid','Demo-Only-A!580',true);await bound();
-  await page.close();const restored=await context.newPage();await restored.goto(preview.formalUrl);await expect(restored.locator('#privatePanel')).toBeVisible({timeout:15000});await expect(restored.locator('#displayName')).toHaveText('職員A');await restored.locator('#signOut').click();await expect(restored.locator('#authPanel')).toBeVisible({timeout:15000});
+  await page.close();const restored=await context.newPage();await restored.goto(preview.formalUrl);await expect(restored.locator('#privatePanel')).toBeVisible({timeout:15000});await expect(restored.locator('#displayName')).toHaveText('職員A');
+  // Actual SDK local persistence synchronizes a second tab. A shared logout
+  // removes its private DOM; an already signed-out peer acknowledges completion.
+  const peer=await context.newPage();await peer.goto(preview.formalUrl);
+  const expectBound=target=>expect(target.locator('#privatePanel')).toBeVisible({timeout:15000});
+  const expectLogin=target=>expect(target.locator('#authPanel')).toBeVisible({timeout:15000});
+  const loginAs=async(target,email,password,remember=false)=>{await target.locator('#formalEmail').fill(email);await target.locator('#rememberAccount').setChecked(remember);await target.locator('#password').fill(password);await target.locator('#signIn').click();await expectBound(target);};
+  await expectBound(peer);await peer.locator('#draft').fill('Synthetic private draft');
+  await restored.locator('#signOut').click();await expectLogin(restored);await expectLogin(peer);
+  await expect(peer.locator('#draft')).toHaveValue('');await expect(peer.locator('#displayName')).toHaveText('-');
+  // Session persistence is per-tab. The same browser fence must still hide
+  // the independently signed-in peer until that peer confirms its own logout.
+  await loginAs(restored,'alice@example.invalid','Demo-Only-A!580');
+  await loginAs(peer,'bob@example.invalid','Demo-Only-B!580');
+  await peer.locator('#draft').fill('Synthetic peer draft');
+  await restored.locator('#signOut').click();await expectLogin(restored);
+  await expect(peer.locator('#offlinePanel')).toBeVisible({timeout:15000});await expect(peer.locator('#privatePanel')).toBeHidden();await expect(peer.locator('#draft')).toHaveValue('');
+  await peer.locator('#lockedSignOut').click();await expectLogin(peer);await expectLogin(restored);
+  // A page entering back-forward cache is locked synchronously. The event
+  // simulation checks this contract, not an actual browser cache admission.
+  await loginAs(restored,'alice@example.invalid','Demo-Only-A!580',true);
+  await restored.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(restored.locator('#privatePanel')).toBeHidden();await expect(restored.locator('#displayName')).toHaveText('-');
+  await restored.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));await expectBound(restored);
+  // Synthetic interruption after durable intent write but before SDK logout.
+  // Close every tab and reopen with the actual remembered credential still saved.
+  await peer.evaluate(()=>localStorage.setItem('wb-formal-logout-v2:demo-task-kanri-v568:intent',crypto.randomUUID()));
+  await expect(restored.locator('#privatePanel')).toBeHidden();await restored.close();await peer.close();
+  const reopened=await context.newPage();await reopened.goto(preview.formalUrl);
+  await expect(reopened.locator('#offlinePanel')).toBeVisible({timeout:15000});await expect(reopened.locator('#status')).toContainText('ログアウトは未確認');await expect(reopened.locator('#privatePanel')).toBeHidden();
+  await reopened.locator('#lockedSignOut').click();await expectLogin(reopened);
+  console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');
   assert.deepEqual(blocked,[]);await context.close();console.log('FORMAL_BROWSER_UI_AUTH_EMULATOR_PASSED: demo only');
 }finally{await browser?.close();await preview.close();}

@@ -99,7 +99,11 @@ export function mountFormalAccountUi({document,window,roomId,...adapters}={}){
   });
   on(ui.togglePassword,'click',()=>{if(busy)return;const show=ui.password.type==='password';ui.password.type=show?'text':'password';ui.togglePassword.setAttribute('aria-pressed',String(show));});
   on(ui.formalEmail,'change',clearPassword);
-  on(window,'blur',mask);on(window,'pagehide',mask);
+  on(window,'blur',mask);
+  // Before a page can enter the back-forward cache, purge its private DOM and
+  // invalidate in-flight reads. Returning always requires a fresh authority check.
+  on(window,'pagehide',()=>{clearPrivate();ui.formalEmail.value='';ui.rememberAccount.checked=false;session.pause();});
+  on(window,'pageshow',()=>{void session.resume();});
   on(document,'visibilitychange',()=>{if(document.hidden)mask();});
   on(ui.requestReset,'click',()=>{
     if(busy||!loginReasons.has(snapshot.reason))return;

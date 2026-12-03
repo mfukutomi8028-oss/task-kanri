@@ -10,10 +10,10 @@ function storage(){const data=new Map();return {data,getItem:k=>data.get(k)??nul
 function guard(store){assert.equal(typeof sessionModule.createTabLogoutGuard,'function');return sessionModule.createTabLogoutGuard(store,'demo-task-kanri-v568');}
 function fixture({initial=null,logoutGuard,verified=true,provider='password'}={}){
   const auth={currentUser:initial};let authEvent,connectionEvent,credential=u=>token(u,verified,provider),logout=async()=>{auth.currentUser=null;authEvent(null);},reset=async()=>{},send=async()=>{},reload=async()=>{};
-  const calls=[],reads=[];
+  const calls=[],reads=[];let holdRead=async()=>{},clears=0;
   const sdk={browserSessionPersistence:Symbol('session'),browserLocalPersistence:Symbol('local'),onIdTokenChanged(a,next){authEvent=next;return ()=>{};},getIdTokenResult:async(u,force)=>{calls.push(['token',u.uid,force]);return credential(u);},setPersistence:async(a,p)=>{calls.push(['persistence',p]);},signInWithEmailAndPassword:async(a,email)=>{calls.push(['login',email]);auth.currentUser=user();authEvent(auth.currentUser);return {user:auth.currentUser};},signOut:async()=>{calls.push(['logout']);await logout();},sendPasswordResetEmail:async(a,email)=>{assert.equal(a,auth);calls.push(['reset',email]);await reset();},sendEmailVerification:async u=>{calls.push(['verify',u.uid]);await send();},reload:async u=>{calls.push(['reload',u.uid]);await reload();}};
-  const session=sessionModule.createStagedBrowserAccountSession({auth,sdk,logoutGuard,readAccess:async({uid,roomId})=>{reads.push(uid);return {uid,roomId,approved:true,role:'editor',displayName:'Member'};},watchAccess:()=>()=>{},watchConnection:next=>{connectionEvent=next;return ()=>{};},clearPrivateState:()=>{}});
-  return {session,auth,calls,reads,sdk,setCredential:fn=>{credential=fn;},setLogout:fn=>{logout=fn;},setReset:fn=>{reset=fn;},setSend:fn=>{send=fn;},setReload:fn=>{reload=fn;},change:u=>{auth.currentUser=u;authEvent(u);},connect:v=>connectionEvent(v),async ready(){await session.setRoom('room-a');authEvent(auth.currentUser);connectionEvent(true);await tick();}};
+  const session=sessionModule.createStagedBrowserAccountSession({auth,sdk,logoutGuard,readAccess:async({uid,roomId})=>{reads.push(uid);await holdRead();return {uid,roomId,approved:true,role:'editor',displayName:'Member'};},watchAccess:()=>()=>{},watchConnection:next=>{connectionEvent=next;return ()=>{};},clearPrivateState:()=>{clears++;}});
+  return {session,auth,calls,reads,sdk,clears:()=>clears,holdRead:fn=>{holdRead=fn;},setCredential:fn=>{credential=fn;},setLogout:fn=>{logout=fn;},setReset:fn=>{reset=fn;},setSend:fn=>{send=fn;},setReload:fn=>{reload=fn;},change:u=>{auth.currentUser=u;authEvent(u);},connect:v=>connectionEvent(v),async ready(){await session.setRoom('room-a');authEvent(auth.currentUser);connectionEvent(true);await tick();}};
 }
 const request=(f,email='alice@example.invalid')=>f.session.requestPasswordReset(email);
 const verify=f=>f.session.requestEmailVerification();
@@ -51,4 +51,82 @@ test('email verification check reloads current user and refreshes token before b
 });
 test('late verification request completion after logout never reports success or rebinds the old user',async()=>{
  const f=fixture({initial:user(),verified:false});await f.ready();const slow=deferred();f.setSend(()=>slow.promise);const p=verify(f);await tick();const leaving=f.session.signOut();assert.equal(f.session.getSnapshot().status,'locked');slow.resolve();assert.notEqual((await p).status,'verification-requested');assert.equal((await leaving).status,'signed-out');assert.equal(f.auth.currentUser,null);assert.equal(f.session.getSnapshot().status,'locked');await f.session.dispose();
+});
+
+// Separate tab storages, shared browser storage. Events are delivered explicitly
+// so missed, late and out-of-order notification cases can be tested independently.
+function browserGuards({exclusive}={}){
+ const shared=storage(),listeners=new Set();let count=0;
+ const open=(tab=storage(),scope='demo-task-kanri-v568')=>{
+  assert.equal(typeof sessionModule.createBrowserLogoutGuard,'function','browser logout fence absent');
+  const guard=sessionModule.createBrowserLogoutGuard({sharedStorage:shared,tabStorage:tab,scope,randomId:()=>('epoch_'+(++count)).padEnd(24,'x'),runExclusive:exclusive,watchChanges:(marker,listener)=>{
+    const entry={marker,listener};listeners.add(entry);return()=>listeners.delete(entry);
+  }});
+  return {tab,guard};
+ };
+ return {shared,open,notify(){for(const {listener} of [...listeners])listener();},subscriptions:()=>listeners.size};
+}
+test('failed logout stays pending across closed tabs; independent scope is not blocked',async()=>{
+ const b=browserGuards(),a=b.open(),f=fixture({initial:user(),logoutGuard:a.guard});await f.ready();assert.equal(f.session.getSnapshot().status,'bound');
+ f.setLogout(async()=>{throw Error('SDK failure');});assert.equal((await f.session.signOut()).status,'logout-pending');await f.session.dispose();
+ const reopened=b.open(),g=fixture({initial:user(),logoutGuard:reopened.guard});await g.ready();assert.equal(g.session.getSnapshot().reason,'logout-pending');assert.deepEqual(g.reads,[]);
+ const unrelated=fixture({initial:user(),logoutGuard:b.open(storage(),'other-demo').guard});await unrelated.ready();assert.equal(unrelated.session.getSnapshot().status,'bound');
+ assert.equal((await g.session.signOut()).status,'signed-out');assert.equal(reopened.guard.isPending(),false);await g.session.dispose();await unrelated.session.dispose();assert.equal(b.subscriptions(),0);
+});
+test('peer logout event purges current identity and cannot be cleared by another tab success',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({initial:user(),logoutGuard:c.guard});await f.ready();await g.ready();const before=g.clears();
+ const hold=deferred();f.setLogout(async()=>{await hold.promise;f.change(null);});const leaving=f.session.signOut();b.notify();assert.equal(g.session.getSnapshot().reason,'logout-pending');assert.ok(g.clears()>before);hold.resolve();assert.equal((await leaving).status,'signed-out');b.notify();
+ await g.session.refresh();assert.equal(g.session.getSnapshot().reason,'logout-pending');assert.equal((await g.session.signIn({email:'bob@example.invalid',password:'fake'})).status,'logout-pending');
+ assert.equal((await g.session.signOut()).status,'signed-out');await f.session.dispose();await g.session.dispose();assert.equal(b.subscriptions(),0);
+});
+test('missed storage event cannot rebind a stale in-flight protected read',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({initial:user(),logoutGuard:c.guard});await f.ready();await g.ready();
+ const held=deferred();g.holdRead(()=>held.promise);const pending=g.session.refresh();await tick();await f.session.signOut(); // intentionally omit notify
+ held.resolve();await pending;assert.equal(g.session.getSnapshot().reason,'logout-pending');await f.session.dispose();await g.session.dispose();
+});
+test('same-tab reload detects an entire peer logout cycle even when notification was missed',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({initial:user(),logoutGuard:c.guard});await f.ready();await g.ready();await g.session.dispose();await f.session.signOut();
+ const reload=fixture({initial:user(),logoutGuard:b.open(c.tab).guard});await reload.ready();assert.equal(reload.session.getSnapshot().reason,'logout-pending');assert.deepEqual(reload.reads,[]);await reload.session.dispose();await f.session.dispose();
+});
+test('late logout completion cannot clear a newer pending browser logout',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({initial:user(),logoutGuard:c.guard});await f.ready();await g.ready();const held=deferred();f.setLogout(async()=>{await held.promise;f.change(null);});const pending=f.session.signOut();
+ g.setLogout(async()=>{throw Error('failure');});assert.equal((await g.session.signOut()).status,'logout-pending');const newer=[...b.shared.data.values()];held.resolve();assert.equal((await pending).status,'logout-pending');assert.deepEqual([...b.shared.data.values()],newer);assert.equal(b.open().guard.isPending(),true);await f.session.dispose();await g.session.dispose();
+});
+test('unreadable or corrupt shared marker fails closed and explicit confirmed logout recovers corruption',async()=>{
+ const b=browserGuards(),a=b.open();const f=fixture({initial:user(),logoutGuard:a.guard});await f.ready();assert.equal(f.session.getSnapshot().status,'bound');
+ a.guard.markPending();const marker=[...b.shared.data.keys()][0];b.shared.setItem(marker,'invalid-marker');await f.session.refresh();assert.equal(f.session.getSnapshot().reason,'logout-pending');assert.equal((await f.session.signOut()).status,'signed-out');assert.equal(b.open().guard.isPending(),false);
+ b.shared.getItem=()=>{throw Error('denied');};const g=fixture({initial:user(),logoutGuard:b.open().guard});await g.ready();assert.equal(g.session.getSnapshot().reason,'logout-pending');assert.deepEqual(g.reads,[]);await f.session.dispose();await g.session.dispose();
+});
+test('browser marker has no account or credential and confirmed logout permits a fresh tab',async()=>{
+ const b=browserGuards(),a=b.open(),f=fixture({initial:user(),logoutGuard:a.guard});await f.ready();await f.session.signOut();assert.equal(a.guard.isPending(),false);assert.equal(b.open().guard.isPending(),false);
+ const serialized=JSON.stringify([...b.shared.data,...a.tab.data]);assert.doesNotMatch(serialized,/alice|synthetic-token|Member|@/);assert.equal(b.shared.data.size,2);await f.session.dispose();
+});
+test('missed peer logout during persistence setup prevents a password sign-in',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({logoutGuard:c.guard});await f.ready();await g.ready();
+ const held=deferred();g.sdk.setPersistence=()=>held.promise;const pending=g.session.signIn({email:'bob@example.invalid',password:'fake'});await tick();await f.session.signOut();held.resolve();assert.equal((await pending).status,'logout-pending');assert.equal(g.calls.filter(c=>c[0]==='login').length,0);await f.session.dispose();await g.session.dispose();
+});
+test('a peer logout invalidates delayed credential login even if SDK returns a user',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({logoutGuard:c.guard});await f.ready();await g.ready();
+ const held=deferred(),login=g.sdk.signInWithEmailAndPassword;g.sdk.signInWithEmailAndPassword=async(...args)=>{await held.promise;return login(...args);};
+ const pending=g.session.signIn({email:'bob@example.invalid',password:'fake'});await tick();await f.session.signOut();held.resolve();assert.equal((await pending).status,'logout-pending');assert.equal(g.session.getSnapshot().status,'locked');assert.deepEqual(g.reads,[]);await f.session.dispose();await g.session.dispose();
+});
+function serializedOperations(){let tail=Promise.resolve();return operation=>{const next=tail.then(operation);tail=next.catch(()=>{});return next;};}
+test('serialized logout waits for a peer login to finish and removes its late credential',async()=>{
+ const b=browserGuards({exclusive:serializedOperations()}),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({logoutGuard:c.guard});await f.ready();await g.ready();const held=deferred(),login=g.sdk.signInWithEmailAndPassword;g.sdk.signInWithEmailAndPassword=async(...args)=>{await held.promise;return login(...args);};
+ const pending=g.session.signIn({email:'bob@example.invalid',password:'fake',remember:true});await tick();const leaving=f.session.signOut();b.notify();await tick();assert.equal(f.calls.filter(c=>c[0]==='logout').length,0);assert.equal(b.open().guard.isPending(),true);
+ held.resolve();assert.equal((await pending).status,'logout-pending');assert.equal(g.auth.currentUser,null);assert.equal((await leaving).status,'signed-out');assert.equal(f.auth.currentUser,null);assert.equal(b.open().guard.isPending(),false);await f.session.dispose();await g.session.dispose();
+});
+test('failed cleanup of a late peer login keeps a newer durable intent and blocks reopening',async()=>{
+ const b=browserGuards({exclusive:serializedOperations()}),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({logoutGuard:c.guard});await f.ready();await g.ready();const held=deferred(),login=g.sdk.signInWithEmailAndPassword;g.sdk.signInWithEmailAndPassword=async(...args)=>{await held.promise;return login(...args);};g.setLogout(async()=>{throw Error('cleanup unavailable');});
+ const pending=g.session.signIn({email:'bob@example.invalid',password:'fake',remember:true});await tick();const leaving=f.session.signOut();held.resolve();assert.equal((await pending).status,'logout-pending');assert.equal((await leaving).status,'logout-pending');assert.equal(b.open().guard.isPending(),true);await f.session.dispose();await g.session.dispose();
+});
+test('unavailable browser lock fails closed without invoking SDK mutation',async()=>{
+ const b=browserGuards({exclusive:async()=>{throw Error('lock unavailable');}}),f=fixture({logoutGuard:b.open().guard});await f.ready();assert.equal((await f.session.signIn({email:'alice@example.invalid',password:'fake'})).status,'sign-in-failed');assert.equal(f.calls.filter(c=>c[0]==='login').length,0);assert.equal((await f.session.signOut()).status,'logout-pending');assert.equal(f.calls.filter(c=>c[0]==='logout').length,0);assert.equal(b.open().guard.isPending(),true);await f.session.dispose();
+});
+test('page suspension purges private state and invalidates an in-flight read until explicit resume',async()=>{
+ const f=fixture({initial:user()});await f.ready();const before=f.clears(),held=deferred();f.holdRead(()=>held.promise);const pending=f.session.refresh();await tick();assert.equal(typeof f.session.pause,'function');f.session.pause();assert.equal(f.session.getSnapshot().status,'locked');assert.ok(f.clears()>before);held.resolve();await pending;assert.equal(f.session.getSnapshot().status,'locked');const readCount=f.reads.length;await f.session.refresh();assert.equal(f.reads.length,readCount);await f.session.resume();assert.equal(f.session.getSnapshot().status,'bound');await f.session.dispose();
+});
+test('a peer with confirmed null SDK user returns to login after the shared logout finishes',async()=>{
+ const b=browserGuards(),a=b.open(),c=b.open(),f=fixture({initial:user(),logoutGuard:a.guard}),g=fixture({initial:user(),logoutGuard:c.guard});await f.ready();await g.ready();const held=deferred();f.setLogout(async()=>{await held.promise;f.change(null);});const leaving=f.session.signOut();b.notify();g.change(null);await tick();assert.equal(g.session.getSnapshot().reason,'logout-pending');
+ held.resolve();assert.equal((await leaving).status,'signed-out');b.notify();await tick();assert.equal(g.session.getSnapshot().reason,'signed-out');assert.equal(c.guard.isPending(),false);assert.equal(g.calls.filter(c=>c[0]==='logout').length,0);await f.session.dispose();await g.session.dispose();
 });

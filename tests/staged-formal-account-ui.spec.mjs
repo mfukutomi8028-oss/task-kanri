@@ -48,3 +48,11 @@ test('same UID refresh preserves draft, different UID clears even with the same 
 test('formal controls fit narrow phones and desktop',async({page})=>{
  for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);for(const id of ['formalEmail','password','togglePassword','requestReset','signIn'])expect((await el(page,id).boundingBox()).height).toBeGreaterThanOrEqual(44);}
 });
+
+test('pagehide removes private DOM until pageshow completes a fresh authority check',async({page})=>{
+ await login(page);await bound(page);await el(page,'draft').fill('synthetic private draft');
+ await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+ await expect(el(page,'privatePanel')).toBeHidden();await expect(el(page,'displayName')).toHaveText('-');await expect(el(page,'draft')).toHaveValue('');
+ await page.evaluate(()=>fixture.refresh());await expect(el(page,'privatePanel')).toBeHidden();
+ await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));await bound(page);await expect(el(page,'draft')).toHaveValue('');
+});
