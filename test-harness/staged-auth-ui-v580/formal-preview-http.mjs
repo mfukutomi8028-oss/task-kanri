@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
-import {stagedScheduleCreateKey,validStagedScheduleIntent} from '../../security/staged-schedule-write.mjs';
+import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor} from '../../security/staged-schedule-write.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
 // Sticky content supports 512 formatting runs plus up to 2000 UTF-16 units.
@@ -111,7 +111,9 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   const validDateTime=value=>validText(value,64)&&Number.isFinite(Date.parse(value));
   const schedules=projectRows(rawSchedules,(id,item)=>{
     if(!validDateTime(item.startAt)||!validDateTime(item.endAt))throw Error('Invalid schedule time');
-    return {...titled(id,item),startAt:item.startAt,endAt:item.endAt};
+    const row={...titled(id,item),startAt:item.startAt,endAt:item.endAt};
+    const editor=scope.canWriteShared?projectStagedScheduleEditor(item,id):null;
+    return editor?{...row,editor}:row;
   });
   const taskStarts=projectRows(rawStarts,(id,item)=>{
     const date=item.date;

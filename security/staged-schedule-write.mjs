@@ -24,6 +24,13 @@ export function validStagedScheduleIntent(intent){
 const standalone=(row,id)=>record(row)&&(!own(row,'id')||row.id===id)&&revision(row.revision)&&range(row)&&
   text(row.title,80,true)&&label(row.assignee)&&label(row.category)&&text(row.location,60)&&text(row.memo,1000)&&
   ['relatedTaskId','recurrenceSeriesId','recurrenceDate'].every(k=>row[k]==='');
+// Read projection shares the exact standalone eligibility used by the writer.
+// It is a presentation hint, not proof of deletion authority or availability.
+export function projectStagedScheduleEditor(row,id){
+  if(!standalone(row,id))return null;
+  const {revision,assignee,category,location,memo}=row;
+  return {revision,assignee,category,location,memo};
+}
 const createdFields=new Set(['id',...fields,'assignee','category','relatedTaskId','recurrenceSeriesId','recurrenceDate','revision','createdAt','createdBy','updatedAt','updatedBy','lastChange']);
 function createdHere(writes,id){
   return /^formalSchedule_[0-9a-f]{64}$/.test(id)&&Object.entries(writes).some(([uid,entries])=>safeKey(uid)&&record(entries)&&Object.entries(entries).some(([requestId,r])=>safeKey(requestId)&&record(r)&&r.kind==='create'&&r.authorUid===uid&&r.scheduleId===id&&r.revision===1&&id===stagedScheduleCreateKey(uid,requestId)));

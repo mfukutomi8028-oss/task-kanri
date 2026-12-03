@@ -209,13 +209,17 @@ try{
   const scheduleSaved=await read(schedulePath);
   assert.equal(scheduleSaved.assignee,'職員A');assert.equal(scheduleSaved.category,'その他');assert.equal(scheduleSaved.createdBy,'職員A');
   assert.equal(scheduleSaved.memo,scheduleCreate.memo);assert.equal(scheduleSaved.startAt,scheduleCreate.startAt);
-  assert.deepEqual((await readBoard(bob)).schedules.find(row=>row.id===scheduleId),{id:scheduleId,title:scheduleCreate.title,startAt:scheduleCreate.startAt,endAt:scheduleCreate.endAt});
+  const scheduleBasic={id:scheduleId,title:scheduleCreate.title,startAt:scheduleCreate.startAt,endAt:scheduleCreate.endAt};
+  assert.deepEqual((await readBoard(bob)).schedules.find(row=>row.id===scheduleId),scheduleBasic);
+  assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id===scheduleId),{...scheduleBasic,editor:{revision:1,assignee:'職員A',category:'その他',location:scheduleCreate.location,memo:scheduleCreate.memo}});
+  assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule'),{id:'sample-schedule',title:canonicalSample.title,startAt:canonicalSample.startAt,endAt:canonicalSample.endAt,editor:{revision:1,assignee:canonicalSample.assignee,category:canonicalSample.category,location:canonicalSample.location,memo:canonicalSample.memo}});
   const scheduleEdit={...scheduleCreate,kind:'update',requestId:'scheduleEditA',scheduleId,expectedRevision:1,title:'Synthetic changed schedule'};
   assert.deepEqual(await send('schedule-write',alice,{...scheduleEdit,expectedRevision:0},409),{status:'conflict'});
   assert.deepEqual(await send('schedule-write',alice,scheduleEdit,200),{status:'applied',scheduleId,revision:2});
   const scheduleEdited=await read(schedulePath);
   assert.equal(scheduleEdited.title,scheduleEdit.title);assert.equal(scheduleEdited.revision,2);
   assert.equal(scheduleEdited.createdAt,scheduleSaved.createdAt);assert.equal(scheduleEdited.assignee,scheduleSaved.assignee);
+  assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id===scheduleId),{...scheduleBasic,title:scheduleEdit.title,editor:{revision:2,assignee:'職員A',category:'その他',location:scheduleCreate.location,memo:scheduleCreate.memo}});
   const scheduleOldEdit={kind:'update',requestId:'scheduleEditOld',scheduleId:'sample-schedule',expectedRevision:1,title:canonicalSample.title,startAt:canonicalSample.startAt,endAt:canonicalSample.endAt,location:canonicalSample.location,memo:'Synthetic updated memo'};
   assert.deepEqual(await send('schedule-write',alice,scheduleOldEdit,200),{status:'applied',scheduleId:'sample-schedule',revision:2});
   const scheduleOldSaved=await read('shared/schedules/sample-schedule');
@@ -228,6 +232,8 @@ try{
   assert.ok(!(await readBoard(alice)).schedules.some(row=>row.id===scheduleId));
  }finally{await sampleScheduleRef.set(sampleSchedule);}
  assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
+ assert.equal((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule').editor,undefined);
+ console.log('FORMAL_ORIGIN_SCHEDULE_PROJECTION_EMULATOR_PASSED: demo only');
  console.log('FORMAL_ORIGIN_SCHEDULE_HTTP_EMULATOR_PASSED: demo only');
 
  // Standalone task lifecycle through the same trusted transaction boundary.
