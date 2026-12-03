@@ -14,7 +14,8 @@ const label = value => typeof value === 'string' && value.length > 0 && value.le
 const fields = {
   create: ['kind','requestId','text','memo','completed'],
   update: ['kind','requestId','todoId','expectedRevision','text','memo','completed'],
-  delete: ['kind','requestId','todoId','expectedRevision']
+  delete: ['kind','requestId','todoId','expectedRevision'],
+  reorder: ['kind','requestId','todoId','expectedRevision','direction','baseline']
 };
 
 export function validPersonalTodoIntent(intent) {
@@ -23,9 +24,56 @@ export function validPersonalTodoIntent(intent) {
   const allowed = fields[intent.kind];
   if (Reflect.ownKeys(intent).length !== allowed.length || !allowed.every(key=>own(intent,key))) return false;
   if (intent.kind !== 'create' && (!todoKey(intent.todoId) || !revision(intent.expectedRevision))) return false;
+  if (intent.kind==='reorder') return validReorder(intent);
   return intent.kind === 'delete' || (typeof intent.text === 'string' && intent.text.trim().length > 0
     && intent.text.trim().length <= TODO_MAX_LENGTH && typeof intent.memo === 'string'
     && intent.memo.trim().length <= TODO_MEMO_MAX_LENGTH && typeof intent.completed === 'boolean');
+}
+
+// Use the visible active segment as the optimistic concurrency baseline. The
+// server derives the actual neighbor and orders; the browser never writes ranks.
+function validReorder(intent) {
+  const {baseline,direction,todoId,expectedRevision}=intent;
+  if (!['up','down'].includes(direction)||!Array.isArray(baseline)||baseline.length<2||baseline.length>500) return false;
+  const ids=new Set(); let source=-1;
+  for (const [index,entry] of baseline.entries()) {
+    if (!Array.isArray(entry)||entry.length!==2||!todoKey(entry[0])||!revision(entry[1])||ids.has(entry[0])) return false;
+    ids.add(entry[0]);
+    if (entry[0]===todoId) { if (entry[1]!==expectedRevision) return false; source=index; }
+  }
+  return source>=0&&source+(direction==='up'?-1:1)>=0&&source+(direction==='up'?-1:1)<baseline.length;
+}
+const compareTodoOrder=(a,b)=>a.order-b.order||(a.createdAt??0)-(b.createdAt??0)||a.id.localeCompare(b.id)||(a.id<b.id?-1:a.id>b.id?1:0);
+function reorderActiveTodos(todos,deleted,uid,intent,now) {
+  const rows=[];
+  const entries=Object.entries(todos);
+  if (entries.length>500) return deny('unreviewed-collection-size');
+  for (const [id,item] of entries) {
+    if (!todoKey(id)||!record(item)||item.id!==id||item.ownerUid!==uid||own(deleted,id)||typeof item.completed!=='boolean') return deny('unmigrated-record');
+    if (item.completed) continue;
+    if (!revision(item.revision)||!Number.isFinite(item.order)||Math.abs(item.order)>Number.MAX_SAFE_INTEGER||
+        (own(item,'createdAt')&&(!Number.isSafeInteger(item.createdAt)||item.createdAt<0))) return deny('unmigrated-record');
+    rows.push(item);
+  }
+  rows.sort(compareTodoOrder);
+  if (rows.length!==intent.baseline.length||rows.some((row,i)=>row.id!==intent.baseline[i][0]||row.revision!==intent.baseline[i][1])) return deny('stale-or-foreign-todo');
+  const index=rows.findIndex(row=>row.id===intent.todoId),neighbor=index+(intent.direction==='up'?-1:1);
+  const source=rows[index],target=rows[neighbor];
+  if (!source||!target) return deny('stale-or-foreign-todo');
+  const desired=[...rows]; [desired[index],desired[neighbor]]=[target,source];
+  // Normal case: only swap adjacent ranks. Ties may otherwise leave the
+  // visible order unchanged or move a third item; repair only this segment.
+  let ranks=new Map([[source.id,target.order],[target.id,source.order]]);
+  const swapped=rows.map(row=>({...row,order:ranks.get(row.id)??row.order})).sort(compareTodoOrder);
+  if (swapped.some((row,i)=>row.id!==desired[i].id)) ranks=new Map(desired.map((row,i)=>[row.id,i*1024]));
+  const next={...todos};
+  for (const [id,order] of ranks) {
+    const row=todos[id];
+    if (id!==source.id&&row.order===order) continue;
+    if (!revision(row.revision+1)) return deny('revision-exhausted');
+    next[id]={...row,order,revision:row.revision+1,updatedAt:Math.max(now,Number.isSafeInteger(row.updatedAt)?row.updatedAt:0)};
+  }
+  return {action:'reordered',todos:next};
 }
 
 export function planPersonalTodoWrite(room,intent,trusted) {
@@ -41,8 +89,11 @@ export function planPersonalTodoWrite(room,intent,trusted) {
     // The existing ToDo promotion contract limits its record key to 80 characters.
     const id=kind==='create' ? 'formalTodo_'+createHash('sha256').update(requestId).digest('hex') : intent.todoId;
     const nextRevision=kind==='create' ? 1 : intent.expectedRevision+1;
-    const text=kind==='delete' ? null : intent.text.trim(), memo=kind==='delete' ? null : intent.memo.trim();
-    const digest=createHash('sha256').update(JSON.stringify(['personal-todo-v1',kind,id,nextRevision,text,memo,kind==='delete'?null:intent.completed])).digest('hex');
+    const editsText=kind==='create'||kind==='update';
+    const text=editsText?intent.text.trim():null, memo=editsText?intent.memo.trim():null;
+    const payload=kind==='reorder'?['personal-todo-reorder-v1',kind,id,nextRevision,intent.direction,intent.baseline]:
+      ['personal-todo-v1',kind,id,nextRevision,text,memo,kind==='delete'?null:intent.completed];
+    const digest=createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     if (own(writes,requestId)) {
       const previous=writes[requestId];
       // Historical ACK only: replay must never recreate a later-deleted record.
@@ -51,8 +102,12 @@ export function planPersonalTodoWrite(room,intent,trusted) {
       return {action:'replayed',todoId:id,revision:nextRevision};
     }
     if (own(deleted,id)) return deny('deleted-id');
-    const nextTodos={...todos}, nextDeleted={...deleted};
-    if (kind==='create') {
+    let nextTodos={...todos};const nextDeleted={...deleted};
+    if (kind==='reorder') {
+      const reordered=reorderActiveTodos(todos,deleted,uid,intent,now);
+      if (reordered.action==='deny') return reordered;
+      nextTodos=reordered.todos;
+    } else if (kind==='create') {
       if (own(todos,id) || !label(identities[uid].displayName)) return deny('record-conflict');
       let order=0;
       const existing=Object.values(todos);
