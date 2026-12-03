@@ -55,18 +55,29 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
   const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy;
-  const activeTodos=rows=>rows?.todoReorderAvailable===true?rows.todos.filter(row=>!row.completed):[];
-  // Drag authority is only a UI hint. The trusted transaction checks the
-  // immutable active-list baseline, source/target ownership and revisions.
-  const canDragTodos=()=>writableScope()&&!editor&&sameScope(boardState?.data,snapshot)&&boardState.data.todoDropAvailable===true&&activeTodos(boardState.data).length>=2;
+  // The server alone identifies the current Japan day and eligible rows.
+  // Keep completed-today and active commands disjoint, including retries.
+  function todoSegments(rows){
+    if(!Array.isArray(rows?.todos))return [];
+    const segments=[];
+    if(rows.todoReorderAvailable===true)segments.push({items:rows.todos.filter(row=>!row.completed),extra:{},drop:rows.todoDropAvailable===true});
+    if(typeof rows.todoCompletedReorderDay==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(rows.todoCompletedReorderDay))
+      segments.push({items:rows.todos.filter(row=>row.completed&&row.completedToday===true),extra:{segment:'completed-today',day:rows.todoCompletedReorderDay},drop:rows.todoCompletedDropAvailable===true});
+    return segments.filter(segment=>segment.items.length>=2);
+  }
+  const segmentFor=(rows,id)=>todoSegments(rows).find(segment=>segment.items.some(row=>row.id===id));
+  // These are UI hints, not write authority. The trusted transaction checks
+  // the exact segment/day, ordered baseline, ownership and revisions.
+  const draggableSegments=()=>writableScope()&&!editor&&sameScope(boardState?.data,snapshot)?todoSegments(boardState.data).filter(segment=>segment.drop):[];
+  const canDragTodo=id=>draggableSegments().some(segment=>segment.items.some(row=>row.id===id));
   const todoRows=()=>Array.from(ui.formalTodos.querySelectorAll('[data-formal-todo-id]'));
   function clearDropMarkers(){for(const row of todoRows())row.removeAttribute('data-formal-todo-drop');}
   function clearTodoDrag(){todoDrag=null;clearDropMarkers();}
   function renderTodoDrag(){
-    const allowed=canDragTodos(),active=new Set(allowed?activeTodos(boardState.data).map(row=>row.id):[]);
-    ui.formalTodoDragHint.hidden=!allowed;
-    if(!allowed)clearTodoDrag();
-    for(const row of todoRows())row.draggable=active.has(row.dataset.formalTodoId);
+    const allowed=new Set(draggableSegments().flatMap(segment=>segment.items.map(row=>row.id)));
+    ui.formalTodoDragHint.hidden=allowed.size===0;
+    if(todoDrag&&!allowed.has(todoDrag.id))clearTodoDrag();
+    for(const row of todoRows())row.draggable=allowed.has(row.dataset.formalTodoId);
   }
   function renderEditor(){
     const enabled=writableScope(),rows=boardState?.data,ready=enabled&&sameScope(rows,snapshot);
@@ -90,9 +101,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalTodoSelect.disabled=!ready||!!editor||!rows?.todos.length;
     ui.formalTodoEdit.disabled=ui.formalTodoSelect.disabled;
     ui.formalTodoAdd.disabled=!ready||!!editor;
-    const active=activeTodos(rows),selected=active.findIndex(row=>row.id===ui.formalTodoSelect.value);
+    const items=segmentFor(rows,ui.formalTodoSelect.value)?.items??[],selected=items.findIndex(row=>row.id===ui.formalTodoSelect.value);
     ui.formalTodoMoveUp.disabled=ui.formalTodoSelect.disabled||selected<=0;
-    ui.formalTodoMoveDown.disabled=ui.formalTodoSelect.disabled||selected<0||selected>=active.length-1;
+    ui.formalTodoMoveDown.disabled=ui.formalTodoSelect.disabled||selected<0||selected>=items.length-1;
     ui.formalEditForm.hidden=!open;
     const editing=open&&editor.state==='editing';
     const statusEdit=open&&editor.type==='task-status';
@@ -130,12 +141,13 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   function openTodoReorder(direction,placement=null){
     const rows=boardState?.data;
     if(!writableScope()||!sameScope(rows,snapshot)||editor)return;
-    const active=activeTodos(rows),id=placement?placement.id:ui.formalTodoSelect.value,index=active.findIndex(row=>row.id===id);
-    if(index<0)return;
+    const id=placement?placement.id:ui.formalTodoSelect.value,segment=segmentFor(rows,id);
+    if(!segment)return;
+    const items=segment.items,index=items.findIndex(row=>row.id===id);
     let move;
     if(placement){
-      if(!canDragTodos()||placement.board!==boardState||placement.scope!==snapshot||typeof placement.after!=='boolean')return;
-      const target=active.findIndex(row=>row.id===placement.targetId);
+      if(!canDragTodo(id)||placement.board!==boardState||placement.scope!==snapshot||typeof placement.after!=='boolean')return;
+      const target=items.findIndex(row=>row.id===placement.targetId);
       if(target<0||target===index)return;
       const destination=target-(index<target?1:0)+(placement.after?1:0);
       if(destination===index)return;
@@ -143,12 +155,12 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     }else{
       if(!['up','down'].includes(direction))return;
       const neighbor=index+(direction==='up'?-1:1);
-      if(neighbor<0||neighbor>=active.length)return;
+      if(neighbor<0||neighbor>=items.length)return;
       move={direction};
     }
-    const row=active[index],baseline=Object.freeze(active.map(item=>Object.freeze([item.id,item.revision])));
+    const row=items[index],baseline=Object.freeze(items.map(item=>Object.freeze([item.id,item.revision])));
     clearTodoDrag();todoSelection=id;
-    editor={scope:snapshot,type:'todo-reorder',route:'todo-write',id,revision:row.revision,state:'editing',pending:null,move:Object.freeze(move),baseline};
+    editor={scope:snapshot,type:'todo-reorder',route:'todo-write',id,revision:row.revision,state:'editing',pending:null,move:Object.freeze({...move,...segment.extra}),baseline};
     ui.formalEditHeading.textContent='個人ToDoの並べ替え';ui.formalEditTextLabel.textContent='ToDo';ui.formalEditText.value=row.text;
     ui.formalEditDetail.value='';ui.formalEditTaskState.value='';ui.formalEditCompleted.checked=false;ui.formalEditStatus.textContent='';
     renderEditor();void saveEditor();
@@ -361,9 +373,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   }
   function dropPlacement(event){
     const row=eventTodoRow(event),drag=todoDrag;
-    if(!drag||!canDragTodos()||drag.board!==boardState||drag.scope!==snapshot||!row?.draggable||!event.dataTransfer)return null;
-    const targetId=row.dataset.formalTodoId,active=activeTodos(boardState.data);
-    const source=active.findIndex(item=>item.id===drag.id),target=active.findIndex(item=>item.id===targetId);
+    if(!drag||!canDragTodo(drag.id)||drag.board!==boardState||drag.scope!==snapshot||!row?.draggable||!event.dataTransfer)return null;
+    const targetId=row.dataset.formalTodoId,items=segmentFor(boardState.data,drag.id)?.items??[];
+    const source=items.findIndex(item=>item.id===drag.id),target=items.findIndex(item=>item.id===targetId);
     if(source<0||target<0||source===target)return null;
     const rect=row.getBoundingClientRect(),fraction=(event.clientY-rect.top)/Math.max(1,rect.height);
     const after=fraction<0.4?false:fraction>0.6?true:source<target;
@@ -372,7 +384,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   }
   on(ui.formalTodos,'dragstart',event=>{
     clearTodoDrag();const row=eventTodoRow(event);
-    if(!canDragTodos()||!row?.draggable||!event.dataTransfer){event.preventDefault();return;}
+    if(!row?.draggable||!event.dataTransfer||!canDragTodo(row.dataset.formalTodoId)){event.preventDefault();return;}
     todoDrag={id:row.dataset.formalTodoId,board:boardState,scope:snapshot};
     event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain','formal-todo-move');
   });

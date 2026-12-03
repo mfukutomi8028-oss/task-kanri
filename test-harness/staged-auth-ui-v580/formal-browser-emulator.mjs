@@ -142,6 +142,27 @@ try{
   console.log('FORMAL_ORIGIN_TODO_REORDER_BROWSER_EMULATOR_PASSED: demo only');
   await edit('formalTodoSelect').selectOption({label:'Synthetic browser ToDo'});await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic browser memo');
   reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(edit('formalTodos')).not.toContainText('Synthetic browser ToDo');
+  // Create two real current-day completed rows; reuse the same controls.
+  for(const title of ['Synthetic completed first','Synthetic completed second']){
+    await edit('formalTodoAdd').click();await edit('formalEditText').fill(title);await edit('formalEditCompleted').check();await edit('formalEditSave').click();
+    await expect(rows).toContainText(title,{timeout:15000});
+  }
+  const completedInitial=['完了 Synthetic completed second','完了 Synthetic completed first','完了 Synthetic Bob ToDo'];
+  const completedMoved=['完了 Synthetic completed first','完了 Synthetic completed second','完了 Synthetic Bob ToDo'];
+  await expect(rows).toHaveText(completedInitial,{timeout:15000});
+  await edit('formalTodoSelect').selectOption({label:'Synthetic completed first'});await expect(edit('formalTodoMoveUp')).toBeEnabled();
+  await edit('formalTodoMoveUp').click();await expect(rows).toHaveText(completedMoved,{timeout:15000});
+  await expect(rows.nth(1)).toHaveAttribute('draggable','true');
+  await rows.nth(1).dragTo(rows.nth(0),{targetPosition:{x:8,y:2}});
+  await expect(rows).toHaveText(completedInitial,{timeout:15000});
+  await edit('formalBoardReload').click();await expect(rows).toHaveText(completedInitial,{timeout:15000});
+  for(const title of ['Synthetic completed first','Synthetic completed second']){
+    await edit('formalTodoSelect').selectOption({label:title});await edit('formalTodoEdit').click();
+    reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
+    await expect(rows).not.toContainText(title,{timeout:15000});
+  }
+  await expect(rows).toHaveText(['完了 Synthetic Bob ToDo'],{timeout:15000});
+  console.log('FORMAL_ORIGIN_COMPLETED_TODO_REORDER_BROWSER_EMULATOR_PASSED: demo only');
   await edit('signOut').click();await expectLogin(reopened);
   console.log('FORMAL_ORIGIN_BOARD_EDITOR_EMULATOR_PASSED: demo only');
   console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');

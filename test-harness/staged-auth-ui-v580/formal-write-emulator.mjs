@@ -83,6 +83,45 @@ try{
  assert.deepEqual(await read('personal/bob'),beforeBob);assert.deepEqual(await read('personal/alice'),otherBefore);
  console.log('FORMAL_ORIGIN_TODO_REORDER_HTTP_EMULATOR_PASSED: demo only');
 
+ // Current-day completed reorder uses the real trusted service and RTDB.
+ // The archive timestamp is controlled synthetic test data, never live data.
+ const completedFirst=await createReorder('completedFirst','Synthetic completed first',true);
+ const completedSecond=await createReorder('completedSecond','Synthetic completed second',true);
+ const archivedId=await createReorder('completedArchive','Synthetic archive',true);
+ await room.child('personal/bob/todos/'+archivedId+'/completedAt').set(Date.now()-2*86400000);
+ const completedBefore=await read('personal/bob'),completedOtherBefore=await read('personal/alice');
+ const completedBoard=await readBoard(bob);
+ const day=completedBoard.todoCompletedReorderDay;
+ assert.match(day,/^\d{4}-\d{2}-\d{2}$/);
+ assert.equal(completedBoard.todoCompletedDropAvailable,true);
+ assert.deepEqual(completedBoard.todos.filter(row=>row.completedToday===true).map(row=>row.id),[completedSecond,completedFirst]);
+ const completedMove={kind:'reorder',requestId:'completedMove',todoId:completedFirst,expectedRevision:1,direction:'up',segment:'completed-today',day,baseline:[[completedSecond,1],[completedFirst,1]]};
+ assert.deepEqual(await send('todo-write',bob,{...completedMove,requestId:'wrongCompletedDay',day:'2000-01-01'},409),{status:'conflict'});
+ assert.deepEqual(await send('todo-write',alice,completedMove,409),{status:'conflict'});
+ assert.deepEqual(await read('personal/bob'),completedBefore);
+ assert.deepEqual(await send('todo-write',bob,completedMove,200),{status:'applied',todoId:completedFirst,revision:2});
+ const completedMoved=await read('personal/bob');
+ assert.deepEqual((await readBoard(bob)).todos.filter(row=>row.completedToday===true).map(row=>[row.id,row.revision]),[[completedFirst,2],[completedSecond,2]]);
+ for(const id of [completedFirst,completedSecond]){
+  const row=completedMoved.todos[id],original=completedBefore.todos[id];
+  assert.deepEqual(row,{...original,order:completedBefore.todos[id===completedFirst?completedSecond:completedFirst].order,revision:2,updatedAt:row.updatedAt});
+ }
+ for(const id of ['sample-bob',archivedId])assert.deepEqual(completedMoved.todos[id],completedBefore.todos[id]);
+ assert.deepEqual(await send('todo-write',bob,completedMove,200),{status:'already-applied',todoId:completedFirst,revision:2});
+ assert.deepEqual(await read('personal/bob'),completedMoved);
+ const completedDrop={kind:'reorder',requestId:'completedDrop',todoId:completedFirst,expectedRevision:2,targetId:completedSecond,after:true,segment:'completed-today',day,baseline:[[completedFirst,2],[completedSecond,2]]};
+ assert.deepEqual(await send('todo-write',bob,completedDrop,200),{status:'applied',todoId:completedFirst,revision:3});
+ const completedDropped=await read('personal/bob');
+ assert.deepEqual((await readBoard(bob)).todos.filter(row=>row.completedToday===true).map(row=>[row.id,row.revision]),[[completedSecond,2],[completedFirst,3]]);
+ assert.equal(completedDropped.todos[completedFirst].completedAt,completedBefore.todos[completedFirst].completedAt);
+ for(const id of [completedSecond,'sample-bob',archivedId])assert.deepEqual(completedDropped.todos[id],completedMoved.todos[id]);
+ assert.deepEqual(await send('todo-write',bob,completedDrop,200),{status:'already-applied',todoId:completedFirst,revision:3});
+ assert.deepEqual(await read('personal/bob'),completedDropped);
+ for(const [id,revision,requestId] of [[completedFirst,3,'deleteCompletedFirst'],[completedSecond,2,'deleteCompletedSecond'],[archivedId,1,'deleteCompletedArchive']])
+  assert.deepEqual(await send('todo-write',bob,{kind:'delete',requestId,todoId:id,expectedRevision:revision},200),{status:'applied',todoId:id,revision:revision+1});
+ assert.deepEqual(await read('personal/bob'),beforeBob);assert.deepEqual(await read('personal/alice'),completedOtherBefore);
+ console.log('FORMAL_ORIGIN_COMPLETED_TODO_REORDER_HTTP_EMULATOR_PASSED: demo only');
+
  // Standalone task lifecycle through the same trusted transaction boundary.
  const makeTask={kind:'create',requestId:'lifecycleCreateA',title:'Synthetic standalone task',description:'Keep body'};
  const sharedBefore=await read('shared'),personalBefore=await read('personal');

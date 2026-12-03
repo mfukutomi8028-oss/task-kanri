@@ -215,3 +215,48 @@ test('account switch invalidates a pending drag and absent drag hint preserves a
  await expect(el(page,'formalTodos').locator('li').first()).toHaveText('未完了 Second bob');
  expect((await page.evaluate(()=>fixture.writes))[0].uid).toBe('bob');
 });
+
+async function seedCompletedDrag(page){
+ await page.evaluate(()=>{fixture.seedReorderTodos();fixture.seedCompletedTodos();});await login(page);await bound(page);
+ await expect(todoRow(page,'today-alice-c')).toHaveAttribute('draggable','true');
+}
+const todayRows=page=>el(page,'formalTodos').locator('[data-formal-todo-id^="today-alice-"]');
+test('completed-today adjacent reorder sends only that segment and exact server day',async({page})=>{
+ await seedCompletedDrag(page);
+ await el(page,'formalTodoSelect').selectOption('today-alice-b');await expect(el(page,'formalTodoMoveUp')).toBeEnabled();
+ await el(page,'formalTodoMoveUp').click();await expect(todayRows(page)).toHaveText(['完了 Today alice b','完了 Today alice a','完了 Today alice c']);
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'reorder',requestId:'fixture-1',todoId:'today-alice-b',expectedRevision:1,direction:'up',segment:'completed-today',day:'2026-12-03',baseline:[['today-alice-a',1],['today-alice-b',1],['today-alice-c',1]]});
+ await el(page,'formalTodoSelect').selectOption('todo-alice-done');await expect(el(page,'formalTodoMoveUp')).toBeDisabled();await expect(el(page,'formalTodoMoveDown')).toBeDisabled();
+ await expect(el(page,'formalTodos').locator('li').first()).toHaveText('未完了 Alice only');
+});
+test('completed drag cannot cross segments or archive, and native drop persists within today',async({page})=>{
+ await seedCompletedDrag(page);
+ await dropAt(page,'todo-alice',await startDrag(page,'today-alice-c'));
+ await dropAt(page,'today-alice-a',await startDrag(page,'todo-alice-3'));
+ await dropAt(page,'todo-alice-done',await startDrag(page,'today-alice-c'));
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await todoRow(page,'today-alice-c').dragTo(todoRow(page,'today-alice-a'),{targetPosition:{x:8,y:2}});
+ await expect(todayRows(page)).toHaveText(['完了 Today alice c','完了 Today alice a','完了 Today alice b']);
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'reorder',requestId:'fixture-1',todoId:'today-alice-c',expectedRevision:1,targetId:'today-alice-a',after:false,segment:'completed-today',day:'2026-12-03',baseline:[['today-alice-a',1],['today-alice-b',1],['today-alice-c',1]]});
+});
+test('completed move retains the exact retry command and reload invalidates a former day drag',async({page})=>{
+ await seedCompletedDrag(page);
+ await el(page,'formalTodoSelect').selectOption('today-alice-b');await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalTodoMoveUp').click();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(todayRows(page).first()).toHaveText('完了 Today alice a');
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(todayRows(page).first()).toHaveText('完了 Today alice b');
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+ const transfer=await startDrag(page,'today-alice-c');await page.evaluate(()=>fixture.setCompletedDay(null));await el(page,'formalBoardReload').click();await expect(todoRow(page,'today-alice-c')).toHaveAttribute('draggable','false');await dropAt(page,'today-alice-a',transfer);
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(2);
+ await el(page,'formalTodoSelect').selectOption('today-alice-b');await expect(el(page,'formalTodoMoveUp')).toBeDisabled();
+ await el(page,'formalTodoSelect').selectOption('todo-alice-2');await expect(el(page,'formalTodoMoveUp')).toBeEnabled();
+});
+test('completed-day drag body limit preserves adjacent controls; stale day is rejected without local reorder',async({page})=>{
+ await seedCompletedDrag(page);
+ await page.evaluate(()=>fixture.setCompletedDrop(false));await el(page,'formalBoardReload').click();
+ await expect(todoRow(page,'today-alice-a')).toHaveAttribute('draggable','false');await expect(todoRow(page,'todo-alice')).toHaveAttribute('draggable','true');
+ await el(page,'formalTodoSelect').selectOption('today-alice-b');await expect(el(page,'formalTodoMoveUp')).toBeEnabled();
+ await page.evaluate(()=>fixture.setCompletedDay(null));await el(page,'formalTodoMoveUp').click();
+ await expect(el(page,'formalEditStatus')).toContainText('競合');await expect(todayRows(page).first()).toHaveText('完了 Today alice a');
+ await expect(el(page,'formalEditSave')).toBeDisabled();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent.day).toBe('2026-12-03');
+});
