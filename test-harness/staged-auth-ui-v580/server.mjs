@@ -12,7 +12,7 @@ import {
 } from '../../security/firebase-admin-staging-v573.mjs';
 import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
 import { dispatchFormalPreviewRequest } from './formal-preview-http.mjs';
-import { handleRoomTaskEditV578, handlePersonalTodoWrite } from '../../security/room-promotion-request-v572.mjs';
+import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle } from '../../security/room-promotion-request-v572.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -266,6 +266,7 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
               inspectApprovedAccount({authorizationHeader,roomId:ROOM},service),
             writeTask:request=>handleRoomTaskEditV578(request,service),
             writeTodo:request=>handlePersonalTodoWrite(request,service),
+            writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
             async readCollection(path){
               // Restrict even trusted adapter inputs to the synthetic room's
               // reviewed leaf collection types and known fixture identities.

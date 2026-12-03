@@ -1,6 +1,7 @@
 // Fixed routes for the explicitly enabled loopback emulator preview only.
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
 const version='13.1.0';
 const importMap=JSON.stringify({imports:{
   ['https://www.gstatic.com/firebasejs/'+version+'/firebase-app.js']:'/formal/vendor/firebase-app.js',
@@ -114,10 +115,10 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
   return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders}});
 }
-// Only two reviewed mutation contracts are reachable from the formal demo host.
+// Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,
 // and recheck current authorization/revision in the room transaction itself.
-const writePaths=new Set(['/formal/task-edit','/formal/todo-write']);
+const writePaths=new Set(['/formal/task-edit','/formal/todo-write','/formal/task-lifecycle']);
 const uncertain=()=>json(503,{status:'indeterminate',retrySameRequestId:true});
 const writeErrors=new Map([['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503]]);
 async function readWriteIntent(contentType,bodyStream){
@@ -137,11 +138,12 @@ async function readWriteIntent(contentType,bodyStream){
     return plain(value)?value:null;
   }catch{return null;}
 }
-async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo}){
-  const task=pathname==='/formal/task-edit',writer=task?writeTask:writeTodo;
+async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle}){
+  const edit=pathname==='/formal/task-edit',lifecycle=pathname==='/formal/task-lifecycle',task=edit||lifecycle;
+  const writer=edit?writeTask:lifecycle?writeLifecycle:writeTodo;
   if(typeof writer!=='function')return json(503,{status:'unavailable'});
   const intent=hasBody?await readWriteIntent(contentType,bodyStream):null;
-  if(!intent)return json(400,{status:'invalid-request'});
+  if(!intent||(lifecycle&&!validStagedTaskLifecycleIntent(intent)))return json(400,{status:'invalid-request'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
   if(task&&!scope.canWriteShared)return json(403,{status:'forbidden'});
@@ -151,17 +153,18 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     const result=await writer({authorizationHeader,roomId:scope.roomId,intent});
     if(!plain(result))return uncertain();
     if(writeErrors.has(result.status))return json(writeErrors.get(result.status),{status:result.status});
-    if(![task?'updated':'applied','already-applied'].includes(result.status))return uncertain();
+    if(![edit?'updated':'applied','already-applied'].includes(result.status))return uncertain();
     const key=task?'taskKey':'todoId',id=result[key];
-    const expected=task||intent.kind!=='create'?intent.expectedRevision+1:1;
+    const creating=!edit&&intent.kind==='create';
+    const expected=creating?1:intent.expectedRevision+1;
     if(!recordKey(id)||!Number.isSafeInteger(result.revision)||result.revision!==expected
-      ||((task||intent.kind!=='create')&&id!==intent[key]))return uncertain();
+      ||(!creating&&id!==intent[key])||(lifecycle&&creating&&id!==stagedTaskCreateKey(scope.uid,intent.requestId)))return uncertain();
     const current=boardScope(await inspect(authorizationHeader));
     if(!current||Object.keys(scope).some(key=>scope[key]!==current[key]))return uncertain();
     return json(200,{status:result.status,[key]:id,revision:result.revision});
   }catch{return uncertain();}
 }
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo}){
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -177,7 +180,7 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
   if(hasBody&&!writePaths.has(pathname))return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
-    if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo});
+    if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle});
     if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection);
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){

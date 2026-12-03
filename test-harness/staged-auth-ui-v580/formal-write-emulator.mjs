@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
-import {handleRoomTaskEditV578,handlePersonalTodoWrite} from '../../security/room-promotion-request-v572.mjs';
+import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
 const preview=await startStagedAuthPreviewV580({formalMode:true});
@@ -42,6 +42,35 @@ try{
  assert.deepEqual(await send('todo-write',bob,remove,200),{status:'already-applied',todoId,revision:3});
  assert.deepEqual(await send('todo-write',bob,create,200),{status:'already-applied',todoId,revision:1});assert.equal(await read('personal/bob/todos/'+todoId),null);
  assert.deepEqual(await read('personal/alice'),beforeAlice);assert.deepEqual(await read('personal/bob'),beforeBob);
+
+ // Standalone task lifecycle through the same trusted transaction boundary.
+ const makeTask={kind:'create',requestId:'lifecycleCreateA',title:'Synthetic standalone task',description:'Keep body'};
+ const sharedBefore=await read('shared'),personalBefore=await read('personal');
+ assert.deepEqual(await send('task-lifecycle',bob,makeTask,403),{status:'forbidden'});
+ assert.deepEqual(await send('task-lifecycle',alice,{...makeTask,uid:'bob'},400),{status:'invalid-request'});
+ const made=await send('task-lifecycle',alice,makeTask,200);
+ assert.equal(made.status,'applied');assert.equal(made.revision,1);assert.match(made.taskKey,/^formalTask_[0-9a-f]{64}$/);
+ const lifecycleKey=made.taskKey;
+ assert.deepEqual(await send('task-lifecycle',alice,makeTask,200),{status:'already-applied',taskKey:lifecycleKey,revision:1});
+ let lifecycle=await read('shared/tasks/'+lifecycleKey);
+ assert.equal(lifecycle.status,'未着手');assert.equal(lifecycle.createdBy,'職員A');assert.equal(lifecycle.description,'Keep body');assert.equal(lifecycle.history.length,1);
+ const finish={kind:'status',requestId:'lifecycleFinishA',taskKey:lifecycleKey,expectedRevision:1,status:'完了',completedMemo:'Synthetic memo'};
+ assert.deepEqual(await send('task-lifecycle',alice,{...finish,expectedRevision:0},409),{status:'conflict'});
+ assert.deepEqual(await send('task-lifecycle',alice,finish,200),{status:'applied',taskKey:lifecycleKey,revision:2});
+ const finished=await read('shared/tasks/'+lifecycleKey);
+ assert.equal(finished.completedMemo,'Synthetic memo');assert.equal(finished.status,'完了');assert.ok(finished.completedAt>0);assert.deepEqual(finished.history.slice(0,-1),lifecycle.history);
+ const removeTask={kind:'delete',requestId:'lifecycleDeleteA',taskKey:lifecycleKey,expectedRevision:2};
+ const link=room.child('shared/schedules/lifecycle-linked-schedule');
+ await link.set({title:'Synthetic link',relatedTaskId:lifecycleKey,revision:1});
+ const beforeDenied=(await room.get()).val();
+ assert.deepEqual(await send('task-lifecycle',alice,removeTask,409),{status:'conflict'});
+ assert.deepEqual((await room.get()).val(),beforeDenied);
+ await link.remove(); // remove the synthetic test dependency only
+ assert.deepEqual(await send('task-lifecycle',alice,removeTask,200),{status:'applied',taskKey:lifecycleKey,revision:3});
+ for(const [command,revision] of [[makeTask,1],[finish,2],[removeTask,3]])assert.deepEqual(await send('task-lifecycle',alice,command,200),{status:'already-applied',taskKey:lifecycleKey,revision});
+ assert.equal(await read('shared/tasks/'+lifecycleKey),null);
+ assert.equal(await read('operations/taskLifecycleTombstones/'+lifecycleKey),3);
+ assert.deepEqual(await read('shared'),sharedBefore);assert.deepEqual(await read('personal'),personalBefore);
  // The HTTP gate denies stopped users even when their original token is still
  // present. Then bypass that preflight to test the actual transaction fence.
  await preview.setDemoSuspensionForTest('alice',true);
@@ -51,9 +80,12 @@ try{
  assert.deepEqual(await handleRoomTaskEditV578({authorizationHeader:alice,roomId:'room-a',intent:nextTask},service),{status:'forbidden'});
  assert.deepEqual(await handleRoomTaskEditV578({authorizationHeader:alice,roomId:'room-a',intent:task},service),{status:'forbidden'});
  assert.deepEqual(await handlePersonalTodoWrite({authorizationHeader:alice,roomId:'room-a',intent:create},service),{status:'forbidden'});
+ assert.deepEqual(await send('task-lifecycle',alice,makeTask,403),{status:'forbidden'});
+ assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:makeTask},service),{status:'forbidden'});
  assert.deepEqual((await room.get()).val(),stopped);
  await preview.setDemoSuspensionForTest('bob',true);
  assert.deepEqual(await send('todo-write',bob,create,403),{status:'forbidden'});
  assert.deepEqual(await handlePersonalTodoWrite({authorizationHeader:bob,roomId:'room-a',intent:create},service),{status:'forbidden'});
  console.log('FORMAL_ORIGIN_BOARD_WRITE_HTTP_EMULATOR_PASSED: demo only');
+ console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_HTTP_EMULATOR_PASSED: demo only');
 }finally{await preview.close();await room.remove();await deleteApp(app);}

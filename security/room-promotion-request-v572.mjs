@@ -6,6 +6,7 @@ import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-ed
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
+import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent } from './staged-task-lifecycle.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const projectPattern = /^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -200,10 +201,10 @@ export async function handleRoomTaskEditV578(request,service){
   return {status:'conflict'};
 }
 
-// Staged private writes use the same trusted token and transaction boundary.
-// Their planners enforce current membership/approval and exact UID ownership,
+// Staged shared lifecycle and private writes reuse one trusted transaction boundary.
+// Each planner enforces current role/approval and applicable UID ownership,
 // including on replay. The response is a historical ACK, never record content.
-async function handlePersonalWrite(request,service,{validIntent,plan,ack,roomLimit=80}){
+async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomLimit=80}){
   if(!isRecord(service)||!projectPattern.test(service.expectedProjectId)
     ||typeof service.verifyIdToken!=='function'||typeof service.transactRoom!=='function'
     ||typeof service.now!=='function')throw new TypeError('Trusted service adapter is not configured');
@@ -246,10 +247,15 @@ async function handlePersonalWrite(request,service,{validIntent,plan,ack,roomLim
   return {status:'conflict'};
 }
 export function handlePersonalTodoWrite(request,service){
-  return handlePersonalWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,
     ack:(status,finalState)=>({status,todoId:finalState.todoId,revision:finalState.revision})});
 }
 export function handlePersonalStickyWrite(request,service){
-  return handlePersonalWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,roomLimit:60,
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,roomLimit:60,
     ack:(status,finalState)=>({status,noteId:finalState.noteId})});
+}
+
+export function handleRoomTaskLifecycle(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskLifecycleIntent,plan:planStagedTaskLifecycle,
+    ack:(status,finalState)=>({status,taskKey:finalState.taskKey,revision:finalState.revision})});
 }
