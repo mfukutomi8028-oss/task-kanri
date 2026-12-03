@@ -3,20 +3,14 @@
 import { createHash } from 'node:crypto';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, isCanonicalTodoId } from '../todo-sync-v136.js';
 
-const record = value => value !== null && typeof value === 'object'
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-const own = (value, key) => Object.hasOwn(value, key);
-const safeKey = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)
-  && !['constructor', 'prototype', '__proto__'].includes(value);
+import { record, own, safeKey, deny, resolvePersonalWriteScope } from './staged-personal-write-scope.mjs';
+
 const todoKey = value => typeof value === 'string' && isCanonicalTodoId(value)
   && Buffer.byteLength(value, 'utf8') <= 768 && !/[\u0000-\u001f\u007f]/.test(value)
   && !['constructor', 'prototype', '__proto__'].includes(value);
 const revision = value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
 const label = value => typeof value === 'string' && value.length > 0 && value.length <= 64
   && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
-const roles = new Set(['viewer', 'editor', 'admin']);
-const deny = reason => ({action:'deny',reason});
-const map = (parent, key) => !own(parent,key) ? {} : record(parent[key]) ? parent[key] : null;
 const fields = {
   create: ['kind','requestId','text','memo','completed'],
   update: ['kind','requestId','todoId','expectedRevision','text','memo','completed'],
@@ -40,17 +34,10 @@ export function planPersonalTodoWrite(room,intent,trusted) {
     if (!validPersonalTodoIntent(intent) || !record(trusted) || !safeKey(trusted.uid)
       || !Number.isSafeInteger(trusted.now) || trusted.now <= 0) return deny('invalid-intent');
     const {uid,now}=trusted, {kind,requestId}=intent;
-    const members=room.access?.members, identities=room.internal?.identities;
-    if (!record(members) || !own(members,uid) || !roles.has(members[uid])
-      || !record(identities) || !own(identities,uid) || !record(identities[uid])
-      || identities[uid].approved !== true) return deny('not-authorized');
     // The record path and ownerUid are authority; a legacy owner label is not.
-    const personal=map(room,'personal'), operations=map(room,'operations');
-    if (!personal || !operations) return deny('room-unavailable');
-    const person=map(personal,uid), allWrites=map(operations,'personalTodoWrites'), allDeleted=map(operations,'personalTodoTombstones');
-    if (!person || !allWrites || !allDeleted) return deny('room-unavailable');
-    const todos=map(person,'todos'), writes=map(allWrites,uid), deleted=map(allDeleted,uid);
-    if (!todos || !writes || !deleted) return deny('room-unavailable');
+    const scope=resolvePersonalWriteScope(room,uid,'todos','personalTodoWrites','personalTodoTombstones');
+    if (scope.action==='deny') return scope;
+    const {personal,operations,person,allWrites,allDeleted,records:todos,writes,deleted,identities}=scope;
     // The existing ToDo promotion contract limits its record key to 80 characters.
     const id=kind==='create' ? 'formalTodo_'+createHash('sha256').update(requestId).digest('hex') : intent.todoId;
     const nextRevision=kind==='create' ? 1 : intent.expectedRevision+1;

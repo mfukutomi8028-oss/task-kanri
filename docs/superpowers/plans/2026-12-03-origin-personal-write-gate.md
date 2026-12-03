@@ -20,3 +20,12 @@ security-rules-v568.mjs:245 で expected created, actual unauthenticated。前�
 - 新IDは formalTodo_ と requestId の SHA-256。75文字で既存タスク化の80文字制限内。operations.personalTodoWrites/{uid} の履歴は本人データと同一のルームトランザクションに含める設計。再試行は既適用の確認のみ。削除は personalTodoTombstones/{uid} を保持し、ID再使用・復活を拒否する。
 - ローカル: 元 todo-sync-v136.js blob SHA 4905cf19200aaa44537b6673b0df6371ab69f189 一致。Node 22.16.0、最初の11テスト RED 0/11、GREEN 11/11。追加の長い操作IDテスト RED 11/12、修正後 GREEN 12/12。全体 npm test は部分取得環境のため実行不可（ローカル仮package.jsonにtest scriptなし）。実Auth/RTDB Emulator、独立レビューは未確認。
 - 残課題: 共通 formal writer への接続・承認チェックの重複整理、実Emulatorの原子的保存/空マップのRTDB表現/ACK喪失・同時更新・権限撤回・移行・既存タスク化/並べ替えへの接続。操作履歴の容量/保持期間/削除ID再利用防止の運用を決定する。個人付箋の保存契約、失効、メッセージ連動は別工程。候補Rulesの全クライアント書き込み拒否は維持。
+
+## 個人付箋の保存計画・共通認可（2026-12-03）
+- security/staged-personal-sticky-write.mjs の planPersonalStickyWrite(room,intent,{uid,roomId,now})。create(page)、update(noteId,field,expectedRevision,values)、move(noteId,direction,expectedRevision,expectedLayoutRevision)、delete(noteId,expectedRevisions) の全操作に requestId と kind を要求。正式 UID と room は信頼済みサーバーから供給する。personal/{uid}/stickyNotes を候補パスに採用。旧 displayNameKey の自動紐付けや本番データ変更なし。
+- 既存 personal-sticky-core-v659.js と note-text-format-v671.js をそのまま使用。本文・書式・色・位置/ページ・モバイル順序の独立 revision、200枚制限、既存配置方式を維持。移動は最新の同一ページ状態で計算。削除は4種類の revision を比較。明示的な書式 envelope は既存 codec の正規形式のみ許可し、不正書式を黙って消さない。作成は既存の自動配置を候補とし、任意座標指定を要する UI 経路があれば接続時に別途確認。
+- 操作IDの再試行は digest と historical ACK、削除後の ID 再使用は tombstone により防止する。再試行結果を現時点のレコードとして UI に再描画しないこと。認可は再試行より前に判定。
+- security/staged-personal-write-scope.mjs を抽出し、ToDo と付箋の所属・承認・本人パーティション・不正なマップ形式の拒否を共通化。既存 ToDo のテスト12件を維持。
+- Node 22.16.0 のローカル単体検証: 新規12件 RED 0/12（関数未実装）、GREEN 12/12。既存 ToDo 12/12、合計24/24。依存元 sticky core / format codec / todo sync / ToDo planner の blob SHA を照合。部分取得環境の npm test は Missing script: test、git ls-remote は DNS エラー。実機、全体回帰、独立レビューは未確認。
+- 直前のコミット bb0fc15cf0221deb77931cfbf88a90c3eeeaf34c の CI Run 47004310708 において authorization ジョブの成功を確認。旧 Ver.568 の失敗修復、Ver.577 Rules、Ver.573 Admin Auth/RTDB、Ver.580 UI、Ver.582 migration がすべて成功。総合 CI は取得時点で実行中。
+- 今後: 正式トークンを検証する既存 writer に両 planner を接続し、認可・commit/replay・ACK喪失・RTDBでの空 map 消失・同時更新を実Emulatorで検証。付箋の移行・読み取りRules、全操作対応、メッセージ連動、失効手続き、監視・記録、旧クライアント遮断、本番UIは未完。操作記録の容量・保持設計も必要。本番 NO_GO を維持。
