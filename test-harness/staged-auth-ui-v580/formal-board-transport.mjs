@@ -2,6 +2,18 @@
 // No cookies, client-selected room paths, or persistent record/draft cache.
 const unknown=()=>({status:'indeterminate',retrySameRequestId:true});
 const statuses=new Map([['updated',200],['applied',200],['already-applied',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503],['indeterminate',503]]);
+// The server validates the deterministic create key against the authenticated UID.
+// The browser accepts only the lifecycle ACK contract, not a generic HTTP 200.
+function lifecycleResult(intent,result){
+  if(['applied','already-applied','updated'].includes(result?.status)){
+    const creating=intent.kind==='create';
+    if(result.status==='updated'||Object.keys(result).length!==3||
+      !Number.isSafeInteger(result.revision)||result.revision!==(creating?1:intent.expectedRevision+1)||
+      typeof result.taskKey!=='string'||(creating?!/^formalTask_[0-9a-f]{64}$/.test(result.taskKey):result.taskKey!==intent.taskKey))return unknown();
+    return result;
+  }
+  return result;
+}
 export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}={}){
   async function request(path,token,intent){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
@@ -38,12 +50,15 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     },
     async writeBoard(scope,route,intent,isCurrent){
       try{
-        if(!['task-edit','todo-write'].includes(route)||typeof isCurrent!=='function'||!isCurrent())return {status:'unavailable'};
+        if(!['task-edit','todo-write','task-lifecycle'].includes(route)||typeof isCurrent!=='function'||!isCurrent())return {status:'unavailable'};
+        const lifecycle=route==='task-lifecycle';
+        if(lifecycle&&(scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!['create','status','delete'].includes(intent?.kind)))return {status:'unavailable'};
         const user=userFor(scope);if(!user)return {status:'unavailable'};
         const token=await credentialFor(user,scope);
         if(!token||!isCurrent()||userFor(scope)!==user)return {status:'unavailable'};
         const result=await request('/formal/'+route,token,intent);
-        return isCurrent()&&userFor(scope)===user?result:unknown();
+        if(!isCurrent()||userFor(scope)!==user)return unknown();
+        return lifecycle?lifecycleResult(intent,result):result;
       }catch{return unknown();}
     }
   });
