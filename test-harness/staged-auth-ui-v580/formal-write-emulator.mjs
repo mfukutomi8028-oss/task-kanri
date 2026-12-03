@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
-import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle} from '../../security/room-promotion-request-v572.mjs';
+import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
 const preview=await startStagedAuthPreviewV580({formalMode:true});
@@ -122,6 +122,59 @@ try{
  assert.deepEqual(await read('personal/bob'),beforeBob);assert.deepEqual(await read('personal/alice'),completedOtherBefore);
  console.log('FORMAL_ORIGIN_COMPLETED_TODO_REORDER_HTTP_EMULATOR_PASSED: demo only');
 
+ // Personal sticky operations through the existing trusted planner and real RTDB.
+ const stickyBefore=await read('personal/bob'),stickyOtherBefore=await read('personal/alice');
+ const stickyCreate={kind:'create',requestId:'stickyCreateB',page:2};
+ const stickyCreated=await send('sticky-write',bob,stickyCreate,200);
+ assert.equal(stickyCreated.status,'applied');assert.match(stickyCreated.noteId,/^formalNote_[0-9a-f]{64}$/);
+ const noteId=stickyCreated.noteId;
+ assert.deepEqual(await send('sticky-write',bob,stickyCreate,200),{status:'already-applied',noteId});
+ const notePath='personal/bob/stickyNotes/'+noteId;
+ const initialNote=await read(notePath);
+ assert.equal(initialNote.ownerUid,'bob');assert.equal(initialNote.roomId,'room-a');assert.equal(initialNote.content.text,'');assert.equal(initialNote.layout.page,2);
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text:''});
+ assert.equal((await readBoard(alice)).stickyNotes.some(row=>row.id===noteId),false);
+ const stickyPeer={kind:'create',requestId:'stickyPeerB',page:2};
+ const peerId=(await send('sticky-write',bob,stickyPeer,200)).noteId;
+ assert.notEqual(peerId,noteId);
+ const peerPath='personal/bob/stickyNotes/'+peerId,peerBefore=await read(peerPath);
+ assert.ok(peerBefore.mobile.order>initialNote.mobile.order);
+ const stickyMove={kind:'move',requestId:'stickyMoveB',noteId:peerId,direction:'up',expectedRevision:1,expectedLayoutRevision:1};
+ assert.deepEqual(await send('sticky-write',bob,stickyMove,200),{status:'applied',noteId:peerId});
+ const peerAfter=await read(peerPath);assert.ok(peerAfter.mobile.order<initialNote.mobile.order);
+ assert.equal(peerAfter.mobile.revision,2);
+ for(const field of ['content','appearance','layout'])assert.deepEqual(peerAfter[field],peerBefore[field]);
+ assert.deepEqual(await send('sticky-write',bob,stickyMove,200),{status:'already-applied',noteId:peerId});
+ assert.deepEqual(await read(peerPath),peerAfter);
+ const stickyLayout={kind:'update',requestId:'stickyLayoutB',noteId,field:'layout',expectedRevision:1,values:{x:320,y:64,page:3,width:300,height:240}};
+ const stickyColor={kind:'update',requestId:'stickyColorB',noteId,field:'appearance',expectedRevision:1,values:{color:'mint'}};
+ const text='Hello!',runs=[{start:0,end:5,flags:3,color:'blue',size:'large'}];
+ const stickyContent={kind:'update',requestId:'stickyContentB',noteId,field:'content',expectedRevision:1,values:{text,format:{text,runs}}};
+ const beforeForeignSticky=(await room.get()).val();
+ assert.deepEqual(await send('sticky-write',alice,stickyContent,409),{status:'conflict'});
+ assert.deepEqual(await send('sticky-write',bob,{...stickyContent,ownerUid:'alice'},400),{status:'invalid-request'});
+ assert.deepEqual((await room.get()).val(),beforeForeignSticky);
+ for(const command of [stickyLayout,stickyColor,stickyContent])assert.deepEqual(await send('sticky-write',bob,command,200),{status:'applied',noteId});
+ const stickySaved=await read(notePath);
+ assert.equal(stickySaved.content.text,text);assert.equal(stickySaved.content.revision,2);assert.deepEqual(stickySaved.content.format,{revision:2,runs});
+ assert.deepEqual(stickySaved.layout,{...initialNote.layout,...stickyLayout.values,revision:2,updatedAt:stickySaved.layout.updatedAt});
+ assert.deepEqual(stickySaved.appearance,{...initialNote.appearance,color:'mint',revision:2,updatedAt:stickySaved.appearance.updatedAt});
+ assert.deepEqual(stickySaved.mobile,initialNote.mobile);
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text});
+ assert.deepEqual(await send('sticky-write',bob,stickyContent,200),{status:'already-applied',noteId});
+ assert.deepEqual(await send('sticky-write',bob,{...stickyContent,requestId:'stickyStaleB'},409),{status:'conflict'});
+ assert.deepEqual(await read(notePath),stickySaved);
+ const stickyRemove={kind:'delete',requestId:'stickyRemoveB',noteId,expectedRevisions:{content:2,appearance:2,layout:2,mobile:1}};
+ assert.deepEqual(await send('sticky-write',bob,{...stickyRemove,requestId:'stickyStaleRemoveB',expectedRevisions:{...stickyRemove.expectedRevisions,layout:1}},409),{status:'conflict'});
+ assert.deepEqual(await read(notePath),stickySaved);
+ assert.deepEqual(await send('sticky-write',bob,stickyRemove,200),{status:'applied',noteId});
+ assert.deepEqual(await send('sticky-write',bob,stickyRemove,200),{status:'already-applied',noteId});
+ assert.deepEqual(await send('sticky-write',bob,stickyCreate,200),{status:'already-applied',noteId});
+ assert.equal(await read(notePath),null);
+ assert.deepEqual(await send('sticky-write',bob,{kind:'delete',requestId:'stickyPeerRemoveB',noteId:peerId,expectedRevisions:{content:1,appearance:1,layout:1,mobile:2}},200),{status:'applied',noteId:peerId});
+ assert.deepEqual(await read('personal/bob'),stickyBefore);assert.deepEqual(await read('personal/alice'),stickyOtherBefore);
+ console.log('FORMAL_ORIGIN_STICKY_HTTP_EMULATOR_PASSED: demo only');
+
  // Standalone task lifecycle through the same trusted transaction boundary.
  const makeTask={kind:'create',requestId:'lifecycleCreateA',title:'Synthetic standalone task',description:'Keep body'};
  const sharedBefore=await read('shared'),personalBefore=await read('personal');
@@ -165,6 +218,8 @@ try{
  await preview.setDemoSuspensionForTest('bob',true);
  assert.deepEqual(await send('todo-write',bob,create,403),{status:'forbidden'});
  assert.deepEqual(await handlePersonalTodoWrite({authorizationHeader:bob,roomId:'room-a',intent:create},service),{status:'forbidden'});
+ assert.deepEqual(await send('sticky-write',bob,stickyCreate,403),{status:'forbidden'});
+ assert.deepEqual(await handlePersonalStickyWrite({authorizationHeader:bob,roomId:'room-a',intent:stickyCreate},service),{status:'forbidden'});
  console.log('FORMAL_ORIGIN_BOARD_WRITE_HTTP_EMULATOR_PASSED: demo only');
  console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_HTTP_EMULATOR_PASSED: demo only');
 }finally{await preview.close();await room.remove();await deleteApp(app);}

@@ -4,6 +4,10 @@ import {readFileSync} from 'node:fs';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
+// Sticky content supports 512 formatting runs plus up to 2000 UTF-16 units.
+// Keep the ordinary cap for all other commands; match the trusted sticky
+// service's existing bounded parsed-command contract for this route only.
+const stickyWriteBodyLimit=131072;
 const version='13.1.0';
 const importMap=JSON.stringify({imports:{
   ['https://www.gstatic.com/firebasejs/'+version+'/firebase-app.js']:'/formal/vendor/firebase-app.js',
@@ -151,10 +155,10 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
 // Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,
 // and recheck current authorization/revision in the room transaction itself.
-const writePaths=new Set(['/formal/task-edit','/formal/todo-write','/formal/task-lifecycle']);
+const writePaths=new Set(['/formal/task-edit','/formal/todo-write','/formal/task-lifecycle','/formal/sticky-write']);
 const uncertain=()=>json(503,{status:'indeterminate',retrySameRequestId:true});
 const writeErrors=new Map([['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503]]);
-async function readWriteIntent(contentType,bodyStream){
+async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit){
   if(typeof contentType!=='string'||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(contentType)
     ||typeof bodyStream?.[Symbol.asyncIterator]!=='function')return null;
   try{
@@ -164,18 +168,19 @@ async function readWriteIntent(contentType,bodyStream){
     const input=typeof bodyStream.iterator==='function'?bodyStream.iterator({destroyOnReturn:false}):bodyStream;
     for await(const chunk of input){
       if(!(chunk instanceof Uint8Array))return null;
-      size+=chunk.byteLength;if(size>writeBodyLimit)return null;
+      size+=chunk.byteLength;if(size>limit)return null;
       chunks.push(Buffer.from(chunk));
     }
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
     return plain(value)?value:null;
   }catch{return null;}
 }
-async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle}){
+async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky}){
   const edit=pathname==='/formal/task-edit',lifecycle=pathname==='/formal/task-lifecycle',task=edit||lifecycle;
-  const writer=edit?writeTask:lifecycle?writeLifecycle:writeTodo;
+  const sticky=pathname==='/formal/sticky-write';
+  const writer=edit?writeTask:lifecycle?writeLifecycle:sticky?writeSticky:writeTodo;
   if(typeof writer!=='function')return json(503,{status:'unavailable'});
-  const intent=hasBody?await readWriteIntent(contentType,bodyStream):null;
+  const intent=hasBody?await readWriteIntent(contentType,bodyStream,sticky?stickyWriteBodyLimit:writeBodyLimit):null;
   if(!intent||(lifecycle&&!validStagedTaskLifecycleIntent(intent)))return json(400,{status:'invalid-request'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -187,17 +192,26 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     if(!plain(result))return uncertain();
     if(writeErrors.has(result.status))return json(writeErrors.get(result.status),{status:result.status});
     if(![edit?'updated':'applied','already-applied'].includes(result.status))return uncertain();
-    const key=task?'taskKey':'todoId',id=result[key];
+    const key=sticky?'noteId':task?'taskKey':'todoId',id=result[key];
     const creating=!edit&&intent.kind==='create';
-    const expected=creating?1:intent.expectedRevision+1;
-    if(!recordKey(id)||!Number.isSafeInteger(result.revision)||result.revision!==expected
-      ||(!creating&&id!==intent[key])||(lifecycle&&creating&&id!==stagedTaskCreateKey(scope.uid,intent.requestId)))return uncertain();
+    if(sticky){
+      // The existing sticky planner owns validation and per-field revisions.
+      // A sticky ACK has no aggregate revision; verify the exact note identity
+      // (including the planner's deterministic create ID) and disclose no body.
+      if(!scopeKey(intent.requestId)||!['create','update','move','delete'].includes(intent.kind)
+        ||!recordKey(id)||!/^[A-Za-z0-9_-]{1,128}$/.test(id)
+        ||id!==(creating?'formalNote_'+createHash('sha256').update(intent.requestId).digest('hex'):intent.noteId))return uncertain();
+    }else{
+      const expected=creating?1:intent.expectedRevision+1;
+      if(!recordKey(id)||!Number.isSafeInteger(result.revision)||result.revision!==expected
+        ||(!creating&&id!==intent[key])||(lifecycle&&creating&&id!==stagedTaskCreateKey(scope.uid,intent.requestId)))return uncertain();
+    }
     const current=boardScope(await inspect(authorizationHeader));
     if(!current||Object.keys(scope).some(key=>scope[key]!==current[key]))return uncertain();
-    return json(200,{status:result.status,[key]:id,revision:result.revision});
+    return json(200,{status:result.status,[key]:id,...(sticky?{}:{revision:result.revision})});
   }catch{return uncertain();}
 }
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,now=Date.now}){
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,now=Date.now}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -213,7 +227,7 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
   if(hasBody&&!writePaths.has(pathname))return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
-    if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle});
+    if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky});
     if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now);
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){

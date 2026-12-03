@@ -145,7 +145,7 @@ try{
   // Create two real current-day completed rows; reuse the same controls.
   for(const title of ['Synthetic completed first','Synthetic completed second']){
     await edit('formalTodoAdd').click();await edit('formalEditText').fill(title);await edit('formalEditCompleted').check();await edit('formalEditSave').click();
-    await expect(rows).toContainText(title,{timeout:15000});
+    await expect(rows.filter({hasText:'完了 '+title})).toHaveCount(1,{timeout:15000});
   }
   const completedInitial=['完了 Synthetic completed second','完了 Synthetic completed first','完了 Synthetic Bob ToDo'];
   const completedMoved=['完了 Synthetic completed first','完了 Synthetic completed second','完了 Synthetic Bob ToDo'];
@@ -156,10 +156,12 @@ try{
   await rows.nth(1).dragTo(rows.nth(0),{targetPosition:{x:8,y:2}});
   await expect(rows).toHaveText(completedInitial,{timeout:15000});
   await edit('formalBoardReload').click();await expect(rows).toHaveText(completedInitial,{timeout:15000});
+  let remainingCompleted=[...completedInitial];
   for(const title of ['Synthetic completed first','Synthetic completed second']){
     await edit('formalTodoSelect').selectOption({label:title});await edit('formalTodoEdit').click();
     reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
-    await expect(rows).not.toContainText(title,{timeout:15000});
+    remainingCompleted=remainingCompleted.filter(text=>text!=='完了 '+title);
+    await expect(rows).toHaveText(remainingCompleted,{timeout:15000});
   }
   await expect(rows).toHaveText(['完了 Synthetic Bob ToDo'],{timeout:15000});
   console.log('FORMAL_ORIGIN_COMPLETED_TODO_REORDER_BROWSER_EMULATOR_PASSED: demo only');
