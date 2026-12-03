@@ -7,6 +7,7 @@ import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-persona
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
 import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent } from './staged-task-lifecycle.mjs';
+import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const projectPattern = /^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -258,4 +259,9 @@ export function handlePersonalStickyWrite(request,service){
 export function handleRoomTaskLifecycle(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskLifecycleIntent,plan:planStagedTaskLifecycle,
     ack:(status,finalState)=>({status,taskKey:finalState.taskKey,revision:finalState.revision})});
+}
+
+export function handleRoomScheduleWrite(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedScheduleIntent,plan:planStagedScheduleWrite,
+    ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
 }

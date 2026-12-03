@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
-import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite} from '../../security/room-promotion-request-v572.mjs';
+import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
 const preview=await startStagedAuthPreviewV580({formalMode:true});
@@ -182,6 +182,54 @@ try{
  assert.deepEqual(await read('personal/bob'),stickyBefore);assert.deepEqual(await read('personal/alice'),stickyOtherBefore);
  console.log('FORMAL_ORIGIN_STICKY_HTTP_EMULATOR_PASSED: demo only');
 
+ // Standalone schedules: only this synthetic demo fixture is temporarily
+ // replaced with a complete canonical record. The legacy seed is restored.
+ const scheduleSharedBefore=await read('shared'),schedulePrivateBefore=await read('personal');
+ const sampleScheduleRef=room.child('shared/schedules/sample-schedule');
+ const sampleSchedule=await read('shared/schedules/sample-schedule');
+ assert.ok(sampleSchedule);
+ const canonicalSample={...sampleSchedule,startAt:'2026-12-03T00:00:00.000Z',endAt:'2026-12-03T01:00:00.000Z',
+   assignee:'職員A',category:'会議',location:'Synthetic room A',memo:'Keep original memo',relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',
+   createdAt:1000,createdBy:'職員B',updatedAt:1000,updatedBy:'職員B',extension:{keep:true}};
+ const scheduleCreate={kind:'create',requestId:'scheduleCreateA',title:'Synthetic standalone schedule',startAt:'2026-12-03T01:00:00.000Z',endAt:'2026-12-03T02:00:00.000Z',location:'Synthetic room B',memo:'Keep body'};
+ await sampleScheduleRef.set(canonicalSample);
+ try{
+  const scheduleBeforeDenied=(await room.get()).val();
+  assert.deepEqual(await send('schedule-write',bob,scheduleCreate,403),{status:'forbidden'});
+  assert.deepEqual(await handleRoomScheduleWrite({authorizationHeader:bob,roomId:'room-a',intent:scheduleCreate},service),{status:'forbidden'});
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleCreate,assignee:'職員B'},400),{status:'invalid-request'});
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleCreate,startAt:'2026-02-30T00:00:00.000Z'},400),{status:'invalid-request'});
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleCreate,startAt:'2026-12-03T00:30:00.000Z'},409),{status:'conflict'});
+  assert.deepEqual(await send('schedule-write',alice,{kind:'delete',requestId:'scheduleDeleteOld',scheduleId:'sample-schedule',expectedRevision:1},409),{status:'conflict'});
+  assert.deepEqual((await room.get()).val(),scheduleBeforeDenied);
+  const scheduleMade=await send('schedule-write',alice,scheduleCreate,200);
+  assert.equal(scheduleMade.status,'applied');assert.equal(scheduleMade.revision,1);assert.match(scheduleMade.scheduleId,/^formalSchedule_[0-9a-f]{64}$/);
+  const scheduleId=scheduleMade.scheduleId,schedulePath='shared/schedules/'+scheduleId;
+  assert.deepEqual(await send('schedule-write',alice,scheduleCreate,200),{status:'already-applied',scheduleId,revision:1});
+  const scheduleSaved=await read(schedulePath);
+  assert.equal(scheduleSaved.assignee,'職員A');assert.equal(scheduleSaved.category,'その他');assert.equal(scheduleSaved.createdBy,'職員A');
+  assert.equal(scheduleSaved.memo,scheduleCreate.memo);assert.equal(scheduleSaved.startAt,scheduleCreate.startAt);
+  assert.deepEqual((await readBoard(bob)).schedules.find(row=>row.id===scheduleId),{id:scheduleId,title:scheduleCreate.title,startAt:scheduleCreate.startAt,endAt:scheduleCreate.endAt});
+  const scheduleEdit={...scheduleCreate,kind:'update',requestId:'scheduleEditA',scheduleId,expectedRevision:1,title:'Synthetic changed schedule'};
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleEdit,expectedRevision:0},409),{status:'conflict'});
+  assert.deepEqual(await send('schedule-write',alice,scheduleEdit,200),{status:'applied',scheduleId,revision:2});
+  const scheduleEdited=await read(schedulePath);
+  assert.equal(scheduleEdited.title,scheduleEdit.title);assert.equal(scheduleEdited.revision,2);
+  assert.equal(scheduleEdited.createdAt,scheduleSaved.createdAt);assert.equal(scheduleEdited.assignee,scheduleSaved.assignee);
+  const scheduleOldEdit={kind:'update',requestId:'scheduleEditOld',scheduleId:'sample-schedule',expectedRevision:1,title:canonicalSample.title,startAt:canonicalSample.startAt,endAt:canonicalSample.endAt,location:canonicalSample.location,memo:'Synthetic updated memo'};
+  assert.deepEqual(await send('schedule-write',alice,scheduleOldEdit,200),{status:'applied',scheduleId:'sample-schedule',revision:2});
+  const scheduleOldSaved=await read('shared/schedules/sample-schedule');
+  assert.deepEqual(scheduleOldSaved.extension,canonicalSample.extension);assert.equal(scheduleOldSaved.assignee,canonicalSample.assignee);
+  assert.equal(scheduleOldSaved.category,canonicalSample.category);assert.equal(scheduleOldSaved.createdBy,canonicalSample.createdBy);
+  const scheduleDelete={kind:'delete',requestId:'scheduleDeleteA',scheduleId,expectedRevision:2};
+  assert.deepEqual(await send('schedule-write',alice,scheduleDelete,200),{status:'applied',scheduleId,revision:3});
+  for(const [command,revision] of [[scheduleCreate,1],[scheduleEdit,2],[scheduleDelete,3]])assert.deepEqual(await send('schedule-write',alice,command,200),{status:'already-applied',scheduleId,revision});
+  assert.equal(await read(schedulePath),null);assert.equal(await read('operations/scheduleTombstones/'+scheduleId),3);
+  assert.ok(!(await readBoard(alice)).schedules.some(row=>row.id===scheduleId));
+ }finally{await sampleScheduleRef.set(sampleSchedule);}
+ assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
+ console.log('FORMAL_ORIGIN_SCHEDULE_HTTP_EMULATOR_PASSED: demo only');
+
  // Standalone task lifecycle through the same trusted transaction boundary.
  const makeTask={kind:'create',requestId:'lifecycleCreateA',title:'Synthetic standalone task',description:'Keep body'};
  const sharedBefore=await read('shared'),personalBefore=await read('personal');
@@ -221,6 +269,8 @@ try{
  assert.deepEqual(await handlePersonalTodoWrite({authorizationHeader:alice,roomId:'room-a',intent:create},service),{status:'forbidden'});
  assert.deepEqual(await send('task-lifecycle',alice,makeTask,403),{status:'forbidden'});
  assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:makeTask},service),{status:'forbidden'});
+ assert.deepEqual(await send('schedule-write',alice,scheduleCreate,403),{status:'forbidden'});
+ assert.deepEqual(await handleRoomScheduleWrite({authorizationHeader:alice,roomId:'room-a',intent:scheduleCreate},service),{status:'forbidden'});
  assert.deepEqual((await room.get()).val(),stopped);
  await preview.setDemoSuspensionForTest('bob',true);
  assert.deepEqual(await send('todo-write',bob,create,403),{status:'forbidden'});
