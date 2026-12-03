@@ -2,6 +2,8 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
+import {orderedActivePersonalTodos} from '../../security/staged-personal-todo-write.mjs';
+const writeBodyLimit=16384;
 const version='13.1.0';
 const importMap=JSON.stringify({imports:{
   ['https://www.gstatic.com/firebasejs/'+version+'/firebase-app.js']:'/formal/vendor/firebase-app.js',
@@ -85,10 +87,26 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
     if(typeof date!=='string'||(date!==''&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)))throw Error('Invalid task start date');
     return {id,date};
   });
-  const todos=projectRows(rawTodos,(id,item)=>{
+  let todos=projectRows(rawTodos,(id,item)=>{
     if(item.id!==id||item.ownerUid!==scope.uid||!validText(item.text,100)||typeof item.completed!=='boolean')throw Error('Invalid private record');
     return {id,text:item.text,completed:item.completed,memo:optionalText(item,'memo',1000),revision:editableRevision(item)};
   });
+  // Do not disclose raw ranks, timestamps, or ownership. Incomplete records
+  // are ordered exactly as the trusted writer sees them; unsupported legacy
+  // ordering stays visible but cannot advertise the staged reorder action.
+  const active=orderedActivePersonalTodos(rawTodos??{},scope.uid);
+  let todoReorderAvailable=false;
+  if(active){
+    const projected=new Map(todos.map(row=>[row.id,row]));
+    todos=[...active.map(row=>projected.get(row.id)),...todos.filter(row=>row.completed)];
+    if(active.length>=2&&active.every(row=>row.revision<Number.MAX_SAFE_INTEGER-1)){
+      const baseline=active.map(row=>[row.id,row.revision]);
+      const largestId=active.reduce((largest,row)=>Buffer.byteLength(JSON.stringify(row.id))>Buffer.byteLength(JSON.stringify(largest))?row.id:largest,'');
+      // Bound even the largest possible source ID, revision and request ID.
+      const largestCommand={kind:'reorder',requestId:'x'.repeat(80),todoId:largestId,expectedRevision:Number.MAX_SAFE_INTEGER-1,direction:'down',baseline};
+      todoReorderAvailable=Buffer.byteLength(JSON.stringify(largestCommand),'utf8')<=writeBodyLimit;
+    }
+  }
   // Sticky records explicitly identify their owner and room. The older inbox
   // and reminder schemas derive ownership from the server-migrated UID leaf;
   // reject conflicting ownership metadata when present, never infer from names.
@@ -117,7 +135,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(todoReorderAvailable?{todoReorderAvailable:true}:{})}});
 }
 // Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,
@@ -135,7 +153,7 @@ async function readWriteIntent(contentType,bodyStream){
     const input=typeof bodyStream.iterator==='function'?bodyStream.iterator({destroyOnReturn:false}):bodyStream;
     for await(const chunk of input){
       if(!(chunk instanceof Uint8Array))return null;
-      size+=chunk.byteLength;if(size>16384)return null;
+      size+=chunk.byteLength;if(size>writeBodyLimit)return null;
       chunks.push(Buffer.from(chunk));
     }
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));

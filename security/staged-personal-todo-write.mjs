@@ -44,18 +44,25 @@ function validReorder(intent) {
   return source>=0&&source+(direction==='up'?-1:1)>=0&&source+(direction==='up'?-1:1)<baseline.length;
 }
 const compareTodoOrder=(a,b)=>a.order-b.order||(a.createdAt??0)-(b.createdAt??0)||a.id.localeCompare(b.id)||(a.id<b.id?-1:a.id>b.id?1:0);
-function reorderActiveTodos(todos,deleted,uid,intent,now) {
-  const rows=[];
-  const entries=Object.entries(todos);
-  if (entries.length>500) return deny('unreviewed-collection-size');
+// Read and write paths share the same active segment ordering. A null result
+// means ordering cannot safely be established; it is not an authorization result.
+export function orderedActivePersonalTodos(todos,uid) {
+  if (!record(todos)||!safeKey(uid)) return null;
+  const rows=[],entries=Object.entries(todos);
+  if (entries.length>500) return null;
   for (const [id,item] of entries) {
-    if (!todoKey(id)||!record(item)||item.id!==id||item.ownerUid!==uid||own(deleted,id)||typeof item.completed!=='boolean') return deny('unmigrated-record');
+    if (!todoKey(id)||!record(item)||item.id!==id||item.ownerUid!==uid||typeof item.completed!=='boolean') return null;
     if (item.completed) continue;
     if (!revision(item.revision)||!Number.isFinite(item.order)||Math.abs(item.order)>Number.MAX_SAFE_INTEGER||
-        (own(item,'createdAt')&&(!Number.isSafeInteger(item.createdAt)||item.createdAt<0))) return deny('unmigrated-record');
+        (own(item,'createdAt')&&(!Number.isSafeInteger(item.createdAt)||item.createdAt<0))) return null;
     rows.push(item);
   }
-  rows.sort(compareTodoOrder);
+  return rows.sort(compareTodoOrder);
+}
+function reorderActiveTodos(todos,deleted,uid,intent,now) {
+  if (Object.keys(todos).length>500) return deny('unreviewed-collection-size');
+  const rows=orderedActivePersonalTodos(todos,uid);
+  if (!rows||Object.keys(todos).some(id=>own(deleted,id))) return deny('unmigrated-record');
   if (rows.length!==intent.baseline.length||rows.some((row,i)=>row.id!==intent.baseline[i][0]||row.revision!==intent.baseline[i][1])) return deny('stale-or-foreign-todo');
   const index=rows.findIndex(row=>row.id===intent.todoId),neighbor=index+(intent.direction==='up'?-1:1);
   const source=rows[index],target=rows[neighbor];
