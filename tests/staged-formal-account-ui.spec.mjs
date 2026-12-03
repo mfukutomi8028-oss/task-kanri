@@ -349,6 +349,28 @@ test('sticky mobile reorder sends both revisions and retains selection after aut
  await expect(el(page,'formalStickyMoveUp')).toBeDisabled();await expect(el(page,'formalStickyMoveDown')).toBeDisabled();
 });
 
+test('same verified account recheck restores selected schedule, sticky and ToDo after private DOM purge',async({page})=>{
+ await page.evaluate(()=>{fixture.seedScheduleEditors();fixture.seedStickyEditors();fixture.seedStickyPeers();fixture.seedReorderTodos();});
+ await login(page);await bound(page);
+ const selections=[['formalScheduleSelect','canonical-schedule'],['formalStickySelect','peer-alice'],['formalTodoSelect','todo-alice-2']];
+ for(const [id,value] of selections)await el(page,id).selectOption(value);
+ await page.evaluate(()=>{fixture.pauseRead();void fixture.refresh();});
+ await expect(el(page,'privatePanel')).toBeHidden();
+ for(const [id] of selections)await expect(el(page,id).locator('option')).toHaveCount(0);
+ await page.evaluate(()=>fixture.resumeRead());await bound(page);
+ for(const [id,value] of selections)await expect(el(page,id)).toHaveValue(value);
+});
+test('denied access discards previous selections even when the same account reauthenticates',async({page})=>{
+ await page.evaluate(()=>{fixture.seedScheduleEditors();fixture.seedStickyEditors();fixture.seedStickyPeers();fixture.seedReorderTodos();});
+ await login(page);await bound(page);
+ const selections=[['formalScheduleSelect','canonical-schedule','schedule-a'],['formalStickySelect','peer-alice','note-alice'],['formalTodoSelect','todo-alice-2','todo-alice']];
+ for(const [id,value] of selections)await el(page,id).selectOption(value);
+ await page.evaluate(()=>fixture.setApproval(false));await expect(el(page,'privatePanel')).toBeHidden();
+ for(const [id] of selections)await expect(el(page,id).locator('option')).toHaveCount(0);
+ await page.evaluate(()=>{fixture.setApproval(true);return fixture.refresh();});await bound(page);
+ for(const [id,,initial] of selections)await expect(el(page,id)).toHaveValue(initial);
+});
+
 const richSurface=page=>page.locator('#formalEditDetail.origin-note-editable');
 const richToolbar=page=>el(page,'formalEditForm').locator('.origin-note-format-tools');
 async function selectRichRange(surface,start,end){
