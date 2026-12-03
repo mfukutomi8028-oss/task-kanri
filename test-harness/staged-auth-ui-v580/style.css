@@ -46,6 +46,11 @@ textarea { min-height: 82px; resize: vertical; }
 .password-toggle { background: #f4f7fa; color: #345b7d; padding: 9px 6px; font-size: 13px; }
 .password-toggle[aria-pressed="true"] { background: #dceafa; border-color: #7aa3cd; color: #174b82; }
 .hint { margin: 11px 0 0; color: var(--muted); font-size: 12px; line-height: 1.75; overflow-wrap: anywhere; }
+label.remember-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 14px 0 0; cursor: pointer; }
+.remember-choice input { flex: 0 0 18px; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+#rememberHint { margin: 0 0 8px 28px; }
+.reset-link { min-height: 44px; border: 0; padding: 8px 0; background: transparent; color: var(--accent); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+#verificationPanel p { color: var(--muted); margin: 12px 0 0; font-size: 14px; }
 .switch-hint { margin: -5px 0 18px; color: #345b7d; font-size: 13px; border-left: 3px solid #9dbbd8; padding-left: 10px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 24px; }
 button { border: 1px solid #c7d6e2; border-radius: 9px; padding: 11px 16px; min-height: 44px; font-weight: 700; background: #fff; color: #345b7d; }

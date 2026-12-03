@@ -11,6 +11,7 @@ import {
   createDemoAdminServiceV573, DEMO_PROJECT_V573, DEMO_DB_URL_V573
 } from '../../security/firebase-admin-staging-v573.mjs';
 import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
+import { dispatchFormalPreviewRequest } from './formal-preview-http.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -106,8 +107,9 @@ async function seedDemo(app) {
  * tokens remain server-side; the browser only receives a SameSite HttpOnly
  * cookie and the approved display name / role.
  */
-export async function startStagedAuthPreviewV580() {
+export async function startStagedAuthPreviewV580({formalMode=false}={}) {
   requireDemoEmulators();
+  if(typeof formalMode!=='boolean')throw new TypeError('Explicit formal preview mode required');
   const app = initializeApp({
     projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573
   }, 'v580-auth-preview-' + (++instanceNumber));
@@ -231,6 +233,20 @@ export async function startStagedAuthPreviewV580() {
       let pathname;
       try { pathname = new URL(req.url || '/',origin).pathname; }
       catch { json(res,400,{status:'invalid-request'}); return; }
+      // Optional SDK preview. Do not mix its bearer authority with cookie sessions.
+      if(formalMode){
+        try{
+          const formal=await dispatchFormalPreviewRequest({
+            method:req.method,pathname,origin,originHeader:req.headers.origin,
+            authorizationHeader:req.headers.authorization,
+            hasBody:Boolean(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)>0)
+          },{
+            inspect:async authorizationHeader=>simulateOffline?{status:'unavailable'}:
+              inspectApprovedAccount({authorizationHeader,roomId:ROOM},service)
+          });
+          if(formal){res.writeHead(formal.code,formal.headers);res.end(formal.body);return;}
+        }catch{json(res,503,{status:'offline'});return;}
+      }
       if (req.method === 'GET' && STATIC[pathname]) {
         const [file,type] = STATIC[pathname];
         res.writeHead(200,headers({'content-type':type}));
@@ -266,6 +282,7 @@ export async function startStagedAuthPreviewV580() {
     });
     return Object.freeze({
       url:'http://' + HOST + ':' + server.address().port,
+      ...(formalMode?{formalUrl:'http://'+HOST+':'+server.address().port+'/formal/'}:{}),
       setOfflineForTest(value) { simulateOffline = value === true; },
       // Test-only helpers are returned to the Node harness; no HTTP endpoint
       // mutates roles, approvals or sessions. Emulator data only.
@@ -320,9 +337,9 @@ export async function startStagedAuthPreviewV580() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  startStagedAuthPreviewV580().then(preview => {
+  startStagedAuthPreviewV580({formalMode:process.argv.includes('--formal')}).then(preview => {
     // Never print credentials, cookies, tokens or Firebase real project IDs.
-    process.stdout.write('Auth Emulator preview: ' + preview.url + '\n');
+    process.stdout.write('Auth Emulator preview: ' + (preview.formalUrl||preview.url) + '\n');
     for (const signal of ['SIGINT','SIGTERM'])
       process.once(signal,() => preview.close().then(() => process.exit(0)));
   }).catch(() => {

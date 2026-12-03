@@ -30,23 +30,43 @@
         </div>
         <p id="switchHint" class="switch-hint" hidden>切替が完了するまで、現在の利用者と未保存入力は維持されます。</p>
         <form id="authForm" autocomplete="off" aria-busy="false">
+          <div id="demoAccountFields">
           <label for="account">架空の職員アカウント</label>
           <select id="account" name="email" required>
             <option value="alice@example.invalid">職員A（編集者）</option>
             <option value="bob@example.invalid">職員B（閲覧者）</option>
           </select>
-          <label for="password">デモ用パスワード</label>
+          </div>
+          <div id="formalAccountFields" hidden>
+            <label for="formalEmail">メールアドレス</label>
+            <input id="formalEmail" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" disabled placeholder="職員用メールアドレス">
+          </div>
+          <label for="password" id="passwordLabel">デモ用パスワード</label>
           <div class="password-field">
             <input id="password" type="password" name="password" required
                    placeholder="パスワードを入力" autocomplete="off" maxlength="128" aria-describedby="passwordHint">
             <button id="togglePassword" class="password-toggle" type="button" aria-label="パスワードの表示" aria-controls="password" aria-pressed="false">表示</button>
           </div>
           <p id="passwordHint" class="hint">テスト専用：職員A「Demo-Only-A!580」、職員B「Demo-Only-B!580」。実際のアカウントは使用できません。</p>
+          <div id="formalOptions" hidden>
+            <label class="remember-choice" for="rememberAccount"><input type="checkbox" id="rememberAccount" disabled aria-describedby="rememberHint"><span>この端末でログイン状態を保持する</span></label>
+            <p id="rememberHint" class="hint">共有PCでは選択しないでください。</p>
+            <button type="button" id="requestReset" class="reset-link" disabled>パスワードをお忘れですか？</button>
+          </div>
           <div class="actions">
             <button id="signIn" class="primary" type="submit">ログインして確認</button>
             <button id="cancelSwitch" type="button" hidden>切替を中止</button>
           </div>
         </form>
+      </section>
+      <section id="verificationPanel" class="panel" hidden aria-label="メールアドレス確認">
+        <h2>メールアドレスの確認</h2>
+        <p>確認メールのリンクを開き、確認が済んだら下のボタンを押してください。確認が完了するまでは業務データを表示しません。</p>
+        <div class="actions">
+          <button type="button" id="sendVerification" class="secondary">確認メールを要求</button>
+          <button type="button" id="checkVerification" class="primary">確認済みかチェック</button>
+          <button type="button" id="verificationSignOut" class="text-button">ログアウト</button>
+        </div>
       </section>
       <section id="privatePanel" class="panel" hidden aria-label="認証済みの検証情報">
         <div class="panel-heading">
@@ -67,9 +87,12 @@
         </div>
       </section>
       <section id="offlinePanel" class="panel offline" hidden aria-label="通信障害">
-        <h2>認証状態を確認できません</h2>
-        <p>通信障害中は、前の利用者の情報を表示しません。再接続して本人確認を行ってください。</p>
-        <button type="button" id="retry" class="secondary">接続を再確認</button>
+        <h2 id="lockedTitle">認証状態を確認できません</h2>
+        <p id="lockedDescription">通信障害中は、前の利用者の情報を表示しません。再接続して本人確認を行ってください。</p>
+        <div class="actions">
+          <button type="button" id="retry" class="secondary">接続を再確認</button>
+          <button type="button" id="lockedSignOut" class="text-button" hidden>ログアウトしてやり直す</button>
+        </div>
       </section>
       <footer>隔離検証専用 • Firebase Auth / Realtime Database Emulators • 本番への切替は未実施</footer>
     </main>
