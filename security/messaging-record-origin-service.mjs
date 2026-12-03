@@ -12,7 +12,7 @@
 // so an unknown save result never creates duplicate records.
 // Business data under rooms/{room} has no authentication: this proves the link
 // targets a record newly created for that message, not who owns or edits it.
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {readApprovedMessagingActor,resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 
 export const RECORD_ORIGIN_TTL_MS=7*86400000;
@@ -47,15 +47,15 @@ export function issueRecordId(now,random=bytes=>crypto.getRandomValues(new Uint8
 }
 
 /**
- * @param {{auth:any, database:any, serverTimestamp:unknown, clock?:()=>number, random?:(bytes:number)=>Uint8Array}} options
+ * @param {{auth:any, database:any, messagingAccess?:any, serverTimestamp:unknown, clock?:()=>number, random?:(bytes:number)=>Uint8Array}} options
  */
-export function createFirebaseMessagingRecordOriginService({auth,database,serverTimestamp,clock=Date.now,random=undefined}={}){
+export function createFirebaseMessagingRecordOriginService({auth,database,messagingAccess,serverTimestamp,clock=Date.now,random=undefined}={}){
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||serverTimestamp===undefined||typeof clock!=='function')throw new TypeError('Firebase Admin adapters required');
   const read=async path=>(await database.ref(path).get()).val();
   const base=roomId=>'messagingV1/'+roomId;
+  const access=resolveFirebaseMessagingAccess({auth,database,messagingAccess});
   async function actorFor(request){
-    const actor=await readApprovedMessagingActor({token:request.token,roomId:request.roomId,verifyToken:t=>auth.verifyIdToken(t,true),
-      readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid)});
+    const actor=await readApprovedMessagingActor({token:request.token,roomId:request.roomId,...access});
     return actor&&(request.expectedPersonId===undefined||actor.personId===request.expectedPersonId)?actor:null;
   }
   // The source must be a visible message of a conversation the person belongs to now.

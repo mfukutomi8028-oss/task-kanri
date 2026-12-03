@@ -1,6 +1,6 @@
 // Server runtime wiring. Configuration stays in secret storage; a disabled or
 // incomplete deployment cannot initialize an Admin client or read any records.
-import {readApprovedMessagingActor,createFormalMessagingAccess} from './messaging-authorization.mjs';
+import {readApprovedMessagingActor,createFormalMessagingAccess,resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 import {createMessagingBudget} from './messaging-budget.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -35,7 +35,7 @@ const recordLinksEnabled=getEnv=>getEnv('WORKBOARD_MESSAGING_RECORD_LINKS_ENABLE
 /**
  * Adapter contract injected by the Edge entry (and by tests). Service factories
  * receive the shared trusted Admin handles plus their own extra options.
- * @typedef {{auth:any,database:any}} SharedAdmin
+ * @typedef {{auth:any,database:any,messagingAccess?:any}} SharedAdmin
  * @param {{
  *   getEnv:(name:string)=>string|undefined,
  *   formalAccounts?:boolean,
@@ -74,15 +74,20 @@ export function createMessagingRuntime({getEnv,formalAccounts=false,cert,initial
       let activeActors=0;
       async function withActorDatabase(override,operation){
         if(!validActorOverride(override)||typeof operation!=='function')throw new TypeError('Invalid scoped database actor');
+        // Snapshot the validated scope before any asynchronous authority read.
+        // The formal attestation is server-derived; caller-supplied markers
+        // fail the original override allowlist above.
+        const scopedOverride={uid:override.uid,token:{...override.token}};
         if(formalAccess){
-          const binding=await formalAccess.readBinding({roomId:override.token.roomId,uid:override.uid});
-          if(!binding||binding.personId!==override.token.personId)throw new Error('Scoped actor unavailable');
+          const binding=await formalAccess.readBinding({roomId:scopedOverride.token.roomId,uid:scopedOverride.uid});
+          if(!binding||binding.personId!==scopedOverride.token.personId)throw new Error('Scoped actor unavailable');
+          scopedOverride.token.workboardFormalAccountV1=true;
         }
         if(activeActors>=8)throw new Error('Scoped database capacity reached');
         let actor;
         activeActors++;
         try{
-          actor=initializeApp({...options,databaseAuthVariableOverride:override},'workboard-messaging-actor-'+makeId());
+          actor=initializeApp({...options,databaseAuthVariableOverride:scopedOverride},'workboard-messaging-actor-'+makeId());
           return await operation(getDatabase(actor));
         }finally{
           try{if(actor)await deleteApp(actor);}finally{activeActors--;}
@@ -92,10 +97,8 @@ export function createMessagingRuntime({getEnv,formalAccounts=false,cert,initial
       if(typeof url!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url)||typeof key!=='string'||!key.trim()||typeof createSupabase!=='function')throw new TypeError('Trusted budget configuration required');
       const supabase=createSupabase(url,key);
       const {reserveRequest,reserveSend}=createMessagingBudget(supabase);
-      const access=formalAccess??{
-        verifyToken:value=>auth.verifyIdToken(value,true),
-        readBinding:async ({roomId,uid})=>(await database.ref('messagingAccessV1/'+roomId+'/'+uid).get()).val()
-      };
+      const shared={auth,database,...(formalAccess?{messagingAccess:formalAccess}:{})};
+      const access=resolveFirebaseMessagingAccess(shared);
       const authorizeRequest=({token,roomId})=>readApprovedMessagingActor({token,roomId,...access});
       let accessToken=null,refreshingToken=null;
       async function getControlToken(){
@@ -126,7 +129,6 @@ export function createMessagingRuntime({getEnv,formalAccounts=false,cert,initial
           })]);
         }catch(_){return false;}finally{clearTimeout(timer);}
       }
-      const shared={auth,database};
       // Attachments are separately gated until the private bucket, RPCs and
       // Firebase authorization have passed deployment verification.
       let attachments=null;

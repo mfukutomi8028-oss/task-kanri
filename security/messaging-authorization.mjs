@@ -33,7 +33,8 @@ export function createFormalMessagingAccess({auth,database,expectedProjectId}={}
     const decoded=await auth.verifyIdToken(token,true);
     if(!record(decoded)||!safeKey(decoded.uid)||decoded.aud!==expectedProjectId
       ||decoded.iss!=='https://securetoken.google.com/'+expectedProjectId
-      ||decoded.email_verified!==true||!record(decoded.firebase)||decoded.firebase.sign_in_provider!=='password')
+      ||decoded.email_verified!==true||!record(decoded.firebase)||decoded.firebase.sign_in_provider!=='password'
+      ||['workboardFormalAccountV1','workboardConversationMutationV1','workboardMessageMutationV1'].some(key=>decoded[key]===true))
       throw new Error('Formal token required');
     return {uid:decoded.uid};
   }
@@ -67,4 +68,15 @@ export function createFormalMessagingAccess({auth,database,expectedProjectId}={}
     return binding;
   }
   return Object.freeze({verifyToken,readBinding,readApprovedAccount});
+}
+
+// Trusted service factory selection. An explicitly supplied incomplete adapter
+// fails closed; only an omitted adapter selects the existing legacy behavior.
+export function resolveFirebaseMessagingAccess({auth,database,messagingAccess}={}){
+  if(messagingAccess!==undefined){
+    if(typeof messagingAccess?.verifyToken!=='function'||typeof messagingAccess?.readBinding!=='function')throw new TypeError('Trusted messaging access adapter required');
+    return Object.freeze({verifyToken:messagingAccess.verifyToken,readBinding:messagingAccess.readBinding});
+  }
+  return Object.freeze({verifyToken:token=>auth.verifyIdToken(token,true),
+    readBinding:async ({roomId,uid})=>(await database.ref('messagingAccessV1/'+roomId+'/'+uid).get()).val()});
 }
