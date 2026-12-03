@@ -224,6 +224,37 @@ try{
   console.log('FORMAL_ORIGIN_STICKY_LAYOUT_MOBILE_BROWSER_EMULATOR_PASSED: demo only');
   await expect(edit('formalEditDetail')).toHaveValue('');
   console.log('FORMAL_ORIGIN_STICKY_BASIC_BROWSER_EMULATOR_PASSED: demo only');
+  // Actual existing Origin canvas mounted in the formal authenticated view.
+  await edit('formalStickyCanvasOpen').click();
+  const canvasHost=edit('formalStickyCanvasHost'),canvasCards=canvasHost.locator('.sticky-origin-card');
+  await expect(canvasCards).toHaveCount(1,{timeout:15000});
+  await expect(canvasCards.first().locator('[data-sticky-text]')).toHaveText('Synthetic Bob note');
+  await expect(edit('formalEditor')).toBeHidden();await expect(edit('formalBoardReload')).toBeDisabled();
+  assert.equal(await canvasCards.first().evaluate(node=>getComputedStyle(node).position),'absolute');
+  await canvasHost.getByRole('button',{name:'＋ 付箋を追加',exact:true}).click();
+  await expect(canvasCards).toHaveCount(2,{timeout:15000});
+  const createdCard=canvasHost.locator('.sticky-origin-card[data-id^="formalNote_"]');
+  await expect(createdCard).toHaveCount(1);
+  const autosave=reopened.waitForResponse(response=>{
+    const request=response.request();
+    if(!new URL(request.url()).pathname.endsWith('/formal/sticky-write')||request.method()!=='POST')return false;
+    const intent=request.postDataJSON();return intent?.kind==='update'&&intent.field==='content';
+  },{timeout:15000});
+  await createdCard.locator('[data-sticky-text]').fill('Synthetic canvas autosave');
+  assert.equal((await autosave).status(),200);
+  await expect(edit('formalStickyCanvasClose')).toBeEnabled({timeout:15000});
+  await expect(edit('formalStickyCanvasStatus')).toContainText('自動保存');
+  await edit('formalStickyCanvasClose').click();
+  await expect(edit('formalEditor')).toBeVisible();
+  await expect(edit('formalStickyNotes')).toContainText('Synthetic canvas autosave',{timeout:15000});
+  await edit('formalStickyCanvasOpen').click();
+  await expect(createdCard.locator('[data-sticky-text]')).toHaveText('Synthetic canvas autosave',{timeout:15000});
+  reopened.once('dialog',dialog=>dialog.accept());await createdCard.locator('[data-sticky-delete]').click();
+  await expect(canvasCards).toHaveCount(1,{timeout:15000});
+  await expect(edit('formalStickyCanvasClose')).toBeEnabled({timeout:15000});
+  await edit('formalStickyCanvasClose').click();
+  await expect(edit('formalStickyNotes')).toHaveText('Synthetic Bob note',{timeout:15000});
+  console.log('FORMAL_ORIGIN_STICKY_CANVAS_MOUNT_BROWSER_EMULATOR_PASSED: demo only');
   await edit('signOut').click();await expectLogin(reopened);
   console.log('FORMAL_ORIGIN_BOARD_EDITOR_EMULATOR_PASSED: demo only');
   console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');

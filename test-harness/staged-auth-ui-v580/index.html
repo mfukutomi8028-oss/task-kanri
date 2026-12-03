@@ -99,6 +99,15 @@
           <ul id="formalTodos" class="board-preview-list"></ul>
           <h4>個人付箋</h4>
           <ul id="formalStickyNotes" class="board-preview-list"></ul>
+          <button id="formalStickyCanvasOpen" type="button" class="secondary" disabled>付箋ボードを開く</button>
+          <section id="formalStickyCanvasRegion" hidden aria-label="個人付箋ボード（隔離検証）">
+            <div class="actions">
+              <button id="formalStickyCanvasClose" type="button" class="text-button" disabled>一覧に戻る</button>
+              <button id="formalStickyCanvasRetry" type="button" class="secondary" hidden disabled>同じ操作を再試行</button>
+            </div>
+            <p id="formalStickyCanvasStatus" class="hint" role="status"></p>
+            <div id="formalStickyCanvasHost" hidden></div>
+          </section>
           <h4>通知</h4>
           <ul id="formalInbox" class="board-preview-list"></ul>
           <h4>リマインダー</h4>

@@ -409,3 +409,50 @@ test('unconfirmed composition cannot be submitted and rejected write re-enables 
  await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
  expect(await page.evaluate(()=>fixture.writes.length)).toBe(2);
 });
+
+const mountedCanvas=page=>el(page,'formalStickyCanvasHost');
+const mountedNote=page=>mountedCanvas(page).locator('[data-sticky-text]');
+async function openCanvas(page){
+ await page.evaluate(()=>fixture.seedCanvasNotes());await login(page);await bound(page);
+ await el(page,'formalStickyCanvasOpen').click();await expect(mountedNote(page)).toHaveText('Canvas alice');
+ await expect(el(page,'formalEditor')).toBeHidden();await expect(el(page,'formalBoardReload')).toBeDisabled();
+}
+test('formal login mounts only the existing sticky canvas and autosaves through the scoped command',async({page})=>{
+ await openCanvas(page);
+ await mountedNote(page).fill('Edited canvas');await expect.poll(()=>page.evaluate(()=>fixture.writes.length)).toBe(1);
+ await expect(el(page,'formalStickyCanvasClose')).toBeEnabled();
+ expect((await page.evaluate(()=>fixture.writes))[0]).toEqual({uid:'alice',route:'sticky-write',intent:{kind:'update',noteId:'note-alice',field:'content',expectedRevision:2,values:{text:'Edited canvas'},requestId:'fixture-1'}});
+ await el(page,'formalStickyCanvasClose').click();await expect(mountedNote(page)).toHaveCount(0);await expect(el(page,'formalEditor')).toBeVisible();
+ await expect(el(page,'formalStickyNotes')).toHaveText('Edited canvas');
+});
+test('same account recheck retains an unresolved canvas autosave and retries the exact operation',async({page})=>{
+ await openCanvas(page);await page.evaluate(()=>fixture.setWriteResult('indeterminate'));
+ await mountedNote(page).fill('Pending canvas');await expect(el(page,'formalStickyCanvasRetry')).toBeVisible();
+ await expect(el(page,'formalStickyCanvasClose')).toBeDisabled();expect(await mountedCanvas(page).evaluate(node=>node.inert)).toBe(true);
+ await page.evaluate(()=>{fixture.pauseRead();void fixture.refresh();});await expect(el(page,'privatePanel')).toBeHidden();
+ await page.evaluate(()=>fixture.resumeRead());await bound(page);await expect(el(page,'formalStickyCanvasRetry')).toBeVisible();await expect(mountedNote(page)).toHaveText('Pending canvas');
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalStickyCanvasRetry').click();await expect(el(page,'formalStickyCanvasRetry')).toBeHidden();
+ const commands=await page.evaluate(()=>fixture.writes);expect(commands).toHaveLength(2);expect(commands[0]).toEqual(commands[1]);
+ await mountedNote(page).fill('Next revision');await expect.poll(()=>page.evaluate(()=>fixture.writes.length)).toBe(3);
+ expect((await page.evaluate(()=>fixture.writes))[2].intent.expectedRevision).toBe(3);
+});
+test('confirmed canvas save with failed readback retries only the read',async({page})=>{
+ await openCanvas(page);await page.evaluate(()=>fixture.setBoardFailure(true));await mountedNote(page).fill('Confirmed canvas');
+ await expect(el(page,'formalStickyCanvasRetry')).toHaveText('読み出しを再試行');
+ await page.evaluate(()=>fixture.setBoardFailure(false));await el(page,'formalStickyCanvasRetry').click();await expect(el(page,'formalStickyCanvasRetry')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);await expect(el(page,'formalStickyCanvasClose')).toBeEnabled();
+ await el(page,'formalStickyCanvasClose').click();await expect(el(page,'formalStickyNotes')).toHaveText('Confirmed canvas');
+});
+test('canvas scope loss destroys private shadow DOM and never retries the former command',async({page})=>{
+ await openCanvas(page);await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await mountedNote(page).fill('Former private canvas');
+ await expect(el(page,'formalStickyCanvasRetry')).toBeVisible();
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await expect(mountedNote(page)).toHaveCount(0);
+ await expect(el(page,'formalStickyCanvasRegion')).toBeHidden();await expect(el(page,'formalStickyCanvasRetry')).toBeHidden();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalStickyCanvasOpen').click();await expect(mountedNote(page)).toHaveText('Canvas bob');
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('mixed legacy sticky collection keeps ordinary view and cannot mount partial canvas',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);
+ await expect(el(page,'formalStickyNotes')).toContainText('Legacy note');await expect(el(page,'formalStickyCanvasOpen')).toBeDisabled();
+ await expect(el(page,'formalEditor')).toBeVisible();
+});

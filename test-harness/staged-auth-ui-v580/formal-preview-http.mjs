@@ -18,13 +18,16 @@ const importMap=JSON.stringify({imports:{
 // Pin the exact stylesheet emitted by the reviewed Origin note editor.
 // A changed stylesheet requires an explicit new digest, not unsafe-inline.
 const noteEditorStyleHash='/k8e7r0BKy+EdT8g4zFuTrZRQolJ0fEfshAnZKVX2MU=';
-const csp="default-src 'none'; script-src 'self' 'sha256-"+createHash('sha256').update(importMap).digest('base64')+"'; style-src 'self' 'sha256-"+noteEditorStyleHash+"'; connect-src 'self' http://127.0.0.1:9099; form-action 'self'; frame-ancestors 'none'";
+const stickyCanvasStyleHash='GVopbDW/16yC5pm46djtIO2dcpcdtzztuCLBGflWJx4=';
+const csp="default-src 'none'; script-src 'self' 'sha256-"+createHash('sha256').update(importMap).digest('base64')+"'; style-src 'self' 'sha256-"+noteEditorStyleHash+"' 'sha256-"+stickyCanvasStyleHash+"'; connect-src 'self' http://127.0.0.1:9099; form-action 'self'; frame-ancestors 'none'";
 const baseHeaders={'cache-control':'no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','content-security-policy':csp};
 const assets=new Map([
   ['/formal/','index.html'],['/formal/style.css','style.css'],['/formal/formal-entry.mjs','formal-entry.mjs'],['/formal/formal-ui.mjs','formal-ui.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/note-text-format-v671.js','../../note-text-format-v671.js'],
   ['/origin-note-editor-v671.js','../../origin-note-editor-v671.js'],
+  ['/origin-personal-sticky-v659.js','../../origin-personal-sticky-v659.js'],
+  ['/formal/formal-sticky-canvas-adapter.mjs','formal-sticky-canvas-adapter.mjs'],
   ['/formal/vendor/firebase-app.js','../../node_modules/firebase/firebase-app.js'],['/formal/vendor/firebase-auth.js','../../node_modules/firebase/firebase-auth.js'],
   ['/security/staged-browser-account-session.mjs','../../security/staged-browser-account-session.mjs']
 ]);

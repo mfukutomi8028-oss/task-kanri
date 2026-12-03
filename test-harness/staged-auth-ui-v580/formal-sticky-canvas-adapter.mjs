@@ -166,3 +166,95 @@ export function createFormalStickyCanvasAdapter({scope,getBoard,writeBoard,readB
   }
   return Object.freeze({dispatch,retryPending,pendingState,readSnapshot,refresh,subscribe,dispose});
 }
+
+// Keep the panel's original dispatch promise alive through explicit recovery.
+// Its content-save session advances only when that very operation succeeds.
+// The adapter remains the sole authority for writes, receipts and readback.
+export function createFormalStickyCanvasService({adapter,onState=()=>{}}={}){
+  if(!adapter||['dispatch','retryPending','pendingState','subscribe','refresh','readSnapshot','dispose'].some(key=>typeof adapter[key]!=='function')||typeof onState!=='function')throw new TypeError('Invalid sticky panel service');
+  let closed=false,active=null,phase='idle';
+  const queue=[];
+  const state=()=>phase;
+  function announce(next){
+    phase=next;
+    try{onState(next);}catch{/* Presentation feedback must not interrupt recovery. */}
+  }
+  function finish(entry,result){
+    if(closed||active!==entry)return;
+    active=null;entry.resolve(result);
+    drain();
+  }
+  function drain(){
+    if(closed||active)return;
+    if(!queue.length){announce('idle');return;}
+    active=queue.shift();void attempt(active,false);
+  }
+  async function attempt(entry,retrying){
+    announce(retrying?'retrying':'saving');
+    let result;
+    try{result=await (retrying?adapter.retryPending():adapter.dispatch(entry.command));}
+    catch{result=failure('unavailable');}
+    if(closed||active!==entry)return failure('unavailable');
+    const pending=adapter.pendingState();
+    if(pending==='unconfirmed'||pending==='readback'){
+      announce(pending);
+      return failure(pending==='unconfirmed'?'unconfirmed':'readback-unavailable');
+    }
+    finish(entry,result);return result;
+  }
+  function dispatch(command){
+    if(closed)return Promise.resolve(failure('unavailable'));
+    // Only automatic content saves may wait behind another operation. Never
+    // queue a new gesture or a move whose neighbour can change during recovery.
+    if(active&&(command?.type!=='sticky.content'||queue.length>=200))return Promise.resolve(failure('busy'));
+    let captured;
+    try{captured=copyIntent(command);}catch{return Promise.resolve(failure('invalid-request'));}
+    return new Promise(resolve=>{queue.push({command:captured,resolve});drain();});
+  }
+  function retryPending(){
+    if(closed||!active)return Promise.resolve(failure('unavailable'));
+    if(phase!=='unconfirmed'&&phase!=='readback')return Promise.resolve(failure('busy'));
+    return attempt(active,true);
+  }
+  function dispose(){
+    if(closed)return;
+    closed=true;const entries=[...(active?[active]:[]),...queue];active=null;queue.length=0;
+    adapter.dispose();for(const entry of entries)entry.resolve(failure('unavailable'));
+    announce('disposed');
+  }
+  return Object.freeze({dispatch,retryPending,state,subscribe:adapter.subscribe,refresh:adapter.refresh,readSnapshot:adapter.readSnapshot,dispose});
+}
+
+// Own the isolated view's DOM and recovery controls, not its data. The actual
+// Origin panel is supplied unchanged; no second canvas/editor is created.
+export function mountFormalStickyCanvas({host,status,retry,adapter,createPanel,onState=()=>{}}={}){
+  if(!host?.ownerDocument||!status||!retry||typeof createPanel!=='function'||typeof onState!=='function')throw new TypeError('Invalid sticky canvas mount');
+  const root=host.shadowRoot??host.attachShadow({mode:'open'});
+  const container=host.ownerDocument.createElement('div');root.replaceChildren(container);
+  const abort=new host.ownerDocument.defaultView.AbortController();
+  let closed=false,panel=null;
+  const labels={idle:'自動保存：入力後に保存します。',saving:'保存・読み出し中…',unconfirmed:'保存結果は未確認です。同じ操作を再試行してください。',readback:'保存結果を確認しました。最新データの読み出しを再試行してください。',retrying:'確認・再試行中…'};
+  function render(phase){
+    if(closed)return;
+    const recoverable=phase==='unconfirmed'||phase==='readback';
+    host.inert=recoverable||phase==='retrying';
+    retry.hidden=!recoverable&&phase!=='retrying';retry.disabled=!recoverable;
+    retry.textContent=phase==='readback'?'読み出しを再試行':'同じ操作を再試行';
+    status.textContent=labels[phase]??'';
+    onState(phase);
+  }
+  const service=createFormalStickyCanvasService({adapter,onState:render});
+  function dispose(){
+    if(closed)return;
+    closed=true;abort.abort();
+    try{panel?.destroy();}finally{service.dispose();root.replaceChildren();host.inert=false;retry.hidden=true;retry.disabled=true;status.textContent='';}
+  }
+  try{
+    retry.addEventListener('click',()=>void service.retryPending(),{signal:abort.signal});
+    panel=createPanel({container,shadowRoot:root,service,onStatus:message=>{
+      if(!closed&&service.state()==='idle')status.textContent=String(message);
+    }});
+    render('idle');
+  }catch(error){dispose();throw error;}
+  return Object.freeze({state:service.state,hasPending:()=>!closed&&(service.state()!=='idle'||Boolean(panel.hasPending())),refresh:service.refresh,dispose});
+}

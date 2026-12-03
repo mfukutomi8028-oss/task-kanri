@@ -34,6 +34,7 @@ export function installFormalUiFixture(win=window){
         businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
         taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}],
         stickyNotes:malformedPrivate?null:structuredClone(notes[scope.uid]).sort((a,b)=>(a.editor?.layout.page??99)-(b.editor?.layout.page??99)||(a.editor?.mobileOrder??0)-(b.editor?.mobileOrder??0)),
+        ...(!malformedPrivate&&notes[scope.uid].every(row=>row.editor)?{stickyCanvasOrder:notes[scope.uid].map(row=>row.id)}:{}),
         inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
         reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
     },
@@ -127,6 +128,9 @@ export function installFormalUiFixture(win=window){
     const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[{start:0,end:5,flags:3,color:'blue',size:'large'}],color:'mint',layout:{x:320,y:64,width:300,height:240,zIndex:5,page:3},mobileOrder:1024};
     notes.alice=[{id:'note-alice',text:'Hello!',editor:structuredClone(editor)},{id:'old-alice',text:'Legacy note'}];
     notes.bob=[{id:'note-bob',text:'Bob note',editor:{...structuredClone(editor),formatRuns:[]}}];
+  },seedCanvasNotes(){
+    const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[],color:'mint',layout:{x:24,y:24,width:300,height:240,zIndex:5,page:1},mobileOrder:1024};
+    for(const uid of ['alice','bob'])notes[uid]=[{id:'note-'+uid,text:'Canvas '+uid,editor:structuredClone(editor)}];
   },seedStickyPeers(){
     const row=notes.alice[0],peer=structuredClone(row);peer.id='peer-alice';peer.text='Peer note';peer.editor.formatRuns=[];peer.editor.mobileOrder=2048;
     row.mobileMoves=['down'];peer.mobileMoves=['up'];notes.alice.push(peer);

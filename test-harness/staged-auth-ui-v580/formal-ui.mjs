@@ -1,6 +1,8 @@
 import {createStagedBrowserAccountSession} from '../../security/staged-browser-account-session.mjs';
 import '../../note-text-format-v671.js';
 import '../../origin-note-editor-v671.js';
+import '../../origin-personal-sticky-v659.js';
+import {createFormalStickyCanvasAdapter,mountFormalStickyCanvas} from './formal-sticky-canvas-adapter.mjs';
 
 // Local preview UI. The session snapshot is the only source of displayed authority.
 // Only the bounded, server-authorized preview projection is rendered here.
@@ -24,6 +26,7 @@ const revisioned=row=>Number.isSafeInteger(row?.revision)&&row.revision>=0&&row.
 const detail=(value,max)=>typeof value==='string'&&value.length<=max;
 const stickyCodec=globalThis.WorkBoardNoteTextFormatV671;
 const stickyRich=globalThis.WorkBoardOriginNoteEditorV671;
+const stickyPanel=globalThis.WorkBoardOriginStickyPanelV659;
 const stickyColors=Object.freeze({ivory:'アイボリー',lemon:'レモン',peach:'ピーチ',mint:'ミント',sky:'スカイ',lavender:'ラベンダー'});
 const stickyGroups=['content','appearance','layout','mobile'];
 const stickyLayoutInputs=Object.freeze({x:['formalStickyX',0,1400],y:['formalStickyY',0,900],width:['formalStickyWidth',220,760],height:['formalStickyHeight',160,720],page:['formalStickyPage',1,5]});
@@ -61,13 +64,13 @@ const collections=Object.freeze([
   {key:'reminders',id:'formalReminders',valid:row=>Number.isSafeInteger(row?.at)&&row.at>0&&Number.isFinite(new Date(row.at).getTime())&&typeof row.note==='string',empty:'リマインダーはありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+reminderTime.format(row.at)+' JST'+(row.note?' / '+row.note:'')}
 ]);
 export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
-  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
+  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
   if(ids.some(id=>!ui[id]))throw Error('Formal preview markup unavailable');
   for(const state of taskStates){const option=document.createElement('option');option.value=state;option.textContent=state;ui.formalEditTaskState.append(option);}
   for(const [value,label] of Object.entries(stickyColors)){const option=document.createElement('option');option.value=value;option.textContent=label;ui.formalStickyColor.append(option);}
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
-  let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='',richEditor=null;
+  let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='',richEditor=null,canvasSession=null;
   const abort=new AbortController();
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:abort.signal});
   function status(message,level='neutral'){ui.status.textContent=message;ui.status.dataset.level=level;}
@@ -81,10 +84,77 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     if(current){current.listeners.abort();current.view.destroy();}
   }
   function clearEditor(){destroyRichEditor();editor=null;ui.formalEditText.value='';ui.formalEditDetail.value='';ui.formalEditCompleted.checked=false;ui.formalEditTaskState.value='';for(const [id] of Object.values(stickyLayoutInputs))ui[id].value=id==='formalStickyPage'?'1':'';ui.formalStickyColor.value='lemon';ui.formalEditHeading.textContent='';ui.formalEditStatus.textContent='';ui.formalEditForm.hidden=true;renderEditor();}
-  function clearBoard(){boardGeneration++;boardState=null;todoSelection='';stickySelection='';ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();ui.formalTaskSelect.replaceChildren();ui.formalTodoSelect.replaceChildren();ui.formalStickySelect.replaceChildren();}
+  function clearBoard(keepCanvas=false){if(!keepCanvas)disposeCanvas();boardGeneration++;boardState=null;todoSelection='';stickySelection='';ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();ui.formalTaskSelect.replaceChildren();ui.formalTodoSelect.replaceChildren();ui.formalStickySelect.replaceChildren();}
   function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
-  const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy;
+  const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy&&!canvasSession;
+  const validBoardProjection=(data,scope)=>sameScope(data,scope)&&collections.every(({key,valid,limit=500})=>
+    Array.isArray(data[key])&&data[key].length<=limit&&data[key].every(row=>typeof row?.id==='string'&&valid(row)));
+  function canvasReady(rows){
+    return !!stickyPanel&&Array.isArray(rows?.stickyNotes)&&Array.isArray(rows.stickyCanvasOrder)&&
+      rows.stickyCanvasOrder.length===rows.stickyNotes.length&&new Set(rows.stickyCanvasOrder).size===rows.stickyNotes.length&&
+      rows.stickyNotes.every(row=>editableSticky(row)&&rows.stickyCanvasOrder.includes(row.id));
+  }
+  function renderCanvasControls(){
+    const entry=canvasSession,bound=snapshot.status==='bound',ready=bound&&sameScope(boardState?.data,snapshot);
+    ui.formalStickyCanvasOpen.hidden=!!entry;
+    ui.formalStickyCanvasOpen.disabled=!ready||!writableScope()||!!editor||!canvasReady(boardState?.data);
+    ui.formalStickyCanvasRegion.hidden=!entry||!bound;
+    ui.formalStickyCanvasHost.hidden=!entry||!ready;
+    ui.formalStickyCanvasClose.disabled=!entry||!bound||entry.view?.state()!=='idle';
+    ui.formalStickyNotes.hidden=!!entry;
+    ui.formalBoardReload.disabled=!bound||boardState?.status==='loading'||Boolean(entry&&ready);
+  }
+  function disposeCanvas(){
+    const entry=canvasSession;canvasSession=null;
+    try{entry?.view?.dispose();}catch{/* Cleanup must still remove private DOM. */}
+    ui.formalStickyCanvasHost.shadowRoot?.replaceChildren();
+    ui.formalStickyCanvasRegion.hidden=true;ui.formalStickyCanvasHost.hidden=true;
+    ui.formalStickyCanvasHost.inert=false;ui.formalStickyCanvasRetry.hidden=true;ui.formalStickyCanvasRetry.disabled=true;
+    ui.formalStickyCanvasStatus.textContent='';
+  }
+  function openCanvas(){
+    const data=boardState?.data;
+    if(!writableScope()||editor||!sameScope(data,snapshot)||!canvasReady(data))return;
+    const entry={scope:snapshot,data,view:null};canvasSession=entry;
+    // The session clears private state on UID/room/role loss. During a
+    // same-account checking transition keep the draft in memory, hidden.
+    // Fence actual transport and every readback to a verified generation.
+    const alive=()=>!disposed&&canvasSession===entry&&(snapshot.status==='bound'?sameScope(entry.scope,snapshot):snapshot.reason==='checking');
+    const authorized=()=>alive()&&snapshot.status==='bound';
+    const adapter=createFormalStickyCanvasAdapter({
+      scope:entry.scope,getBoard:()=>entry.data,isCurrent:alive,makeRequestId,canEdit:editableSticky,
+      writeBoard:async(_scope,route,intent,current)=>{
+        const verified=snapshot;
+        if(!authorized())return null;
+        const permitted=()=>authorized()&&snapshot===verified&&current();
+        const result=await writeBoard(verified,route,intent,permitted);
+        return permitted()?result:null;
+      },
+      readBoard:async()=>{
+        const verified=snapshot;if(!authorized())return null;
+        const fresh=await readBoard(verified);
+        return authorized()&&snapshot===verified?fresh:null;
+      },
+      publishBoard:fresh=>{
+        if(!authorized()||!validBoardProjection(fresh,snapshot))return false;
+        boardGeneration++;entry.data=fresh;boardState={status:'ready',data:fresh};renderBoard();return true;
+      }
+    });
+    try{
+      entry.view=mountFormalStickyCanvas({host:ui.formalStickyCanvasHost,status:ui.formalStickyCanvasStatus,retry:ui.formalStickyCanvasRetry,
+        adapter,createPanel:stickyPanel.createPanel,onState:()=>{if(canvasSession===entry)renderCanvasControls();}});
+      renderBoard();
+    }catch{
+      adapter.dispose();disposeCanvas();renderBoard();ui.formalBoardStatus.textContent='個人付箋ボードを表示できません。一覧の操作をご利用ください。';
+    }
+  }
+  function closeCanvas(){
+    const entry=canvasSession;
+    if(!entry||snapshot.status!=='bound'||entry.view?.state()!=='idle')return;
+    if(entry.view.hasPending()&&!window.confirm('未保存の付箋の変更を破棄して一覧に戻りますか？'))return;
+    disposeCanvas();renderBoard();void loadBoard();
+  }
   // The server alone identifies the current Japan day and eligible rows.
   // Keep completed-today and active commands disjoint, including retries.
   function todoSegments(rows){
@@ -112,7 +182,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   function renderEditor(){
     const enabled=writableScope(),rows=boardState?.data,ready=enabled&&sameScope(rows,snapshot);
     const open=enabled&&editor&&sameScope(editor.scope,snapshot);
-    ui.formalEditor.hidden=typeof writeBoard!=='function'||snapshot.status!=='bound';
+    ui.formalEditor.hidden=!!canvasSession||typeof writeBoard!=='function'||snapshot.status!=='bound';
     ui.formalTaskActions.hidden=!snapshot.canWriteShared;
     ui.formalTaskEdit.hidden=!snapshot.canWriteShared;
     function options(select,items,label){
@@ -175,7 +245,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':(reorderEdit||stickyMove)?'並べ替え':'保存';
     ui.formalEditCancel.disabled=!open||editor.state==='saving';
     ui.formalEditForm.setAttribute('aria-busy',String(Boolean(open&&editor.state==='saving')));
-    renderTodoDrag();
+    renderTodoDrag();renderCanvasControls();
   }
   function openEditor(type,id=null){
     const rows=boardState?.data;
@@ -354,16 +424,17 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     renderEditor();
   }
   async function loadBoard(){
-    if(disposed||typeof readBoard!=='function'||snapshot.status!=='bound')return;
+    if(disposed||typeof readBoard!=='function'||snapshot.status!=='bound'||canvasSession&&sameScope(boardState?.data,snapshot))return;
     const scope=snapshot,ticket=++boardGeneration;
     boardState={status:'loading'};renderBoard();
     const current=()=>!disposed&&ticket===boardGeneration&&snapshot===scope;
     try{
       const data=await readBoard(scope);
       if(!current())return;
-      if(!sameScope(data,scope)||collections.some(({key,valid,limit=500})=>
-        !Array.isArray(data[key])||data[key].length>limit||data[key].some(row=>typeof row?.id!=='string'||!valid(row))))throw Error('Invalid board projection');
-      boardState={status:'ready',data};renderBoard();
+      if(!validBoardProjection(data,scope))throw Error('Invalid board projection');
+      boardState={status:'ready',data};
+      if(canvasSession&&sameScope(canvasSession.scope,scope)){canvasSession.data=data;canvasSession.view?.refresh();}
+      renderBoard();
     }catch{if(current()){boardState={status:'unavailable'};renderBoard();}}
   }
   ui.demoAccountFields.hidden=true;ui.account.disabled=true;ui.account.required=false;
@@ -393,7 +464,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     for(const id of ['formalEmail','password','togglePassword','rememberAccount','requestReset','signIn','switchAccount','signOut','retry','lockedSignOut','sendVerification','checkVerification','verificationSignOut'])ui[id].disabled=busy;
   }
   function publish(next){
-    revision++;clearBoard();snapshot=next;
+    const keepCanvas=!!canvasSession&&(next.status==='bound'?sameScope(canvasSession.scope,next):next.reason==='checking');
+    revision++;clearBoard(keepCanvas);snapshot=next;
     if((next.status!=='bound'&&next.reason!=='checking')||(editor&&next.status==='bound'&&!sameScope(editor.scope,next)))clearEditor();
     if(next.status==='bound'){
       clearPassword();ui.formalEmail.value='';ui.rememberAccount.checked=false;
@@ -421,7 +493,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   function focusLogin(){if(!ui.authPanel.hidden)ui.formalEmail.focus();}
   function leave(switching=false){
     if(busy||disposed)return;
-    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor)&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
+    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor||canvasSession?.view?.hasPending())&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
     clearPrivate();ui.formalEmail.value='';ui.rememberAccount.checked=false;
     void run(()=>session.signOut(),result=>{
       if(result.status==='signed-out'&&snapshot.reason==='signed-out'){
@@ -470,6 +542,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   on(ui.signOut,'click',()=>leave());on(ui.switchAccount,'click',()=>leave(true));
   on(ui.lockedSignOut,'click',()=>leave());on(ui.verificationSignOut,'click',()=>leave());
   on(ui.formalBoardReload,'click',()=>void loadBoard());
+  on(ui.formalStickyCanvasOpen,'click',openCanvas);
+  on(ui.formalStickyCanvasClose,'click',closeCanvas);
   on(ui.formalTaskSelect,'change',renderEditor);
   on(ui.formalTaskEdit,'click',()=>openEditor('task',ui.formalTaskSelect.value));
   on(ui.formalTaskAdd,'click',()=>openEditor('task'));
