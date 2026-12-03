@@ -122,6 +122,13 @@
               <button id="formalTodoMoveUp" type="button" class="secondary" disabled>上へ移動</button>
               <button id="formalTodoMoveDown" type="button" class="secondary" disabled>下へ移動</button>
             </div>
+            <label for="formalStickySelect">本人の付箋</label>
+            <select id="formalStickySelect" disabled></select>
+            <div class="actions editor-actions">
+              <button id="formalStickyAdd" type="button" class="text-button" disabled>付箋を追加</button>
+              <button id="formalStickyEdit" type="button" class="secondary" disabled>本文を編集</button>
+              <button id="formalStickyAppearance" type="button" class="secondary" disabled>色を変更</button>
+            </div>
             <p id="formalEditStatus" class="hint" role="status"></p>
             <form id="formalEditForm" hidden autocomplete="off" aria-labelledby="formalEditHeading">
               <h4 id="formalEditHeading"></h4>
@@ -129,6 +136,10 @@
               <input id="formalEditText" required maxlength="120" disabled>
               <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
               <select id="formalEditTaskState" hidden disabled></select>
+              <label id="formalStickyPageLabel" for="formalStickyPage" hidden>作成するページ</label>
+              <select id="formalStickyPage" hidden disabled><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
+              <label id="formalStickyColorLabel" for="formalStickyColor" hidden>付箋の色</label>
+              <select id="formalStickyColor" hidden disabled></select>
               <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
               <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
               <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>

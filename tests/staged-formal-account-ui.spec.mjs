@@ -260,3 +260,52 @@ test('completed-day drag body limit preserves adjacent controls; stale day is re
  await expect(el(page,'formalEditSave')).toBeDisabled();
  expect((await page.evaluate(()=>fixture.writes))[0].intent.day).toBe('2026-12-03');
 });
+
+async function openStickyContent(page,id='note-alice'){
+ await el(page,'formalStickySelect').selectOption(id);await el(page,'formalStickyEdit').click();
+ await expect(el(page,'formalEditDetail')).toBeVisible();
+}
+test('approved viewer can create a blank own note on chosen page',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page,{email:'bob@example.invalid'});await bound(page);
+ await expect(el(page,'formalStickyNotes')).toHaveText('Bob note');
+ await el(page,'formalStickyAdd').click();await el(page,'formalStickyPage').selectOption('3');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalStickyNotes')).toContainText('空の付箋');await expect(el(page,'formalEditForm')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([{uid:'bob',route:'sticky-write',intent:{kind:'create',requestId:'fixture-1',page:3}}]);
+});
+test('sticky text edits retarget existing formatting and keep the content revision',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ await expect(el(page,'formalEditDetail')).toHaveValue('Hello!');await el(page,'formalEditDetail').press('End');
+ await el(page,'formalEditDetail').pressSequentially(' X');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalStickyNotes')).toContainText('Hello! X');
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',noteId:'note-alice',field:'content',expectedRevision:2,values:{text:'Hello! X',format:{text:'Hello! X',runs:[{start:0,end:5,flags:3,color:'blue',size:'large'}]}}});
+});
+test('sticky appearance write preserves other groups and deletion uses all four latest revisions',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);
+ await el(page,'formalStickySelect').selectOption('note-alice');await el(page,'formalStickyAppearance').click();
+ await expect(el(page,'formalStickyColor')).toHaveValue('mint');await el(page,'formalStickyColor').selectOption('peach');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',noteId:'note-alice',field:'appearance',expectedRevision:3,values:{color:'peach'}});
+ await openStickyContent(page);page.once('dialog',d=>d.dismiss());await el(page,'formalEditDelete').click();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+ page.once('dialog',d=>d.accept());await el(page,'formalEditDelete').click();
+ await expect(el(page,'formalStickyNotes')).toHaveText('Legacy note');
+ expect((await page.evaluate(()=>fixture.writes))[1].intent).toEqual({kind:'delete',requestId:'fixture-2',noteId:'note-alice',expectedRevisions:{content:2,appearance:4,layout:4,mobile:5}});
+});
+test('legacy and invalid optional sticky metadata remain readable but cannot be edited',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);
+ await el(page,'formalStickySelect').selectOption('old-alice');await expect(el(page,'formalStickyEdit')).toBeDisabled();await expect(el(page,'formalStickyAppearance')).toBeDisabled();
+ await page.evaluate(()=>fixture.corruptStickyEditor());await el(page,'formalBoardReload').click();
+ await el(page,'formalStickySelect').selectOption('note-alice');await expect(el(page,'formalStickyEdit')).toBeDisabled();
+ await expect(el(page,'formalStickyNotes')).toContainText('Hello!');expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('sticky uncertain retry preserves exact empty body command and former UID draft is purged',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ await el(page,'formalEditDetail').fill('');await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditDetail')).toBeDisabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalStickyNotes')).toContainText('空の付箋');
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);expect(writes[0].intent.values).toEqual({text:'',format:null});
+ await openStickyContent(page);await page.evaluate(()=>fixture.pauseWrite());await el(page,'formalEditDetail').fill('Former private');await el(page,'formalEditSave').click();
+ await page.evaluate(()=>fixture.changeUser('bob'));await page.evaluate(()=>fixture.resumeWrite());
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditDetail')).toHaveValue('');
+ await expect(el(page,'formalStickyNotes')).toHaveText('Bob note');
+});

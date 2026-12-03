@@ -28,3 +28,9 @@ test('denials and authority failures do not leak stale projection or exception d
   const r=await formal.dispatchFormalPreviewRequest(request('POST','/formal/access',{authorizationHeader:'Bearer synthetic'}),{inspect:check,readAsset:()=>page});assert.equal(r.code,code);assert.deepEqual(JSON.parse(r.body),{status});
  }
 });
+
+test('formal preview serves the exact reviewed formatting codec without widening static file access',async()=>{
+ const f=fixture(),response=await f.run(request('GET','/note-text-format-v671.js'));
+ assert.equal(response.code,200);assert.equal(response.headers['content-type'],'text/javascript; charset=utf-8');assert.equal(response.body,'// ../../note-text-format-v671.js');assert.deepEqual(f.calls,[]);
+ assert.equal(await f.run(request('GET','/personal-sticky-core-v659.js')),null);
+});

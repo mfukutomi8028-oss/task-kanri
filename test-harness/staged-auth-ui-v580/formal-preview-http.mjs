@@ -20,6 +20,7 @@ const baseHeaders={'cache-control':'no-store','x-content-type-options':'nosniff'
 const assets=new Map([
   ['/formal/','index.html'],['/formal/style.css','style.css'],['/formal/formal-entry.mjs','formal-entry.mjs'],['/formal/formal-ui.mjs','formal-ui.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
+  ['/note-text-format-v671.js','../../note-text-format-v671.js'],
   ['/formal/vendor/firebase-app.js','../../node_modules/firebase/firebase-app.js'],['/formal/vendor/firebase-auth.js','../../node_modules/firebase/firebase-auth.js'],
   ['/security/staged-browser-account-session.mjs','../../security/staged-browser-account-session.mjs']
 ]);

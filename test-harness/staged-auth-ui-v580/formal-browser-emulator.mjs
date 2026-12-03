@@ -165,6 +165,21 @@ try{
   }
   await expect(rows).toHaveText(['完了 Synthetic Bob ToDo'],{timeout:15000});
   console.log('FORMAL_ORIGIN_COMPLETED_TODO_REORDER_BROWSER_EMULATOR_PASSED: demo only');
+  // The viewer manages only their own notes through the existing trusted path.
+  await expect(edit('formalStickyNotes')).toHaveText('Synthetic Bob note',{timeout:15000});
+  await edit('formalStickyAdd').click();await edit('formalStickyPage').selectOption('3');await edit('formalEditSave').click();
+  await expect(edit('formalStickyNotes')).toContainText('空の付箋',{timeout:15000});
+  await edit('formalStickySelect').selectOption({label:'空の付箋'});await edit('formalStickyEdit').click();
+  await expect(edit('formalEditDetail')).toHaveValue('');await edit('formalEditDetail').fill('Synthetic browser sticky');await edit('formalEditSave').click();
+  await expect(edit('formalStickyNotes')).toContainText('Synthetic browser sticky',{timeout:15000});
+  await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await edit('formalStickyAppearance').click();
+  await expect(edit('formalStickyColor')).toHaveValue('lemon');await edit('formalStickyColor').selectOption('peach');await edit('formalEditSave').click();
+  await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await edit('formalBoardReload').click();
+  await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await edit('formalStickyAppearance').click();await expect(edit('formalStickyColor')).toHaveValue('peach');
+  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
+  await expect(edit('formalStickyNotes')).toHaveText('Synthetic Bob note',{timeout:15000});
+  await expect(edit('formalEditDetail')).toHaveValue('');
+  console.log('FORMAL_ORIGIN_STICKY_BASIC_BROWSER_EMULATOR_PASSED: demo only');
   await edit('signOut').click();await expectLogin(reopened);
   console.log('FORMAL_ORIGIN_BOARD_EDITOR_EMULATOR_PASSED: demo only');
   console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');

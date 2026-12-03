@@ -6,6 +6,7 @@ export function installFormalUiFixture(win=window){
   const calls=[],boardReads=[],writes=[];let writeResult=null,writeHeld=null,nextRequest=0;
   const tasks=[{id:'task-a',title:'Shared task',description:'Existing task body',revision:1}];
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
+  const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
   const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true,completedDay=null,completedDrop=true;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
     onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
@@ -32,7 +33,7 @@ export function installFormalUiFixture(win=window){
         knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
         businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
         taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}],
-        stickyNotes:malformedPrivate?null:[{id:'note-'+scope.uid,text:scope.uid==='alice'?'<b>Alice note</b>':'Bob note'}],
+        stickyNotes:malformedPrivate?null:structuredClone(notes[scope.uid]),
         inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
         reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
     },
@@ -48,6 +49,26 @@ export function installFormalUiFixture(win=window){
         if(scope.role==='viewer')return {status:'forbidden'};
         const row=tasks.find(r=>r.id===command.taskKey);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
         Object.assign(row,{title:command.title,description:command.description,revision:row.revision+1});result={status:'updated',taskKey:row.id,revision:row.revision};
+      }else if(route==='sticky-write'){
+        const rows=notes[scope.uid],row=rows.find(r=>r.id===command.noteId);
+        if(command.kind==='create'){
+          const id='formalNote_'+command.requestId.split('-').at(-1).padStart(64,'0');
+          rows.push({id,text:'',editor:{revisions:{content:1,appearance:1,layout:1,mobile:1},formatRuns:[],color:'lemon',layout:{x:24,y:24,width:280,height:220,zIndex:1,page:command.page},mobileOrder:1024}});
+          result={status:'applied',noteId:id};
+        }else{
+          if(!row?.editor)return {status:'conflict'};
+          if(command.kind==='delete'){
+            if(Object.keys(row.editor.revisions).some(k=>row.editor.revisions[k]!==command.expectedRevisions[k]))return {status:'conflict'};
+            rows.splice(rows.indexOf(row),1);
+          }else if(command.kind==='update'){
+            if(!['content','appearance'].includes(command.field))return {status:'invalid-request'};
+            if(row.editor.revisions[command.field]!==command.expectedRevision)return {status:'conflict'};
+            row.editor.revisions[command.field]++;
+            if(command.field==='content'){row.text=command.values.text;row.editor.formatRuns=command.values.format?.runs??[];}
+            else row.editor.color=command.values.color;
+          }else return {status:'invalid-request'};
+          result={status:'applied',noteId:row.id};
+        }
       }else if(route==='task-lifecycle'){
         if(scope.role==='viewer')return {status:'forbidden'};
         if(command.kind==='create'){
@@ -95,7 +116,11 @@ export function installFormalUiFixture(win=window){
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,writes,view,seedReorderTodos(){
+  return {calls,boardReads,writes,view,seedStickyEditors(){
+    const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[{start:0,end:5,flags:3,color:'blue',size:'large'}],color:'mint',layout:{x:320,y:64,width:300,height:240,zIndex:5,page:3},mobileOrder:1024};
+    notes.alice=[{id:'note-alice',text:'Hello!',editor:structuredClone(editor)},{id:'old-alice',text:'Legacy note'}];
+    notes.bob=[{id:'note-bob',text:'Bob note',editor:{...structuredClone(editor),formatRuns:[]}}];
+  },corruptStickyEditor(){notes.alice[0].editor.formatRuns[0].end=99;},seedReorderTodos(){
     for(const uid of ['alice','bob']){
       const first=todos[uid][0];
       todos[uid]=[{...first},{id:'todo-'+uid+'-2',text:'Second '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-3',text:'Third '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-done',text:'Done '+uid,memo:'Keep',completed:true,revision:1}];
