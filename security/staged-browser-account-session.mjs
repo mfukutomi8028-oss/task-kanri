@@ -10,13 +10,29 @@ const result = status => Object.freeze({status});
 const locked = reason => Object.freeze({status:'locked',reason});
 const disposeSafely = fn => { try { fn?.(); } catch { /* cleanup remains independent */ } };
 
-export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAccess,watchConnection,clearPrivateState}={}) {
+// Use a dedicated sessionStorage namespace in the browser host. Never store
+// a credential or identity in this marker. It protects same-tab reloads only.
+export function createTabLogoutGuard(storage,scope) {
+  if(!key(scope)||['getItem','setItem','removeItem'].some(k=>typeof storage?.[k]!=='function'))throw new TypeError('Logout storage required');
+  const marker='wb-formal-logout-v1:'+scope;
+  return Object.freeze({
+    isPending:()=>storage.getItem(marker)!==null,
+    markPending(){storage.setItem(marker,'1');if(storage.getItem(marker)!=='1')throw Error('Logout marker not persisted');},
+    clearPending(){storage.removeItem(marker);if(storage.getItem(marker)!==null)throw Error('Logout marker not cleared');}
+  });
+}
+
+export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAccess,watchConnection,clearPrivateState,logoutGuard}={}) {
   if (!auth || ['onIdTokenChanged','getIdTokenResult','setPersistence','signInWithEmailAndPassword','signOut'].some(k=>typeof sdk?.[k]!=='function')
     || !sdk.browserSessionPersistence || !sdk.browserLocalPersistence
     || [readAccess,watchAccess,watchConnection,clearPrivateState].some(fn=>typeof fn!=='function')) throw new TypeError('Trusted session adapters required');
+  if(logoutGuard!==undefined&&['isPending','markPending','clearPending'].some(k=>typeof logoutGuard?.[k]!=='function'))throw new TypeError('Invalid logout guard');
   let ready=false, online=false, disposed=false, cleanupFailed=false, logoutPending=false;
+  // Existing isolated callers may omit the guard; a real browser host must
+  // supply one. Storage failure never authorizes automatic restoration.
+  try{logoutPending=logoutGuard!==undefined&&logoutGuard.isPending()!==false;}catch{logoutPending=true;}
   let roomId=null, generation=0, snapshot=locked('initializing'), lastBound=null;
-  let authStop, connectionStop, watched=null, signing=null, leaving=null;
+  let authStop, connectionStop, watched=null, signing=null, leaving=null, recovery=null;
   const listeners=new Set();
   function publish(next) {
     snapshot=next;
@@ -60,7 +76,7 @@ export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAcce
     const user=auth.currentUser, room=roomId;
     const changed=lastBound && (lastBound.uid!==user?.uid || lastBound.roomId!==room);
     const permitted=ready&&online&&!signing&&!logoutPending&&!cleanupFailed&&key(room)&&key(user?.uid)&&user.isAnonymous===false;
-    const ticket=invalidate(permitted?'checking':logoutPending?'logout-pending':'unavailable',Boolean(changed||!permitted&&lastBound));
+    const ticket=invalidate(permitted?'checking':logoutPending?'logout-pending':ready&&online&&!user?'signed-out':'unavailable',Boolean(changed||!permitted&&lastBound));
     if (ticket!==generation) return snapshot;
     if (!permitted || (watched && (watched.uid!==user?.uid || watched.roomId!==room))) stopWatch();
     if (!permitted) return snapshot;
@@ -69,8 +85,8 @@ export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAcce
     try {
       const credential=await sdk.getIdTokenResult(user,force===true);
       if(!current())return snapshot;
-      if(credential?.signInProvider!=='password'||credential.claims?.email_verified!==true
-        ||credential.claims?.sub!==user.uid||typeof credential.token!=='string'||!credential.token) return deny('not-authenticated');
+      if(credential?.signInProvider!=='password'||credential.claims?.sub!==user.uid||typeof credential.token!=='string'||!credential.token) return deny('not-authenticated');
+      if(credential.claims.email_verified!==true)return deny(credential.claims.email_verified===false?'email-unverified':'not-authenticated');
       const scope=Object.freeze({uid:user.uid,roomId:room});
       if(!watch(scope)||!current())return snapshot;
       const binding=await readAccess({...scope,token:credential.token});
@@ -98,7 +114,7 @@ export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAcce
     if(disposed||cleanupFailed)return result('unavailable');
     if(logoutPending)return result('logout-pending');
     if(!ready||!online)return result('not-ready');
-    if(signing)return result('busy');
+    if(signing||recovery)return result('busy');
     if(auth.currentUser)return result('sign-out-required');
     if(typeof email!=='string'||!email.trim()||typeof password!=='string'||!password||typeof remember!=='boolean')return result('invalid');
     // Promise microtask ensures the mutation guard is installed before SDK callbacks.
@@ -122,16 +138,64 @@ export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAcce
     const state=await refresh();
     return result(state.status==='bound'&&state.uid===signedInUid?'signed-in':'locked');
   }
+  const recoveryReady=()=>!disposed&&!cleanupFailed&&ready&&online&&!logoutPending&&!signing&&!leaving;
+  function runRecovery(operation){
+    if(recovery)return Promise.resolve(result('busy'));
+    const pending=Promise.resolve().then(operation);
+    recovery=pending;
+    return pending.catch(()=>result('unavailable')).finally(()=>{if(recovery===pending)recovery=null;});
+  }
+  function requestPasswordReset(email){
+    if(!recoveryReady()||typeof sdk.sendPasswordResetEmail!=='function')return Promise.resolve(result('unavailable'));
+    if(auth.currentUser)return Promise.resolve(result('sign-out-required'));
+    const address=typeof email==='string'?email.trim():'';
+    if(address.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(address)||address.split('@').length!==2)return Promise.resolve(result('invalid'));
+    return runRecovery(async()=>{
+      if(!recoveryReady()||auth.currentUser)return result('unavailable');
+      try{await sdk.sendPasswordResetEmail(auth,address);}catch(error){
+        // Legacy SDK/backends can return user-not-found. Never expose it as
+        // a distinct user-facing outcome; server enumeration protection is separate.
+        if(error?.code!=='auth/user-not-found')return result('unavailable');
+      }
+      return result(recoveryReady()&&!auth.currentUser?'reset-requested':'unavailable');
+    });
+  }
+  function recoverEmail(check){
+    if(!recoveryReady()||typeof sdk[check?'reload':'sendEmailVerification']!=='function')return Promise.resolve(result('unavailable'));
+    const user=auth.currentUser;
+    if(!key(user?.uid)||user.isAnonymous!==false||snapshot.reason!=='email-unverified')return Promise.resolve(result('not-authenticated'));
+    const current=()=>recoveryReady()&&auth.currentUser===user;
+    return runRecovery(async()=>{
+      if(!current())return result('unavailable');
+      const credential=await sdk.getIdTokenResult(user,false);
+      if(!current()||credential?.signInProvider!=='password'||credential.claims?.sub!==user.uid||credential.claims?.email_verified!==false
+        ||typeof credential.token!=='string'||!credential.token)return result('not-authenticated');
+      if(check){
+        await sdk.reload(user);
+        if(!current())return result('unavailable');
+        // Reload/force-refresh can trigger the ordinary Auth observer too.
+        // Consumers subscribe to the authoritative snapshot, not this ACK.
+        await refresh({force:true});
+        return result(current()?'verification-checked':'unavailable');
+      }
+      await sdk.sendEmailVerification(user);
+      return result(current()?'verification-requested':'unavailable');
+    });
+  }
   function signOut() {
     if(disposed)return Promise.resolve(result('unavailable'));
     if(leaving)return leaving;
     logoutPending=true;
+    // Synchronous marker write before SDK invocation. If storage is broken,
+    // still attempt to sign out, but retain the in-memory lock on failure.
+    try{logoutGuard?.markPending();}catch{ /* sign-out is still required */ }
     const pending=signing;
     leaving=Promise.resolve().then(async()=>{
       try{await pending;}catch{ /* logout still required */ }
       try{
         await sdk.signOut(auth);
         if(auth.currentUser!==null)throw new Error('Logout not confirmed');
+        logoutGuard?.clearPending();
         logoutPending=false;invalidate('signed-out',true);return result('signed-out');
       }catch{invalidate('logout-pending',true);return result('logout-pending');}
       finally{leaving=null;}
@@ -142,8 +206,9 @@ export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAcce
   return Object.freeze({
     getSnapshot:()=>snapshot,
     setRoom(value){if(disposed)return Promise.resolve(snapshot);roomId=key(value)?value:null;return refresh();},
-    refresh,signIn,signOut,
+    refresh,signIn,signOut,requestPasswordReset,
+    requestEmailVerification:()=>recoverEmail(false),checkEmailVerification:()=>recoverEmail(true),
     subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');if(!disposed)listeners.add(fn);disposeSafely(()=>fn(snapshot));return()=>listeners.delete(fn);},
-    async dispose(){if(!disposed){disposed=true;stopWatch();invalidate('disposed',true);disposeSafely(authStop);disposeSafely(connectionStop);listeners.clear();}await Promise.allSettled([signing,leaving]);}
+    async dispose(){if(!disposed){disposed=true;stopWatch();invalidate('disposed',true);disposeSafely(authStop);disposeSafely(connectionStop);listeners.clear();}await Promise.allSettled([signing,leaving,recovery]);}
   });
 }
