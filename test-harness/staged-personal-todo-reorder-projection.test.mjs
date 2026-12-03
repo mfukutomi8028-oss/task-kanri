@@ -45,3 +45,12 @@ test('foreign data is never projected and a lost post-commit authority check nev
  const foreign=fixture({a:todo('a',0,{ownerUid:'bob'}),b:todo('b',1)});assert.deepEqual(await foreign.run(),{code:503,body:{status:'unavailable'}});
  const f=fixture(),board=(await f.run()).body.board;f.stopAfterWrite();const outcome=await f.run(command(board));assert.deepEqual(outcome,{code:503,body:{status:'indeterminate',retrySameRequestId:true}});assert.deepEqual(f.state().personal.alice.todos.b.revision,2);
 });
+test('drag capability is advertised only if the complete placement request fits the HTTP limit',async()=>{
+ const short=fixture();const board=(await short.run()).body.board;
+ assert.equal(board.todoDropAvailable,true);
+ const move={kind:'reorder',requestId:'dropA',todoId:'c',expectedRevision:1,targetId:'a',after:false,baseline:[['a',1],['b',1],['c',1]]};
+ assert.deepEqual(await short.run(move),{code:200,body:{status:'applied',todoId:'c',revision:2}});
+ assert.deepEqual(ids((await short.run()).body.board),['c','a','b','done']);
+ const long=Object.fromEntries(Array.from({length:20},(_,i)=>{const id=String(i).padStart(2,'0')+'x'.repeat(730);return [id,todo(id,i,{text:'Short'})];}));
+ const large=(await fixture(long).run()).body.board;assert.equal(large.todoReorderAvailable,true);assert.equal(large.todoDropAvailable,undefined);assert.equal(large.todos.length,20);
+});

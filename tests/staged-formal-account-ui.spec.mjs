@@ -167,3 +167,51 @@ test('lifecycle editor and actions fit narrow phone widths and desktop',async({p
  await login(page);await bound(page);const key=await addLifecycleTask(page);await openLifecycleState(page,key);await el(page,'formalEditTaskState').selectOption('完了');
  for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
 });
+
+const todoRow=(page,id)=>el(page,'formalTodos').locator('[data-formal-todo-id="'+id+'"]');
+async function seedDrag(page){
+ await page.evaluate(()=>fixture.seedReorderTodos());await login(page);await bound(page);
+ await expect(todoRow(page,'todo-alice-3')).toHaveAttribute('draggable','true');
+}
+async function startDrag(page,id){
+ const transfer=await page.evaluateHandle(()=>new DataTransfer());
+ await todoRow(page,id).dispatchEvent('dragstart',{dataTransfer:transfer});return transfer;
+}
+async function dropAt(page,id,transfer,after=false){
+ const row=todoRow(page,id),rect=await row.boundingBox();expect(rect).not.toBeNull();
+ const event={dataTransfer:transfer,clientY:rect.y+rect.height*(after ? 0.9 : 0.1)};
+ await row.dispatchEvent('dragover',event);await row.dispatchEvent('drop',event);
+}
+test('desktop drag moves the intended active ToDo and retains the exact baseline',async({page})=>{
+ await seedDrag(page);await expect(todoRow(page,'todo-alice-done')).toHaveAttribute('draggable','false');
+ await todoRow(page,'todo-alice-3').dragTo(todoRow(page,'todo-alice'),{targetPosition:{x:8,y:2}});
+ await expect(el(page,'formalTodos').locator('li')).toHaveText(['未完了 Third alice','未完了 Alice only','未完了 Second alice','完了 Done alice']);
+ const writes=await page.evaluate(()=>fixture.writes);
+ expect(writes).toEqual([{uid:'alice',route:'todo-write',intent:{kind:'reorder',requestId:'fixture-1',todoId:'todo-alice-3',expectedRevision:1,targetId:'todo-alice',after:false,baseline:[['todo-alice',1],['todo-alice-2',1],['todo-alice-3',1]]}}]);
+});
+test('drag ignores no-op, completed targets, external drop and stale board generation',async({page})=>{
+ await seedDrag(page);
+ await dropAt(page,'todo-alice-2',await startDrag(page,'todo-alice'));
+ await dropAt(page,'todo-alice-done',await startDrag(page,'todo-alice'));
+ await dropAt(page,'todo-alice-3',await page.evaluateHandle(()=>new DataTransfer()),true);
+ const stale=await startDrag(page,'todo-alice-3');await el(page,'formalBoardReload').click();await expect(todoRow(page,'todo-alice')).toHaveAttribute('draggable','true');
+ await dropAt(page,'todo-alice',stale);
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await expect(el(page,'formalTodos').locator('li').first()).toHaveText('未完了 Alice only');
+});
+test('uncertain drag retry uses the identical command and keeps the old order until confirmed',async({page})=>{
+ await seedDrag(page);await page.evaluate(()=>fixture.setWriteResult('indeterminate'));
+ await dropAt(page,'todo-alice',await startDrag(page,'todo-alice-3'));
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(todoRow(page,'todo-alice-3')).toHaveAttribute('draggable','false');await expect(el(page,'formalTodos').locator('li').first()).toHaveText('未完了 Alice only');
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalTodos').locator('li').first()).toHaveText('未完了 Third alice');
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+});
+test('account switch invalidates a pending drag and absent drag hint preserves adjacent controls',async({page})=>{
+ await seedDrag(page);const old=await startDrag(page,'todo-alice-3');
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await expect(todoRow(page,'todo-bob')).toHaveAttribute('draggable','true');
+ await dropAt(page,'todo-bob',old);expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await page.evaluate(()=>fixture.setDropAvailable(false));await el(page,'formalBoardReload').click();await expect(todoRow(page,'todo-bob-2')).toHaveAttribute('draggable','false');
+ await el(page,'formalTodoSelect').selectOption('todo-bob-2');await expect(el(page,'formalTodoMoveUp')).toBeEnabled();await el(page,'formalTodoMoveUp').click();
+ await expect(el(page,'formalTodos').locator('li').first()).toHaveText('未完了 Second bob');
+ expect((await page.evaluate(()=>fixture.writes))[0].uid).toBe('bob');
+});

@@ -108,3 +108,9 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 .board-editor h4 { margin-top: 0; }
 .editor-check { display: flex; align-items: center; gap: 9px; min-height: 44px; }
 .editor-check input { width: 20px; min-height: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+
+/* Staged desktop drag only; up/down controls remain the touch/keyboard path. */
+#formalTodos li[draggable="true"] { cursor: grab; padding-inline: 8px; }
+#formalTodos li[draggable="true"]:active { cursor: grabbing; }
+#formalTodos li[data-formal-todo-drop="before"] { box-shadow: inset 0 3px 0 var(--accent); background: #eaf2fa; }
+#formalTodos li[data-formal-todo-drop="after"] { box-shadow: inset 0 -3px 0 var(--accent); background: #eaf2fa; }

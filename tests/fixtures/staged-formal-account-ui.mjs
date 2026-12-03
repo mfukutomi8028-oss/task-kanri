@@ -6,7 +6,7 @@ export function installFormalUiFixture(win=window){
   const calls=[],boardReads=[],writes=[];let writeResult=null,writeHeld=null,nextRequest=0;
   const tasks=[{id:'task-a',title:'Shared task',description:'Existing task body',revision:1}];
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
-  const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false;
+  const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
     onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
     async getIdTokenResult(u){return {token:'synthetic-token',signInProvider:provider,claims:{sub:u.uid,email_verified:verified}};},
@@ -22,7 +22,8 @@ export function installFormalUiFixture(win=window){
     async readBoard(scope){
       boardReads.push(scope.uid);const held=boardHeld;if(held)await held.promise;
       if(boardFailure)throw Error('board unavailable');
-      return {...scope,tasks:structuredClone(tasks),todos:structuredClone(todos[scope.uid]),
+      const activeCount=todos[scope.uid].filter(row=>!row.completed).length;
+      return {...scope,tasks:structuredClone(tasks),todos:structuredClone(todos[scope.uid]),...(activeCount>=2?{todoReorderAvailable:true,...(dropAvailable?{todoDropAvailable:true}:{})}:{}),
         schedules:[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}],
         knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
         businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
@@ -63,6 +64,22 @@ export function installFormalUiFixture(win=window){
       }else{
         const rows=todos[scope.uid];let row=rows.find(r=>r.id===command.todoId);
         if(command.kind==='create'){row={id:'formalTodo_'+'a'.repeat(64),text:command.text,memo:command.memo,completed:command.completed,revision:1};rows.push(row);result={status:'applied',todoId:row.id,revision:1};}
+        else if(command.kind==='reorder'){
+          const active=rows.filter(r=>!r.completed),sourceIndex=active.findIndex(r=>r.id===command.todoId);
+          if(sourceIndex<0||row.revision!==command.expectedRevision||JSON.stringify(command.baseline)!==JSON.stringify(active.map(r=>[r.id,r.revision])))return {status:'conflict'};
+          if(Object.hasOwn(command,'targetId')){
+            const target=active.find(r=>r.id===command.targetId);
+            if(!target||target===row||typeof command.after!=='boolean')return {status:'invalid-request'};
+            active.splice(sourceIndex,1);const destination=active.indexOf(target)+(command.after?1:0);
+            if(destination===sourceIndex)return {status:'conflict'};
+            active.splice(destination,0,row);row.revision++;
+          }else{
+            const next=sourceIndex+(command.direction==='up'?-1:1),target=active[next];
+            if(!target||!['up','down'].includes(command.direction))return {status:'conflict'};
+            active[sourceIndex]=target;active[next]=row;row.revision++;target.revision++;
+          }
+          todos[scope.uid]=[...active,...rows.filter(r=>r.completed)];result={status:'applied',todoId:row.id,revision:row.revision};
+        }
         else {if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
           const revision=row.revision+1;if(command.kind==='delete')rows.splice(rows.indexOf(row),1);else Object.assign(row,{text:command.text,memo:command.memo,completed:command.completed,revision});result={status:'applied',todoId:row.id,revision};}
       }
@@ -71,7 +88,12 @@ export function installFormalUiFixture(win=window){
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,writes,view,setWriteResult(v){writeResult=v;},pauseWrite(){let release;const promise=new Promise(r=>release=r);writeHeld={promise,release};},resumeWrite(){writeHeld?.release();writeHeld=null;},setMalformedPrivate(v){malformedPrivate=v;},setMalformedBoard(v){malformedBoard=v;},setBoardFailure(v){boardFailure=v;},pauseBoard(){let release;const promise=new Promise(r=>release=r);boardHeld={promise,release};},resumeBoard(){boardHeld?.release();boardHeld=null;},setVerified(v){verified=v;},setApproval(v){approval=v;changed?.();},setFailLogout(v){failLogout=v;},setFailReset(v){failReset=v;},disconnect(){connectionChanged(false);},
+  return {calls,boardReads,writes,view,seedReorderTodos(){
+    for(const uid of ['alice','bob']){
+      const first=todos[uid][0];
+      todos[uid]=[{...first},{id:'todo-'+uid+'-2',text:'Second '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-3',text:'Third '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-done',text:'Done '+uid,memo:'Keep',completed:true,revision:1}];
+    }
+  },setDropAvailable(v){dropAvailable=v;},setWriteResult(v){writeResult=v;},pauseWrite(){let release;const promise=new Promise(r=>release=r);writeHeld={promise,release};},resumeWrite(){writeHeld?.release();writeHeld=null;},setMalformedPrivate(v){malformedPrivate=v;},setMalformedBoard(v){malformedBoard=v;},setBoardFailure(v){boardFailure=v;},pauseBoard(){let release;const promise=new Promise(r=>release=r);boardHeld={promise,release};},resumeBoard(){boardHeld?.release();boardHeld=null;},setVerified(v){verified=v;},setApproval(v){approval=v;changed?.();},setFailLogout(v){failLogout=v;},setFailReset(v){failReset=v;},disconnect(){connectionChanged(false);},
     pauseRead(){let release;const promise=new Promise(r=>release=r);held={promise,release};},resumeRead(){held?.release();held=null;},refresh(){return view.refresh();},changeUser(uid){auth.currentUser={uid,isAnonymous:false};authChanged(auth.currentUser);},setProvider(v){provider=v;}
   };
 }

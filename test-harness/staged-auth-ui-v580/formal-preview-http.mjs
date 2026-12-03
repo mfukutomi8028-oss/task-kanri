@@ -95,7 +95,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   // are ordered exactly as the trusted writer sees them; unsupported legacy
   // ordering stays visible but cannot advertise the staged reorder action.
   const active=orderedActivePersonalTodos(rawTodos??{},scope.uid);
-  let todoReorderAvailable=false;
+  let todoReorderAvailable=false,todoDropAvailable=false;
   if(active){
     const projected=new Map(todos.map(row=>[row.id,row]));
     todos=[...active.map(row=>projected.get(row.id)),...todos.filter(row=>row.completed)];
@@ -105,6 +105,10 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
       // Bound even the largest possible source ID, revision and request ID.
       const largestCommand={kind:'reorder',requestId:'x'.repeat(80),todoId:largestId,expectedRevision:Number.MAX_SAFE_INTEGER-1,direction:'down',baseline};
       todoReorderAvailable=Buffer.byteLength(JSON.stringify(largestCommand),'utf8')<=writeBodyLimit;
+      const {direction,...placement}=largestCommand;
+      // Conservatively allow the longest ID in both slots; a drag adds a
+      // target ID and must not exceed the same bounded HTTP body limit.
+      todoDropAvailable=todoReorderAvailable&&Buffer.byteLength(JSON.stringify({...placement,targetId:largestId,after:false}),'utf8')<=writeBodyLimit;
     }
   }
   // Sticky records explicitly identify their owner and room. The older inbox
@@ -135,7 +139,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(todoReorderAvailable?{todoReorderAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{})}});
 }
 // Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,

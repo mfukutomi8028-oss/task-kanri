@@ -128,6 +128,14 @@ try{
   await edit('formalBoardReload').click();await expect(rows).toHaveText(moved,{timeout:15000});
   await edit('formalTodoSelect').selectOption({label:'Synthetic browser ToDo'});await edit('formalTodoMoveDown').click();
   await expect(rows).toHaveText(initial,{timeout:15000});
+  await expect(edit('formalTodoDragHint')).toBeVisible();
+  await expect(rows.nth(0)).toHaveAttribute('draggable','true');
+  await expect(rows.nth(1)).toHaveAttribute('draggable','true');
+  await expect(rows.nth(2)).toHaveAttribute('draggable','false');
+  await rows.nth(1).dragTo(rows.nth(0),{targetPosition:{x:8,y:2}});
+  await expect(rows).toHaveText(moved,{timeout:15000});
+  await edit('formalBoardReload').click();await expect(rows).toHaveText(moved,{timeout:15000});
+  console.log('FORMAL_ORIGIN_TODO_DROP_BROWSER_EMULATOR_PASSED: demo only');
   await edit('formalTodoSelect').selectOption('sample-bob');await expect(edit('formalTodoMoveUp')).toBeDisabled();await expect(edit('formalTodoMoveDown')).toBeDisabled();
   await edit('formalTodoSelect').selectOption({label:'Synthetic reorder peer'});await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic peer memo');
   reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(rows).toHaveText(['未完了 Synthetic browser ToDo','完了 Synthetic Bob ToDo'],{timeout:15000});
