@@ -5,6 +5,7 @@ import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
 import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-edit-contract-v577.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
+import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const projectPattern = /^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -66,7 +67,7 @@ function planApprovedWrite(planner,room,intent,trusted){
   if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
   const identities=room.internal?.identities;
   if(!isRecord(identities)||!Object.hasOwn(identities,trusted.uid)
-    ||!isRecord(identities[trusted.uid])||identities[trusted.uid].approved!==true)
+    ||!isActiveApprovedIdentity(identities[trusted.uid]))
     return {action:'deny',reason:'not-authorized'};
   return planner(room,intent,trusted);
 }
