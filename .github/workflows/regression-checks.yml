@@ -188,7 +188,8 @@ jobs:
   authorization:
     needs: scope
     if: ${{ needs.scope.outputs.authorization == 'true' }}
-    runs-on: ubuntu-latest
+    # Match the supported browser runner: Playwright 1.55 rejects Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       workboard-postgres:
