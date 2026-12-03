@@ -37,7 +37,7 @@ function fixture(){
  assert.equal(typeof mod.createFormalStickyCanvasAdapter,'function','canvas adapter missing');
  const adapter=mod.createFormalStickyCanvasAdapter({scope,getBoard:()=>board,writeBoard:transport.writeBoard,readBoard:transport.readBoard,isCurrent:()=>current,makeRequestId:()=>`canvas-${++requestNo}`,canEdit:r=>Boolean(r?.editor),publishBoard:fresh=>{if(rejectPublication)return false;board=fresh;published.push(structuredClone(fresh));return true;}});
  const load=async()=>{board=await transport.readBoard(scope);requests.length=0;};
- return {adapter,get notes(){return room.personal.alice.stickyNotes;},get bob(){return room.personal.bob.stickyNotes['note-a'];},requests,published,load,board:()=>board,setFailAck:v=>{failAck=v;},setFailRead:v=>{failRead=v;},setForeignRead:v=>{foreignRead=v;},setRejectPublication:v=>{rejectPublication=v;},afterWrite:f=>{afterWrite=f;},afterRead:f=>{afterRead=f;},revoke:()=>{current=false;},writes:()=>requests.filter(r=>r.path==='/formal/sticky-write').map(r=>JSON.parse(r.body))};
+ return {adapter,get notes(){return room.personal.alice.stickyNotes;},get bob(){return room.personal.bob.stickyNotes['note-a'];},requests,published,load,board:()=>board,replaceBoard:v=>{board=v;},setFailAck:v=>{failAck=v;},setFailRead:v=>{failRead=v;},setForeignRead:v=>{foreignRead=v;},setRejectPublication:v=>{rejectPublication=v;},afterWrite:f=>{afterWrite=f;},afterRead:f=>{afterRead=f;},revoke:()=>{current=false;},writes:()=>requests.filter(r=>r.path==='/formal/sticky-write').map(r=>JSON.parse(r.body))};
 }
 test('desktop move sends the captured layout revision and preserves other fields and other owners',async()=>{
  const f=fixture();await f.load();const before=structuredClone(f.notes),bob=structuredClone(f.bob);
@@ -99,4 +99,38 @@ test('rejected whole-board publication retains confirmed receipt and retries onl
  assert.deepEqual(await f.adapter.dispatch(layout()),{ok:false,error:'readback-unavailable'});
  assert.equal(f.adapter.pendingState(),'readback');assert.equal(f.published.length,0);assert.equal(f.writes().length,1);
  f.setRejectPublication(false);assert.deepEqual(await f.adapter.retryPending(),{ok:true,id:'note-a'});assert.equal(f.published.length,1);assert.equal(f.writes().length,1);
+});
+
+test('panel subscription receives exact own view records with creation order and no invented timestamps',async()=>{
+ const f=fixture();await f.load();const snapshots=[];const stop=f.adapter.subscribe(snapshot=>snapshots.push(snapshot));
+ assert.deepEqual(snapshots[0],{status:'ready',ownerUid:'alice',ownerRoom:'room-a',notes:[
+  {id:'note-a',ownerUid:'alice',roomId:'room-a',creationOrder:0,content:{revision:1,text:''},appearance:{revision:1,color:'lemon'},layout:{revision:1,x:320,y:64,width:280,height:220,zIndex:1,page:3},mobile:{revision:1,order:1024},mobileMoves:['down']},
+  {id:'note-b',ownerUid:'alice',roomId:'room-a',creationOrder:1,content:{revision:1,text:''},appearance:{revision:1,color:'lemon'},layout:{revision:1,x:24,y:64,width:280,height:220,zIndex:1,page:3},mobile:{revision:1,order:2048},mobileMoves:['up']}
+ ]});
+ assert.throws(()=>{snapshots[0].notes[0].layout.x=999;},TypeError);
+ await f.adapter.dispatch(layout());assert.equal(snapshots.length,2);assert.equal(snapshots[1].notes[0].layout.revision,2);assert.equal(snapshots[1].notes[0].layout.x,400);
+ assert.equal(snapshots[0].notes[0].layout.x,320);stop();await f.adapter.dispatch(layout({x:500},2));assert.equal(snapshots.length,2);
+});
+test('panel readback publishes stored formatting and no synthetic record after historical deletion',async()=>{
+ const f=fixture();await f.load();const snapshots=[];f.adapter.subscribe(v=>snapshots.push(v));
+ const text='Hello!',format={text,runs:[{start:0,end:5,flags:3,color:'blue'}]};
+ await f.adapter.dispatch({type:'sticky.content',id:'note-a',...owner,expectedRevision:1,values:{text,format}});
+ assert.deepEqual(snapshots.at(-1).notes[0].content,{revision:2,text,format:{revision:2,runs:format.runs}});
+ f.setFailAck(true);const cmd={type:'sticky.create',...owner,page:3};assert.equal((await f.adapter.dispatch(cmd)).error,'unconfirmed');
+ const id=Object.keys(f.notes).find(id=>id.startsWith('formalNote_'));delete f.notes[id];f.setFailAck(false);
+ assert.deepEqual(await f.adapter.retryPending(),{ok:true,id});assert.ok(snapshots.at(-1).notes.every(row=>row.id!==id));
+});
+test('unreviewed or mismatched canvas ordering cannot publish a partial editable board or issue commands',async()=>{
+ const f=fixture();await f.load();const valid=structuredClone(f.board()),snapshots=[];f.adapter.subscribe(v=>snapshots.push(v));
+ for(const change of [b=>delete b.stickyCanvasOrder,b=>b.stickyCanvasOrder=['note-a','note-a'],b=>b.stickyCanvasOrder=['note-a','foreign'],b=>b.stickyCanvasOrder=['note-a'],b=>b.uid='bob',b=>delete b.stickyNotes[0].editor]){
+  const invalid=structuredClone(valid);change(invalid);f.replaceBoard(invalid);f.adapter.refresh();
+  assert.deepEqual(snapshots.at(-1),{status:'locked',ownerUid:'',ownerRoom:'',notes:[]});assert.equal((await f.adapter.dispatch(layout())).ok,false);
+ }
+ assert.equal(f.writes().length,0);f.replaceBoard(valid);f.adapter.refresh();assert.equal(snapshots.at(-1).status,'ready');
+});
+test('panel subscription clears private records immediately on authority loss and cannot republish old scope',async()=>{
+ const f=fixture();await f.load();const snapshots=[];f.adapter.subscribe(v=>snapshots.push(v));
+ f.revoke();f.adapter.refresh();assert.deepEqual(snapshots.at(-1),{status:'locked',ownerUid:'',ownerRoom:'',notes:[]});
+ assert.equal(snapshots.length,2);f.adapter.refresh();f.adapter.dispose();assert.equal(snapshots.length,2);
+ let late;f.adapter.subscribe(v=>{late=v;});assert.deepEqual(late,{status:'locked',ownerUid:'',ownerRoom:'',notes:[]});assert.equal((await f.adapter.dispatch(layout())).ok,false);
 });

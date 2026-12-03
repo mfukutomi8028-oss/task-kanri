@@ -17,6 +17,23 @@ const boardShape=(board,scope)=>sameScope(board,scope)&&Array.isArray(board.stic
   new Set(board.stickyNotes.map(row=>row.id)).size===board.stickyNotes.length;
 const freeze=value=>{if(value!==null&&typeof value==='object'){for(const child of Object.values(value))freeze(child);Object.freeze(value);}return value;};
 const copyIntent=value=>freeze(JSON.parse(JSON.stringify(value)));
+// The existing canvas consumes a presentation view, not canonical RTDB
+// records. Keep private timestamps and unrelated stored fields out of it.
+const locked=freeze({status:'locked',ownerUid:'',ownerRoom:'',notes:[]});
+function panelSnapshot(board,scope,canEdit){
+  if(!boardShape(board,scope)||!Array.isArray(board.stickyCanvasOrder)||
+    board.stickyCanvasOrder.length!==board.stickyNotes.length||new Set(board.stickyCanvasOrder).size!==board.stickyNotes.length)return locked;
+  const rank=new Map(board.stickyCanvasOrder.map((id,i)=>[id,i]));
+  if(!board.stickyNotes.every(row=>rank.has(row.id)&&canEdit(row)))return locked;
+  const notes=board.stickyNotes.map(row=>{
+    const {revisions,formatRuns,color,layout,mobileOrder}=row.editor;
+    return {id:row.id,ownerUid:scope.uid,roomId:scope.roomId,creationOrder:rank.get(row.id),
+      content:{revision:revisions.content,text:row.text,...(formatRuns.length?{format:{revision:revisions.content,runs:formatRuns.map(run=>({...run}))}}:{})},
+      appearance:{revision:revisions.appearance,color},layout:{revision:revisions.layout,x:layout.x,y:layout.y,width:layout.width,height:layout.height,zIndex:layout.zIndex,page:layout.page},
+      mobile:{revision:revisions.mobile,order:mobileOrder},mobileMoves:Array.isArray(row.mobileMoves)?['up','down'].filter(direction=>row.mobileMoves.includes(direction)):[]};
+  });
+  return freeze({status:'ready',ownerUid:scope.uid,ownerRoom:scope.roomId,notes});
+}
 const base=['type','ownerUid','ownerRoom'];
 const fields={content:['text','format'],appearance:['color'],layout:['x','y','width','height','zIndex','page']};
 
@@ -67,8 +84,33 @@ export function createFormalStickyCanvasAdapter({scope,getBoard,writeBoard,readB
     [getBoard,writeBoard,readBoard,isCurrent,makeRequestId,canEdit,publishBoard].some(fn=>typeof fn!=='function'))throw new TypeError('Invalid sticky canvas adapter');
   const identity=Object.freeze({...scope});
   let disposed=false,pending=null;
+  const listeners=new Set();
   const alive=()=>{try{return !disposed&&isCurrent()===true;}catch{return false;}};
-  function dispose(){disposed=true;pending=null;}
+  function notify(listener,value){try{listener(value);}catch{/* A presentation error cannot change a confirmed write outcome. */}}
+  function dispose(){
+    if(disposed)return;
+    disposed=true;pending=null;const current=[...listeners];listeners.clear();
+    for(const listener of current)notify(listener,locked);
+  }
+  function readSnapshot(){
+    if(!alive()){dispose();return locked;}
+    try{return panelSnapshot(getBoard(),identity,canEdit);}catch{return locked;}
+  }
+  function refresh(){
+    if(!alive()){dispose();return locked;}
+    const value=readSnapshot();
+    for(const listener of [...listeners]){
+      if(!alive()){dispose();return locked;}
+      if(listeners.has(listener))notify(listener,value);
+    }
+    return value;
+  }
+  function subscribe(listener){
+    if(typeof listener!=='function')throw new TypeError('Listener required');
+    if(!alive()){dispose();notify(listener,locked);return ()=>{};}
+    listeners.add(listener);notify(listener,readSnapshot());
+    return ()=>listeners.delete(listener);
+  }
   const unavailable=()=>{dispose();return failure('unavailable');};
   function pendingState(){if(!alive()){dispose();return null;}return pending?.phase??null;}
   async function completeReadback(entry){
@@ -78,7 +120,7 @@ export function createFormalStickyCanvasAdapter({scope,getBoard,writeBoard,readB
     if(!boardShape(board,identity))return failure('readback-unavailable');
     try{if(publishBoard(board)!==true)return failure('readback-unavailable');}catch{return failure('readback-unavailable');}
     if(!alive()||pending!==entry)return unavailable();
-    pending=null;return entry.outcome;
+    pending=null;refresh();return alive()?entry.outcome:unavailable();
   }
   async function attempt(entry){
     if(!alive()||pending!==entry)return unavailable();
@@ -108,7 +150,7 @@ export function createFormalStickyCanvasAdapter({scope,getBoard,writeBoard,readB
     if(pending)return failure(pending.inFlight?'busy':pending.phase==='readback'?'readback-unavailable':'unconfirmed');
     let translated,intent;
     try{
-      const board=getBoard();if(!boardShape(board,identity))return failure('unavailable');
+      const board=getBoard();if(panelSnapshot(board,identity,canEdit).status!=='ready')return failure('unavailable');
       translated=translate(command,board,identity,canEdit);
       if(translated.ok===false)return translated;
       const requestId=makeRequestId();if(!requestKey(requestId))return failure('invalid-request');
@@ -122,5 +164,5 @@ export function createFormalStickyCanvasAdapter({scope,getBoard,writeBoard,readB
     if(!alive())return unavailable();
     return pending?attempt(pending):failure('unavailable');
   }
-  return Object.freeze({dispatch,retryPending,pendingState,dispose});
+  return Object.freeze({dispatch,retryPending,pendingState,readSnapshot,refresh,subscribe,dispose});
 }

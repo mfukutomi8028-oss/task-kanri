@@ -44,3 +44,14 @@ test('mobile hints reflect the canonical same-page planner without exposing extr
  const tied=note({id:'note-b',mobile:{revision:1,order:0,updatedAt:2000}}),zero=note({mobile:{revision:5,order:1,updatedAt:2000}});
  const noGap=await read(zero,scope,{'note-a':zero,'note-b':tied});assert.equal(noGap.code,200);assert.equal(noGap.body.board.stickyNotes.find(r=>r.id==='note-a').mobileMoves,undefined);
 });
+
+test('canvas gets the authoritative creation tie-break order without timestamps or unsupported records',async()=>{
+ const a=note({createdAt:1500}),b=note({id:'note-b',createdAt:1000,layout:{...a.layout,page:4}}),c=note({id:'note-c',createdAt:1000,layout:{...a.layout,page:2}});
+ const result=await read(a,scope,{'note-a':a,'note-c':c,'note-b':b});
+ assert.equal(result.code,200);assert.deepEqual(result.body.board.stickyCanvasOrder,['note-b','note-c','note-a']);
+ assert.deepEqual(result.body.board.stickyNotes.map(row=>row.id),['note-c','note-a','note-b']);
+ assert.ok(result.body.board.stickyNotes.every(row=>!Object.hasOwn(row,'createdAt')&&!Object.hasOwn(row,'updatedAt')&&!Object.hasOwn(row,'ownerUid')));
+ const invalid=note({id:'note-b',content:{...a.content,format:{revision:1,runs:[]}}});
+ const fallback=await read(a,scope,{'note-a':a,'note-b':invalid});assert.equal(fallback.code,200);assert.equal(fallback.body.board.stickyCanvasOrder,undefined);assert.equal(fallback.body.board.stickyNotes.length,2);
+ const empty=await read(a,scope,{});assert.deepEqual(empty.body.board.stickyCanvasOrder,[]);
+});

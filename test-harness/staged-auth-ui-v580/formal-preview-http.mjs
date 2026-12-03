@@ -163,9 +163,14 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   // Derive movement hints and display order from the canonical mobile planner.
   // Unknown/unmigrated records must not enable a potentially ambiguous move.
   const stickyEntries=Object.entries(rawSticky??{});
+  let stickyCanvasOrder;
   if(stickyEntries.every(([id,note])=>isStickyNote(note)&&note.id===id&&note.ownerUid===scope.uid&&note.roomId===scope.roomId)){
     const records=stickyEntries.map(([,note])=>note);
     const byId=new Map(records.map(note=>[note.id,note]));
+    // Give the existing canvas the exact creation-order tie break, not raw
+    // timestamps. Never advertise a partially representable editable canvas.
+    if(stickyNotes.every(row=>row.editor))stickyCanvasOrder=records.slice()
+      .sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id)).map(note=>note.id);
     stickyNotes.sort((a,b)=>{
       const left=byId.get(a.id),right=byId.get(b.id);
       return stickyPage(left)-stickyPage(right)||left.mobile.order-right.mobile.order||left.createdAt-right.createdAt||left.id.localeCompare(right.id);
@@ -192,7 +197,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }
 // Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,
