@@ -80,7 +80,7 @@ const publicAccount = session => ({
   canWriteShared:session.canWriteShared, mode:'emulator-only'
 });
 
-async function seedDemo(app) {
+async function seedDemo(app,formalMode) {
   const auth = getAuth(app), db = getDatabase(app);
   for (const user of USERS) {
     try { await auth.createUser({uid:user.uid,email:user.email,password:user.password,emailVerified:true}); }
@@ -98,7 +98,11 @@ async function seedDemo(app) {
   // Synthetic data on a demo project only; never touches /rooms or real data.
   await db.ref('roomsV2/' + ROOM).set({
     access:{members},internal:{identities},
-    shared:{tasks:{sample:{title:'架空の業務タスク',revision:1}}}
+    shared:{tasks:{sample:{title:'架空の業務タスク',revision:1}}},
+    ...(formalMode?{personal:{
+      alice:{todos:{'sample-alice':{id:'sample-alice',ownerUid:'alice',text:'Synthetic Alice ToDo',completed:false,revision:1,order:0}}},
+      bob:{todos:{'sample-bob':{id:'sample-bob',ownerUid:'bob',text:'Synthetic Bob ToDo',completed:false,revision:1,order:0}}}
+    }}:{})
   });
 }
 
@@ -116,7 +120,7 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
   let server;
   try {
     const service = createDemoAdminServiceV573(app);
-    await seedDemo(app);
+    await seedDemo(app,formalMode);
     const sessions = new Map();
     let simulateOffline = false, sessionPause = null;
 
@@ -242,7 +246,14 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
             hasBody:Boolean(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)>0)
           },{
             inspect:async authorizationHeader=>simulateOffline?{status:'unavailable'}:
-              inspectApprovedAccount({authorizationHeader,roomId:ROOM},service)
+              inspectApprovedAccount({authorizationHeader,roomId:ROOM},service),
+            async readCollection(path){
+              // Restrict even trusted adapter inputs to the synthetic room's
+              // two reviewed collection types and known fixture identities.
+              const allowed=['roomsV2/'+ROOM+'/shared/tasks',...USERS.map(user=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/todos')];
+              if(simulateOffline||!allowed.includes(path))throw Error('Collection unavailable');
+              return (await getDatabase(app).ref(path).orderByKey().limitToFirst(501).get()).val();
+            }
           });
           if(formal){res.writeHead(formal.code,formal.headers);res.end(formal.body);return;}
         }catch{json(res,503,{status:'offline'});return;}
@@ -301,6 +312,13 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
         }
         await getDatabase(app).ref('roomsV2/' + ROOM + '/internal/identities/'
           + uid + '/approved').set(approved);
+      },
+      async setDemoSuspensionForTest(uid, suspended) {
+        if (!formalMode || !USERS.some(user => user.uid === uid) || typeof suspended !== 'boolean')
+          throw new Error('Invalid demo-only suspension');
+        // Keep the approval flag unchanged to exercise the persisted fence.
+        await getDatabase(app).ref('roomsV2/' + ROOM + '/internal/identities/' + uid)
+          .update({suspendedAt:suspended?Date.now():null,suspendedByUid:suspended?'synthetic-admin':null});
       },
       async setDemoEmailVerifiedForTest(uid, emailVerified) {
         if (!USERS.some(user => user.uid === uid) || typeof emailVerified !== 'boolean') {

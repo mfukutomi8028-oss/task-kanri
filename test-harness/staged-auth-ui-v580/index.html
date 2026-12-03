@@ -78,9 +78,20 @@
           <div><dt>ルーム内の権限</dt><dd id="role">-</dd></div>
           <div><dt>共有データの書き込み</dt><dd id="writeAccess">-</dd></div>
         </dl>
+        <section id="formalBoardPanel" class="board-preview" hidden aria-labelledby="formalBoardTitle">
+          <div class="board-preview-heading">
+            <h3 id="formalBoardTitle">&#26989;&#21209;&#12487;&#12540;&#12479;&#65288;&#38322;&#35239;&#26908;&#35388;&#65289;</h3>
+            <button id="formalBoardReload" type="button" class="text-button">&#20877;&#35501;&#12415;&#36796;&#12415;</button>
+          </div>
+          <p id="formalBoardStatus" class="hint" role="status"></p>
+          <h4>&#20849;&#26377;&#12479;&#12473;&#12463;</h4>
+          <ul id="formalTasks" class="board-preview-list"></ul>
+          <h4>&#20491;&#20154;ToDo</h4>
+          <ul id="formalTodos" class="board-preview-list"></ul>
+        </section>
         <label for="draft">未保存入力の切替確認（模擬データ）</label>
         <textarea id="draft" rows="3" placeholder="ここに入力した内容は保存されません。アカウント切替前に破棄確認します。"></textarea>
-        <p class="hint">この画面では実際のタスクや個人ToDoを読み込みません。</p>
+        <p class="hint">この画面では本番のタスクや個人ToDoを読み込みません。</p>
         <div class="actions">
           <button id="switchAccount" class="secondary" type="button">別アカウントへ切替</button>
           <button id="signOut" class="text-button" type="button">ログアウト</button>

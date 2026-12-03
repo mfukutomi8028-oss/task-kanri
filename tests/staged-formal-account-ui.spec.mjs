@@ -56,3 +56,17 @@ test('pagehide removes private DOM until pageshow completes a fresh authority ch
  await page.evaluate(()=>fixture.refresh());await expect(el(page,'privatePanel')).toBeHidden();
  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));await bound(page);await expect(el(page,'draft')).toHaveValue('');
 });
+
+
+test('formal board uses UID rather than equal display names for individual ToDos',async({page})=>{
+ await login(page);await bound(page);await expect(el(page,'formalTasks')).toHaveText('Shared task');await expect(el(page,'formalTodos')).toContainText('Alice only');
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'formalTodos')).toContainText('Bob only');await expect(el(page,'formalTodos')).not.toContainText('Alice only');
+});
+test('late board response cannot restore private rows after disconnect',async({page})=>{
+ await page.evaluate(()=>fixture.pauseBoard());await login(page);await bound(page);await expect(el(page,'formalBoardPanel')).toBeVisible();
+ await page.evaluate(()=>{fixture.disconnect();fixture.resumeBoard();});await expect(el(page,'privatePanel')).toBeHidden();await expect(el(page,'formalTasks')).toBeEmpty();await expect(el(page,'formalTodos')).toBeEmpty();
+});
+test('failed board reload clears previous rows and revocation removes the panel',async({page})=>{
+ await login(page);await bound(page);await expect(el(page,'formalTodos')).toContainText('Alice only');await page.evaluate(()=>fixture.setBoardFailure(true));await el(page,'formalBoardReload').click();
+ await expect(el(page,'formalBoardStatus')).toContainText('\u8aad\u307f\u8fbc\u3081\u307e\u305b\u3093');await expect(el(page,'formalTodos')).toBeEmpty();await page.evaluate(()=>fixture.setApproval(false));await expect(el(page,'privatePanel')).toBeHidden();await expect(el(page,'formalTasks')).toBeEmpty();
+});

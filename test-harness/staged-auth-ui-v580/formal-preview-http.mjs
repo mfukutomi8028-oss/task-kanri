@@ -16,7 +16,53 @@ const assets=new Map([
 const response=(code,body,type='application/json; charset=utf-8')=>({code,body,headers:{...baseHeaders,'content-type':type}});
 const json=(code,body)=>response(code,JSON.stringify(body));
 const textAsset=name=>readFileSync(new URL(name,import.meta.url),'utf8');
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false},{inspect,readAsset=textAsset}){
+// The first Origin integration slice: two read-only collections, explicitly
+// scoped to a freshly verified server-owned identity. Never read /rooms or
+// a parent /personal node; never project unmigrated private ownership.
+const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
+const scopeKey=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+const recordKey=value=>typeof value==='string'&&value.length>0&&Buffer.byteLength(value,'utf8')<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+const validText=(value,limit)=>typeof value==='string'&&value.trim().length>0&&value.length<=limit;
+function boardScope(result){
+  const s=result?.session;
+  if(result?.status!=='bound'||!plain(s)||!scopeKey(s.uid)||!scopeKey(s.roomId)||!validText(s.displayName,64)||!['viewer','editor','admin'].includes(s.role)||s.canWriteShared!==(s.role!=='viewer'))return null;
+  return {uid:s.uid,roomId:s.roomId,displayName:s.displayName,role:s.role,canWriteShared:s.canWriteShared};
+}
+function projectRows(value,project){
+  if(value===null)return [];
+  if(!plain(value))throw Error('Invalid collection');
+  const entries=Object.entries(value);
+  if(entries.length>500)throw Error('Preview limit exceeded');
+  return entries.map(([id,item])=>{
+    if(!recordKey(id)||!plain(item)||(item.id!==undefined&&item.id!==id))throw Error('Invalid record');
+    return project(id,item);
+  });
+}
+const deniedAuthority=result=>result?.status==='unauthenticated'?json(401,{status:'unauthenticated'}):result?.status==='unavailable'?json(503,{status:'unavailable'}):json(403,{status:'forbidden'});
+async function readFormalBoard(authorizationHeader,inspect,readCollection){
+  if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
+  const first=await inspect(authorizationHeader),scope=boardScope(first);
+  if(!scope)return deniedAuthority(first);
+  const base='roomsV2/'+scope.roomId;
+  const [rawTasks,rawTodos]=await Promise.all([
+    readCollection(base+'/shared/tasks'),readCollection(base+'/personal/'+scope.uid+'/todos')
+  ]);
+  const tasks=projectRows(rawTasks,(id,item)=>{
+    if(!validText(item.title,512))throw Error('Invalid task');
+    return {id,title:item.title};
+  });
+  const todos=projectRows(rawTodos,(id,item)=>{
+    if(item.id!==id||item.ownerUid!==scope.uid||!validText(item.text,100)||typeof item.completed!=='boolean')throw Error('Invalid private record');
+    return {id,text:item.text,completed:item.completed};
+  });
+  // Re-read authorization after protected reads. This is a disclosure fence,
+  // not a transactional lock or an alternative to server-side Rules.
+  const last=await inspect(authorizationHeader),current=boardScope(last);
+  if(!current)return deniedAuthority(last);
+  if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  return json(200,{status:'ok',board:{...scope,tasks,todos}});
+}
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false},{inspect,readAsset=textAsset,readCollection}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -27,11 +73,12 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
     }
     return response(200,body,name==='index.html'?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
   }
-  if(method!=='POST'||pathname!=='/formal/access')return null;
+  if(method!=='POST'||!['/formal/access','/formal/board'].includes(pathname))return null;
   if(originHeader!==origin)return json(403,{status:'forbidden'});
   if(hasBody)return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
+    if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection);
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){
       const {uid,roomId,displayName,role,canWriteShared}=result.session;

@@ -22,17 +22,30 @@ try{
     },
     runExclusive:operation=>navigator.locks.request('wb-formal-auth:'+projectId,{mode:'exclusive'},()=>operation())
   });
+  // Both endpoints use the same local bearer transport and timeout. No
+  // display-name lookup, client-supplied path, persistent data cache or cookie.
+  async function formalRead(path,token){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
+    try{
+      const response=await fetch(path,{method:'POST',credentials:'omit',cache:'no-store',headers:{authorization:'Bearer '+token},signal:controller.signal});
+      if(response.status===401||response.status===403)return null;
+      if(!response.ok)throw Error('Formal read unavailable');
+      return await response.json();
+    }finally{clearTimeout(timer);}
+  }
   mountFormalAccountUi({document,window,roomId,auth,sdk,logoutGuard:guard,
     async readAccess({uid,roomId:scope,token}){
       if(scope!==roomId)return null;
-      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
-      try{
-        const response=await fetch('/formal/access',{method:'POST',credentials:'omit',cache:'no-store',headers:{authorization:'Bearer '+token},signal:controller.signal});
-        if(response.status===401||response.status===403)return null;
-        if(!response.ok)throw Error('Access check unavailable');
-        const body=await response.json();
-        return body.status==='bound'&&body.session?.uid===uid&&body.session.roomId===scope?body.session:null;
-      }finally{clearTimeout(timer);}
+      const body=await formalRead('/formal/access',token);
+      return body?.status==='bound'&&body.session?.uid===uid&&body.session.roomId===scope?body.session:null;
+    },
+    async readBoard(scope){
+      const user=auth.currentUser;
+      if(scope.roomId!==roomId||user?.uid!==scope.uid||guard.isPending())return null;
+      const credential=await sdk.getIdTokenResult(user,false);
+      if(auth.currentUser!==user||guard.isPending()||credential.signInProvider!=='password'||credential.claims?.sub!==scope.uid||credential.claims?.email_verified!==true)return null;
+      const body=await formalRead('/formal/board',credential.token);
+      return auth.currentUser===user&&!guard.isPending()&&body?.status==='ok'?body.board:null;
     },
     // Bounded fresh server checks, not permission inferred from RTDB cache.
     // Browser online/offline events are hints; server failures still lock.
