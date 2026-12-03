@@ -57,6 +57,10 @@ function normalizeIntent(intent) {
   return next;
 }
 
+export function validPersonalStickyIntent(intent) {
+  try { return normalizeIntent(intent)!==null; } catch { return false; }
+}
+
 export function planPersonalStickyWrite(room,intent,trusted) {
   try {
     if (!record(room)) return deny('room-unavailable');

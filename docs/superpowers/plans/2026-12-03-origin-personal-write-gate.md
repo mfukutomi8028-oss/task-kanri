@@ -29,3 +29,12 @@ security-rules-v568.mjs:245 で expected created, actual unauthenticated。前�
 - Node 22.16.0 のローカル単体検証: 新規12件 RED 0/12（関数未実装）、GREEN 12/12。既存 ToDo 12/12、合計24/24。依存元 sticky core / format codec / todo sync / ToDo planner の blob SHA を照合。部分取得環境の npm test は Missing script: test、git ls-remote は DNS エラー。実機、全体回帰、独立レビューは未確認。
 - 直前のコミット bb0fc15cf0221deb77931cfbf88a90c3eeeaf34c の CI Run 47004310708 において authorization ジョブの成功を確認。旧 Ver.568 の失敗修復、Ver.577 Rules、Ver.573 Admin Auth/RTDB、Ver.580 UI、Ver.582 migration がすべて成功。総合 CI は取得時点で実行中。
 - 今後: 正式トークンを検証する既存 writer に両 planner を接続し、認可・commit/replay・ACK喪失・RTDBでの空 map 消失・同時更新を実Emulatorで検証。付箋の移行・読み取りRules、全操作対応、メッセージ連動、失効手続き、監視・記録、旧クライアント遮断、本番UIは未完。操作記録の容量・保持設計も必要。本番 NO_GO を維持。
+
+## 正式認証と個人保存トランザクションの接続（2026-12-03）
+- 既存 security/room-promotion-request-v572.mjs を直接拡張し、handlePersonalTodoWrite(request,service) / handlePersonalStickyWrite(request,service) を追加。署名済みトークン・失効確認・正式password認証・メール確認の既存境界、SDKトランザクション結果の検証を再利用。クライアントがUID/role/時刻を決めない。公開HTTP route・公開UI・本番データ接続は未実装。
+- 両保存計画を一つの private-write handler で呼び、毎回最新ルームの所属・本人承認・所有者・revisionを検証する。操作の同一ID再送は現在の認可と保存済み操作記録を再確認し historical ACK を返す。commitの応答が失われた場合は indeterminate と retrySameRequestId=true を返し、成功や失敗と断定しない。ACKに本文や他人のデータを含めない。
+- request の上位フィールドは authorizationHeader/roomId/intent のみ。既存の各 intent validator を再利用し、正式付箋の roomId は現行付箋の60文字制限も維持。非同期処理前に intent のJSONスナップショットを確保、131072バイトに制限。この上限は解析済み契約であり、将来のHTTP受信時ストリーム上限は別途必須。
+- Node 22.16.0: 新規 test-harness/staged-personal-write-request.test.mjs RED 0/14、GREEN 14/14。既存ToDo/付箋の24件と合計38/38。認証拒否、他人の対象、承認・所属撤回時の再試行、ACK喪失、削除後の再送、確定不能な最終スナップショットを模擬トランザクションで検証。依存・変更ファイルのGit blob SHA照合。npm test は部分取得環境のため Missing script: test、git ls-remote はDNSエラー。全体・実Emulator・独立レビュー未完。
+- test-harness/firebase-admin-staging-v573.mjs に既存の demo Auth/RTDB adapter を用いる別ルームの結合シナリオを追加。閲覧者本人の作成・編集・削除、管理者の他人データ操作拒否、実トランザクション後の合成ACK喪失、空コレクションの消滅と再送、付箋の本文/配置の同時更新、書式、承認撤回後の再送と共有/別ユーザー情報の不変、未確認メール拒否を検証する。追加ブロックの node --check 成功。結合試験実行はCIで要確認。
+- 前回 commit db2546024a971a318acb16bb3a9e8d1979f1c3e1 の Run 47004931798: Protocol・Scope・Authorizationの成功確認済み。全体は取得時点で実行中。旧runの途中取消は合格扱いしない。
+- 残り: アカウント停止の本人承認/所属・メッセージ紐付け/トークン失効連動、正式個人付箋の読み取りRules、移行・ToDo並べ替え・既存UI全操作の対応、公開SDK接続、制限/操作記録の保持、独立レビュー。新しい候補の書き込みはAdmin adapterのみで、クライアント直接書き込みは禁止維持。本番NO_GO。

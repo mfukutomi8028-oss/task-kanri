@@ -3,6 +3,8 @@
 // hydrated room transaction adapter. Do not expose the injected service to clients.
 import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
 import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-edit-contract-v577.mjs';
+import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const projectPattern = /^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -195,4 +197,58 @@ export async function handleRoomTaskEditV578(request,service){
   if(finalState.reason==='room-unavailable'||finalState.action==='commit')
     return indeterminate();
   return {status:'conflict'};
+}
+
+// Staged private writes use the same trusted token and transaction boundary.
+// Their planners enforce current membership/approval and exact UID ownership,
+// including on replay. The response is a historical ACK, never record content.
+async function handlePersonalWrite(request,service,{validIntent,plan,ack,roomLimit=80}){
+  if(!isRecord(service)||!projectPattern.test(service.expectedProjectId)
+    ||typeof service.verifyIdToken!=='function'||typeof service.transactRoom!=='function'
+    ||typeof service.now!=='function')throw new TypeError('Trusted service adapter is not configured');
+  let roomId,intent,authorizationHeader;
+  try{
+    if(!isRecord(request)||!hasOnly(request,requestFields)||!validKey(request.roomId)
+      ||request.roomId.length>roomLimit||!validIntent(request.intent))return {status:'invalid-request'};
+    ({roomId,authorizationHeader}=request);
+    // This is the parsed request boundary, not a streaming HTTP body limit.
+    // Snapshot the command before any async work and bound its JSON size.
+    const encoded=JSON.stringify(request.intent);
+    if(typeof encoded!=='string'||Buffer.byteLength(encoded,'utf8')>131072)return {status:'invalid-request'};
+    intent=JSON.parse(encoded);
+    if(!validIntent(intent))return {status:'invalid-request'};
+  }catch{return {status:'invalid-request'};}
+  const uid=await verifiedFormalUid(authorizationHeader,service);
+  if(!uid)return {status:'unauthenticated'};
+  let now;
+  try{now=service.now();}catch{return {status:'unavailable'};}
+  if(!Number.isSafeInteger(now)||now<=0)return {status:'unavailable'};
+  const trusted={uid,roomId,now};
+  let result;
+  try{
+    result=await service.transactRoom(roomId,current=>{
+      const proposed=plan(current,intent,trusted);
+      return proposed.action==='commit'?proposed.room:undefined;
+    });
+  }catch{return indeterminate();}
+  const transaction=transactionSnapshotV578(result);
+  if(!transaction)return indeterminate();
+  let finalState;
+  try{finalState=plan(transaction.state,intent,trusted);}catch{return indeterminate();}
+  // Never infer a successful save from the callback or committed flag alone.
+  // Check the final durable operation marker and current authorization.
+  if(finalState.action==='replayed')return ack(transaction.committed?'applied':'already-applied',finalState);
+  if(transaction.committed)return indeterminate();
+  if(finalState.reason==='not-authorized')return {status:'forbidden'};
+  if(['invalid-intent','invalid-update','invalid-create'].includes(finalState.reason))return {status:'invalid-request'};
+  if(finalState.action==='commit'||['room-unavailable','invalid-room-or-intent'].includes(finalState.reason))return indeterminate();
+  return {status:'conflict'};
+}
+export function handlePersonalTodoWrite(request,service){
+  return handlePersonalWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,
+    ack:(status,finalState)=>({status,todoId:finalState.todoId,revision:finalState.revision})});
+}
+export function handlePersonalStickyWrite(request,service){
+  return handlePersonalWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,roomLimit:60,
+    ack:(status,finalState)=>({status,noteId:finalState.noteId})});
 }
