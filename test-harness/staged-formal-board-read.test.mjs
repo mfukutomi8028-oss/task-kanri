@@ -30,7 +30,8 @@ function fixture(uid='alice'){
  return {reads,checks,data,bind:value=>{binding=value;},afterRead:fn=>{afterRead=fn;},fail:()=>{failRead=true;},run:r=>dispatchFormalPreviewRequest(r,{inspect,readCollection})};
 }
 function expectJson(response,code,value){assert.ok(response,'formal board route missing');assert.equal(response.code,code);assert.deepEqual(JSON.parse(response.body),value);assert.equal(response.headers['cache-control'],'no-store');assert.equal(response.headers['set-cookie'],undefined);}
-const expected=uid=>({status:'ok',board:{...profile(uid),tasks:[{id:'task-a',title:'Shared task',description:'Private to projection',revision:1}],...sharedProjection,todos:[{id:'todo-'+uid,text:uid==='bob'?'Bob only':'Alice only',completed:false,memo:'Not projected',revision:1}],stickyNotes:[{id:'note-'+uid,text:uid==='bob'?'Bob note':'Alice note'}],inbox:[{id:'event-'+uid,taskId:'task-a',title:uid==='bob'?'Bob notice':'Alice notice',read:false}],reminders:[{id:'task-a',at:1796263200000,note:uid==='bob'?'Bob reminder':'Alice reminder'}]}});
+const initialStickyEditor={revisions:{content:1,appearance:1,layout:1,mobile:1},formatRuns:[],color:'lemon',layout:{x:24,y:24,width:280,height:220,zIndex:1,page:1},mobileOrder:0};
+const expected=uid=>({status:'ok',board:{...profile(uid),tasks:[{id:'task-a',title:'Shared task',description:'Private to projection',revision:1}],...sharedProjection,todos:[{id:'todo-'+uid,text:uid==='bob'?'Bob only':'Alice only',completed:false,memo:'Not projected',revision:1}],stickyNotes:[{id:'note-'+uid,text:uid==='bob'?'Bob note':'Alice note',editor:initialStickyEditor}],inbox:[{id:'event-'+uid,taskId:'task-a',title:uid==='bob'?'Bob notice':'Alice notice',read:false}],reminders:[{id:'task-a',at:1796263200000,note:uid==='bob'?'Bob reminder':'Alice reminder'}]}});
 test('formal board returns only current UID private ToDos and shared task titles for editor and viewer',async()=>{
  for(const uid of ['alice','bob']){const f=fixture(uid);expectJson(await f.run(request()),200,expected(uid));assert.deepEqual(f.reads.sort(),[privatePath(uid,'inbox'),privatePath(uid,'reminders'),privatePath(uid,'stickyNotes'),privatePath(uid,'todos'),'roomsV2/room-a/shared/businessMemos','roomsV2/room-a/shared/knowledge','roomsV2/room-a/shared/schedules','roomsV2/room-a/shared/taskStarts','roomsV2/room-a/shared/tasks']);assert.deepEqual(f.checks,['Bearer synthetic','Bearer synthetic']);}
 });
@@ -94,7 +95,7 @@ test('private projections preserve empty sticky text and read notifications and 
  f.data[privatePath('alice','inbox')]={'event-alice':{...inbox('Seen'),readAt:2000}};
  f.data[privatePath('alice','reminders')]={'task-a':reminder('')};
  const response=await f.run(request());assert.equal(response.code,200);const board=JSON.parse(response.body).board;
- assert.deepEqual(board.stickyNotes,[{id:'note-alice',text:''}]);assert.deepEqual(board.inbox,[{id:'event-alice',taskId:'task-a',title:'Seen',read:true}]);assert.deepEqual(board.reminders,[{id:'task-a',at:1796263200000,note:''}]);
+ assert.deepEqual(board.stickyNotes,[{id:'note-alice',text:'',editor:initialStickyEditor}]);assert.deepEqual(board.inbox,[{id:'event-alice',taskId:'task-a',title:'Seen',read:true}]);assert.deepEqual(board.reminders,[{id:'task-a',at:1796263200000,note:''}]);
 });
 test('a missing or oversized private leaf never returns other user data or a partial board',async()=>{
  for(const key of ['stickyNotes','inbox','reminders']){

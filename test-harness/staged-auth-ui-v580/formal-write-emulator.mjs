@@ -132,7 +132,9 @@ try{
  const notePath='personal/bob/stickyNotes/'+noteId;
  const initialNote=await read(notePath);
  assert.equal(initialNote.ownerUid,'bob');assert.equal(initialNote.roomId,'room-a');assert.equal(initialNote.content.text,'');assert.equal(initialNote.layout.page,2);
- assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text:''});
+ const initialEditor={revisions:{content:1,appearance:1,layout:1,mobile:1},formatRuns:[],color:'lemon',
+  layout:{x:24,y:24,width:280,height:220,zIndex:1,page:2},mobileOrder:1024};
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text:'',editor:initialEditor});
  assert.equal((await readBoard(alice)).stickyNotes.some(row=>row.id===noteId),false);
  const stickyPeer={kind:'create',requestId:'stickyPeerB',page:2};
  const peerId=(await send('sticky-write',bob,stickyPeer,200)).noteId;
@@ -160,7 +162,12 @@ try{
  assert.deepEqual(stickySaved.layout,{...initialNote.layout,...stickyLayout.values,revision:2,updatedAt:stickySaved.layout.updatedAt});
  assert.deepEqual(stickySaved.appearance,{...initialNote.appearance,color:'mint',revision:2,updatedAt:stickySaved.appearance.updatedAt});
  assert.deepEqual(stickySaved.mobile,initialNote.mobile);
- assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text});
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text,editor:{
+  revisions:{content:2,appearance:2,layout:2,mobile:1},formatRuns:runs,color:'mint',
+  layout:{x:320,y:64,width:300,height:240,zIndex:1,page:3},mobileOrder:1024}});
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===peerId).editor.revisions,{content:1,appearance:1,layout:1,mobile:2});
+ assert.equal((await readBoard(alice)).stickyNotes.some(row=>row.id===noteId||row.id===peerId),false);
+ console.log('FORMAL_ORIGIN_STICKY_PROJECTION_EMULATOR_PASSED: demo only');
  assert.deepEqual(await send('sticky-write',bob,stickyContent,200),{status:'already-applied',noteId});
  assert.deepEqual(await send('sticky-write',bob,{...stickyContent,requestId:'stickyStaleB'},409),{status:'conflict'});
  assert.deepEqual(await read(notePath),stickySaved);

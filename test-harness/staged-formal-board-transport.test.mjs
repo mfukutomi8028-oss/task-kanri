@@ -72,3 +72,32 @@ test('lifecycle distinguishes a confirmed conflict from unknown response',async(
  const f=fixture();f.setReply(409,{status:'conflict'});assert.deepEqual(await f.transport.writeBoard(lifecycleScope,'task-lifecycle',statusTask,()=>true),{status:'conflict'});
  f.setReply(200,{status:'conflict'});assert.deepEqual(await f.transport.writeBoard(lifecycleScope,'task-lifecycle',statusTask,()=>true),unknown);
 });
+
+const stickyScope={...scope,role:'viewer',canWriteShared:false};
+const createSticky={kind:'create',requestId:'stickyCreateA',page:2};
+const createdNote='formalNote_bcb5287209c482470408dbe5412807624c7bede9c788675123ee34467bb0a0e9';
+const changeSticky={kind:'update',requestId:'stickyUpdateA',noteId:'note-a',field:'content',expectedRevision:2,values:{text:'Hello!',format:{text:'Hello!',runs:[{start:0,end:5,flags:3,color:'blue',size:'large'}]}}};
+const moveSticky={kind:'move',requestId:'stickyMoveA',noteId:'note-a',direction:'up',expectedRevision:1,expectedLayoutRevision:2};
+const deleteSticky={kind:'delete',requestId:'stickyDeleteA',noteId:'note-a',expectedRevisions:{content:3,appearance:1,layout:2,mobile:1}};
+test('private sticky writes use the fixed bearer route and preserve exact group intents for an approved viewer',async()=>{
+ for(const [command,id] of [[createSticky,createdNote],[changeSticky,'note-a'],[moveSticky,'note-a'],[deleteSticky,'note-a']]){
+  const f=fixture();for(const status of ['applied','already-applied']){const reply={status,noteId:id};f.setReply(200,reply);assert.deepEqual(await f.transport.writeBoard(stickyScope,'sticky-write',command,()=>true),reply);}
+  const request={path:'/formal/sticky-write',method:'POST',credentials:'omit',cache:'no-store',headers:{authorization:'Bearer synthetic-token','content-type':'application/json'},body:JSON.stringify(command)};assert.deepEqual(f.requests,[request,request]);
+ }
+});
+test('sticky success requires the exact historical ID and only status and noteId',async()=>{
+ for(const [command,reply] of [[createSticky,{status:'applied',noteId:'formalNote_'+'0'.repeat(64)}],[changeSticky,{status:'applied',noteId:'foreign'}],[changeSticky,{status:'updated',noteId:'note-a'}],[moveSticky,{status:'applied',noteId:'note-a',revision:2}],[deleteSticky,{status:'already-applied',noteId:'note-a',private:'secret'}]]){
+  const f=fixture();f.setReply(200,reply);assert.deepEqual(await f.transport.writeBoard(stickyScope,'sticky-write',command,()=>true),unknown);assert.equal(f.requests.length,1);
+ }
+});
+test('sticky transport does not send unsupported operations or a command from a stale identity',async()=>{
+ for(const [s,command,setup] of [[{...stickyScope,uid:'bob'},createSticky,()=>{}],[{...stickyScope,roomId:'other'},createSticky,()=>{}],[{...stickyScope,role:'owner'},createSticky,()=>{}],[stickyScope,{...createSticky,kind:'restore'},()=>{}],[stickyScope,{...createSticky,requestId:'../bad'},()=>{}],[stickyScope,createSticky,f=>f.setVerified(false)],[stickyScope,createSticky,f=>f.stop()]]){
+  const f=fixture();setup(f);assert.deepEqual(await f.transport.writeBoard(s,'sticky-write',command,()=>true),{status:'unavailable'});assert.deepEqual(f.requests,[]);
+ }
+});
+test('sticky conflict is definitive, lost ACK and scope loss are uncertain, exact retry body is preserved',async()=>{
+ const f=fixture();f.setReply(409,{status:'conflict'});assert.deepEqual(await f.transport.writeBoard(stickyScope,'sticky-write',changeSticky,()=>true),{status:'conflict'});
+ f.setReply(200,{status:'conflict'});assert.deepEqual(await f.transport.writeBoard(stickyScope,'sticky-write',changeSticky,()=>true),unknown);
+ f.fail();assert.deepEqual(await f.transport.writeBoard(stickyScope,'sticky-write',changeSticky,()=>true),unknown);assert.ok(f.requests.every(r=>r.body===JSON.stringify(changeSticky)));
+ const g=fixture();let current=true;g.afterFetch(()=>{current=false;});g.setReply(200,{status:'applied',noteId:'note-a'});assert.deepEqual(await g.transport.writeBoard(stickyScope,'sticky-write',changeSticky,()=>current),unknown);assert.equal(g.requests.length,1);
+});

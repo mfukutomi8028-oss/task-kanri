@@ -14,6 +14,16 @@ function lifecycleResult(intent,result){
   }
   return result;
 }
+const stickyRequestId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+async function stickyResult(intent,result){
+  if(!['applied','already-applied','updated'].includes(result?.status))return result;
+  if(result.status==='updated'||Object.keys(result).length!==2||typeof result.noteId!=='string'||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(result.noteId)||['constructor','prototype','__proto__'].includes(result.noteId))return unknown();
+  // The server also checks this deterministic identity. No record content,
+  // aggregate revision, or client-selected ownership belongs in a sticky ACK.
+  const expected=intent.kind==='create'?'formalNote_'+Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(intent.requestId))),b=>b.toString(16).padStart(2,'0')).join(''):intent.noteId;
+  return result.noteId===expected?result:unknown();
+}
 export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}={}){
   async function request(path,token,intent){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
@@ -50,14 +60,19 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     },
     async writeBoard(scope,route,intent,isCurrent){
       try{
-        if(!['task-edit','todo-write','task-lifecycle'].includes(route)||typeof isCurrent!=='function'||!isCurrent())return {status:'unavailable'};
-        const lifecycle=route==='task-lifecycle';
+        if(!['task-edit','todo-write','task-lifecycle','sticky-write'].includes(route)||typeof isCurrent!=='function'||!isCurrent())return {status:'unavailable'};
+        const lifecycle=route==='task-lifecycle',sticky=route==='sticky-write';
+        if(sticky&&(!['viewer','editor','admin'].includes(scope.role)||!['create','update','move','delete'].includes(intent?.kind)||!stickyRequestId(intent.requestId)))return {status:'unavailable'};
         if(lifecycle&&(scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!['create','status','delete'].includes(intent?.kind)))return {status:'unavailable'};
         const user=userFor(scope);if(!user)return {status:'unavailable'};
         const token=await credentialFor(user,scope);
         if(!token||!isCurrent()||userFor(scope)!==user)return {status:'unavailable'};
         const result=await request('/formal/'+route,token,intent);
         if(!isCurrent()||userFor(scope)!==user)return unknown();
+        if(sticky){
+          const checked=await stickyResult(intent,result);
+          return isCurrent()&&userFor(scope)===user?checked:unknown();
+        }
         return lifecycle?lifecycleResult(intent,result):result;
       }catch{return unknown();}
     }

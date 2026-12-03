@@ -1,6 +1,8 @@
 // Fixed routes for the explicitly enabled loopback emulator preview only.
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
+import {isStickyNote,stickyPage} from '../../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
@@ -45,6 +47,24 @@ function projectRows(value,project,limit=500){
     if(!recordKey(id)||!plain(item)||(item.id!==undefined&&item.id!==id))throw Error('Invalid record');
     return project(id,item);
   });
+}
+// Only canonical, representable notes advertise editing data. Keep the
+// existing text-only view for legacy or unsupported metadata rather than
+// normalizing it destructively. This projection is not write authority.
+function projectStickyEditor(item){
+  const groups=['content','appearance','layout','mobile'];
+  if(!isStickyNote(item)||!groups.every(key=>plain(item[key])&&item[key].revision<Number.MAX_SAFE_INTEGER-1))return null;
+  const {content,appearance,layout,mobile}=item;
+  let formatRuns=[];
+  if(Object.hasOwn(content,'format')&&content.format!==null){
+    const format=content.format;
+    if(!plain(format)||Object.keys(format).length!==2||format.revision!==content.revision||!Array.isArray(format.runs))return null;
+    formatRuns=globalThis.WorkBoardNoteTextFormatV671.read(content.text,{text:content.text,runs:format.runs});
+    if(!isDeepStrictEqual(formatRuns,format.runs))return null;
+  }
+  const {x,y,width,height,zIndex}=layout;
+  return {revisions:Object.fromEntries(groups.map(key=>[key,item[key].revision])),formatRuns,color:appearance.color,
+    layout:{x,y,width,height,zIndex,page:stickyPage(item)},mobileOrder:mobile.order};
 }
 const deniedAuthority=result=>result?.status==='unauthenticated'?json(401,{status:'unauthenticated'}):result?.status==='unavailable'?json(503,{status:'unavailable'}):json(403,{status:'forbidden'});
 async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
@@ -132,7 +152,8 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   const stickyNotes=projectRows(rawSticky,(id,item)=>{
     if(item.schemaVersion!==1||item.id!==id||item.ownerUid!==scope.uid||item.roomId!==scope.roomId||
       !plain(item.content)||typeof item.content.text!=='string'||item.content.text.length>2000)throw Error('Invalid sticky projection');
-    return {id,text:item.content.text};
+    const editor=projectStickyEditor(item);
+    return {id,text:item.content.text,...(editor?{editor}:{})};
   },200);
   const inbox=projectRows(rawInbox,(id,item)=>{
     checkPrivate(item);
