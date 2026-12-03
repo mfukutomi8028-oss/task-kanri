@@ -170,7 +170,31 @@ try{
   await edit('formalStickyAdd').click();await edit('formalStickyPage').selectOption('3');await edit('formalEditSave').click();
   await expect(edit('formalStickyNotes')).toContainText('空の付箋',{timeout:15000});
   await edit('formalStickySelect').selectOption({label:'空の付箋'});await edit('formalStickyEdit').click();
-  await expect(edit('formalEditDetail')).toHaveValue('');await edit('formalEditDetail').fill('Synthetic browser sticky');await edit('formalEditSave').click();
+  const stickySurface=edit('formalEditDetail'),stickyToolbar=edit('formalEditForm').locator('.origin-note-format-tools');
+  await expect(stickySurface).toHaveText('');await stickySurface.fill('Synthetic browser sticky');
+  await stickySurface.evaluate(node=>{
+    node.focus();const text=node.firstChild,selection=document.getSelection();
+    selection.setBaseAndExtent(text,0,text,9);node.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:'Shift'}));
+  });
+  await stickyToolbar.getByRole('button',{name:'太字',exact:true}).click();
+  await stickyToolbar.getByRole('button',{name:'斜体',exact:true}).click();
+  await stickyToolbar.getByRole('button',{name:'下線',exact:true}).click();
+  await stickyToolbar.getByRole('combobox',{name:'文字色'}).selectOption('red');
+  await stickyToolbar.getByRole('combobox',{name:'文字サイズ'}).selectOption('xlarge');
+  await expect(stickySurface.locator('strong')).toHaveText('Synthetic');
+  await expect(stickySurface.locator('em')).toHaveText('Synthetic');await expect(stickySurface.locator('u')).toHaveText('Synthetic');
+  const styled=stickySurface.locator('[data-note-format-color=red][data-note-format-size=xlarge]');
+  await expect(styled).toHaveText('Synthetic');
+  // Prove the actual CSP permits the canonical stylesheet, not just its DOM.
+  assert.equal(await styled.evaluate(node=>getComputedStyle(node).color),'rgb(143, 32, 52)');
+  assert.ok(await styled.evaluate(node=>parseFloat(getComputedStyle(node).fontSize)>parseFloat(getComputedStyle(node.closest('.origin-note-editable')).fontSize)));
+  await edit('formalEditSave').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+  await expect(edit('formalStickyNotes')).toContainText('Synthetic browser sticky',{timeout:15000});
+  await edit('formalBoardReload').click();await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await edit('formalStickyEdit').click();
+  await expect(stickySurface.locator('u')).toHaveText('Synthetic');await expect(styled).toHaveText('Synthetic');
+  await expect(stickySurface).toHaveText('Synthetic browser sticky');
+  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();await expect(stickyToolbar).toHaveCount(0);
+  console.log('FORMAL_ORIGIN_STICKY_RICH_BROWSER_EMULATOR_PASSED: demo only');
   await expect(edit('formalStickyNotes')).toContainText('Synthetic browser sticky',{timeout:15000});
   await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await edit('formalStickyAppearance').click();
   await expect(edit('formalStickyColor')).toHaveValue('lemon');await edit('formalStickyColor').selectOption('peach');await edit('formalEditSave').click();

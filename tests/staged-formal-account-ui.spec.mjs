@@ -274,7 +274,7 @@ test('approved viewer can create a blank own note on chosen page',async({page})=
 });
 test('sticky text edits retarget existing formatting and keep the content revision',async({page})=>{
  await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
- await expect(el(page,'formalEditDetail')).toHaveValue('Hello!');await el(page,'formalEditDetail').press('End');
+ await expect(el(page,'formalEditDetail')).toHaveText('Hello!');await el(page,'formalEditDetail').press('End');
  await el(page,'formalEditDetail').pressSequentially(' X');await el(page,'formalEditSave').click();
  await expect(el(page,'formalStickyNotes')).toContainText('Hello! X');
  expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',noteId:'note-alice',field:'content',expectedRevision:2,values:{text:'Hello! X',format:{text:'Hello! X',runs:[{start:0,end:5,flags:3,color:'blue',size:'large'}]}}});
@@ -301,7 +301,7 @@ test('legacy and invalid optional sticky metadata remain readable but cannot be 
 test('sticky uncertain retry preserves exact empty body command and former UID draft is purged',async({page})=>{
  await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
  await el(page,'formalEditDetail').fill('');await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();
- await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditDetail')).toBeDisabled();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditDetail')).toHaveAttribute('contenteditable','false');
  await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalStickyNotes')).toContainText('空の付箋');
  const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);expect(writes[0].intent.values).toEqual({text:'',format:null});
  await openStickyContent(page);await page.evaluate(()=>fixture.pauseWrite());await el(page,'formalEditDetail').fill('Former private');await el(page,'formalEditSave').click();
@@ -326,7 +326,7 @@ test('sticky geometry and page updates preserve other groups and omit unchanged 
  expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',noteId:'note-alice',field:'layout',expectedRevision:4,values:{width:350,page:4}});
  await openStickyLayout(page);await expect(el(page,'formalStickyWidth')).toHaveValue('350');await expect(el(page,'formalStickyPage')).toHaveValue('4');
  page.once('dialog',d=>d.accept());await el(page,'formalEditCancel').click();await openStickyContent(page);
- await expect(el(page,'formalEditDetail')).toHaveValue('Hello!');
+ await expect(el(page,'formalEditDetail')).toHaveText('Hello!');
 });
 test('sticky layout unknown ACK retains identical request and clears former UID input',async({page})=>{
  await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyLayout(page);
@@ -347,4 +347,65 @@ test('sticky mobile reorder sends both revisions and retains selection after aut
  await el(page,'formalStickySelect').selectOption('old-alice');await expect(el(page,'formalStickyLayout')).toBeDisabled();await expect(el(page,'formalStickyMoveUp')).toBeDisabled();
  await page.evaluate(()=>fixture.invalidStickyMoveHint());await el(page,'formalBoardReload').click();await el(page,'formalStickySelect').selectOption('note-alice');
  await expect(el(page,'formalStickyMoveUp')).toBeDisabled();await expect(el(page,'formalStickyMoveDown')).toBeDisabled();
+});
+
+const richSurface=page=>page.locator('#formalEditDetail.origin-note-editable');
+const richToolbar=page=>el(page,'formalEditForm').locator('.origin-note-format-tools');
+async function selectRichRange(surface,start,end){
+ await surface.evaluate((node,[a,b])=>{
+  node.focus();
+  const point=n=>{const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);let text;while((text=walker.nextNode())){if(n<=text.length)return [text,n];n-=text.length;}return [node,node.childNodes.length];};
+  document.getSelection().setBaseAndExtent(...point(a),...point(b));
+  node.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:'Shift'}));
+ },[start,end]);
+}
+test('sticky reuses direct rich editor; formatting-only write persists exactly and keeps other revisions',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ const surface=richSurface(page),toolbar=richToolbar(page);await expect(surface.locator('strong em,em strong')).toHaveText('Hello');
+ await selectRichRange(surface,0,5);await toolbar.getByRole('button',{name:'下線',exact:true}).click();await expect(surface.locator('u')).toHaveText('Hello');
+ await toolbar.getByRole('combobox',{name:'文字色'}).selectOption('red');await toolbar.getByRole('combobox',{name:'文字サイズ'}).selectOption('xlarge');
+ await expect(surface.locator('[data-note-format-color=red][data-note-format-size=xlarge]')).toHaveText('Hello');
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();await expect(toolbar).toHaveCount(0);
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',noteId:'note-alice',field:'content',expectedRevision:2,values:{text:'Hello!',format:{text:'Hello!',runs:[{start:0,end:5,flags:7,color:'red',size:'xlarge'}]}}});
+ await openStickyContent(page);await expect(surface.locator('u')).toHaveText('Hello');await expect(surface.locator('[data-note-format-color=red]')).toHaveText('Hello');
+ page.once('dialog',d=>d.accept());await el(page,'formalEditCancel').click();await openStickyLayout(page);await expect(el(page,'formalStickyPage')).toHaveValue('3');
+});
+test('sticky editor treats typed HTML literally and undo restores canonical formatting',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ const surface=richSurface(page),toolbar=richToolbar(page);
+ await surface.fill('<img src=x onerror=alert(1)>');await expect(surface).toHaveText('<img src=x onerror=alert(1)>');await expect(surface.locator('img')).toHaveCount(0);
+ await surface.press('Control+z');await expect(surface).toHaveText('Hello!');
+ await selectRichRange(surface,0,5);await toolbar.getByRole('button',{name:'太字',exact:true}).click();await expect(surface.locator('strong')).toHaveCount(0);
+ await surface.press('Control+z');await expect(surface.locator('strong')).toHaveText('Hello');
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent.values.format.runs).toEqual([{start:0,end:5,flags:3,color:'blue',size:'large'}]);
+});
+test('uncertain rich save locks selection controls and retries the exact immutable formatted command',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ const surface=richSurface(page),toolbar=richToolbar(page);await selectRichRange(surface,0,5);await toolbar.getByRole('button',{name:'下線',exact:true}).click();
+ await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(surface).toHaveAttribute('contenteditable','false');
+ await expect(toolbar.locator('button[aria-label="太字"]')).toBeDisabled();expect(await toolbar.evaluate(node=>node.inert)).toBe(true);
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();await expect(toolbar).toHaveCount(0);
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);expect(writes[0].intent.values.format.runs[0].flags).toBe(7);
+});
+test('rich editor cancel and former account ACK leave no editable DOM or private draft',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ const surface=richSurface(page),toolbar=richToolbar(page);await surface.fill('Private former');
+ page.once('dialog',d=>d.accept());await el(page,'formalEditCancel').click();await expect(toolbar).toHaveCount(0);await expect(el(page,'formalEditDetail')).toHaveValue('');
+ await openStickyContent(page);await expect(surface).toHaveText('Hello!');await surface.fill('Former account secret');
+ await page.evaluate(()=>fixture.pauseWrite());await el(page,'formalEditSave').click();
+ await page.evaluate(()=>fixture.changeUser('bob'));await page.evaluate(()=>fixture.resumeWrite());
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(toolbar).toHaveCount(0);await expect(surface).toHaveCount(0);await expect(el(page,'formalEditDetail')).toHaveValue('');
+ await expect(el(page,'formalStickyNotes')).toHaveText('Bob note');await openStickyContent(page,'note-bob');await expect(surface).toHaveText('Bob note');await expect(surface.locator('strong,em,u')).toHaveCount(0);
+});
+test('unconfirmed composition cannot be submitted and rejected write re-enables editor',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyContent(page);
+ const surface=richSurface(page),toolbar=richToolbar(page);await surface.dispatchEvent('compositionstart',{data:'a'});
+ await el(page,'formalEditSave').click();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await surface.dispatchEvent('compositionend',{data:'a'});
+ await page.evaluate(()=>fixture.setWriteResult('invalid-request'));await el(page,'formalEditSave').click();
+ await expect(surface).toHaveAttribute('contenteditable','plaintext-only');await expect(toolbar.getByRole('button',{name:'太字',exact:true})).toBeEnabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(2);
 });
