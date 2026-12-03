@@ -18,13 +18,17 @@ const notices=Object.freeze({
 });
 // Keep rendering, validation and cleanup tied to the same reviewed lists.
 const titled=row=>typeof row?.title==='string';
+const reminderTime=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',dateStyle:'medium',timeStyle:'short'});
 const collections=Object.freeze([
   {key:'tasks',id:'formalTasks',valid:titled,empty:'タスクはありません',label:row=>row.title},
   {key:'schedules',id:'formalSchedules',valid:row=>titled(row)&&typeof row.startAt==='string'&&typeof row.endAt==='string',empty:'予定はありません',label:row=>row.title+' / '+row.startAt+' - '+row.endAt},
   {key:'knowledge',id:'formalKnowledge',valid:titled,empty:'ナレッジはありません',label:row=>row.title},
   {key:'businessMemos',id:'formalBusinessMemos',valid:titled,empty:'業務メモはありません',label:row=>row.title},
   {key:'taskStarts',id:'formalTaskStarts',valid:row=>typeof row?.date==='string',empty:'開始日情報はありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+(row.date||'未設定')},
-  {key:'todos',id:'formalTodos',valid:row=>typeof row?.text==='string'&&typeof row.completed==='boolean',empty:'ToDoはありません',label:row=>(row.completed?'完了 ':'未完了 ')+row.text}
+  {key:'todos',id:'formalTodos',valid:row=>typeof row?.text==='string'&&typeof row.completed==='boolean',empty:'ToDoはありません',label:row=>(row.completed?'完了 ':'未完了 ')+row.text},
+  {key:'stickyNotes',id:'formalStickyNotes',valid:row=>typeof row?.text==='string'&&row.text.length<=2000,empty:'付箋はありません',limit:200,label:row=>row.text||'空の付箋'},
+  {key:'inbox',id:'formalInbox',valid:row=>titled(row)&&typeof row.taskId==='string'&&typeof row.read==='boolean',empty:'通知はありません',label:row=>(row.read?'既読 ':'未読 ')+row.title},
+  {key:'reminders',id:'formalReminders',valid:row=>Number.isSafeInteger(row?.at)&&row.at>0&&Number.isFinite(new Date(row.at).getTime())&&typeof row.note==='string',empty:'リマインダーはありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+reminderTime.format(row.at)+' JST'+(row.note?' / '+row.note:'')}
 ]);
 export function mountFormalAccountUi({document,window,roomId,readBoard,...adapters}={}){
   const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload',...collections.map(list=>list.id)];
@@ -70,8 +74,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
     try{
       const data=await readBoard(scope);
       if(!current())return;
-      if(!sameScope(data,scope)||collections.some(({key,valid})=>
-        !Array.isArray(data[key])||data[key].length>500||data[key].some(row=>typeof row?.id!=='string'||!valid(row))))throw Error('Invalid board projection');
+      if(!sameScope(data,scope)||collections.some(({key,valid,limit=500})=>
+        !Array.isArray(data[key])||data[key].length>limit||data[key].some(row=>typeof row?.id!=='string'||!valid(row))))throw Error('Invalid board projection');
       boardState={status:'ready',data};renderBoard();
     }catch{if(current()){boardState={status:'unavailable'};renderBoard();}}
   }

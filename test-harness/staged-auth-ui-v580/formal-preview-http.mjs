@@ -16,7 +16,7 @@ const assets=new Map([
 const response=(code,body,type='application/json; charset=utf-8')=>({code,body,headers:{...baseHeaders,'content-type':type}});
 const json=(code,body)=>response(code,JSON.stringify(body));
 const textAsset=name=>readFileSync(new URL(name,import.meta.url),'utf8');
-// Reviewed shared collections and one private collection, explicitly
+// Reviewed shared and private collections, explicitly
 // scoped to a freshly verified server-owned identity. Never read /rooms or
 // a parent /personal node; never project unmigrated private ownership.
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
@@ -28,11 +28,11 @@ function boardScope(result){
   if(result?.status!=='bound'||!plain(s)||!scopeKey(s.uid)||!scopeKey(s.roomId)||!validText(s.displayName,64)||!['viewer','editor','admin'].includes(s.role)||s.canWriteShared!==(s.role!=='viewer'))return null;
   return {uid:s.uid,roomId:s.roomId,displayName:s.displayName,role:s.role,canWriteShared:s.canWriteShared};
 }
-function projectRows(value,project){
+function projectRows(value,project,limit=500){
   if(value===null)return [];
   if(!plain(value))throw Error('Invalid collection');
   const entries=Object.entries(value);
-  if(entries.length>500)throw Error('Preview limit exceeded');
+  if(entries.length>limit)throw Error('Preview limit exceeded');
   return entries.map(([id,item])=>{
     if(!recordKey(id)||!plain(item)||(item.id!==undefined&&item.id!==id))throw Error('Invalid record');
     return project(id,item);
@@ -44,10 +44,12 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
   const base='roomsV2/'+scope.roomId;
-  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts]=await Promise.all([
-    readCollection(base+'/shared/tasks'),readCollection(base+'/personal/'+scope.uid+'/todos'),
+  const personal=base+'/personal/'+scope.uid;
+  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts,rawSticky,rawInbox,rawReminders]=await Promise.all([
+    readCollection(base+'/shared/tasks'),readCollection(personal+'/todos'),
     readCollection(base+'/shared/schedules'),readCollection(base+'/shared/knowledge'),
-    readCollection(base+'/shared/businessMemos'),readCollection(base+'/shared/taskStarts')
+    readCollection(base+'/shared/businessMemos'),readCollection(base+'/shared/taskStarts'),
+    readCollection(personal+'/stickyNotes'),readCollection(personal+'/inbox'),readCollection(personal+'/reminders')
   ]);
   const titled=(id,item)=>{
     if(!validText(item.title,512))throw Error('Invalid shared title');
@@ -72,12 +74,35 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
     if(item.id!==id||item.ownerUid!==scope.uid||!validText(item.text,100)||typeof item.completed!=='boolean')throw Error('Invalid private record');
     return {id,text:item.text,completed:item.completed};
   });
+  // Sticky records explicitly identify their owner and room. The older inbox
+  // and reminder schemas derive ownership from the server-migrated UID leaf;
+  // reject conflicting ownership metadata when present, never infer from names.
+  const checkPrivate=item=>{
+    if((Object.hasOwn(item,'ownerUid')&&item.ownerUid!==scope.uid)||
+       (Object.hasOwn(item,'roomId')&&item.roomId!==scope.roomId))throw Error('Invalid private owner');
+  };
+  const stickyNotes=projectRows(rawSticky,(id,item)=>{
+    if(item.schemaVersion!==1||item.id!==id||item.ownerUid!==scope.uid||item.roomId!==scope.roomId||
+      !plain(item.content)||typeof item.content.text!=='string'||item.content.text.length>2000)throw Error('Invalid sticky projection');
+    return {id,text:item.content.text};
+  },200);
+  const inbox=projectRows(rawInbox,(id,item)=>{
+    checkPrivate(item);
+    if(!recordKey(item.taskId)||!validText(item.title,120)||!Number.isSafeInteger(item.readAt)||item.readAt<0)throw Error('Invalid notification');
+    return {id,taskId:item.taskId,title:item.title,read:item.readAt>0};
+  });
+  const reminders=projectRows(rawReminders,(id,item)=>{
+    checkPrivate(item);
+    if(!Number.isSafeInteger(item.at)||item.at<=0||!Number.isFinite(new Date(item.at).getTime())||
+      typeof item.note!=='string'||item.note.length>240)throw Error('Invalid reminder');
+    return {id,at:item.at,note:item.note};
+  });
   // Re-read authorization after protected reads. This is a disclosure fence,
   // not a transactional lock or an alternative to server-side Rules.
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders}});
 }
 export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false},{inspect,readAsset=textAsset,readCollection}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');

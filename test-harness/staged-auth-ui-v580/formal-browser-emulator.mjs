@@ -25,13 +25,20 @@ try{
     await expect(el('formalTaskStarts')).toContainText('架空の業務タスク / 2026-12-03');
     await expect(el('formalTaskStarts')).toContainText('未設定');
   }
+  async function privateLists(label,other){
+    for(const [id,kind] of [['formalStickyNotes','note'],['formalInbox','notice'],['formalReminders','reminder']]){
+      await expect(el(id)).toContainText('Synthetic '+label+' '+kind,{timeout:15000});
+      await expect(el(id)).not.toContainText('Synthetic '+other+' '+kind);
+    }
+  }
   await page.goto(preview.formalUrl);await authPanel();await expect(el('rememberAccount')).not.toBeChecked();
   await login('alice@example.invalid','Demo-Only-A!580');await bound();await expect(el('displayName')).toHaveText('職員A');
   await sharedLists();
   await expect(el('formalTodos')).toContainText('Synthetic Alice ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Bob ToDo');
+  await privateLists('Alice','Bob');
   await page.reload();await bound();await expect(el('displayName')).toHaveText('職員A');
   await preview.setDemoApprovalForTest('alice',false);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();await expect(el('displayName')).toHaveText('-');
-  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts'])await expect(el(id)).toBeEmpty();
+  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders'])await expect(el(id)).toBeEmpty();
   await el('lockedSignOut').click();await authPanel();await preview.setDemoApprovalForTest('alice',true);
   await el('formalEmail').fill('alice@example.invalid');await el('requestReset').click();await expect(el('status')).toContainText('登録されている場合',{timeout:15000});
   await preview.setDemoEmailVerifiedForTest('bob',false);await login('bob@example.invalid','Demo-Only-B!580');await expect(el('verificationPanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();
@@ -41,6 +48,7 @@ try{
   await preview.setDemoEmailVerifiedForTest('bob',true);await el('checkVerification').click();await bound();await expect(el('displayName')).toHaveText('職員B');await expect(el('role')).toHaveText('閲覧者');
   await sharedLists();
   await expect(el('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Alice ToDo');
+  await privateLists('Bob','Alice');
   await el('switchAccount').click();await authPanel();await login('alice@example.invalid','Demo-Only-A!580',true);await bound();
   await preview.setDemoSuspensionForTest('alice',true);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('formalTodos')).toBeEmpty();
@@ -80,5 +88,6 @@ try{
   console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_BOARD_READ_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_SHARED_COLLECTIONS_EMULATOR_PASSED: demo only');
+  console.log('FORMAL_ORIGIN_PRIVATE_COLLECTIONS_EMULATOR_PASSED: demo only');
   assert.deepEqual(blocked,[]);await context.close();console.log('FORMAL_BROWSER_UI_AUTH_EMULATOR_PASSED: demo only');
 }finally{await browser?.close();await preview.close();}

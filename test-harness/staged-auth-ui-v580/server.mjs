@@ -107,10 +107,17 @@ async function seedDemo(app,formalMode) {
         taskStarts:{sample:{date:'2026-12-03',revision:1},'sample-unassigned':{date:'',revision:1}}
       }:{})
     },
-    ...(formalMode?{personal:{
-      alice:{todos:{'sample-alice':{id:'sample-alice',ownerUid:'alice',text:'Synthetic Alice ToDo',completed:false,revision:1,order:0}}},
-      bob:{todos:{'sample-bob':{id:'sample-bob',ownerUid:'bob',text:'Synthetic Bob ToDo',completed:false,revision:1,order:0}}}
-    }}:{})
+    ...(formalMode?{personal:Object.fromEntries(USERS.map(({uid})=>{
+      const label=uid==='alice'?'Alice':'Bob',noteId='note-'+uid;
+      return [uid,{
+        todos:{['sample-'+uid]:{id:'sample-'+uid,ownerUid:uid,text:'Synthetic '+label+' ToDo',completed:false,revision:1,order:0}},
+        stickyNotes:{[noteId]:{schemaVersion:1,id:noteId,ownerUid:uid,roomId:ROOM,createdAt:1000,updatedAt:1000,
+          content:{revision:1,text:'Synthetic '+label+' note',updatedAt:1000},appearance:{revision:1,color:'lemon',updatedAt:1000},
+          layout:{revision:1,x:24,y:24,width:280,height:220,zIndex:1,page:1,updatedAt:1000},mobile:{revision:1,order:0,updatedAt:1000}}},
+        inbox:{['event-'+uid]:{taskId:'sample',type:'update',title:'Synthetic '+label+' notice',body:'Synthetic only',actor:'Demo',createdAt:1000,readAt:0}},
+        reminders:{sample:{at:1796263200000,note:'Synthetic '+label+' reminder',updatedAt:1000}}
+      }];
+    }))}:{})
   });
 }
 
@@ -260,10 +267,10 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
               // reviewed leaf collection types and known fixture identities.
               const allowed=[
                 ...['tasks','schedules','knowledge','businessMemos','taskStarts'].map(key=>'roomsV2/'+ROOM+'/shared/'+key),
-                ...USERS.map(user=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/todos')
+                ...USERS.flatMap(user=>['todos','stickyNotes','inbox','reminders'].map(key=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/'+key))
               ];
               if(simulateOffline||!allowed.includes(path))throw Error('Collection unavailable');
-              return (await getDatabase(app).ref(path).orderByKey().limitToFirst(501).get()).val();
+              return (await getDatabase(app).ref(path).orderByKey().limitToFirst(path.endsWith('/stickyNotes')?201:501).get()).val();
             }
           });
           if(formal){res.writeHead(formal.code,formal.headers);res.end(formal.body);return;}

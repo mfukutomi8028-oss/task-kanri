@@ -71,7 +71,7 @@ test('failed board reload clears previous rows and revocation removes the panel'
  await expect(el(page,'formalBoardStatus')).toContainText('\u8aad\u307f\u8fbc\u3081\u307e\u305b\u3093');await expect(el(page,'formalTodos')).toBeEmpty();await page.evaluate(()=>fixture.setApproval(false));await expect(el(page,'privatePanel')).toBeHidden();await expect(el(page,'formalTasks')).toBeEmpty();
 });
 
-const boardLists=['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts'];
+const boardLists=['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders'];
 test('formal shared lists display titles and dates as literal text',async({page})=>{
  await login(page);await bound(page);await expect(el(page,'formalSchedules')).toContainText('Shared schedule');await expect(el(page,'formalSchedules')).toContainText('2026-12-03T09:00');
  await expect(el(page,'formalKnowledge')).toHaveText('Shared knowledge');await expect(el(page,'formalBusinessMemos')).toHaveText('<b>Shared memo</b>');await expect(el(page,'formalBusinessMemos').locator('b')).toHaveCount(0);
@@ -84,5 +84,16 @@ test('approval withdrawal purges every shared and personal board list',async({pa
 });
 test('malformed shared payload clears all previously displayed board rows',async({page})=>{
  await login(page);await bound(page);await expect(el(page,'formalBusinessMemos')).toHaveText('<b>Shared memo</b>');await page.evaluate(()=>fixture.setMalformedBoard(true));await el(page,'formalBoardReload').click();await expect(el(page,'formalBoardStatus')).toContainText('読み込めません');
+ for(const id of boardLists)await expect(el(page,id)).toBeEmpty();
+});
+
+test('private board lists follow UID and never display the former owner rows',async({page})=>{
+ await login(page);await bound(page);await expect(el(page,'formalStickyNotes')).toHaveText('<b>Alice note</b>');await expect(el(page,'formalStickyNotes').locator('b')).toHaveCount(0);
+ await expect(el(page,'formalInbox')).toContainText('Alice notice');await expect(el(page,'formalReminders')).toContainText('Alice reminder');
+ await page.evaluate(()=>fixture.changeUser('bob'));
+ for(const [id,label] of [['formalStickyNotes','note'],['formalInbox','notice'],['formalReminders','reminder']]){await expect(el(page,id)).toContainText('Bob '+label);await expect(el(page,id)).not.toContainText('Alice '+label);}
+});
+test('malformed private payload clears all shared and personal rows',async({page})=>{
+ await login(page);await bound(page);await expect(el(page,'formalStickyNotes')).toContainText('Alice note');await page.evaluate(()=>fixture.setMalformedPrivate(true));await el(page,'formalBoardReload').click();await expect(el(page,'formalBoardStatus')).toContainText('読み込めません');
  for(const id of boardLists)await expect(el(page,id)).toBeEmpty();
 });
