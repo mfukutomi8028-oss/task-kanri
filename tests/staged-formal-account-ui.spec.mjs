@@ -526,3 +526,50 @@ test('schedule account change clears form metadata and rejects former pending AC
  await expect(el(page,'formalScheduleLocation')).toHaveValue('');await expect(el(page,'formalScheduleAssignee')).toBeEmpty();await expect(el(page,'formalScheduleCategory')).toBeEmpty();await expect(el(page,'formalEditDetail')).toHaveValue('');
  await expect(el(page,'formalScheduleActions')).toBeHidden();
 });
+
+const scheduleOptions={assignees:['Team','Member','Assigned colleague','Other colleague'],categories:['Meeting','Other','その他']};
+const scheduleOverlap={status:'ok',review:{status:'overlap',confirmation:'a'.repeat(64),conflicts:[{id:'peer-schedule',revision:1,title:'Overlapping meeting',startAt:'2026-12-31T15:15:00.000Z',endAt:'2026-12-31T15:45:00.000Z',assignee:'Other colleague'}]}};
+async function openSelectedSchedule(page){
+ await page.evaluate(options=>fixture.setScheduleOptions(options),scheduleOptions);
+ await seedScheduleEditor(page);await openScheduleEditor(page);
+ await expect(el(page,'formalScheduleAssigneeChoice')).toBeEnabled();
+ await el(page,'formalScheduleAssigneeChoice').selectOption('Other colleague');
+ await el(page,'formalScheduleCategoryChoice').selectOption('Other');
+}
+test('schedule assignment is included in exact reviewed command and actual write',async({page})=>{
+ await openSelectedSchedule(page);
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleReviews,writes:fixture.writes}));
+ expect(reviews).toHaveLength(1);expect(writes).toHaveLength(1);expect(writes[0].intent).toEqual(reviews[0].intent);
+ expect(writes[0].intent.assignment).toEqual({assignee:'Other colleague',category:'Other'});
+ await openScheduleEditor(page);await expect(el(page,'formalScheduleAssigneeChoice')).toHaveValue('Other colleague');await expect(el(page,'formalScheduleCategoryChoice')).toHaveValue('Other');
+});
+test('overlap cancellation performs no write; accepted review is reused on uncertain retry',async({page})=>{
+ await openSelectedSchedule(page);await page.evaluate(review=>fixture.setScheduleReview(review),scheduleOverlap);
+ let message='';page.once('dialog',dialog=>{message=dialog.message();return dialog.dismiss();});await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('取り消');expect(message).toContain('Overlapping meeting');expect(message).toContain('2027-01-01 00:15');
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await page.evaluate(()=>fixture.setWriteResult('indeterminate'));page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('未確認');
+ await expect(el(page,'formalScheduleAssigneeChoice')).toBeDisabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleReviews,writes:fixture.writes}));
+ expect(reviews).toHaveLength(2);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);expect(writes[0].intent).toEqual({...reviews[1].intent,overlapApproval:'a'.repeat(64)});
+});
+test('read failure stays editable and does not create an uncertain write',async({page})=>{
+ await openSelectedSchedule(page);await page.evaluate(()=>fixture.setScheduleReview({status:'unavailable'}));await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('確認');await expect(el(page,'formalEditSave')).toHaveText('保存');await expect(el(page,'formalScheduleAssigneeChoice')).toBeEnabled();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await page.evaluate(()=>fixture.setScheduleReview({status:'ok',review:{status:'clear',conflicts:[]}}));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('scope change while reviewing discards old choices and prevents the late write',async({page})=>{
+ await openSelectedSchedule(page);await page.evaluate(()=>fixture.pauseScheduleReview());await el(page,'formalEditSave').click();await expect.poll(()=>page.evaluate(()=>fixture.scheduleReviews.length)).toBe(1);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalScheduleAssigneeChoice').locator('option')).toHaveCount(0);await expect(el(page,'formalScheduleCategoryChoice').locator('option')).toHaveCount(0);
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('definitive conflict with unchanged target revision requires fresh review, not a blind retry',async({page})=>{
+ await openSelectedSchedule(page);await page.evaluate(()=>fixture.setWriteResult('conflict'));await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditSave')).toBeEnabled();await expect(el(page,'formalEditSave')).toHaveText('保存');
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleReviews,writes:fixture.writes}));expect(reviews).toHaveLength(2);expect(writes).toHaveLength(2);expect(writes[0].intent.requestId).not.toBe(writes[1].intent.requestId);
+});

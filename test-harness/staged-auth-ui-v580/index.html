@@ -130,7 +130,7 @@
                 <button id="formalScheduleEdit" type="button" class="secondary" disabled>予定を編集</button>
                 <button id="formalScheduleAdd" type="button" class="text-button" disabled>予定を作成</button>
               </div>
-              <p class="hint">単独予定のみ編集できます。担当者・分類の変更、関連予定・繰り返し予定・削除は未対応です。</p>
+              <p class="hint">単独予定のみ編集できます。関連予定・繰り返し予定・削除は未対応です。</p>
             </div>
             <label for="formalTodoSelect">本人のToDo</label>
             <select id="formalTodoSelect" disabled></select>
@@ -158,7 +158,9 @@
               <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
               <select id="formalEditTaskState" hidden disabled></select>
               <div id="formalScheduleFields" hidden>
-                <p>担当者：<span id="formalScheduleAssignee"></span> / 分類：<span id="formalScheduleCategory"></span></p>
+                <p id="formalScheduleSummary"><span>現在の担当者：</span><span id="formalScheduleAssignee"></span> <span>現在の分類：</span><span id="formalScheduleCategory"></span></p>
+                <label id="formalScheduleAssigneeLabel" for="formalScheduleAssigneeChoice" hidden>担当者<select id="formalScheduleAssigneeChoice" required disabled></select></label>
+                <label id="formalScheduleCategoryLabel" for="formalScheduleCategoryChoice" hidden>分類<select id="formalScheduleCategoryChoice" required disabled></select></label>
                 <label for="formalScheduleStart">開始日時（日本時間）</label><input id="formalScheduleStart" type="datetime-local" step="0.001" required disabled>
                 <label for="formalScheduleEnd">終了日時（日本時間）</label><input id="formalScheduleEnd" type="datetime-local" step="0.001" required disabled>
                 <label for="formalScheduleLocation">場所</label><input id="formalScheduleLocation" maxlength="60" disabled>

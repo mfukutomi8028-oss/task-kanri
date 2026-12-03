@@ -8,6 +8,7 @@ export function installFormalUiFixture(win=window){
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
   const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
   const schedules=[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}];
+  const scheduleReviews=[];let scheduleOptions=null,scheduleReview={status:'ok',review:{status:'clear',conflicts:[]}},reviewHeld=null;
   const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true,completedDay=null,completedDrop=true;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
     onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
@@ -39,6 +40,12 @@ export function installFormalUiFixture(win=window){
         inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
         reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
     },
+    async readScheduleOptions(scope,current){return scope.canWriteShared&&current()?{status:'ok',options:structuredClone(scheduleOptions)}:{status:'unavailable'};},
+    async reviewSchedule(scope,intent,current){
+      scheduleReviews.push({uid:scope.uid,intent:structuredClone(intent)});
+      const held=reviewHeld;if(held)await held.promise;
+      return scope.canWriteShared&&current()?structuredClone(scheduleReview):{status:'unavailable'};
+    },
     makeRequestId:()=> 'fixture-'+(++nextRequest),
     async writeBoard(scope,route,intent){
       const command=structuredClone(intent);writes.push({uid:scope.uid,route,intent:command});
@@ -56,12 +63,12 @@ export function installFormalUiFixture(win=window){
         const {title,startAt,endAt,location,memo}=command;
         if(command.kind==='create'){
           const id='formalSchedule_'+Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.uid,command.requestId])))),byte=>byte.toString(16).padStart(2,'0')).join('');
-          schedules.push({id,title,startAt,endAt,editor:{revision:1,assignee:scope.displayName,category:'その他',location,memo}});
+          schedules.push({id,title,startAt,endAt,editor:{revision:1,assignee:command.assignment?.assignee??scope.displayName,category:command.assignment?.category??'その他',location,memo}});
           result={status:'applied',scheduleId:id,revision:1};
         }else if(command.kind==='update'){
           const row=schedules.find(r=>r.id===command.scheduleId);
           if(!row?.editor||row.editor.revision!==command.expectedRevision)return {status:'conflict'};
-          Object.assign(row,{title,startAt,endAt});Object.assign(row.editor,{location,memo,revision:row.editor.revision+1});
+          Object.assign(row,{title,startAt,endAt});Object.assign(row.editor,{location,memo,...(command.assignment??{}),revision:row.editor.revision+1});
           result={status:'applied',scheduleId:row.id,revision:row.editor.revision};
         }else return {status:'invalid-request'};
       }else if(route==='sticky-write'){
@@ -138,7 +145,8 @@ export function installFormalUiFixture(win=window){
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,writes,view,seedScheduleEditors(){
+  return {calls,boardReads,writes,view,scheduleReviews,setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
+  pauseScheduleReview(){let release;const promise=new Promise(r=>release=r);reviewHeld={promise,release};},resumeScheduleReview(){reviewHeld?.release();reviewHeld=null;},seedScheduleEditors(){
     schedules.push({id:'canonical-schedule',title:'Canonical schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}},
       {id:'linked-schedule',title:'Linked schedule',startAt:'2026-12-31T18:00:00.000Z',endAt:'2026-12-31T19:00:00.000Z'},
       {id:'lossy-schedule',title:' Legacy whitespace',startAt:'2026-12-31T19:00:00.000Z',endAt:'2026-12-31T20:00:00.000Z',editor:{revision:1,assignee:'Member',category:'Meeting',location:'',memo:''}});
