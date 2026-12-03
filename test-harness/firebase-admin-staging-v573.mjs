@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
+import { createFormalMessagingAccess, readApprovedMessagingActor } from '../security/messaging-authorization.mjs';
+import { createFirebaseMessagingDeviceAdmin } from '../security/messaging-device-admin.mjs';
 import { handleRoomTodoPromotionV572, handleRoomTaskEditV578, handlePersonalTodoWrite, handlePersonalStickyWrite } from '../security/room-promotion-request-v572.mjs';
 import { auditLegacyRoomForV574 } from '../security/legacy-room-schema-audit-v574.mjs';
 import { evaluateLosslessSchemaV576 } from '../security/classic-lossless-schema-v576.mjs';
@@ -277,6 +279,51 @@ try {
   assert.deepEqual(revokedPrivate.personal.alice,beforePrivate.personal.alice);
   assert.deepEqual(revokedPrivate.shared,beforePrivate.shared);
   console.log('FORMAL_PERSONAL_WRITES_AUTH_AND_RTDB_PASSED: demo only');
+
+  // Formal account messaging candidate: real Auth and RTDB, no Edge deployment.
+  const formalRoomId='room-formal-messaging',formalRoom=database.ref('roomsV2/'+formalRoomId);
+  const alicePerson='p_'+'c'.repeat(32),bobPerson='p_'+'d'.repeat(32);
+  const formalRoster={revision:1,people:{[alicePerson]:{displayName:'Alice'},[bobPerson]:{displayName:'Bob'}}};
+  await formalRoom.set({access:{members:{alice:'admin',bob:'viewer'}},internal:{
+    identities:{alice:{approved:true,displayName:'Alice',personId:alicePerson},bob:{approved:true,displayName:'Bob',personId:bobPerson}},
+    messagingAccountUids:{[alicePerson]:'alice',[bobPerson]:'bob'}},shared:{tasks:{keep:{title:'Keep'}}}});
+  await database.ref('messagingRosterV1/'+formalRoomId).set(formalRoster);
+  const formalAdmin=createFirebaseMessagingDeviceAdmin({auth,database,formalAccountProjectId:DEMO_PROJECT_V573});
+  const formalAccess=createFormalMessagingAccess({auth,database,expectedProjectId:DEMO_PROJECT_V573});
+  const formalActor=token=>readApprovedMessagingActor({token,roomId:formalRoomId,...formalAccess});
+  const approveAlice={action:'approve-account',roomId:formalRoomId,uid:'alice',personId:alicePerson,displayName:'Alice'};
+  const approveBob={action:'approve-account',roomId:formalRoomId,uid:'bob',personId:bobPerson,displayName:'Bob'};
+  assert.deepEqual(await formalAdmin.run(approveAlice,{apply:true}),{status:'ok',changed:true,applied:true});
+  assert.deepEqual(await formalAdmin.run(approveBob,{apply:true}),{status:'ok',changed:true,applied:true});
+  assert.deepEqual(await formalAdmin.run(approveBob,{apply:true}),{status:'ok',changed:false,applied:false});
+  assert.deepEqual(await formalActor(signedIn.idToken),{uid:'alice',personId:alicePerson});
+  assert.deepEqual(await formalActor(signedInB.idToken),{uid:'bob',personId:bobPerson});
+  const anonymousLogin=await fetch('http://'+authHost+'/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo',
+    {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({returnSecureToken:true})});
+  assert.equal(anonymousLogin.ok,true);
+  const anonymousAccount=await anonymousLogin.json();
+  assert.equal((await auth.verifyIdToken(anonymousAccount.idToken,true)).firebase.sign_in_provider,'anonymous');
+  const oldBinding=database.ref('messagingAccessV1/'+formalRoomId+'/'+anonymousAccount.localId);
+  await oldBinding.set({uid:anonymousAccount.localId,roomId:formalRoomId,personId:bobPerson,displayName:'Bob',approved:true,active:true});
+  assert.equal(await formalActor(anonymousAccount.idToken),null);
+  // Withdraw the synthetic board approval without changing the existing token or
+  // legacy binding. This tests the real read gate, not a live suspension writer.
+  await formalRoom.child('internal/identities/bob').update({approved:false,suspendedAt:2000,suspendedByUid:'alice'});
+  assert.equal(await formalActor(signedInB.idToken),null);
+  assert.deepEqual(await formalAdmin.run(approveBob,{apply:true}),{status:'forbidden'});
+  const legacyBob={...approveBob,action:'approve-device'};
+  assert.deepEqual(await formalAdmin.run(legacyBob,{apply:true}),{status:'forbidden'});
+  const oldAdmin=createFirebaseMessagingDeviceAdmin({auth,database});
+  assert.deepEqual(await oldAdmin.run(legacyBob,{apply:true}),{status:'ok',changed:false,applied:false});
+  assert.equal(await formalActor(signedInB.idToken),null);
+  // A stale approval flag alone cannot clear a recorded suspension.
+  await formalRoom.child('internal/identities/bob/approved').set(true);
+  assert.equal(await formalActor(signedInB.idToken),null);
+  assert.equal(await formalActor(anonymousAccount.idToken),null);
+  assert.deepEqual(await formalActor(signedIn.idToken),{uid:'alice',personId:alicePerson});
+  assert.deepEqual((await database.ref('messagingRosterV1/'+formalRoomId).get()).val(),formalRoster);
+  assert.deepEqual((await formalRoom.child('shared/tasks/keep').get()).val(),{title:'Keep'});
+  console.log('FORMAL_MESSAGING_AUTHORITY_AUTH_AND_RTDB_PASSED: demo only');
 
   // An approved membership cannot override the current token's email policy.
   await auth.updateUser('alice',{emailVerified:false});

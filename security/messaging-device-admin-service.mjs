@@ -55,14 +55,16 @@ function verifiedPasswordUser(user){
   return user.emailVerified===true&&typeof user.email==='string'&&user.email.trim().length>0
     &&Array.isArray(user.providerData)&&user.providerData.some(provider=>provider?.providerId==='password');
 }
-export function createMessagingDeviceAdmin({lookupUid,readRoster,readBinding,transactRoster,transactBinding,readApprovedAccount}={}){
+export function createMessagingDeviceAdmin({lookupUid,readRoster,readBinding,transactRoster,transactBinding,readApprovedAccount,formalOnly=false}={}){
   if([lookupUid,readRoster,readBinding,transactRoster,transactBinding].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted device administration adapters required');
+  if(typeof formalOnly!=='boolean'||formalOnly&&typeof readApprovedAccount!=='function')throw new TypeError('Trusted formal account adapter required');
   async function run(command,{apply=false}={}){
     if(typeof apply!=='boolean'||!validCommand(command))return fail('invalid');
     try{
       const {action,roomId,personId,uid,displayName}=command;
       const scope=Object.freeze(uid===undefined?{roomId}:{roomId,uid});
       const formal=action==='approve-account',isApproval=formal||action==='approve-device';
+      if(formalOnly&&action==='approve-device')return fail('forbidden');
       // No live CLI supplies this adapter. The formal association stays staged
       // until account provisioning and runtime authorization are ready.
       if(formal&&typeof readApprovedAccount!=='function')return fail('unavailable');
@@ -81,6 +83,11 @@ export function createMessagingDeviceAdmin({lookupUid,readRoster,readBinding,tra
       const tx=await (isRoster?transactRoster(scope,plan):transactBinding(scope,plan));
       const result=tx?.decision;
       if(!result||typeof tx.committed!=='boolean'||result.status==='ok'&&(typeof result.changed!=='boolean'||tx.committed!==result.changed)||result.status!=='ok'&&tx.committed)return fail('unavailable');
+      // Approval and device binding are different RTDB nodes. If a formal
+      // suspension raced this write, report an unconfirmed outcome. The formal
+      // runtime gate rejects the binding even if the legacy flag was committed.
+      if(formalOnly&&formal&&result.status==='ok'
+        &&!approvedAccountMatches(await readApprovedAccount(scope),command))return fail('unavailable');
       return result.status==='ok'?{status:'ok',changed:result.changed,applied:tx.committed}:fail(result.status);
     }catch(_){return fail('unavailable');}
   }
