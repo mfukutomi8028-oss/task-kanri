@@ -21,8 +21,12 @@ const fields = {
 export function validPersonalTodoIntent(intent) {
   if (!record(intent) || typeof intent.kind !== 'string' || !own(fields,intent.kind)
     || !safeKey(intent.requestId)) return false;
-  const allowed = intent.kind==='reorder'&&own(intent,'targetId')?
+  let allowed = intent.kind==='reorder'&&own(intent,'targetId')?
     ['kind','requestId','todoId','expectedRevision','targetId','after','baseline']:fields[intent.kind];
+  if(intent.kind==='reorder'&&(own(intent,'segment')||own(intent,'day'))){
+    if(intent.segment!=='completed-today'||typeof intent.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(intent.day))return false;
+    allowed=[...allowed,'segment','day'];
+  }
   if (Reflect.ownKeys(intent).length !== allowed.length || !allowed.every(key=>own(intent,key))) return false;
   if (intent.kind !== 'create' && (!todoKey(intent.todoId) || !revision(intent.expectedRevision))) return false;
   if (intent.kind==='reorder') return validReorder(intent);
@@ -31,7 +35,7 @@ export function validPersonalTodoIntent(intent) {
     && intent.memo.trim().length <= TODO_MEMO_MAX_LENGTH && typeof intent.completed === 'boolean');
 }
 
-// Use the visible active segment as the optimistic concurrency baseline. The
+// Use the visible segment as the optimistic concurrency baseline. The
 // server derives the actual neighbor and orders; the browser never writes ranks.
 function validReorder(intent) {
   const {baseline,direction,todoId,expectedRevision,targetId,after}=intent;
@@ -49,22 +53,47 @@ function validReorder(intent) {
 const compareTodoOrder=(a,b)=>a.order-b.order||(a.createdAt??0)-(b.createdAt??0)||a.id.localeCompare(b.id)||(a.id<b.id?-1:a.id>b.id?1:0);
 // Read and write paths share the same active segment ordering. A null result
 // means ordering cannot safely be established; it is not an authorization result.
+// The board is operated in Japan. The trusted request time, never the client
+// clock or server OS local timezone, determines the completed-today segment.
+export function personalTodoJapanDay(timestamp) {
+  if(!Number.isSafeInteger(timestamp)||timestamp<=0)return null;
+  const date=new Date(timestamp+9*3600000);
+  if(!Number.isFinite(date.getTime()))return null;
+  const day=date.toISOString().slice(0,10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day)?day:null;
+}
 export function orderedActivePersonalTodos(todos,uid) {
-  if (!record(todos)||!safeKey(uid)) return null;
+  return orderedPersonalTodoSegment(todos,uid,'active');
+}
+export function orderedPersonalTodoSegment(todos,uid,segment,now) {
+  if (!record(todos)||!safeKey(uid)||!['active','completed-today'].includes(segment)) return null;
+  const completed=segment==='completed-today',day=completed?personalTodoJapanDay(now):null;
+  if(completed&&!day)return null;
   const rows=[],entries=Object.entries(todos);
   if (entries.length>500) return null;
   for (const [id,item] of entries) {
     if (!todoKey(id)||!record(item)||item.id!==id||item.ownerUid!==uid||typeof item.completed!=='boolean') return null;
-    if (item.completed) continue;
+    if (item.completed!==completed) continue;
+    if(completed){
+      const timestamp=item.completedAt;
+      // Older records without a known completion timestamp remain archived;
+      // do not invent a completion date or include them in a movable segment.
+      if(timestamp===undefined||timestamp===0)continue;
+      const itemDay=personalTodoJapanDay(timestamp);
+      if(!itemDay||timestamp>now)return null;
+      if(itemDay!==day)continue;
+    }
     if (!revision(item.revision)||!Number.isFinite(item.order)||Math.abs(item.order)>Number.MAX_SAFE_INTEGER||
         (own(item,'createdAt')&&(!Number.isSafeInteger(item.createdAt)||item.createdAt<0))) return null;
     rows.push(item);
   }
   return rows.sort(compareTodoOrder);
 }
-function reorderActiveTodos(todos,deleted,uid,intent,now) {
+function reorderPersonalTodos(todos,deleted,uid,intent,now) {
   if (Object.keys(todos).length>500) return deny('unreviewed-collection-size');
-  const rows=orderedActivePersonalTodos(todos,uid);
+  const segment=intent.segment??'active';
+  if(segment==='completed-today'&&intent.day!==personalTodoJapanDay(now))return deny('stale-day');
+  const rows=orderedPersonalTodoSegment(todos,uid,segment,now);
   if (!rows||Object.keys(todos).some(id=>own(deleted,id))) return deny('unmigrated-record');
   if (rows.length!==intent.baseline.length||rows.some((row,i)=>row.id!==intent.baseline[i][0]||row.revision!==intent.baseline[i][1])) return deny('stale-or-foreign-todo');
   const index=rows.findIndex(row=>row.id===intent.todoId),source=rows[index],drop=own(intent,'targetId');
@@ -123,7 +152,10 @@ export function planPersonalTodoWrite(room,intent,trusted) {
       ['personal-todo-drop-v1',kind,id,nextRevision,intent.targetId,intent.after,intent.baseline]:
       ['personal-todo-reorder-v1',kind,id,nextRevision,intent.direction,intent.baseline]):
       ['personal-todo-v1',kind,id,nextRevision,text,memo,kind==='delete'?null:intent.completed];
-    const digest=createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    // Completed-day requests include the exact day in a separate digest
+    // domain, while historical active-segment receipts remain compatible.
+    const digestPayload=kind==='reorder'&&own(intent,'segment')?['personal-todo-completed-day-v1',intent.day,payload]:payload;
+    const digest=createHash('sha256').update(JSON.stringify(digestPayload)).digest('hex');
     if (own(writes,requestId)) {
       const previous=writes[requestId];
       // Historical ACK only: replay must never recreate a later-deleted record.
@@ -134,7 +166,7 @@ export function planPersonalTodoWrite(room,intent,trusted) {
     if (own(deleted,id)) return deny('deleted-id');
     let nextTodos={...todos};const nextDeleted={...deleted};
     if (kind==='reorder') {
-      const reordered=reorderActiveTodos(todos,deleted,uid,intent,now);
+      const reordered=reorderPersonalTodos(todos,deleted,uid,intent,now);
       if (reordered.action==='deny') return reordered;
       nextTodos=reordered.todos;
     } else if (kind==='create') {

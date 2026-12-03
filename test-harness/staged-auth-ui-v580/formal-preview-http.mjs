@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
-import {orderedActivePersonalTodos} from '../../security/staged-personal-todo-write.mjs';
+import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
 const version='13.1.0';
 const importMap=JSON.stringify({imports:{
@@ -43,7 +43,7 @@ function projectRows(value,project,limit=500){
   });
 }
 const deniedAuthority=result=>result?.status==='unauthenticated'?json(401,{status:'unauthenticated'}):result?.status==='unavailable'?json(503,{status:'unavailable'}):json(403,{status:'forbidden'});
-async function readFormalBoard(authorizationHeader,inspect,readCollection){
+async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -95,22 +95,29 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   // are ordered exactly as the trusted writer sees them; unsupported legacy
   // ordering stays visible but cannot advertise the staged reorder action.
   const active=orderedActivePersonalTodos(rawTodos??{},scope.uid);
-  let todoReorderAvailable=false,todoDropAvailable=false;
-  if(active){
-    const projected=new Map(todos.map(row=>[row.id,row]));
-    todos=[...active.map(row=>projected.get(row.id)),...todos.filter(row=>row.completed)];
-    if(active.length>=2&&active.every(row=>row.revision<Number.MAX_SAFE_INTEGER-1)){
-      const baseline=active.map(row=>[row.id,row.revision]);
-      const largestId=active.reduce((largest,row)=>Buffer.byteLength(JSON.stringify(row.id))>Buffer.byteLength(JSON.stringify(largest))?row.id:largest,'');
-      // Bound even the largest possible source ID, revision and request ID.
-      const largestCommand={kind:'reorder',requestId:'x'.repeat(80),todoId:largestId,expectedRevision:Number.MAX_SAFE_INTEGER-1,direction:'down',baseline};
-      todoReorderAvailable=Buffer.byteLength(JSON.stringify(largestCommand),'utf8')<=writeBodyLimit;
-      const {direction,...placement}=largestCommand;
-      // Conservatively allow the longest ID in both slots; a drag adds a
-      // target ID and must not exceed the same bounded HTTP body limit.
-      todoDropAvailable=todoReorderAvailable&&Buffer.byteLength(JSON.stringify({...placement,targetId:largestId,after:false}),'utf8')<=writeBodyLimit;
-    }
+  const time=now(),day=personalTodoJapanDay(time);
+  const today=orderedPersonalTodoSegment(rawTodos??{},scope.uid,'completed-today',time);
+  // Bound the largest possible command for each independently movable segment.
+  // Do not disclose ranks, ownership, or raw completion timestamps.
+  function reorderHints(rows,extra={}){
+    if(!rows||rows.length<2||!rows.every(row=>row.revision<Number.MAX_SAFE_INTEGER-1))return {move:false,drop:false};
+    const baseline=rows.map(row=>[row.id,row.revision]);
+    const largestId=rows.reduce((largest,row)=>Buffer.byteLength(JSON.stringify(row.id))>Buffer.byteLength(JSON.stringify(largest))?row.id:largest,'');
+    const largestCommand={kind:'reorder',requestId:'x'.repeat(80),todoId:largestId,expectedRevision:Number.MAX_SAFE_INTEGER-1,direction:'down',baseline,...extra};
+    const move=Buffer.byteLength(JSON.stringify(largestCommand),'utf8')<=writeBodyLimit;
+    const {direction,...placement}=largestCommand;
+    const drop=move&&Buffer.byteLength(JSON.stringify({...placement,targetId:largestId,after:false}),'utf8')<=writeBodyLimit;
+    return {move,drop};
   }
+  const activeHints=reorderHints(active),completedHints=reorderHints(today,{segment:'completed-today',day});
+  if(active||today){
+    const projected=new Map(todos.map(row=>[row.id,row]));
+    const activeRows=active?active.map(row=>projected.get(row.id)):todos.filter(row=>!row.completed);
+    const todayIds=new Set(today?.map(row=>row.id)??[]);
+    const todayRows=(today??[]).map(row=>completedHints.move?{...projected.get(row.id),completedToday:true}:projected.get(row.id));
+    todos=[...activeRows,...todayRows,...todos.filter(row=>row.completed&&!todayIds.has(row.id))];
+  }
+  const todoReorderAvailable=activeHints.move,todoDropAvailable=activeHints.drop;
   // Sticky records explicitly identify their owner and room. The older inbox
   // and reminder schemas derive ownership from the server-migrated UID leaf;
   // reject conflicting ownership metadata when present, never infer from names.
@@ -139,7 +146,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }
 // Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,
@@ -190,7 +197,7 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     return json(200,{status:result.status,[key]:id,revision:result.revision});
   }catch{return uncertain();}
 }
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle}){
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,now=Date.now}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -207,7 +214,7 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
     if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle});
-    if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection);
+    if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now);
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){
       const {uid,roomId,displayName,role,canWriteShared}=result.session;
