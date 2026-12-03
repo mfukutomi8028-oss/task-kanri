@@ -25,6 +25,13 @@ export function validStagedTaskLifecycleIntent(intent){
 const standalone=(item,id)=>record(item)&&(!own(item,'id')||item.id===id)&&item.recurrence==='none'&&
   (!own(item,'recurrenceRule')||(record(item.recurrenceRule)&&(!item.recurrenceRule.seriesId||item.recurrenceRule.seriesId===id)&&!item.recurrenceRule.occurrenceDate))&&
   (!own(item,'recurringParentId')||item.recurringParentId==='')&&(!own(item,'nextRecurringTaskId')||item.nextRecurringTaskId==='')&&statuses.has(item.status);
+// Read-only UI hint, not permission to write. The trusted transaction still
+// checks the current record, authorization, revision and requested mutation.
+export function projectStagedTaskLifecycleStatus(item,id){
+  if(!taskKey(id)||!standalone(item,id)||!revision(item.revision))return null;
+  if(!inspectTaskEditContractV577(item,{...item,revision:item.revision+1},{taskKey:id,expectedRevision:item.revision}).candidateCompatible)return null;
+  return item.status;
+}
 const receiptState=(tasks,tombstones,id,kind,rev)=>{
   if(own(tombstones,id))return !own(tasks,id)&&Number.isSafeInteger(tombstones[id])&&
     (kind==='delete'?tombstones[id]===rev:tombstones[id]>rev);

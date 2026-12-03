@@ -1,7 +1,7 @@
 // Fixed routes for the explicitly enabled loopback emulator preview only.
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
+import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
 const version='13.1.0';
 const importMap=JSON.stringify({imports:{
   ['https://www.gstatic.com/firebasejs/'+version+'/firebase-app.js']:'/formal/vendor/firebase-app.js',
@@ -66,7 +66,11 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
     if(typeof item[key]!=='string'||item[key].length>limit)throw Error('Invalid editable text');
     return item[key];
   };
-  const tasks=projectRows(rawTasks,(id,item)=>({...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)}));
+  const tasks=projectRows(rawTasks,(id,item)=>{
+    const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
+    const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id);
+    return lifecycleStatus===null?row:{...row,lifecycleStatus};
+  });
   const knowledge=projectRows(rawKnowledge,titled);
   const businessMemos=projectRows(rawMemos,titled);
   const validDateTime=value=>validText(value,64)&&Number.isFinite(Date.parse(value));
