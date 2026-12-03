@@ -456,3 +456,73 @@ test('mixed legacy sticky collection keeps ordinary view and cannot mount partia
  await expect(el(page,'formalStickyNotes')).toContainText('Legacy note');await expect(el(page,'formalStickyCanvasOpen')).toBeDisabled();
  await expect(el(page,'formalEditor')).toBeVisible();
 });
+
+async function openScheduleEditor(page,id='canonical-schedule'){
+ await el(page,'formalScheduleSelect').selectOption(id);await el(page,'formalScheduleEdit').click();await expect(el(page,'formalScheduleFields')).toBeVisible();
+}
+async function seedScheduleEditor(page){
+ await page.evaluate(()=>fixture.seedScheduleEditors());await login(page);await bound(page);await expect(el(page,'formalScheduleAdd')).toBeEnabled();
+}
+test('schedule create sends JST as canonical UTC through the shared editor',async({page})=>{
+ await seedScheduleEditor(page);await el(page,'formalScheduleAdd').click();
+ await expect(el(page,'formalScheduleAssignee')).toHaveText('Member');await expect(el(page,'formalScheduleCategory')).toHaveText('その他');
+ await expect(el(page,'formalEditDelete')).toBeHidden();await expect(el(page,'formalTodoAdd')).toBeDisabled();
+ await el(page,'formalEditText').fill('New schedule');await el(page,'formalScheduleStart').fill('2027-01-02T00:00');await el(page,'formalScheduleEnd').fill('2027-01-02T01:00');
+ await el(page,'formalScheduleLocation').fill('Room B');await el(page,'formalEditDetail').fill('New memo');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalSchedules')).toContainText('New schedule');await expect(el(page,'formalEditForm')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([{uid:'alice',route:'schedule-write',intent:{kind:'create',requestId:'fixture-1',title:'New schedule',startAt:'2027-01-01T15:00:00.000Z',endAt:'2027-01-01T16:00:00.000Z',location:'Room B',memo:'New memo'}}]);
+ await el(page,'formalScheduleSelect').selectOption({label:'New schedule'});await el(page,'formalScheduleEdit').click();
+ await expect(el(page,'formalScheduleStart')).toHaveValue('2027-01-02T00:00');await expect(el(page,'formalEditDetail')).toHaveValue('New memo');
+ await expect(el(page,'formalEditDelete')).toBeHidden();
+});
+test('schedule edit preserves milliseconds, assignee, category and captured revision; rejects unchanged and reversed dates',async({page})=>{
+ await seedScheduleEditor(page);await openScheduleEditor(page);
+ await expect(el(page,'formalScheduleStart')).toHaveValue('2027-01-01T00:00:12.345');await expect(el(page,'formalScheduleEnd')).toHaveValue('2027-01-01T01:00:12.345');
+ await expect(el(page,'formalScheduleAssignee')).toHaveText('Assigned colleague');await expect(el(page,'formalScheduleCategory')).toHaveText('Meeting');
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('変更内容がありません');
+ await el(page,'formalScheduleEnd').fill('2026-12-31T23:59');await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('終了日時');
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await el(page,'formalScheduleEnd').fill('2027-01-01T01:00:12.345');await el(page,'formalEditDetail').fill('Updated memo');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalScheduleSelect')).toHaveValue('canonical-schedule');
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',scheduleId:'canonical-schedule',expectedRevision:4,title:'Canonical schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',location:'Room A',memo:'Updated memo'});
+ await openScheduleEditor(page);await expect(el(page,'formalEditDetail')).toHaveValue('Updated memo');
+ await expect(el(page,'formalScheduleAssignee')).toHaveText('Assigned colleague');await expect(el(page,'formalScheduleCategory')).toHaveText('Meeting');
+});
+test('legacy, linked and lossy schedules stay readable; viewer has no shared schedule actions',async({page})=>{
+ await seedScheduleEditor(page);
+ for(const id of ['schedule-a','linked-schedule','lossy-schedule']){await el(page,'formalScheduleSelect').selectOption(id);await expect(el(page,'formalScheduleEdit')).toBeDisabled();}
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');
+ await expect(el(page,'formalScheduleActions')).toBeHidden();await expect(el(page,'formalScheduleAdd')).toBeDisabled();
+ await expect(el(page,'formalSchedules')).toContainText('Linked schedule');expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('schedule stale revision conflict leaves remote winner and locks stale form',async({page})=>{
+ await seedScheduleEditor(page);await openScheduleEditor(page);await el(page,'formalEditDetail').fill('Local stale');
+ await page.evaluate(()=>fixture.updateScheduleRemotely());await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('更新が競合');await expect(el(page,'formalSchedules')).toContainText('Remote schedule');
+ await expect(el(page,'formalScheduleStart')).toBeDisabled();await expect(el(page,'formalEditSave')).toBeDisabled();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent.expectedRevision).toBe(4);
+});
+test('schedule generation change during save rejects late ACK and retries the identical command',async({page})=>{
+ await seedScheduleEditor(page);await openScheduleEditor(page);await page.evaluate(()=>fixture.pauseWrite());
+ await el(page,'formalEditDetail').fill('Pending memo');await el(page,'formalEditSave').click();await expect.poll(()=>page.evaluate(()=>fixture.writes.length)).toBe(1);
+ await page.evaluate(()=>fixture.refresh());await bound(page);await expect(el(page,'formalSchedules')).toContainText('Canonical schedule');
+ await page.evaluate(()=>fixture.resumeWrite());await expect(el(page,'formalEditStatus')).toContainText('未確認');
+ await expect(el(page,'formalScheduleStart')).toBeDisabled();await expect(el(page,'formalEditDetail')).toBeDisabled();await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+ await openScheduleEditor(page);await expect(el(page,'formalEditDetail')).toHaveValue('Pending memo');
+});
+test('schedule confirmed save with failed board reload requires a read, not another write',async({page})=>{
+ await seedScheduleEditor(page);await openScheduleEditor(page);await page.evaluate(()=>fixture.setBoardFailure(true));
+ await el(page,'formalEditDetail').fill('Confirmed memo');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalScheduleAdd')).toBeDisabled();expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+ await page.evaluate(()=>fixture.setBoardFailure(false));await el(page,'formalBoardReload').click();await expect(el(page,'formalScheduleAdd')).toBeEnabled();
+ await openScheduleEditor(page);await expect(el(page,'formalEditDetail')).toHaveValue('Confirmed memo');expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('schedule account change clears form metadata and rejects former pending ACK',async({page})=>{
+ await seedScheduleEditor(page);await openScheduleEditor(page);await page.evaluate(()=>fixture.pauseWrite());
+ await el(page,'formalEditDetail').fill('Former edit');await el(page,'formalEditSave').click();await expect.poll(()=>page.evaluate(()=>fixture.writes.length)).toBe(1);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeWrite());
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalScheduleStart')).toHaveValue('');await expect(el(page,'formalScheduleEnd')).toHaveValue('');
+ await expect(el(page,'formalScheduleLocation')).toHaveValue('');await expect(el(page,'formalScheduleAssignee')).toBeEmpty();await expect(el(page,'formalScheduleCategory')).toBeEmpty();await expect(el(page,'formalEditDetail')).toHaveValue('');
+ await expect(el(page,'formalScheduleActions')).toBeHidden();
+});

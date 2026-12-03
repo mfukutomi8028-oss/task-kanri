@@ -2,9 +2,12 @@
 // All addresses and accounts are synthetic; no requests to production hosts.
 import assert from 'node:assert/strict';
 import {chromium,expect} from '@playwright/test';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getDatabase} from 'firebase-admin/database';
+import {DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
 
-if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001')throw Error('Local emulator required');
+if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local emulator required');
 const preview=await startStagedAuthPreviewV580({formalMode:true});
 let browser;
 try{
@@ -106,9 +109,43 @@ try{
   reopened.once('dialog',dialog=>dialog.dismiss());await edit('formalEditDelete').click();await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle');
   reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
   console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_BROWSER_EMULATOR_PASSED: demo only');
+
+  // The legacy demo schedule is intentionally noncanonical. Make a temporary
+  // canonical fixture only in the isolated demo emulator, then restore it.
+  await expect(edit('formalScheduleEdit')).toBeDisabled();
+  const scheduleApp=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-browser-schedule-test');
+  const scheduleRoom=getDatabase(scheduleApp).ref('roomsV2/room-a');
+  const scheduleRef=scheduleRoom.child('shared/schedules'),receiptRef=scheduleRoom.child('operations/scheduleWrites');
+  const originalSchedules=(await scheduleRef.get()).val(),originalReceipts=(await receiptRef.get()).val();
+  try{
+    const original=originalSchedules['sample-schedule'];
+    await scheduleRef.child('sample-schedule').set({...original,assignee:'職員A',category:'会議',startAt:'2026-12-03T00:00:12.345Z',endAt:'2026-12-03T01:00:12.345Z',location:'Synthetic room A',memo:'Synthetic existing memo',relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:''});
+    await edit('formalBoardReload').click();await expect(edit('formalScheduleEdit')).toBeEnabled({timeout:15000});
+    await edit('formalScheduleEdit').click();await expect(edit('formalScheduleStart')).toHaveValue('2026-12-03T09:00:12.345');
+    await expect(edit('formalScheduleEnd')).toHaveValue('2026-12-03T10:00:12.345');await expect(edit('formalScheduleAssignee')).toHaveText('職員A');await expect(edit('formalScheduleCategory')).toHaveText('会議');
+    await edit('formalEditDetail').fill('Synthetic updated existing memo');await edit('formalEditSave').click();
+    await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalScheduleEdit')).toBeEnabled({timeout:15000});
+    const changed=(await scheduleRef.child('sample-schedule').get()).val();
+    assert.equal(changed.revision,original.revision+1);assert.equal(changed.startAt,'2026-12-03T00:00:12.345Z');assert.equal(changed.endAt,'2026-12-03T01:00:12.345Z');
+    assert.equal(changed.memo,'Synthetic updated existing memo');assert.equal(changed.assignee,'職員A');assert.equal(changed.category,'会議');
+    await edit('formalScheduleAdd').click();await expect(edit('formalScheduleAssignee')).toHaveText('職員A');await expect(edit('formalScheduleCategory')).toHaveText('その他');
+    await expect(edit('formalEditDelete')).toBeHidden();await edit('formalEditText').fill('Synthetic browser schedule');
+    await edit('formalScheduleStart').fill('2027-01-02T00:00');await edit('formalScheduleEnd').fill('2027-01-02T01:00');await edit('formalScheduleLocation').fill('Synthetic room B');await edit('formalEditDetail').fill('Synthetic browser schedule memo');
+    await edit('formalEditSave').click();await expect(edit('formalSchedules')).toContainText('Synthetic browser schedule',{timeout:15000});
+    const created=Object.values((await scheduleRef.get()).val()).find(row=>row.title==='Synthetic browser schedule');
+    assert.ok(created);assert.match(created.id,/^formalSchedule_[0-9a-f]{64}$/);assert.equal(created.startAt,'2027-01-01T15:00:00.000Z');assert.equal(created.endAt,'2027-01-01T16:00:00.000Z');assert.equal(created.assignee,'職員A');assert.equal(created.category,'その他');assert.equal(created.location,'Synthetic room B');assert.equal(created.memo,'Synthetic browser schedule memo');
+    await edit('formalScheduleSelect').selectOption(created.id);await edit('formalScheduleEdit').click();
+    await expect(edit('formalScheduleStart')).toHaveValue('2027-01-02T00:00');await expect(edit('formalEditDetail')).toHaveValue('Synthetic browser schedule memo');
+    await expect(edit('formalEditDelete')).toBeHidden();reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
+  }finally{
+    try{await scheduleRef.set(originalSchedules);await receiptRef.set(originalReceipts);}finally{await deleteApp(scheduleApp);}
+  }
+  await edit('formalBoardReload').click();await expect(edit('formalSchedules')).toContainText('架空の予定',{timeout:15000});await expect(edit('formalSchedules')).not.toContainText('Synthetic browser schedule');
+  console.log('FORMAL_ORIGIN_SCHEDULE_EDITOR_BROWSER_EMULATOR_PASSED: demo only');
   await edit('signOut').click();await expectLogin(reopened);
   await loginAs(reopened,'bob@example.invalid','Demo-Only-B!580');
   await expect(edit('formalTaskEdit')).toBeHidden();await expect(edit('formalTaskAdd')).toBeHidden();await expect(edit('formalTaskStatus')).toBeHidden();
+  await expect(edit('formalScheduleActions')).toBeHidden();await expect(edit('formalScheduleAdd')).toBeDisabled();
   await edit('formalTodoSelect').selectOption('sample-bob');await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic Bob memo');
   await edit('formalEditCompleted').check();await edit('formalEditSave').click();await expect(edit('formalTodos')).toContainText('完了 Synthetic Bob ToDo',{timeout:15000});
   await edit('formalTodoAdd').click();await edit('formalEditText').fill('Synthetic browser ToDo');await edit('formalEditDetail').fill('Synthetic browser memo');await edit('formalEditSave').click();

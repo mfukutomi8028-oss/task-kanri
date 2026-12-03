@@ -123,6 +123,15 @@
                 <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
               </div>
             </div>
+            <div id="formalScheduleActions" hidden>
+              <label for="formalScheduleSelect">共有予定</label>
+              <select id="formalScheduleSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalScheduleEdit" type="button" class="secondary" disabled>予定を編集</button>
+                <button id="formalScheduleAdd" type="button" class="text-button" disabled>予定を作成</button>
+              </div>
+              <p class="hint">単独予定のみ編集できます。担当者・分類の変更、関連予定・繰り返し予定・削除は未対応です。</p>
+            </div>
             <label for="formalTodoSelect">本人のToDo</label>
             <select id="formalTodoSelect" disabled></select>
             <div class="actions editor-actions">
@@ -148,6 +157,12 @@
               <input id="formalEditText" required maxlength="120" disabled>
               <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
               <select id="formalEditTaskState" hidden disabled></select>
+              <div id="formalScheduleFields" hidden>
+                <p>担当者：<span id="formalScheduleAssignee"></span> / 分類：<span id="formalScheduleCategory"></span></p>
+                <label for="formalScheduleStart">開始日時（日本時間）</label><input id="formalScheduleStart" type="datetime-local" step="0.001" required disabled>
+                <label for="formalScheduleEnd">終了日時（日本時間）</label><input id="formalScheduleEnd" type="datetime-local" step="0.001" required disabled>
+                <label for="formalScheduleLocation">場所</label><input id="formalScheduleLocation" maxlength="60" disabled>
+              </div>
               <div id="formalStickyLayoutFields" hidden>
                 <label for="formalStickyX">横位置（X）</label><input id="formalStickyX" type="number" min="0" max="1400" step="1" disabled>
                 <label for="formalStickyY">縦位置（Y）</label><input id="formalStickyY" type="number" min="0" max="900" step="1" disabled>

@@ -7,6 +7,7 @@ export function installFormalUiFixture(win=window){
   const tasks=[{id:'task-a',title:'Shared task',description:'Existing task body',revision:1}];
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
   const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
+  const schedules=[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}];
   const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true,completedDay=null,completedDrop=true;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
     onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
@@ -29,7 +30,7 @@ export function installFormalUiFixture(win=window){
       const projected=structuredClone(todos[scope.uid]).map(row=>{if(!completedMovable)delete row.completedToday;return row;});
       return {...scope,tasks:structuredClone(tasks),todos:projected,...(activeCount>=2?{todoReorderAvailable:true,...(dropAvailable?{todoDropAvailable:true}:{})}:{}),
         ...(completedMovable?{todoCompletedReorderDay:completedDay,...(completedDrop?{todoCompletedDropAvailable:true}:{})}:{}),
-        schedules:[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}],
+        schedules:structuredClone(schedules).map(row=>{if(!scope.canWriteShared)delete row.editor;return row;}),
         knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
         businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
         taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}],
@@ -50,6 +51,19 @@ export function installFormalUiFixture(win=window){
         if(scope.role==='viewer')return {status:'forbidden'};
         const row=tasks.find(r=>r.id===command.taskKey);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
         Object.assign(row,{title:command.title,description:command.description,revision:row.revision+1});result={status:'updated',taskKey:row.id,revision:row.revision};
+      }else if(route==='schedule-write'){
+        if(!scope.canWriteShared||scope.role==='viewer')return {status:'forbidden'};
+        const {title,startAt,endAt,location,memo}=command;
+        if(command.kind==='create'){
+          const id='formalSchedule_'+Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.uid,command.requestId])))),byte=>byte.toString(16).padStart(2,'0')).join('');
+          schedules.push({id,title,startAt,endAt,editor:{revision:1,assignee:scope.displayName,category:'その他',location,memo}});
+          result={status:'applied',scheduleId:id,revision:1};
+        }else if(command.kind==='update'){
+          const row=schedules.find(r=>r.id===command.scheduleId);
+          if(!row?.editor||row.editor.revision!==command.expectedRevision)return {status:'conflict'};
+          Object.assign(row,{title,startAt,endAt});Object.assign(row.editor,{location,memo,revision:row.editor.revision+1});
+          result={status:'applied',scheduleId:row.id,revision:row.editor.revision};
+        }else return {status:'invalid-request'};
       }else if(route==='sticky-write'){
         const rows=notes[scope.uid],row=rows.find(r=>r.id===command.noteId);
         if(command.kind==='create'){
@@ -124,7 +138,11 @@ export function installFormalUiFixture(win=window){
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,writes,view,seedStickyEditors(){
+  return {calls,boardReads,writes,view,seedScheduleEditors(){
+    schedules.push({id:'canonical-schedule',title:'Canonical schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}},
+      {id:'linked-schedule',title:'Linked schedule',startAt:'2026-12-31T18:00:00.000Z',endAt:'2026-12-31T19:00:00.000Z'},
+      {id:'lossy-schedule',title:' Legacy whitespace',startAt:'2026-12-31T19:00:00.000Z',endAt:'2026-12-31T20:00:00.000Z',editor:{revision:1,assignee:'Member',category:'Meeting',location:'',memo:''}});
+  },updateScheduleRemotely(){const row=schedules.find(r=>r.id==='canonical-schedule');row.title='Remote schedule';row.editor.revision++;},seedStickyEditors(){
     const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[{start:0,end:5,flags:3,color:'blue',size:'large'}],color:'mint',layout:{x:320,y:64,width:300,height:240,zIndex:5,page:3},mobileOrder:1024};
     notes.alice=[{id:'note-alice',text:'Hello!',editor:structuredClone(editor)},{id:'old-alice',text:'Legacy note'}];
     notes.bob=[{id:'note-bob',text:'Bob note',editor:{...structuredClone(editor),formatRuns:[]}}];
