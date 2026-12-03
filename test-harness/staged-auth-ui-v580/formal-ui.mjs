@@ -1,7 +1,7 @@
 import {createStagedBrowserAccountSession} from '../../security/staged-browser-account-session.mjs';
 
 // Local preview UI. The session snapshot is the only source of displayed authority.
-// No protected board data is loaded here; authorization is enforced on the server.
+// Only the bounded, server-authorized preview projection is rendered here.
 const roles=Object.freeze({viewer:'閲覧者',editor:'編集者',admin:'管理者'});
 const loginReasons=new Set(['signed-out','sign-in-failed']);
 const waitReasons=new Set(['initializing','checking','signing-in']);
@@ -16,8 +16,18 @@ const notices=Object.freeze({
   'checking':'本人と利用権限を確認しています。',
   'signing-in':'本人確認を行っています。'
 });
+// Keep rendering, validation and cleanup tied to the same reviewed lists.
+const titled=row=>typeof row?.title==='string';
+const collections=Object.freeze([
+  {key:'tasks',id:'formalTasks',valid:titled,empty:'タスクはありません',label:row=>row.title},
+  {key:'schedules',id:'formalSchedules',valid:row=>titled(row)&&typeof row.startAt==='string'&&typeof row.endAt==='string',empty:'予定はありません',label:row=>row.title+' / '+row.startAt+' - '+row.endAt},
+  {key:'knowledge',id:'formalKnowledge',valid:titled,empty:'ナレッジはありません',label:row=>row.title},
+  {key:'businessMemos',id:'formalBusinessMemos',valid:titled,empty:'業務メモはありません',label:row=>row.title},
+  {key:'taskStarts',id:'formalTaskStarts',valid:row=>typeof row?.date==='string',empty:'開始日情報はありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+(row.date||'未設定')},
+  {key:'todos',id:'formalTodos',valid:row=>typeof row?.text==='string'&&typeof row.completed==='boolean',empty:'ToDoはありません',label:row=>(row.completed?'完了 ':'未完了 ')+row.text}
+]);
 export function mountFormalAccountUi({document,window,roomId,readBoard,...adapters}={}){
-  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalTasks','formalTodos'];
+  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload',...collections.map(list=>list.id)];
   const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
   if(ids.some(id=>!ui[id]))throw Error('Formal preview markup unavailable');
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
@@ -27,13 +37,14 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
   function status(message,level='neutral'){ui.status.textContent=message;ui.status.dataset.level=level;}
   function mask(){ui.password.type='password';ui.togglePassword.setAttribute('aria-pressed','false');}
   function clearPassword(){ui.password.value='';mask();}
-  function clearBoard(){boardGeneration++;boardState=null;ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';ui.formalTasks.replaceChildren();ui.formalTodos.replaceChildren();}
+  function clearBoardLists(){for(const list of collections)ui[list.id].replaceChildren();}
+  function clearBoard(){boardGeneration++;boardState=null;ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();}
   function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
   function renderBoard(){
     const visible=typeof readBoard==='function'&&snapshot.status==='bound';
     ui.formalBoardPanel.hidden=!visible;
-    ui.formalTasks.replaceChildren();ui.formalTodos.replaceChildren();
+    clearBoardLists();
     ui.formalBoardStatus.textContent='';
     ui.formalBoardReload.disabled=!visible||boardState?.status==='loading';
     if(!visible)return;
@@ -44,10 +55,12 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
     }
     ui.formalBoardStatus.textContent='\u67b6\u7a7a\u30c7\u30fc\u30bf\u306e\u307f\u30fb\u95b2\u89a7\u5c02\u7528';
     function append(list,text){const li=document.createElement('li');li.textContent=text;list.append(li);}
-    for(const task of rows.tasks)append(ui.formalTasks,task.title);
-    for(const todo of rows.todos)append(ui.formalTodos,(todo.completed?'\u5b8c\u4e86 ':'\u672a\u5b8c\u4e86 ')+todo.text);
-    if(!rows.tasks.length)append(ui.formalTasks,'\u30bf\u30b9\u30af\u306f\u3042\u308a\u307e\u305b\u3093');
-    if(!rows.todos.length)append(ui.formalTodos,'ToDo\u306f\u3042\u308a\u307e\u305b\u3093');
+    const taskTitles=new Map(rows.tasks.map(row=>[row.id,row.title]));
+    for(const list of collections){
+      const items=rows[list.key];
+      for(const row of items)append(ui[list.id],list.label(row,taskTitles));
+      if(!items.length)append(ui[list.id],list.empty);
+    }
   }
   async function loadBoard(){
     if(disposed||typeof readBoard!=='function'||snapshot.status!=='bound')return;
@@ -57,10 +70,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
     try{
       const data=await readBoard(scope);
       if(!current())return;
-      if(!sameScope(data,scope)||!Array.isArray(data.tasks)||!Array.isArray(data.todos)
-        ||data.tasks.length>500||data.todos.length>500
-        ||data.tasks.some(row=>typeof row?.title!=='string')
-        ||data.todos.some(row=>typeof row?.text!=='string'||typeof row.completed!=='boolean'))throw Error('Invalid board projection');
+      if(!sameScope(data,scope)||collections.some(({key,valid})=>
+        !Array.isArray(data[key])||data[key].length>500||data[key].some(row=>typeof row?.id!=='string'||!valid(row))))throw Error('Invalid board projection');
       boardState={status:'ready',data};renderBoard();
     }catch{if(current()){boardState={status:'unavailable'};renderBoard();}}
   }

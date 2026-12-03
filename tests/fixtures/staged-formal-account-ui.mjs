@@ -3,7 +3,7 @@ import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/forma
 export function installFormalUiFixture(win=window){
   const auth={currentUser:null};
   let authChanged,connectionChanged,changed,approval=true,verified=true,failLogout=false,failReset=false,held=null,provider='password';
-  const calls=[],boardReads=[];let boardHeld=null,boardFailure=false;
+  const calls=[],boardReads=[];let boardHeld=null,boardFailure=false,malformedBoard=false;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
     onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
     async getIdTokenResult(u){return {token:'synthetic-token',signInProvider:provider,claims:{sub:u.uid,email_verified:verified}};},
@@ -19,12 +19,16 @@ export function installFormalUiFixture(win=window){
     async readBoard(scope){
       boardReads.push(scope.uid);const held=boardHeld;if(held)await held.promise;
       if(boardFailure)throw Error('board unavailable');
-      return {...scope,tasks:[{id:'task-a',title:'Shared task'}],todos:[{id:'todo-'+scope.uid,text:scope.uid==='alice'?'Alice only':'Bob only',completed:false}]};
+      return {...scope,tasks:[{id:'task-a',title:'Shared task'}],todos:[{id:'todo-'+scope.uid,text:scope.uid==='alice'?'Alice only':'Bob only',completed:false}],
+        schedules:[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}],
+        knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
+        businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
+        taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}]};
     },
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,view,setBoardFailure(v){boardFailure=v;},pauseBoard(){let release;const promise=new Promise(r=>release=r);boardHeld={promise,release};},resumeBoard(){boardHeld?.release();boardHeld=null;},setVerified(v){verified=v;},setApproval(v){approval=v;changed?.();},setFailLogout(v){failLogout=v;},setFailReset(v){failReset=v;},disconnect(){connectionChanged(false);},
+  return {calls,boardReads,view,setMalformedBoard(v){malformedBoard=v;},setBoardFailure(v){boardFailure=v;},pauseBoard(){let release;const promise=new Promise(r=>release=r);boardHeld={promise,release};},resumeBoard(){boardHeld?.release();boardHeld=null;},setVerified(v){verified=v;},setApproval(v){approval=v;changed?.();},setFailLogout(v){failLogout=v;},setFailReset(v){failReset=v;},disconnect(){connectionChanged(false);},
     pauseRead(){let release;const promise=new Promise(r=>release=r);held={promise,release};},resumeRead(){held?.release();held=null;},refresh(){return view.refresh();},changeUser(uid){auth.currentUser={uid,isAnonymous:false};authChanged(auth.currentUser);},setProvider(v){provider=v;}
   };
 }

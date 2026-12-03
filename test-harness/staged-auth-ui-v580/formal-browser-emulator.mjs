@@ -16,13 +16,22 @@ try{
   const login=async(email,password,remember=false)=>{await el('formalEmail').fill(email);await el('rememberAccount').setChecked(remember);await el('password').fill(password);await el('signIn').click();};
   const authPanel=()=>expect(el('authPanel')).toBeVisible({timeout:15000});
   const bound=()=>expect(el('privatePanel')).toBeVisible({timeout:15000});
+  async function sharedLists(){
+    await expect(el('formalTasks')).toHaveText('架空の業務タスク',{timeout:15000});
+    await expect(el('formalSchedules')).toContainText('架空の予定');
+    await expect(el('formalSchedules')).toContainText('2026-12-03T09:00');
+    await expect(el('formalKnowledge')).toHaveText('架空のナレッジ');
+    await expect(el('formalBusinessMemos')).toHaveText('架空の業務メモ');
+    await expect(el('formalTaskStarts')).toContainText('架空の業務タスク / 2026-12-03');
+    await expect(el('formalTaskStarts')).toContainText('未設定');
+  }
   await page.goto(preview.formalUrl);await authPanel();await expect(el('rememberAccount')).not.toBeChecked();
   await login('alice@example.invalid','Demo-Only-A!580');await bound();await expect(el('displayName')).toHaveText('職員A');
-  await expect(el('formalTasks')).toHaveText('架空の業務タスク',{timeout:15000});
+  await sharedLists();
   await expect(el('formalTodos')).toContainText('Synthetic Alice ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Bob ToDo');
   await page.reload();await bound();await expect(el('displayName')).toHaveText('職員A');
   await preview.setDemoApprovalForTest('alice',false);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();await expect(el('displayName')).toHaveText('-');
-  await expect(el('formalTasks')).toBeEmpty();await expect(el('formalTodos')).toBeEmpty();
+  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts'])await expect(el(id)).toBeEmpty();
   await el('lockedSignOut').click();await authPanel();await preview.setDemoApprovalForTest('alice',true);
   await el('formalEmail').fill('alice@example.invalid');await el('requestReset').click();await expect(el('status')).toContainText('登録されている場合',{timeout:15000});
   await preview.setDemoEmailVerifiedForTest('bob',false);await login('bob@example.invalid','Demo-Only-B!580');await expect(el('verificationPanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();
@@ -30,7 +39,7 @@ try{
   const codes=await fetch('http://127.0.0.1:9099/emulator/v1/projects/demo-task-kanri-v568/oobCodes',{signal:AbortSignal.timeout(5000)});assert.equal(codes.ok,true);const {oobCodes}=await codes.json();assert.ok(oobCodes.some(c=>c.email==='alice@example.invalid'&&c.requestType==='PASSWORD_RESET'));assert.ok(oobCodes.some(c=>c.email==='bob@example.invalid'&&c.requestType==='VERIFY_EMAIL'));
   // Actual OOB application was covered by the preceding SDK emulator scenario.
   await preview.setDemoEmailVerifiedForTest('bob',true);await el('checkVerification').click();await bound();await expect(el('displayName')).toHaveText('職員B');await expect(el('role')).toHaveText('閲覧者');
-  await expect(el('formalTasks')).toHaveText('架空の業務タスク',{timeout:15000});
+  await sharedLists();
   await expect(el('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Alice ToDo');
   await el('switchAccount').click();await authPanel();await login('alice@example.invalid','Demo-Only-A!580',true);await bound();
   await preview.setDemoSuspensionForTest('alice',true);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -70,5 +79,6 @@ try{
   await reopened.locator('#lockedSignOut').click();await expectLogin(reopened);
   console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_BOARD_READ_EMULATOR_PASSED: demo only');
+  console.log('FORMAL_ORIGIN_SHARED_COLLECTIONS_EMULATOR_PASSED: demo only');
   assert.deepEqual(blocked,[]);await context.close();console.log('FORMAL_BROWSER_UI_AUTH_EMULATOR_PASSED: demo only');
 }finally{await browser?.close();await preview.close();}

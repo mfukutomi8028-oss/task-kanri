@@ -5,18 +5,25 @@ const origin='http://127.0.0.1:12345';
 const request=(patch={})=>({method:'POST',pathname:'/formal/board',origin,originHeader:origin,authorizationHeader:'Bearer synthetic',...patch});
 const profile=uid=>({uid,roomId:'room-a',displayName:'Same label',role:uid==='bob'?'viewer':'editor',canWriteShared:uid!=='bob'});
 const tasks={'task-a':{id:'task-a',title:'Shared task',description:'Private to projection',revision:1}};
+const shared={
+ 'roomsV2/room-a/shared/schedules':{'schedule-a':{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',memo:'Not projected'}},
+ 'roomsV2/room-a/shared/knowledge':{'knowledge-a':{id:'knowledge-a',title:'Shared knowledge',summary:'Not projected',action:'Not projected'}},
+ 'roomsV2/room-a/shared/businessMemos':{'memo-a':{id:'memo-a',title:'Shared memo',body:'Not projected',bodyFormat:{runs:[]}}},
+ 'roomsV2/room-a/shared/taskStarts':{'task-a':{date:'2026-12-03',revision:1,updatedBy:'Same label'},'task-b':{date:'',revision:2}}
+};
+const sharedProjection={schedules:[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}],knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],businessMemos:[{id:'memo-a',title:'Shared memo'}],taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'task-b',date:''}]};
 const todo=(uid,text)=>({id:'todo-'+uid,ownerUid:uid,owner:'Same label',text,completed:false,order:0,revision:1,memo:'Not projected'});
 function fixture(uid='alice'){
  const reads=[],checks=[];let binding=profile(uid),afterRead=()=>{},failRead=false;
- const data={'roomsV2/room-a/shared/tasks':tasks,'roomsV2/room-a/personal/alice/todos':{'todo-alice':todo('alice','Alice only')},'roomsV2/room-a/personal/bob/todos':{'todo-bob':todo('bob','Bob only')}};
+ const data={...structuredClone(shared),'roomsV2/room-a/shared/tasks':structuredClone(tasks),'roomsV2/room-a/personal/alice/todos':{'todo-alice':todo('alice','Alice only')},'roomsV2/room-a/personal/bob/todos':{'todo-bob':todo('bob','Bob only')}};
  const inspect=async token=>{checks.push(token);return binding?{status:'bound',session:structuredClone(binding)}:{status:'forbidden'};};
  const readCollection=async path=>{reads.push(path);if(failRead)throw Error('raw secret');assert.ok(Object.hasOwn(data,path),'Unexpected read '+path);const value=structuredClone(data[path]);await afterRead();return value;};
  return {reads,checks,data,bind:value=>{binding=value;},afterRead:fn=>{afterRead=fn;},fail:()=>{failRead=true;},run:r=>dispatchFormalPreviewRequest(r,{inspect,readCollection})};
 }
 function expectJson(response,code,value){assert.ok(response,'formal board route missing');assert.equal(response.code,code);assert.deepEqual(JSON.parse(response.body),value);assert.equal(response.headers['cache-control'],'no-store');assert.equal(response.headers['set-cookie'],undefined);}
-const expected=uid=>({status:'ok',board:{...profile(uid),tasks:[{id:'task-a',title:'Shared task'}],todos:[{id:'todo-'+uid,text:uid==='bob'?'Bob only':'Alice only',completed:false}]}});
+const expected=uid=>({status:'ok',board:{...profile(uid),tasks:[{id:'task-a',title:'Shared task'}],...sharedProjection,todos:[{id:'todo-'+uid,text:uid==='bob'?'Bob only':'Alice only',completed:false}]}});
 test('formal board returns only current UID private ToDos and shared task titles for editor and viewer',async()=>{
- for(const uid of ['alice','bob']){const f=fixture(uid);expectJson(await f.run(request()),200,expected(uid));assert.deepEqual(f.reads.sort(),['roomsV2/room-a/personal/'+uid+'/todos','roomsV2/room-a/shared/tasks']);assert.deepEqual(f.checks,['Bearer synthetic','Bearer synthetic']);}
+ for(const uid of ['alice','bob']){const f=fixture(uid);expectJson(await f.run(request()),200,expected(uid));assert.deepEqual(f.reads.sort(),['roomsV2/room-a/personal/'+uid+'/todos','roomsV2/room-a/shared/businessMemos','roomsV2/room-a/shared/knowledge','roomsV2/room-a/shared/schedules','roomsV2/room-a/shared/taskStarts','roomsV2/room-a/shared/tasks']);assert.deepEqual(f.checks,['Bearer synthetic','Bearer synthetic']);}
 });
 test('formal board validates origin, bearer and empty body before reads',async()=>{
  const f=fixture();for(const [patch,code,status] of [[{originHeader:'https://other.example'},403,'forbidden'],[{authorizationHeader:undefined},401,'unauthenticated'],[{hasBody:true},400,'invalid-request']])expectJson(await f.run(request(patch)),code,{status});assert.deepEqual(f.reads,[]);assert.deepEqual(f.checks,[]);
@@ -31,8 +38,32 @@ test('malformed or unmigrated own collection fails closed instead of leaking a r
  for(const value of [{'todo-alice':todo('bob','Foreign')},{'todo-alice':{...todo('alice','Unmigrated'),ownerUid:undefined}},[todo('alice','Array')],{'todo-alice':{...todo('alice','Mismatch'),id:'other'}}]){const f=fixture();f.data['roomsV2/room-a/personal/alice/todos']=value;expectJson(await f.run(request()),503,{status:'unavailable'});}
 });
 test('null collections are legitimate empty lists and failed reads never return partial data',async()=>{
- const f=fixture();f.data['roomsV2/room-a/shared/tasks']=null;f.data['roomsV2/room-a/personal/alice/todos']=null;expectJson(await f.run(request()),200,{status:'ok',board:{...profile('alice'),tasks:[],todos:[]}});f.fail();expectJson(await f.run(request()),503,{status:'unavailable'});
+ const f=fixture();for(const path of Object.keys(f.data))f.data[path]=null;expectJson(await f.run(request()),200,{status:'ok',board:{...profile('alice'),tasks:[],todos:[],schedules:[],knowledge:[],businessMemos:[],taskStarts:[]}});f.fail();expectJson(await f.run(request()),503,{status:'unavailable'});
 });
 test('formal board rejects excessive response size rather than silently truncating',async()=>{
  const f=fixture();f.data['roomsV2/room-a/shared/tasks']=Object.fromEntries(Array.from({length:501},(_,i)=>['task-'+i,{title:'Task'}]));expectJson(await f.run(request()),503,{status:'unavailable'});
+});
+
+const sharedPath=key=>'roomsV2/room-a/shared/'+key;
+test('formal shared collections reject malformed records without returning any partial data',async()=>{
+ for(const [collection,value] of [
+  ['schedules',{'schedule-a':{title:'Schedule',startAt:'invalid',endAt:'2026-12-03T10:00'}}],
+  ['schedules',{'schedule-a':{title:'Schedule',startAt:123,endAt:'2026-12-03T10:00'}}],
+  ['knowledge',{'knowledge-a':{id:'different',title:'Knowledge'}}],
+  ['businessMemos',{'memo-a':{title:42}}],
+  ['taskStarts',{'task-a':{date:'2026-02-31'}}],
+  ['taskStarts',{'task-a':{date:'2026-13-01'}}],
+  ['taskStarts',{'task-a':{revision:1}}],
+  ['businessMemos',[]]
+ ]){const f=fixture();f.data[sharedPath(collection)]=value;expectJson(await f.run(request()),503,{status:'unavailable'});}
+});
+test('a single additional shared collection read failure never returns the other collections',async()=>{
+ const f=fixture();delete f.data[sharedPath('businessMemos')];expectJson(await f.run(request()),503,{status:'unavailable'});
+});
+test('the preview cap applies to each new collection, not just tasks',async()=>{
+ for(const collection of ['schedules','knowledge','businessMemos','taskStarts']){const f=fixture();f.data[sharedPath(collection)]=Object.fromEntries(Array.from({length:501},(_,i)=>['row-'+i,{title:'Title',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',date:''}]));expectJson(await f.run(request()),503,{status:'unavailable'});}
+});
+test('task start date projection preserves explicit empty date and leap-day dates without inventing values',async()=>{
+ const f=fixture();f.data[sharedPath('taskStarts')]={'task-a':{date:''},'task-b':{date:'2024-02-29'}};
+ const response=await f.run(request());assert.equal(response.code,200);assert.deepEqual(JSON.parse(response.body).board.taskStarts,[{id:'task-a',date:''},{id:'task-b',date:'2024-02-29'}]);
 });

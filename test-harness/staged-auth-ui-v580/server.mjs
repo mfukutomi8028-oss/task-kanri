@@ -98,7 +98,15 @@ async function seedDemo(app,formalMode) {
   // Synthetic data on a demo project only; never touches /rooms or real data.
   await db.ref('roomsV2/' + ROOM).set({
     access:{members},internal:{identities},
-    shared:{tasks:{sample:{title:'架空の業務タスク',revision:1}}},
+    shared:{
+      tasks:{sample:{title:'架空の業務タスク',revision:1}},
+      ...(formalMode?{
+        schedules:{'sample-schedule':{id:'sample-schedule',title:'架空の予定',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',revision:1}},
+        knowledge:{'sample-knowledge':{id:'sample-knowledge',title:'架空のナレッジ',summary:'Synthetic only',revision:1}},
+        businessMemos:{'sample-memo':{id:'sample-memo',title:'架空の業務メモ',body:'Synthetic only',revision:1}},
+        taskStarts:{sample:{date:'2026-12-03',revision:1},'sample-unassigned':{date:'',revision:1}}
+      }:{})
+    },
     ...(formalMode?{personal:{
       alice:{todos:{'sample-alice':{id:'sample-alice',ownerUid:'alice',text:'Synthetic Alice ToDo',completed:false,revision:1,order:0}}},
       bob:{todos:{'sample-bob':{id:'sample-bob',ownerUid:'bob',text:'Synthetic Bob ToDo',completed:false,revision:1,order:0}}}
@@ -249,8 +257,11 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
               inspectApprovedAccount({authorizationHeader,roomId:ROOM},service),
             async readCollection(path){
               // Restrict even trusted adapter inputs to the synthetic room's
-              // two reviewed collection types and known fixture identities.
-              const allowed=['roomsV2/'+ROOM+'/shared/tasks',...USERS.map(user=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/todos')];
+              // reviewed leaf collection types and known fixture identities.
+              const allowed=[
+                ...['tasks','schedules','knowledge','businessMemos','taskStarts'].map(key=>'roomsV2/'+ROOM+'/shared/'+key),
+                ...USERS.map(user=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/todos')
+              ];
               if(simulateOffline||!allowed.includes(path))throw Error('Collection unavailable');
               return (await getDatabase(app).ref(path).orderByKey().limitToFirst(501).get()).val();
             }

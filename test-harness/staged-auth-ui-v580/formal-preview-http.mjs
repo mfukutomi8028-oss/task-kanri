@@ -16,7 +16,7 @@ const assets=new Map([
 const response=(code,body,type='application/json; charset=utf-8')=>({code,body,headers:{...baseHeaders,'content-type':type}});
 const json=(code,body)=>response(code,JSON.stringify(body));
 const textAsset=name=>readFileSync(new URL(name,import.meta.url),'utf8');
-// The first Origin integration slice: two read-only collections, explicitly
+// Reviewed shared collections and one private collection, explicitly
 // scoped to a freshly verified server-owned identity. Never read /rooms or
 // a parent /personal node; never project unmigrated private ownership.
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
@@ -44,12 +44,29 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
   const base='roomsV2/'+scope.roomId;
-  const [rawTasks,rawTodos]=await Promise.all([
-    readCollection(base+'/shared/tasks'),readCollection(base+'/personal/'+scope.uid+'/todos')
+  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts]=await Promise.all([
+    readCollection(base+'/shared/tasks'),readCollection(base+'/personal/'+scope.uid+'/todos'),
+    readCollection(base+'/shared/schedules'),readCollection(base+'/shared/knowledge'),
+    readCollection(base+'/shared/businessMemos'),readCollection(base+'/shared/taskStarts')
   ]);
-  const tasks=projectRows(rawTasks,(id,item)=>{
-    if(!validText(item.title,512))throw Error('Invalid task');
+  const titled=(id,item)=>{
+    if(!validText(item.title,512))throw Error('Invalid shared title');
     return {id,title:item.title};
+  };
+  const tasks=projectRows(rawTasks,titled);
+  const knowledge=projectRows(rawKnowledge,titled);
+  const businessMemos=projectRows(rawMemos,titled);
+  const validDateTime=value=>validText(value,64)&&Number.isFinite(Date.parse(value));
+  const schedules=projectRows(rawSchedules,(id,item)=>{
+    if(!validDateTime(item.startAt)||!validDateTime(item.endAt))throw Error('Invalid schedule time');
+    return {...titled(id,item),startAt:item.startAt,endAt:item.endAt};
+  });
+  const taskStarts=projectRows(rawStarts,(id,item)=>{
+    const date=item.date;
+    // A stored empty string explicitly overrides a recurrence-derived date.
+    // Keep that value, and reject impossible dates rather than normalizing them.
+    if(typeof date!=='string'||(date!==''&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)))throw Error('Invalid task start date');
+    return {id,date};
   });
   const todos=projectRows(rawTodos,(id,item)=>{
     if(item.id!==id||item.ownerUid!==scope.uid||!validText(item.text,100)||typeof item.completed!=='boolean')throw Error('Invalid private record');
@@ -60,7 +77,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts}});
 }
 export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false},{inspect,readAsset=textAsset,readCollection}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
