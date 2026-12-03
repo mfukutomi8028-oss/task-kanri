@@ -97,3 +97,29 @@ test('malformed private payload clears all shared and personal rows',async({page
  await login(page);await bound(page);await expect(el(page,'formalStickyNotes')).toContainText('Alice note');await page.evaluate(()=>fixture.setMalformedPrivate(true));await el(page,'formalBoardReload').click();await expect(el(page,'formalBoardStatus')).toContainText('読み込めません');
  for(const id of boardLists)await expect(el(page,id)).toBeEmpty();
 });
+
+const openTask=async page=>{await el(page,'formalTaskSelect').selectOption('task-a');await el(page,'formalTaskEdit').click();await expect(el(page,'formalEditForm')).toBeVisible();};
+const openTodo=async(page,uid='alice')=>{await el(page,'formalTodoSelect').selectOption('todo-'+uid);await el(page,'formalTodoEdit').click();await expect(el(page,'formalEditForm')).toBeVisible();};
+test('formal task edit preserves existing body and submits the displayed revision',async({page})=>{
+ await login(page);await bound(page);await openTask(page);await expect(el(page,'formalEditDetail')).toHaveValue('Existing task body');await el(page,'formalEditText').fill('Updated title');
+ for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
+ await el(page,'formalEditSave').click();await expect(el(page,'formalTasks')).toHaveText('Updated title');expect(await page.evaluate(()=>fixture.writes[0].intent)).toEqual({taskKey:'task-a',expectedRevision:1,requestId:'fixture-1',title:'Updated title',description:'Existing task body'});await expect(el(page,'formalEditForm')).toBeHidden();
+});
+test('viewer can edit own ToDo but cannot open shared task editor',async({page})=>{
+ await login(page,{email:'bob@example.invalid'});await bound(page);await expect(el(page,'formalTaskEdit')).toBeHidden();await openTodo(page,'bob');await expect(el(page,'formalEditDetail')).toHaveValue('Bob memo');await el(page,'formalEditCompleted').check();await el(page,'formalEditSave').click();await expect(el(page,'formalTodos')).toContainText('完了 Bob only');expect(await page.evaluate(()=>fixture.writes[0].intent.memo)).toBe('Bob memo');expect(await page.evaluate(()=>fixture.writes[0].uid)).toBe('bob');
+});
+test('formal ToDo add and delete use the same scoped editor',async({page})=>{
+ await login(page);await bound(page);await el(page,'formalTodoAdd').click();await el(page,'formalEditText').fill('New private ToDo');await el(page,'formalEditDetail').fill('New memo');await el(page,'formalEditSave').click();await expect(el(page,'formalTodos')).toContainText('New private ToDo');await el(page,'formalTodoSelect').selectOption('formalTodo_'+'a'.repeat(64));await el(page,'formalTodoEdit').click();page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalTodos')).not.toContainText('New private ToDo');expect(await page.evaluate(()=>fixture.writes.map(x=>x.intent.kind))).toEqual(['create','delete']);
+});
+test('unknown save result freezes the original command for exact same-request retry',async({page})=>{
+ await login(page);await bound(page);await openTodo(page);await el(page,'formalEditText').fill('Retained');await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditText')).toBeDisabled();await expect(el(page,'formalEditText')).toHaveValue('Retained');await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalTodos')).toContainText('Retained');const writes=await page.evaluate(()=>fixture.writes);expect(writes[0]).toEqual(writes[1]);
+});
+test('conflict retains draft and blocks overwrite until reopen',async({page})=>{
+ await login(page);await bound(page);await openTask(page);await el(page,'formalEditText').fill('Conflicting draft');await page.evaluate(()=>fixture.setWriteResult('conflict'));await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('競合');await expect(el(page,'formalEditSave')).toBeDisabled();await expect(el(page,'formalEditText')).toHaveValue('Conflicting draft');expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('same UID authority revalidation retains an open editor draft',async({page})=>{
+ await login(page);await bound(page);await openTodo(page);await el(page,'formalEditText').fill('In progress');await page.evaluate(()=>fixture.refresh());await bound(page);await expect(el(page,'formalEditForm')).toBeVisible();await expect(el(page,'formalEditText')).toHaveValue('In progress');await el(page,'formalEditSave').click();await expect(el(page,'formalTodos')).toContainText('In progress');
+});
+test('late save completion cannot restore an earlier account editor or private rows',async({page})=>{
+ await login(page);await bound(page);await openTodo(page);await el(page,'formalEditText').fill('Old private input');await page.evaluate(()=>fixture.pauseWrite());await el(page,'formalEditSave').click();await expect(el(page,'formalEditSave')).toBeDisabled();await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'formalTodos')).toContainText('Bob only');await page.evaluate(()=>fixture.resumeWrite());await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditText')).toHaveValue('');await expect(el(page,'formalTodos')).not.toContainText('Old private input');expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});

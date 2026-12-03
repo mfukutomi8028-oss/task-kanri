@@ -18,46 +18,137 @@ const notices=Object.freeze({
 });
 // Keep rendering, validation and cleanup tied to the same reviewed lists.
 const titled=row=>typeof row?.title==='string';
+const revisioned=row=>Number.isSafeInteger(row?.revision)&&row.revision>=0&&row.revision<Number.MAX_SAFE_INTEGER;
+const detail=(value,max)=>typeof value==='string'&&value.length<=max;
 const reminderTime=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',dateStyle:'medium',timeStyle:'short'});
 const collections=Object.freeze([
-  {key:'tasks',id:'formalTasks',valid:titled,empty:'タスクはありません',label:row=>row.title},
+  {key:'tasks',id:'formalTasks',valid:row=>titled(row)&&revisioned(row)&&detail(row.description,2000),empty:'タスクはありません',label:row=>row.title},
   {key:'schedules',id:'formalSchedules',valid:row=>titled(row)&&typeof row.startAt==='string'&&typeof row.endAt==='string',empty:'予定はありません',label:row=>row.title+' / '+row.startAt+' - '+row.endAt},
   {key:'knowledge',id:'formalKnowledge',valid:titled,empty:'ナレッジはありません',label:row=>row.title},
   {key:'businessMemos',id:'formalBusinessMemos',valid:titled,empty:'業務メモはありません',label:row=>row.title},
   {key:'taskStarts',id:'formalTaskStarts',valid:row=>typeof row?.date==='string',empty:'開始日情報はありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+(row.date||'未設定')},
-  {key:'todos',id:'formalTodos',valid:row=>typeof row?.text==='string'&&typeof row.completed==='boolean',empty:'ToDoはありません',label:row=>(row.completed?'完了 ':'未完了 ')+row.text},
+  {key:'todos',id:'formalTodos',valid:row=>typeof row?.text==='string'&&typeof row.completed==='boolean'&&revisioned(row)&&detail(row.memo,1000),empty:'ToDoはありません',label:row=>(row.completed?'完了 ':'未完了 ')+row.text},
   {key:'stickyNotes',id:'formalStickyNotes',valid:row=>typeof row?.text==='string'&&row.text.length<=2000,empty:'付箋はありません',limit:200,label:row=>row.text||'空の付箋'},
   {key:'inbox',id:'formalInbox',valid:row=>titled(row)&&typeof row.taskId==='string'&&typeof row.read==='boolean',empty:'通知はありません',label:row=>(row.read?'既読 ':'未読 ')+row.title},
   {key:'reminders',id:'formalReminders',valid:row=>Number.isSafeInteger(row?.at)&&row.at>0&&Number.isFinite(new Date(row.at).getTime())&&typeof row.note==='string',empty:'リマインダーはありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+reminderTime.format(row.at)+' JST'+(row.note?' / '+row.note:'')}
 ]);
-export function mountFormalAccountUi({document,window,roomId,readBoard,...adapters}={}){
-  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload',...collections.map(list=>list.id)];
+export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
+  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
   if(ids.some(id=>!ui[id]))throw Error('Formal preview markup unavailable');
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
-  let boardState=null,boardGeneration=0;
+  let boardState=null,boardGeneration=0,editor=null;
   const abort=new AbortController();
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:abort.signal});
   function status(message,level='neutral'){ui.status.textContent=message;ui.status.dataset.level=level;}
   function mask(){ui.password.type='password';ui.togglePassword.setAttribute('aria-pressed','false');}
   function clearPassword(){ui.password.value='';mask();}
   function clearBoardLists(){for(const list of collections)ui[list.id].replaceChildren();}
-  function clearBoard(){boardGeneration++;boardState=null;ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();}
-  function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();}
+  function clearEditor(){editor=null;ui.formalEditText.value='';ui.formalEditDetail.value='';ui.formalEditCompleted.checked=false;ui.formalEditHeading.textContent='';ui.formalEditStatus.textContent='';ui.formalEditForm.hidden=true;renderEditor();}
+  function clearBoard(){boardGeneration++;boardState=null;ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();ui.formalTaskSelect.replaceChildren();ui.formalTodoSelect.replaceChildren();}
+  function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
+  const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy;
+  function renderEditor(){
+    const enabled=writableScope(),rows=boardState?.data,ready=enabled&&sameScope(rows,snapshot);
+    const open=enabled&&editor&&sameScope(editor.scope,snapshot);
+    ui.formalEditor.hidden=typeof writeBoard!=='function'||snapshot.status!=='bound';
+    ui.formalTaskActions.hidden=!snapshot.canWriteShared;
+    ui.formalTaskEdit.hidden=!snapshot.canWriteShared;
+    function options(select,items,label){
+      const previous=select.value;
+      select.replaceChildren();
+      for(const row of items){const option=document.createElement('option');option.value=row.id;option.textContent=label(row);select.append(option);}
+      if(items.some(row=>row.id===previous))select.value=previous;
+    }
+    options(ui.formalTaskSelect,ready&&snapshot.canWriteShared?rows.tasks:[],row=>row.title);
+    options(ui.formalTodoSelect,ready?rows.todos:[],row=>row.text);
+    ui.formalTaskSelect.disabled=!ready||!!editor||!snapshot.canWriteShared||!rows?.tasks.length;
+    ui.formalTaskEdit.disabled=ui.formalTaskSelect.disabled;
+    ui.formalTodoSelect.disabled=!ready||!!editor||!rows?.todos.length;
+    ui.formalTodoEdit.disabled=ui.formalTodoSelect.disabled;
+    ui.formalTodoAdd.disabled=!ready||!!editor;
+    ui.formalEditForm.hidden=!open;
+    const editing=open&&editor.state==='editing';
+    ui.formalEditText.disabled=!editing;ui.formalEditDetail.disabled=!editing;ui.formalEditCompleted.disabled=!editing;
+    ui.formalEditCompletedLabel.hidden=!open||editor.type==='task';
+    ui.formalEditDelete.hidden=!open||editor.type!=='todo'||!editor.id;
+    ui.formalEditDelete.disabled=!editing||!ready;
+    ui.formalEditSave.disabled=!open||!ready||!['editing','uncertain'].includes(editor.state);
+    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':'保存';
+    ui.formalEditCancel.disabled=!open||editor.state==='saving';
+    ui.formalEditForm.setAttribute('aria-busy',String(Boolean(open&&editor.state==='saving')));
+  }
+  function openEditor(type,id=null){
+    const rows=boardState?.data;
+    if(!writableScope()||!sameScope(rows,snapshot)||editor||(type==='task'&&!snapshot.canWriteShared))return;
+    const row=id===null?null:(type==='task'?rows.tasks:rows.todos).find(item=>item.id===id);
+    if((id!==null&&!row)||(type==='task'&&!row))return;
+    editor={scope:snapshot,type,id,revision:row?.revision,state:'editing',pending:null};
+    ui.formalEditText.maxLength=type==='task'?120:100;ui.formalEditDetail.maxLength=type==='task'?2000:1000;
+    ui.formalEditHeading.textContent=type==='task'?'共有タスクを編集':row?'個人ToDoを編集':'個人ToDoを追加';
+    ui.formalEditTextLabel.textContent=type==='task'?'件名':'ToDo';ui.formalEditDetailLabel.textContent=type==='task'?'本文':'メモ';
+    ui.formalEditText.value=row?(type==='task'?row.title:row.text):'';
+    ui.formalEditDetail.value=row?(type==='task'?row.description:row.memo):'';
+    ui.formalEditCompleted.checked=Boolean(row?.completed);ui.formalEditStatus.textContent='';renderEditor();ui.formalEditText.focus();
+  }
+  async function saveEditor(remove=false){
+    const entry=editor;
+    if(!entry||!writableScope()||!sameScope(entry.scope,snapshot)||!sameScope(boardState?.data,snapshot)||!['editing','uncertain'].includes(entry.state))return;
+    const retrying=entry.state==='uncertain';
+    if(!retrying){
+      if(remove){if(entry.type!=='todo'||!entry.id||!window.confirm('このToDoを削除しますか？'))return;}
+      else if(!ui.formalEditForm.reportValidity()||!ui.formalEditText.value.trim())return;
+      let requestId;
+      try{requestId=makeRequestId();if(typeof requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(requestId))throw Error('Invalid request ID');}
+      catch{ui.formalEditStatus.textContent='操作IDを発行できません。';return;}
+      const text=ui.formalEditText.value,detail=ui.formalEditDetail.value;
+      const intent=entry.type==='task'?{taskKey:entry.id,expectedRevision:entry.revision,requestId,title:text,description:detail}:
+        remove?{kind:'delete',todoId:entry.id,expectedRevision:entry.revision,requestId}:
+        {kind:entry.id?'update':'create',requestId,...(entry.id?{todoId:entry.id,expectedRevision:entry.revision}:{}),text,memo:detail,completed:ui.formalEditCompleted.checked};
+      entry.pending=Object.freeze(intent);
+    }
+    entry.state='saving';ui.formalEditStatus.textContent='保存しています…';renderEditor();
+    const current=()=>!disposed&&editor===entry&&snapshot.status==='bound'&&sameScope(entry.scope,snapshot);
+    let result;
+    try{result=await writeBoard(entry.scope,entry.type==='task'?'task-edit':'todo-write',entry.pending,current);}
+    catch{result=null;}
+    if(disposed||editor!==entry)return;
+    // A same-account permission recheck can temporarily hide the view. Keep
+    // the exact command, but do not accept a late ACK in a locked state.
+    if(!current())result=null;
+    const key=entry.type==='task'?'taskKey':'todoId',expectedRevision=entry.id?entry.revision+1:1;
+    const success=result&&[entry.type==='task'?'updated':'applied','already-applied'].includes(result.status)&&result.revision===expectedRevision&&
+      (entry.id?result[key]===entry.id:typeof result[key]==='string'&&/^formalTodo_[0-9a-f]{64}$/.test(result[key]));
+    if(success){clearEditor();ui.formalEditStatus.textContent='保存を確認しました。';void loadBoard();return;}
+    if(!retrying&&result?.status==='conflict'){
+      entry.state='conflict';entry.pending=null;ui.formalEditStatus.textContent='更新が競合しました。入力を確認し、閉じて最新の内容から編集してください。';void loadBoard();
+    }else if(!retrying&&result?.status==='invalid-request'){
+      entry.state='editing';entry.pending=null;ui.formalEditStatus.textContent='入力内容をご確認ください。';
+    }else{
+      entry.state='uncertain';ui.formalEditStatus.textContent='保存結果は未確認です。同じ操作IDで再試行してください。';
+      if(result?.status==='forbidden'||result?.status==='unauthenticated')void session.refresh({force:true});
+    }
+    renderEditor();
+  }
+  function closeEditor(){
+    if(!editor||editor.state==='saving')return;
+    const message=editor.state==='uncertain'?'保存済みの可能性があります。操作IDと入力を破棄しますか？ 再作成前に一覧を確認してください。':'入力中の変更を破棄しますか？';
+    if(window.confirm(message)){clearEditor();void loadBoard();}
+  }
   function renderBoard(){
     const visible=typeof readBoard==='function'&&snapshot.status==='bound';
     ui.formalBoardPanel.hidden=!visible;
     clearBoardLists();
     ui.formalBoardStatus.textContent='';
     ui.formalBoardReload.disabled=!visible||boardState?.status==='loading';
-    if(!visible)return;
+    if(!visible){renderEditor();return;}
     const rows=boardState?.data;
     if(!rows||!sameScope(rows,snapshot)){
       ui.formalBoardStatus.textContent=boardState?.status==='unavailable'?'\u696d\u52d9\u30c7\u30fc\u30bf\u3092\u8aad\u307f\u8fbc\u3081\u307e\u305b\u3093\u3002\u518d\u8aad\u307f\u8fbc\u307f\u3057\u3066\u304f\u3060\u3055\u3044\u3002':'\u8aad\u307f\u8fbc\u307f\u4e2d\u2026';
-      return;
+      renderEditor();return;
     }
-    ui.formalBoardStatus.textContent='\u67b6\u7a7a\u30c7\u30fc\u30bf\u306e\u307f\u30fb\u95b2\u89a7\u5c02\u7528';
+    ui.formalBoardStatus.textContent='架空データのみ・隔離検証';
     function append(list,text){const li=document.createElement('li');li.textContent=text;list.append(li);}
     const taskTitles=new Map(rows.tasks.map(row=>[row.id,row.title]));
     for(const list of collections){
@@ -65,6 +156,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
       for(const row of items)append(ui[list.id],list.label(row,taskTitles));
       if(!items.length)append(ui[list.id],list.empty);
     }
+    renderEditor();
   }
   async function loadBoard(){
     if(disposed||typeof readBoard!=='function'||snapshot.status!=='bound')return;
@@ -107,6 +199,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
   }
   function publish(next){
     revision++;clearBoard();snapshot=next;
+    if((next.status!=='bound'&&next.reason!=='checking')||(editor&&next.status==='bound'&&!sameScope(editor.scope,next)))clearEditor();
     if(next.status==='bound'){
       clearPassword();ui.formalEmail.value='';ui.rememberAccount.checked=false;
       status('本人確認が完了しました。','success');
@@ -133,7 +226,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
   function focusLogin(){if(!ui.authPanel.hidden)ui.formalEmail.focus();}
   function leave(switching=false){
     if(busy||disposed)return;
-    if(snapshot.status==='bound'&&ui.draft.value.trim()&&!window.confirm('入力中のメモは保存されていません。破棄して操作を続けますか？'))return;
+    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor)&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
     clearPrivate();ui.formalEmail.value='';ui.rememberAccount.checked=false;
     void run(()=>session.signOut(),result=>{
       if(result.status==='signed-out'&&snapshot.reason==='signed-out'){
@@ -182,8 +275,14 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,...adapte
   on(ui.signOut,'click',()=>leave());on(ui.switchAccount,'click',()=>leave(true));
   on(ui.lockedSignOut,'click',()=>leave());on(ui.verificationSignOut,'click',()=>leave());
   on(ui.formalBoardReload,'click',()=>void loadBoard());
+  on(ui.formalTaskEdit,'click',()=>openEditor('task',ui.formalTaskSelect.value));
+  on(ui.formalTodoEdit,'click',()=>openEditor('todo',ui.formalTodoSelect.value));
+  on(ui.formalTodoAdd,'click',()=>openEditor('todo'));
+  on(ui.formalEditForm,'submit',event=>{event.preventDefault();void saveEditor();});
+  on(ui.formalEditDelete,'click',()=>void saveEditor(true));
+  on(ui.formalEditCancel,'click',closeEditor);
   on(ui.retry,'click',()=>void run(()=>session.refresh({force:true})));
-  on(window,'beforeunload',event=>{if(snapshot.status==='bound'&&ui.draft.value.trim())event.preventDefault();});
+  on(window,'beforeunload',event=>{if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor))event.preventDefault();});
   void session.setRoom(roomId);
   return Object.freeze({refresh:()=>session.refresh({force:true}),async dispose(){disposed=true;abort.abort();unsubscribe();clearPrivate();ui.privatePanel.hidden=true;ui.displayName.textContent='-';ui.role.textContent='-';ui.writeAccess.textContent='-';await session.dispose();}});
 }

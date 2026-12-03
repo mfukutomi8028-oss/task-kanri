@@ -100,7 +100,7 @@ async function seedDemo(app,formalMode) {
   await db.ref('roomsV2/' + ROOM).set({
     access:{members},internal:{identities},
     shared:{
-      tasks:{sample:{title:'架空の業務タスク',revision:1}},
+      tasks:{sample:{title:'架空の業務タスク',revision:1,...(formalMode?{description:'Synthetic existing task body'}:{})}},
       ...(formalMode?{
         schedules:{'sample-schedule':{id:'sample-schedule',title:'架空の予定',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',revision:1}},
         knowledge:{'sample-knowledge':{id:'sample-knowledge',title:'架空のナレッジ',summary:'Synthetic only',revision:1}},
@@ -111,7 +111,7 @@ async function seedDemo(app,formalMode) {
     ...(formalMode?{personal:Object.fromEntries(USERS.map(({uid})=>{
       const label=uid==='alice'?'Alice':'Bob',noteId='note-'+uid;
       return [uid,{
-        todos:{['sample-'+uid]:{id:'sample-'+uid,ownerUid:uid,text:'Synthetic '+label+' ToDo',completed:false,revision:1,order:0}},
+        todos:{['sample-'+uid]:{id:'sample-'+uid,ownerUid:uid,text:'Synthetic '+label+' ToDo',memo:'Synthetic '+label+' memo',completed:false,revision:1,order:0}},
         stickyNotes:{[noteId]:{schemaVersion:1,id:noteId,ownerUid:uid,roomId:ROOM,createdAt:1000,updatedAt:1000,
           content:{revision:1,text:'Synthetic '+label+' note',updatedAt:1000},appearance:{revision:1,color:'lemon',updatedAt:1000},
           layout:{revision:1,x:24,y:24,width:280,height:220,zIndex:1,page:1,updatedAt:1000},mobile:{revision:1,order:0,updatedAt:1000}}},

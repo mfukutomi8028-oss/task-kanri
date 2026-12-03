@@ -99,3 +99,12 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 .board-preview-list { list-style: none; padding: 0; margin: 0; max-height: 180px; overflow-y: auto; }
 .board-preview-list li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
 .board-preview .text-button { font-size: 12px; min-height: 44px; }
+
+.board-editor { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.board-editor select { margin-bottom: 8px; }
+.board-editor button { max-width: 100%; }
+.editor-actions { margin-top: 12px; gap: 8px; }
+.board-editor form { margin-top: 14px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.board-editor h4 { margin-top: 0; }
+.editor-check { display: flex; align-items: center; gap: 9px; min-height: 44px; }
+.editor-check input { width: 20px; min-height: 20px; height: 20px; margin: 0; accent-color: var(--accent); }

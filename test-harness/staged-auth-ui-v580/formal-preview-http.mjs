@@ -10,6 +10,7 @@ const csp="default-src 'none'; script-src 'self' 'sha256-"+createHash('sha256').
 const baseHeaders={'cache-control':'no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','content-security-policy':csp};
 const assets=new Map([
   ['/formal/','index.html'],['/formal/style.css','style.css'],['/formal/formal-entry.mjs','formal-entry.mjs'],['/formal/formal-ui.mjs','formal-ui.mjs'],
+  ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/formal/vendor/firebase-app.js','../../node_modules/firebase/firebase-app.js'],['/formal/vendor/firebase-auth.js','../../node_modules/firebase/firebase-auth.js'],
   ['/security/staged-browser-account-session.mjs','../../security/staged-browser-account-session.mjs']
 ]);
@@ -55,7 +56,16 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
     if(!validText(item.title,512))throw Error('Invalid shared title');
     return {id,title:item.title};
   };
-  const tasks=projectRows(rawTasks,titled);
+  const editableRevision=item=>{
+    if(!Number.isSafeInteger(item.revision)||item.revision<0||item.revision>=Number.MAX_SAFE_INTEGER)throw Error('Invalid record revision');
+    return item.revision;
+  };
+  const optionalText=(item,key,limit)=>{
+    if(!Object.hasOwn(item,key))return '';
+    if(typeof item[key]!=='string'||item[key].length>limit)throw Error('Invalid editable text');
+    return item[key];
+  };
+  const tasks=projectRows(rawTasks,(id,item)=>({...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)}));
   const knowledge=projectRows(rawKnowledge,titled);
   const businessMemos=projectRows(rawMemos,titled);
   const validDateTime=value=>validText(value,64)&&Number.isFinite(Date.parse(value));
@@ -72,7 +82,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection){
   });
   const todos=projectRows(rawTodos,(id,item)=>{
     if(item.id!==id||item.ownerUid!==scope.uid||!validText(item.text,100)||typeof item.completed!=='boolean')throw Error('Invalid private record');
-    return {id,text:item.text,completed:item.completed};
+    return {id,text:item.text,completed:item.completed,memo:optionalText(item,'memo',1000),revision:editableRevision(item)};
   });
   // Sticky records explicitly identify their owner and room. The older inbox
   // and reminder schemas derive ownership from the server-migrated UID leaf;

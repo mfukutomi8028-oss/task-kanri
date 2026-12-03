@@ -85,6 +85,27 @@ try{
   const reopened=await context.newPage();await reopened.goto(preview.formalUrl);
   await expect(reopened.locator('#offlinePanel')).toBeVisible({timeout:15000});await expect(reopened.locator('#status')).toContainText('ログアウトは未確認');await expect(reopened.locator('#privatePanel')).toBeHidden();
   await reopened.locator('#lockedSignOut').click();await expectLogin(reopened);
+  // Use actual SDK bearer transport and existing trusted mutation endpoints.
+  // Keep these mutations last so previous read-only scenarios retain fixtures.
+  await loginAs(reopened,'alice@example.invalid','Demo-Only-A!580');
+  const edit=id=>reopened.locator('#'+id);
+  await edit('formalTaskSelect').selectOption('sample');await edit('formalTaskEdit').click();
+  await expect(edit('formalEditDetail')).toHaveValue('Synthetic existing task body');
+  await edit('formalEditText').fill('Synthetic edited task');await edit('formalEditSave').click();
+  await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
+  await edit('formalTaskSelect').selectOption('sample');await edit('formalTaskEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic existing task body');
+  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
+  await edit('signOut').click();await expectLogin(reopened);
+  await loginAs(reopened,'bob@example.invalid','Demo-Only-B!580');
+  await expect(edit('formalTaskEdit')).toBeHidden();
+  await edit('formalTodoSelect').selectOption('sample-bob');await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic Bob memo');
+  await edit('formalEditCompleted').check();await edit('formalEditSave').click();await expect(edit('formalTodos')).toContainText('完了 Synthetic Bob ToDo',{timeout:15000});
+  await edit('formalTodoAdd').click();await edit('formalEditText').fill('Synthetic browser ToDo');await edit('formalEditDetail').fill('Synthetic browser memo');await edit('formalEditSave').click();
+  await expect(edit('formalTodos')).toContainText('Synthetic browser ToDo',{timeout:15000});
+  await edit('formalTodoSelect').selectOption({label:'Synthetic browser ToDo'});await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic browser memo');
+  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(edit('formalTodos')).not.toContainText('Synthetic browser ToDo');
+  await edit('signOut').click();await expectLogin(reopened);
+  console.log('FORMAL_ORIGIN_BOARD_EDITOR_EMULATOR_PASSED: demo only');
   console.log('FORMAL_BROWSER_LOGOUT_FENCE_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_BOARD_READ_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_SHARED_COLLECTIONS_EMULATOR_PASSED: demo only');

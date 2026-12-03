@@ -80,7 +80,7 @@
         </dl>
         <section id="formalBoardPanel" class="board-preview" hidden aria-labelledby="formalBoardTitle">
           <div class="board-preview-heading">
-            <h3 id="formalBoardTitle">&#26989;&#21209;&#12487;&#12540;&#12479;&#65288;&#38322;&#35239;&#26908;&#35388;&#65289;</h3>
+            <h3 id="formalBoardTitle">業務データ（隔離検証）</h3>
             <button id="formalBoardReload" type="button" class="text-button">&#20877;&#35501;&#12415;&#36796;&#12415;</button>
           </div>
           <p id="formalBoardStatus" class="hint" role="status"></p>
@@ -102,6 +102,34 @@
           <ul id="formalInbox" class="board-preview-list"></ul>
           <h4>リマインダー</h4>
           <ul id="formalReminders" class="board-preview-list"></ul>
+          <section id="formalEditor" class="board-editor" hidden aria-labelledby="formalEditorTitle">
+            <h4 id="formalEditorTitle">保存操作の検証</h4>
+            <div id="formalTaskActions" hidden>
+              <label for="formalTaskSelect">編集する共有タスク</label>
+              <select id="formalTaskSelect" disabled></select>
+              <button id="formalTaskEdit" type="button" class="secondary" disabled>タスクを編集</button>
+            </div>
+            <label for="formalTodoSelect">本人のToDo</label>
+            <select id="formalTodoSelect" disabled></select>
+            <div class="actions editor-actions">
+              <button id="formalTodoEdit" type="button" class="secondary" disabled>ToDoを編集</button>
+              <button id="formalTodoAdd" type="button" class="text-button" disabled>ToDoを追加</button>
+            </div>
+            <p id="formalEditStatus" class="hint" role="status"></p>
+            <form id="formalEditForm" hidden autocomplete="off" aria-labelledby="formalEditHeading">
+              <h4 id="formalEditHeading"></h4>
+              <label id="formalEditTextLabel" for="formalEditText">件名</label>
+              <input id="formalEditText" required maxlength="120" disabled>
+              <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
+              <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
+              <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>
+              <div class="actions editor-actions">
+                <button id="formalEditSave" type="submit" class="primary" disabled>保存</button>
+                <button id="formalEditDelete" type="button" class="text-button" hidden disabled>削除</button>
+                <button id="formalEditCancel" type="button" class="text-button" disabled>閉じる</button>
+              </div>
+            </form>
+          </section>
         </section>
         <label for="draft">未保存入力の切替確認（模擬データ）</label>
         <textarea id="draft" rows="3" placeholder="ここに入力した内容は保存されません。アカウント切替前に破棄確認します。"></textarea>

@@ -30,7 +30,7 @@ function fixture(uid='alice'){
  return {reads,checks,data,bind:value=>{binding=value;},afterRead:fn=>{afterRead=fn;},fail:()=>{failRead=true;},run:r=>dispatchFormalPreviewRequest(r,{inspect,readCollection})};
 }
 function expectJson(response,code,value){assert.ok(response,'formal board route missing');assert.equal(response.code,code);assert.deepEqual(JSON.parse(response.body),value);assert.equal(response.headers['cache-control'],'no-store');assert.equal(response.headers['set-cookie'],undefined);}
-const expected=uid=>({status:'ok',board:{...profile(uid),tasks:[{id:'task-a',title:'Shared task'}],...sharedProjection,todos:[{id:'todo-'+uid,text:uid==='bob'?'Bob only':'Alice only',completed:false}],stickyNotes:[{id:'note-'+uid,text:uid==='bob'?'Bob note':'Alice note'}],inbox:[{id:'event-'+uid,taskId:'task-a',title:uid==='bob'?'Bob notice':'Alice notice',read:false}],reminders:[{id:'task-a',at:1796263200000,note:uid==='bob'?'Bob reminder':'Alice reminder'}]}});
+const expected=uid=>({status:'ok',board:{...profile(uid),tasks:[{id:'task-a',title:'Shared task',description:'Private to projection',revision:1}],...sharedProjection,todos:[{id:'todo-'+uid,text:uid==='bob'?'Bob only':'Alice only',completed:false,memo:'Not projected',revision:1}],stickyNotes:[{id:'note-'+uid,text:uid==='bob'?'Bob note':'Alice note'}],inbox:[{id:'event-'+uid,taskId:'task-a',title:uid==='bob'?'Bob notice':'Alice notice',read:false}],reminders:[{id:'task-a',at:1796263200000,note:uid==='bob'?'Bob reminder':'Alice reminder'}]}});
 test('formal board returns only current UID private ToDos and shared task titles for editor and viewer',async()=>{
  for(const uid of ['alice','bob']){const f=fixture(uid);expectJson(await f.run(request()),200,expected(uid));assert.deepEqual(f.reads.sort(),[privatePath(uid,'inbox'),privatePath(uid,'reminders'),privatePath(uid,'stickyNotes'),privatePath(uid,'todos'),'roomsV2/room-a/shared/businessMemos','roomsV2/room-a/shared/knowledge','roomsV2/room-a/shared/schedules','roomsV2/room-a/shared/taskStarts','roomsV2/room-a/shared/tasks']);assert.deepEqual(f.checks,['Bearer synthetic','Bearer synthetic']);}
 });
@@ -101,4 +101,17 @@ test('a missing or oversized private leaf never returns other user data or a par
   const f=fixture();delete f.data[privatePath('alice',key)];expectJson(await f.run(request()),503,{status:'unavailable'});
   const large=fixture();large.data[privatePath('alice',key)]=Object.fromEntries(Array.from({length:key==='stickyNotes'?201:501},(_,i)=>{const id='row-'+i;return [id,key==='stickyNotes'?{...sticky('alice','Note'),id}:key==='inbox'?inbox('Notice'):reminder('Reminder')];}));expectJson(await large.run(request()),503,{status:'unavailable'});
  }
+});
+
+ test('editable records preserve existing text and revisions without exposing other fields',async()=>{
+ const f=fixture();const task=f.data[sharedPath('tasks')]['task-a'];task.description='  Existing description\nLine 2  ';task.revision=12;task.history=[{text:'Not returned'}];
+ const todo=f.data[privatePath('alice','todos')]['todo-alice'];todo.memo='  Existing memo  ';todo.revision=7;
+ const r=await f.run(request());assert.equal(r.code,200);const board=JSON.parse(r.body).board;
+ assert.deepEqual(board.tasks,[{id:'task-a',title:'Shared task',description:'  Existing description\nLine 2  ',revision:12}]);
+ assert.deepEqual(board.todos,[{id:'todo-alice',text:'Alice only',completed:false,memo:'  Existing memo  ',revision:7}]);
+});
+test('missing optional editable text becomes empty but invalid revisions or non-text fields deny the projection',async()=>{
+ const f=fixture();delete f.data[sharedPath('tasks')]['task-a'].description;delete f.data[privatePath('alice','todos')]['todo-alice'].memo;
+ const r=await f.run(request());assert.equal(r.code,200);const board=JSON.parse(r.body).board;assert.equal(board.tasks[0].description,'');assert.equal(board.todos[0].memo,'');
+ for(const [path,id,patch] of [[sharedPath('tasks'),'task-a',{revision:undefined}],[sharedPath('tasks'),'task-a',{revision:-1}],[sharedPath('tasks'),'task-a',{description:123}],[privatePath('alice','todos'),'todo-alice',{revision:1.5}],[privatePath('alice','todos'),'todo-alice',{memo:null}],[privatePath('alice','todos'),'todo-alice',{revision:Number.MAX_SAFE_INTEGER}]]){const next=fixture();Object.assign(next.data[path][id],patch);expectJson(await next.run(request()),503,{status:'unavailable'});}
 });
