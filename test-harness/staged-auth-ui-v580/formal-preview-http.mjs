@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
-import {isStickyNote,stickyPage} from '../../personal-sticky-core-v659.js';
+import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
@@ -156,6 +156,22 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
     const editor=projectStickyEditor(item);
     return {id,text:item.content.text,...(editor?{editor}:{})};
   },200);
+  // Derive movement hints and display order from the canonical mobile planner.
+  // Unknown/unmigrated records must not enable a potentially ambiguous move.
+  const stickyEntries=Object.entries(rawSticky??{});
+  if(stickyEntries.every(([id,note])=>isStickyNote(note)&&note.id===id&&note.ownerUid===scope.uid&&note.roomId===scope.roomId)){
+    const records=stickyEntries.map(([,note])=>note);
+    const byId=new Map(records.map(note=>[note.id,note]));
+    stickyNotes.sort((a,b)=>{
+      const left=byId.get(a.id),right=byId.get(b.id);
+      return stickyPage(left)-stickyPage(right)||left.mobile.order-right.mobile.order||left.createdAt-right.createdAt||left.id.localeCompare(right.id);
+    });
+    for(const row of stickyNotes){
+      if(!row.editor)continue;
+      const moves=['up','down'].filter(direction=>planMobileMove(records,row.id,direction));
+      if(moves.length)row.mobileMoves=moves;
+    }
+  }
   const inbox=projectRows(rawInbox,(id,item)=>{
     checkPrivate(item);
     if(!recordKey(item.taskId)||!validText(item.title,120)||!Number.isSafeInteger(item.readAt)||item.readAt<0)throw Error('Invalid notification');

@@ -33,7 +33,7 @@ export function installFormalUiFixture(win=window){
         knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
         businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
         taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}],
-        stickyNotes:malformedPrivate?null:structuredClone(notes[scope.uid]),
+        stickyNotes:malformedPrivate?null:structuredClone(notes[scope.uid]).sort((a,b)=>(a.editor?.layout.page??99)-(b.editor?.layout.page??99)||(a.editor?.mobileOrder??0)-(b.editor?.mobileOrder??0)),
         inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
         reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
     },
@@ -61,11 +61,18 @@ export function installFormalUiFixture(win=window){
             if(Object.keys(row.editor.revisions).some(k=>row.editor.revisions[k]!==command.expectedRevisions[k]))return {status:'conflict'};
             rows.splice(rows.indexOf(row),1);
           }else if(command.kind==='update'){
-            if(!['content','appearance'].includes(command.field))return {status:'invalid-request'};
+            if(!['content','appearance','layout'].includes(command.field))return {status:'invalid-request'};
             if(row.editor.revisions[command.field]!==command.expectedRevision)return {status:'conflict'};
             row.editor.revisions[command.field]++;
             if(command.field==='content'){row.text=command.values.text;row.editor.formatRuns=command.values.format?.runs??[];}
-            else row.editor.color=command.values.color;
+            else if(command.field==='appearance')row.editor.color=command.values.color;
+            else {Object.assign(row.editor.layout,command.values);for(const item of rows)delete item.mobileMoves;}
+          }else if(command.kind==='move'){
+            if(row.editor.revisions.mobile!==command.expectedRevision||row.editor.revisions.layout!==command.expectedLayoutRevision||!row.mobileMoves?.includes(command.direction))return {status:'conflict'};
+            const ordered=rows.filter(r=>r.editor&&r.editor.layout.page===row.editor.layout.page).sort((a,b)=>a.editor.mobileOrder-b.editor.mobileOrder);
+            const peer=ordered[ordered.indexOf(row)+(command.direction==='up'?-1:1)];if(!peer)return {status:'conflict'};
+            row.editor.mobileOrder=peer.editor.mobileOrder+(command.direction==='up'?-1:1);row.editor.revisions.mobile++;
+            row.mobileMoves=[command.direction==='up'?'down':'up'];peer.mobileMoves=[command.direction];
           }else return {status:'invalid-request'};
           result={status:'applied',noteId:row.id};
         }
@@ -120,7 +127,10 @@ export function installFormalUiFixture(win=window){
     const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[{start:0,end:5,flags:3,color:'blue',size:'large'}],color:'mint',layout:{x:320,y:64,width:300,height:240,zIndex:5,page:3},mobileOrder:1024};
     notes.alice=[{id:'note-alice',text:'Hello!',editor:structuredClone(editor)},{id:'old-alice',text:'Legacy note'}];
     notes.bob=[{id:'note-bob',text:'Bob note',editor:{...structuredClone(editor),formatRuns:[]}}];
-  },corruptStickyEditor(){notes.alice[0].editor.formatRuns[0].end=99;},seedReorderTodos(){
+  },seedStickyPeers(){
+    const row=notes.alice[0],peer=structuredClone(row);peer.id='peer-alice';peer.text='Peer note';peer.editor.formatRuns=[];peer.editor.mobileOrder=2048;
+    row.mobileMoves=['down'];peer.mobileMoves=['up'];notes.alice.push(peer);
+  },invalidStickyMoveHint(){notes.alice[0].mobileMoves=['down','invalid'];},corruptStickyEditor(){notes.alice[0].editor.formatRuns[0].end=99;},seedReorderTodos(){
     for(const uid of ['alice','bob']){
       const first=todos[uid][0];
       todos[uid]=[{...first},{id:'todo-'+uid+'-2',text:'Second '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-3',text:'Third '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-done',text:'Done '+uid,memo:'Keep',completed:true,revision:1}];

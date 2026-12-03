@@ -309,3 +309,42 @@ test('sticky uncertain retry preserves exact empty body command and former UID d
  await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditDetail')).toHaveValue('');
  await expect(el(page,'formalStickyNotes')).toHaveText('Bob note');
 });
+
+async function openStickyLayout(page,id='note-alice'){
+ await el(page,'formalStickySelect').selectOption(id);await el(page,'formalStickyLayout').click();
+ await expect(el(page,'formalStickyLayoutFields')).toBeVisible();
+}
+test('sticky geometry and page updates preserve other groups and omit unchanged values',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyLayout(page);
+ await expect(el(page,'formalStickyX')).toHaveValue('320');await expect(el(page,'formalStickyWidth')).toHaveValue('300');await expect(el(page,'formalStickyPage')).toHaveValue('3');
+ await expect(el(page,'formalEditDetail')).toBeHidden();await el(page,'formalEditSave').click();
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await el(page,'formalStickyWidth').fill('219');await el(page,'formalEditSave').click();
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await el(page,'formalStickyWidth').fill('350');await el(page,'formalStickyPage').selectOption('4');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'update',requestId:'fixture-1',noteId:'note-alice',field:'layout',expectedRevision:4,values:{width:350,page:4}});
+ await openStickyLayout(page);await expect(el(page,'formalStickyWidth')).toHaveValue('350');await expect(el(page,'formalStickyPage')).toHaveValue('4');
+ page.once('dialog',d=>d.accept());await el(page,'formalEditCancel').click();await openStickyContent(page);
+ await expect(el(page,'formalEditDetail')).toHaveValue('Hello!');
+});
+test('sticky layout unknown ACK retains identical request and clears former UID input',async({page})=>{
+ await page.evaluate(()=>fixture.seedStickyEditors());await login(page);await bound(page);await openStickyLayout(page);
+ await el(page,'formalStickyPage').selectOption('5');await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalStickyX')).toBeDisabled();await expect(el(page,'formalStickyPage')).toBeDisabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+ await openStickyLayout(page);await el(page,'formalStickyX').fill('888');await page.evaluate(()=>fixture.changeUser('bob'));
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalStickyX')).toHaveValue('');await expect(el(page,'formalStickyNotes')).toHaveText('Bob note');
+});
+test('sticky mobile reorder sends both revisions and retains selection after authoritative reload',async({page})=>{
+ await page.evaluate(()=>{fixture.seedStickyEditors();fixture.seedStickyPeers();});await login(page);await bound(page);
+ await el(page,'formalStickySelect').selectOption('note-alice');await expect(el(page,'formalStickyMoveUp')).toBeDisabled();await expect(el(page,'formalStickyMoveDown')).toBeEnabled();
+ await el(page,'formalStickyMoveDown').click();await expect(el(page,'formalStickyNotes').locator('li')).toHaveText(['Peer note','Hello!','Legacy note']);
+ await expect(el(page,'formalStickySelect')).toHaveValue('note-alice');await expect(el(page,'formalStickyMoveUp')).toBeEnabled();await expect(el(page,'formalStickyMoveDown')).toBeDisabled();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).toEqual({kind:'move',requestId:'fixture-1',noteId:'note-alice',direction:'down',expectedRevision:5,expectedLayoutRevision:4});
+ await el(page,'formalBoardReload').click();await expect(el(page,'formalStickySelect')).toHaveValue('note-alice');
+ await el(page,'formalStickySelect').selectOption('old-alice');await expect(el(page,'formalStickyLayout')).toBeDisabled();await expect(el(page,'formalStickyMoveUp')).toBeDisabled();
+ await page.evaluate(()=>fixture.invalidStickyMoveHint());await el(page,'formalBoardReload').click();await el(page,'formalStickySelect').selectOption('note-alice');
+ await expect(el(page,'formalStickyMoveUp')).toBeDisabled();await expect(el(page,'formalStickyMoveDown')).toBeDisabled();
+});

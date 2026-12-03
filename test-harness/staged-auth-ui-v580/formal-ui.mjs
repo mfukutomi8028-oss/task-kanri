@@ -24,6 +24,7 @@ const detail=(value,max)=>typeof value==='string'&&value.length<=max;
 const stickyCodec=globalThis.WorkBoardNoteTextFormatV671;
 const stickyColors=Object.freeze({ivory:'アイボリー',lemon:'レモン',peach:'ピーチ',mint:'ミント',sky:'スカイ',lavender:'ラベンダー'});
 const stickyGroups=['content','appearance','layout','mobile'];
+const stickyLayoutInputs=Object.freeze({x:['formalStickyX',0,1400],y:['formalStickyY',0,900],width:['formalStickyWidth',220,760],height:['formalStickyHeight',160,720],page:['formalStickyPage',1,5]});
 const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const bounded=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
 // Invalid optional metadata never enables an edit; retain the existing text-only row.
@@ -34,6 +35,11 @@ function editableSticky(row){
     !Object.hasOwn(stickyColors,e.color)||!exact(l,['x','y','width','height','zIndex','page'])||!bounded(l.x,0,1400)||!bounded(l.y,0,900)||!bounded(l.width,220,760)||!bounded(l.height,160,720)||!bounded(l.zIndex,-1000000000,1000000000)||!bounded(l.page,1,5)||!bounded(e.mobileOrder,0,1000000000)||!Array.isArray(e.formatRuns)||e.formatRuns.length>512)return false;
   const clean=stickyCodec.read(row.text,{text:row.text,runs:e.formatRuns});
   return clean.length===e.formatRuns.length&&clean.every((run,i)=>exact(e.formatRuns[i],Object.keys(run))&&Object.keys(run).every(k=>run[k]===e.formatRuns[i][k]));
+}
+// The trusted service calculates mobile move eligibility with the full same-page collection.
+function stickyDirections(row){
+  const moves=row?.mobileMoves;
+  return editableSticky(row)&&Array.isArray(moves)&&moves.length<=2&&new Set(moves).size===moves.length&&moves.every(v=>v==='up'||v==='down')?moves:[];
 }
 const taskStates=Object.freeze(['未着手','対応中','確認待ち','保留','完了']);
 const lifecycleReady=row=>taskStates.includes(row?.lifecycleStatus);
@@ -53,21 +59,21 @@ const collections=Object.freeze([
   {key:'reminders',id:'formalReminders',valid:row=>Number.isSafeInteger(row?.at)&&row.at>0&&Number.isFinite(new Date(row.at).getTime())&&typeof row.note==='string',empty:'リマインダーはありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+reminderTime.format(row.at)+' JST'+(row.note?' / '+row.note:'')}
 ]);
 export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
-  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
+  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
   if(ids.some(id=>!ui[id]))throw Error('Formal preview markup unavailable');
   for(const state of taskStates){const option=document.createElement('option');option.value=state;option.textContent=state;ui.formalEditTaskState.append(option);}
   for(const [value,label] of Object.entries(stickyColors)){const option=document.createElement('option');option.value=value;option.textContent=label;ui.formalStickyColor.append(option);}
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
-  let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null;
+  let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='';
   const abort=new AbortController();
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:abort.signal});
   function status(message,level='neutral'){ui.status.textContent=message;ui.status.dataset.level=level;}
   function mask(){ui.password.type='password';ui.togglePassword.setAttribute('aria-pressed','false');}
   function clearPassword(){ui.password.value='';mask();}
   function clearBoardLists(){clearTodoDrag();for(const list of collections)ui[list.id].replaceChildren();}
-  function clearEditor(){editor=null;ui.formalEditText.value='';ui.formalEditDetail.value='';ui.formalEditCompleted.checked=false;ui.formalEditTaskState.value='';ui.formalStickyPage.value='1';ui.formalStickyColor.value='lemon';ui.formalEditHeading.textContent='';ui.formalEditStatus.textContent='';ui.formalEditForm.hidden=true;renderEditor();}
-  function clearBoard(){boardGeneration++;boardState=null;todoSelection='';ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();ui.formalTaskSelect.replaceChildren();ui.formalTodoSelect.replaceChildren();ui.formalStickySelect.replaceChildren();}
+  function clearEditor(){editor=null;ui.formalEditText.value='';ui.formalEditDetail.value='';ui.formalEditCompleted.checked=false;ui.formalEditTaskState.value='';for(const [id] of Object.values(stickyLayoutInputs))ui[id].value=id==='formalStickyPage'?'1':'';ui.formalStickyColor.value='lemon';ui.formalEditHeading.textContent='';ui.formalEditStatus.textContent='';ui.formalEditForm.hidden=true;renderEditor();}
+  function clearBoard(){boardGeneration++;boardState=null;todoSelection='';stickySelection='';ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();ui.formalTaskSelect.replaceChildren();ui.formalTodoSelect.replaceChildren();ui.formalStickySelect.replaceChildren();}
   function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
   const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy;
@@ -110,10 +116,16 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     options(ui.formalTaskSelect,ready&&snapshot.canWriteShared?rows.tasks:[],row=>row.title);
     options(ui.formalTodoSelect,ready?rows.todos:[],row=>row.text);
     options(ui.formalStickySelect,ready?rows.stickyNotes:[],row=>row.text.slice(0,80)||'空の付箋');
+    if(ready&&rows.stickyNotes.some(row=>row.id===stickySelection))ui.formalStickySelect.value=stickySelection;
     ui.formalStickySelect.disabled=!ready||!!editor||!rows?.stickyNotes.length;
     ui.formalStickyAdd.disabled=!ready||!!editor||!stickyCodec||rows.stickyNotes.length>=200;
-    ui.formalStickyEdit.disabled=ui.formalStickySelect.disabled||!editableSticky(rows?.stickyNotes.find(row=>row.id===ui.formalStickySelect.value));
+    const selectedSticky=rows?.stickyNotes.find(row=>row.id===ui.formalStickySelect.value);
+    ui.formalStickyEdit.disabled=ui.formalStickySelect.disabled||!editableSticky(selectedSticky);
     ui.formalStickyAppearance.disabled=ui.formalStickyEdit.disabled;
+    ui.formalStickyLayout.disabled=ui.formalStickyEdit.disabled;
+    const directions=stickyDirections(selectedSticky);
+    ui.formalStickyMoveUp.disabled=ui.formalStickyEdit.disabled||!directions.includes('up');
+    ui.formalStickyMoveDown.disabled=ui.formalStickyEdit.disabled||!directions.includes('down');
     if(ready&&rows.todos.some(row=>row.id===todoSelection))ui.formalTodoSelect.value=todoSelection;
     ui.formalTaskSelect.disabled=!ready||!!editor||!snapshot.canWriteShared||!rows?.tasks.length;
     ui.formalTaskEdit.disabled=ui.formalTaskSelect.disabled;
@@ -129,20 +141,23 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const editing=open&&editor.state==='editing';
     const statusEdit=open&&editor.type==='task-status';
     const reorderEdit=open&&editor.type==='todo-reorder';
-    const sticky=open&&editor.route==='sticky-write',stickyCreate=sticky&&editor.type==='sticky-create',stickyAppearance=sticky&&editor.type==='sticky-appearance';
-    const showDetail=!reorderEdit&&!stickyCreate&&!stickyAppearance&&(!statusEdit||ui.formalEditTaskState.value==='完了');
+    const sticky=open&&editor.route==='sticky-write',stickyCreate=sticky&&editor.type==='sticky-create',stickyAppearance=sticky&&editor.type==='sticky-appearance',stickyLayout=sticky&&editor.type==='sticky-layout',stickyMove=sticky&&editor.type==='sticky-move';
+    const showDetail=!reorderEdit&&!stickyCreate&&!stickyAppearance&&!stickyLayout&&!stickyMove&&(!statusEdit||ui.formalEditTaskState.value==='完了');
     ui.formalEditTextLabel.hidden=Boolean(sticky);ui.formalEditText.hidden=Boolean(sticky);
     ui.formalEditText.disabled=!editing||statusEdit||reorderEdit||Boolean(sticky);
-    ui.formalStickyPageLabel.hidden=!stickyCreate;ui.formalStickyPage.hidden=!stickyCreate;ui.formalStickyPage.disabled=!editing||!stickyCreate;
+    ui.formalStickyPageLabel.hidden=!(stickyCreate||stickyLayout);ui.formalStickyPage.hidden=!(stickyCreate||stickyLayout);ui.formalStickyPage.disabled=!editing||!(stickyCreate||stickyLayout);
+    ui.formalStickyPageLabel.textContent=stickyLayout?'移動先ページ':'作成するページ';
+    ui.formalStickyLayoutFields.hidden=!stickyLayout;
+    for(const [key,[id]] of Object.entries(stickyLayoutInputs))if(key!=='page')ui[id].disabled=!editing||!stickyLayout;
     ui.formalStickyColorLabel.hidden=!stickyAppearance;ui.formalStickyColor.hidden=!stickyAppearance;ui.formalStickyColor.disabled=!editing||!stickyAppearance;
     ui.formalEditDetailLabel.hidden=!showDetail;ui.formalEditDetail.hidden=!showDetail;
     ui.formalEditDetail.disabled=!editing||!showDetail;ui.formalEditCompleted.disabled=!editing||editor.type!=='todo';
     ui.formalEditCompletedLabel.hidden=!open||editor.type!=='todo';
     ui.formalEditTaskStateLabel.hidden=!statusEdit;ui.formalEditTaskState.hidden=!statusEdit;ui.formalEditTaskState.disabled=!editing||!statusEdit;
-    ui.formalEditDelete.hidden=!open||!(editor.type==='todo'&&editor.id||statusEdit&&editor.mayRequestDelete||sticky&&editor.id);
+    ui.formalEditDelete.hidden=!open||!(editor.type==='todo'&&editor.id||statusEdit&&editor.mayRequestDelete||sticky&&editor.id&&!stickyMove);
     ui.formalEditDelete.disabled=!editing||!ready;
     ui.formalEditSave.disabled=!open||!ready||!['editing','uncertain'].includes(editor.state)||Boolean(editing&&statusEdit&&ui.formalEditTaskState.value===editor.originalState);
-    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':reorderEdit?'並べ替え':'保存';
+    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':(reorderEdit||stickyMove)?'並べ替え':'保存';
     ui.formalEditCancel.disabled=!open||editor.state==='saving';
     ui.formalEditForm.setAttribute('aria-busy',String(Boolean(open&&editor.state==='saving')));
     renderTodoDrag();
@@ -163,18 +178,31 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditTaskState.value=statusEdit?row.lifecycleStatus:'';
     ui.formalEditCompleted.checked=Boolean(row?.completed);ui.formalEditStatus.textContent='';renderEditor();(statusEdit?ui.formalEditTaskState:ui.formalEditText).focus();
   }
-  function openSticky(type,id=null){
+  function openSticky(type,id=null,direction=null){
     const rows=boardState?.data;
-    if(!writableScope()||!sameScope(rows,snapshot)||editor||!stickyCodec||!['sticky-create','sticky-content','sticky-appearance'].includes(type))return;
+    if(!writableScope()||!sameScope(rows,snapshot)||editor||!stickyCodec||!['sticky-create','sticky-content','sticky-appearance','sticky-layout','sticky-move'].includes(type))return;
     const row=id===null?null:rows.stickyNotes.find(item=>item.id===id);
     if(type==='sticky-create'?id!==null||rows.stickyNotes.length>=200:!editableSticky(row))return;
+    if(type==='sticky-move'&&!stickyDirections(row).includes(direction))return;
     const metadata=row?.editor;
+    if(id!==null)stickySelection=id;
     editor={scope:snapshot,type,route:'sticky-write',id,state:'editing',pending:null,revisions:metadata?Object.freeze({...metadata.revisions}):null,
-      formatText:row?.text??'',format:row?stickyCodec.envelope(row.text,metadata.formatRuns):null};
-    ui.formalEditHeading.textContent=type==='sticky-create'?'個人付箋を作成':type==='sticky-content'?'個人付箋の本文を編集':'個人付箋の色を変更';
+      formatText:row?.text??'',format:row?stickyCodec.envelope(row.text,metadata.formatRuns):null,layout:metadata?Object.freeze({...metadata.layout}):null,direction};
+    ui.formalEditHeading.textContent=type==='sticky-create'?'個人付箋を作成':type==='sticky-content'?'個人付箋の本文を編集':type==='sticky-layout'?'個人付箋の配置を変更':type==='sticky-move'?'個人付箋の表示順を変更':'個人付箋の色を変更';
     ui.formalEditText.value='';ui.formalEditDetailLabel.textContent='本文';ui.formalEditDetail.maxLength=2000;ui.formalEditDetail.value=type==='sticky-content'?(row?.text??''):'';
-    ui.formalStickyPage.value='1';ui.formalStickyColor.value=metadata?.color??'lemon';ui.formalEditStatus.textContent='';renderEditor();
-    (type==='sticky-create'?ui.formalStickyPage:type==='sticky-appearance'?ui.formalStickyColor:ui.formalEditDetail).focus();
+    for(const [key,[field]] of Object.entries(stickyLayoutInputs))ui[field].value=type==='sticky-layout'?String(metadata.layout[key]):key==='page'?'1':'';
+    ui.formalStickyColor.value=metadata?.color??'lemon';ui.formalEditStatus.textContent='';renderEditor();
+    if(type==='sticky-move'){void saveEditor();return;}
+    (type==='sticky-create'?ui.formalStickyPage:type==='sticky-appearance'?ui.formalStickyColor:type==='sticky-layout'?ui.formalStickyX:ui.formalEditDetail).focus();
+  }
+  function stickyLayoutChanges(entry){
+    const values={};
+    for(const [key,[id,min,max]] of Object.entries(stickyLayoutInputs)){
+      const input=ui[id],value=Number(input.value);
+      if(input.value.trim()===''||!bounded(value,min,max))return null;
+      if(value!==entry.layout[key])values[key]=value;
+    }
+    return Object.keys(values).length?Object.freeze(values):null;
   }
   function updateStickyDraft(known=null){
     if(editor?.type!=='sticky-content'||editor.state!=='editing')return;
@@ -211,10 +239,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   async function saveEditor(remove=false){
     const entry=editor;
     if(!entry||!writableScope()||!sameScope(entry.scope,snapshot)||!sameScope(boardState?.data,snapshot)||!['editing','uncertain'].includes(entry.state))return;
-    const retrying=entry.state==='uncertain';
+    const retrying=entry.state==='uncertain';let layoutChanges;
     if(!retrying){
       if(remove){
-        if(entry.route==='sticky-write'&&entry.id){if(!window.confirm('この付箋を削除しますか？'))return;}
+        if(entry.route==='sticky-write'&&entry.id&&entry.type!=='sticky-move'){if(!window.confirm('この付箋を削除しますか？'))return;}
         else if(entry.type==='todo'&&entry.id){if(!window.confirm('このToDoを削除しますか？'))return;}
         else if(entry.type==='task-status'&&entry.mayRequestDelete){if(!window.confirm('この隔離タスクを削除しますか？ 関連データがある場合は削除できません。'))return;}
         else return;
@@ -222,6 +250,11 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         if(entry.type==='sticky-create'&&!bounded(Number(ui.formalStickyPage.value),1,5))return;
         if(entry.type==='sticky-appearance'&&!Object.hasOwn(stickyColors,ui.formalStickyColor.value))return;
         if(entry.type==='sticky-content'){if(!detail(ui.formalEditDetail.value,2000))return;updateStickyDraft();}
+        if(entry.type==='sticky-layout'){
+          layoutChanges=stickyLayoutChanges(entry);
+          if(!layoutChanges){ui.formalEditStatus.textContent='有効な変更内容を入力してください。';return;}
+        }
+        if(entry.type==='sticky-move'&&!stickyDirections(boardState.data.stickyNotes.find(row=>row.id===entry.id)).includes(entry.direction))return;
       }else if(entry.type==='task-status'){
         if(!taskStates.includes(ui.formalEditTaskState.value)||ui.formalEditTaskState.value===entry.originalState||!ui.formalEditForm.reportValidity())return;
       }else if(entry.type!=='todo-reorder'&&(!ui.formalEditForm.reportValidity()||!ui.formalEditText.value.trim()))return;
@@ -232,6 +265,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       const intent=entry.route==='sticky-write'?(remove?{kind:'delete',requestId,noteId:entry.id,expectedRevisions:entry.revisions}:
         entry.type==='sticky-create'?{kind:'create',requestId,page:Number(ui.formalStickyPage.value)}:
         entry.type==='sticky-content'?{kind:'update',requestId,noteId:entry.id,field:'content',expectedRevision:entry.revisions.content,values:{text:entry.formatText,format:entry.format}}:
+        entry.type==='sticky-layout'?{kind:'update',requestId,noteId:entry.id,field:'layout',expectedRevision:entry.revisions.layout,values:layoutChanges}:
+        entry.type==='sticky-move'?{kind:'move',requestId,noteId:entry.id,direction:entry.direction,expectedRevision:entry.revisions.mobile,expectedLayoutRevision:entry.revisions.layout}:
         {kind:'update',requestId,noteId:entry.id,field:'appearance',expectedRevision:entry.revisions.appearance,values:{color:ui.formalStickyColor.value}}):
         entry.type==='todo-reorder'?{kind:'reorder',requestId,todoId:entry.id,expectedRevision:entry.revision,...entry.move,baseline:entry.baseline}:
         entry.route==='task-lifecycle'?(entry.type==='task'?{kind:'create',requestId,title:text,description:body}:
@@ -455,10 +490,13 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   on(window,'dragend',clearTodoDrag);
   on(ui.formalTodoEdit,'click',()=>openEditor('todo',ui.formalTodoSelect.value));
   on(ui.formalTodoAdd,'click',()=>openEditor('todo'));
-  on(ui.formalStickySelect,'change',renderEditor);
+  on(ui.formalStickySelect,'change',()=>{stickySelection=ui.formalStickySelect.value;renderEditor();});
   on(ui.formalStickyAdd,'click',()=>openSticky('sticky-create'));
   on(ui.formalStickyEdit,'click',()=>openSticky('sticky-content',ui.formalStickySelect.value));
   on(ui.formalStickyAppearance,'click',()=>openSticky('sticky-appearance',ui.formalStickySelect.value));
+  on(ui.formalStickyLayout,'click',()=>openSticky('sticky-layout',ui.formalStickySelect.value));
+  on(ui.formalStickyMoveUp,'click',()=>openSticky('sticky-move',ui.formalStickySelect.value,'up'));
+  on(ui.formalStickyMoveDown,'click',()=>openSticky('sticky-move',ui.formalStickySelect.value,'down'));
   // Capture a known selection when available, otherwise use the canonical
   // conservative retargeting logic. Never parse or execute note HTML.
   on(ui.formalEditDetail,'beforeinput',()=>{if(editor?.type==='sticky-content'&&editor.state==='editing')editor.beforeInput={start:ui.formalEditDetail.selectionStart,end:ui.formalEditDetail.selectionEnd};});

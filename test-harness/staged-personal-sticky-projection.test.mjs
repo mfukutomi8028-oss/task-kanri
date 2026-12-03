@@ -8,10 +8,10 @@ const note=(patch={})=>({schemaVersion:1,id:'note-a',ownerUid:'alice',roomId:'ro
   appearance:{revision:3,color:'mint',updatedAt:2000},layout:{revision:4,x:320,y:64,width:300,height:240,zIndex:5,page:3,updatedAt:2000},
   mobile:{revision:5,order:1024,updatedAt:2000},unknown:{keep:'Never project'},...patch});
 const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[{start:0,end:5,flags:3,color:'blue',size:'large'}],color:'mint',layout:{x:320,y:64,width:300,height:240,zIndex:5,page:3},mobileOrder:1024};
-async function read(item,after=scope){
+async function read(item,after=scope,notes=null){
  const paths=[],checks=[];
  const inspect=async header=>{checks.push(header);return checks.length===1?{status:'bound',session:scope}:after?{status:'bound',session:after}:{status:'forbidden'};};
- const readCollection=async path=>{paths.push(path);assert.ok(path.startsWith('roomsV2/room-a/shared/')||path.startsWith('roomsV2/room-a/personal/alice/'));return path.endsWith('/stickyNotes')?{'note-a':item}:null;};
+ const readCollection=async path=>{paths.push(path);assert.ok(path.startsWith('roomsV2/room-a/shared/')||path.startsWith('roomsV2/room-a/personal/alice/'));return path.endsWith('/stickyNotes')?(notes??{'note-a':item}):null;};
  const response=await dispatchFormalPreviewRequest({method:'POST',pathname:'/formal/board',origin,originHeader:origin,authorizationHeader:token},{inspect,readCollection});
  assert.equal(response.headers['cache-control'],'no-store');assert.equal(response.headers['set-cookie'],undefined);
  assert.equal(paths.length,9);assert.equal(paths.filter(path=>path.endsWith('/stickyNotes')).length,1);
@@ -34,4 +34,13 @@ test('foreign note is never projected even if editable shape is valid',async()=>
 });
 test('authorization loss after protected read returns no note or editor metadata',async()=>{
  for(const next of [null,{...scope,uid:'bob'},{...scope,role:'editor',canWriteShared:true}])assert.deepEqual(await read(note(),next),{code:403,body:{status:'forbidden'}});
+});
+
+test('mobile hints reflect the canonical same-page planner without exposing extra metadata',async()=>{
+ const a=note(),b=note({id:'note-b',mobile:{revision:1,order:2048,updatedAt:2000}}),other=note({id:'note-c',layout:{...a.layout,page:4},mobile:{revision:1,order:512,updatedAt:2000}});
+ const result=await read(a,scope,{'note-c':other,'note-b':b,'note-a':a});assert.equal(result.code,200);
+ const rows=result.body.board.stickyNotes;assert.deepEqual(rows.map(r=>r.id),['note-a','note-b','note-c']);assert.deepEqual(rows.find(r=>r.id==='note-a').mobileMoves,['down']);assert.deepEqual(rows.find(r=>r.id==='note-b').mobileMoves,['up']);assert.equal(rows.find(r=>r.id==='note-c').mobileMoves,undefined);
+ const invalid=note({id:'note-b',mobile:null});const unavailable=await read(a,scope,{'note-a':a,'note-b':invalid});assert.equal(unavailable.code,200);assert.ok(unavailable.body.board.stickyNotes.every(r=>!r.mobileMoves));
+ const tied=note({id:'note-b',mobile:{revision:1,order:0,updatedAt:2000}}),zero=note({mobile:{revision:5,order:1,updatedAt:2000}});
+ const noGap=await read(zero,scope,{'note-a':zero,'note-b':tied});assert.equal(noGap.code,200);assert.equal(noGap.body.board.stickyNotes.find(r=>r.id==='note-a').mobileMoves,undefined);
 });
