@@ -113,6 +113,25 @@ try{
   await edit('formalEditCompleted').check();await edit('formalEditSave').click();await expect(edit('formalTodos')).toContainText('完了 Synthetic Bob ToDo',{timeout:15000});
   await edit('formalTodoAdd').click();await edit('formalEditText').fill('Synthetic browser ToDo');await edit('formalEditDetail').fill('Synthetic browser memo');await edit('formalEditSave').click();
   await expect(edit('formalTodos')).toContainText('Synthetic browser ToDo',{timeout:15000});
+  // Reorder through the real browser SDK, HTTP service and RTDB; do not use
+  // optimistic UI-only changes as evidence of a persisted order.
+  await expect(edit('formalTodoMoveUp')).toBeDisabled();await expect(edit('formalTodoMoveDown')).toBeDisabled();
+  await edit('formalTodoAdd').click();await edit('formalEditText').fill('Synthetic reorder peer');await edit('formalEditDetail').fill('Synthetic peer memo');await edit('formalEditSave').click();
+  const rows=edit('formalTodos').locator('li');
+  const initial=['未完了 Synthetic reorder peer','未完了 Synthetic browser ToDo','完了 Synthetic Bob ToDo'];
+  const moved=['未完了 Synthetic browser ToDo','未完了 Synthetic reorder peer','完了 Synthetic Bob ToDo'];
+  await expect(rows).toHaveText(initial,{timeout:15000});
+  await edit('formalTodoSelect').selectOption({label:'Synthetic browser ToDo'});await expect(edit('formalTodoMoveUp')).toBeEnabled();
+  await edit('formalTodoMoveUp').click();await expect(rows).toHaveText(moved,{timeout:15000});
+  await expect(edit('formalTodoSelect').locator('option:checked')).toHaveText('Synthetic browser ToDo');
+  await expect(edit('formalTodoMoveUp')).toBeDisabled();await expect(edit('formalTodoMoveDown')).toBeEnabled();
+  await edit('formalBoardReload').click();await expect(rows).toHaveText(moved,{timeout:15000});
+  await edit('formalTodoSelect').selectOption({label:'Synthetic browser ToDo'});await edit('formalTodoMoveDown').click();
+  await expect(rows).toHaveText(initial,{timeout:15000});
+  await edit('formalTodoSelect').selectOption('sample-bob');await expect(edit('formalTodoMoveUp')).toBeDisabled();await expect(edit('formalTodoMoveDown')).toBeDisabled();
+  await edit('formalTodoSelect').selectOption({label:'Synthetic reorder peer'});await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic peer memo');
+  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(rows).toHaveText(['未完了 Synthetic browser ToDo','完了 Synthetic Bob ToDo'],{timeout:15000});
+  console.log('FORMAL_ORIGIN_TODO_REORDER_BROWSER_EMULATOR_PASSED: demo only');
   await edit('formalTodoSelect').selectOption({label:'Synthetic browser ToDo'});await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic browser memo');
   reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(edit('formalTodos')).not.toContainText('Synthetic browser ToDo');
   await edit('signOut').click();await expectLogin(reopened);

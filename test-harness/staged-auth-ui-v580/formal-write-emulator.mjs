@@ -43,6 +43,46 @@ try{
  assert.deepEqual(await send('todo-write',bob,create,200),{status:'already-applied',todoId,revision:1});assert.equal(await read('personal/bob/todos/'+todoId),null);
  assert.deepEqual(await read('personal/alice'),beforeAlice);assert.deepEqual(await read('personal/bob'),beforeBob);
 
+ // Use actual bearer authentication, HTTP projection and RTDB transaction.
+ const readBoard=async authorizationHeader=>{
+  const response=await fetch(preview.url+'/formal/board',{method:'POST',headers:{origin:preview.url,authorization:authorizationHeader},signal:AbortSignal.timeout(15000)});
+  assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');return (await response.json()).board;
+ };
+ const createReorder=async(requestId,text,completed=false)=>(await send('todo-write',bob,{kind:'create',requestId,text,memo:'Preserve memo',completed},200)).todoId;
+ const firstId=await createReorder('reorderFirst','Synthetic first');
+ const secondId=await createReorder('reorderSecond','Synthetic second');
+ const doneId=await createReorder('reorderDone','Synthetic completed',true);
+ const reorderBefore=await read('personal/bob'),otherBefore=await read('personal/alice');
+ const board=await readBoard(bob);assert.equal(board.todoReorderAvailable,true);
+ assert.deepEqual(board.todos.map(row=>row.id),[secondId,firstId,'sample-bob',doneId]);
+ const move={kind:'reorder',requestId:'reorderMove',todoId:firstId,expectedRevision:1,direction:'up',baseline:[[secondId,1],[firstId,1],['sample-bob',1]]};
+ const wholeBefore=(await room.get()).val();
+ assert.deepEqual(await send('todo-write',alice,move,409),{status:'conflict'});
+ assert.deepEqual(await send('todo-write',bob,{...move,ownerUid:'alice'},400),{status:'invalid-request'});
+ assert.deepEqual((await room.get()).val(),wholeBefore);
+ assert.deepEqual(await send('todo-write',bob,move,200),{status:'applied',todoId:firstId,revision:2});
+ const moved=await read('personal/bob');
+ assert.deepEqual((await readBoard(bob)).todos.map(row=>[row.id,row.revision]),[[firstId,2],[secondId,2],['sample-bob',1],[doneId,1]]);
+ for(const id of [firstId,secondId]){
+  const row=moved.todos[id],original=reorderBefore.todos[id];assert.deepEqual(row,{...original,order:reorderBefore.todos[id===firstId?secondId:firstId].order,revision:2,updatedAt:row.updatedAt});
+ }
+ assert.deepEqual(moved.todos['sample-bob'],reorderBefore.todos['sample-bob']);assert.deepEqual(moved.todos[doneId],reorderBefore.todos[doneId]);
+ assert.deepEqual(await send('todo-write',bob,move,200),{status:'already-applied',todoId:firstId,revision:2});
+ assert.deepEqual(await send('todo-write',bob,{...move,requestId:'staleMove'},409),{status:'conflict'});
+ assert.deepEqual(await read('personal/bob'),moved);
+ const drop={kind:'reorder',requestId:'reorderDrop',todoId:firstId,expectedRevision:2,targetId:'sample-bob',after:true,baseline:[[firstId,2],[secondId,2],['sample-bob',1]]};
+ assert.deepEqual(await send('todo-write',bob,drop,200),{status:'applied',todoId:firstId,revision:3});
+ assert.deepEqual((await readBoard(bob)).todos.map(row=>[row.id,row.revision]),[[secondId,2],['sample-bob',1],[firstId,3],[doneId,1]]);
+ const dropped=await read('personal/bob');assert.deepEqual(dropped.todos[secondId],moved.todos[secondId]);assert.deepEqual(dropped.todos['sample-bob'],moved.todos['sample-bob']);assert.deepEqual(dropped.todos[doneId],moved.todos[doneId]);
+ assert.deepEqual(await send('todo-write',bob,drop,200),{status:'already-applied',todoId:firstId,revision:3});
+ assert.deepEqual(await read('personal/bob'),dropped);
+ for(const [id,revision,requestId] of [[firstId,3,'reorderDeleteFirst'],[secondId,2,'reorderDeleteSecond'],[doneId,1,'reorderDeleteDone']])
+  assert.deepEqual(await send('todo-write',bob,{kind:'delete',requestId,todoId:id,expectedRevision:revision},200),{status:'applied',todoId:id,revision:revision+1});
+ assert.deepEqual(await send('todo-write',bob,drop,200),{status:'already-applied',todoId:firstId,revision:3});
+ assert.equal(await read('personal/bob/todos/'+firstId),null);
+ assert.deepEqual(await read('personal/bob'),beforeBob);assert.deepEqual(await read('personal/alice'),otherBefore);
+ console.log('FORMAL_ORIGIN_TODO_REORDER_HTTP_EMULATOR_PASSED: demo only');
+
  // Standalone task lifecycle through the same trusted transaction boundary.
  const makeTask={kind:'create',requestId:'lifecycleCreateA',title:'Synthetic standalone task',description:'Keep body'};
  const sharedBefore=await read('shared'),personalBefore=await read('personal');

@@ -21,7 +21,8 @@ const fields = {
 export function validPersonalTodoIntent(intent) {
   if (!record(intent) || typeof intent.kind !== 'string' || !own(fields,intent.kind)
     || !safeKey(intent.requestId)) return false;
-  const allowed = fields[intent.kind];
+  const allowed = intent.kind==='reorder'&&own(intent,'targetId')?
+    ['kind','requestId','todoId','expectedRevision','targetId','after','baseline']:fields[intent.kind];
   if (Reflect.ownKeys(intent).length !== allowed.length || !allowed.every(key=>own(intent,key))) return false;
   if (intent.kind !== 'create' && (!todoKey(intent.todoId) || !revision(intent.expectedRevision))) return false;
   if (intent.kind==='reorder') return validReorder(intent);
@@ -33,15 +34,17 @@ export function validPersonalTodoIntent(intent) {
 // Use the visible active segment as the optimistic concurrency baseline. The
 // server derives the actual neighbor and orders; the browser never writes ranks.
 function validReorder(intent) {
-  const {baseline,direction,todoId,expectedRevision}=intent;
-  if (!['up','down'].includes(direction)||!Array.isArray(baseline)||baseline.length<2||baseline.length>500) return false;
+  const {baseline,direction,todoId,expectedRevision,targetId,after}=intent;
+  const drop=own(intent,'targetId');
+  if (drop?(!todoKey(targetId)||targetId===todoId||typeof after!=='boolean'):!['up','down'].includes(direction)) return false;
+  if (!Array.isArray(baseline)||baseline.length<2||baseline.length>500) return false;
   const ids=new Set(); let source=-1;
   for (const [index,entry] of baseline.entries()) {
     if (!Array.isArray(entry)||entry.length!==2||!todoKey(entry[0])||!revision(entry[1])||ids.has(entry[0])) return false;
     ids.add(entry[0]);
     if (entry[0]===todoId) { if (entry[1]!==expectedRevision) return false; source=index; }
   }
-  return source>=0&&source+(direction==='up'?-1:1)>=0&&source+(direction==='up'?-1:1)<baseline.length;
+  return source>=0&&(drop?ids.has(targetId):source+(direction==='up'?-1:1)>=0&&source+(direction==='up'?-1:1)<baseline.length);
 }
 const compareTodoOrder=(a,b)=>a.order-b.order||(a.createdAt??0)-(b.createdAt??0)||a.id.localeCompare(b.id)||(a.id<b.id?-1:a.id>b.id?1:0);
 // Read and write paths share the same active segment ordering. A null result
@@ -64,15 +67,31 @@ function reorderActiveTodos(todos,deleted,uid,intent,now) {
   const rows=orderedActivePersonalTodos(todos,uid);
   if (!rows||Object.keys(todos).some(id=>own(deleted,id))) return deny('unmigrated-record');
   if (rows.length!==intent.baseline.length||rows.some((row,i)=>row.id!==intent.baseline[i][0]||row.revision!==intent.baseline[i][1])) return deny('stale-or-foreign-todo');
-  const index=rows.findIndex(row=>row.id===intent.todoId),neighbor=index+(intent.direction==='up'?-1:1);
-  const source=rows[index],target=rows[neighbor];
-  if (!source||!target) return deny('stale-or-foreign-todo');
-  const desired=[...rows]; [desired[index],desired[neighbor]]=[target,source];
-  // Normal case: only swap adjacent ranks. Ties may otherwise leave the
-  // visible order unchanged or move a third item; repair only this segment.
-  let ranks=new Map([[source.id,target.order],[target.id,source.order]]);
-  const swapped=rows.map(row=>({...row,order:ranks.get(row.id)??row.order})).sort(compareTodoOrder);
-  if (swapped.some((row,i)=>row.id!==desired[i].id)) ranks=new Map(desired.map((row,i)=>[row.id,i*1024]));
+  const index=rows.findIndex(row=>row.id===intent.todoId),source=rows[index],drop=own(intent,'targetId');
+  if (!source) return deny('stale-or-foreign-todo');
+  let desired,ranks;
+  if (drop) {
+    desired=rows.filter(row=>row.id!==source.id);
+    const targetIndex=desired.findIndex(row=>row.id===intent.targetId);
+    if(targetIndex<0)return deny('stale-or-foreign-todo');
+    const position=targetIndex+(intent.after?1:0);
+    desired.splice(position,0,source);
+    if(desired.every((row,i)=>row.id===rows[i].id))return deny('no-change');
+    const before=desired[position-1],following=desired[position+1];
+    const low=before?.order,high=following?.order;
+    const rank=before&&following?low+(high-low)/2:before?low+1024:high-1024;
+    // Prefer a single-record write as in the existing drag/drop behavior.
+    // If a representable gap is exhausted, reindex only this segment.
+    if(Number.isFinite(rank)&&Math.abs(rank)<=Number.MAX_SAFE_INTEGER&&(!before||rank>low)&&(!following||rank<high))ranks=new Map([[source.id,rank]]);
+  }else{
+    const neighbor=index+(intent.direction==='up'?-1:1),target=rows[neighbor];
+    if(!target)return deny('stale-or-foreign-todo');
+    desired=[...rows];[desired[index],desired[neighbor]]=[target,source];
+    ranks=new Map([[source.id,target.order],[target.id,source.order]]);
+  }
+  // Confirm the rank changes yield the exact intended order even with ties.
+  if(!ranks||rows.map(row=>({...row,order:ranks.get(row.id)??row.order})).sort(compareTodoOrder).some((row,i)=>row.id!==desired[i].id))
+    ranks=new Map(desired.map((row,i)=>[row.id,i*1024]));
   const next={...todos};
   for (const [id,order] of ranks) {
     const row=todos[id];
@@ -98,7 +117,11 @@ export function planPersonalTodoWrite(room,intent,trusted) {
     const nextRevision=kind==='create' ? 1 : intent.expectedRevision+1;
     const editsText=kind==='create'||kind==='update';
     const text=editsText?intent.text.trim():null, memo=editsText?intent.memo.trim():null;
-    const payload=kind==='reorder'?['personal-todo-reorder-v1',kind,id,nextRevision,intent.direction,intent.baseline]:
+    // Keep old adjacent-move receipts byte-for-byte compatible. Bind the
+    // new drop placement to its own digest domain, never reuse an old ACK.
+    const payload=kind==='reorder'?(own(intent,'targetId')?
+      ['personal-todo-drop-v1',kind,id,nextRevision,intent.targetId,intent.after,intent.baseline]:
+      ['personal-todo-reorder-v1',kind,id,nextRevision,intent.direction,intent.baseline]):
       ['personal-todo-v1',kind,id,nextRevision,text,memo,kind==='delete'?null:intent.completed];
     const digest=createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     if (own(writes,requestId)) {
