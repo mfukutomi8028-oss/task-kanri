@@ -119,3 +119,12 @@ test('standalone confirmed deletion and original standalone receipt remain disti
  const room=commit(lifecycle.planStagedTaskLifecycle(empty(),command,actor)),request=confirmed(room),old=commit(applyDeletion(room,intent)),next=commit(applyDeletion(room,request));
  assert.equal(old.operations.taskLifecycleWrites.alice[intent.requestId].digest,hash(['task-lifecycle-v1','delete',id,2]));assert.deepEqual(applyDeletion(old,intent),replay);assert.deepEqual(applyDeletion(next,request),replay);rejects(old,request);rejects(next,intent);
 });
+
+test('historical unlink must be visible at its exact committed schedule revision',()=>{
+ const room=fixture(),request=confirmed(room),done=commit(applyDeletion(room,request));
+ const corrupt=structuredClone(done);corrupt.shared.schedules[first].relatedTaskId=id;rejects(corrupt,request);
+ const row=done.shared.schedules[first],laterTask=commit(lifecycle.planStagedTaskLifecycle(done,{...command,requestId:'laterTask'},actor));
+ const newId='formalTask_'+hash(['alice','laterTask']);
+ const relinked=commit(schedule(laterTask,{kind:'update',requestId:'laterRelink',scheduleId:first,expectedRevision:2,title:row.title,startAt:row.startAt,endAt:row.endAt,location:row.location,memo:row.memo,relation:{taskId:newId,expectedTaskRevision:1}},actor));
+ assert.deepEqual(applyDeletion(relinked,request),replay);assert.equal(relinked.shared.schedules[first].relatedTaskId,newId);
+});
