@@ -5,6 +5,7 @@ import { auditLegacyRoomForV574 } from './legacy-room-schema-audit-v574.mjs';
 import { userKeyFromDisplayName } from '../personal-sticky-store-v659.js';
 import { isStickyId, isStickyNote } from '../personal-sticky-core-v659.js';
 import { safeKey } from './staged-personal-write-scope.mjs';
+import { planLegacyStatusSettings } from './legacy-status-settings.mjs';
 import { isCanonicalTodoId, TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH } from '../todo-sync-v136.js';
 
 export const DRAFT_SCHEMA_V576 = 'roomsV2-lossless-draft/1';
@@ -143,6 +144,7 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
     if(Object.keys(identityByDisplayName).some(name=>!names.has(name)))
       return report('identity-map-extra-entry');
 
+    const statusPlan=has(meta,'statusesByUser')||has(meta,'statuses')?planLegacyStatusSettings(meta,identityByDisplayName):null;
     const draft={shared:safeObject(),personal:safeObject(),internal:safeObject()};
     for(const key of sharedKeys)if(has(source,key))draft.shared[key]=jsonClone(source[key]);
     if(has(source,'meta'))draft.internal.meta=jsonClone(source.meta);
@@ -238,6 +240,17 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
       if(!checkJson(draft))return report('projected-room-over-limit');
     }
 
+    // Only the synthetic Emulator adapter may stage the UID-bound copy.
+    // Original name-keyed settings, including unresolved lists and the
+    // ownerless room fallback, remain intact in internal.meta for recovery.
+    // A reviewed candidate is not account approval or status write authority.
+    if(stickyRooms&&statusPlan){
+      for(const [uid,setting] of Object.entries(statusPlan.byUid)){
+        if(!has(draft.personal,uid))draft.personal[uid]=safeObject();
+        draft.personal[uid].statusSettings=jsonClone(setting);
+      }
+      if(!checkJson(draft))return report('projected-room-over-limit');
+    }
     if(stickyRooms){
       if(!Object.keys(draft.shared).length)delete draft.shared;
       if(!Object.keys(draft.personal).length)delete draft.personal;
@@ -291,6 +304,7 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
     return report('pending-production-design',{
       roundTripVerified:true,legacyRecordsVerified:true,
       identityMappingsSupplied:names.size,
+      ...(statusPlan?{statusSettings:statusPlan.report}:{}),
       counts:{tasks:inventory.tasks.total,todos:inventory.todos.total,
         schedules:inventory.relations.schedules.total,
         businessMemos:inventory.relations.businessMemos.total,

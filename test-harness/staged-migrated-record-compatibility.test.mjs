@@ -290,3 +290,47 @@ test('migrated custom status and personal settings survive without expanding sha
  assert.deepEqual(edit.room.internal.meta,room.internal.meta);
  assert.deepEqual(room,before);assert.deepEqual(source,original);
 });
+
+test('UID status settings draft keeps ordered lists, preserves unresolved owner and never binds global fallback',()=>{
+ const r=syntheticCurrentSchemaRoomV582(),beforeMapping=map();
+ const a='\u8077\u54e1A',b='\u8077\u54e1B',done='\u5b8c\u4e86';
+ r.meta.statusesByUser={[a]:['Waiting A',done],[b]:['Waiting B',done],Unknown:['Unresolved setting',done]};
+ r.meta.statuses=['Last writer',done];
+ const before=structuredClone(r),p=prepare(r,beforeMapping);
+ assert.equal(p.report.reason,'emulator-projection-only');
+ assert.deepEqual(p.draft.personal.uidA.statusSettings,{ownerUid:'uidA',statuses:['Waiting A',done]});
+ assert.deepEqual(p.draft.personal.uidB.statusSettings,{ownerUid:'uidB',statuses:['Waiting B',done]});
+ assert.deepEqual(Object.keys(p.draft.personal).sort(),['uidA','uidB']);
+ assert.deepEqual(p.draft.internal.meta,r.meta);
+ assert.equal(p.report.statusSettings.eligibleOwners,2);
+ assert.equal(p.report.statusSettings.blockedOwners,1);
+ assert.equal(p.report.statusSettings.settingsMapReviewed,false);
+ assert.equal(p.report.statusSettings.legacyFallbackPresent,true);
+ assert.equal(p.report.statusSettings.identityApprovalVerified,false);
+ assert.equal(p.report.statusSettings.deviceReconciliationRequired,true);
+ for(const value of [a,b,'uidA','Waiting A','Unknown','Last writer','Unresolved setting'])assert.equal(JSON.stringify(p.report.statusSettings).includes(value),false);
+ assert.equal(verify(r,p.draft).persistedRoundTripVerified,true);
+ const corrupt=structuredClone(p.draft);corrupt.personal.uidA.statusSettings=corrupt.personal.uidB.statusSettings;
+ assert.equal(verify(r,corrupt).reason,'persisted-draft-mismatch');
+ assert.deepEqual(r,before);
+});
+test('global-only status settings remain archival and do not create per-UID settings',()=>{
+ const r=syntheticCurrentSchemaRoomV582();
+ r.meta.statuses=['Unowned fallback','\u5b8c\u4e86'];
+ const p=prepare(r);assert.equal(p.report.reason,'emulator-projection-only');
+ assert.deepEqual(p.draft.internal.meta,r.meta);
+ assert.equal(p.report.statusSettings.legacyFallbackPresent,true);
+ assert.equal(p.report.statusSettings.eligibleOwners,0);
+ for(const person of Object.values(p.draft.personal))assert.equal(Object.hasOwn(person,'statusSettings'),false);
+ assert.equal(verify(r,p.draft).persistedRoundTripVerified,true);
+});
+test('duplicate normalized owner is not assigned even when both explicit UID mappings exist',()=>{
+ const a='\u8077\u54e1A',b='\u8077\u54e1B',alias='\u8077 \u54e1A';
+ const full=syntheticCurrentSchemaRoomV582();
+ const r={meta:{...full.meta,users:[a,b,alias],statusesByUser:{[a]:['Ambiguous','\u5b8c\u4e86'],[b]:['Unambiguous','\u5b8c\u4e86']}},tasks:full.tasks};
+ const p=prepare(r,{...map(),[alias]:'uidAlias'});
+ assert.equal(p.report.reason,'emulator-projection-only');
+ assert.deepEqual(p.draft.personal,{uidB:{statusSettings:{ownerUid:'uidB',statuses:['Unambiguous','\u5b8c\u4e86']}}});
+ assert.deepEqual(p.draft.internal.meta,r.meta);
+ assert.equal(p.report.statusSettings.blockedOwners,1);
+});

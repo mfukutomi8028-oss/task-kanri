@@ -245,9 +245,13 @@ try {
       await stageRef.set(prepared.draft);
       const persisted=(await stageRef.get()).val();assert.deepEqual(persisted,prepared.draft);
       assert.equal(verifySyntheticPersistedRoundTripV582(baseline,identity,persisted,(await sourceRef.get()).val(),options).persistedRoundTripVerified,true);
+      assert.deepEqual(persisted.personal.uidA.statusSettings,{ownerUid:'uidA',statuses:baseline.meta.statusesByUser['\u8077\u54e1A']});
+      assert.deepEqual(persisted.personal.uidB.statusSettings,{ownerUid:'uidB',statuses:baseline.meta.statusesByUser['\u8077\u54e1B']});
+      assert.equal(prepared.report.statusSettings.eligibleOwners,2);
+      assert.equal(prepared.report.statusSettings.blockedOwners,0);
       if(sparse){
-        assert.deepEqual(Object.keys(persisted.personal.uidA).sort(),['reminders','todos']);
-        assert.deepEqual(Object.keys(persisted.personal.uidB).sort(),['inbox','todos']);
+        assert.deepEqual(Object.keys(persisted.personal.uidA).sort(),['reminders','statusSettings','todos']);
+        assert.deepEqual(Object.keys(persisted.personal.uidB).sort(),['inbox','statusSettings','todos']);
         assert.equal(Object.hasOwn(persisted.internal,'workflowV148Rest'),false);
         assert.equal(Object.hasOwn(persisted.internal,'workflowV152Rest'),false);
       }
@@ -276,7 +280,7 @@ try {
         assert.equal(b.tasks.some(x=>Object.hasOwn(x,'lifecycleStatus')),false);
         assert.equal(Object.hasOwn(b,'knowledgePreviewAvailable'),false);
         const output=JSON.stringify(b);
-        for(const value of [a?'todoB':'todoA',a?'eventB':'eventA',a?'Synthetic reminder B':'Synthetic reminder A','Private synthetic body A','Private synthetic body B','ownerUid','recurrenceSeriesId','statusesByUser','Unused A','Unused B'])assert.equal(output.includes(value),false);
+        for(const value of [a?'todoB':'todoA',a?'eventB':'eventA',a?'Synthetic reminder B':'Synthetic reminder A','Private synthetic body A','Private synthetic body B','ownerUid','recurrenceSeriesId','statusesByUser','statusSettings','Unused A','Unused B'])assert.equal(output.includes(value),false);
       }
       assert.deepEqual((await sourceRef.get()).val(),baseline);
       assert.deepEqual((await stageRef.get()).val(),persisted);
