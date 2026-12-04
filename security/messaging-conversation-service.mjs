@@ -4,6 +4,7 @@
 import {isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 import {applyConversationCommand} from './messaging-conversation-commands.mjs';
 import {createFirebaseMessagingDirectoryServices} from './messaging-directory-service.mjs';
+import {resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 const fail=status=>({status});
 const record=v=>v!==null&&typeof v==='object'&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 const uidKey=v=>typeof v==='string'&&v.length>0&&v.length<=128&&!/[.#$/\[\]\u0000-\u001f\u007f]/.test(v);
@@ -78,11 +79,11 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   return Object.freeze({execute,readPeople});
 }
 
-export function createFirebaseMessagingConversationService({auth,database,withActorDatabase,clock}={}){
+export function createFirebaseMessagingConversationService({auth,database,messagingAccess,withActorDatabase,clock}={}){
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||typeof withActorDatabase!=='function')throw new TypeError('Scoped Firebase adapters required');
   const read=async path=>(await database.ref(path).get()).val();
-  const {index}=createFirebaseMessagingDirectoryServices({auth,database});
-  return createMessagingConversationService({clock,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),readRoster:({roomId})=>read('messagingRosterV1/'+roomId),reconcileIndex:scope=>index.reconcile(scope),
+  const {index}=createFirebaseMessagingDirectoryServices({auth,database,messagingAccess});
+  return createMessagingConversationService({clock,...resolveFirebaseMessagingAccess({auth,database,messagingAccess}),readRoster:({roomId})=>read('messagingRosterV1/'+roomId),reconcileIndex:scope=>index.reconcile(scope),
     async transactControl(scope,decide){
       // This override belongs only to a server-owned scoped database instance.
       const override={uid:scope.uid,token:{workboardConversationMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,rosterRevision:scope.rosterRevision}};
