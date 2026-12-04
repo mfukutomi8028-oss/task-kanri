@@ -456,6 +456,92 @@ try{
    assert.deepEqual(await send('task-lifecycle',alice,emptyCommand,200),{...emptyAck,status:'already-applied'});
    assert.deepEqual(await read('personal'),compositeBefore.personal);
    console.log('FORMAL_ORIGIN_SCHEDULE_TASK_CREATE_HTTP_EMULATOR_PASSED: demo only');
+   // Review and delete the actual composite-created task, keeping both
+   // related schedules. The prior scenario already verified RTDB empty-list
+   // normalization, so the review sees the actual durable task shape.
+   const extraSource={...source,requestId:'dependentExtraScheduleA',title:'Synthetic extra linked schedule',startAt:'2027-01-05T00:00:00.000Z',endAt:'2027-01-05T01:00:00.000Z',relation:{taskId:emptyKey,expectedTaskRevision:1}};
+   const extraMade=await send('schedule-write',alice,extraSource,200);
+   const sourceA=emptyMade.scheduleId,sourceB=extraMade.scheduleId,targetPath='shared/tasks/'+emptyKey;
+   const taskDeleteIntent={kind:'delete',requestId:'dependentReviewA',taskKey:emptyKey,expectedRevision:1};
+   const deletionScope={uid:'alice',roomId:'room-a',displayName:'職員A',role:'editor',canWriteShared:true};
+   const beforeReview=(await room.get()).val();
+   const projectedSchedules=[{id:sourceA,title:emptySource.title,startAt:emptySource.startAt,endAt:emptySource.endAt,revision:2},{id:sourceB,title:extraSource.title,startAt:extraSource.startAt,endAt:extraSource.endAt,revision:1}].sort((a,b)=>a.id<b.id?-1:1);
+   assert.deepEqual(await send('task-delete-review',bob,taskDeleteIntent,403),{status:'forbidden'});
+   assert.deepEqual(await send('task-delete-review',alice,{...taskDeleteIntent,roomId:'room-b'},400),{status:'invalid-request'});
+   assert.deepEqual(await send('task-delete-review',alice,{...taskDeleteIntent,scheduleUnlinkApproval:'0'.repeat(64)},400),{status:'invalid-request'});
+   assert.deepEqual(await send('task-lifecycle',alice,taskDeleteIntent,409),{status:'conflict'});
+   const impact=await send('task-delete-review',alice,taskDeleteIntent,200);
+   assert.match(impact.review.confirmation,/^[0-9a-f]{64}$/);
+   assert.deepEqual(impact,{status:'ok',scope:deletionScope,review:{status:'eligible',task:{id:emptyKey,title:emptyCommand.values.title,revision:1},schedules:projectedSchedules,confirmation:impact.review.confirmation}});
+   assert.deepEqual((await room.get()).val(),beforeReview);
+   const confirmed={...taskDeleteIntent,scheduleUnlinkApproval:impact.review.confirmation};
+   const privateRef=room.child('personal/bob/reminders/'+emptyKey);
+   try{
+    await privateRef.set({at:1796263200000,note:'Synthetic private dependency',updatedAt:1000});
+    const privateBefore=(await room.get()).val();
+    assert.deepEqual(await send('task-delete-review',alice,taskDeleteIntent,409),{status:'conflict'});
+    assert.deepEqual(await send('task-lifecycle',alice,confirmed,409),{status:'conflict'});
+    assert.deepEqual((await room.get()).val(),privateBefore);
+   }finally{await privateRef.remove();}
+   assert.deepEqual((await room.get()).val(),beforeReview);
+   let deleteAttempts=0,competingUpdates=0;
+   const {relation:removedRelation,...extraFields}=extraSource;
+   const deleteRaceService={...service,async transactRoom(roomId,updateRoom){
+    deleteAttempts++;
+    const competing=await handleRoomScheduleWrite({authorizationHeader:alice,roomId,intent:{...extraFields,kind:'update',requestId:'dependentCompetingEditA',scheduleId:sourceB,expectedRevision:1,memo:'Competing edit'}},service);
+    assert.deepEqual(competing,{status:'applied',scheduleId:sourceB,revision:2});competingUpdates++;
+    return service.transactRoom(roomId,updateRoom);
+   }};
+   assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:confirmed},deleteRaceService),{status:'conflict'});
+   assert.equal(deleteAttempts,1);assert.equal(competingUpdates,1);
+   assert.deepEqual(await read(targetPath),emptyTask);
+   assert.deepEqual(await read('shared/schedules/'+sourceA),beforeReview.shared.schedules[sourceA]);
+   const competingRow=await read('shared/schedules/'+sourceB);
+   assert.equal(competingRow.relatedTaskId,emptyKey);assert.equal(competingRow.revision,2);assert.equal(competingRow.memo,'Competing edit');
+   const afterRace=(await room.get()).val();
+   assert.deepEqual(await send('task-lifecycle',alice,confirmed,409),{status:'conflict'});
+   const renewed={...taskDeleteIntent,requestId:'dependentReviewB'};
+   const newImpact=await send('task-delete-review',alice,renewed,200);
+   assert.match(newImpact.review.confirmation,/^[0-9a-f]{64}$/);assert.notEqual(newImpact.review.confirmation,impact.review.confirmation);
+   assert.deepEqual(newImpact.review.schedules,projectedSchedules.map(row=>({...row,revision:2})));
+   const finalIntent={...renewed,scheduleUnlinkApproval:newImpact.review.confirmation};
+   assert.deepEqual((await room.get()).val(),afterRace);
+   let deleteCommits=0;
+   const deleteLostService={...service,async transactRoom(roomId,updateRoom){
+    const result=await service.transactRoom(roomId,updateRoom);
+    assert.equal(result.committed,true);deleteCommits++;throw Error('Synthetic post-commit delete ACK loss');
+   }};
+   assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:finalIntent},deleteLostService),{status:'indeterminate',retrySameRequestId:true});
+   assert.equal(deleteCommits,1);assert.equal(await read(targetPath),null);
+   assert.equal(await read('operations/taskLifecycleTombstones/'+emptyKey),2);
+   for(const sid of [sourceA,sourceB]){
+    const saved=await read('shared/schedules/'+sid),old=afterRace.shared.schedules[sid];
+    assert.equal(saved.relatedTaskId,'');assert.equal(saved.revision,3);
+    for(const key of Object.keys(old).filter(key=>!['relatedTaskId','revision','updatedAt','updatedBy','lastChange'].includes(key)))assert.deepEqual(saved[key],old[key]);
+   }
+   const afterDelete=(await room.get()).val();
+   assert.deepEqual(afterDelete.personal,afterRace.personal);
+   for(const key of Object.keys(afterRace.shared.tasks).filter(key=>key!==emptyKey))assert.deepEqual(afterDelete.shared.tasks[key],afterRace.shared.tasks[key]);
+   assert.deepEqual(await send('task-lifecycle',alice,finalIntent,200),{status:'already-applied',taskKey:emptyKey,revision:2});
+   assert.deepEqual(await send('task-lifecycle',alice,{...finalIntent,scheduleUnlinkApproval:'0'.repeat(64)},409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),afterDelete);
+   assert.deepEqual(await send('task-lifecycle',alice,emptyCommand,200),{...emptyAck,status:'already-applied'});
+   // A later legitimate schedule edit/delete must not be undone by retry.
+   assert.deepEqual(await send('schedule-write',alice,{...extraFields,kind:'update',requestId:'dependentLaterEditA',scheduleId:sourceB,expectedRevision:3,memo:'Later edit'},200),{status:'applied',scheduleId:sourceB,revision:4});
+   assert.deepEqual(await send('schedule-write',alice,{kind:'delete',requestId:'dependentLaterDeleteA',scheduleId:sourceA,expectedRevision:3},200),{status:'applied',scheduleId:sourceA,revision:4});
+   const laterState=(await room.get()).val();
+   assert.deepEqual(await send('task-lifecycle',alice,finalIntent,200),{status:'already-applied',taskKey:emptyKey,revision:2});
+   assert.deepEqual((await room.get()).val(),laterState);
+   // Ordinary HTTP success, with zero affected schedules, also uses the
+   // reviewed command shape without changing the old standalone contract.
+   const standalone=await send('task-lifecycle',alice,{kind:'create',requestId:'dependentStandaloneA',title:'Synthetic standalone review',description:''},200);
+   const standaloneIntent={kind:'delete',requestId:'dependentStandaloneDeleteA',taskKey:standalone.taskKey,expectedRevision:1};
+   const standaloneImpact=await send('task-delete-review',alice,standaloneIntent,200);
+   assert.deepEqual(standaloneImpact.review.schedules,[]);
+   const standaloneConfirmed={...standaloneIntent,scheduleUnlinkApproval:standaloneImpact.review.confirmation};
+   assert.deepEqual(await send('task-lifecycle',alice,standaloneConfirmed,200),{status:'applied',taskKey:standalone.taskKey,revision:2});
+   assert.deepEqual(await send('task-lifecycle',alice,standaloneConfirmed,200),{status:'already-applied',taskKey:standalone.taskKey,revision:2});
+   console.log('FORMAL_ORIGIN_TASK_DELETE_REVIEW_HTTP_EMULATOR_PASSED: demo only');
   }finally{await room.set(compositeBefore);}
  }finally{await sampleScheduleRef.set(sampleSchedule);}
  assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
