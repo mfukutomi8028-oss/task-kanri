@@ -3,7 +3,7 @@ import '../../note-text-format-v671.js';
 import '../../origin-note-editor-v671.js';
 import '../../origin-personal-sticky-v659.js';
 import {createFormalStickyCanvasAdapter,mountFormalStickyCanvas} from './formal-sticky-canvas-adapter.mjs';
-import {createScheduleFields,scheduleEditorDraft,prepareScheduleSubmission,mayRequestScheduleDelete,prepareScheduleDeletion,prepareTaskDeletion,scheduleTaskCreationSeed,prepareScheduleTaskCreation,createScheduleTaskFields} from './formal-schedule-editor.mjs';
+import {createScheduleFields,scheduleEditorDraft,prepareScheduleSubmission,mayRequestScheduleDelete,prepareScheduleDeletion,prepareTaskDeletion,createTaskDeletionDialog,scheduleTaskCreationSeed,prepareScheduleTaskCreation,createScheduleTaskFields} from './formal-schedule-editor.mjs';
 
 // Local preview UI. The session snapshot is the only source of displayed authority.
 // Only the bounded, server-authorized preview projection is rendered here.
@@ -72,6 +72,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   for(const [value,label] of Object.entries(stickyColors)){const option=document.createElement('option');option.value=value;option.textContent=label;ui.formalStickyColor.append(option);}
   const scheduleFields=createScheduleFields({group:ui.formalScheduleFields,title:ui.formalEditText,start:ui.formalScheduleStart,end:ui.formalScheduleEnd,location:ui.formalScheduleLocation,memo:ui.formalEditDetail,assignee:ui.formalScheduleAssignee,category:ui.formalScheduleCategory,summaryGroup:ui.formalScheduleSummary,assigneeLabel:ui.formalScheduleAssigneeLabel,assigneeSelect:ui.formalScheduleAssigneeChoice,categoryLabel:ui.formalScheduleCategoryLabel,categorySelect:ui.formalScheduleCategoryChoice,relationLabel:ui.formalScheduleRelationLabel,relationSelect:ui.formalScheduleRelation});
   const taskFields=createScheduleTaskFields({group:ui.formalScheduleTaskFields,title:ui.formalEditText,description:ui.formalEditDetail});
+  const taskDeletionDialog=createTaskDeletionDialog(document);
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
   let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='',scheduleSelection='',richEditor=null,canvasSession=null,selectionScope=null;
   const abort=new AbortController();
@@ -86,7 +87,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const current=richEditor;richEditor=null;
     if(current){current.listeners.abort();current.view.destroy();}
   }
-  function clearEditor(){destroyRichEditor();scheduleFields.clear();taskFields.clear();editor=null;ui.formalEditText.value='';ui.formalEditDetail.value='';ui.formalEditCompleted.checked=false;ui.formalEditTaskState.value='';for(const [id] of Object.values(stickyLayoutInputs))ui[id].value=id==='formalStickyPage'?'1':'';ui.formalStickyColor.value='lemon';ui.formalEditHeading.textContent='';ui.formalEditStatus.textContent='';ui.formalEditForm.hidden=true;renderEditor();}
+  function clearEditor(){taskDeletionDialog.cancel();destroyRichEditor();scheduleFields.clear();taskFields.clear();editor=null;ui.formalEditText.value='';ui.formalEditDetail.value='';ui.formalEditCompleted.checked=false;ui.formalEditTaskState.value='';for(const [id] of Object.values(stickyLayoutInputs))ui[id].value=id==='formalStickyPage'?'1':'';ui.formalStickyColor.value='lemon';ui.formalEditHeading.textContent='';ui.formalEditStatus.textContent='';ui.formalEditForm.hidden=true;renderEditor();}
   function clearBoard(keepCanvas=false,keepSelections=false){if(!keepCanvas)disposeCanvas();boardGeneration++;boardState=null;if(!keepSelections){todoSelection='';stickySelection='';scheduleSelection='';selectionScope=null;}ui.formalBoardPanel.hidden=true;ui.formalBoardStatus.textContent='';clearBoardLists();ui.formalTaskSelect.replaceChildren();ui.formalScheduleSelect.replaceChildren();ui.formalTodoSelect.replaceChildren();ui.formalStickySelect.replaceChildren();}
   function clearPrivate(){ui.draft.value='';clearPassword();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
@@ -261,6 +262,16 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditCancel.disabled=!open||editor.state==='saving';
     ui.formalEditForm.setAttribute('aria-busy',String(Boolean(open&&['saving','reviewing','loading-options'].includes(editor.state))));
     renderTodoDrag();renderCanvasControls();
+    // The dialog is mounted outside the private panel. Scrub its protected
+    // content during every checking/loading transition, not merely on logout.
+    const target=editor?.deleteReviewTarget;
+    if(target){
+      const latest=ready?rows.tasks.find(row=>row.id===target.id):null;
+      if(boardState?.status==='unavailable'||ready&&(!latest||latest.revision!==target.revision||latest.title!==target.title||!mayRequestTaskDelete(latest))){
+        editor.deleteReviewFailure=boardState?.status==='unavailable'?'unavailable':'conflict';
+        taskDeletionDialog.cancel();
+      }else taskDeletionDialog.sync(snapshot,Boolean(ready&&sameScope(editor.scope,snapshot)));
+    }else taskDeletionDialog.cancel();
   }
   function openEditor(type,id=null){
     const rows=boardState?.data;
@@ -460,13 +471,40 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         {kind:entry.id?'update':'create',requestId,...(entry.id?{todoId:entry.id,expectedRevision:entry.revision}:{}),text,memo:body,completed:ui.formalEditCompleted.checked});
       const reviewingTask=remove&&entry.type==='task-status';
       if(entry.route==='schedule-write'||reviewingTask){
-        const generation=snapshot,valuesKey=JSON.stringify(scheduleValues),reviewBoard=boardState;
+        let generation=snapshot,reviewBoard=boardState;
+        const valuesKey=JSON.stringify(scheduleValues);
         entry.state='reviewing';ui.formalEditStatus.textContent=reviewingTask?'削除対象と関連予定を確認しています…':remove?'削除できる予定か確認しています…':'最新の予定の重複を確認しています…';renderEditor();
         const current=()=>!disposed&&editor===entry&&entry.state==='reviewing'&&snapshot===generation&&sameScope(boardState?.data,snapshot)&&(remove?boardState===reviewBoard:JSON.stringify(scheduleFields.read(boardState.data.tasks))===valuesKey);
-        const prepared=reviewingTask?await prepareTaskDeletion({scope:generation,intent,row:reviewBoard.data.tasks.find(row=>row.id===entry.id),isCurrent:current,reviewTaskDeletion,confirmDeletion:message=>window.confirm(message)}):
+        let prepared=reviewingTask?await prepareTaskDeletion({
+          scope:generation,intent,row:reviewBoard.data.tasks.find(row=>row.id===entry.id),isCurrent:current,reviewTaskDeletion,
+          requestConsent:(impact,scope)=>{
+            if(!current())return false;
+            entry.deleteReviewTarget=Object.freeze({id:entry.id,revision:entry.revision,title:impact.title});
+            entry.deleteReviewFailure=null;
+            return taskDeletionDialog.request(impact,scope);
+          },
+          verifiedContext:()=>{
+            if(disposed||editor!==entry||entry.state!=='reviewing'||entry.deleteReviewFailure||!writableScope()||!snapshot.canWriteShared||!sameScope(entry.scope,snapshot)||!sameScope(boardState?.data,snapshot))return null;
+            // Refresh the fences only after consent, using the same original
+            // operation and a newly verified same-account board snapshot.
+            generation=snapshot;reviewBoard=boardState;
+            ui.formalEditStatus.textContent='承認内容を最新の関連予定と照合しています…';
+            return {scope:generation,row:reviewBoard.data.tasks.find(row=>row.id===entry.id),isCurrent:current};
+          }
+        }):
           remove?await prepareScheduleDeletion({scope:generation,intent,row:reviewBoard.data.schedules.find(row=>row.id===entry.id),isCurrent:current,reviewScheduleDeletion,confirmDeletion:message=>window.confirm(message)}):
           await prepareScheduleSubmission({scope:generation,intent,isCurrent:current,reviewSchedule,confirmOverlap:message=>window.confirm(message)});
         if(disposed||editor!==entry)return;
+        if(reviewingTask){
+          const failure=entry.deleteReviewFailure;
+          entry.deleteReviewTarget=null;entry.deleteReviewFailure=null;taskDeletionDialog.cancel();
+          if(failure){
+            prepared={status:failure};
+            if(snapshot.status==='bound'&&sameScope(entry.scope,snapshot)&&sameScope(boardState?.data,snapshot)){
+              generation=snapshot;reviewBoard=boardState;
+            }
+          }
+        }
         if(prepared.status!=='ready'||!current()){
           // No write was attempted. Never present a read failure as an
           // uncertain save or retain a command that was not approved.
