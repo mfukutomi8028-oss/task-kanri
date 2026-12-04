@@ -40,6 +40,9 @@ const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
 const scheduleLabel=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value.trim()===value&&!/[\u0000-\u001f\u007f]/.test(value);
 const scheduleKey=value=>typeof value==='string'&&value.length>0&&new TextEncoder().encode(value).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
 const scheduleRevision=value=>Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER;
+const scheduleRelationValid=intent=>!Object.hasOwn(intent??{},'relation')||
+  (['create','update'].includes(intent.kind)&&exact(intent.relation,['taskId','expectedTaskRevision'])&&
+    (intent.relation.taskId===''?intent.relation.expectedTaskRevision===null:scheduleKey(intent.relation.taskId)&&scheduleRevision(intent.relation.expectedTaskRevision)));
 const scheduleInstant=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 function scheduleChoiceList(values,max){
   return Array.isArray(values)&&values.length>0&&values.length<=max&&values.every(scheduleLabel)&&
@@ -102,7 +105,9 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
         intent=JSON.parse(JSON.stringify(intent));
         if(!valid(intent))return unavailable();
       }else if(intent!==undefined){
+        if(!scheduleRelationValid(intent))return unavailable();
         intent=JSON.parse(JSON.stringify(intent));
+        if(!scheduleRelationValid(intent))return unavailable();
         if(!['create','update'].includes(intent?.kind)||!stickyRequestId(intent.requestId)||Object.hasOwn(intent,'overlapApproval')||
           (intent.kind==='update'&&(!scheduleKey(intent.scheduleId)||!scheduleRevision(intent.expectedRevision))))return unavailable();
       }
@@ -134,7 +139,9 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
         const lifecycle=route==='task-lifecycle',sticky=route==='sticky-write',schedule=route==='schedule-write';
         // Preserve the exact command across async credential/response checks.
         if(schedule){
+          if(!scheduleRelationValid(intent))return unavailable();
           intent=JSON.parse(JSON.stringify(intent));
+          if(!scheduleRelationValid(intent))return unavailable();
           if(scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!['create','update','delete'].includes(intent?.kind)||!stickyRequestId(intent.requestId)||
             (intent.kind!=='create'&&(typeof intent.scheduleId!=='string'||!intent.scheduleId||!Number.isSafeInteger(intent.expectedRevision)||intent.expectedRevision<0||intent.expectedRevision>=Number.MAX_SAFE_INTEGER)))return {status:'unavailable'};
         }
