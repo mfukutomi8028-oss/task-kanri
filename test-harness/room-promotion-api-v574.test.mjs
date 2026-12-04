@@ -22,6 +22,7 @@ function sandbox() {
   let lostAck = false;
   let room = {
     access: { members: { alice: 'editor', bob: 'viewer' } },
+    internal: { identities: { alice: { approved: true, displayName: 'Alice' }, bob: { approved: true, displayName: 'Bob' } } },
     shared: { tasks: {} },
     personal: { alice: { todos: { todo1: {
       id: 'todo1', ownerUid: 'alice', text: '旧ToDo', revision: 2, completed: false
@@ -33,7 +34,8 @@ function sandbox() {
       verify++; assert.equal(checkRevoked, true);
       if (token !== 'emulator-only-token-alice-12345') throw Error('test-token-invalid');
       return { uid: 'alice', aud: this.expectedProjectId,
-        iss: 'https://securetoken.google.com/' + this.expectedProjectId };
+        iss: 'https://securetoken.google.com/' + this.expectedProjectId,
+        email_verified: true, firebase: { sign_in_provider: 'password' } };
     },
     makeTaskId: () => 'task' + (++taskNumber),
     now: () => 1761880000000,

@@ -1,6 +1,7 @@
 // Trusted cloud adapters. The supplied Supabase client must be a server-only
 // service-role client; never construct this adapter in a browser.
 import {randomUUID} from 'node:crypto';
+import {resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 import {inspectMessagingAttachment} from './messaging-attachment-recovery.mjs';
 import {createMessagingAttachmentUploadService} from './messaging-attachment-upload.mjs';
 import {createMessagingAttachmentAccessService} from './messaging-attachment-access.mjs';
@@ -8,14 +9,13 @@ import {MESSAGING_ATTACHMENT_MAX_BYTES} from './messaging-attachment-content.mjs
 const bucket='workboard-attachments-v1',table='workboard_attachments_v1';
 const columns='attachment_id,room_id,conversation_id,uploader_id,membership_joined_at,request_id,request_slot,filename,mime,declared_bytes,state,expires_at,actual_bytes,sha256,message_id';
 const unavailable=()=>({status:'unavailable'});
-export function createFirebaseSupabaseAttachmentUploadService({auth,database,supabase,clock}={}){
+export function createFirebaseSupabaseAttachmentUploadService({auth,database,messagingAccess,supabase,clock}={}){
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function')throw new TypeError('Trusted cloud attachment adapters required');
   const read=async path=>(await database.ref(path).get()).val();
   const scope=target=>({p_room_id:target.roomId,p_conversation_id:target.conversationId,p_uploader_id:target.uploaderId,p_joined_at:target.joinedAt,p_request_id:target.requestId,p_slot:target.slot});
   async function rpc(name,args){const {data,error}=await supabase.rpc(name,args);return error||!data||typeof data.status!=='string'?unavailable():data;}
   const common={
-    verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    ...resolveFirebaseMessagingAccess({auth,database,messagingAccess}),
     readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId)};
   async function readLedger(attachmentId){
       const {data,error}=await supabase.from(table).select(columns).eq('attachment_id',attachmentId).maybeSingle();
