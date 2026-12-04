@@ -7,6 +7,7 @@ const ui = Object.freeze({
   offlinePanel:get('offlinePanel'), authTitle:get('authTitle'),
   authForm:get('authForm'), account:get('account'), password:get('password'),
   signIn:get('signIn'), cancelSwitch:get('cancelSwitch'),
+  togglePassword:get('togglePassword'), switchHint:get('switchHint'),
   displayName:get('displayName'), role:get('role'), writeAccess:get('writeAccess'),
   draft:get('draft'), switchAccount:get('switchAccount'),
   signOut:get('signOut'), retry:get('retry')
@@ -26,12 +27,22 @@ function status(text, level = 'neutral') {
   ui.status.textContent = text;
   ui.status.dataset.level = level;
 }
+function setPasswordVisibility(visible) {
+  ui.password.type = visible ? 'text' : 'password';
+  ui.togglePassword.setAttribute('aria-pressed', String(visible));
+}
+function clearPassword() {
+  ui.password.value = '';
+  setPasswordVisibility(false);
+}
 function render() {
   ui.offlinePanel.hidden = !state.offline;
   ui.privatePanel.hidden = state.offline || !state.session;
   ui.authPanel.hidden = state.offline
     || !state.initialized || (state.session && !state.switching);
   ui.cancelSwitch.hidden = !state.session || !state.switching;
+  ui.switchHint.hidden = ui.cancelSwitch.hidden;
+  ui.authForm.setAttribute('aria-busy', String(state.busy));
   ui.authTitle.textContent = state.switching
     ? '別の職員として再認証' : 'デモ用アカウントでログイン';
   ui.signIn.textContent = state.switching
@@ -41,7 +52,7 @@ function render() {
   ui.role.textContent = state.offline || !account ? '-' : (ROLE[account.role] || '-');
   ui.writeAccess.textContent = state.offline || !account
     ? '-' : account.canWriteShared ? '可（エミュレータ）' : '不可（閲覧専用）';
-  for (const control of [ui.account,ui.password,ui.signIn,ui.cancelSwitch,
+  for (const control of [ui.account,ui.password,ui.togglePassword,ui.signIn,ui.cancelSwitch,
     ui.switchAccount,ui.signOut,ui.retry]) control.disabled = state.busy;
 }
 function busy(value) {
@@ -56,7 +67,7 @@ function hidePrivate() {
   state.session = null;
   state.switching = false;
   ui.draft.value = '';
-  ui.password.value = '';
+  clearPassword();
   state.initialized = true;
 }
 function lock(message) {
@@ -130,7 +141,7 @@ function acceptSession(body, reason = 'refresh') {
   // Same-person checks must not discard the user's unsaved draft.
   // Account changes and role revocation must clear locally held private state.
   if (reason === 'login' || identityChanged || permissionChanged) ui.draft.value = '';
-  if (!keepSwitch) ui.password.value = '';
+  if (!keepSwitch) clearPassword();
   render();
   if (permissionChanged) status('権限が変更されました。最新の権限で表示しています。','success');
   else if (identityChanged) status('認証済みアカウントを更新しました。','success');
@@ -170,10 +181,11 @@ async function signIn(event) {
   event.preventDefault();
   if (state.busy) return;
   const email = ui.account.value, password = ui.password.value;
-  ui.password.value = '';
+  clearPassword();
   if (!password) { status('デモ用パスワードを入力してください。','error'); return; }
   const ticket = generation;
   busy(true);
+  status('本人確認を行っています。');
   try {
     const {response,body} = await request('/api/login', {
       method:'POST',headers:{'content-type':'application/json'},
@@ -205,7 +217,7 @@ function beginSwitch() {
   state.switching = true;
   ui.account.value = state.session.displayName === '職員A'
     ? 'bob@example.invalid' : 'alice@example.invalid';
-  ui.password.value = '';
+  clearPassword();
   render();
   status('別の本人としてログインするには、再認証が必要です。');
   ui.password.focus();
@@ -229,15 +241,22 @@ async function signOut() {
   } finally { busy(false); }
 }
 ui.authForm.addEventListener('submit',signIn);
+ui.togglePassword.addEventListener('click',()=>{
+  if (!state.busy) setPasswordVisibility(ui.password.type === 'password');
+});
+ui.account.addEventListener('change',clearPassword);
+window.addEventListener('blur',()=>setPasswordVisibility(false));
+window.addEventListener('pagehide',()=>setPasswordVisibility(false));
 ui.switchAccount.addEventListener('click',beginSwitch);
 ui.signOut.addEventListener('click',signOut);
 ui.retry.addEventListener('click',() => { void refresh(); });
 ui.cancelSwitch.addEventListener('click',()=>{
   if (state.busy) return;
   state.switching = false;
-  ui.password.value = '';
+  clearPassword();
   render();
   status('アカウントの切替を中止しました。');
+  ui.switchAccount.focus();
 });
 // Revalidate server authority periodically while visible; on return from
 // background, validate immediately. No database permissions are granted here.
@@ -248,6 +267,7 @@ window.addEventListener('focus',() => {
   if (state.initialized) void refresh({quiet:true});
 });
 document.addEventListener('visibilitychange',() => {
+  if (document.hidden) setPasswordVisibility(false);
   if (!document.hidden && state.initialized) void refresh({quiet:true});
 });
 window.addEventListener('pageshow',event => {
