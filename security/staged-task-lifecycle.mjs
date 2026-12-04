@@ -101,6 +101,85 @@ function hasDependency(room,tasks,id){
   }
   return false;
 }
+// Bound work on the trusted room snapshot before preparing a discarded
+// multi-record candidate. This is a post-read limit, not a network cap.
+function boundedDeleteReviewRoom(room){
+  const maxNodes=100000,maxBytes=2097152,stack=[[room,0]];
+  let nodes=0,bytes=0;
+  const charge=value=>{bytes+=Buffer.byteLength(value,'utf8');return bytes<=maxBytes;};
+  while(stack.length){
+    const [value,depth]=stack.pop();
+    if(++nodes>maxNodes||depth>64)return false;
+    if(value===null||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)){
+      if(!charge(JSON.stringify(value)))return false;
+    }else if(typeof value==='string'){
+      if(value.length>maxBytes||!charge(JSON.stringify(value)))return false;
+    }else{
+      const array=Array.isArray(value);
+      if(!array&&!record(value))return false;
+      const keys=Object.keys(value);
+      if(keys.length>maxNodes-nodes-stack.length||Reflect.ownKeys(value).length!==keys.length+(array?1:0)||array&&keys.length!==value.length)return false;
+      bytes+=2+Math.max(0,keys.length-1);if(bytes>maxBytes)return false;
+      for(let i=0;i<keys.length;i++){
+        const key=keys[i],property=Object.getOwnPropertyDescriptor(value,key);
+        if(!property||!own(property,'value')||array&&key!==String(i))return false;
+        if(!array&&(key.length>maxBytes||!charge(JSON.stringify(key)+':')))return false;
+        stack.push([property.value,depth+1]);
+      }
+    }
+  }
+  return true;
+}
+// Complete selected JSON records, not just revision metadata, participate in
+// the confirmation. Sort object keys independently of insertion order.
+function canonicalDeleteSnapshot(value){
+  if(Array.isArray(value))return value.map(canonicalDeleteSnapshot);
+  if(record(value))return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalDeleteSnapshot(value[key])]));
+  return value;
+}
+const unlinkRequestId=(uid,requestId,scheduleId)=>'taskUnlink_'+hash(['task-delete-unlink-v1',uid,requestId,scheduleId]);
+function prepareReviewedTaskDeletion(room,intent,trusted){
+  if(!boundedDeleteReviewRoom(room))return deny('unreviewed-room');
+  const {uid,roomId,now}=trusted,{taskKey:id,requestId,expectedRevision}=intent;
+  const shared=map(room,'shared'),operations=map(room,'operations');
+  const tasks=shared&&map(shared,'tasks'),schedules=shared&&map(shared,'schedules');
+  if(!tasks||!schedules||!operations)return deny('room-unavailable');
+  if(Object.keys(tasks).length>500||Object.keys(schedules).length>500)return deny('unreviewed-room');
+  const before=own(tasks,id)?tasks[id]:null;
+  if(!record(before)||before.revision!==expectedRevision||!text(before.title,120,true))return deny('stale-or-missing-task');
+  const allWrites=map(operations,'taskLifecycleWrites'),writes=allWrites&&map(allWrites,uid);
+  const allScheduleWrites=map(operations,'scheduleWrites'),scheduleWrites=allScheduleWrites&&map(allScheduleWrites,uid);
+  if(!writes||!scheduleWrites||own(writes,requestId))return deny('request-id-reused');
+  const affected=Object.entries(schedules).filter(([,row])=>row?.relatedTaskId===id).sort(([a],[b])=>a<b?-1:a>b?1:0);
+  if(affected.length>50)return deny('unreviewed-room');
+  let candidate=room;
+  for(const [scheduleId,row] of affected){
+    const childId=unlinkRequestId(uid,requestId,scheduleId);
+    if(!taskKey(scheduleId)||!projectStagedScheduleEditor(row,scheduleId,tasks)||['title','location','memo'].some(k=>row[k]!==row[k].trim())||own(scheduleWrites,childId))return deny('unreviewed-schedule');
+    const step=planStagedScheduleWrite(candidate,{kind:'update',requestId:childId,scheduleId,expectedRevision:row.revision,title:row.title,startAt:row.startAt,endAt:row.endAt,location:row.location,memo:row.memo,relation:{taskId:'',expectedTaskRevision:null}},{uid,roomId,now});
+    if(step.action!=='commit')return deny('unreviewed-schedule');
+    candidate=step.room;
+  }
+  // The original task planner still enforces provenance, recurrence, current
+  // authorization, tombstones and all remaining live dependencies. Neither
+  // this candidate nor its receipts are written by the review endpoint.
+  const deletion=planStagedTaskLifecycle(candidate,intent,trusted);
+  if(deletion.action!=='commit')return deny(deletion.action==='deny'?deletion.reason:'request-id-reused');
+  const confirmation=hash(['task-delete-review-v1',roomId,uid,room.access.members[uid],room.internal.identities[uid].displayName,requestId,id,expectedRevision,canonicalDeleteSnapshot(before),affected.map(([key,row])=>[key,canonicalDeleteSnapshot(row)])]);
+  return {action:'prepared',candidate:deletion.room,confirmation,task:{id,title:before.title,revision:before.revision},schedules:affected.map(([id,row])=>({id,title:row.title,startAt:row.startAt,endAt:row.endAt,revision:row.revision}))};
+}
+// Read-only review for an explicitly selected task. Never return the room,
+// a dependency's private details, a receipt, or a write candidate.
+export function reviewStagedTaskDeletion(room,intent,scope){
+  try{
+    if(!validStagedTaskLifecycleIntent(intent)||intent.kind!=='delete'||!record(room)||!record(scope)||!safeKey(scope.uid)||!safeKey(scope.roomId))return {status:'unreviewed'};
+    const {uid,roomId,role,displayName,canWriteShared}=scope,members=room.access?.members,identities=room.internal?.identities;
+    if(canWriteShared!==true||!['editor','admin'].includes(role)||!label(displayName)||!record(members)||!own(members,uid)||members[uid]!==role||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||identities[uid].displayName!==displayName)return {status:'forbidden'};
+    const result=prepareReviewedTaskDeletion(room,intent,{uid,roomId,now:1});
+    if(result.action!=='prepared')return {status:result.reason==='unreviewed-room'?'unreviewed':'conflict'};
+    return {status:'eligible',task:result.task,schedules:result.schedules,confirmation:result.confirmation};
+  }catch{return {status:'unreviewed'};}
+}
 const taskHistoryEntry=(uid,requestId,author,now,message)=>({id:'taskAction_'+hash([uid,requestId]),author,text:message,createdAt:now});
 // Both create paths use the same canonical actor, revision and activity fields.
 // Only the explicit composite command supplies the additional reviewed fields.
