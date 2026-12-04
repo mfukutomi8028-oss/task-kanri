@@ -1,5 +1,6 @@
 // Real Auth, HTTP and RTDB integration. Synthetic loopback fixture only.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
@@ -374,6 +375,84 @@ try{
    assert.deepEqual(await read('personal'),relationBefore.personal);
    console.log('FORMAL_ORIGIN_SCHEDULE_RELATION_HTTP_EMULATOR_PASSED: demo only');
   }finally{await room.set(relationBefore);}
+
+  // Actual SDK/HTTP composite transaction, using only the local demo fixture.
+  // The injected adapter exceptions happen before or after the real transaction;
+  // no production route or fault-injection switch is introduced.
+  const compositeBefore=(await room.get()).val();
+  try{
+   const options=(await send('schedule-options',alice,undefined,200)).options;
+   assert.ok(options?.assignees?.length&&options?.categories?.length);
+   const source={...scheduleCreate,requestId:'compositeSourceA',title:'Synthetic task source',startAt:'2027-01-04T00:00:00.000Z',endAt:'2027-01-04T01:00:00.000Z'};
+   const made=await send('schedule-write',alice,source,200);
+   const sourceId=made.scheduleId,sourcePath='shared/schedules/'+sourceId;
+   const values={title:'Synthetic schedule preparation',description:'日'.repeat(2000),assignee:options.assignees[0],category:options.categories[0],status:'未着手',priority:'中',dueDate:'2027-01-04',dueTime:'09:00',requester:'Synthetic',tags:Array.from({length:20},(_,i)=>'語'.repeat(60)+i),checklist:Array.from({length:40},(_,i)=>({text:'確'.repeat(195)+i,done:i%2===0})),pinned:false,recurrence:'none'};
+   const command={kind:'create-from-schedule',requestId:'compositeCreateA',scheduleId:sourceId,expectedScheduleRevision:1,values};
+   assert.ok(Buffer.byteLength(JSON.stringify(command))>16384);
+   const taskKey='formalTask_'+createHash('sha256').update(JSON.stringify(['alice',command.requestId])).digest('hex');
+   const taskPath='shared/tasks/'+taskKey,beforeDenials=(await room.get()).val();
+   assert.deepEqual(await send('task-lifecycle',bob,command,403),{status:'forbidden'});
+   assert.deepEqual(await send('task-lifecycle',alice,{...command,uid:'alice'},400),{status:'invalid-request'});
+   assert.deepEqual(await send('task-lifecycle',alice,{...command,expectedScheduleRevision:0},409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),beforeDenials);
+   let competingWrites=0,compositeAttempts=0;
+   const racedService={...service,async transactRoom(roomId,updateRoom){
+    compositeAttempts++;
+    const rival=await handleRoomScheduleWrite({authorizationHeader:alice,roomId,intent:{...source,kind:'update',requestId:'compositeCompetingEditA',scheduleId:sourceId,expectedRevision:1,memo:'Competing edit'}},service);
+    assert.deepEqual(rival,{status:'applied',scheduleId:sourceId,revision:2});competingWrites++;
+    return service.transactRoom(roomId,updateRoom);
+   }};
+   assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:command},racedService),{status:'conflict'});
+   assert.equal(competingWrites,1);assert.equal(compositeAttempts,1);assert.equal(await read(taskPath),null);assert.equal((await read(sourcePath)).relatedTaskId,'');
+   assert.deepEqual(await read('shared/tasks'),compositeBefore.shared.tasks);
+   const fresh={...command,expectedScheduleRevision:2},ack={status:'applied',taskKey,revision:1,scheduleId:sourceId,scheduleRevision:3};
+   let committedTransactions=0;
+   const lostService={...service,async transactRoom(roomId,updateRoom){
+    const result=await service.transactRoom(roomId,updateRoom);
+    assert.equal(result.committed,true);committedTransactions++;
+    throw Error('Synthetic post-commit ACK loss');
+   }};
+   assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:fresh},lostService),{status:'indeterminate',retrySameRequestId:true});
+   assert.equal(committedTransactions,1);
+   const savedTask=await read(taskPath),savedSource=await read(sourcePath);
+   assert.equal(savedSource.relatedTaskId,taskKey);assert.equal(savedSource.revision,3);assert.equal(savedSource.memo,'Competing edit');
+   assert.equal(savedTask.revision,1);assert.equal(savedTask.title,values.title);assert.equal(savedTask.description,values.description);
+   assert.deepEqual(savedTask.tags,values.tags);
+   assert.deepEqual(savedTask.checklist.map(({text,done})=>({text,done})),values.checklist);
+   assert.equal(new Set(savedTask.checklist.map(row=>row.id)).size,40);
+   const afterCommit=(await room.get()).val();
+   assert.deepEqual(await send('task-lifecycle',alice,fresh,200),{...ack,status:'already-applied'});
+   assert.deepEqual(await send('task-lifecycle',alice,{...fresh,values:{...values,title:'Changed command'}},409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),afterCommit);
+   const removeTask={kind:'delete',requestId:'compositeTaskDeleteA',taskKey,expectedRevision:1};
+   const removeSchedule={kind:'delete',requestId:'compositeScheduleDeleteA',scheduleId:sourceId,expectedRevision:3};
+   assert.deepEqual(await send('task-lifecycle',alice,removeTask,409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-write',alice,removeSchedule,409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),afterCommit);
+   const unlink={...source,kind:'update',requestId:'compositeUnlinkA',scheduleId:sourceId,expectedRevision:3,memo:savedSource.memo,relation:{taskId:'',expectedTaskRevision:null}};
+   assert.deepEqual(await send('schedule-write',alice,unlink,200),{status:'applied',scheduleId:sourceId,revision:4});
+   assert.deepEqual(await send('task-lifecycle',alice,removeTask,200),{status:'applied',taskKey,revision:2});
+   assert.deepEqual(await send('schedule-write',alice,{...removeSchedule,expectedRevision:4},200),{status:'applied',scheduleId:sourceId,revision:5});
+   assert.equal(await read(taskPath),null);assert.equal(await read(sourcePath),null);
+   assert.deepEqual(await send('task-lifecycle',alice,fresh,200),{...ack,status:'already-applied'});
+   assert.deepEqual(await read('shared'),compositeBefore.shared);assert.deepEqual(await read('personal'),compositeBefore.personal);
+
+   // A separate ordinary HTTP success checks RTDB's empty collection shape.
+   // Empty arrays may round-trip as absent properties; do not recreate them
+   // by a second client write or mistake absence for a failed commit.
+   const emptySource={...source,requestId:'compositeEmptySourceA',title:'Synthetic empty lists source'};
+   const emptyMade=await send('schedule-write',alice,emptySource,200);
+   const emptyCommand={...command,requestId:'compositeEmptyCreateA',scheduleId:emptyMade.scheduleId,values:{...values,title:'Synthetic empty lists task',description:'',requester:'',dueDate:'',dueTime:'',tags:[],checklist:[]}};
+   const emptyKey='formalTask_'+createHash('sha256').update(JSON.stringify(['alice',emptyCommand.requestId])).digest('hex');
+   const emptyAck={status:'applied',taskKey:emptyKey,revision:1,scheduleId:emptyMade.scheduleId,scheduleRevision:2};
+   assert.deepEqual(await send('task-lifecycle',alice,emptyCommand,200),emptyAck);
+   const emptyTask=await read('shared/tasks/'+emptyKey);
+   assert.deepEqual(emptyTask.tags??[],[]);assert.deepEqual(emptyTask.checklist??[],[]);
+   assert.equal((await read('shared/schedules/'+emptyMade.scheduleId)).relatedTaskId,emptyKey);
+   assert.deepEqual(await send('task-lifecycle',alice,emptyCommand,200),{...emptyAck,status:'already-applied'});
+   assert.deepEqual(await read('personal'),compositeBefore.personal);
+   console.log('FORMAL_ORIGIN_SCHEDULE_TASK_CREATE_HTTP_EMULATOR_PASSED: demo only');
+  }finally{await room.set(compositeBefore);}
  }finally{await sampleScheduleRef.set(sampleSchedule);}
  assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
  assert.equal((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule').editor,undefined);
