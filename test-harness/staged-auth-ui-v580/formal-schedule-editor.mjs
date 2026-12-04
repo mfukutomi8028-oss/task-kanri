@@ -298,3 +298,40 @@ export async function prepareScheduleDeletion({scope,intent,row,isCurrent,review
     return accepted===true?{status:'ready',intent:command}:{status:'cancelled'};
   }catch{return {status:'unavailable'};}
 }
+
+// The saved record, not the editable text field, identifies this deletion.
+// An approval is valid only for the exact reviewed command and active scope.
+export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,confirmDeletion}){
+  try{
+    if(scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId))return {status:'forbidden'};
+    if(typeof isCurrent!=='function'||!isCurrent())return {status:'stale'};
+    const shape=(value,keys)=>exact(value,keys)&&Reflect.ownKeys(value).length===keys.length;
+    if(!row||!/^formalTask_[0-9a-f]{64}$/.test(row.id)||!revision(row.revision)||!text(row.title,120)||!row.title.trim()||
+      !['未着手','対応中','確認待ち','保留','完了'].includes(row.lifecycleStatus)||!shape(intent,['kind','requestId','taskKey','expectedRevision'])||intent.kind!=='delete'||intent.taskKey!==row.id||intent.expectedRevision!==row.revision||typeof intent.requestId!=='string'||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(intent.requestId)||['constructor','prototype','__proto__'].includes(intent.requestId))return {status:'invalid-request'};
+    if(typeof reviewTaskDeletion!=='function'||typeof confirmDeletion!=='function')return {status:'unavailable'};
+    const command=Object.freeze({...intent}),savedTitle=row.title;
+    const response=await reviewTaskDeletion(scope,command,isCurrent);
+    if(!isCurrent())return {status:'stale'};
+    if(response?.status!=='ok')return shape(response,['status'])&&['conflict','unreviewed','forbidden','unauthenticated','unavailable','invalid-request'].includes(response.status)?{status:response.status}:{status:'unavailable'};
+    const review=response.review;
+    if(!shape(response,['status','review'])||!shape(review,['status','task','schedules','confirmation'])||review.status!=='eligible'||!shape(review.task,['id','title','revision'])||review.task.id!==command.taskKey||review.task.revision!==command.expectedRevision||typeof review.confirmation!=='string'||! /^[0-9a-f]{64}$/.test(review.confirmation))return {status:'unavailable'};
+    if(review.task.title!==savedTitle)return {status:'conflict'};
+    // Same conservative native-dialog bound as the overlap review. Never
+    // truncate the list and accept an impact the operator has not seen.
+    const rows=review.schedules;
+    if(!Array.isArray(rows)||rows.length>20||Reflect.ownKeys(rows).length!==rows.length+1)return {status:'unreviewed'};
+    const lines=[];let previous='';
+    for(const item of rows){
+      if(!shape(item,['id','title','startAt','endAt','revision'])||!key(item.id)||item.id<=previous||!revision(item.revision)||!text(item.title,80)||!item.title.trim())return {status:'unreviewed'};
+      const from=scheduleUtcToJapanInput(item.startAt),to=scheduleUtcToJapanInput(item.endAt);
+      if(!from||!to||from>=to)return {status:'unreviewed'};
+      previous=item.id;
+      lines.push(JSON.stringify(item.title)+'\n'+from.replace('T',' ')+' - '+to.replace('T',' ')+' JST');
+    }
+    const message='以下の保存済みタスクを削除しますか？\n\n'+JSON.stringify(savedTitle)+'\n\n関連付けを解除する予定：'+rows.length+'件\n'+lines.join('\n\n')+'\n\n予定自体は削除しません。未保存の編集内容は反映されません。';
+    if(message.length>3500)return {status:'unreviewed'};
+    const approval=review.confirmation,accepted=confirmDeletion(message);
+    if(!isCurrent())return {status:'stale'};
+    return accepted===true?{status:'ready',intent:Object.freeze({...command,scheduleUnlinkApproval:approval})}:{status:'cancelled'};
+  }catch{return {status:'unavailable'};}
+}
