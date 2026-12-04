@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
-import { handleRoomTodoPromotionV572, handleRoomTaskEditV578 } from '../security/room-promotion-request-v572.mjs';
+import { createFormalMessagingAccess, readApprovedMessagingActor } from '../security/messaging-authorization.mjs';
+import { createFirebaseMessagingDeviceAdmin } from '../security/messaging-device-admin.mjs';
+import { handleRoomTodoPromotionV572, handleRoomTaskEditV578, handlePersonalTodoWrite, handlePersonalStickyWrite } from '../security/room-promotion-request-v572.mjs';
 import { auditLegacyRoomForV574 } from '../security/legacy-room-schema-audit-v574.mjs';
 import { evaluateLosslessSchemaV576 } from '../security/classic-lossless-schema-v576.mjs';
 import { handlePromotionHttpV574, PROMOTION_ROUTE_V574, PROMOTION_SCHEMA_V574 } from '../security/room-promotion-api-v574.mjs';
@@ -24,8 +26,8 @@ try {
   const auth = getAuth(app), database = getDatabase(app);
   const service = createDemoAdminServiceV573(app);
   const email = 'alice@example.invalid', password = 'V573-Only-Demo!123';
-  await auth.createUser({ uid: 'alice', email, password });
-  await auth.createUser({ uid: 'bob', email: 'bob@example.invalid', password: 'V579-Demo-Only!123' });
+  await auth.createUser({ uid: 'alice', email, password, emailVerified: true });
+  await auth.createUser({ uid: 'bob', email: 'bob@example.invalid', password: 'V579-Demo-Only!123', emailVerified: true });
   const signIn = await fetch(
     'http://' + authHost + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',
     { method: 'POST', headers: { 'content-type':'application/json' },
@@ -222,6 +224,129 @@ try {
   assert.equal(operation.digest.length,64);
   assert.equal(operation.title,undefined);
   assert.equal(operation.description,undefined);
+  // Formal private writes through the existing real Auth/RTDB adapter.
+  // A separate synthetic room proves viewer-own writes and admin isolation.
+  const privateRoom=database.ref('roomsV2/room-personal');
+  await privateRoom.set({access:{members:{alice:'admin',bob:'viewer'}},
+    internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}}},
+    shared:{tasks:{keep:{title:'Keep',revision:1}}},personal:{alice:{todos:{keep:{id:'keep',ownerUid:'alice',text:'Keep',revision:1,order:0}}}}});
+  const privateReq=(intent,token=signedInB.idToken)=>({authorizationHeader:'Bearer '+token,roomId:'room-personal',intent});
+  const beforePrivate=(await privateRoom.get()).val();
+  const todoCreate=privateReq({kind:'create',requestId:'privateTodoCreate',text:'Synthetic ToDo',memo:'Memo',completed:false});
+  const todoAck=await handlePersonalTodoWrite(todoCreate,service);
+  assert.equal(todoAck.status,'applied');assert.equal(todoAck.revision,1);
+  const personalTodoId=todoAck.todoId;
+  assert.equal((await privateRoom.child('personal/bob/todos/'+personalTodoId+'/ownerUid').get()).val(),'bob');
+  assert.deepEqual(await handlePersonalTodoWrite(todoCreate,service),{status:'already-applied',todoId:personalTodoId,revision:1});
+  const todoEdit=privateReq({kind:'update',requestId:'privateTodoEdit',todoId:personalTodoId,expectedRevision:1,text:'Updated ToDo',memo:'Memo',completed:true});
+  assert.deepEqual(await handlePersonalTodoWrite({...todoEdit,authorizationHeader:'Bearer '+signedIn.idToken},service),{status:'conflict'});
+  assert.deepEqual(await handlePersonalTodoWrite(todoEdit,service),{status:'applied',todoId:personalTodoId,revision:2});
+  assert.equal((await privateRoom.child('personal/bob/todos/'+personalTodoId+'/completed').get()).val(),true);
+  // The actual RTDB transaction commits, then the synthetic transport loses its ACK.
+  const lostAckService={...service,async transactRoom(...args){await service.transactRoom(...args);throw Error('synthetic ACK loss');}};
+  const todoDelete=privateReq({kind:'delete',requestId:'privateTodoDelete',todoId:personalTodoId,expectedRevision:2});
+  assert.deepEqual(await handlePersonalTodoWrite(todoDelete,lostAckService),{status:'indeterminate',retrySameRequestId:true});
+  assert.equal((await privateRoom.child('personal/bob/todos').get()).exists(),false);
+  assert.deepEqual(await handlePersonalTodoWrite(todoDelete,service),{status:'already-applied',todoId:personalTodoId,revision:3});
+  assert.deepEqual(await handlePersonalTodoWrite(todoCreate,service),{status:'already-applied',todoId:personalTodoId,revision:1});
+  assert.equal((await privateRoom.child('personal/bob/todos').get()).exists(),false);
+
+  const noteCreate=privateReq({kind:'create',requestId:'privateNoteCreate',page:2});
+  const noteAck=await handlePersonalStickyWrite(noteCreate,service);
+  assert.equal(noteAck.status,'applied');const personalNoteId=noteAck.noteId;
+  const noteRef=privateRoom.child('personal/bob/stickyNotes/'+personalNoteId);
+  const noteContent=privateReq({kind:'update',requestId:'privateNoteContent',noteId:personalNoteId,field:'content',expectedRevision:1,values:{text:'Note',format:{text:'Note',runs:[{start:0,end:4,flags:1,color:'blue'}]}}});
+  const noteLayout=privateReq({kind:'update',requestId:'privateNoteLayout',noteId:personalNoteId,field:'layout',expectedRevision:1,values:{x:300,page:3}});
+  assert.deepEqual(await handlePersonalStickyWrite({...noteContent,authorizationHeader:'Bearer '+signedIn.idToken},service),{status:'conflict'});
+  const independent=await Promise.all([handlePersonalStickyWrite(noteContent,service),handlePersonalStickyWrite(noteLayout,service)]);
+  assert.deepEqual(independent,[{status:'applied',noteId:personalNoteId},{status:'applied',noteId:personalNoteId}]);
+  const savedNote=(await noteRef.get()).val();
+  assert.equal(savedNote.ownerUid,'bob');assert.equal(savedNote.content.text,'Note');
+  assert.deepEqual(savedNote.content.format,{revision:2,runs:[{start:0,end:4,flags:1,color:'blue'}]});
+  assert.equal(savedNote.layout.revision,2);assert.equal(savedNote.layout.x,300);assert.equal(savedNote.layout.page,3);
+  const noteDelete=privateReq({kind:'delete',requestId:'privateNoteDelete',noteId:personalNoteId,expectedRevisions:{content:2,appearance:1,layout:2,mobile:1}});
+  assert.deepEqual(await handlePersonalStickyWrite(noteDelete,lostAckService),{status:'indeterminate',retrySameRequestId:true});
+  assert.equal((await noteRef.get()).exists(),false);
+  assert.deepEqual(await handlePersonalStickyWrite(noteDelete,service),{status:'already-applied',noteId:personalNoteId});
+  assert.deepEqual(await handlePersonalStickyWrite(noteCreate,service),{status:'already-applied',noteId:personalNoteId});
+  assert.equal((await noteRef.get()).exists(),false);
+  await privateRoom.child('internal/identities/bob/approved').set(false);
+  const revokedPrivate=(await privateRoom.get()).val();
+  for(const [handler,command] of [[handlePersonalTodoWrite,todoCreate],[handlePersonalStickyWrite,noteCreate]]){
+    assert.deepEqual(await handler(command,service),{status:'forbidden'});
+  }
+  assert.deepEqual((await privateRoom.get()).val(),revokedPrivate);
+  assert.deepEqual(revokedPrivate.personal.alice,beforePrivate.personal.alice);
+  assert.deepEqual(revokedPrivate.shared,beforePrivate.shared);
+  console.log('FORMAL_PERSONAL_WRITES_AUTH_AND_RTDB_PASSED: demo only');
+
+  // Formal account messaging candidate: real Auth and RTDB, no Edge deployment.
+  const formalRoomId='room-formal-messaging',formalRoom=database.ref('roomsV2/'+formalRoomId);
+  const alicePerson='p_'+'c'.repeat(32),bobPerson='p_'+'d'.repeat(32);
+  const formalRoster={revision:1,people:{[alicePerson]:{displayName:'Alice'},[bobPerson]:{displayName:'Bob'}}};
+  await formalRoom.set({access:{members:{alice:'admin',bob:'viewer'}},internal:{
+    identities:{alice:{approved:true,displayName:'Alice',personId:alicePerson},bob:{approved:true,displayName:'Bob',personId:bobPerson}},
+    messagingAccountUids:{[alicePerson]:'alice',[bobPerson]:'bob'}},shared:{tasks:{keep:{title:'Keep'}}}});
+  await database.ref('messagingRosterV1/'+formalRoomId).set(formalRoster);
+  const formalAdmin=createFirebaseMessagingDeviceAdmin({auth,database,formalAccountProjectId:DEMO_PROJECT_V573});
+  const formalAccess=createFormalMessagingAccess({auth,database,expectedProjectId:DEMO_PROJECT_V573});
+  const formalActor=token=>readApprovedMessagingActor({token,roomId:formalRoomId,...formalAccess});
+  const approveAlice={action:'approve-account',roomId:formalRoomId,uid:'alice',personId:alicePerson,displayName:'Alice'};
+  const approveBob={action:'approve-account',roomId:formalRoomId,uid:'bob',personId:bobPerson,displayName:'Bob'};
+  assert.deepEqual(await formalAdmin.run(approveAlice,{apply:true}),{status:'ok',changed:true,applied:true});
+  assert.deepEqual(await formalAdmin.run(approveBob,{apply:true}),{status:'ok',changed:true,applied:true});
+  assert.deepEqual(await formalAdmin.run(approveBob,{apply:true}),{status:'ok',changed:false,applied:false});
+  assert.deepEqual(await formalActor(signedIn.idToken),{uid:'alice',personId:alicePerson});
+  assert.deepEqual(await formalActor(signedInB.idToken),{uid:'bob',personId:bobPerson});
+  const anonymousLogin=await fetch('http://'+authHost+'/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo',
+    {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({returnSecureToken:true})});
+  assert.equal(anonymousLogin.ok,true);
+  const anonymousAccount=await anonymousLogin.json();
+  assert.equal((await auth.verifyIdToken(anonymousAccount.idToken,true)).firebase.sign_in_provider,'anonymous');
+  const oldBinding=database.ref('messagingAccessV1/'+formalRoomId+'/'+anonymousAccount.localId);
+  await oldBinding.set({uid:anonymousAccount.localId,roomId:formalRoomId,personId:bobPerson,displayName:'Bob',approved:true,active:true});
+  assert.equal(await formalActor(anonymousAccount.idToken),null);
+  // Withdraw the synthetic board approval without changing the existing token or
+  // legacy binding. This tests the real read gate, not a live suspension writer.
+  await formalRoom.child('internal/identities/bob').update({approved:false,suspendedAt:2000,suspendedByUid:'alice'});
+  assert.equal(await formalActor(signedInB.idToken),null);
+  assert.deepEqual(await formalAdmin.run(approveBob,{apply:true}),{status:'forbidden'});
+  const legacyBob={...approveBob,action:'approve-device'};
+  assert.deepEqual(await formalAdmin.run(legacyBob,{apply:true}),{status:'forbidden'});
+  const oldAdmin=createFirebaseMessagingDeviceAdmin({auth,database});
+  assert.deepEqual(await oldAdmin.run(legacyBob,{apply:true}),{status:'ok',changed:false,applied:false});
+  assert.equal(await formalActor(signedInB.idToken),null);
+  // A stale approval flag alone cannot clear a recorded suspension.
+  await formalRoom.child('internal/identities/bob/approved').set(true);
+  assert.equal(await formalActor(signedInB.idToken),null);
+  assert.equal(await formalActor(anonymousAccount.idToken),null);
+  assert.deepEqual(await formalActor(signedIn.idToken),{uid:'alice',personId:alicePerson});
+  assert.deepEqual((await database.ref('messagingRosterV1/'+formalRoomId).get()).val(),formalRoster);
+  assert.deepEqual((await formalRoom.child('shared/tasks/keep').get()).val(),{title:'Keep'});
+  console.log('FORMAL_MESSAGING_AUTHORITY_AUTH_AND_RTDB_PASSED: demo only');
+
+  // An approved membership cannot override the current token's email policy.
+  await auth.updateUser('alice',{emailVerified:false});
+  const unverifiedLogin=await fetch(
+    'http://' + authHost + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',
+    {method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({email,password,returnSecureToken:true})});
+  assert.equal(unverifiedLogin.ok,true);
+  const unverifiedToken=(await unverifiedLogin.json()).idToken;
+  assert.equal(typeof unverifiedToken,'string');
+  assert.deepEqual(await handleRoomTodoPromotionV572({...request,authorizationHeader:'Bearer '+unverifiedToken},service),{status:'unauthenticated'});
+  assert.deepEqual(await handleRoomTaskEditV578({...editRequest,authorizationHeader:'Bearer '+unverifiedToken},service),{status:'unauthenticated'});
+  assert.deepEqual(await handlePersonalTodoWrite(privateReq(todoCreate.intent,unverifiedToken),service),{status:'unauthenticated'});
+  assert.deepEqual(await handlePersonalStickyWrite(privateReq(noteCreate.intent,unverifiedToken),service),{status:'unauthenticated'});
+  await auth.updateUser('alice',{emailVerified:true});
+  // Revocation of room approval denies both saved requests without requiring
+  // token renewal; compare the entire post-revocation room before/after.
+  await database.ref('roomsV2/room-a/internal/identities/alice/approved').set(false);
+  const revokedRoom=(await database.ref('roomsV2/room-a').get()).val();
+  assert.deepEqual(await handleRoomTodoPromotionV572(request,service),{status:'forbidden'});
+  assert.deepEqual(await handleRoomTaskEditV578(editRequest,service),{status:'forbidden'});
+  assert.deepEqual((await database.ref('roomsV2/room-a').get()).val(),revokedRoom);
+  await database.ref('roomsV2/room-a/internal/identities/alice/approved').set(true);
   await database.ref('roomsV2/room-a/access/members/alice').set('viewer');
   assert.equal((await handleRoomTaskEditV578(editRequest,service)).status,'forbidden');
   await database.ref('roomsV2/room-a/access/members/alice').set('editor');
