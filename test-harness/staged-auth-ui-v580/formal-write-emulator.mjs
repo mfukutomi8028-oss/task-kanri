@@ -312,6 +312,68 @@ try{
    console.log('FORMAL_ORIGIN_SCHEDULE_SELECTION_OVERLAP_EMULATOR_PASSED: demo only');
    console.log('FORMAL_ORIGIN_SCHEDULE_REVIEW_HTTP_EMULATOR_PASSED: demo only');
   }finally{await metaRef.set(metaBefore);}
+
+  // Exercise the actual relation contract across task and schedule writers.
+  // Both planners use the same authorized demo room transaction.
+  const relationBefore=(await room.get()).val();
+  try{
+   const taskMade=await send('task-lifecycle',alice,{kind:'create',requestId:'relationTaskCreateA',title:'Synthetic relation task',description:'Keep task body'},200);
+   assert.equal(taskMade.status,'applied');assert.equal(taskMade.revision,1);
+   const taskKey=taskMade.taskKey,taskPath='shared/tasks/'+taskKey;
+   const relationScope={uid:'alice',roomId:'room-a',displayName:'職員A',role:'editor',canWriteShared:true};
+   const relationCreate={...scheduleCreate,requestId:'relationScheduleCreateA',title:'Synthetic linked schedule',relation:{taskId:taskKey,expectedTaskRevision:1}};
+   const clear={status:'ok',scope:relationScope,review:{status:'clear',conflicts:[]}};
+   const beforeRelationReview=(await room.get()).val();
+   assert.deepEqual(await send('schedule-review',bob,relationCreate,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-review',alice,{...relationCreate,relation:{...relationCreate.relation,roomId:'room-b'}},400),{status:'invalid-request'});
+   assert.deepEqual(await send('schedule-review',alice,{...relationCreate,relation:{taskId:'missing-task',expectedTaskRevision:1}},409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-review',alice,relationCreate,200),clear);
+   assert.deepEqual((await room.get()).val(),beforeRelationReview);
+   const changedTask={kind:'status',requestId:'relationTaskStatusA',taskKey,expectedRevision:1,status:'対応中',completedMemo:''};
+   assert.deepEqual(await send('task-lifecycle',alice,changedTask,200),{status:'applied',taskKey,revision:2});
+   const taskAfterStatus=await read(taskPath),beforeStaleRelation=(await room.get()).val();
+   assert.deepEqual(await send('schedule-review',alice,relationCreate,409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-write',alice,relationCreate,409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),beforeStaleRelation);
+   const fresh={...relationCreate,relation:{taskId:taskKey,expectedTaskRevision:2}};
+   assert.deepEqual(await send('schedule-review',alice,fresh,200),clear);
+   const linked=await send('schedule-write',alice,fresh,200);
+   assert.equal(linked.status,'applied');assert.equal(linked.revision,1);
+   const linkedId=linked.scheduleId,linkedPath='shared/schedules/'+linkedId;
+   assert.equal((await read(linkedPath)).relatedTaskId,taskKey);
+   assert.deepEqual(await read(taskPath),taskAfterStatus);
+   const basic={id:linkedId,title:fresh.title,startAt:fresh.startAt,endAt:fresh.endAt};
+   assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id===linkedId),{...basic,editor:{revision:1,assignee:'職員A',category:'その他',location:fresh.location,memo:fresh.memo,relatedTaskId:taskKey}});
+   assert.deepEqual((await readBoard(bob)).schedules.find(row=>row.id===linkedId),basic);
+   const linkedDelete={kind:'delete',requestId:'relationScheduleDeleteA',scheduleId:linkedId,expectedRevision:1};
+   const taskDelete={kind:'delete',requestId:'relationTaskDeleteA',taskKey,expectedRevision:2};
+   const beforeLinkedDenials=(await room.get()).val();
+   assert.deepEqual(await send('schedule-delete-review',alice,linkedDelete,409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-write',alice,linkedDelete,409),{status:'conflict'});
+   assert.deepEqual(await send('task-lifecycle',alice,taskDelete,409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),beforeLinkedDenials);
+   // Exact committed receipt remains replayable after another task revision.
+   assert.deepEqual(await send('task-lifecycle',alice,{...changedTask,requestId:'relationTaskFinishA',expectedRevision:2,status:'完了',completedMemo:'Done'},200),{status:'applied',taskKey,revision:3});
+   const latestTask=await read(taskPath);
+   assert.deepEqual(await send('schedule-write',alice,fresh,200),{status:'already-applied',scheduleId:linkedId,revision:1});
+   const {relation:omitted,...fields}=fresh;
+   const linkedEdit={...fields,kind:'update',requestId:'relationScheduleEditA',scheduleId:linkedId,expectedRevision:1,memo:'Updated linked memo'};
+   assert.deepEqual(await send('schedule-review',alice,linkedEdit,200),clear);
+   assert.deepEqual(await send('schedule-write',alice,linkedEdit,200),{status:'applied',scheduleId:linkedId,revision:2});
+   assert.equal((await read(linkedPath)).relatedTaskId,taskKey);
+   assert.deepEqual(await read(taskPath),latestTask);
+   const unlink={...linkedEdit,requestId:'relationScheduleUnlinkA',expectedRevision:2,relation:{taskId:'',expectedTaskRevision:null}};
+   assert.deepEqual(await send('schedule-review',alice,unlink,200),clear);
+   assert.deepEqual(await send('schedule-write',alice,unlink,200),{status:'applied',scheduleId:linkedId,revision:3});
+   assert.equal((await read(linkedPath)).relatedTaskId,'');
+   assert.deepEqual(await read(taskPath),latestTask);
+   assert.deepEqual(await send('schedule-write',alice,{...linkedDelete,expectedRevision:3},200),{status:'applied',scheduleId:linkedId,revision:4});
+   assert.deepEqual(await send('task-lifecycle',alice,{...taskDelete,expectedRevision:3},200),{status:'applied',taskKey,revision:4});
+   assert.equal(await read(linkedPath),null);assert.equal(await read(taskPath),null);
+   assert.deepEqual(await read('shared'),relationBefore.shared);
+   assert.deepEqual(await read('personal'),relationBefore.personal);
+   console.log('FORMAL_ORIGIN_SCHEDULE_RELATION_HTTP_EMULATOR_PASSED: demo only');
+  }finally{await room.set(relationBefore);}
  }finally{await sampleScheduleRef.set(sampleSchedule);}
  assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
  assert.equal((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule').editor,undefined);
