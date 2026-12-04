@@ -188,7 +188,8 @@ jobs:
   authorization:
     needs: scope
     if: ${{ needs.scope.outputs.authorization == 'true' }}
-    runs-on: ubuntu-latest
+    # Match the supported browser runner: Playwright 1.55 rejects Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       workboard-postgres:
@@ -235,6 +236,8 @@ jobs:
         run: npm run test:rules:v577
       - name: Ver.573 isolated Admin Auth and RTDB emulators
         run: npm run test:admin:v573
+      - name: Install Chromium for isolated formal Auth UI
+        run: npx playwright install --with-deps chromium
       - name: Ver.580 local Auth UI with real demo Emulators
         run: npm run test:auth:ui:v580
       - name: Ver.582 synthetic migration persistence and rollback

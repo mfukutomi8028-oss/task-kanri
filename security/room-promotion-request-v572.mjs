@@ -3,6 +3,13 @@
 // hydrated room transaction adapter. Do not expose the injected service to clients.
 import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
 import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-edit-contract-v577.mjs';
+import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
+import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
+import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
+import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
+import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
+import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const projectPattern = /^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -33,7 +40,7 @@ function bearerToken(header) {
 
 // Shared Auth and SDK transaction-result gates. Service remains a trusted
 // server injection; browser callers cannot supply identity/role or credentials.
-async function verifiedUidV578(header,service){
+async function verifiedIdentityV578(header,service){
   const idToken=bearerToken(header);
   if(!idToken)return null;
   try{
@@ -41,10 +48,33 @@ async function verifiedUidV578(header,service){
     if(!isRecord(decoded)||!validKey(decoded.uid)
       ||decoded.aud!==service.expectedProjectId
       ||decoded.iss!=='https://securetoken.google.com/'+service.expectedProjectId)return null;
-    return decoded.uid;
+    // Keep only the identity facts needed by trusted callers; do not pass
+    // raw claims, email addresses or credentials across the session boundary.
+    return Object.freeze({uid:decoded.uid,
+      passwordEmailVerified:decoded.email_verified===true
+        &&isRecord(decoded.firebase)&&decoded.firebase.sign_in_provider==='password'});
   }catch{return null;}
 }
-export { verifiedUidV578, validKey };
+async function verifiedUidV578(header,service){
+  return (await verifiedIdentityV578(header,service))?.uid??null;
+}
+export { verifiedIdentityV578, verifiedUidV578, validKey };
+// Formal write requests use the same verified identity facts as the session gate.
+async function verifiedFormalUid(header,service){
+  const identity=await verifiedIdentityV578(header,service);
+  return identity?.passwordEmailVerified===true?identity.uid:null;
+}
+// Check server-owned approval in every transaction attempt and on its final
+// snapshot. Membership, ownership, revision and replay remain the existing
+// planners' responsibility. Never accept approval or role from the request.
+function planApprovedWrite(planner,room,intent,trusted){
+  if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
+  const identities=room.internal?.identities;
+  if(!isRecord(identities)||!Object.hasOwn(identities,trusted.uid)
+    ||!isActiveApprovedIdentity(identities[trusted.uid]))
+    return {action:'deny',reason:'not-authorized'};
+  return planner(room,intent,trusted);
+}
 function transactionSnapshotV578(result){
   try{
     if(result===null||typeof result!=='object'||Array.isArray(result)
@@ -69,7 +99,7 @@ export async function handleRoomTodoPromotionV572(request, service) {
     || !validKey(request.roomId) || !validCommand(request.intent)) {
     return { status: 'invalid-request' };
   }
-  const uid = await verifiedUidV578(request.authorizationHeader, service);
+  const uid = await verifiedFormalUid(request.authorizationHeader, service);
   if (!uid) return { status: 'unauthenticated' };
 
   // Generate once outside the retryable transaction callback. Never use the
@@ -92,7 +122,7 @@ export async function handleRoomTodoPromotionV572(request, service) {
   let result;
   try {
     result = await service.transactRoom(request.roomId, currentRoom => {
-      const planned = planRoomTodoPromotionV570(currentRoom, request.intent, trusted);
+      const planned = planApprovedWrite(planRoomTodoPromotionV570,currentRoom,request.intent,trusted);
       return planned.action === 'commit' ? planned.room : undefined;
     });
   } catch {
@@ -108,7 +138,7 @@ export async function handleRoomTodoPromotionV572(request, service) {
   // "last callback result" which might describe an earlier retry.
   let finalState;
   try {
-    finalState = planRoomTodoPromotionV570(state, request.intent, trusted);
+    finalState = planApprovedWrite(planRoomTodoPromotionV570,state,request.intent,trusted);
   } catch {
     return indeterminate();
   }
@@ -140,7 +170,7 @@ export async function handleRoomTaskEditV578(request,service){
       ||!validKey(request.roomId)||!validTaskEditCommandV578(request.intent))
       return {status:'invalid-request'};
   }catch{return {status:'invalid-request'};}
-  const uid=await verifiedUidV578(request.authorizationHeader,service);
+  const uid=await verifiedFormalUid(request.authorizationHeader,service);
   if(!uid)return {status:'unauthenticated'};
   let now;
   try{now=service.now();}catch{return {status:'unavailable'};}
@@ -149,14 +179,14 @@ export async function handleRoomTaskEditV578(request,service){
   let result;
   try{
     result=await service.transactRoom(request.roomId,current=>{
-      const planned=planRoomTaskEditV578(current,request.intent,trusted);
+      const planned=planApprovedWrite(planRoomTaskEditV578,current,request.intent,trusted);
       return planned.action==='commit'?planned.room:undefined;
     });
   }catch{return indeterminate();} // Lost ACK can occur after commit.
   const parsed=transactionSnapshotV578(result);
   if(!parsed)return indeterminate();
   let finalState;
-  try{finalState=planRoomTaskEditV578(parsed.state,request.intent,trusted);}
+  try{finalState=planApprovedWrite(planRoomTaskEditV578,parsed.state,request.intent,trusted);}
   catch{return indeterminate();}
   if(parsed.committed){
     return finalState.action==='replayed'
@@ -172,4 +202,101 @@ export async function handleRoomTaskEditV578(request,service){
   if(finalState.reason==='room-unavailable'||finalState.action==='commit')
     return indeterminate();
   return {status:'conflict'};
+}
+
+// Staged shared lifecycle and private writes reuse one trusted transaction boundary.
+// Each planner enforces current role/approval and applicable UID ownership,
+// including on replay. The response is a historical ACK, never record content.
+async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomLimit=80}){
+  if(!isRecord(service)||!projectPattern.test(service.expectedProjectId)
+    ||typeof service.verifyIdToken!=='function'||typeof service.transactRoom!=='function'
+    ||typeof service.now!=='function')throw new TypeError('Trusted service adapter is not configured');
+  let roomId,intent,authorizationHeader;
+  try{
+    if(!isRecord(request)||!hasOnly(request,requestFields)||!validKey(request.roomId)
+      ||request.roomId.length>roomLimit||!validIntent(request.intent))return {status:'invalid-request'};
+    ({roomId,authorizationHeader}=request);
+    // This is the parsed request boundary, not a streaming HTTP body limit.
+    // Snapshot the command before any async work and bound its JSON size.
+    const encoded=JSON.stringify(request.intent);
+    if(typeof encoded!=='string'||Buffer.byteLength(encoded,'utf8')>131072)return {status:'invalid-request'};
+    intent=JSON.parse(encoded);
+    if(!validIntent(intent))return {status:'invalid-request'};
+  }catch{return {status:'invalid-request'};}
+  const uid=await verifiedFormalUid(authorizationHeader,service);
+  if(!uid)return {status:'unauthenticated'};
+  let now;
+  try{now=service.now();}catch{return {status:'unavailable'};}
+  if(!Number.isSafeInteger(now)||now<=0)return {status:'unavailable'};
+  const trusted={uid,roomId,now};
+  let result;
+  try{
+    result=await service.transactRoom(roomId,current=>{
+      const proposed=plan(current,intent,trusted);
+      return proposed.action==='commit'?proposed.room:undefined;
+    });
+  }catch{return indeterminate();}
+  const transaction=transactionSnapshotV578(result);
+  if(!transaction)return indeterminate();
+  let finalState;
+  try{finalState=plan(transaction.state,intent,trusted);}catch{return indeterminate();}
+  // Never infer a successful save from the callback or committed flag alone.
+  // Check the final durable operation marker and current authorization.
+  if(finalState.action==='replayed')return ack(transaction.committed?'applied':'already-applied',finalState,intent);
+  if(transaction.committed)return indeterminate();
+  if(finalState.reason==='not-authorized')return {status:'forbidden'};
+  if(['invalid-intent','invalid-update','invalid-create'].includes(finalState.reason))return {status:'invalid-request'};
+  if(finalState.action==='commit'||['room-unavailable','invalid-room-or-intent'].includes(finalState.reason))return indeterminate();
+  return {status:'conflict'};
+}
+export function handlePersonalTodoWrite(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,
+    ack:(status,finalState)=>({status,todoId:finalState.todoId,revision:finalState.revision})});
+}
+export function handlePersonalStickyWrite(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,roomLimit:60,
+    ack:(status,finalState)=>({status,noteId:finalState.noteId})});
+}
+
+export function handleRoomTaskLifecycle(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskLifecycleIntent,plan:planStagedTaskLifecycle,
+    ack:(status,finalState,intent)=>({status,taskKey:finalState.taskKey,revision:finalState.revision,
+      ...(intent.kind==='create-from-schedule'?{scheduleId:finalState.scheduleId,scheduleRevision:finalState.scheduleRevision}:{})})});
+}
+
+export function handleRoomScheduleWrite(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedScheduleIntent,plan:planStagedScheduleWrite,
+    ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
+}
+
+// Internal DEMO-only adapters. Neither operation is registered as an HTTP
+// route; the existing V1 handler does not accept a V2 command. The actual
+// demo SDK adapter also enforces loopback hosts and the demo project/DB URL.
+const mixedDemoProject='demo-task-kanri-v568';
+function planMixedDeleteInRoom(room,intent,trusted){
+  if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
+  const members=room.access?.members,identities=room.internal?.identities,{uid,roomId,now}=trusted;
+  if(!isRecord(members)||!Object.hasOwn(members,uid)||!['editor','admin'].includes(members[uid])
+    ||!isRecord(identities)||!Object.hasOwn(identities,uid)||!isActiveApprovedIdentity(identities[uid]))return {action:'deny',reason:'not-authorized'};
+  // Derive scope again on each SDK retry and when verifying the final snapshot.
+  return planStagedTaskDeletionV2(room,intent,{uid,roomId,role:members[uid],displayName:identities[uid].displayName,canWriteShared:true},now);
+}
+function planKnowledgeInRoom(room,intent,trusted){
+  const result=planStagedKnowledgeLifecycle(room,intent,trusted);
+  // The knowledge planner authenticates the current actor and checks its
+  // own archive. For a deleted parent, also verify schedule and task evidence
+  // with the historical parent identity (not a substitute for authorization).
+  if(result.action==='replayed'&&Object.hasOwn(room.operations?.taskLifecycleTombstones??{},intent.taskKey)
+    &&!verifyStagedTaskDeletionV2Evidence(room,intent.taskKey,trusted.roomId))return {action:'deny',reason:'request-id-reused'};
+  return result;
+}
+export async function handleRoomTaskDeletionV2(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskDeletionV2Intent,plan:planMixedDeleteInRoom,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
+}
+export async function handleRoomKnowledgeWrite(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedKnowledgeIntent,plan:planKnowledgeInRoom,
+    ack:(status,result)=>({status,taskKey:result.taskKey,taskRevision:result.taskRevision,knowledgeId:result.knowledgeId,knowledgeRevision:result.knowledgeRevision})});
 }

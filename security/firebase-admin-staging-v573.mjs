@@ -35,7 +35,8 @@ export function createDemoAdminServiceV573(app) {
       const role = roleSnap.val();
       const all = identitySnap.val();
       const profile = all && typeof all === 'object' ? all[uid] : null;
-      if (!profile || profile.approved !== true || typeof profile.displayName !== 'string') return null;
+      if (!profile || profile.approved !== true || typeof profile.displayName !== 'string'
+        || Object.hasOwn(profile,'suspendedAt') || Object.hasOwn(profile,'suspendedByUid')) return null;
       // A duplicate legacy name requires explicit reconciliation, not UID guessing.
       if (Object.entries(all).some(([other, value]) =>
         other !== uid && value?.displayName === profile.displayName)) return null;
