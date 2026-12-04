@@ -4,6 +4,27 @@ const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(
 const text=(value,max)=>typeof value==='string'&&value.length<=max;
 const label=value=>text(value,64)&&value.trim()===value&&value.length>0&&!/[\u0000-\u001f\u007f]/.test(value);
 const key=value=>typeof value==='string'&&value.length>0&&new TextEncoder().encode(value).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+const revision=value=>Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER;
+export function scheduleRelationChoices(tasks){
+  if(!Array.isArray(tasks)||tasks.length>500)return null;
+  const seen=new Set(),choices=[];
+  for(const task of tasks){
+    if(!key(task?.id)||!text(task.title,512)||!task.title.trim()||!revision(task.revision)||seen.has(task.id))return null;
+    seen.add(task.id);choices.push(Object.freeze({id:task.id,title:task.title,revision:task.revision}));
+  }
+  return Object.freeze(choices);
+}
+// Capture the selected task revision once. Never silently rebase a changed
+// association after a board refresh; unchanged links need only still exist.
+export function scheduleRelationChange(original,selected,choices,tasks){
+  if((original!==''&&!key(original))||(selected!==''&&!key(selected))||!Array.isArray(choices))return null;
+  const current=scheduleRelationChoices(tasks);if(!current)return null;
+  if(original&&(!choices.some(row=>row.id===original)||!current.some(row=>row.id===original)))return null;
+  if(selected===original)return {};
+  if(selected==='')return {relation:{taskId:'',expectedTaskRevision:null}};
+  const target=choices.find(row=>row.id===selected),latest=current.find(row=>row.id===selected);
+  return target&&latest&&target.revision===latest.revision?{relation:{taskId:selected,expectedTaskRevision:target.revision}}:null;
+}
 export function scheduleEditorValues(input){
   if(!input||!text(input.title,80)||!input.title.trim()||/[\r\n]/.test(input.title)||
     !text(input.location,60)||/[\r\n]/.test(input.location)||!text(input.memo,1000)||/\r/.test(input.memo))return null;
@@ -15,18 +36,40 @@ export function scheduleEditorValues(input){
 // planner's trimming. Such legacy records remain visible, not silently edited.
 export function scheduleEditorDraft(row){
   const metadata=row?.editor;
-  if(!key(row?.id)||!exact(metadata,['revision','assignee','category','location','memo'])||
+  const linked=metadata&&Object.hasOwn(metadata,'relatedTaskId');
+  if(!key(row?.id)||!exact(metadata,['revision','assignee','category','location','memo',...(linked?['relatedTaskId']:[])])||(linked&&!key(metadata.relatedTaskId))||
     !Number.isSafeInteger(metadata.revision)||metadata.revision<0||metadata.revision>=Number.MAX_SAFE_INTEGER||!label(metadata.assignee)||!label(metadata.category))return null;
   const input={title:row.title,startLocal:scheduleUtcToJapanInput(row.startAt),endLocal:scheduleUtcToJapanInput(row.endAt),location:metadata.location,memo:metadata.memo};
   const values=scheduleEditorValues(input);
   if(!values||values.title!==row.title||values.startAt!==row.startAt||values.endAt!==row.endAt||values.location!==metadata.location||values.memo!==metadata.memo)return null;
-  return {...input,...values,revision:metadata.revision,assignee:metadata.assignee,category:metadata.category};
+  return {...input,...values,revision:metadata.revision,assignee:metadata.assignee,category:metadata.category,...(linked?{relatedTaskId:metadata.relatedTaskId}:{})};
 }
-export function createScheduleFields({group,title,start,end,location,memo,assignee,category,summaryGroup,assigneeLabel,assigneeSelect,categoryLabel,categorySelect}){
-  let baseline=null,choices=null,visible=false,enabled=false;
+export function createScheduleFields({group,title,start,end,location,memo,assignee,category,summaryGroup,assigneeLabel,assigneeSelect,categoryLabel,categorySelect,relationLabel,relationSelect}){
+  let baseline=null,choices=null,visible=false,enabled=false,taskChoices=null,selectedTask=null,relationReady=false;
+  const relationControls=relationLabel&&relationSelect;
   const choiceControls=assigneeLabel&&assigneeSelect&&categoryLabel&&categorySelect;
-  function render(show,editable){
-    visible=show;enabled=editable;group.hidden=!show;
+  function renderRelation(){
+    if(!relationControls)return;
+    const available=visible&&relationReady&&Array.isArray(taskChoices);
+    if(!available){
+      if(relationSelect.options.length)selectedTask=relationSelect.selectedIndex<0?null:relationSelect.value;
+      relationSelect.replaceChildren();
+    }else if(!relationSelect.options.length){
+      for(const row of [{id:'',title:'\u95a2\u9023\u306a\u3057'},...taskChoices]){
+        const option=relationSelect.ownerDocument.createElement('option');option.value=row.id;option.textContent=row.title;relationSelect.append(option);
+      }
+      if(selectedTask===null)relationSelect.selectedIndex=-1;else relationSelect.value=selectedTask;
+    }
+    relationLabel.hidden=!available;relationSelect.disabled=!available||!enabled;
+  }
+  function setTasks(tasks){
+    if(!relationControls)return false;
+    taskChoices=scheduleRelationChoices(tasks);selectedTask=baseline?.relatedTaskId??'';
+    if(selectedTask&&!taskChoices?.some(row=>row.id===selectedTask))selectedTask=null;
+    relationSelect.replaceChildren();renderRelation();return Boolean(taskChoices);
+  }
+  function render(show,editable,ready=true){
+    visible=show;enabled=editable;relationReady=ready;group.hidden=!show;renderRelation();
     for(const control of [start,end,location])control.disabled=!show||!editable;
     if(summaryGroup)summaryGroup.hidden=Boolean(choices);
     if(choiceControls){
@@ -55,25 +98,32 @@ export function createScheduleFields({group,title,start,end,location,memo,assign
         select.value=items.includes(initial)?initial:'';
       }
     }
-    render(visible,enabled);return Boolean(choices);
+    render(visible,enabled,relationReady);return Boolean(choices);
   }
   function fill(draft){
-    baseline={...draft};
+    baseline={...draft};taskChoices=null;selectedTask=draft.relatedTaskId??'';if(relationControls)relationSelect.replaceChildren();
     title.value=draft.title;start.value=draft.startLocal;end.value=draft.endLocal;location.value=draft.location;memo.value=draft.memo;
     assignee.textContent=draft.assignee;category.textContent=draft.category;setOptions(null);
   }
   function clear(){
-    baseline=null;start.value='';end.value='';location.value='';assignee.textContent='';category.textContent='';setOptions(null);render(false,false);
+    baseline=null;taskChoices=null;selectedTask=null;if(relationControls)relationSelect.replaceChildren();start.value='';end.value='';location.value='';assignee.textContent='';category.textContent='';setOptions(null);render(false,false);
   }
-  function read(){
+  function read(tasks){
     const values=scheduleEditorValues({title:title.value,startLocal:start.value,endLocal:end.value,location:location.value,memo:memo.value});
-    if(!values||!choices)return values;
+    if(!values)return null;
+    const original=baseline?.relatedTaskId??'';
+    if(relationControls&&taskChoices){
+      if(!relationSelect.options.length||relationSelect.selectedIndex<0)return null;
+      const relation=scheduleRelationChange(original,relationSelect.value,taskChoices,tasks);if(!relation)return null;
+      Object.assign(values,relation);
+    }else if(original)return null;
+    if(!choices)return values;
     const selected={assignee:assigneeSelect.value,category:categorySelect.value};
     if(!choices.assignees.includes(selected.assignee)||!choices.categories.includes(selected.category))return null;
     if(!Number.isSafeInteger(baseline.revision)||selected.assignee!==baseline.assignee||selected.category!==baseline.category)values.assignment=selected;
     return values;
   }
-  return Object.freeze({render,fill,clear,read,setOptions});
+  return Object.freeze({render,fill,clear,read,setOptions,setTasks});
 }
 
 // Review is read-only. A declined, stale or failed preflight must never be
@@ -85,6 +135,7 @@ export async function prepareScheduleSubmission({scope,intent,isCurrent,reviewSc
     if(typeof reviewSchedule!=='function')return {status:'unavailable'};
     const command=JSON.parse(JSON.stringify(intent));
     if(command.assignment)Object.freeze(command.assignment);
+    if(command.relation)Object.freeze(command.relation);
     Object.freeze(command);
     const response=await reviewSchedule(scope,command,isCurrent);
     if(!isCurrent())return {status:'stale'};
@@ -108,7 +159,7 @@ export async function prepareScheduleSubmission({scope,intent,isCurrent,reviewSc
 }
 
 // A staged ID is a UI filter, not proof of provenance or delete eligibility.
-export const mayRequestScheduleDelete=row=>typeof row?.id==='string'&&/^formalSchedule_[0-9a-f]{64}$/.test(row.id)&&Boolean(scheduleEditorDraft(row));
+export const mayRequestScheduleDelete=row=>typeof row?.id==='string'&&/^formalSchedule_[0-9a-f]{64}$/.test(row.id)&&Boolean(scheduleEditorDraft(row))&&!Object.hasOwn(row.editor,'relatedTaskId');
 export async function prepareScheduleDeletion({scope,intent,row,isCurrent,reviewScheduleDeletion,confirmDeletion}){
   try{
     if(scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role))return {status:'forbidden'};
