@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
+import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 import {planStagedScheduleWrite,projectStagedScheduleEditor,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verifyStagedTaskKnowledgeArchive} from './staged-knowledge-lifecycle.mjs';
 
@@ -45,9 +46,7 @@ export function validStagedTaskLifecycleIntent(intent){
   if(!taskKey(intent.taskKey)||!revision(intent.expectedRevision))return false;
   return intent.kind==='delete'||(statuses.has(intent.status)&&text(intent.completedMemo,2000)&&(intent.status===completed||intent.completedMemo===''));
 }
-const standalone=(item,id)=>record(item)&&(!own(item,'id')||item.id===id)&&item.recurrence==='none'&&
-  (!own(item,'recurrenceRule')||(record(item.recurrenceRule)&&(!item.recurrenceRule.seriesId||item.recurrenceRule.seriesId===id)&&!item.recurrenceRule.occurrenceDate))&&
-  (!own(item,'recurringParentId')||item.recurringParentId==='')&&(!own(item,'nextRecurringTaskId')||item.nextRecurringTaskId==='')&&statuses.has(item.status);
+const standalone=(item,id)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id)&&statuses.has(item.status);
 // Read-only UI hint, not permission to write. The trusted transaction still
 // checks the current record, authorization, revision and requested mutation.
 export function projectStagedTaskLifecycleStatus(item,id){

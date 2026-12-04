@@ -5,6 +5,7 @@ import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-persona
 import {validStagedKnowledgeIntent,validStagedKnowledgeRecord,inspectStagedKnowledgeLink} from './staged-knowledge-contract.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
+import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hex=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
@@ -129,8 +130,7 @@ function inspectRoom(room,id,allowed=null,historical=null){
 // only ordinary create receipts with exact shape and matching creation history.
 // Composite creation and imported legacy records require separate proof.
 function ordinaryTaskProof(task,key,ledger){
- if(!record(task)||task.id!==key||!/^formalTask_[0-9a-f]{64}$/.test(key)||!positive(task.revision)||task.recurrence!=='none'||!taskStatuses.has(task.status)||(own(task,'recurringParentId')&&task.recurringParentId!=='')||(own(task,'nextRecurringTaskId')&&task.nextRecurringTaskId!=='')||!Array.isArray(task.history)||!task.history.length)return false;
- if(own(task,'recurrenceRule')&&(!record(task.recurrenceRule)||(own(task.recurrenceRule,'seriesId')&&!['',key].includes(task.recurrenceRule.seriesId))||(own(task.recurrenceRule,'occurrenceDate')&&task.recurrenceRule.occurrenceDate!=='')))return false;
+ if(!record(task)||task.id!==key||!/^formalTask_[0-9a-f]{64}$/.test(key)||!positive(task.revision)||!isExplicitNonrecurringTask(task,key)||!taskStatuses.has(task.status)||!Array.isArray(task.history)||!task.history.length)return false;
  let matches=0;
  for(const [uid,entries] of Object.entries(ledger)){
   if(!safeKey(uid)||!record(entries))return false;

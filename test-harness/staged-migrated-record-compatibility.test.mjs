@@ -159,3 +159,78 @@ test('explicit empty legacy containers remain persistence hazards even when proj
   const r=syntheticCurrentSchemaRoomV582();change(r);const p=prepare(r);assert.equal(p.draft,undefined);assert.equal(p.report.reason,'unsafe-rtdb-empty-or-null-values');assert.ok(p.report.persistenceHazards>=1);
  }
 });
+
+// Actual Classic nonrecurring normalization writes these inactive defaults.
+// RTDB omits the empty selectedDates array. The old records have no formal
+// creation receipt, and retain their original IDs and links.
+const ordinaryRule=()=>({interval:1,weekdays:[3],nth:'4',weekday:3,monthDay:25,anchorDate:'',occurrenceDate:'',seriesId:'',endMode:'count',count:4,endDate:'',generatedCount:0});
+function ordinarySource(){
+ const r=syntheticCurrentSchemaRoomV582();
+ r.tasks.ordinaryLegacy={id:'ordinaryLegacy',title:'Synthetic ordinary task',description:'Keep original body',revision:0,status:'\u5bfe\u5fdc\u4e2d',recurrence:'none',recurrenceRule:ordinaryRule(),recurringParentId:'',nextRecurringTaskId:'',createdBy:'\u8077\u54e1A',createdAt:1795572000000,updatedBy:'\u8077\u54e1A',updatedAt:1795572000000,completedAt:0,completedMemo:'',knowledgeId:'',history:[{id:'oldActivity',author:'\u8077\u54e1A',text:'Original activity',createdAt:1795572000000}],futureExtension:{preserve:'original'}};
+ r.schedules.ordinarySchedule={...r.schedules.scheduleA,id:'ordinarySchedule',title:'Synthetic ordinary schedule',recurrenceSeriesId:'',recurrenceDate:'',relatedTaskId:'ordinaryLegacy',revision:0};
+ return r;
+}
+const finishImported={kind:'status',requestId:'finishOrdinaryImported',taskKey:'ordinaryLegacy',expectedRevision:0,status:'\u5b8c\u4e86',completedMemo:'Verified synthetic completion'};
+const editImportedSchedule={kind:'update',requestId:'editOrdinarySchedule',scheduleId:'ordinarySchedule',expectedRevision:0,title:'Edited ordinary schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z',location:'Synthetic location',memo:'Updated memo'};
+const rejectedCandidate=result=>{assert.equal(result.action,'deny');assert.equal(Object.hasOwn(result,'room'),false);};
+test('ordinary migrated task can complete and reopen without manufacturing creation proof or modifying its relationships',async()=>{
+ const source=ordinarySource(),before=structuredClone(source),room=fixture(source),saved=structuredClone(room),old=room.shared.tasks.ordinaryLegacy;
+ const board=await readBoard(room);assert.equal(board.code,200);assert.equal(board.body.board.tasks.find(x=>x.id==='ordinaryLegacy').lifecycleStatus,'\u5bfe\u5fdc\u4e2d');
+ rejectedCandidate(planStagedTaskLifecycle(room,finishImported,{...actor,uid:'uidB'}));
+ const result=planStagedTaskLifecycle(room,finishImported,actor);assert.equal(result.action,'commit',result.reason);const row=result.room.shared.tasks.ordinaryLegacy;
+ assert.equal(row.status,'\u5b8c\u4e86');assert.equal(row.revision,1);assert.equal(row.completedAt,now);assert.equal(row.completedMemo,finishImported.completedMemo);
+ assert.deepEqual(row.recurrenceRule,old.recurrenceRule);assert.deepEqual(row.history.slice(0,-1),old.history);assert.equal(row.history.at(-1).author,'\u8077\u54e1A');assert.deepEqual(row.futureExtension,old.futureExtension);
+ assert.deepEqual(result.room.shared.schedules,room.shared.schedules);assert.deepEqual(result.room.shared.knowledge,room.shared.knowledge);assert.deepEqual(result.room.personal,room.personal);
+ assert.equal(result.room.operations.taskLifecycleWrites.uidA.finishOrdinaryImported.kind,'status');
+ const reopen={...finishImported,requestId:'reopenOrdinaryImported',expectedRevision:1,status:'\u5bfe\u5fdc\u4e2d',completedMemo:''};
+ const next=planStagedTaskLifecycle(result.room,reopen,{...actor,now:now+10});assert.equal(next.action,'commit',next.reason);assert.equal(next.room.shared.tasks.ordinaryLegacy.completedAt,0);assert.equal(next.room.shared.tasks.ordinaryLegacy.completedMemo,'');assert.equal(next.revision,2);
+ assert.deepEqual(planStagedTaskLifecycle(next.room,finishImported,actor),{action:'replayed',taskKey:'ordinaryLegacy',revision:1});
+ rejectedCandidate(planStagedTaskLifecycle(next.room,{kind:'delete',requestId:'deleteOld',taskKey:'ordinaryLegacy',expectedRevision:2},actor));
+ assert.deepEqual(room,saved);assert.deepEqual(source,before);
+});
+test('ordinary migrated schedule can edit title and memo while preserving task association and original metadata',async()=>{
+ const room=fixture(ordinarySource()),old=room.shared.schedules.ordinarySchedule,before=structuredClone(room);
+ const b=(await readBoard(room)).body.board;assert.deepEqual(b.schedules.find(x=>x.id==='ordinarySchedule').editor,{revision:0,assignee:old.assignee,category:old.category,location:old.location,memo:old.memo,relatedTaskId:'ordinaryLegacy'});
+ rejectedCandidate(planStagedScheduleWrite(room,editImportedSchedule,{...actor,uid:'uidB'}));
+ const result=planStagedScheduleWrite(room,editImportedSchedule,actor);assert.equal(result.action,'commit',result.reason);const row=result.room.shared.schedules.ordinarySchedule;
+ assert.deepEqual({...row,lastChange:undefined},{...old,title:editImportedSchedule.title,memo:editImportedSchedule.memo,revision:1,updatedAt:now,updatedBy:'\u8077\u54e1A',lastChange:undefined});
+ assert.deepEqual(result.room.shared.tasks,room.shared.tasks);assert.deepEqual(result.room.personal,room.personal);assert.deepEqual(planStagedScheduleWrite(result.room,editImportedSchedule,actor),{action:'replayed',scheduleId:'ordinarySchedule',revision:1});
+ rejectedCandidate(planStagedScheduleWrite(result.room,{...editImportedSchedule,requestId:'staleSchedule'},actor));
+ rejectedCandidate(planStagedScheduleWrite(result.room,{kind:'delete',requestId:'deleteOldSchedule',scheduleId:'ordinarySchedule',expectedRevision:1},actor));
+ assert.deepEqual(room,before);
+});
+test('contradictory or unknown task recurrence metadata cannot offer or apply ordinary status change',async()=>{
+ for(const patch of [{seriesId:0},{occurrenceDate:0},{anchorDate:'2026-11-25'},{endDate:'2027-01-25'},{generatedCount:1},{selectedDates:['2026-12-25']},{endMode:'date'},{type:'monthly'},{interval:0},{weekdays:[8]},{weekdays:[3,3]},{nth:4},{weekday:-1},{monthDay:32},{count:0},{selectedDates:null}]){
+  const room=fixture(ordinarySource());Object.assign(room.shared.tasks.ordinaryLegacy.recurrenceRule,patch);const before=structuredClone(room);
+  assert.equal(projectStagedTaskLifecycleStatus(room.shared.tasks.ordinaryLegacy,'ordinaryLegacy'),null,JSON.stringify(patch));
+  rejectedCandidate(planStagedTaskLifecycle(room,finishImported,actor));
+  const response=await readBoard(room);assert.equal(response.code,200);assert.equal(Object.hasOwn(response.body.board.tasks.find(x=>x.id==='ordinaryLegacy'),'lifecycleStatus'),false);
+  assert.deepEqual(room,before);
+ }
+});
+test('the same contradictory task recurrence cannot bypass knowledge and delete guards',()=>{
+ const r=fixture(ordinarySource());const made=planStagedTaskLifecycle(r,{kind:'create',requestId:'formalForRecurrence',title:'Synthetic formal task',description:'Body'},actor);assert.equal(made.action,'commit',made.reason);
+ const taskKey=made.taskKey;
+ for(const patch of [{anchorDate:'2026-11-25'},{generatedCount:1},{selectedDates:['2026-12-25']},{type:'monthly'}]){
+  const room=structuredClone(made.room);room.shared.tasks[taskKey].recurrenceRule={...ordinaryRule(),...patch};const before=structuredClone(room);
+  rejectedCandidate(planStagedKnowledgeLifecycle(room,{kind:'create',requestId:'knowledgeRecurrence',taskKey,expectedTaskRevision:1,values:{title:'Guide',summary:'',symptom:'',action:'',checkpoint:''}},actor));
+  rejectedCandidate(planStagedTaskLifecycle(room,{kind:'delete',requestId:'deleteRecurrence',taskKey,expectedRevision:1},actor));assert.deepEqual(room,before);
+ }
+});
+test('alternate schedule recurrence metadata cannot offer or apply an ordinary edit',async()=>{
+ for(const patch of [{recurrence:{type:'monthly'}},{recurrence:'weekly'},{recurrenceRule:{generatedCount:2}}]){
+  const room=fixture(ordinarySource());const row=room.shared.schedules.ordinarySchedule;row.relatedTaskId='';Object.assign(row,patch);const before=structuredClone(room);
+  assert.equal(projectStagedScheduleEditor(row,'ordinarySchedule',room.shared.tasks),null);
+  rejectedCandidate(planStagedScheduleWrite(room,editImportedSchedule,actor));
+  const response=await readBoard(room);assert.equal(response.code,200);assert.equal(Object.hasOwn(response.body.board.schedules.find(x=>x.id==='ordinarySchedule'),'editor'),false);assert.deepEqual(room,before);
+ }
+});
+test('valid inactive task rules retain compatibility with the existing formal knowledge and deletion planners',()=>{
+ const made=planStagedTaskLifecycle(fixture(ordinarySource()),{kind:'create',requestId:'formalInactiveRule',title:'Synthetic formal task',description:'Body'},actor);assert.equal(made.action,'commit',made.reason);
+ for(const rule of [{...ordinaryRule(),selectedDates:[]},{seriesId:made.taskKey,occurrenceDate:''},{}]){
+  const room=structuredClone(made.room),taskKey=made.taskKey;room.shared.tasks[taskKey].recurrenceRule=rule;
+  assert.equal(projectStagedTaskLifecycleStatus(room.shared.tasks[taskKey],taskKey),'\u672a\u7740\u624b');
+  const k=planStagedKnowledgeLifecycle(room,{kind:'create',requestId:'knowledgeInactiveRule',taskKey,expectedTaskRevision:1,values:{title:'Guide',summary:'',symptom:'',action:'',checkpoint:''}},actor);assert.equal(k.action,'commit',k.reason);
+  const d=planStagedTaskLifecycle(room,{kind:'delete',requestId:'deleteInactiveRule',taskKey,expectedRevision:1},actor);assert.equal(d.action,'commit',d.reason);
+ }
+});
