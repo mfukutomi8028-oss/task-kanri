@@ -200,9 +200,44 @@ try{
     assert.equal(unlinked.revision,3);assert.equal(unlinked.relatedTaskId,'');assert.equal(unlinked.memo,'Synthetic linked memo');
     await edit('formalScheduleSelect').selectOption(linked.id);await edit('formalScheduleEdit').click();await expect(edit('formalScheduleRelation')).toHaveValue('');
     await expect(edit('formalEditDelete')).toBeEnabled();
-    reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
-    await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
-    assert.equal((await scheduleRef.child(linked.id).get()).val(),null);assert.equal((await tombstoneRef.child(linked.id).get()).val(),4);
+    // Diagnostic-only trace for the previously timed-out linked-then-unlinked
+    // schedule deletion. Do not change timeouts, retry, permissions or clicks.
+    // Log only bounded synthetic route/status and DOM/record state; never tokens,
+    // request/response bodies, identities or entire room snapshots.
+    const deletionTrace=[],pendingTrace=[];
+    const trace=(event)=>{if(deletionTrace.length<80)deletionTrace.push({elapsed:Date.now()-deleteStarted,...event});};
+    const deleteStarted=Date.now();
+    const trackedPath=request=>{
+      const path=new URL(request.url()).pathname;
+      return ['/formal/access','/formal/board','/formal/schedule-delete-review','/formal/schedule-write'].includes(path)?path:null;
+    };
+    const traceRequest=request=>{const path=trackedPath(request);if(path)trace({phase:'request',path});};
+    const traceResponse=response=>{
+      const path=trackedPath(response.request());if(!path)return;
+      trace({phase:'response',path,code:response.status()});
+      if(path==='/formal/schedule-delete-review'||path==='/formal/schedule-write'){
+        pendingTrace.push(response.json().then(body=>trace({phase:'result',path,status:typeof body?.status==='string'?body.status.slice(0,40):null,revision:Number.isSafeInteger(body?.revision)?body.revision:null})).catch(()=>trace({phase:'result-unreadable',path})));
+      }
+    };
+    const traceFailed=request=>{const path=trackedPath(request);if(path)trace({phase:'request-failed',path});};
+    const traceDialog=dialog=>{trace({phase:'confirm',type:dialog.type()});return dialog.accept();};
+    reopened.on('request',traceRequest);reopened.on('response',traceResponse);reopened.on('requestfailed',traceFailed);
+    try{
+      reopened.once('dialog',traceDialog);await edit('formalEditDelete').click();
+      await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+      assert.equal((await scheduleRef.child(linked.id).get()).val(),null);assert.equal((await tombstoneRef.child(linked.id).get()).val(),4);
+    }catch(error){
+      await Promise.allSettled(pendingTrace);
+      const record=(await scheduleRef.child(linked.id).get()).val(),tombstone=(await tombstoneRef.child(linked.id).get()).val();
+      const dom=await reopened.evaluate(()=>{
+        const el=id=>document.getElementById(id);
+        return {privateHidden:el('privatePanel')?.hidden,editorHidden:el('formalEditForm')?.hidden,editorBusy:el('formalEditForm')?.getAttribute('aria-busy'),editStatus:el('formalEditStatus')?.textContent?.slice(0,180),boardStatus:el('formalBoardStatus')?.textContent?.slice(0,120),retryLabel:el('formalEditSave')?.textContent?.slice(0,40),deleteDisabled:el('formalEditDelete')?.disabled};
+      });
+      console.log('FORMAL_ORIGIN_SCHEDULE_DELETE_DIAGNOSTIC '+JSON.stringify({trace:deletionTrace,dom,recordExists:record!==null,recordRevision:record?.revision??null,linkEmpty:record?.relatedTaskId==='',tombstone:Number.isSafeInteger(tombstone)?tombstone:null}));
+      throw error;
+    }finally{
+      reopened.off('dialog',traceDialog);reopened.off('request',traceRequest);reopened.off('response',traceResponse);reopened.off('requestfailed',traceFailed);
+    }
     assert.deepEqual((await scheduleRoom.child('shared/tasks/sample').get()).val(),taskBeforeRelation);
     console.log('FORMAL_ORIGIN_SCHEDULE_RELATION_BROWSER_EMULATOR_PASSED: demo only');
     // Actual full task editor and one composite write. Keep all synthetic
