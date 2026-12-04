@@ -8,6 +8,16 @@ export function installFormalUiFixture(win=window){
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
   const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
   const schedules=[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}];
+  const scheduleRelationValid=command=>{
+    const row=command.kind==='update'||command.kind==='delete'?schedules.find(item=>item.id===command.scheduleId):null;
+    const original=row?.editor?.relatedTaskId??'';
+    if(command.kind==='delete')return !original;
+    if(original&&!tasks.some(task=>task.id===original))return false;
+    if(!Object.hasOwn(command,'relation'))return true;
+    const selected=command.relation;
+    return selected&&Object.keys(selected).length===2&&Object.hasOwn(selected,'taskId')&&Object.hasOwn(selected,'expectedTaskRevision')&&
+      (selected.taskId===''?selected.expectedTaskRevision===null:tasks.some(task=>task.id===selected.taskId&&task.revision===selected.expectedTaskRevision));
+  };
   const scheduleReviews=[],scheduleDeletionReviews=[];let scheduleDeletionReview={status:'ok',review:{status:'eligible'}},scheduleOptions=null,scheduleReview={status:'ok',review:{status:'clear',conflicts:[]}},reviewHeld=null;
   const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true,completedDay=null,completedDrop=true;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
@@ -44,14 +54,15 @@ export function installFormalUiFixture(win=window){
     async reviewSchedule(scope,intent,current){
       scheduleReviews.push({uid:scope.uid,intent:structuredClone(intent)});
       const held=reviewHeld;if(held)await held.promise;
-      return scope.canWriteShared&&current()?structuredClone(scheduleReview):{status:'unavailable'};
+      if(!scope.canWriteShared||!current())return {status:'unavailable'};
+      return scheduleRelationValid(intent)?structuredClone(scheduleReview):{status:'conflict'};
     },
     async reviewScheduleDeletion(scope,intent,current){
       scheduleDeletionReviews.push({uid:scope.uid,intent:structuredClone(intent)});
       const held=reviewHeld;if(held)await held.promise;
       if(!scope.canWriteShared||!current())return {status:'unavailable'};
       const row=schedules.find(item=>item.id===intent.scheduleId);
-      if(!row?.editor||row.editor.revision!==intent.expectedRevision)return {status:'conflict'};
+      if(!row?.editor||row.editor.revision!==intent.expectedRevision||!scheduleRelationValid(intent))return {status:'conflict'};
       return structuredClone(scheduleDeletionReview);
     },
     makeRequestId:()=> 'fixture-'+(++nextRequest),
@@ -68,15 +79,17 @@ export function installFormalUiFixture(win=window){
         Object.assign(row,{title:command.title,description:command.description,revision:row.revision+1});result={status:'updated',taskKey:row.id,revision:row.revision};
       }else if(route==='schedule-write'){
         if(!scope.canWriteShared||scope.role==='viewer')return {status:'forbidden'};
+        if(!scheduleRelationValid(command))return {status:'conflict'};
         const {title,startAt,endAt,location,memo}=command;
         if(command.kind==='create'){
           const id='formalSchedule_'+Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.uid,command.requestId])))),byte=>byte.toString(16).padStart(2,'0')).join('');
-          schedules.push({id,title,startAt,endAt,editor:{revision:1,assignee:command.assignment?.assignee??scope.displayName,category:command.assignment?.category??'その他',location,memo}});
+          schedules.push({id,title,startAt,endAt,editor:{revision:1,assignee:command.assignment?.assignee??scope.displayName,category:command.assignment?.category??'その他',location,memo,...(command.relation?.taskId?{relatedTaskId:command.relation.taskId}:{})}});
           result={status:'applied',scheduleId:id,revision:1};
         }else if(command.kind==='update'){
           const row=schedules.find(r=>r.id===command.scheduleId);
           if(!row?.editor||row.editor.revision!==command.expectedRevision)return {status:'conflict'};
           Object.assign(row,{title,startAt,endAt});Object.assign(row.editor,{location,memo,...(command.assignment??{}),revision:row.editor.revision+1});
+          if(command.relation){if(command.relation.taskId)row.editor.relatedTaskId=command.relation.taskId;else delete row.editor.relatedTaskId;}
           result={status:'applied',scheduleId:row.id,revision:row.editor.revision};
         }else if(command.kind==='delete'){
           const row=schedules.find(item=>item.id===command.scheduleId);
@@ -158,6 +171,9 @@ export function installFormalUiFixture(win=window){
   });
   authChanged(null);connectionChanged(true);
   return {calls,boardReads,writes,view,scheduleReviews,scheduleDeletionReviews,setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
+  seedRelationTasks(){tasks.push({id:'task-b',title:'Second shared task',description:'Keep',revision:7});},
+  updateRelationTaskRemotely(){const row=tasks.find(task=>task.id==='task-b');row.revision++;},
+  seedLinkedSchedule(){schedules.push({id:'formalSchedule_'+'b'.repeat(64),title:'Editable linked schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo',relatedTaskId:'task-a'}});},
   pauseScheduleReview(){let release;const promise=new Promise(r=>release=r);reviewHeld={promise,release};},resumeScheduleReview(){reviewHeld?.release();reviewHeld=null;},seedScheduleEditors(){
     schedules.push({id:'canonical-schedule',title:'Canonical schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}},
       {id:'linked-schedule',title:'Linked schedule',startAt:'2026-12-31T18:00:00.000Z',endAt:'2026-12-31T19:00:00.000Z'},
