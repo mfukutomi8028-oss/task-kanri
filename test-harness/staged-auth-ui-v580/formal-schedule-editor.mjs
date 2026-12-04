@@ -106,3 +106,24 @@ export async function prepareScheduleSubmission({scope,intent,isCurrent,reviewSc
     return accepted===true?{status:'ready',intent:Object.freeze({...command,overlapApproval:review.confirmation})}:{status:'cancelled'};
   }catch{return {status:'unavailable'};}
 }
+
+// A staged ID is a UI filter, not proof of provenance or delete eligibility.
+export const mayRequestScheduleDelete=row=>typeof row?.id==='string'&&/^formalSchedule_[0-9a-f]{64}$/.test(row.id)&&Boolean(scheduleEditorDraft(row));
+export async function prepareScheduleDeletion({scope,intent,row,isCurrent,reviewScheduleDeletion,confirmDeletion}){
+  try{
+    if(scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role))return {status:'forbidden'};
+    if(typeof isCurrent!=='function'||!isCurrent())return {status:'stale'};
+    const draft=scheduleEditorDraft(row);
+    if(!mayRequestScheduleDelete(row)||!exact(intent,['kind','requestId','scheduleId','expectedRevision'])||intent.kind!=='delete'||intent.scheduleId!==row.id||intent.expectedRevision!==draft.revision||typeof intent.requestId!=='string'||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(intent.requestId)||['constructor','prototype','__proto__'].includes(intent.requestId))return {status:'invalid-request'};
+    if(typeof reviewScheduleDeletion!=='function'||typeof confirmDeletion!=='function')return {status:'unavailable'};
+    const command=Object.freeze({...intent});
+    const message='\u4ee5\u4e0b\u306e\u4fdd\u5b58\u6e08\u307f\u306e\u4e88\u5b9a\u3092\u524a\u9664\u3057\u307e\u3059\u304b\uff1f\n\n'+draft.title+' / '+draft.assignee+'\n'+draft.startLocal.replace('T',' ')+' - '+draft.endLocal.replace('T',' ')+' JST\n\n\u672a\u4fdd\u5b58\u306e\u7de8\u96c6\u5185\u5bb9\u306f\u53cd\u6620\u3055\u308c\u307e\u305b\u3093\u3002';
+    const response=await reviewScheduleDeletion(scope,command,isCurrent);
+    if(!isCurrent())return {status:'stale'};
+    if(response?.status!=='ok')return exact(response,['status'])&&['conflict','forbidden','unauthenticated','unavailable','invalid-request'].includes(response.status)?{status:response.status}:{status:'unavailable'};
+    if(!exact(response,['status','review'])||!exact(response.review,['status'])||response.review.status!=='eligible')return {status:'unavailable'};
+    const accepted=confirmDeletion(message);
+    if(!isCurrent())return {status:'stale'};
+    return accepted===true?{status:'ready',intent:command}:{status:'cancelled'};
+  }catch{return {status:'unavailable'};}
+}
