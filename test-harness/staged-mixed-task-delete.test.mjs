@@ -109,3 +109,26 @@ test('a missing child schedule receipt invalidates the parent retry',()=>{
  const children=Object.keys(entries).filter(k=>k.startsWith('taskUnlink_'));assert.equal(children.length,1);delete entries[children[0]];
  deny(r,i);
 });
+
+test('deletes a task with more than 50 complete knowledge lifecycles and preserves the oldest exact retries',()=>{
+ const f=setup({knowledge:false});let room=f.room,oldest,oldestUnlink,oldestId;
+ for(let i=1;i<=60;i++){
+  const create={kind:'create',requestId:'cycleCreate'+i,taskKey:f.taskKey,expectedTaskRevision:2*i-1,values};
+  const created=commit(knowledgePlan,room,create,actor(admin,time+2*i));
+  const unlink={kind:'unlink',requestId:'cycleUnlink'+i,taskKey:f.taskKey,expectedTaskRevision:2*i,knowledgeId:created.knowledgeId,expectedKnowledgeRevision:1};
+  room=commit(knowledgePlan,created.room,unlink,actor(scope,time+2*i+1)).room;
+  if(i===1){oldest=create;oldestUnlink=unlink;oldestId=created.knowledgeId;}
+ }
+ const create={kind:'create',requestId:'lastCreate',taskKey:f.taskKey,expectedTaskRevision:121,values};
+ const created=commit(knowledgePlan,room,create,actor(admin,time+122));room=created.room;
+ const plain={...f.plain,expectedRevision:122},r=review(room,plain);
+ assert.equal(r.status,'eligible');assert.deepEqual(r.knowledge,[{id:created.knowledgeId,title:'Guide',revision:1}]);
+ const cmd={...plain,effectsApproval:r.confirmation},deleted=write(room,cmd);assert.equal(deleted.action,'commit',deleted.reason);assert.equal(deleted.revision,124);
+ const next=deleted.room;assert.equal(Object.hasOwn(next.shared.tasks,f.taskKey),false);assert.equal(Object.hasOwn(next.shared.knowledge,created.knowledgeId),false);
+ assert.equal(next.shared.schedules[f.scheduleId].relatedTaskId,'');assert.deepEqual(next.personal,f.room.personal);
+ assert.equal(Object.keys(next.operations.knowledgeTombstones).length,61);
+ assert.deepEqual(write(next,cmd),{action:'replayed',taskKey:f.taskKey,revision:124});
+ assert.deepEqual(invoke(knowledgePlan,next,oldest,actor(admin)),{action:'replayed',taskKey:f.taskKey,taskRevision:2,knowledgeId:oldestId,knowledgeRevision:1});
+ assert.deepEqual(invoke(knowledgePlan,next,oldestUnlink,actor(scope)),{action:'replayed',taskKey:f.taskKey,taskRevision:3,knowledgeId:oldestId,knowledgeRevision:2});
+ const corrupt=structuredClone(next);delete corrupt.operations.knowledgeWrites.admin.cycleCreate1;deny(corrupt,cmd);
+});

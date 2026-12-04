@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planStagedKnowledgeLifecycle as plan} from '../security/staged-knowledge-lifecycle.mjs';
+import {planStagedKnowledgeLifecycle as plan,projectStagedKnowledgeEditor as projectDetail} from '../security/staged-knowledge-lifecycle.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const taskKey='formalTask_'+hash(['alice','taskA']);
 const now=1796263200000,actor={uid:'alice',roomId:'room-a',now:now+100};
@@ -236,16 +236,31 @@ test('preflight evidence binds selected body and historical receipts, not object
  const reorder=value=>Array.isArray(value)?value.map(reorder):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).reverse().map(k=>[k,reorder(value[k])])):value;
  assert.deepEqual(reviewEffects(reorder(first)),reviewEffects(first));
 });
-test('preflight bounds historical chain count without silently ignoring over-limit effects',()=>{
- let r=fixture();
- for(let i=1;i<=51;i++){
+test('preflight checks every historical chain beyond the former 50-chain cap and permits new creation',()=>{
+ let r=fixture(),firstId;
+ for(let i=1;i<=64;i++){
   const c=plan(r,{...intent,requestId:'cycleCreate'+i,expectedTaskRevision:2*i-1},{...actor,now:actor.now+2*i});
-  assert.equal(c.action,'commit',c.reason);
+  assert.equal(c.action,'commit',c.reason);if(i===1)firstId=c.knowledgeId;
   const u=plan(c.room,{...remove,requestId:'cycleUnlink'+i,knowledgeId:c.knowledgeId,expectedTaskRevision:2*i,expectedKnowledgeRevision:1},{...actor,now:actor.now+2*i+1});
   assert.equal(u.action,'commit',u.reason);r=u.room;
-  if(i===50)assert.equal(reviewEffects(r).status,'reviewed');
+  if(i===50)assert.deepEqual(reviewEffects(r),{status:'reviewed',knowledge:[],evidenceDigest:'3f4a79b45eae00be638220667ea13e59b685903612d95fe3c0b4fd1db0612743'});
  }
- assert.deepEqual(reviewEffects(r),{status:'conflict'});
+ const expected=reviewEffects(r);assert.equal(expected.status,'reviewed');assert.deepEqual(expected.knowledge,[]);
+ const query={taskKey,expectedTaskRevision:129};
+ assert.deepEqual(projectDetail(r,query,reviewScope),{status:'ok',detail:{taskKey,taskRevision:129,knowledge:null,actions:['create']}});
+ const live=commit(r,{...intent,requestId:'after64',expectedTaskRevision:129},{...actor,now:actor.now+130});
+ const reviewed=reviewEffects(live.room);assert.equal(reviewed.status,'reviewed');assert.deepEqual(reviewed.knowledge,[{id:live.knowledgeId,title:'Guide',revision:1}]);
+ assert.notEqual(reviewed.evidenceDigest,expected.evidenceDigest);
+ // Early and late receipts are all checked, including a collision in another task.
+ for(const patch of [s=>s.operations.knowledgeWrites.alice.cycleCreate1.rowDigest='0'.repeat(64),s=>delete s.operations.knowledgeTombstones[firstId],s=>s.operations.knowledgeWrites.admin={unknown:{...s.operations.knowledgeWrites.alice.cycleCreate1,taskKey:'other',authorUid:'admin'}},s=>s.operations.knowledgeWrites.alice.cycleUnlink64.chainDigest='0'.repeat(64),s=>s.personal.bob.reminders.other.note='prefix '+firstId+' suffix',s=>s.personal.bob.reminders.other['prefix '+firstId]=true,s=>s.operations.knowledgeWrites.alice.cycleCreate1.extra=firstId,s=>s.shared.knowledge[live.knowledgeId].summary='Reference '+firstId]){
+  const changed=structuredClone(live.room);patch(changed);assert.deepEqual(reviewEffects(changed),{status:'conflict'});
+ }
+ // A fully proven live record can itself contain a historical ID. The
+ // historical scan must inspect it, not the simulated live-row removal.
+ const referenced=commit(r,{...intent,requestId:'after64WithReference',expectedTaskRevision:129,values:{...values,summary:'Reference '+firstId}},{...actor,now:actor.now+130});
+ assert.deepEqual(reviewEffects(referenced.room),{status:'conflict'});
+ const reordered=JSON.parse(JSON.stringify(live.room));reordered.operations.knowledgeWrites.alice=Object.fromEntries(Object.entries(reordered.operations.knowledgeWrites.alice).reverse());
+ assert.deepEqual(reviewEffects(reordered),reviewed);
 });
 
 const {prepareStagedTaskKnowledgeRemoval:prepareRemoval}=await import('../security/staged-knowledge-lifecycle.mjs');

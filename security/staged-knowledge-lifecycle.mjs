@@ -15,7 +15,6 @@ const contentKeys=['title','summary','symptom','action','checkpoint'];
 // The live chain has a separate terminal slot; an edit cannot consume it.
 const MAX_LIVE_KNOWLEDGE_RECEIPTS=500;
 const MAX_TERMINAL_KNOWLEDGE_RECEIPTS=MAX_LIVE_KNOWLEDGE_RECEIPTS+1;
-const MAX_TASK_KNOWLEDGE_CHAINS=50;
 const MAX_ROOM_KNOWLEDGE_ROWS=500;
 const taskStatuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
 const rowProof=row=>hash(['knowledge-row-v1',row.id,row.taskId,row.author,row.revision,row.createdAt,...contentKeys.map(k=>row[k])]);
@@ -37,13 +36,11 @@ function commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeI
 const canonicalReceipt=r=>Object.keys(r).sort().map(k=>[k,r[k]]);
 const chainDigest=chain=>hash(['knowledge-chain-v1',chain.map(({uid,requestId,r,author})=>[uid,requestId,canonicalReceipt(r),author])]);
 const terminalDigest=({uid,requestId,r})=>hash(['knowledge-terminal-v1',uid,requestId,canonicalReceipt(r)]);
-function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId){
- const deleted=tomb!==null;
- if(deleted?row!==null||!exact(tomb,['taskKey','taskRevision','knowledgeRevision','receiptDigest'])||tomb.taskKey!==taskKey||!positive(tomb.taskRevision)||!positive(tomb.knowledgeRevision)||!hex(tomb.receiptDigest):!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return null;
- const revision=deleted?tomb.knowledgeRevision:row.revision;
- const maxReceipts=deleted?MAX_TERMINAL_KNOWLEDGE_RECEIPTS:MAX_LIVE_KNOWLEDGE_RECEIPTS;
- if(revision>maxReceipts)return null;
- const chain=[],activity=new Map();
+// Index the bounded snapshot once for all selected knowledge IDs. Keep receipts
+// with the selected ID even if their task key is different: proof must reject
+// cross-task collisions rather than silently filter them out.
+function indexKnowledgeEvidence(task,ledger,selected){
+ const activity=new Map(),receipts=new Map();
  for(const [index,item] of task.history.entries()){
   if(!record(item)||typeof item.id!=='string')continue;
   if(activity.has(item.id))activity.set(item.id,null);else activity.set(item.id,{item,index});
@@ -51,13 +48,27 @@ function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId){
  for(const [uid,entries] of Object.entries(ledger)){
   if(!safeKey(uid)||!record(entries))return null;
   for(const [requestId,r] of Object.entries(entries)){
-   if(!record(r)||r.knowledgeId!==knowledgeId)continue;
-   if(!safeKey(requestId)||!['create','edit','unlink'].includes(r.kind)||!exact(r,r.kind==='create'?receiptKeys:r.kind==='edit'?editReceiptKeys:unlinkReceiptKeys)||r.taskKey!==taskKey||r.authorUid!==uid||!positive(r.taskRevision)||r.taskRevision>task.revision||!positive(r.knowledgeRevision)||!positive(r.committedAt)||!hex(r.digest)||!hex(r.rowDigest))return null;
-   if(r.kind!=='create'&&!label(r.authorName)||r.kind==='edit'&&!hex(r.previousRowDigest)||r.kind==='unlink'&&!hex(r.chainDigest))return null;
-   const hit=activity.get(historyId(r.kind,uid,requestId)),item=hit?.item;
-   if(!exact(item,['id','author','text','createdAt'])||!label(item.author)||(r.kind!=='create'&&item.author!==r.authorName)||item.text!==historyText(r.kind)||item.createdAt!==r.committedAt)return null;
-   chain.push({uid,requestId,r,index:hit.index,author:item.author});if(chain.length>maxReceipts)return null;
+   if(!record(r)||!selected.has(r.knowledgeId))continue;
+   if(!receipts.has(r.knowledgeId))receipts.set(r.knowledgeId,[]);
+   receipts.get(r.knowledgeId).push({uid,requestId,r});
   }
+ }
+ return {activity,receipts};
+}
+function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId,indexed=null){
+ const deleted=tomb!==null;
+ if(deleted?row!==null||!exact(tomb,['taskKey','taskRevision','knowledgeRevision','receiptDigest'])||tomb.taskKey!==taskKey||!positive(tomb.taskRevision)||!positive(tomb.knowledgeRevision)||!hex(tomb.receiptDigest):!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return null;
+ const revision=deleted?tomb.knowledgeRevision:row.revision;
+ const maxReceipts=deleted?MAX_TERMINAL_KNOWLEDGE_RECEIPTS:MAX_LIVE_KNOWLEDGE_RECEIPTS;
+ if(revision>maxReceipts)return null;
+ const evidence=indexed??indexKnowledgeEvidence(task,ledger,new Set([knowledgeId]));if(!evidence)return null;
+ const {activity,receipts}=evidence,chain=[];
+ for(const {uid,requestId,r} of receipts.get(knowledgeId)??[]){
+  if(!safeKey(requestId)||!['create','edit','unlink'].includes(r.kind)||!exact(r,r.kind==='create'?receiptKeys:r.kind==='edit'?editReceiptKeys:unlinkReceiptKeys)||r.taskKey!==taskKey||r.authorUid!==uid||!positive(r.taskRevision)||r.taskRevision>task.revision||!positive(r.knowledgeRevision)||!positive(r.committedAt)||!hex(r.digest)||!hex(r.rowDigest))return null;
+  if(r.kind!=='create'&&!label(r.authorName)||r.kind==='edit'&&!hex(r.previousRowDigest)||r.kind==='unlink'&&!hex(r.chainDigest))return null;
+  const hit=activity.get(historyId(r.kind,uid,requestId)),item=hit?.item;
+  if(!exact(item,['id','author','text','createdAt'])||!label(item.author)||(r.kind!=='create'&&item.author!==r.authorName)||item.text!==historyText(r.kind)||item.createdAt!==r.committedAt)return null;
+  chain.push({uid,requestId,r,index:hit.index,author:item.author});if(chain.length>maxReceipts)return null;
  }
  chain.sort((a,b)=>a.r.knowledgeRevision-b.r.knowledgeRevision);
  if(chain.length!==revision||!chain.length)return null;
@@ -82,22 +93,38 @@ function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId){
 
 // Permit only exact proven ledger reference fields and the selected tombstone
 // key; do not skip whole collections or any contents within those records.
-function residualReference(room,id,proof){
+function residualReferencePaths(id,proof){
  const allowed=new Set(proof.chain.map(({uid,requestId})=>JSON.stringify(['operations','knowledgeWrites',uid,requestId,'knowledgeId'])));
  allowed.add(JSON.stringify(['operations','knowledgeTombstones',id]));
- const result=inspectRoom(room,id,allowed);return !result||result.found;
+ return allowed;
+}
+function residualReference(room,id,proof){
+ const result=inspectRoom(room,id,residualReferencePaths(id,proof));return !result||result.found;
 }
 
 // Bounded JSON traversal also detects any preexisting exact key/value reference
 // to a newly generated knowledge ID, including private and unknown collections.
 // The limit is post-read, not a network allocation or external-reference proof.
-function inspectRoom(room,id,allowed=null){
+function inspectRoom(room,id,allowed=null,historical=null){
  const stack=[[room,0,[]]],maxNodes=100000,maxBytes=2097152;let nodes=0,bytes=0,found=false;
  const charge=s=>{bytes+=Buffer.byteLength(s,'utf8');return bytes<=maxBytes;};
+ const referenced=(value,path)=>{
+  if(historical){
+   if(typeof value!=='string'||!value.includes('formalKnowledge_'))return false;
+   // Every canonical ID has a fixed non-hex prefix and 64 lower-case hex
+   // digits. Scan each string once, then check the exact allowed field path
+   // for that ID; embedded references must never receive an exemption.
+   for(const [match] of value.matchAll(/formalKnowledge_[0-9a-f]{64}/g)){
+    if(historical.has(match)&&!(value===match&&historical.get(match).has(JSON.stringify(path))))return true;
+   }
+   return false;
+  }
+  const matches=allowed?typeof value==='string'&&value.includes(id):value===id;
+  return matches&&!(allowed&&value===id&&allowed.has(JSON.stringify(path)));
+ };
  while(stack.length){
   const [value,depth,path]=stack.pop();if(++nodes>maxNodes||depth>64)return null;
-  const matches=v=>allowed?typeof v==='string'&&v.includes(id):v===id;
-  if(matches(value)&&!(allowed&&value===id&&allowed.has(JSON.stringify(path))))found=true;
+  if(referenced(value,path))found=true;
   if(value===null||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)||typeof value==='string'){
    if(typeof value==='string'&&value.length>maxBytes||!charge(JSON.stringify(value)))return null;
    continue;
@@ -109,7 +136,7 @@ function inspectRoom(room,id,allowed=null){
    const k=keys[i],p=Object.getOwnPropertyDescriptor(value,k);
    if(!p||!own(p,'value')||array&&k!==String(i))return null;
    const childPath=[...path,k];
-   if(matches(k)&&!(allowed&&k===id&&allowed.has(JSON.stringify(childPath))))found=true;
+   if(referenced(k,childPath))found=true;
    if(!array&&(k.length>maxBytes||!charge(JSON.stringify(k)+':')))return null;
    stack.push([p.value,depth+1,childPath]);
   }
@@ -190,36 +217,39 @@ function collectTaskKnowledgeProofs(room,taskKey,task,roomId,liveId){
   const tasks=map(shared,'tasks'),rows=map(shared,'knowledge'),ledger=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
   if(!tasks||!rows||!ledger||!tombstones||Object.keys(rows).length>MAX_ROOM_KNOWLEDGE_ROWS||Object.entries(rows).some(([id,row])=>!record(row)||row.taskId===taskKey&&id!==liveId))return null;
   const ids=new Set(liveId?[liveId]:[]);
-  // Bound the number of historical chains, in addition to per-chain and room
-  // limits. No inferred history may be silently ignored on an over-limit task.
-  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return ids.size<=MAX_TASK_KNOWLEDGE_CHAINS;};
+  // The bounded room and per-chain proof limits remain. A fixed number of
+  // prior lifecycles must not make an otherwise valid task undeletable.
+  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return true;};
   for(const [actor,entries] of Object.entries(ledger)){
    if(!safeKey(actor)||!record(entries))return null;
    for(const r of Object.values(entries))if(!record(r)||r.taskKey===taskKey&&!addId(r.knowledgeId))return null;
   }
   for(const [id,tomb] of Object.entries(tombstones))if(!record(tomb)||tomb.taskKey===taskKey&&!addId(id))return null;
   if(liveId&&!addId(liveId))return null;
-  const effects=[],evidence=[],activity=[],proofs=new Map(),allowedTaskReferencePaths=[];
+  const indexed=indexKnowledgeEvidence(task,ledger,ids);if(!indexed)return null;
+  const effects=[],evidence=[],activity=[],proofs=new Map(),allowedTaskReferencePaths=[],historical=new Map();
   for(const id of [...ids].sort()){
    const live=id===liveId;
    if(live?own(tombstones,id):own(rows,id)||!own(tombstones,id))return null;
    const row=live?rows[id]:null,tomb=live?null:tombstones[id];
-   const proof=knowledgeProof(row,tomb,id,taskKey,task,ledger,roomId);if(!proof)return null;
+   const proof=knowledgeProof(row,tomb,id,taskKey,task,ledger,roomId,indexed);if(!proof)return null;
    // For a live row simulate only its removal and forward unlink in a discarded
    // snapshot. Historical chains must already be free of residual references.
-   let scan=room;
    if(live){
     const remaining={...rows};delete remaining[id];
-    scan={...room,shared:{...shared,knowledge:remaining,tasks:{...tasks,[taskKey]:{...task,knowledgeId:''}}}};
+    const scan={...room,shared:{...shared,knowledge:remaining,tasks:{...tasks,[taskKey]:{...task,knowledgeId:''}}}};
+    if(residualReference(scan,id,proof))return null;
     effects.push({id,title:row.title,revision:row.revision});
-   }
-   if(residualReference(scan,id,proof))return null;
+   }else historical.set(id,residualReferencePaths(id,proof));
    proofs.set(id,proof);
    for(const {uid,requestId} of proof.chain)allowedTaskReferencePaths.push(['operations','knowledgeWrites',uid,requestId,'taskKey']);
    if(!live)allowedTaskReferencePaths.push(['operations','knowledgeTombstones',id,'taskKey']);
    evidence.push([id,live?'delete':'historical',live?rowProof(row):tomb.receiptDigest,chainDigest(proof.chain)]);
    for(const entry of proof.chain)activity.push({...entry,id});
   }
+  // Check historical references in the ORIGINAL room, including the live row
+  // that the separate live-ID check temporarily removed.
+  if(historical.size){const scan=inspectRoom(room,null,null,historical);if(!scan||scan.found)return null;}
   // Every knowledge activity on this task must be accounted for, and distinct
   // lifecycles must not overlap or have non-increasing task revisions.
   const indexes=new Set(activity.map(entry=>entry.index));
@@ -354,7 +384,7 @@ export function projectStagedKnowledgeEditor(room,intent,scope){
   const rows=room.shared.knowledge??{};
   const selected=result.knowledge[0];
   const knowledge=selected?{id:selected.id,revision:selected.revision,values:Object.fromEntries(contentKeys.map(key=>[key,rows[selected.id][key]]))}:null;
-  const actions=knowledge?(knowledge.revision<MAX_LIVE_KNOWLEDGE_RECEIPTS?['edit','unlink']:['unlink']):Object.keys(rows).length<MAX_ROOM_KNOWLEDGE_ROWS&&result.collected.proofs.size<MAX_TASK_KNOWLEDGE_CHAINS?['create']:[];
+  const actions=knowledge?(knowledge.revision<MAX_LIVE_KNOWLEDGE_RECEIPTS?['edit','unlink']:['unlink']):Object.keys(rows).length<MAX_ROOM_KNOWLEDGE_ROWS?['create']:[];
   return {status:'ok',detail:{taskKey,taskRevision:expectedTaskRevision,knowledge,actions}};
  }catch{return {status:'unreviewed'};}
 }
