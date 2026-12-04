@@ -68,7 +68,6 @@ test('composite creation provenance survives discarded unlink and delete review'
  const result=approved(made.room,{...intent,taskKey:made.taskKey});assert.deepEqual(result.schedules,[{id:sid,title:'Meeting',startAt:'2026-12-04T01:00:00.000Z',endAt:'2026-12-04T02:00:00.000Z',revision:2}]);assert.equal(result.task.id,made.taskKey);
 });
 
-
 const confirmed=(room,request=intent,who=scope)=>({...request,scheduleUnlinkApproval:approved(room,request,who).confirmation});
 function applyDeletion(room,request,who=actor){const before=structuredClone(room),captured=structuredClone(request),result=lifecycle.planStagedTaskLifecycle(room,request,who);assert.deepEqual(room,before);assert.deepEqual(request,captured);return result;}
 const rejects=(room,request,who=actor)=>assert.equal(applyDeletion(room,request,who).action,'deny');
