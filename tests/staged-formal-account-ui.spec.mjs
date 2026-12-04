@@ -633,3 +633,46 @@ test('account switch during schedule deletion review discards late eligibility w
  await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
  await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditDelete')).toBeHidden();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
 });
+
+const linkedScheduleId='formalSchedule_'+'b'.repeat(64);
+async function openLinkedSchedule(page){
+ await page.evaluate(()=>{fixture.seedScheduleEditors();fixture.seedRelationTasks();fixture.seedLinkedSchedule();});
+ await login(page);await bound(page);await openScheduleEditor(page,linkedScheduleId);
+ await expect(el(page,'formalScheduleRelation')).toBeEnabled();
+}
+test('linked schedule editor preserves association and requires explicit change or unlink',async({page})=>{
+ await openLinkedSchedule(page);
+ await expect(el(page,'formalScheduleRelation')).toHaveValue('task-a');await expect(el(page,'formalEditDelete')).toBeHidden();
+ await el(page,'formalEditDetail').fill('Changed memo');await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ expect((await page.evaluate(()=>fixture.writes))[0].intent).not.toHaveProperty('relation');
+ await openScheduleEditor(page,linkedScheduleId);await expect(el(page,'formalScheduleRelation')).toHaveValue('task-a');
+ await el(page,'formalScheduleRelation').selectOption('task-b');await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ await openScheduleEditor(page,linkedScheduleId);await expect(el(page,'formalScheduleRelation')).toHaveValue('task-b');await expect(el(page,'formalEditDelete')).toBeHidden();
+ await el(page,'formalScheduleRelation').selectOption('');await expect(el(page,'formalEditDelete')).toBeHidden();
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleReviews,writes:fixture.writes}));
+ expect(writes).toHaveLength(3);expect(writes[1].intent.relation).toEqual({taskId:'task-b',expectedTaskRevision:7});expect(writes[2].intent.relation).toEqual({taskId:'',expectedTaskRevision:null});expect(writes.map(row=>row.intent)).toEqual(reviews.map(row=>row.intent));
+ await openScheduleEditor(page,linkedScheduleId);await expect(el(page,'formalScheduleRelation')).toHaveValue('');await expect(el(page,'formalEditDelete')).toBeEnabled();
+});
+test('new linked schedule retains exact relation through uncertain retry',async({page})=>{
+ await page.evaluate(()=>fixture.seedRelationTasks());await login(page);await bound(page);await el(page,'formalScheduleAdd').click();
+ await expect(el(page,'formalScheduleRelation')).toHaveValue('');await el(page,'formalScheduleRelation').selectOption('task-b');
+ await el(page,'formalEditText').fill('New linked schedule');await el(page,'formalScheduleStart').fill('2027-01-02T00:00');await el(page,'formalScheduleEnd').fill('2027-01-02T01:00');
+ await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('未確認');
+ await expect(el(page,'formalScheduleRelation')).toBeDisabled();await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleReviews,writes:fixture.writes}));
+ expect(reviews).toHaveLength(1);expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);expect(writes[0].intent.relation).toEqual({taskId:'task-b',expectedTaskRevision:7});expect(writes[0].intent).toEqual(reviews[0].intent);
+ await el(page,'formalScheduleSelect').selectOption({label:'New linked schedule'});await el(page,'formalScheduleEdit').click();await expect(el(page,'formalScheduleRelation')).toHaveValue('task-b');await expect(el(page,'formalEditDelete')).toBeHidden();
+});
+test('changed relation revision after refresh cannot silently rebase or write',async({page})=>{
+ await openLinkedSchedule(page);await el(page,'formalScheduleRelation').selectOption('task-b');
+ await page.evaluate(()=>fixture.updateRelationTaskRemotely());await el(page,'formalBoardReload').click();await expect(el(page,'formalScheduleRelation')).toBeEnabled();await expect(el(page,'formalScheduleRelation')).toHaveValue('task-b');
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('関連タスク');
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);expect(await page.evaluate(()=>fixture.scheduleReviews)).toEqual([]);
+});
+test('scope switch while reviewing relation clears selection DOM and prevents write',async({page})=>{
+ await openLinkedSchedule(page);await el(page,'formalScheduleRelation').selectOption('task-b');
+ await page.evaluate(()=>fixture.pauseScheduleReview());await el(page,'formalEditSave').click();await expect.poll(()=>page.evaluate(()=>fixture.scheduleReviews.length)).toBe(1);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
+ await expect(el(page,'formalScheduleRelation').locator('option')).toHaveCount(0);await expect(el(page,'formalEditForm')).toBeHidden();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
