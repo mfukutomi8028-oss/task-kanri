@@ -171,6 +171,40 @@ try{
     assert.equal((await scheduleRef.child(created.id).get()).val(),null);assert.equal((await tombstoneRef.child(created.id).get()).val(),4);
     assert.deepEqual((await scheduleRef.child('sample-schedule').get()).val(),changed);
     console.log('FORMAL_ORIGIN_SCHEDULE_DELETE_REVIEW_BROWSER_EMULATOR_PASSED: demo only');
+    // Use the actual shared task projection, native selector and trusted
+    // relation-aware review/write. Keep the task unchanged throughout.
+    const taskBeforeRelation=(await scheduleRoom.child('shared/tasks/sample').get()).val();
+    assert.ok(taskBeforeRelation);
+    await expect(edit('formalScheduleAdd')).toBeEnabled({timeout:15000});await edit('formalScheduleAdd').click();
+    await expect(edit('formalScheduleRelation')).toBeEnabled({timeout:15000});
+    await expect(edit('formalScheduleRelation')).toHaveValue('');
+    await edit('formalScheduleRelation').selectOption('sample');
+    await edit('formalEditText').fill('Synthetic browser linked schedule');
+    await edit('formalScheduleStart').fill('2027-01-02T03:00');await edit('formalScheduleEnd').fill('2027-01-02T04:00');
+    await edit('formalEditSave').click();
+    await expect(edit('formalSchedules')).toContainText('Synthetic browser linked schedule',{timeout:15000});
+    const linked=Object.values((await scheduleRef.get()).val()).find(row=>row.title==='Synthetic browser linked schedule');
+    assert.ok(linked);assert.equal(linked.relatedTaskId,'sample');assert.equal(linked.revision,1);
+    await expect(edit('formalScheduleSelect')).toBeEnabled({timeout:15000});
+    await edit('formalScheduleSelect').selectOption(linked.id);await edit('formalScheduleEdit').click();
+    await expect(edit('formalScheduleRelation')).toHaveValue('sample');await expect(edit('formalEditDelete')).toBeHidden();
+    await edit('formalEditDetail').fill('Synthetic linked memo');await edit('formalEditSave').click();
+    await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalScheduleSelect')).toBeEnabled({timeout:15000});
+    const editedLink=(await scheduleRef.child(linked.id).get()).val();
+    assert.equal(editedLink.revision,2);assert.equal(editedLink.relatedTaskId,'sample');assert.equal(editedLink.memo,'Synthetic linked memo');
+    await edit('formalScheduleSelect').selectOption(linked.id);await edit('formalScheduleEdit').click();
+    await expect(edit('formalScheduleRelation')).toBeEnabled({timeout:15000});await expect(edit('formalScheduleRelation')).toHaveValue('sample');
+    await edit('formalScheduleRelation').selectOption('');await expect(edit('formalEditDelete')).toBeHidden();
+    await edit('formalEditSave').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalScheduleSelect')).toBeEnabled({timeout:15000});
+    const unlinked=(await scheduleRef.child(linked.id).get()).val();
+    assert.equal(unlinked.revision,3);assert.equal(unlinked.relatedTaskId,'');assert.equal(unlinked.memo,'Synthetic linked memo');
+    await edit('formalScheduleSelect').selectOption(linked.id);await edit('formalScheduleEdit').click();await expect(edit('formalScheduleRelation')).toHaveValue('');
+    await expect(edit('formalEditDelete')).toBeEnabled();
+    reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
+    await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+    assert.equal((await scheduleRef.child(linked.id).get()).val(),null);assert.equal((await tombstoneRef.child(linked.id).get()).val(),4);
+    assert.deepEqual((await scheduleRoom.child('shared/tasks/sample').get()).val(),taskBeforeRelation);
+    console.log('FORMAL_ORIGIN_SCHEDULE_RELATION_BROWSER_EMULATOR_PASSED: demo only');
   }finally{
     try{await scheduleRef.set(originalSchedules);await receiptRef.set(originalReceipts);await tombstoneRef.set(originalTombstones);await metaRef.set(originalMeta);}finally{await deleteApp(scheduleApp);}
   }
