@@ -125,7 +125,16 @@ export function installFormalUiFixture(win=window){
         }
       }else if(route==='task-lifecycle'){
         if(scope.role==='viewer')return {status:'forbidden'};
-        if(command.kind==='create'){
+        if(command.kind==='create-from-schedule'){
+          const source=schedules.find(row=>row.id===command.scheduleId),values=command.values;
+          if(!source?.editor||source.editor.relatedTaskId||source.editor.revision!==command.expectedScheduleRevision)return {status:'conflict'};
+          if(!scope.canWriteShared||!scheduleOptions?.assignees?.includes(values.assignee)||!scheduleOptions?.categories?.includes(values.category))return {status:'conflict'};
+          const id='formalTask_'+Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.uid,command.requestId])))),byte=>byte.toString(16).padStart(2,'0')).join('');
+          if(tasks.some(row=>row.id===id))return {status:'conflict'};
+          tasks.push({id,title:values.title,description:values.description,revision:1,lifecycleStatus:values.status});
+          source.editor={...source.editor,relatedTaskId:id,revision:source.editor.revision+1};
+          result={status:'applied',taskKey:id,revision:1,scheduleId:source.id,scheduleRevision:source.editor.revision};
+        }else if(command.kind==='create'){
           const id='formalTask_'+command.requestId.split('-').at(-1).padStart(64,'0');
           const row={id,title:command.title,description:command.description,revision:1,lifecycleStatus:'未着手'};
           tasks.push(row);result={status:'applied',taskKey:id,revision:1};
