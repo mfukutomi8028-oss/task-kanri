@@ -114,7 +114,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   const schedules=projectRows(rawSchedules,(id,item)=>{
     if(!validDateTime(item.startAt)||!validDateTime(item.endAt))throw Error('Invalid schedule time');
     const row={...titled(id,item),startAt:item.startAt,endAt:item.endAt};
-    const editor=scope.canWriteShared?projectStagedScheduleEditor(item,id):null;
+    const editor=scope.canWriteShared?projectStagedScheduleEditor(item,id,rawTasks):null;
     return editor?{...row,editor}:row;
   });
   const taskStarts=projectRows(rawStarts,(id,item)=>{
@@ -272,7 +272,13 @@ async function readFormalSchedule({pathname,authorizationHeader,hasBody,contentT
     if(typeof readScheduleSettings!=='function'||(reviewing&&typeof readCollection!=='function'))return json(503,{status:'unavailable'});
     const meta=await readScheduleSettings(scope.roomId);
     const raw=reviewing?await readCollection('roomsV2/'+scope.roomId+'/shared/schedules'):null;
-    result=reviewing?reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope):projectStagedScheduleOptions(meta);
+    // Only association-dependent reviews need an additional shared task read.
+    // The path is derived from the verified scope, never the command's target.
+    const needsTasks=reviewing&&(Object.hasOwn(intent,'relation')||
+      intent.kind==='update'&&plain(raw)&&Object.hasOwn(raw,intent.scheduleId)&&
+      typeof raw[intent.scheduleId]?.relatedTaskId==='string'&&raw[intent.scheduleId].relatedTaskId!=='');
+    const tasks=needsTasks?await readCollection('roomsV2/'+scope.roomId+'/shared/tasks'):undefined;
+    result=reviewing?reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope,tasks):projectStagedScheduleOptions(meta);
   }
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
