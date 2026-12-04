@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createMessagingDeviceAdmin} from './messaging-device-admin-service.mjs';
+import {createFormalMessagingAccess} from './messaging-authorization.mjs';
 import {adminDeadlineMs,withAdminDeadline,AdminDeadlineError} from './messaging-admin-deadline.mjs';
 const production='task-kanri-2ad16',demo='demo-task-kanri-messaging';
 const commands=new Set(['register-person','approve-device','revoke-device']);
@@ -26,8 +27,11 @@ export function deviceAdminProject(projectId,emulator,env){
   if(emulator!==false||projectId!==production||env.FIREBASE_AUTH_EMULATOR_HOST||env.FIREBASE_DATABASE_EMULATOR_HOST)throw new Error('Production target rejected');
   return {projectId,databaseURL:'https://'+production+'-default-rtdb.firebaseio.com'};
 }
-export function createFirebaseMessagingDeviceAdmin({auth,database}={}){
+export function createFirebaseMessagingDeviceAdmin({auth,database,formalAccountProjectId}={}){
   if(typeof auth?.getUser!=='function'||typeof database?.ref!=='function')throw new TypeError('Trusted Firebase Admin SDK required');
+  // Only explicit staged callers select formal mode. The current operator CLI
+  // does not expose a switch or permit approve-account.
+  const formal=formalAccountProjectId===undefined?null:createFormalMessagingAccess({auth,database,expectedProjectId:formalAccountProjectId});
   const roster=({roomId})=>database.ref('messagingRosterV1/'+roomId),binding=({roomId,uid})=>database.ref('messagingAccessV1/'+roomId+'/'+uid);
   async function transact(ref,decide){
     const observer=()=>{};let decision;
@@ -35,7 +39,7 @@ export function createFirebaseMessagingDeviceAdmin({auth,database}={}){
     try{await ref.once('value');const tx=await ref.transaction(current=>{decision=decide(current);return decision.changed===true?decision.value:undefined;},undefined,false);return {decision,committed:tx.committed};}
     finally{ref.off('value',observer);}
   }
-  return createMessagingDeviceAdmin({async lookupUid(uid){try{return await auth.getUser(uid);}catch(error){if(error?.code==='auth/user-not-found')return null;throw error;}},readRoster:async scope=>(await roster(scope).get()).val(),readBinding:async scope=>(await binding(scope).get()).val(),transactRoster:(scope,decide)=>transact(roster(scope),decide),transactBinding:(scope,decide)=>transact(binding(scope),decide)});
+  return createMessagingDeviceAdmin({...(formal?{formalOnly:true,readApprovedAccount:formal.readApprovedAccount}:{}),async lookupUid(uid){try{return await auth.getUser(uid);}catch(error){if(error?.code==='auth/user-not-found')return null;throw error;}},readRoster:async scope=>(await roster(scope).get()).val(),readBinding:async scope=>(await binding(scope).get()).val(),transactRoster:(scope,decide)=>transact(roster(scope),decide),transactBinding:(scope,decide)=>transact(binding(scope),decide)});
 }
 async function main(args){
   if(args.length===1&&args[0]==='new-person-id'){console.log('p_'+randomUUID().replaceAll('-',''));return;}
