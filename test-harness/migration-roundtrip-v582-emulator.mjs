@@ -270,6 +270,11 @@ try {
         assert.deepEqual(b.tasks.map(x=>x.id).sort(),['taskA','taskB']);
         assert.equal(b.tasks.find(x=>x.id==='taskA').readOnlyStatus,'\u696d\u8005\u78ba\u8a8d\u4e2d');
         assert.deepEqual(persisted.internal.meta,baseline.meta);
+        const settingReads=[];
+        const settingResponse=await dispatchFormalPreviewRequest({method:'POST',pathname:'/formal/status-settings',origin,originHeader:origin,authorizationHeader:'Bearer synthetic-token'},{inspect:async()=>({status:'bound',session:scope}),readCollection:async path=>{assert.equal(path,base+'/personal/'+uid+'/statusSettings');settingReads.push(path);return (await db.ref(path).get()).val();}});
+        assert.equal(settingResponse.code,200);
+        assert.deepEqual(settingReads,[base+'/personal/'+uid+'/statusSettings']);
+        assert.deepEqual(JSON.parse(settingResponse.body),{status:'ok',scope,settings:{statuses:baseline.meta.statusesByUser[a?'\u8077\u54e1A':'\u8077\u54e1B']}});
         assert.deepEqual(b.schedules,[{id:'scheduleA',title:'Synthetic current schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z'}]);
         assert.deepEqual(b.knowledge,[{id:'knowledgeA',title:'Synthetic current knowledge'}]);
         assert.deepEqual(b.businessMemos.map(x=>x.id).sort(),['memoA','memoB']);

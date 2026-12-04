@@ -22,6 +22,25 @@ async function send(path,authorizationHeader,intent,status){
 }
 try{
  const alice=await signIn('alice','Demo-Only-A!580'),bob=await signIn('bob','Demo-Only-B!580');
+ // Real Auth bearer, HTTP and RTDB read of the same migrated record shape.
+ const statusBefore=await read('personal');
+ const aRef=room.child('personal/alice/statusSettings'),bRef=room.child('personal/bob/statusSettings');
+ const settingsScope=(uid,role)=>({uid,roomId:'room-a',displayName:uid==='alice'?'\u8077\u54e1A':'\u8077\u54e1B',role,canWriteShared:role==='editor'});
+ const aStatuses=['Private A','\u5b8c\u4e86'],bStatuses=['Private B','\u5b8c\u4e86'];
+ try{
+  assert.deepEqual(await send('status-settings',alice,undefined,200),{status:'ok',scope:settingsScope('alice','editor'),settings:null});
+  await aRef.set({ownerUid:'alice',statuses:aStatuses});await bRef.set({ownerUid:'bob',statuses:bStatuses});
+  const stored=await read('personal');
+  assert.deepEqual(await send('status-settings',alice,undefined,200),{status:'ok',scope:settingsScope('alice','editor'),settings:{statuses:aStatuses}});
+  assert.deepEqual(await send('status-settings',bob,undefined,200),{status:'ok',scope:settingsScope('bob','viewer'),settings:{statuses:bStatuses}});
+  assert.deepEqual(await send('status-settings',alice,{uid:'bob'},400),{status:'invalid-request'});
+  assert.deepEqual(await read('personal'),stored);
+  await aRef.set({ownerUid:'bob',statuses:bStatuses});
+  assert.deepEqual(await send('status-settings',alice,undefined,503),{status:'unavailable'});
+  assert.deepEqual(await send('status-settings',bob,undefined,200),{status:'ok',scope:settingsScope('bob','viewer'),settings:{statuses:bStatuses}});
+ }finally{await aRef.remove();await bRef.remove();}
+ assert.deepEqual(await read('personal'),statusBefore);
+ console.log('FORMAL_ORIGIN_STATUS_SETTINGS_HTTP_EMULATOR_PASSED: demo only');
  const task={taskKey:'sample',expectedRevision:1,requestId:'taskEditA',title:'Synthetic updated task',description:'Synthetic body'};
  const beforeAlice=await read('personal/alice'),beforeBob=await read('personal/bob');
  assert.deepEqual(await send('task-edit',bob,task,403),{status:'forbidden'});
@@ -584,6 +603,7 @@ try{
  // The HTTP gate denies stopped users even when their original token is still
  // present. Then bypass that preflight to test the actual transaction fence.
  await preview.setDemoSuspensionForTest('alice',true);
+ assert.deepEqual(await send('status-settings',alice,undefined,403),{status:'forbidden'});
  const stopped=(await room.get()).val();
  const nextTask={...task,requestId:'nextEditA',expectedRevision:2,title:'Must not save'};
  assert.deepEqual(await send('task-edit',alice,nextTask,403),{status:'forbidden'});

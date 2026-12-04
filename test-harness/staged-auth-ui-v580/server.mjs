@@ -299,7 +299,7 @@ export async function startStagedAuthPreviewV580({formalMode=false,knowledgePrev
               // reviewed leaf collection types and known fixture identities.
               const allowed=[
                 ...['tasks','schedules','knowledge','businessMemos','taskStarts'].map(key=>'roomsV2/'+ROOM+'/shared/'+key),
-                ...USERS.flatMap(user=>['todos','stickyNotes','inbox','reminders'].map(key=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/'+key))
+                ...USERS.flatMap(user=>['todos','stickyNotes','inbox','reminders','statusSettings'].map(key=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/'+key))
               ];
               if(simulateOffline||!allowed.includes(path))throw Error('Collection unavailable');
               return (await getDatabase(app).ref(path).orderByKey().limitToFirst(path.endsWith('/stickyNotes')?201:501).get()).val();
