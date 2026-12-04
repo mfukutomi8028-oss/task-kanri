@@ -12,6 +12,9 @@ const label=value=>typeof value==='string'&&value.length>0&&value.length<=64&&va
 const map=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
 const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(k=>own(value,k));
 const contentKeys=['title','summary','symptom','action','checkpoint'];
+// The live chain has a separate terminal slot; an edit cannot consume it.
+const MAX_LIVE_KNOWLEDGE_RECEIPTS=500;
+const MAX_TERMINAL_KNOWLEDGE_RECEIPTS=MAX_LIVE_KNOWLEDGE_RECEIPTS+1;
 const taskStatuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
 const rowProof=row=>hash(['knowledge-row-v1',row.id,row.taskId,row.author,row.revision,row.createdAt,...contentKeys.map(k=>row[k])]);
 const receiptKeys=['kind','taskKey','taskRevision','knowledgeId','knowledgeRevision','digest','rowDigest','authorUid','committedAt'];
@@ -35,7 +38,9 @@ const terminalDigest=({uid,requestId,r})=>hash(['knowledge-terminal-v1',uid,requ
 function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId){
  const deleted=tomb!==null;
  if(deleted?row!==null||!exact(tomb,['taskKey','taskRevision','knowledgeRevision','receiptDigest'])||tomb.taskKey!==taskKey||!positive(tomb.taskRevision)||!positive(tomb.knowledgeRevision)||!hex(tomb.receiptDigest):!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return null;
- const revision=deleted?tomb.knowledgeRevision:row.revision;if(revision>500)return null;
+ const revision=deleted?tomb.knowledgeRevision:row.revision;
+ const maxReceipts=deleted?MAX_TERMINAL_KNOWLEDGE_RECEIPTS:MAX_LIVE_KNOWLEDGE_RECEIPTS;
+ if(revision>maxReceipts)return null;
  const chain=[],activity=new Map();
  for(const [index,item] of task.history.entries()){
   if(!record(item)||typeof item.id!=='string')continue;
@@ -49,7 +54,7 @@ function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId){
    if(r.kind!=='create'&&!label(r.authorName)||r.kind==='edit'&&!hex(r.previousRowDigest)||r.kind==='unlink'&&!hex(r.chainDigest))return null;
    const hit=activity.get(historyId(r.kind,uid,requestId)),item=hit?.item;
    if(!exact(item,['id','author','text','createdAt'])||!label(item.author)||(r.kind!=='create'&&item.author!==r.authorName)||item.text!==historyText(r.kind)||item.createdAt!==r.committedAt)return null;
-   chain.push({uid,requestId,r,index:hit.index,author:item.author});if(chain.length>500)return null;
+   chain.push({uid,requestId,r,index:hit.index,author:item.author});if(chain.length>maxReceipts)return null;
   }
  }
  chain.sort((a,b)=>a.r.knowledgeRevision-b.r.knowledgeRevision);
@@ -158,7 +163,7 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
   if(before.revision!==expectedTaskRevision||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(kind,uid,requestId)))return deny('unreviewed-task');
   if(creating){
    if(link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=500)return deny('unreviewed-task');
-  }else if(!proof||current.revision!==intent.expectedKnowledgeRevision||proof.chain.length>=500||now<proof.chain.at(-1).r.committedAt||!unlinking&&contentKeys.every(k=>current[k]===values[k]))return deny('unreviewed-knowledge');
+  }else if(!proof||current.revision!==intent.expectedKnowledgeRevision||(!unlinking&&proof.chain.length>=MAX_LIVE_KNOWLEDGE_RECEIPTS)||now<proof.chain.at(-1).r.committedAt||!unlinking&&contentKeys.every(k=>current[k]===values[k]))return deny('unreviewed-knowledge');
   const row=unlinking?null:creating?{...values,id:knowledgeId,taskId:taskKey,author,revision:1,createdAt:now}:{...current,...values,revision:knowledgeRevision};
   if(!unlinking&&!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return deny('unreviewed-knowledge');
   const after={...before,knowledgeId:unlinking?'':knowledgeId,revision:taskRevision,updatedBy:author,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),history:[...before.history,{id:historyId(kind,uid,requestId),author,text:historyText(kind),createdAt:now}]};

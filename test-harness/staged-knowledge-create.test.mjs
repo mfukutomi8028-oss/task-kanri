@@ -148,3 +148,26 @@ test('terminal replay rejects tampering with original creation activity author',
  const r=removed();r.shared.tasks[taskKey].history[1].author='Other';
  rejected(r,remove,remover);rejected(r);rejected(r,edit,admin);
 });
+
+test('reserves a terminal receipt at the live history limit without admitting another edit',()=>{
+ let r=commit().room;
+ // Build the complete history with the real planner, not forged receipts.
+ for(let revision=2;revision<=500;revision++){
+  const command={...edit,requestId:'limitEdit'+revision,expectedTaskRevision:revision,expectedKnowledgeRevision:revision-1,values:{...values,action:'Update '+revision}};
+  const result=plan(r,command,{...actor,now:actor.now+revision});
+  assert.equal(result.action,'commit','revision '+revision+': '+result.reason);
+  r=result.room;
+ }
+ assert.equal(r.shared.knowledge[id].revision,500);
+ assert.equal(r.shared.tasks[taskKey].revision,501);
+ const later={...actor,now:actor.now+501};
+ rejected(r,{...edit,requestId:'overLimit',expectedTaskRevision:501,expectedKnowledgeRevision:500,values:{...values,action:'Too many'}},later);
+ const terminal={...remove,requestId:'limitUnlink',expectedTaskRevision:501,expectedKnowledgeRevision:500};
+ const ended=commit(r,terminal,later).room;
+ assert.equal(Object.hasOwn(ended.shared.knowledge,id),false);
+ assert.equal(ended.shared.tasks[taskKey].knowledgeId,'');
+ assert.equal(ended.shared.tasks[taskKey].revision,502);
+ assert.equal(ended.operations.knowledgeTombstones[id].knowledgeRevision,501);
+ assert.deepEqual(run(ended,terminal,later),{action:'replayed',taskKey,taskRevision:502,knowledgeId:id,knowledgeRevision:501});
+ assert.deepEqual(run(ended),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
+});
