@@ -288,10 +288,81 @@ try{
   await expect(edit('formalStickySelect').locator('option:checked')).toHaveText('Synthetic browser sticky');await expect(edit('formalStickyMoveDown')).toBeDisabled();
   await edit('formalStickyMoveUp').click();await expect(stickyRows).toHaveText(['Synthetic Bob note','Synthetic browser sticky','Synthetic mobile peer'],{timeout:15000});
   await edit('formalBoardReload').click();await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await edit('formalStickyAppearance').click();await expect(edit('formalStickyColor')).toHaveValue('peach');
-  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
-  await expect(stickyRows).toHaveText(['Synthetic Bob note','Synthetic mobile peer'],{timeout:15000});
-  await edit('formalStickySelect').selectOption({label:'Synthetic mobile peer'});await edit('formalStickyEdit').click();reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
-  await expect(edit('formalStickyNotes')).toHaveText('Synthetic Bob note',{timeout:15000});
+  // The list may be refreshed while a mutation ACK is still unresolved.
+  // Never interpret list disappearance alone as a confirmed deletion. Capture
+  // only synthetic operation metadata; do not log tokens, URLs or note bodies.
+  const deleteRoute='**/formal/sticky-write';
+  async function deleteSelectedSticky(expectedRows,{loseAck=false}={}){
+    const id=await edit('formalStickySelect').inputValue(),commands=[],events=[];
+    assert.ok(id);
+    const matching=request=>{
+      if(new URL(request.url()).pathname!=='/formal/sticky-write'||request.method()!=='POST')return false;
+      try{const command=request.postDataJSON();return command?.kind==='delete'&&command.noteId===id;}catch{return false;}
+    };
+    const onRequest=request=>{if(matching(request)){commands.push(request.postDataJSON());events.push('delete-request');}};
+    const onResponse=response=>{const path=new URL(response.url()).pathname;if(matching(response.request()))events.push('delete-http-'+response.status());else if(path==='/formal/access'||path==='/formal/board')events.push(path.slice(8)+'-http-'+response.status());};
+    const onFailed=request=>{if(matching(request))events.push('delete-request-failed');};
+    let injected=false,injectionError=null;
+    const loseResponse=async route=>{
+      if(injected||!matching(route.request()))return route.continue();
+      injected=true;
+      try{
+        // The real server commits first. Only the response to this synthetic
+        // browser is replaced, preserving the actual transaction and receipt.
+        const response=await route.fetch({maxRedirects:0,timeout:5000});
+        assert.equal(response.status(),200);
+        assert.deepEqual(await response.json(),{status:'applied',noteId:id});
+        await route.fulfill({status:503,contentType:'application/json',headers:{'cache-control':'no-store'},body:JSON.stringify({status:'indeterminate',retrySameRequestId:true})});
+      }catch(error){injectionError=error;await route.abort().catch(()=>{});}
+    };
+    const phase=()=>reopened.evaluate(()=>{
+      const byId=id=>document.getElementById(id);
+      if(byId('privatePanel').hidden)return 'locked';
+      if(!byId('formalEditForm').hidden){
+        const save=byId('formalEditSave');
+        return save.textContent==='同じ操作を再試行'&&!save.disabled?'uncertain':'editor-open';
+      }
+      return byId('formalStickySelect').disabled?'list-disabled':'confirmed';
+    });
+    reopened.on('request',onRequest);reopened.on('response',onResponse);reopened.on('requestfailed',onFailed);
+    if(loseAck)await reopened.route(deleteRoute,loseResponse);
+    try{
+      reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
+      let observed;
+      await expect.poll(async()=>{observed=await phase();return observed;},{timeout:15000}).toMatch(/^(confirmed|uncertain)$/);
+      if(injectionError)throw injectionError;
+      if(loseAck){assert.equal(injected,true);assert.equal(observed,'uncertain');}
+      assert.equal(commands.length,1,'exactly one initial deletion command');
+      if(observed==='uncertain'){
+        await expect(edit('formalEditStatus')).toContainText('未確認');
+        await expect(edit('formalStickySelect')).toBeDisabled();
+        // Simulate the documented user action, not an automatic retry or a
+        // fresh delete. Reconcile only the exact historical operation.
+        const retryResponse=reopened.waitForResponse(response=>matching(response.request()),{timeout:15000});
+        await edit('formalEditSave').click();
+        const ack=await retryResponse;
+        assert.equal(ack.status(),200);
+        assert.deepEqual(await ack.json(),{status:'already-applied',noteId:id});
+        assert.equal(commands.length,2);assert.deepEqual(commands[1],commands[0]);
+        console.log('FORMAL_STICKY_DELETE_SAME_REQUEST_REPLAY: '+(loseAck?'injected':'observed')+'; demo only');
+      }
+      await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+      await expect(stickyRows).toHaveText(expectedRows,{timeout:15000});
+      await expect(edit('formalStickySelect')).toBeEnabled({timeout:15000});
+      assert.ok(!(await edit('formalStickySelect').locator('option').evaluateAll(options=>options.map(option=>option.value))).includes(id));
+    }catch(error){
+      // Bound diagnostic output and omit data, credentials and operation IDs.
+      console.log('FORMAL_STICKY_DELETE_DIAGNOSTIC: '+JSON.stringify({phase:await phase().catch(()=> 'unavailable'),events:events.slice(-30),attempts:commands.length,injected}));
+      throw error;
+    }finally{
+      if(loseAck)await reopened.unroute(deleteRoute,loseResponse);
+      reopened.off('request',onRequest);reopened.off('response',onResponse);reopened.off('requestfailed',onFailed);
+    }
+  }
+  await deleteSelectedSticky(['Synthetic Bob note','Synthetic mobile peer']);
+  await edit('formalStickySelect').selectOption({label:'Synthetic mobile peer'});await edit('formalStickyEdit').click();
+  await deleteSelectedSticky(['Synthetic Bob note'],{loseAck:true});
+  console.log('FORMAL_ORIGIN_STICKY_DELETE_LOST_ACK_BROWSER_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_STICKY_LAYOUT_MOBILE_BROWSER_EMULATOR_PASSED: demo only');
   await expect(edit('formalEditDetail')).toHaveValue('');
   console.log('FORMAL_ORIGIN_STICKY_BASIC_BROWSER_EMULATOR_PASSED: demo only');
