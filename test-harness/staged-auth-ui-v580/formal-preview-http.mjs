@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
-import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor,projectStagedScheduleOptions,validStagedScheduleReviewIntent,reviewStagedScheduleIntent} from '../../security/staged-schedule-write.mjs';
+import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor,projectStagedScheduleOptions,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion} from '../../security/staged-schedule-write.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
 // Sticky content supports 512 formatting runs plus up to 2000 UTF-16 units.
@@ -232,20 +232,57 @@ async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit){
 }
 // These read-only routes disclose only the reviewed option/conflict projection,
 // never the full legacy metadata, identity map, private data or receipts.
-async function readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings}){
+// Bound the server-only candidate after retrieval. Never truncate a room:
+// omitting a dependency could produce a false eligibility result.
+function boundedDeletionRoom(room){
+  if(!plain(room))return false;
+  const limit=100000,byteLimit=2097152,stack=[room];let visited=0,bytes=0;
+  while(stack.length){
+    const value=stack.pop();if(++visited>limit)return false;
+    if(typeof value==='string'){if(value.length>byteLimit)return false;bytes+=Buffer.byteLength(value,'utf8');}
+    else if(value===null||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))bytes+=8;
+    else if(plain(value)||Array.isArray(value)){
+      if(Array.isArray(value)&&value.length>limit)return false;
+      for(const key in value){
+        if(!Object.hasOwn(value,key))continue;
+        if(visited+stack.length>=limit||key.length>byteLimit)return false;
+        bytes+=Buffer.byteLength(key,'utf8')+8;if(bytes>byteLimit)return false;
+        stack.push(value[key]);
+      }
+    }else return false;
+    if(bytes>byteLimit)return false;
+  }
+  return true;
+}
+async function readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings,readScheduleDeletionRoom}){
   const reviewing=pathname==='/formal/schedule-review';
-  const intent=reviewing&&hasBody?await readWriteIntent(contentType,bodyStream):null;
-  if(reviewing&&!validStagedScheduleReviewIntent(intent))return json(400,{status:'invalid-request'});
+  const deleting=pathname==='/formal/schedule-delete-review';
+  const intent=(reviewing||deleting)&&hasBody?await readWriteIntent(contentType,bodyStream):null;
+  if(reviewing&&!validStagedScheduleReviewIntent(intent)||deleting&&(!validStagedScheduleIntent(intent)||intent.kind!=='delete'))return json(400,{status:'invalid-request'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
   if(!scope.canWriteShared)return json(403,{status:'forbidden'});
-  if(typeof readScheduleSettings!=='function'||(reviewing&&typeof readCollection!=='function'))return json(503,{status:'unavailable'});
-  const meta=await readScheduleSettings(scope.roomId);
-  const raw=reviewing?await readCollection('roomsV2/'+scope.roomId+'/shared/schedules'):null;
-  const result=reviewing?reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope):projectStagedScheduleOptions(meta);
+  let result;
+  if(deleting){
+    if(typeof readScheduleDeletionRoom!=='function')return json(503,{status:'unavailable'});
+    const room=await readScheduleDeletionRoom(scope.roomId);
+    if(!boundedDeletionRoom(room))return json(503,{status:'unavailable'});
+    result=reviewStagedScheduleDeletion(room,intent,scope);
+  }else{
+    if(typeof readScheduleSettings!=='function'||(reviewing&&typeof readCollection!=='function'))return json(503,{status:'unavailable'});
+    const meta=await readScheduleSettings(scope.roomId);
+    const raw=reviewing?await readCollection('roomsV2/'+scope.roomId+'/shared/schedules'):null;
+    result=reviewing?reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope):projectStagedScheduleOptions(meta);
+  }
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  if(deleting){
+    if(result.status==='forbidden')return json(403,{status:'forbidden'});
+    if(result.status==='conflict')return json(409,{status:'conflict'});
+    if(result.status!=='eligible')return json(503,{status:'unavailable'});
+    return json(200,{status:'ok',scope,review:{status:'eligible'}});
+  }
   if(reviewing&&['unreviewed','conflict'].includes(result.status))return json(409,{status:result.status});
   return json(200,{status:'ok',scope,...(reviewing?{review:result}:{options:result})});
 }
@@ -286,7 +323,7 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     return json(200,{status:result.status,[key]:id,...(sticky?{}:{revision:result.revision})});
   }catch{return uncertain();}
 }
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,readScheduleSettings,now=Date.now}){
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,readScheduleSettings,readScheduleDeletionRoom,now=Date.now}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -297,13 +334,13 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
     }
     return response(200,body,name==='index.html'?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
   }
-  if(method!=='POST'||!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review',...writePaths].includes(pathname))return null;
+  if(method!=='POST'||!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review',...writePaths].includes(pathname))return null;
   if(originHeader!==origin)return json(403,{status:'forbidden'});
-  if(hasBody&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review')return json(400,{status:'invalid-request'});
+  if(hasBody&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review')return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
     if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule});
-    if(pathname==='/formal/schedule-options'||pathname==='/formal/schedule-review')return await readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings});
+    if(pathname==='/formal/schedule-options'||pathname==='/formal/schedule-review'||pathname==='/formal/schedule-delete-review')return await readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings,readScheduleDeletionRoom});
     if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now);
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){
