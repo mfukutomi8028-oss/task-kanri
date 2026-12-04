@@ -46,7 +46,7 @@ test('exact retry returns historical acknowledgement without a second candidate'
 test('corrupt receipt, changed saved knowledge, missing link or history deny replay',()=>{
  for(const change of [r=>r.operations.knowledgeWrites.alice.knowledgeA.digest='bad',r=>r.shared.knowledge[id].action='Changed',r=>delete r.shared.knowledge[id],r=>r.shared.tasks[taskKey].knowledgeId='',r=>r.shared.tasks[taskKey].history.pop(),r=>r.operations.knowledgeTombstones={[id]:2}]){const r=commit().room;change(r);rejected(r);}
 });
-test('rejects unsupported edit/unlink and oversized room without enabling writes',()=>{
+test('rejects unproven edit, unsupported unlink and oversized room',()=>{
  rejected(fixture(),{...intent,kind:'edit',knowledgeId:id,expectedKnowledgeRevision:1});
  const {values:ignored,...base}=intent;rejected(fixture(),{...base,kind:'unlink',knowledgeId:id,expectedKnowledgeRevision:1});
  const r=fixture();r.internal.large='x'.repeat(2097152);rejected(r);
@@ -57,4 +57,49 @@ test('rejects malformed current display name during replay',()=>{
 });
 test('rejects malformed recurrence link fields instead of treating falsy values as empty',()=>{
  for(const patch of [{recurringParentId:null},{nextRecurringTaskId:false},{recurrenceRule:{occurrenceDate:0}}]){const r=fixture();Object.assign(r.shared.tasks[taskKey],patch);rejected(r);}
+});
+
+const admin={uid:'admin',roomId:'room-a',now:actor.now+100};
+const edit={kind:'edit',requestId:'editA',taskKey,expectedTaskRevision:2,knowledgeId:id,expectedKnowledgeRevision:1,values:{...values,action:'Updated'}};
+const second={...edit,requestId:'editB',expectedTaskRevision:3,expectedKnowledgeRevision:2,values:{...values,title:'Revised',action:'Second update'}};
+const edited=()=>commit(commit().room,edit,admin).room;
+test('edits linked staged knowledge as another editor and retains immutable creation metadata',()=>{
+ const old=commit().room,result=commit(old,edit,admin),next=result.room,t=next.shared.tasks[taskKey];
+ assert.deepEqual(next.shared.knowledge[id],{...edit.values,id,taskId:taskKey,author:'Alice',revision:2,createdAt:actor.now});
+ assert.equal(result.taskRevision,3);assert.equal(result.knowledgeRevision,2);assert.equal(t.knowledgeId,id);assert.equal(t.revision,3);assert.equal(t.updatedBy,'Admin');
+ assert.deepEqual(t.history.slice(0,-1),old.shared.tasks[taskKey].history);assert.equal(t.history.at(-1).author,'Admin');
+ assert.deepEqual(next.shared.knowledge.other,old.shared.knowledge.other);assert.deepEqual(next.shared.schedules,old.shared.schedules);assert.deepEqual(next.personal,old.personal);
+ assert.deepEqual(next.operations.knowledgeWrites.alice,old.operations.knowledgeWrites.alice);
+ const r=next.operations.knowledgeWrites.admin.editA;assert.equal(r.previousRowDigest,old.operations.knowledgeWrites.alice.knowledgeA.rowDigest);assert.equal(r.authorName,'Admin');assert.equal(Object.hasOwn(r,'values'),false);
+});
+test('historical create and edit retries do not roll back a later edit',()=>{
+ const first=edited(),r=commit(first,second,{...actor,now:admin.now+1}).room;
+ assert.deepEqual(run(r),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
+ assert.deepEqual(run(r,edit,admin),{action:'replayed',taskKey,taskRevision:3,knowledgeId:id,knowledgeRevision:2});
+ assert.deepEqual(run(r,second),{action:'replayed',taskKey,taskRevision:4,knowledgeId:id,knowledgeRevision:3});
+ assert.equal(r.shared.knowledge[id].action,'Second update');
+ rejected(r,{...edit,values:{...edit.values,action:'Forged'}},admin);
+ rejected(r,edit,{...admin,roomId:'other'});
+});
+test('edit rejects stale task or knowledge revision, no-op, unauthorized actor, and reused request ID',()=>{
+ const r=commit().room;
+ for(const cmd of [{...edit,expectedTaskRevision:1},{...edit,expectedKnowledgeRevision:2},{...edit,values},{...edit,knowledgeId:'other'},{...edit,requestId:'knowledgeA'}])rejected(r,cmd);
+ rejected(r,edit,{...actor,uid:'bob'});const next=edited();rejected(next,edit,{...admin,uid:'bob'});
+ const suspended=structuredClone(next);suspended.internal.identities.admin.suspendedAt=0;rejected(suspended,edit,admin);
+});
+test('edit refuses imported or corrupted knowledge even when both links appear valid',()=>{
+ for(const patch of [r=>delete r.operations.knowledgeWrites.alice.knowledgeA,r=>r.shared.knowledge[id].action='tampered',r=>r.shared.tasks[taskKey].history.pop(),r=>r.shared.tasks.legacy.knowledgeId=id,r=>r.shared.knowledge[id].createdAt++,r=>r.operations.knowledgeTombstones={[id]:2}]){const r=commit().room;patch(r);rejected(r,edit,admin);}
+});
+test('corrupted intermediate receipts or activity deny historical replay and new edit',()=>{
+ const good=commit(edited(),second,{...actor,now:admin.now+1}).room;
+ const next={...second,requestId:'editC',expectedTaskRevision:4,expectedKnowledgeRevision:3,values:{...second.values,action:'Third'}};
+ for(const patch of [r=>delete r.operations.knowledgeWrites.admin.editA,r=>r.operations.knowledgeWrites.admin.editA.previousRowDigest='0'.repeat(64),r=>r.operations.knowledgeWrites.admin.editA.taskRevision=2,r=>r.operations.knowledgeWrites.admin.editA.knowledgeRevision=3,r=>r.shared.tasks[taskKey].history.splice(2,1),r=>r.operations.knowledgeWrites.admin.editA.authorName='Wrong',r=>r.shared.knowledge[id].title='Changed']){
+  const r=structuredClone(good);patch(r);rejected(r);rejected(r,next,{...actor,now:admin.now+2});
+ }
+});
+test('rejects duplicate or reordered knowledge activity in the historical chain',()=>{
+ const original=commit(edited(),second,{...actor,now:admin.now+1}).room;
+ for(const patch of [h=>h.push(h[1]),h=>[h[1],h[2]]=[h[2],h[1]]]){
+  const r=structuredClone(original);patch(r.shared.tasks[taskKey].history);rejected(r);rejected(r,edit,admin);
+ }
 });

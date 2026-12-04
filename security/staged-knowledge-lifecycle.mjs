@@ -1,5 +1,5 @@
-// Isolated, pure candidate planner. Only ordinary staged-task knowledge creation
-// is enabled here. No database call, HTTP route, UI or legacy migration.
+// Isolated, pure candidate planner for ordinary staged-task knowledge creation
+// and editing. No database call, HTTP route, UI or legacy migration.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {validStagedKnowledgeIntent,validStagedKnowledgeRecord,inspectStagedKnowledgeLink} from './staged-knowledge-contract.mjs';
@@ -15,8 +15,50 @@ const contentKeys=['title','summary','symptom','action','checkpoint'];
 const taskStatuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
 const rowProof=row=>hash(['knowledge-row-v1',row.id,row.taskId,row.author,row.revision,row.createdAt,...contentKeys.map(k=>row[k])]);
 const receiptKeys=['kind','taskKey','taskRevision','knowledgeId','knowledgeRevision','digest','rowDigest','authorUid','committedAt'];
-const historyText='タスクをナレッジ化しました。';
-const historyId=(uid,requestId)=>'knowledgeAction_'+hash(['knowledge-create-history-v1',uid,requestId]);
+const editReceiptKeys=[...receiptKeys,'previousRowDigest','authorName'];
+const historyText=kind=>kind==='create'?'タスクをナレッジ化しました。':'ナレッジを更新しました。';
+const historyId=(kind,uid,requestId)=>'knowledgeAction_'+hash(['knowledge-'+kind+'-history-v1',uid,requestId]);
+const createKey=(roomId,uid,requestId)=>'formalKnowledge_'+hash(['knowledge-create-key-v1',roomId,uid,requestId]);
+function commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeId,knowledgeRevision,values){
+ const prefix=['knowledge-'+kind+'-v1',roomId,uid,requestId,taskKey,taskRevision,knowledgeId];
+ // The original create digest deliberately omits knowledgeRevision (always 1).
+ if(kind==='edit')prefix.push(knowledgeRevision);
+ return hash([...prefix,...contentKeys.map(k=>values[k])]);
+}
+
+// Validate the complete live history for this exact knowledge record. Historic
+// content stays out of receipts; each receipt binds its row digest and the edit
+// also binds the preceding row. Only the latest row can be reconstructed until
+// the original command is submitted for replay.
+function liveKnowledgeProof(row,knowledgeId,taskKey,task,ledger,roomId){
+ if(!validStagedKnowledgeRecord(row,knowledgeId,taskKey)||row.revision>500)return null;
+ const chain=[],activity=new Map();
+ for(const [index,item] of task.history.entries()){
+  if(!record(item)||typeof item.id!=='string')continue;
+  if(activity.has(item.id))activity.set(item.id,null);else activity.set(item.id,{item,index});
+ }
+ for(const [uid,entries] of Object.entries(ledger)){
+  if(!safeKey(uid)||!record(entries))return null;
+  for(const [requestId,r] of Object.entries(entries)){
+   if(!record(r)||r.knowledgeId!==knowledgeId)continue;
+   if(!safeKey(requestId)||!['create','edit'].includes(r.kind)||!exact(r,r.kind==='create'?receiptKeys:editReceiptKeys)||r.taskKey!==taskKey||r.authorUid!==uid||!positive(r.taskRevision)||r.taskRevision>task.revision||!positive(r.knowledgeRevision)||!positive(r.committedAt)||!hex(r.digest)||!hex(r.rowDigest))return null;
+   if(r.kind==='edit'&&(!hex(r.previousRowDigest)||!label(r.authorName)))return null;
+   const hit=activity.get(historyId(r.kind,uid,requestId)),item=hit?.item;
+   if(!exact(item,['id','author','text','createdAt'])||item.author!==(r.kind==='create'?row.author:r.authorName)||item.text!==historyText(r.kind)||item.createdAt!==r.committedAt)return null;
+   chain.push({uid,requestId,r,index:hit.index});if(chain.length>500)return null;
+  }
+ }
+ chain.sort((a,b)=>a.r.knowledgeRevision-b.r.knowledgeRevision);
+ if(chain.length!==row.revision)return null;
+ for(let i=0;i<chain.length;i++){
+  const {uid,requestId,r,index}=chain[i],prev=chain[i-1]?.r;
+  if(r.knowledgeRevision!==i+1||index<1||i>0&&index<=chain[i-1].index)return null;
+  if(i===0){if(r.kind!=='create'||createKey(roomId,uid,requestId)!==knowledgeId||r.committedAt!==row.createdAt||r.taskRevision<2)return null;}
+  else if(r.kind!=='edit'||r.previousRowDigest!==prev.rowDigest||r.taskRevision<=prev.taskRevision||r.committedAt<prev.committedAt)return null;
+ }
+ const last=chain.at(-1);if(!last||last.r.rowDigest!==rowProof(row)||last.r.digest!==commandDigest(last.r.kind,roomId,last.uid,last.requestId,taskKey,last.r.taskRevision,knowledgeId,row.revision,row))return null;
+ return chain;
+}
 
 // Bounded JSON traversal also detects any preexisting exact key/value reference
 // to a newly generated knowledge ID, including private and unknown collections.
@@ -67,9 +109,9 @@ function ordinaryTaskProof(task,key,ledger){
 
 export function planStagedKnowledgeLifecycle(room,intent,trusted){
  try{
-  if(!record(room)||!validStagedKnowledgeIntent(intent)||intent.kind!=='create'||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!positive(trusted.now))return deny('invalid-intent');
-  const {uid,roomId,now}=trusted,{taskKey,requestId,expectedTaskRevision,values}=intent;
-  const knowledgeId='formalKnowledge_'+hash(['knowledge-create-key-v1',roomId,uid,requestId]);
+  if(!record(room)||!validStagedKnowledgeIntent(intent)||!['create','edit'].includes(intent.kind)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!positive(trusted.now))return deny('invalid-intent');
+  const {uid,roomId,now}=trusted,{kind,taskKey,requestId,expectedTaskRevision,values}=intent;
+  const creating=kind==='create',knowledgeId=creating?createKey(roomId,uid,requestId):intent.knowledgeId;
   const inspection=inspectRoom(room,knowledgeId);if(!inspection)return deny('unreviewed-room');
   const members=room.access?.members,identities=room.internal?.identities;
   if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid]))return deny('not-authorized');
@@ -77,25 +119,29 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
   const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return deny('room-unavailable');
   const tasks=map(shared,'tasks'),knowledge=map(shared,'knowledge'),taskWrites=map(operations,'taskLifecycleWrites'),taskTombstones=map(operations,'taskLifecycleTombstones'),allWrites=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
   const writes=allWrites&&map(allWrites,uid);if(!tasks||!knowledge||!taskWrites||!taskTombstones||!writes||!tombstones)return deny('room-unavailable');
-  const before=own(tasks,taskKey)?tasks[taskKey]:null,taskRevision=expectedTaskRevision+1;
+  const before=own(tasks,taskKey)?tasks[taskKey]:null,taskRevision=expectedTaskRevision+1,knowledgeRevision=creating?1:intent.expectedKnowledgeRevision+1;
   if(own(taskTombstones,taskKey)||own(tombstones,knowledgeId)||!ordinaryTaskProof(before,taskKey,taskWrites))return deny('unreviewed-task');
-  const link=inspectStagedKnowledgeLink(room,taskKey),digest=hash(['knowledge-create-v1',roomId,uid,requestId,taskKey,taskRevision,knowledgeId,...contentKeys.map(k=>values[k])]);
-  const ack={taskKey,taskRevision,knowledgeId,knowledgeRevision:1};
-  if(own(writes,requestId)){
-   const r=writes[requestId],row=knowledge[knowledgeId];
-   if(!exact(r,receiptKeys)||r.kind!=='create'||r.taskKey!==taskKey||r.taskRevision!==taskRevision||r.knowledgeId!==knowledgeId||r.knowledgeRevision!==1||r.digest!==digest||r.authorUid!==uid||!positive(r.committedAt)||!hex(r.rowDigest)||before.revision<taskRevision||link.status!=='linked'||link.knowledgeId!==knowledgeId||!validStagedKnowledgeRecord(row,knowledgeId,taskKey)||row.revision!==1||row.createdAt!==r.committedAt||rowProof(row)!==r.rowDigest||contentKeys.some(k=>row[k]!==values[k]))return deny('request-id-reused');
-   const entries=before.history.filter(h=>record(h)&&h.id===historyId(uid,requestId));
-   if(entries.length!==1||!exact(entries[0],['id','author','text','createdAt'])||entries[0].author!==row.author||entries[0].text!==historyText||entries[0].createdAt!==r.committedAt)return deny('request-id-reused');
+  const link=inspectStagedKnowledgeLink(room,taskKey),digest=commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeId,knowledgeRevision,values);
+  const ack={taskKey,taskRevision,knowledgeId,knowledgeRevision};
+  const current=own(knowledge,knowledgeId)?knowledge[knowledgeId]:null;
+  const replay=own(writes,requestId);
+  const chain=(!creating||replay)&&link.status==='linked'&&link.knowledgeId===knowledgeId?liveKnowledgeProof(current,knowledgeId,taskKey,before,allWrites,roomId):null;
+  if(replay){
+   const r=writes[requestId];
+   if(!chain||!chain.some(entry=>entry.uid===uid&&entry.requestId===requestId)||r.kind!==kind||r.taskRevision!==taskRevision||r.knowledgeRevision!==knowledgeRevision||r.digest!==digest||rowProof({...current,...values,revision:knowledgeRevision})!==r.rowDigest)return deny('request-id-reused');
    return {action:'replayed',...ack};
   }
-  if(before.revision!==expectedTaskRevision||link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=500||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(uid,requestId)))return deny('unreviewed-task');
-  const row={...values,id:knowledgeId,taskId:taskKey,author,revision:1,createdAt:now};
+  if(before.revision!==expectedTaskRevision||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(kind,uid,requestId)))return deny('unreviewed-task');
+  if(creating){
+   if(link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=500)return deny('unreviewed-task');
+  }else if(!chain||current.revision!==intent.expectedKnowledgeRevision||chain.length>=500||now<chain.at(-1).r.committedAt||contentKeys.every(k=>current[k]===values[k]))return deny('unreviewed-knowledge');
+  const row=creating?{...values,id:knowledgeId,taskId:taskKey,author,revision:1,createdAt:now}:{...current,...values,revision:knowledgeRevision};
   if(!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return deny('unreviewed-knowledge');
-  const after={...before,knowledgeId,revision:taskRevision,updatedBy:author,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),history:[...before.history,{id:historyId(uid,requestId),author,text:historyText,createdAt:now}]};
+  const after={...before,knowledgeId,revision:taskRevision,updatedBy:author,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),history:[...before.history,{id:historyId(kind,uid,requestId),author,text:historyText(kind),createdAt:now}]};
   if(!inspectTaskEditContractV577(before,after,{taskKey,expectedRevision:expectedTaskRevision}).candidateCompatible)return deny('unreviewed-task');
-  const receipt={kind:'create',...ack,digest,rowDigest:rowProof(row),authorUid:uid,committedAt:now};
+  const receipt={kind,...ack,digest,rowDigest:rowProof(row),authorUid:uid,committedAt:now,...(creating?{}:{previousRowDigest:rowProof(current),authorName:author})};
   const candidate={...room,shared:{...shared,tasks:{...tasks,[taskKey]:after},knowledge:{...knowledge,[knowledgeId]:row}},operations:{...operations,knowledgeWrites:{...allWrites,[uid]:{...writes,[requestId]:receipt}}}};
-  if(!inspectRoom(candidate,knowledgeId))return deny('unreviewed-room');
+  if(!inspectRoom(candidate,knowledgeId)||!liveKnowledgeProof(row,knowledgeId,taskKey,after,candidate.operations.knowledgeWrites,roomId))return deny('unreviewed-room');
   return {action:'commit',...ack,room:candidate};
  }catch{return deny('invalid-room-or-intent');}
 }
