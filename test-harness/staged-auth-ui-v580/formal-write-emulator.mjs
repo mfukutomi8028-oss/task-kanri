@@ -226,7 +226,31 @@ try{
   assert.deepEqual(scheduleOldSaved.extension,canonicalSample.extension);assert.equal(scheduleOldSaved.assignee,canonicalSample.assignee);
   assert.equal(scheduleOldSaved.category,canonicalSample.category);assert.equal(scheduleOldSaved.createdBy,canonicalSample.createdBy);
   const scheduleDelete={kind:'delete',requestId:'scheduleDeleteA',scheduleId,expectedRevision:2};
+  const deletionScope={uid:'alice',roomId:'room-a',displayName:'職員A',role:'editor',canWriteShared:true};
+  const eligible={status:'ok',scope:deletionScope,review:{status:'eligible'}};
+  const beforeReview=(await room.get()).val();
+  assert.deepEqual(await send('schedule-delete-review',bob,scheduleDelete,403),{status:'forbidden'});
+  assert.deepEqual(await send('schedule-delete-review',alice,{...scheduleDelete,roomId:'room-b'},400),{status:'invalid-request'});
+  assert.deepEqual(await send('schedule-delete-review',alice,{...scheduleDelete,expectedRevision:1},409),{status:'conflict'});
+  assert.deepEqual(await send('schedule-delete-review',alice,{...scheduleDelete,scheduleId:'sample-schedule'},409),{status:'conflict'});
+  assert.deepEqual(await send('schedule-delete-review',alice,scheduleDelete,200),eligible);
+  assert.deepEqual((await room.get()).val(),beforeReview);
+  // Introduce a synthetic private dependency after eligibility was obtained.
+  // A reviewed command is not permission to skip transaction revalidation.
+  const dependency=room.child('personal/bob/reminders/'+scheduleId);
+  assert.equal((await dependency.get()).val(),null);
+  try{
+    await dependency.set({note:'Synthetic private reference'});
+    const withDependency=(await room.get()).val();
+    assert.deepEqual(await send('schedule-delete-review',alice,scheduleDelete,409),{status:'conflict'});
+    assert.deepEqual(await send('schedule-write',alice,scheduleDelete,409),{status:'conflict'});
+    assert.deepEqual((await room.get()).val(),withDependency);
+  }finally{await dependency.remove();}
+  assert.deepEqual((await room.get()).val(),beforeReview);
+  assert.deepEqual(await send('schedule-delete-review',alice,scheduleDelete,200),eligible);
   assert.deepEqual(await send('schedule-write',alice,scheduleDelete,200),{status:'applied',scheduleId,revision:3});
+  assert.deepEqual(await send('schedule-delete-review',alice,scheduleDelete,409),{status:'conflict'});
+  console.log('FORMAL_ORIGIN_SCHEDULE_DELETE_REVIEW_HTTP_EMULATOR_PASSED: demo only');
   for(const [command,revision] of [[scheduleCreate,1],[scheduleEdit,2],[scheduleDelete,3]])assert.deepEqual(await send('schedule-write',alice,command,200),{status:'already-applied',scheduleId,revision});
   assert.equal(await read(schedulePath),null);assert.equal(await read('operations/scheduleTombstones/'+scheduleId),3);
   assert.ok(!(await readBoard(alice)).schedules.some(row=>row.id===scheduleId));
