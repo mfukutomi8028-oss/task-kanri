@@ -346,22 +346,21 @@ export async function reconfirmTaskDeletion({reviewed,scope,row,isCurrent,review
     return {status:'ready',intent:Object.freeze({...reviewed.command,scheduleUnlinkApproval:reviewed.confirmation})};
   }catch{return {status:'unavailable'};}
 }
-// Keep the existing synchronous native confirmation until its scrollable
-// replacement has been integrated and verified. Both use one review parser.
-export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,confirmDeletion}){
+// One consent path for both standalone and linked task deletion. The initial
+// verified generation may change while the operator reads the scrollable list.
+// After explicit consent, acquire a fresh fenced context for the original
+// command. Never authorize a write from the previous display generation.
+export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,requestConsent,verifiedContext}){
   try{
-    if(typeof confirmDeletion!=='function')return {status:'unavailable'};
+    if(typeof requestConsent!=='function'||typeof verifiedContext!=='function')return {status:'unavailable'};
     const reviewed=await readTaskDeletionImpact({scope,intent,row,isCurrent,reviewTaskDeletion});
     if(reviewed.status!=='reviewed')return reviewed;
-    const {title,schedules}=reviewed.impact;
-    if(schedules.length>20)return {status:'unreviewed'};
-    const lines=schedules.map(item=>JSON.stringify(item.title)+'\n'+item.startLocal.replace('T',' ')+' - '+item.endLocal.replace('T',' ')+' JST');
-    const message='以下の保存済みタスクを削除しますか？\n\n'+JSON.stringify(title)+'\n\n関連付けを解除する予定：'+schedules.length+'件\n'+lines.join('\n\n')+'\n\n予定自体は削除しません。未保存の編集内容は反映されません。';
-    if(message.length>3500)return {status:'unreviewed'};
     if(!isCurrent())return {status:'stale'};
-    const accepted=confirmDeletion(message);
-    if(!isCurrent())return {status:'stale'};
-    return accepted===true?{status:'ready',intent:Object.freeze({...reviewed.command,scheduleUnlinkApproval:reviewed.confirmation})}:{status:'cancelled'};
+    const accepted=await requestConsent(reviewed.impact,reviewed.scope);
+    if(accepted!==true)return {status:'cancelled'};
+    const current=verifiedContext();
+    if(!current||typeof current.isCurrent!=='function'||!current.isCurrent())return {status:'stale'};
+    return await reconfirmTaskDeletion({reviewed,scope:current.scope,row:current.row,isCurrent:current.isCurrent,reviewTaskDeletion});
   }catch{return {status:'unavailable'};}
 }
 
