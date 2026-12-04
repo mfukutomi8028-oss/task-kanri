@@ -66,3 +66,27 @@ export const syntheticEmulatorOptionsV582 = () => ({
   projectId:'demo-task-kanri-v568',
   targetRoomId:'demo-v582-target'
 });
+
+// Later Classic/Origin sticky storage uses encoded display-name partitions,
+// not Auth UIDs. A third user has only sticky notes, and duplicate note IDs
+// in different owner partitions must remain independent.
+const stickySourceRoom='demo-v582-legacy';
+const stickyNoteV582=(ownerUid,text,color)=>({
+  schemaVersion:1,id:'noteShared',ownerUid,roomId:stickySourceRoom,
+  createdAt:1795230000000,updatedAt:1795230000010,
+  content:{text,revision:4,updatedAt:1795230000010,format:{revision:4,runs:[{start:0,end:2,flags:1}]}},
+  appearance:{color,revision:2,updatedAt:1795230000002},
+  layout:{x:52,y:84,width:360,height:240,zIndex:3,page:2,revision:7,updatedAt:1795230000007},
+  mobile:{order:1024,revision:3,updatedAt:1795230000003},futureExtension:{preserve:'synthetic-extra'}
+});
+export function syntheticStickyRoomV582(){
+  const source=syntheticRoomV582();source.meta.users.push('\u8077\u54e1C');
+  source.personalStickyNotes={
+    u_e881b7e593a141:{noteShared:stickyNoteV582('u_e881b7e593a141','\u91cd\u8981\u4e8b\u9805','mint')},
+    u_e881b7e593a142:{noteShared:stickyNoteV582('u_e881b7e593a142','\u78ba\u8a8d\u4e8b\u9805','sky')},
+    u_e881b7e593a143:{noteShared:stickyNoteV582('u_e881b7e593a143','\u500b\u4eba\u4ed8\u7b8b','peach')}
+  };
+  delete source.personalStickyNotes.u_e881b7e593a142.noteShared.layout.page;
+  return source;
+}
+export const syntheticStickyUidMapV582=()=>({...syntheticUidMapV582(),'\u8077\u54e1C':'uidC'});

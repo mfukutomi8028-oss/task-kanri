@@ -1,4 +1,4 @@
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {readApprovedMessagingActor,resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 // Trusted server-side discovery. An index is a candidate list, never a grant.
 // No message bodies, entire room collections, or credentials enter this API.
 import {isConversationId,isMessagingRoomId,isPersonId} from '../workspace-messaging-core.js';
@@ -143,13 +143,13 @@ export function createMessagingDirectoryService({verifyToken,readBinding,readCon
 
 // Keep reconciliation on the server. Index rows are private derived metadata;
 // neither clients nor a caller-supplied person ID can choose the discovery scope.
-export function createFirebaseMessagingDirectoryServices({auth,database}={}){
+export function createFirebaseMessagingDirectoryServices({auth,database,messagingAccess}={}){
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function')throw new TypeError('Firebase Admin adapters required');
   const read=async path=>(await database.ref(path).get()).val();
   const root=roomId=>'messagingV1/'+roomId;
   const indexPath=({roomId,personId})=>root(roomId)+'/directoryIndex/'+personId;
   const readControl=({roomId,conversationId})=>read(root(roomId)+'/control/'+conversationId);
-  const directory=createMessagingDirectoryService({readControl,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+  const directory=createMessagingDirectoryService({readControl,...resolveFirebaseMessagingAccess({auth,database,messagingAccess}),
     readPreferences:({roomId,personId,conversationId,joinedAt})=>read(root(roomId)+'/personal/'+personId+'/'+conversationId+'/'+joinedAt+'/preferences'),
     async readPersonal({roomId,personId,conversationId,joinedAt}){
       const path=root(roomId)+'/personal/'+personId+'/'+conversationId+'/'+joinedAt;
