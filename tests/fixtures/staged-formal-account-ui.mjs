@@ -202,9 +202,11 @@ export function installFormalUiFixture(win=window){
   });
   authChanged(null);connectionChanged(true);
   return {calls,boardReads,writes,view,scheduleReviews,scheduleDeletionReviews,taskDeletionReviews,setTaskDeletionReview(v){taskDeletionReviewOverride=v;},
-  seedTaskDeletionLinks(taskId){
+  seedTaskDeletionLinks(taskId,count=2){
     for(const [id,title,startAt,endAt] of [['dependent-a','Linked meeting','2026-12-04T14:30:12.345Z','2026-12-04T16:15:00.000Z'],['dependent-b','Linked inspection','2026-12-05T01:00:00.000Z','2026-12-05T02:00:00.000Z']])schedules.push({id,title,startAt,endAt,editor:{revision:4,assignee:'Member',category:'Meeting',location:'Room A',memo:'Keep memo',relatedTaskId:taskId}});
+    for(let i=2;i<count;i++)schedules.push({id:'dependent-extra-'+String(i).padStart(2,'0'),title:'Linked schedule '+(i+1),startAt:'2026-12-06T01:00:00.000Z',endAt:'2026-12-06T02:00:00.000Z',editor:{revision:4,assignee:'Member',category:'Meeting',location:'Room A',memo:'Keep memo',relatedTaskId:taskId}});
   },
+  changeTaskDeletionTarget(taskId){const row=tasks.find(item=>item.id===taskId);row.revision++;row.title='Changed target task';},
   changeTaskDeletionLink(){const row=schedules.find(item=>item.id==='dependent-b');row.editor.revision++;row.title='Changed inspection';},
   taskDeletionLinks(){return structuredClone(schedules.filter(item=>item.id.startsWith('dependent-')));},setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
   seedRelationTasks(){tasks.push({id:'task-b',title:'Second shared task',description:'Keep',revision:7});},
