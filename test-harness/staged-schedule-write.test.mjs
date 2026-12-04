@@ -53,3 +53,53 @@ test('only unlinked newly staged schedules may be deleted; tombstone prevents re
 test('unreviewed collection or malformed relevant interval cannot silently allow a time change',()=>{
  const r=room();r.operations.scheduleWrites=[];denied(r,create,'room-unavailable');const q=room();q.shared.schedules.peer={id:'peer',assignee:'Alice',startAt:'bad',endAt:'bad'};denied(q,create,'unreviewed-overlap');
 });
+
+const deleteIntent={kind:'delete',requestId:'deleteReview1',scheduleId:newId,expectedRevision:1};
+const editorScope={uid:'alice',roomId:'room-a',role:'editor',displayName:'Alice',canWriteShared:true};
+const adminScope={uid:'bob',roomId:'room-a',role:'admin',displayName:'Bob',canWriteShared:true};
+const preview=(r,intent=deleteIntent,scope=editorScope)=>{
+ assert.equal(typeof mod.reviewStagedScheduleDeletion,'function','deletion review missing');
+ const before=structuredClone(r),result=mod.reviewStagedScheduleDeletion(r,intent,scope);
+ assert.deepEqual(r,before,'read-only review mutated room');return result;
+};
+test('deletion review is read-only and returns only eligibility for editor and admin',()=>{
+ const r=plan(room(),create).room;
+ for(const scope of [editorScope,adminScope])assert.deepEqual(preview(r,deleteIntent,scope),{status:'eligible'});
+ assert.equal(r.shared.schedules[newId].revision,1);assert.equal(r.operations.scheduleTombstones,undefined);assert.equal(r.operations.scheduleWrites.alice.deleteReview1,undefined);
+});
+test('deletion review rejects stale identity or authority',()=>{
+ const r=plan(room(),create).room;
+ for(const scope of [{...editorScope,role:'admin'},{...editorScope,displayName:'Renamed'},{...editorScope,canWriteShared:false},{...editorScope,uid:'viewer',role:'viewer',displayName:'Viewer'},{...editorScope,uid:'missing'}])assert.deepEqual(preview(r,deleteIntent,scope),{status:'forbidden'});
+ r.internal.identities.alice.suspendedAt=123;assert.deepEqual(preview(r),{status:'forbidden'});
+});
+test('deletion review rejects invalid commands without accepting caller-owned fields',()=>{
+ const r=plan(room(),create).room;
+ for(const intent of [null,create,{...deleteIntent,expectedRevision:-1},{...deleteIntent,uid:'bob'},{...deleteIntent,overlapApproval:'0'.repeat(64)}])assert.deepEqual(preview(r,intent),{status:'unreviewed'});
+});
+test('deletion review denies old, stale, recurring, extended or unproven records',()=>{
+ const r=plan(room(),create).room;
+ assert.deepEqual(preview(r,{...deleteIntent,scheduleId:'old',expectedRevision:4}),{status:'conflict'});
+ assert.deepEqual(preview(r,{...deleteIntent,expectedRevision:0}),{status:'conflict'});
+ for(const patch of [{relatedTaskId:'t'},{recurrenceSeriesId:'series'},{recurrenceDate:'2026-12-04'},{extension:true}]){
+  const next=structuredClone(r);Object.assign(next.shared.schedules[newId],patch);assert.deepEqual(preview(next),{status:'conflict'});
+ }
+ for(const receipt of [null,{...r.operations.scheduleWrites.alice.create1,authorUid:'bob'}]){
+  const next=structuredClone(r);if(receipt)next.operations.scheduleWrites.alice.create1=receipt;else delete next.operations.scheduleWrites.alice.create1;
+  assert.deepEqual(preview(next),{status:'conflict'});
+ }
+});
+test('deletion review hides dependency details including other users private references',()=>{
+ const r=plan(room(),create).room;
+ for(const attach of [next=>{next.shared.tasks.t.scheduleId=newId;},next=>{next.personal.bob={reminders:{[newId]:{note:'private synthetic data'}}};},next=>{next.personal.bob={inbox:{item:{scheduleId:newId}}};}]){
+  const next=structuredClone(r);attach(next);assert.deepEqual(preview(next),{status:'conflict'});
+  denied(next,deleteIntent,'dependent-schedule');
+ }
+});
+test('deletion review is not a reservation and rejects a reused or completed operation',()=>{
+ const r=plan(room(),create).room;
+ assert.deepEqual(preview(r,{...deleteIntent,requestId:create.requestId}),{status:'conflict'});
+ assert.deepEqual(preview(r),{status:'eligible'});
+ const linked=structuredClone(r);linked.shared.tasks.t.scheduleId=newId;denied(linked,deleteIntent,'dependent-schedule');
+ const removed=plan(r,deleteIntent);assert.equal(removed.action,'commit');assert.deepEqual(preview(removed.room),{status:'conflict'});
+ assert.deepEqual(plan(removed.room,deleteIntent),{action:'replayed',scheduleId:newId,revision:2});
+});
