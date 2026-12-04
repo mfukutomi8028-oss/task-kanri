@@ -381,8 +381,12 @@ try{
   // no production route or fault-injection switch is introduced.
   const compositeBefore=(await room.get()).val();
   try{
-   const options=(await send('schedule-options',alice,undefined,200)).options;
-   assert.ok(options?.assignees?.length&&options?.categories?.length);
+   // The earlier selection scenario restored the original empty metadata.
+   // Seed the same reviewed demo choices within this isolated scenario.
+   await metaRef.set(demoMeta);
+   const optionResponse=await send('schedule-options',alice,undefined,200);
+   assert.deepEqual(optionResponse,{status:'ok',scope:{uid:'alice',roomId:'room-a',displayName:'職員A',role:'editor',canWriteShared:true},options:{assignees:['検証ルーム','職員A','職員B'],categories:['会議','その他']}});
+   const options=optionResponse.options;
    const source={...scheduleCreate,requestId:'compositeSourceA',title:'Synthetic task source',startAt:'2027-01-04T00:00:00.000Z',endAt:'2027-01-04T01:00:00.000Z'};
    const made=await send('schedule-write',alice,source,200);
    const sourceId=made.scheduleId,sourcePath='shared/schedules/'+sourceId;
