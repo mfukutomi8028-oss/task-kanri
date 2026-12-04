@@ -144,11 +144,13 @@ test('shared lifecycle creates, completes and reopens with exact displayed revis
 });
 test('staged task deletion requires confirmation and never treats a server conflict as success',async({page})=>{
  await login(page);await bound(page);const key=await addLifecycleTask(page);await openLifecycleState(page,key);
- page.once('dialog',dialog=>dialog.dismiss());await el(page,'formalEditDelete').click();expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+ page.once('dialog',dialog=>dialog.dismiss());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('取り消し');expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
  await page.evaluate(()=>fixture.setWriteResult('conflict'));page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('競合');await expect(el(page,'formalTasks')).toContainText('Synthetic lifecycle task');await expect(el(page,'formalEditSave')).toBeDisabled();
  page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditCancel').click();await page.evaluate(()=>fixture.setWriteResult(null));await openLifecycleState(page,key);
  page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalTasks')).not.toContainText('Synthetic lifecycle task');await expect(el(page,'formalTasks')).toContainText('Shared task');
- expect((await page.evaluate(()=>fixture.writes)).at(-1).intent).toEqual({kind:'delete',requestId:'fixture-3',taskKey:key,expectedRevision:1});
+ const {writes,reviews}=await page.evaluate(()=>({writes:fixture.writes,reviews:fixture.taskDeletionReviews}));
+ const {scheduleUnlinkApproval,...plain}=writes.at(-1).intent;expect(scheduleUnlinkApproval).toMatch(/^[0-9a-f]{64}$/);
+ expect(plain).toEqual({kind:'delete',requestId:'fixture-4',taskKey:key,expectedRevision:1});expect(reviews.map(row=>row.intent.requestId)).toEqual(['fixture-2','fixture-3','fixture-4']);expect(reviews.at(-1).intent).toEqual(plain);
 });
 test('viewer cannot open shared lifecycle operations and legacy tasks remain outside status operations',async({page})=>{
  await login(page);await bound(page);await el(page,'formalTaskSelect').selectOption('task-a');await expect(el(page,'formalTaskStatus')).toBeDisabled();
@@ -722,4 +724,52 @@ test('schedule-to-task account change clears native fields and unsupported sourc
  await expect(el(page,'role')).toHaveText('閲覧者');await expect(el(page,'formalScheduleTaskFields').locator('input,select,option,button')).toHaveCount(0);
  await expect(el(page,'formalEditText')).toHaveValue('');await expect(el(page,'formalEditDetail')).toHaveValue('');await expect(el(page,'formalScheduleTaskAdd')).toBeDisabled();
  expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+
+async function openDependentTaskDeletion(page){
+ await login(page);await bound(page);const key=await addLifecycleTask(page);
+ await page.evaluate(key=>fixture.seedTaskDeletionLinks(key),key);await el(page,'formalBoardReload').click();
+ await expect(el(page,'formalSchedules')).toContainText('Linked inspection');await openLifecycleState(page,key);
+ return key;
+}
+test('task delete confirmation lists all linked schedules and cancellation does not mutate',async({page})=>{
+ const key=await openDependentTaskDeletion(page);
+ const before=await page.evaluate(()=>fixture.taskDeletionLinks());let message;
+ page.once('dialog',async dialog=>{message=dialog.message();await dialog.dismiss();});await el(page,'formalEditDelete').click();
+ await expect(el(page,'formalEditStatus')).toContainText('取り消し');
+ expect(message).toContain('Synthetic lifecycle task');expect(message).toContain('Linked meeting');expect(message).toContain('Linked inspection');expect(message).toContain('2026-12-04 23:30:12.345');expect(message).toContain('予定自体は削除しません');
+ expect(await page.evaluate(()=>fixture.taskDeletionLinks())).toEqual(before);expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ await expect(el(page,'formalTasks')).not.toContainText('Synthetic lifecycle task');await expect(el(page,'formalSchedules')).toContainText('Linked meeting');await expect(el(page,'formalSchedules')).toContainText('Linked inspection');
+ const state=await page.evaluate(()=>({links:fixture.taskDeletionLinks(),writes:fixture.writes,reviews:fixture.taskDeletionReviews}));
+ expect(state.links.map(row=>[row.id,row.editor.relatedTaskId,row.editor.revision])).toEqual([['dependent-a',undefined,5],['dependent-b',undefined,5]]);
+ const {scheduleUnlinkApproval,...plain}=state.writes.at(-1).intent;expect(scheduleUnlinkApproval).toMatch(/^[a-f0-9]{64}$/);expect(plain).toEqual({kind:'delete',requestId:'fixture-3',taskKey:key,expectedRevision:1});expect(state.reviews.at(-1).intent).toEqual(plain);
+});
+test('reviewed task deletion refuses a concurrent schedule edit without silent re-review',async({page})=>{
+ await openDependentTaskDeletion(page);await page.evaluate(()=>fixture.pauseWrite());page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();
+ await expect.poll(()=>page.evaluate(()=>fixture.writes.length)).toBe(2);
+ await page.evaluate(()=>{fixture.changeTaskDeletionLink();fixture.resumeWrite();});await expect(el(page,'formalEditStatus')).toContainText('競合');
+ await expect(el(page,'formalEditSave')).toBeDisabled();await expect(el(page,'formalEditDelete')).toBeDisabled();
+ await expect(el(page,'formalTasks')).toContainText('Synthetic lifecycle task');await expect(el(page,'formalSchedules')).toContainText('Changed inspection');
+ const state=await page.evaluate(()=>({links:fixture.taskDeletionLinks(),reviews:fixture.taskDeletionReviews,writes:fixture.writes}));
+ expect(state.links.map(row=>row.editor.revision)).toEqual([4,5]);expect(state.links.every(row=>row.editor.relatedTaskId)).toBe(true);expect(state.reviews).toHaveLength(1);expect(state.writes).toHaveLength(2);
+});
+test('uncertain task deletion retries exact approval without a second review or confirmation',async({page})=>{
+ await openDependentTaskDeletion(page);await page.evaluate(()=>fixture.setWriteResult('indeterminate'));page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditSave')).toHaveText('同じ操作を再試行');await expect(el(page,'formalEditDelete')).toBeDisabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const state=await page.evaluate(()=>({links:fixture.taskDeletionLinks(),reviews:fixture.taskDeletionReviews,writes:fixture.writes}));
+ expect(state.reviews).toHaveLength(1);expect(state.writes).toHaveLength(3);expect(state.writes[1]).toEqual(state.writes[2]);expect(state.links.every(row=>!row.editor.relatedTaskId&&row.editor.revision===5)).toBe(true);
+});
+test('late task deletion review after account switch never prompts or writes',async({page})=>{
+ await openDependentTaskDeletion(page);await page.evaluate(()=>fixture.pauseScheduleReview());let prompts=0;page.on('dialog',async dialog=>{prompts++;await dialog.dismiss();});
+ await el(page,'formalEditDelete').click();await expect.poll(()=>page.evaluate(()=>fixture.taskDeletionReviews.length)).toBe(1);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditText')).toHaveValue('');
+ expect(prompts).toBe(0);expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('unreviewed task dependency rejects deletion without revealing private information',async({page})=>{
+ await openDependentTaskDeletion(page);await page.evaluate(()=>fixture.setTaskDeletionReview({status:'conflict'}));let prompts=0;page.on('dialog',async dialog=>{prompts++;await dialog.dismiss();});
+ await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('競合');
+ expect(prompts).toBe(0);expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);await expect(el(page,'formalTasks')).toContainText('Synthetic lifecycle task');
 });
