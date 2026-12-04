@@ -3,13 +3,15 @@
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
+import { planPersonalStickyWrite } from '../security/staged-personal-sticky-write.mjs';
 import { DEMO_PROJECT_V573, DEMO_DB_URL_V573 } from '../security/firebase-admin-staging-v573.mjs';
 import {
   evaluateLosslessSchemaV576, prepareSyntheticLosslessDraftV582,
   verifySyntheticPersistedRoundTripV582
 } from '../security/classic-lossless-schema-v576.mjs';
 import {
-  syntheticRoomV582, syntheticUidMapV582, syntheticEmulatorOptionsV582
+  syntheticRoomV582, syntheticUidMapV582, syntheticEmulatorOptionsV582,
+  syntheticStickyRoomV582, syntheticStickyUidMapV582
 } from './synthetic-room-v582.mjs';
 
 const options=syntheticEmulatorOptionsV582();
@@ -104,6 +106,81 @@ try {
   assert.deepEqual((await stageRef.get()).val(),prior);
   assert.deepEqual((await sourceRef.get()).val(),before);
   console.log('VER582_SYNTHETIC_PERSISTED_ROUNDTRIP_ROLLBACK_PASSED: localhost only');
+
+  // Reuse the same two fixed isolated paths for the later Origin collection.
+  // This remains a persistence drill, not an identity approval or cutover.
+  const stickySource=syntheticStickyRoomV582(),stickyIdentity=syntheticStickyUidMapV582();
+  await sourceRef.set(stickySource);
+  try {
+    const stickyBaseline=(await sourceRef.get()).val();
+    assert.deepEqual(stickyBaseline,stickySource);
+    const prepared=prepareSyntheticLosslessDraftV582(stickyBaseline,stickyIdentity,options);
+    assert.equal(prepared.report.reason,'emulator-projection-only');
+    assert.equal(prepared.report.counts.personalStickyNotes,3);
+    assert.equal(prepared.report.draftDeployable,false);
+    noPrivateFields(prepared.report);
+    assert.ok(prepared.draft);
+    await stageRef.set(prepared.draft);
+    const persisted=(await stageRef.get()).val();
+    const unchanged=(await sourceRef.get()).val();
+    const checked=verifySyntheticPersistedRoundTripV582(
+      stickyBaseline,stickyIdentity,persisted,unchanged,options);
+    assert.equal(checked.reason,'emulator-persistence-verified');
+    assert.equal(checked.persistedRoundTripVerified,true);
+    assert.equal(checked.result,'NO_GO');
+    noPrivateFields(checked);
+    for(const [key,uid] of [['u_e881b7e593a141','uidA'],['u_e881b7e593a142','uidB'],['u_e881b7e593a143','uidC']]){
+      assert.deepEqual(persisted.personal[uid].stickyNotes.noteShared,{
+        ...stickyBaseline.personalStickyNotes[key].noteShared,
+        ownerUid:uid,roomId:options.targetRoomId
+      });
+    }
+    assert.deepEqual(Object.keys(persisted.personal.uidC),['stickyNotes']);
+    assert.equal(Object.hasOwn(persisted,'access'),false);
+    assert.equal(Object.hasOwn(persisted,'operations'),false);
+    assert.deepEqual(unchanged,stickyBaseline);
+
+    // Exercise the actual write planner in memory only. Authorization is a
+    // separately supplied synthetic fixture, not derived from legacy names.
+    const isolated={...structuredClone(persisted),
+      access:{members:{uidA:'editor',uidB:'viewer',uidC:'viewer'}}};
+    isolated.internal.identities={uidA:{approved:true},uidB:{approved:true},uidC:{approved:true}};
+    const command={kind:'update',requestId:'migrateAppearance',noteId:'noteShared',
+      field:'appearance',expectedRevision:2,values:{color:'sky'}};
+    const context={uid:'uidA',roomId:options.targetRoomId,now:1795230000020};
+    const edit=planPersonalStickyWrite(isolated,command,context);
+    assert.equal(edit.action,'commit');
+    const note=edit.room.personal.uidA.stickyNotes.noteShared;
+    assert.equal(note.appearance.color,'sky');
+    assert.equal(note.appearance.revision,3);
+    assert.deepEqual(note.content,persisted.personal.uidA.stickyNotes.noteShared.content);
+    assert.deepEqual(note.layout,persisted.personal.uidA.stickyNotes.noteShared.layout);
+    assert.deepEqual(edit.room.personal.uidB,persisted.personal.uidB);
+    assert.deepEqual(edit.room.personal.uidC,persisted.personal.uidC);
+    assert.equal(planPersonalStickyWrite(isolated,command,{...context,uid:'unapproved'}).action,'deny');
+    assert.deepEqual((await stageRef.get()).val(),persisted);
+
+    await stageRef.child('personal/uidA/stickyNotes/noteShared/content/format').remove();
+    const damaged=(await stageRef.get()).val();
+    const mismatch=verifySyntheticPersistedRoundTripV582(
+      stickyBaseline,stickyIdentity,damaged,unchanged,options);
+    assert.equal(mismatch.reason,'persisted-draft-mismatch');
+    assert.equal(mismatch.persistedRoundTripVerified,false);
+    noPrivateFields(mismatch);
+    await sourceRef.child('personalStickyNotes/u_e881b7e593a141/noteShared/content/text').set('Changed in isolated drill');
+    const changed=(await sourceRef.get()).val();
+    const concurrent=verifySyntheticPersistedRoundTripV582(
+      stickyBaseline,stickyIdentity,persisted,changed,options);
+    assert.equal(concurrent.reason,'source-changed-during-staging');
+    assert.equal(concurrent.persistedRoundTripVerified,false);
+    noPrivateFields(concurrent);
+  } finally {
+    await stageRef.set(priorPersisted);
+    await sourceRef.set(before);
+  }
+  assert.deepEqual((await stageRef.get()).val(),prior);
+  assert.deepEqual((await sourceRef.get()).val(),before);
+  console.log('ORIGIN_SYNTHETIC_STICKY_MIGRATION_ROUNDTRIP_PASSED: localhost only');
 } finally {
   try { await stageRef.remove(); } finally { await sourceRef.remove(); }
   await deleteApp(app);
