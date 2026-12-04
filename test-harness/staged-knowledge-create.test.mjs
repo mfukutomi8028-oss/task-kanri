@@ -103,3 +103,48 @@ test('rejects duplicate or reordered knowledge activity in the historical chain'
   const r=structuredClone(original);patch(r.shared.tasks[taskKey].history);rejected(r);rejected(r,edit,admin);
  }
 });
+
+const remove={kind:'unlink',requestId:'unlinkA',taskKey,expectedTaskRevision:3,knowledgeId:id,expectedKnowledgeRevision:2};
+const remover={...actor,now:admin.now+100};
+const removed=()=>commit(edited(),remove,remover).room;
+test('unlink removes only the proven row and retains task, history and unrelated data',()=>{
+ const old=edited(),result=commit(old,remove,remover),r=result.room,t=r.shared.tasks[taskKey];
+ assert.equal(result.knowledgeRevision,3);assert.equal(result.taskRevision,4);assert.equal(Object.hasOwn(r.shared.knowledge,id),false);
+ assert.equal(t.knowledgeId,'');assert.equal(t.revision,4);assert.equal(t.title,'Task');assert.equal(t.description,'Original');
+ assert.deepEqual(t.history.slice(0,-1),old.shared.tasks[taskKey].history);assert.equal(t.history.at(-1).author,'Alice');
+ assert.deepEqual(r.shared.knowledge.other,old.shared.knowledge.other);assert.deepEqual(r.shared.schedules,old.shared.schedules);assert.deepEqual(r.personal,old.personal);
+ assert.deepEqual(r.operations.knowledgeWrites.admin,old.operations.knowledgeWrites.admin);
+ const tomb=r.operations.knowledgeTombstones[id];assert.equal(tomb.knowledgeRevision,3);assert.equal(tomb.taskRevision,4);assert.equal(tomb.taskKey,taskKey);
+ assert.equal(JSON.stringify(tomb).includes('Updated'),false);
+});
+test('historical create edit and unlink retries after removal or re-creation never resurrect old knowledge',()=>{
+ const deleted=removed();const again={...intent,requestId:'createAgain',expectedTaskRevision:4};
+ const restored=commit(deleted,again,{...remover,now:remover.now+1}).room;
+ for(const r of [deleted,restored]){
+  assert.deepEqual(run(r),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
+  assert.deepEqual(run(r,edit,admin),{action:'replayed',taskKey,taskRevision:3,knowledgeId:id,knowledgeRevision:2});
+  assert.deepEqual(run(r,remove,remover),{action:'replayed',taskKey,taskRevision:4,knowledgeId:id,knowledgeRevision:3});
+  assert.equal(Object.hasOwn(r.shared.knowledge,id),false);rejected(r,{...remove,requestId:'another'},remover);
+  rejected(r,{...intent,values:{...values,action:'Wrong'}});rejected(r,{...edit,values:{...edit.values,action:'Wrong'}},admin);
+ }
+});
+test('unlink rejects references in private, shared, unknown and embedded values and keys',()=>{
+ for(const patch of [r=>r.personal.bob.reminders.other.knowledgeId=id,r=>r.shared.tasks.legacy.knowledgeId=id,r=>r.shared.tasks[taskKey].description='See '+id,r=>r.operations.unrelated[id]=true,r=>r.internal.unknown={url:'https://example.invalid/'+id},r=>r.shared.knowledge.other.link=id,r=>r.operations.knowledgeWrites.admin.unknown={metadata:id}]){
+  const r=edited();patch(r);rejected(r,remove,remover);
+ }
+});
+test('unlink rejects stale commands, unproven rows, unauthorized actors and conflicts',()=>{
+ const r=edited();for(const cmd of [{...remove,expectedTaskRevision:2},{...remove,expectedKnowledgeRevision:1},{...remove,knowledgeId:'other'},{...remove,requestId:'knowledgeA'},{...remove,values}])rejected(r,cmd,remover);
+ rejected(r,remove,{...remover,uid:'bob'});rejected(r,remove,{...remover,roomId:'another'});
+ const broken=structuredClone(r);delete broken.operations.knowledgeWrites.admin.editA;rejected(broken,remove,remover);
+});
+test('terminal proof rejects changed tombstone, broken historical chain, revived record or new dangling reference',()=>{
+ for(const patch of [r=>delete r.operations.knowledgeTombstones[id],r=>r.operations.knowledgeTombstones[id].knowledgeRevision=4,r=>r.operations.knowledgeTombstones[id].receiptDigest='0'.repeat(64),r=>r.operations.knowledgeWrites.alice.knowledgeA.digest='0'.repeat(64),r=>r.operations.knowledgeWrites.alice.unlinkA.rowDigest='0'.repeat(64),r=>r.shared.tasks[taskKey].history.pop(),r=>r.shared.knowledge[id]=edited().shared.knowledge[id],r=>r.personal.bob.reminders.other.knowledgeId=id]){
+  const r=removed();patch(r);rejected(r,remove,remover);rejected(r);rejected(r,edit,admin);
+ }
+ const r=removed();r.internal.identities.alice.approved=false;rejected(r,remove,remover);
+});
+test('terminal replay rejects tampering with original creation activity author',()=>{
+ const r=removed();r.shared.tasks[taskKey].history[1].author='Other';
+ rejected(r,remove,remover);rejected(r);rejected(r,edit,admin);
+});
