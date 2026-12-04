@@ -89,6 +89,81 @@ export function prepareScheduleTaskCreation({scope,source,row,options,values,req
     return {status:'ready',intent};
   }catch{return {status:'invalid-request'};}
 }
+// Bind the extra task fields inside the existing editor form. Only the
+// captured composite command can write; this binding owns transient DOM.
+export function createScheduleTaskFields({group,title,description}){
+  let draft=null,choices=null,controls=null,shown=false,editable=false,ready=false;
+  const doc=group.ownerDocument;
+  const prefix='formalTaskFromSchedule';
+  const make=(tag,text)=>{const node=doc.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
+  function input(name,type,value,maxLength){
+    const node=make('input');node.id=prefix+name;node.type=type;
+    if(type==='checkbox')node.checked=value;else node.value=value;
+    if(maxLength)node.maxLength=maxLength;return node;
+  }
+  function select(name,items,value){
+    const node=make('select');node.id=prefix+name;node.required=true;
+    for(const item of ['',...items]){const option=make('option',item||'選択してください');option.value=item;node.append(option);}
+    node.value=items.includes(value)?value:'';return node;
+  }
+  function labeled(parent,name,node){const label=make('label',name);label.htmlFor=node.id;parent.append(label,node);}
+  function read(){
+    if(!controls)return null;
+    const c=controls;
+    return {title:title.value,description:description.value,assignee:c.assignee.value,category:c.category.value,status:c.status.value,priority:c.priority.value,
+      dueDate:c.dueDate.value,dueTime:c.dueTime.value,requester:c.requester.value,tags:Array.from(c.tags.querySelectorAll('[data-task-seed-tag]'),node=>node.value),
+      checklist:Array.from(c.checklist.children,row=>({text:row.querySelector('[data-task-seed-check-text]').value,done:row.querySelector('[data-task-seed-check-done]').checked})),pinned:c.pinned.checked,recurrence:'none'};
+  }
+  function unmount(capture){
+    if(controls){if(capture)draft=read();controls=null;title.value='';description.value='';}
+    group.replaceChildren();group.hidden=true;group.disabled=true;
+  }
+  function list(parent,kind,items,limit){
+    const heading=kind==='tag'?'タグ':'チェックリスト',rows=make('div'),add=make('button',heading+'を追加');
+    add.type='button';add.id=prefix+(kind==='tag'?'TagAdd':'ChecklistAdd');add.className='text-button';
+    const refresh=()=>{add.disabled=rows.children.length>=limit;};
+    const insert=item=>{
+      if(rows.children.length>=limit)return;
+      const row=make('div');row.className='editor-actions';
+      const field=make('input');field.type='text';field.required=true;field.maxLength=kind==='tag'?64:200;
+      field.value=kind==='tag'?item:item.text;field.setAttribute('aria-label',heading+'の内容');
+      if(kind==='tag')field.dataset.taskSeedTag='';else{
+        const done=make('input');done.type='checkbox';done.checked=item.done;done.dataset.taskSeedCheckDone='';done.setAttribute('aria-label','チェックリストの完了');row.append(done);field.dataset.taskSeedCheckText='';
+      }
+      const remove=make('button','削除');remove.type='button';remove.className='text-button';remove.setAttribute('aria-label',heading+'の項目を削除');
+      remove.addEventListener('click',()=>{row.remove();refresh();add.focus();});row.append(field,remove);rows.append(row);refresh();return field;
+    };
+    for(const item of items)insert(item);
+    add.addEventListener('click',()=>insert(kind==='tag'?'':{text:'',done:false})?.focus());
+    parent.append(make('p',heading),rows,add);refresh();return rows;
+  }
+  function mount(){
+    const legend=make('legend','関連タスクの詳細');group.append(legend);
+    const assignee=select('Assignee',choices.assignees,draft.assignee),category=select('Category',choices.categories,draft.category),
+      status=select('Status',['未着手','対応中','確認待ち','保留'],draft.status),priority=select('Priority',['緊急','高','中','低'],draft.priority),
+      dueDate=input('DueDate','date',draft.dueDate),dueTime=input('DueTime','time',draft.dueTime),requester=input('Requester','text',draft.requester,120),pinned=input('Pinned','checkbox',draft.pinned);
+    for(const [name,node] of [['担当者',assignee],['分類',category],['状態',status],['優先度',priority],['期限日（日本時間）',dueDate],['期限時刻（日本時間）',dueTime],['依頼者',requester]])labeled(group,name,node);
+    const tags=list(group,'tag',draft.tags,20),checklist=list(group,'checklist',draft.checklist,40);
+    const pinLabel=make('label',' 固定表示');pinLabel.className='editor-check';pinLabel.prepend(pinned);group.append(pinLabel,make('p','繰り返し：なし'));
+    title.value=draft.title;description.value=draft.description;
+    controls={assignee,category,status,priority,dueDate,dueTime,requester,pinned,tags,checklist};
+  }
+  function render(show,enabled,verified){
+    shown=show;editable=enabled;ready=verified;
+    if(!shown||!ready||!draft||!choices){unmount(true);return;}
+    if(!controls)mount();group.hidden=false;group.disabled=!editable;
+  }
+  function fill(value){unmount(false);draft=structuredClone(value);choices=null;}
+  function setOptions(value){
+    unmount(true);
+    const valid=(items,max)=>Array.isArray(items)&&items.length>0&&items.length<=max&&Object.keys(items).length===items.length&&items.every(label)&&new Set(items).size===items.length;
+    choices=exact(value,['assignees','categories'])&&valid(value.assignees,501)&&valid(value.categories,500)?{assignees:[...value.assignees],categories:[...value.categories]}:null;
+    render(shown,editable,ready);return Boolean(choices);
+  }
+  function clear(){unmount(false);draft=null;choices=null;shown=false;editable=false;ready=false;}
+  return Object.freeze({fill,setOptions,render,read,clear,hasOptions:()=>Boolean(choices),options:()=>choices?{assignees:[...choices.assignees],categories:[...choices.categories]}:null});
+}
+
 export function createScheduleFields({group,title,start,end,location,memo,assignee,category,summaryGroup,assigneeLabel,assigneeSelect,categoryLabel,categorySelect,relationLabel,relationSelect}){
   let baseline=null,choices=null,visible=false,enabled=false,taskChoices=null,selectedTask=null,relationReady=false;
   const relationControls=relationLabel&&relationSelect;
