@@ -88,6 +88,20 @@ export async function verifyFormalKnowledgeHttp({room,send,alice,bob}){
   assert.deepEqual(await send('knowledge-write',bob,create,403),{status:'forbidden'});
   const knowledge=await send('knowledge-write',alice,create,200),knowledgeId=knowledge.knowledgeId;
   assert.deepEqual(knowledge,{status:'applied',taskKey,taskRevision:2,knowledgeId,knowledgeRevision:1});
+  // Selected editor detail stays outside the ordinary title-only board.
+  const query={taskKey,expectedTaskRevision:2},detailBefore=(await room.get()).val();
+  const editorBoard=(await send('board',alice,undefined,200)).board;
+  const viewerBoard=(await send('board',bob,undefined,200)).board;
+  assert.equal(editorBoard.knowledgePreviewAvailable,true);
+  assert.equal(Object.hasOwn(viewerBoard,'knowledgePreviewAvailable'),false);
+  for(const board of [editorBoard,viewerBoard])assert.deepEqual(board.knowledge.find(row=>row.id===knowledgeId),{id:knowledgeId,title:values.title});
+  assert.deepEqual(await send('knowledge-detail',bob,query,403),{status:'forbidden'});
+  assert.deepEqual(await send('knowledge-detail',alice,{...query,expectedTaskRevision:1},409),{status:'conflict'});
+  const detail=await send('knowledge-detail',alice,query,200);
+  assert.equal(detail.status,'ok');
+  assert.deepEqual(detail.detail,{taskKey,taskRevision:2,knowledge:{id:knowledgeId,revision:1,values},actions:['edit','unlink']});
+  assert.deepEqual((await room.get()).val(),detailBefore);
+  console.log('FORMAL_ORIGIN_KNOWLEDGE_DETAIL_HTTP_EMULATOR_PASSED: demo only');
   const plain={kind:'delete',requestId:'httpMixedDelete',taskKey,expectedRevision:2};
   const saved=(await room.get()).val();
   assert.deepEqual(await send('task-delete-review-v2',bob,plain,403),{status:'forbidden'});

@@ -70,3 +70,23 @@ test('old schedule-only deletion protocol remains unchanged and cannot send new 
  const f=fixture(),old=eligible();delete old.review.knowledge;reply(f,old);assert.deepEqual(await f.transport.reviewTaskDeletion(scope,plain,f.isCurrent),{status:'ok',review:old.review});
  const cmd={...plain,scheduleUnlinkApproval:old.review.confirmation};reply(f,{status:'applied',taskKey,revision:4});assert.deepEqual(await f.transport.writeBoard(scope,'task-lifecycle',cmd,f.isCurrent),{status:'applied',taskKey,revision:4});assert.equal(f.calls[1].path,'/formal/task-lifecycle');assert.deepEqual(await f.transport.writeBoard(scope,'task-delete-v2',{...plain,effectsApproval:old.review.confirmation},f.isCurrent),unavailable);assert.equal(f.calls.length,2);
 });
+
+const detailQuery={taskKey,expectedTaskRevision:3};
+const detailReply=()=>({status:'ok',scope:{...scope},detail:{taskKey,taskRevision:3,knowledge:{id:knowledgeId,revision:2,values:{...values}},actions:['edit','unlink']}});
+async function readDetail(f,q=detailQuery,s=scope){assert.equal(typeof f.transport.readKnowledgeDetail,'function','selected knowledge reader missing');return f.transport.readKnowledgeDetail(s,q,f.isCurrent);}
+test('detail request captures selected task and returns immutable minimal editor data',async()=>{
+ const f=fixture(),q={...detailQuery};f.tokenHook(()=>{q.taskKey='changed';q.expectedTaskRevision=9;});reply(f,detailReply());const r=await readDetail(f,q);
+ assert.deepEqual(r,{status:'ok',detail:detailReply().detail});assert.deepEqual(f.calls,[{path:'/formal/knowledge-detail',intent:detailQuery}]);
+ assert.throws(()=>{r.detail.knowledge.values.action='Changed';},TypeError);assert.throws(()=>r.detail.actions.push('create'),TypeError);
+});
+test('detail validates scope, exact target revision, body fields and action combinations',async()=>{
+ for(const mutate of [r=>r.scope.uid='bob',r=>r.detail.taskRevision=4,r=>r.detail.knowledge.revision=0,r=>r.detail.knowledge.id='legacy',r=>r.detail.knowledge.values.summary='x'.repeat(2001),r=>r.detail.knowledge.values.author='Private',r=>r.detail.knowledge.private='secret',r=>r.detail.actions=['create'],r=>r.detail.actions=['unlink','unlink'],r=>r.detail.private='secret',r=>r.detail.knowledge=null]){const f=fixture(),r=detailReply();mutate(r);reply(f,r);assert.deepEqual(await readDetail(f),unavailable);}
+ for(const actions of [[],['create']]){const f=fixture(),r=detailReply();r.detail.knowledge=null;r.detail.actions=actions;reply(f,r);assert.deepEqual(await readDetail(f),{status:'ok',detail:r.detail});}
+ const f=fixture(),r=detailReply();r.detail.knowledge.revision=500;r.detail.actions=['unlink'];reply(f,r);assert.deepEqual(await readDetail(f),{status:'ok',detail:r.detail});
+});
+test('detail refuses malformed input before credentials and drops response after user or view changes',async()=>{
+ const f=fixture();for(const q of [{...detailQuery,roomId:'other'},{...detailQuery,taskKey:'legacy'},{...detailQuery,expectedTaskRevision:0},{...detailQuery,expectedTaskRevision:Number.MAX_SAFE_INTEGER}])assert.deepEqual(await readDetail(f,q),unavailable);
+ assert.deepEqual(await readDetail(f,detailQuery,{...scope,role:'viewer',canWriteShared:false}),unavailable);assert.equal(f.tokenCount(),0);assert.equal(f.calls.length,0);
+ const g=fixture();g.respond(async()=>{g.auth.currentUser={...g.user};return {status:200,body:detailReply()};});assert.deepEqual(await readDetail(g),unavailable);
+ const h=fixture();reply(h,{status:'conflict'},409);assert.deepEqual(await readDetail(h),{status:'conflict'});reply(h,{status:'conflict',private:'secret'},409);assert.deepEqual(await readDetail(h),unavailable);
+});

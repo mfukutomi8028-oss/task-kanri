@@ -15,6 +15,8 @@ const contentKeys=['title','summary','symptom','action','checkpoint'];
 // The live chain has a separate terminal slot; an edit cannot consume it.
 const MAX_LIVE_KNOWLEDGE_RECEIPTS=500;
 const MAX_TERMINAL_KNOWLEDGE_RECEIPTS=MAX_LIVE_KNOWLEDGE_RECEIPTS+1;
+const MAX_TASK_KNOWLEDGE_CHAINS=50;
+const MAX_ROOM_KNOWLEDGE_ROWS=500;
 const taskStatuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
 const rowProof=row=>hash(['knowledge-row-v1',row.id,row.taskId,row.author,row.revision,row.createdAt,...contentKeys.map(k=>row[k])]);
 const receiptKeys=['kind','taskKey','taskRevision','knowledgeId','knowledgeRevision','digest','rowDigest','authorUid','committedAt'];
@@ -165,7 +167,7 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
   }
   if(before.revision!==expectedTaskRevision||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(kind,uid,requestId)))return deny('unreviewed-task');
   if(creating){
-   if(link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=500)return deny('unreviewed-task');
+   if(link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=MAX_ROOM_KNOWLEDGE_ROWS)return deny('unreviewed-task');
   }else if(!proof||current.revision!==intent.expectedKnowledgeRevision||(!unlinking&&proof.chain.length>=MAX_LIVE_KNOWLEDGE_RECEIPTS)||now<proof.chain.at(-1).r.committedAt||!unlinking&&contentKeys.every(k=>current[k]===values[k]))return deny('unreviewed-knowledge');
   const row=unlinking?null:creating?{...values,id:knowledgeId,taskId:taskKey,author,revision:1,createdAt:now}:{...current,...values,revision:knowledgeRevision};
   if(!unlinking&&!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return deny('unreviewed-knowledge');
@@ -186,11 +188,11 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
 function collectTaskKnowledgeProofs(room,taskKey,task,roomId,liveId){
   const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return null;
   const tasks=map(shared,'tasks'),rows=map(shared,'knowledge'),ledger=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
-  if(!tasks||!rows||!ledger||!tombstones||Object.keys(rows).length>500||Object.entries(rows).some(([id,row])=>!record(row)||row.taskId===taskKey&&id!==liveId))return null;
+  if(!tasks||!rows||!ledger||!tombstones||Object.keys(rows).length>MAX_ROOM_KNOWLEDGE_ROWS||Object.entries(rows).some(([id,row])=>!record(row)||row.taskId===taskKey&&id!==liveId))return null;
   const ids=new Set(liveId?[liveId]:[]);
   // Bound the number of historical chains, in addition to per-chain and room
   // limits. No inferred history may be silently ignored on an over-limit task.
-  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return ids.size<=50;};
+  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return ids.size<=MAX_TASK_KNOWLEDGE_CHAINS;};
   for(const [actor,entries] of Object.entries(ledger)){
    if(!safeKey(actor)||!record(entries))return null;
    for(const r of Object.values(entries))if(!record(r)||r.taskKey===taskKey&&!addId(r.knowledgeId))return null;
@@ -333,4 +335,26 @@ export function verifyStagedTaskKnowledgeArchive(room,taskKey,roomId){
   const proof=archivedTaskKnowledgeProof(room,taskKey,roomId);
   return proof?{allowedTaskReferencePaths:proof.allowedTaskReferencePaths}:null;
  }catch{return null;}
+}
+
+// On-demand editor projection for a single selected task. Reuse the strict
+// live/historical proof and residual-reference checks; no write, receipt,
+// private data or delete approval is returned. Action hints are not authority.
+export function validStagedKnowledgeDetailIntent(intent){
+ try{return exact(intent,['taskKey','expectedTaskRevision'])&&typeof intent.taskKey==='string'&&/^formalTask_[0-9a-f]{64}$/.test(intent.taskKey)&&positive(intent.expectedTaskRevision)&&intent.expectedTaskRevision<Number.MAX_SAFE_INTEGER;}catch{return false;}
+}
+export function projectStagedKnowledgeEditor(room,intent,scope){
+ try{
+  if(!validStagedKnowledgeDetailIntent(intent))return {status:'unreviewed'};
+  const {taskKey,expectedTaskRevision}=intent;
+  // The request ID is local to this read-only proof, never persisted or sent
+  // as a deletion command; no confirmation from it is exposed to the caller.
+  const result=inspectTaskKnowledgeEffects(room,{kind:'delete',requestId:'knowledgeDetail',taskKey,expectedRevision:expectedTaskRevision},scope);
+  if(result.status!=='reviewed')return {status:result.status};
+  const rows=room.shared.knowledge??{};
+  const selected=result.knowledge[0];
+  const knowledge=selected?{id:selected.id,revision:selected.revision,values:Object.fromEntries(contentKeys.map(key=>[key,rows[selected.id][key]]))}:null;
+  const actions=knowledge?(knowledge.revision<MAX_LIVE_KNOWLEDGE_RECEIPTS?['edit','unlink']:['unlink']):Object.keys(rows).length<MAX_ROOM_KNOWLEDGE_ROWS&&result.collected.proofs.size<MAX_TASK_KNOWLEDGE_CHAINS?['create']:[];
+  return {status:'ok',detail:{taskKey,taskRevision:expectedTaskRevision,knowledge,actions}};
+ }catch{return {status:'unreviewed'};}
 }

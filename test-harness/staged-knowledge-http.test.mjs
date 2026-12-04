@@ -113,3 +113,49 @@ test('browser transport interoperates with the real dispatcher through mixed del
  const saved=structuredClone(f.state());assert.deepEqual(await transport.writeReviewedTaskDeletionV2(scope,reviewed.review,isCurrent),{status:'already-applied',taskKey:f.taskKey,revision:6});
  assert.deepEqual(calls.at(-1),calls.at(-2));assert.deepEqual(f.state(),saved);assert.equal(Object.hasOwn(saved.shared.tasks,f.taskKey),false);assert.equal(Object.hasOwn(saved.shared.knowledge,f.knowledgeId),false);assert.equal(saved.shared.schedules[f.scheduleId].relatedTaskId,'');
 });
+
+test('selected knowledge detail projects one proven record and current action hints without a write',async()=>{
+ const f=await setup(),before=structuredClone(f.state()),counts=f.counts();
+ const query={taskKey:f.taskKey,expectedTaskRevision:3};
+ expect(await f.call('knowledge-detail',query),200,{status:'ok',scope,detail:{taskKey:f.taskKey,taskRevision:3,knowledge:{id:f.knowledgeId,revision:2,values:{...values,action:'Updated'}},actions:['edit','unlink']}});
+ assert.deepEqual(f.state(),before);assert.equal(f.counts().transactions,counts.transactions);
+ expect(await f.call('knowledge-write',f.remove),200);
+ const unlinked=structuredClone(f.state());
+ expect(await f.call('knowledge-detail',{...query,expectedTaskRevision:4}),200,{status:'ok',scope,detail:{taskKey:f.taskKey,taskRevision:4,knowledge:null,actions:['create']}});
+ assert.deepEqual(f.state(),unlinked);
+});
+test('knowledge detail is opt-in and refuses bad scope or forged query before any room read',async()=>{
+ const f=await setup(),query={taskKey:f.taskKey,expectedTaskRevision:3},counts=f.counts();
+ assert.equal(await f.call('knowledge-detail',query,{}, {knowledgePreview:false}),null);
+ expect(await f.call('knowledge-detail',query,{authorizationHeader:viewer}),403,{status:'forbidden'});
+ expect(await f.call('knowledge-detail',query,{authorizationHeader:undefined}),401,{status:'unauthenticated'});
+ expect(await f.call('knowledge-detail',query,{originHeader:'https://other.invalid'}),403,{status:'forbidden'});
+ for(const q of [{...query,roomId:'other'},{...query,knowledgeId:f.knowledgeId},{...query,expectedTaskRevision:0},{...query,taskKey:'legacy'},{...query,expectedTaskRevision:Number.MAX_SAFE_INTEGER}])expect(await f.call('knowledge-detail',q),400,{status:'invalid-request'});
+ assert.equal(f.counts().reads,counts.reads);assert.equal(f.counts().transactions,counts.transactions);
+});
+test('knowledge detail rejects stale revision, missing proof and residual references without revealing their contents',async()=>{
+ const f=await setup(),q={taskKey:f.taskKey,expectedTaskRevision:3};
+ expect(await f.call('knowledge-detail',{...q,expectedTaskRevision:2}),409,{status:'conflict'});
+ for(const mutate of [r=>r.shared.knowledge[f.knowledgeId].action='Forged',r=>delete r.operations.knowledgeWrites.alice.editA,r=>r.shared.tasks[f.taskKey].knowledgeId='',r=>r.personal.bob.todos.keep.note='Private '+f.knowledgeId,r=>delete r.operations.taskLifecycleWrites.alice.taskA]){
+  const g=await setup();mutate(g.state());const before=structuredClone(g.state());expect(await g.call('knowledge-detail',q),409,{status:'conflict'});assert.deepEqual(g.state(),before);
+ }
+ f.afterRead(r=>r.access.members.alice='viewer');expect(await f.call('knowledge-detail',q),403,{status:'forbidden'});
+});
+test('knowledge detail shows no creation action at the existing room knowledge limit',async()=>{
+ const f=fixture(),t=expect(await f.call('task-lifecycle',{kind:'create',requestId:'capacityTask',title:'Target',description:''}),200);
+ for(let i=0;i<500;i++)f.state().shared.knowledge['legacy'+i]={title:'Legacy '+i};
+ const q={taskKey:t.taskKey,expectedTaskRevision:1};
+ expect(await f.call('knowledge-detail',q),200,{status:'ok',scope,detail:{taskKey:t.taskKey,taskRevision:1,knowledge:null,actions:[]}});
+});
+test('browser selected knowledge detail interoperates with the real dispatcher and discards stale scope',async()=>{
+ const f=await setup(),user={uid:'alice',isAnonymous:false};let current=true;
+ const calls=[];
+ const transport=createFormalBoardTransport({auth:{currentUser:user},sdk:{async getIdTokenResult(){return {signInProvider:'password',claims:{sub:user.uid,email_verified:true},token:auth.slice(7)};}},guard:{isPending:()=>false},roomId,fetcher:async(path,options)=>{
+  const command=JSON.parse(options.body);calls.push({path,command});const response=await f.call(path.slice('/formal/'.length),command,{authorizationHeader:options.headers.authorization});return {status:response.code,json:async()=>JSON.parse(response.body)};
+ }});
+ assert.equal(typeof transport.readKnowledgeDetail,'function','selected knowledge reader missing');
+ const query={taskKey:f.taskKey,expectedTaskRevision:3};const detail=await transport.readKnowledgeDetail(scope,query,()=>current);
+ assert.deepEqual(detail,{status:'ok',detail:{taskKey:f.taskKey,taskRevision:3,knowledge:{id:f.knowledgeId,revision:2,values:{...values,action:'Updated'}},actions:['edit','unlink']}});
+ assert.deepEqual(calls,[{path:'/formal/knowledge-detail',command:query}]);
+ f.afterRead(()=>{current=false;});assert.deepEqual(await transport.readKnowledgeDetail(scope,query,()=>current),{status:'unavailable'});
+});

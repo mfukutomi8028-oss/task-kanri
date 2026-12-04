@@ -7,6 +7,7 @@ import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLife
 import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor,projectStagedScheduleOptions,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion} from '../../security/staged-schedule-write.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 import {validStagedKnowledgeIntent} from '../../security/staged-knowledge-contract.mjs';
+import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from '../../security/staged-knowledge-lifecycle.mjs';
 import {validFormalMixedReviewIntent,projectFormalKnowledgeAck,projectFormalMixedDeleteAck} from './formal-knowledge-http-contract.mjs';
 const writeBodyLimit=16384;
 // Knowledge text may exceed 16 KiB in UTF-8; retain the trusted service cap.
@@ -85,7 +86,7 @@ function projectStickyEditor(item){
     layout:{x,y,width,height,zIndex,page:stickyPage(item)},mobileOrder:mobile.order};
 }
 const deniedAuthority=result=>result?.status==='unauthenticated'?json(401,{status:'unauthenticated'}):result?.status==='unavailable'?json(503,{status:'unavailable'}):json(403,{status:'forbidden'});
-async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
+async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -212,7 +213,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }
 // Only reviewed mutation contracts are reachable from the formal demo host.
 // Their trusted handlers validate command fields, derive UID from the token,
@@ -320,6 +321,24 @@ async function readFormalTaskDeletion({pathname,authorizationHeader,hasBody,cont
   if(result.status!=='eligible')return json(503,{status:'unavailable'});
   return json(200,{status:'ok',scope,review:result});
 }
+// The selected-task detail deliberately uses the fixed-room review reader,
+// not the ordinary board's collection reads or any client-selected path.
+async function readFormalKnowledgeDetail({authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom}){
+  const intent=hasBody?await readWriteIntent(contentType,bodyStream):null;
+  if(!validStagedKnowledgeDetailIntent(intent))return json(400,{status:'invalid-request'});
+  const first=await inspect(authorizationHeader),scope=boardScope(first);
+  if(!scope)return deniedAuthority(first);
+  if(!scope.canWriteShared)return json(403,{status:'forbidden'});
+  if(typeof readScheduleDeletionRoom!=='function')return json(503,{status:'unavailable'});
+  const room=await readScheduleDeletionRoom(scope.roomId),result=projectStagedKnowledgeEditor(room,intent,scope);
+  const last=await inspect(authorizationHeader),current=boardScope(last);
+  if(!current)return deniedAuthority(last);
+  if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  if(result.status==='forbidden')return json(403,{status:'forbidden'});
+  if(['conflict','unreviewed'].includes(result.status))return json(409,{status:result.status});
+  if(result.status!=='ok')return json(503,{status:'unavailable'});
+  return json(200,{status:'ok',scope,detail:result.detail});
+}
 async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,writeKnowledge,writeMixedDeletion}){
   const edit=pathname==='/formal/task-edit',lifecycle=pathname==='/formal/task-lifecycle',task=edit||lifecycle;
   const sticky=pathname==='/formal/sticky-write',schedule=pathname==='/formal/schedule-write';
@@ -387,16 +406,17 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
     }
     return response(200,body,name==='index.html'?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
   }
-  const newWrite=knowledgePreview===true&&knowledgeWritePaths.has(pathname),newReview=knowledgePreview===true&&pathname==='/formal/task-delete-review-v2';
-  if(method!=='POST'||(!newWrite&&!newReview&&!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review','/formal/task-delete-review',...writePaths].includes(pathname)))return null;
+  const newWrite=knowledgePreview===true&&knowledgeWritePaths.has(pathname),newReview=knowledgePreview===true&&pathname==='/formal/task-delete-review-v2',newDetail=knowledgePreview===true&&pathname==='/formal/knowledge-detail';
+  if(method!=='POST'||(!newWrite&&!newReview&&!newDetail&&!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review','/formal/task-delete-review',...writePaths].includes(pathname)))return null;
   if(originHeader!==origin)return json(403,{status:'forbidden'});
-  if(hasBody&&!newWrite&&!newReview&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review'&&pathname!=='/formal/task-delete-review')return json(400,{status:'invalid-request'});
+  if(hasBody&&!newWrite&&!newReview&&!newDetail&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review'&&pathname!=='/formal/task-delete-review')return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
     if(newWrite||writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,writeKnowledge,writeMixedDeletion});
+    if(newDetail)return await readFormalKnowledgeDetail({authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom});
     if(newReview||pathname==='/formal/task-delete-review')return await readFormalTaskDeletion({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom,now});
     if(pathname==='/formal/schedule-options'||pathname==='/formal/schedule-review'||pathname==='/formal/schedule-delete-review')return await readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings,readScheduleDeletionRoom});
-    if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now);
+    if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgePreview===true&&typeof readScheduleDeletionRoom==='function'&&typeof writeKnowledge==='function'&&typeof writeMixedDeletion==='function');
     const result=await inspect(authorizationHeader);
     if(result?.status==='bound'){
       const {uid,roomId,displayName,role,canWriteShared}=result.session;

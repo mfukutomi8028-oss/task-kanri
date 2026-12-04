@@ -115,13 +115,29 @@ const knowledgeRevision=value=>Number.isSafeInteger(value)&&value>0&&value<Numbe
 const knowledgeBody=(value,max)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\uD800-\uDFFF]/u.test(value);
 const knowledgeLabel=(value,max)=>knowledgeBody(value,max)&&value.length>0&&value.trim()===value&&!/[\t\r\n\u2028\u2029]/u.test(value);
 const knowledgeFields=['title','summary','symptom','action','checkpoint'];
+const validKnowledgeValues=v=>wireRecord(v,knowledgeFields)&&knowledgeLabel(v.title,120)&&knowledgeBody(v.summary,2000)&&knowledgeBody(v.symptom,2000)&&knowledgeBody(v.action,2000)&&knowledgeBody(v.checkpoint,8192);
 function validKnowledgeCommand(intent){
   if(!intent||!['create','edit','unlink'].includes(intent.kind))return false;
   const creating=intent.kind==='create',unlinking=intent.kind==='unlink';
   const keys=['kind','requestId','taskKey','expectedTaskRevision',...(creating?[]:['knowledgeId','expectedKnowledgeRevision']),...(unlinking?[]:['values'])];
   if(!wireRecord(intent,keys)||!stickyRequestId(intent.requestId)||!formalTaskKey(intent.taskKey)||!knowledgeRevision(intent.expectedTaskRevision)||!creating&&(!formalKnowledgeKey(intent.knowledgeId)||!knowledgeRevision(intent.expectedKnowledgeRevision)))return false;
   const v=intent.values;
-  return unlinking||wireRecord(v,knowledgeFields)&&knowledgeLabel(v.title,120)&&knowledgeBody(v.summary,2000)&&knowledgeBody(v.symptom,2000)&&knowledgeBody(v.action,2000)&&knowledgeBody(v.checkpoint,8192);
+  return unlinking||validKnowledgeValues(v);
+}
+const validKnowledgeDetailQuery=value=>wireRecord(value,['taskKey','expectedTaskRevision'])&&formalTaskKey(value.taskKey)&&knowledgeRevision(value.expectedTaskRevision);
+function knowledgeDetailReadResult(body,scope,intent){
+  if(body?.status!=='ok')return exact(body,['status'])&&readStatuses.has(body.status)?body:unavailable();
+  if(!wireRecord(body,['status','scope','detail'])||!wireRecord(body.scope,scopeKeys)||!sameKnowledgeScope(scope,body.scope))return unavailable();
+  const d=body.detail,k=d?.knowledge;
+  if(!wireRecord(d,['taskKey','taskRevision','knowledge','actions'])||d.taskKey!==intent.taskKey||d.taskRevision!==intent.expectedTaskRevision||!denseList(d.actions,2))return unavailable();
+  if(k===null){
+    if(d.actions.length>1||d.actions.length===1&&d.actions[0]!=='create')return unavailable();
+  }else{
+    if(!wireRecord(k,['id','revision','values'])||!formalKnowledgeKey(k.id)||!knowledgeRevision(k.revision)||k.revision>500||!validKnowledgeValues(k.values))return unavailable();
+    const allowed=k.revision===500?['unlink']:['edit','unlink'];
+    if(d.actions.length!==allowed.length||allowed.some((action,i)=>action!==d.actions[i]))return unavailable();
+  }
+  return {status:'ok',detail:Object.freeze({taskKey:d.taskKey,taskRevision:d.taskRevision,knowledge:k===null?null:Object.freeze({id:k.id,revision:k.revision,values:Object.freeze({...k.values})}),actions:Object.freeze([...d.actions])})};
 }
 function captureKnowledgeScope(scope){
   if(!scope||!stickyRequestId(scope.uid)||!stickyRequestId(scope.roomId)||!knowledgeLabel(scope.displayName,64)||!['editor','admin'].includes(scope.role)||scope.canWriteShared!==true)return null;
@@ -245,6 +261,18 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     }catch{return dispatched?unknown():unavailable();}
     finally{if(locked)entry.pending=false;}
   }
+  async function readKnowledgeDetail(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validKnowledgeDetailQuery(intent))return unavailable();
+      scope=captureKnowledgeScope(scope);if(!scope)return unavailable();
+      intent=JSON.parse(JSON.stringify(intent));if(!validKnowledgeDetailQuery(intent))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      const body=await request('/formal/knowledge-detail',token,intent,true);
+      return isCurrent()&&userFor(scope)===user?knowledgeDetailReadResult(body,scope,intent):unavailable();
+    }catch{return unavailable();}
+  }
   async function writeKnowledge(scope,intent,isCurrent){
     let dispatched=false;
     try{
@@ -267,6 +295,7 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     reviewTaskDeletion,
     reviewTaskDeletionV2,
     writeReviewedTaskDeletionV2,
+    readKnowledgeDetail,
     writeKnowledge,
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
