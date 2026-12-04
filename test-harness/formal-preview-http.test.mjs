@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const formal=await import('./staged-auth-ui-v580/formal-preview-http.mjs').catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND')return {};throw error;});
+const origin='http://127.0.0.1:12345';
+const page='<!doctype html><script type="module" src="./client.js"></script>';
+const request=(method,pathname,extra={})=>({method,pathname,origin,originHeader:origin,...extra});
+const fixture=()=>{
+ const calls=[];
+ const inspect=async token=>{calls.push(token);return {status:'bound',session:{uid:'alice',roomId:'room-a',displayName:'Alice',role:'editor',canWriteShared:true}};};
+ const readAsset=name=>name==='index.html'?page:'// '+name;
+ return {calls,inspect,readAsset,run:r=>formal.dispatchFormalPreviewRequest(r,{inspect,readAsset})};
+};
+test('formal page reuses the shared template and pins only local SDK imports',async()=>{
+ const f=fixture(),response=await f.run(request('GET','/formal/'));assert.equal(response.code,200);assert.match(response.body,/formal-entry\.mjs/);assert.doesNotMatch(response.body,/src="\.\/client\.js"/);assert.match(response.body,/13\.1\.0\/firebase-app\.js/);assert.match(response.body,/\/formal\/vendor\/firebase-app\.js/);assert.match(response.headers['content-security-policy'],/connect-src 'self' http:\/\/127\.0\.0\.1:9099/);assert.match(response.headers['content-security-policy'],/sha256-/);assert.equal(response.headers['cache-control'],'no-store');assert.deepEqual(f.calls,[]);
+});
+test('only reviewed static assets are served and unknown paths do not resolve',async()=>{
+ const f=fixture();for(const path of ['/formal/style.css','/formal/formal-entry.mjs','/formal/formal-ui.mjs','/formal/formal-board-transport.mjs','/formal/vendor/firebase-app.js','/formal/vendor/firebase-auth.js','/security/staged-browser-account-session.mjs'])assert.equal((await f.run(request('GET',path))).code,200);
+ for(const path of ['/formal/vendor/package.json','/formal/../package.json','/formal/access','/formal/vendor/firebase-admin.js'])assert.equal(await f.run(request('GET',path)),null);
+});
+test('formal access requires same origin and a bearer token before calling authority',async()=>{
+ const f=fixture();assert.equal((await f.run(request('POST','/formal/access',{originHeader:'https://other.test',authorizationHeader:'Bearer synthetic'}))).code,403);assert.equal((await f.run(request('POST','/formal/access'))).code,401);assert.equal((await f.run(request('POST','/formal/access',{authorizationHeader:'Basic fake'}))).code,401);assert.equal((await f.run(request('POST','/formal/access',{authorizationHeader:'Bearer synthetic',hasBody:true}))).code,400);assert.deepEqual(f.calls,[]);
+});
+test('formal access returns only the trusted current account projection and no cookie',async()=>{
+ const f=fixture(),response=await f.run(request('POST','/formal/access',{authorizationHeader:'Bearer synthetic'}));assert.equal(response.code,200);assert.deepEqual(JSON.parse(response.body),{status:'bound',session:{uid:'alice',roomId:'room-a',displayName:'Alice',role:'editor',canWriteShared:true,approved:true}});assert.deepEqual(f.calls,['Bearer synthetic']);assert.equal(response.headers['set-cookie'],undefined);assert.equal(response.headers['cache-control'],'no-store');
+});
+test('denials and authority failures do not leak stale projection or exception details',async()=>{
+ for(const [check,code,status] of [[()=>({status:'forbidden',session:{displayName:'Secret'}}),403,'forbidden'],[()=>({status:'unauthenticated'}),401,'unauthenticated'],[()=>{throw Error('private error');},503,'unavailable']]){
+  const r=await formal.dispatchFormalPreviewRequest(request('POST','/formal/access',{authorizationHeader:'Bearer synthetic'}),{inspect:check,readAsset:()=>page});assert.equal(r.code,code);assert.deepEqual(JSON.parse(r.body),{status});
+ }
+});
+
+test('formal preview serves the exact reviewed formatting codec without widening static file access',async()=>{
+ const f=fixture(),response=await f.run(request('GET','/note-text-format-v671.js'));
+ assert.equal(response.code,200);assert.equal(response.headers['content-type'],'text/javascript; charset=utf-8');assert.equal(response.body,'// ../../note-text-format-v671.js');assert.deepEqual(f.calls,[]);
+ assert.equal(await f.run(request('GET','/personal-sticky-core-v659.js')),null);
+});
