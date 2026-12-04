@@ -45,3 +45,24 @@ test('scope change and offline permanently purge pending confirmation',async({pa
 test('over-limit impact never opens a partial confirmation',async({page})=>{
  await page.evaluate(()=>begin({...impact,schedules:[...impact.schedules,impact.schedules[0]]}));await expect.poll(()=>page.evaluate(()=>result)).toBe(false);await expect(dialog(page)).toHaveCount(0);
 });
+
+test('mixed dialog separates all retained schedules from the one deleted knowledge title at mobile width',async({page})=>{
+ await page.evaluate(()=>begin({...impact,knowledge:[{title:'<img src=x> Deleted guide'}]}));
+ await expect(dialog(page)).toBeVisible();await expect(list(page).locator('li')).toHaveCount(50);
+ await expect(page.locator('#formalTaskDeleteKnowledgeCount')).toHaveText('削除するナレッジ：1件');
+ await expect(page.locator('#formalTaskDeleteKnowledgeList')).toHaveText('<img src=x> Deleted guide');
+ await expect(dialog(page).locator('img,b')).toHaveCount(0);
+ await expect(page.locator('#formalTaskDeleteCancel')).toBeFocused();
+ expect(await dialog(page).evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.getBoundingClientRect().height<=innerHeight)).toBe(true);
+ await page.evaluate(()=>controller.sync({status:'locked',reason:'checking'},false));await expect(dialog(page)).toHaveCount(0);
+ await page.evaluate(()=>controller.sync({...scope},true));await expect(page.locator('#formalTaskDeleteKnowledgeList')).toHaveText('<img src=x> Deleted guide');
+ await page.keyboard.press('Escape');await expect.poll(()=>page.evaluate(()=>result)).toBe(false);await expect(dialog(page)).toHaveCount(0);
+});
+test('historical-only mixed impact explicitly shows zero deleted knowledge rows and cannot show protected fields',async({page})=>{
+ await page.evaluate(()=>begin({...impact,knowledge:[]}));
+ await expect(page.locator('#formalTaskDeleteKnowledgeCount')).toHaveText('削除するナレッジ：0件');
+ await expect(page.locator('#formalTaskDeleteKnowledgeList')).toBeHidden();
+ await page.locator('#formalTaskDeleteCancel').click();await expect.poll(()=>page.evaluate(()=>result)).toBe(false);
+ await page.evaluate(()=>begin({...impact,knowledge:[{title:'Guide',summary:'Private'}]}));
+ await expect.poll(()=>page.evaluate(()=>result)).toBe(false);await expect(dialog(page)).toHaveCount(0);
+});

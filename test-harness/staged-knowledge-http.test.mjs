@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dispatchFormalPreviewRequest as dispatch} from './staged-auth-ui-v580/formal-preview-http.mjs';
 import {createFormalBoardTransport} from './staged-auth-ui-v580/formal-board-transport.mjs';
+import {prepareTaskDeletion,bindMixedTaskReview} from './staged-auth-ui-v580/formal-schedule-editor.mjs';
 import {handleRoomTaskLifecycle as task,handleRoomScheduleWrite as schedule,handleRoomKnowledgeWrite as knowledge,handleRoomTaskDeletionV2 as mixed} from '../security/room-promotion-request-v572.mjs';
 const origin='http://127.0.0.1:54321',project='demo-task-kanri-v568',roomId='room-a',now=1796263200000;
 const scope={uid:'alice',roomId,role:'editor',displayName:'Alice',canWriteShared:true};
@@ -158,4 +159,21 @@ test('browser selected knowledge detail interoperates with the real dispatcher a
  assert.deepEqual(detail,{status:'ok',detail:{taskKey:f.taskKey,taskRevision:3,knowledge:{id:f.knowledgeId,revision:2,values:{...values,action:'Updated'}},actions:['edit','unlink']}});
  assert.deepEqual(calls,[{path:'/formal/knowledge-detail',command:query}]);
  f.afterRead(()=>{current=false;});assert.deepEqual(await transport.readKnowledgeDetail(scope,query,()=>current),{status:'unavailable'});
+});
+test('mixed UI confirmation interoperates with actual V1/V2 HTTP reviews and writes, including historical-only effects',async()=>{
+ for(const unlink of [false,true]){
+  const f=await setup({unlink}),user={uid:'alice',isAnonymous:false},calls=[];
+  const transport=createFormalBoardTransport({auth:{currentUser:user},sdk:{async getIdTokenResult(){return {signInProvider:'password',claims:{sub:user.uid,email_verified:true},token:auth.slice(7)};}},guard:{isPending:()=>false},roomId,fetcher:async(path,options)=>{
+   const command=JSON.parse(options.body);calls.push({path,command});const response=await f.call(path.slice('/formal/'.length),command,{authorizationHeader:options.headers.authorization});return {status:response.code,json:async()=>JSON.parse(response.body)};
+  }});
+  const uiScope={status:'bound',...scope},row={...f.state().shared.tasks[f.taskKey],lifecycleStatus:'未着手'};
+  let generation=0,active=true,lease=null;
+  const reviewTaskDeletionV2=(s,i,current)=>{const next={};lease=next;return bindMixedTaskReview(transport.reviewTaskDeletionV2,()=>active&&lease===next)(s,i,current);};
+  const before=structuredClone(f.state()),prepared=await prepareTaskDeletion({scope:uiScope,intent:f.plain,row,isCurrent:()=>generation===0,reviewTaskDeletion:transport.reviewTaskDeletion,reviewTaskDeletionV2,mixedAvailable:()=>active,
+   requestConsent:async impact=>{assert.deepEqual(impact.knowledge,unlink?[]:[{title:'Guide'}]);assert.deepEqual(impact.schedules,[{title:'Retained schedule',startLocal:'2026-12-05T10:00:00.000',endLocal:'2026-12-05T11:00:00.000'}]);generation++;return true;},verifiedContext:()=>({scope:{...uiScope},row,isCurrent:()=>generation===1})});
+  assert.equal(prepared.status,'ready');assert.deepEqual(prepared.intent,f.plain);assert.deepEqual(f.state(),before);assert.deepEqual(calls.map(c=>c.path),['/formal/task-delete-review','/formal/task-delete-review-v2','/formal/task-delete-review-v2']);
+  generation++;f.lose(true);assert.deepEqual(await transport.writeReviewedTaskDeletionV2(uiScope,prepared.mixedReview,()=>active),{status:'indeterminate',retrySameRequestId:true});f.lose(false);
+  const saved=structuredClone(f.state());assert.deepEqual(await transport.writeReviewedTaskDeletionV2(uiScope,prepared.mixedReview,()=>active),{status:'already-applied',taskKey:f.taskKey,revision:5});assert.deepEqual(calls.at(-1),calls.at(-2));assert.deepEqual(f.state(),saved);assert.equal(Object.hasOwn(saved.shared.tasks,f.taskKey),false);assert.equal(Object.hasOwn(saved.shared.knowledge,f.knowledgeId),false);assert.equal(saved.shared.schedules[f.scheduleId].relatedTaskId,'');assert.deepEqual(saved.personal,before.personal);
+  active=false;assert.deepEqual(await transport.writeReviewedTaskDeletionV2(uiScope,prepared.mixedReview,()=>true),{status:'unavailable'});
+ }
 });

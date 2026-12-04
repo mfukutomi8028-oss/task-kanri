@@ -302,7 +302,8 @@ export async function prepareScheduleDeletion({scope,intent,row,isCurrent,review
 // The saved record, not the editable text field, identifies this deletion.
 // An approval is valid only for the exact reviewed command and active scope.
 const taskDeleteScopeKeys=['status','uid','roomId','role','displayName','canWriteShared'];
-export async function readTaskDeletionImpact({scope,intent,row,isCurrent,reviewTaskDeletion}){
+const knowledgeDeleteTitle=value=>text(value,120)&&value.trim()===value&&value.length>0&&!/[\u0000-\u001f\u007f\u2028\u2029\uD800-\uDFFF]/u.test(value);
+export async function readTaskDeletionImpact({scope,intent,row,isCurrent,reviewTaskDeletion,mixed=false}){
   try{
     if(scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId))return {status:'forbidden'};
     if(typeof isCurrent!=='function'||!isCurrent())return {status:'stale'};
@@ -316,7 +317,7 @@ export async function readTaskDeletionImpact({scope,intent,row,isCurrent,reviewT
     if(!isCurrent())return {status:'stale'};
     if(response?.status!=='ok')return shape(response,['status'])&&['conflict','unreviewed','forbidden','unauthenticated','unavailable','invalid-request'].includes(response.status)?{status:response.status}:{status:'unavailable'};
     const review=response.review;
-    if(!shape(response,['status','review'])||!shape(review,['status','task','schedules','confirmation'])||review.status!=='eligible'||!shape(review.task,['id','title','revision'])||review.task.id!==command.taskKey||review.task.revision!==command.expectedRevision||typeof review.confirmation!=='string'||! /^[0-9a-f]{64}$/.test(review.confirmation))return {status:'unavailable'};
+    if(!shape(response,['status','review'])||!shape(review,['status','task','schedules','confirmation',...(mixed?['knowledge']:[])])||review.status!=='eligible'||!shape(review.task,['id','title','revision'])||review.task.id!==command.taskKey||review.task.revision!==command.expectedRevision||typeof review.confirmation!=='string'||! /^[0-9a-f]{64}$/.test(review.confirmation))return {status:'unavailable'};
     if(review.task.title!==savedTitle)return {status:'conflict'};
     // Match the trusted server's maximum without truncating any review.
     const rows=review.schedules;
@@ -329,39 +330,85 @@ export async function readTaskDeletionImpact({scope,intent,row,isCurrent,reviewT
       previous=item.id;
       schedules.push(Object.freeze({title:item.title,startLocal:from,endLocal:to}));
     }
-    const impact=Object.freeze({title:savedTitle,schedules:Object.freeze(schedules)});
-    return Object.freeze({status:'reviewed',scope:capturedScope,command,confirmation:review.confirmation,impact});
+    const knowledge=[];
+    if(mixed){
+      const effects=review.knowledge;
+      if(!Array.isArray(effects)||effects.length>1||Reflect.ownKeys(effects).length!==effects.length+1||!Number.isSafeInteger(command.expectedRevision+1+effects.length))return {status:'unreviewed'};
+      for(const item of effects){
+        if(!shape(item,['id','title','revision'])||typeof item.id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(item.id)||!knowledgeDeleteTitle(item.title)||!revision(item.revision)||item.revision<1||item.revision>500)return {status:'unreviewed'};
+        knowledge.push(Object.freeze({title:item.title}));
+      }
+    }
+    const impact=Object.freeze({title:savedTitle,schedules:Object.freeze(schedules),...(mixed?{knowledge:Object.freeze(knowledge)}:{})});
+    // Keep an immutable independent comparison of identities and revisions;
+    // the transport handle itself must retain object identity for the write.
+    const evidence=mixed?JSON.stringify([review.task.id,review.task.revision,rows.map(x=>[x.id,x.title,x.startAt,x.endAt,x.revision]),review.knowledge.map(x=>[x.id,x.title,x.revision])]):null;
+    return Object.freeze({status:'reviewed',scope:capturedScope,command,confirmation:review.confirmation,impact,...(mixed?{mixedReview:review,evidence}:{})});
   }catch{return {status:'unavailable'};}
 }
 // A lengthy interactive review can span an ordinary same-account recheck.
 // After consent, re-read under the current verified generation and require
 // the original digest and display data; never generate a replacement approval.
-export async function reconfirmTaskDeletion({reviewed,scope,row,isCurrent,reviewTaskDeletion}){
+export async function reconfirmTaskDeletion({reviewed,scope,row,isCurrent,reviewTaskDeletion,reviewTaskDeletionV2,mixedAvailable}){
   try{
     if(reviewed?.status!=='reviewed'||!scope||!taskDeleteScopeKeys.every(k=>scope[k]===reviewed.scope?.[k]))return {status:'stale'};
-    const fresh=await readTaskDeletionImpact({scope,intent:reviewed.command,row,isCurrent,reviewTaskDeletion});
+    const mixed=Object.hasOwn(reviewed,'mixedReview');
+    if(mixed&&(typeof mixedAvailable!=='function'||!mixedAvailable()))return {status:'stale'};
+    const fresh=await readTaskDeletionImpact({scope,intent:reviewed.command,row,isCurrent,reviewTaskDeletion:mixed?reviewTaskDeletionV2:reviewTaskDeletion,mixed});
     if(fresh.status!=='reviewed')return fresh;
-    if(fresh.confirmation!==reviewed.confirmation||JSON.stringify(fresh.impact)!==JSON.stringify(reviewed.impact))return {status:'conflict'};
-    if(!isCurrent())return {status:'stale'};
-    return {status:'ready',intent:Object.freeze({...reviewed.command,scheduleUnlinkApproval:reviewed.confirmation})};
+    if(fresh.confirmation!==reviewed.confirmation||JSON.stringify(fresh.impact)!==JSON.stringify(reviewed.impact)||mixed&&fresh.evidence!==reviewed.evidence)return {status:'conflict'};
+    if(!isCurrent()||mixed&&!mixedAvailable())return {status:'stale'};
+    return mixed?{status:'ready',intent:reviewed.command,mixedReview:fresh.mixedReview}:{status:'ready',intent:Object.freeze({...reviewed.command,scheduleUnlinkApproval:reviewed.confirmation})};
   }catch{return {status:'unavailable'};}
 }
 // One consent path for both standalone and linked task deletion. The initial
 // verified generation may change while the operator reads the scrollable list.
 // After explicit consent, acquire a fresh fenced context for the original
 // command. Never authorize a write from the previous display generation.
-export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,requestConsent,verifiedContext}){
+export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,reviewTaskDeletionV2,mixedAvailable,requestConsent,verifiedContext}){
   try{
     if(typeof requestConsent!=='function'||typeof verifiedContext!=='function')return {status:'unavailable'};
-    const reviewed=await readTaskDeletionImpact({scope,intent,row,isCurrent,reviewTaskDeletion});
+    const keys=['kind','requestId','taskKey','expectedRevision'];
+    const command=exact(intent,keys)&&Reflect.ownKeys(intent).length===keys.length?Object.freeze({...intent}):intent;
+    const originalRow=row&&Object.freeze({...row}),originalScope=scope&&Object.freeze(Object.fromEntries(taskDeleteScopeKeys.map(k=>[k,scope[k]])));
+    let definiteConflict=false;
+    const readV1=typeof reviewTaskDeletion==='function'?async(...args)=>{
+      const response=await reviewTaskDeletion(...args);
+      definiteConflict=exact(response,['status'])&&Reflect.ownKeys(response).length===1&&response.status==='conflict';
+      return response;
+    }:reviewTaskDeletion;
+    let reviewed=await readTaskDeletionImpact({scope,intent:command,row:originalRow,isCurrent,reviewTaskDeletion:readV1});
+    // A malformed or unavailable V1 review is not permission to change protocols.
+    if(reviewed.status==='conflict'&&definiteConflict&&typeof reviewTaskDeletionV2==='function'&&typeof mixedAvailable==='function'&&mixedAvailable()){
+      if(!isCurrent()||!taskDeleteScopeKeys.every(k=>scope[k]===originalScope[k]))return {status:'stale'};
+      reviewed=await readTaskDeletionImpact({scope,intent:command,row:originalRow,isCurrent,reviewTaskDeletion:reviewTaskDeletionV2,mixed:true});
+      if(!mixedAvailable())return {status:'stale'};
+    }
     if(reviewed.status!=='reviewed')return reviewed;
     if(!isCurrent())return {status:'stale'};
     const accepted=await requestConsent(reviewed.impact,reviewed.scope);
     if(accepted!==true)return {status:'cancelled'};
     const current=verifiedContext();
     if(!current||typeof current.isCurrent!=='function'||!current.isCurrent())return {status:'stale'};
-    return await reconfirmTaskDeletion({reviewed,scope:current.scope,row:current.row,isCurrent:current.isCurrent,reviewTaskDeletion});
+    return await reconfirmTaskDeletion({reviewed,scope:current.scope,row:current.row,isCurrent:current.isCurrent,reviewTaskDeletion,reviewTaskDeletionV2,mixedAvailable});
   }catch{return {status:'unavailable'};}
+}
+
+// The transport's original review predicate must outlive the read generation
+// only after a successful fenced read. The owner supplies the current editor
+// lifetime/capability fence and invalidates it on replacement or cancellation.
+export function bindMixedTaskReview(review,isRetained){
+  return async(scope,intent,isCurrent)=>{
+    let reading=true,retained=false;
+    const current=()=>reading?isCurrent():retained&&isRetained();
+    try{
+      if(typeof review!=='function'||typeof isCurrent!=='function'||typeof isRetained!=='function'||!current()||!isRetained())return {status:'stale'};
+      const result=await review(scope,intent,current);
+      if(!isCurrent()||!isRetained())return {status:'stale'};
+      retained=result?.status==='ok';return result;
+    }catch{return {status:'unavailable'};}
+    finally{reading=false;}
+  };
 }
 
 // A scrollable, native confirmation view. The caller must still renew the
@@ -395,11 +442,19 @@ export function createTaskDeletionDialog(document){
         const li=make('li'),name=make('strong',null,item.title),time=make('span',null,item.startLocal.replace('T',' ')+' ～ '+item.endLocal.replace('T',' ')+' JST');
         li.append(name,time);list.append(li);
       }
-      const warning=make('p','formalTaskDeleteWarning','予定自体は削除しません。未保存の編集内容は反映されません。');warning.className='hint';
+      const mixed=Object.hasOwn(entry.impact,'knowledge');
+      const warning=make('p','formalTaskDeleteWarning',mixed?'タスクと表示されたナレッジを削除します。予定自体は削除しません。未保存の編集内容は反映されません。':'予定自体は削除しません。未保存の編集内容は反映されません。');warning.className='hint';
       const form=make('form');form.method='dialog';form.className='task-deletion-actions';
       const cancel=make('button','formalTaskDeleteCancel','キャンセル'),accept=make('button','formalTaskDeleteAccept','削除する');
       cancel.type=accept.type='submit';cancel.value='cancel';cancel.autofocus=true;accept.value='delete';accept.className='task-deletion-danger';form.append(cancel,accept);
-      dialog.append(title,target,count,list,warning,form);entry.dialog=dialog;
+      dialog.append(title,target,count,list);
+      if(mixed){
+        const heading=make('h2','formalTaskDeleteKnowledgeCount','削除するナレッジ：'+entry.impact.knowledge.length+'件');
+        const deleted=make('ol','formalTaskDeleteKnowledgeList');deleted.className='task-deletion-list';deleted.setAttribute('aria-labelledby',heading.id);deleted.hidden=entry.impact.knowledge.length===0;
+        for(const item of entry.impact.knowledge)deleted.append(make('li',null,item.title));
+        dialog.append(heading,deleted);
+      }
+      dialog.append(warning,form);entry.dialog=dialog;
       dialog.addEventListener('close',()=>{
         if(active!==entry||entry.dialog!==dialog)return;
         const accepted=dialog.returnValue==='delete';dialog.returnValue='';finish(entry,accepted);
@@ -409,7 +464,7 @@ export function createTaskDeletionDialog(document){
   }
   function request(impact,scope){
     try{
-      if(active||scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId)||!exact(impact,['title','schedules'])||!text(impact.title,120)||!impact.title.trim())return Promise.resolve(false);
+      if(active||scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId)||!exact(impact,['title','schedules',...(Object.hasOwn(impact??{},'knowledge')?['knowledge']:[])])||!text(impact.title,120)||!impact.title.trim())return Promise.resolve(false);
       const rows=impact.schedules;
       if(!Array.isArray(rows)||rows.length>50||Reflect.ownKeys(rows).length!==rows.length+1)return Promise.resolve(false);
       const schedules=[];
@@ -417,7 +472,12 @@ export function createTaskDeletionDialog(document){
         if(!exact(row,['title','startLocal','endLocal'])||!text(row.title,80)||!row.title.trim()||!scheduleJapanInputToUtc(row.startLocal)||!scheduleJapanInputToUtc(row.endLocal)||row.startLocal>=row.endLocal)return Promise.resolve(false);
         schedules.push(Object.freeze({title:row.title,startLocal:row.startLocal,endLocal:row.endLocal}));
       }
-      const view=Object.freeze({title:impact.title,schedules:Object.freeze(schedules)}),captured=Object.freeze(Object.fromEntries(taskDeleteScopeKeys.map(k=>[k,scope[k]])));
+      const mixed=Object.hasOwn(impact,'knowledge'),knowledge=[];
+      if(mixed){
+        if(!Array.isArray(impact.knowledge)||impact.knowledge.length>1||Reflect.ownKeys(impact.knowledge).length!==impact.knowledge.length+1)return Promise.resolve(false);
+        for(const item of impact.knowledge){if(!exact(item,['title'])||Reflect.ownKeys(item).length!==1||!knowledgeDeleteTitle(item.title))return Promise.resolve(false);knowledge.push(Object.freeze({title:item.title}));}
+      }
+      const view=Object.freeze({title:impact.title,schedules:Object.freeze(schedules),...(mixed?{knowledge:Object.freeze(knowledge)}:{})}),captured=Object.freeze(Object.fromEntries(taskDeleteScopeKeys.map(k=>[k,scope[k]])));
       return new Promise(resolve=>{const entry={impact:view,scope:captured,resolve,dialog:null,scroll:0,outerScroll:0};active=entry;mount(entry);});
     }catch{return Promise.resolve(false);}
   }
