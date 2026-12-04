@@ -269,6 +269,14 @@ export async function startStagedAuthPreviewV580({formalMode=false}={}) {
             writeSticky:request=>handlePersonalStickyWrite(request,service),
             writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
             writeSchedule:request=>handleRoomScheduleWrite(request,service),
+            async readScheduleDeletionRoom(roomId){
+              // Explicitly selected demo-room deletion review only. The complete
+              // room is needed for dependency checks; never return it to clients
+              // or add this parent read to ordinary board projection.
+              // The dispatcher bounds processing after the SDK snapshot read.
+              if(simulateOffline||roomId!==ROOM)throw Error('Deletion review unavailable');
+              return (await getDatabase(app).ref('roomsV2/'+ROOM).get()).val();
+            },
             async readScheduleSettings(roomId){
               // Fixed leaves only. No caller-selected metadata path, full
               // internal/meta snapshot, identity map or other private data.
