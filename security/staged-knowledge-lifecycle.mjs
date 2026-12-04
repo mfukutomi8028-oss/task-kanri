@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {validStagedKnowledgeIntent,validStagedKnowledgeRecord,inspectStagedKnowledgeLink} from './staged-knowledge-contract.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
+import {scanStagedRoom} from './staged-room-capacity.mjs';
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hex=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
@@ -106,8 +107,6 @@ function residualReference(room,id,proof){
 // to a newly generated knowledge ID, including private and unknown collections.
 // The limit is post-read, not a network allocation or external-reference proof.
 function inspectRoom(room,id,allowed=null,historical=null){
- const stack=[[room,0,[]]],maxNodes=100000,maxBytes=2097152;let nodes=0,bytes=0,found=false;
- const charge=s=>{bytes+=Buffer.byteLength(s,'utf8');return bytes<=maxBytes;};
  const referenced=(value,path)=>{
   if(historical){
    if(typeof value!=='string'||!value.includes('formalKnowledge_'))return false;
@@ -122,26 +121,8 @@ function inspectRoom(room,id,allowed=null,historical=null){
   const matches=allowed?typeof value==='string'&&value.includes(id):value===id;
   return matches&&!(allowed&&value===id&&allowed.has(JSON.stringify(path)));
  };
- while(stack.length){
-  const [value,depth,path]=stack.pop();if(++nodes>maxNodes||depth>64)return null;
-  if(referenced(value,path))found=true;
-  if(value===null||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)||typeof value==='string'){
-   if(typeof value==='string'&&value.length>maxBytes||!charge(JSON.stringify(value)))return null;
-   continue;
-  }
-  const array=Array.isArray(value);if(!array&&!record(value))return null;
-  const keys=Object.keys(value);if(keys.length>maxNodes-nodes-stack.length||Reflect.ownKeys(value).length!==keys.length+(array?1:0)||array&&keys.length!==value.length)return null;
-  bytes+=2+Math.max(0,keys.length-1);if(bytes>maxBytes)return null;
-  for(let i=0;i<keys.length;i++){
-   const k=keys[i],p=Object.getOwnPropertyDescriptor(value,k);
-   if(!p||!own(p,'value')||array&&k!==String(i))return null;
-   const childPath=[...path,k];
-   if(referenced(k,childPath))found=true;
-   if(!array&&(k.length>maxBytes||!charge(JSON.stringify(k)+':')))return null;
-   stack.push([p.value,depth+1,childPath]);
-  }
- }
- return {found};
+ const result=scanStagedRoom(room,referenced);
+ return result.status==='ok'?{found:result.found}:null;
 }
 
 // Deliberately narrower than the existing deletion provenance predicate:

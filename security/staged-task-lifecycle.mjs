@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
+import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {planStagedScheduleWrite,projectStagedScheduleEditor,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verifyStagedTaskKnowledgeArchive} from './staged-knowledge-lifecycle.mjs';
 
@@ -116,31 +117,7 @@ function hasDependency(room,tasks,id,allowedPaths=null){
 // Bound work on the trusted room snapshot before preparing a discarded
 // multi-record candidate. This is a post-read limit, not a network cap.
 function boundedDeleteReviewRoom(room){
-  const maxNodes=100000,maxBytes=2097152,stack=[[room,0]];
-  let nodes=0,bytes=0;
-  const charge=value=>{bytes+=Buffer.byteLength(value,'utf8');return bytes<=maxBytes;};
-  while(stack.length){
-    const [value,depth]=stack.pop();
-    if(++nodes>maxNodes||depth>64)return false;
-    if(value===null||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)){
-      if(!charge(JSON.stringify(value)))return false;
-    }else if(typeof value==='string'){
-      if(value.length>maxBytes||!charge(JSON.stringify(value)))return false;
-    }else{
-      const array=Array.isArray(value);
-      if(!array&&!record(value))return false;
-      const keys=Object.keys(value);
-      if(keys.length>maxNodes-nodes-stack.length||Reflect.ownKeys(value).length!==keys.length+(array?1:0)||array&&keys.length!==value.length)return false;
-      bytes+=2+Math.max(0,keys.length-1);if(bytes>maxBytes)return false;
-      for(let i=0;i<keys.length;i++){
-        const key=keys[i],property=Object.getOwnPropertyDescriptor(value,key);
-        if(!property||!own(property,'value')||array&&key!==String(i))return false;
-        if(!array&&(key.length>maxBytes||!charge(JSON.stringify(key)+':')))return false;
-        stack.push([property.value,depth+1]);
-      }
-    }
-  }
-  return true;
+  return scanStagedRoom(room).status==='ok';
 }
 // Complete selected JSON records, not just revision metadata, participate in
 // the confirmation. Sort object keys independently of insertion order.
