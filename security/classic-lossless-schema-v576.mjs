@@ -146,24 +146,29 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
     const draft={shared:safeObject(),personal:safeObject(),internal:safeObject()};
     for(const key of sharedKeys)if(has(source,key))draft.shared[key]=jsonClone(source[key]);
     if(has(source,'meta'))draft.internal.meta=jsonClone(source.meta);
-    if(has(source,'workflowV148'))draft.internal.workflowV148Rest=remainder(w148,'reminders');
-    if(has(source,'workflowV152'))draft.internal.workflowV152Rest=remainder(w152,'inbox');
+    // Only omit containers created by the projection, never stored source
+    // values. RTDB would erase those generated empty maps on persistence.
+    for(const [name,part,section] of [['workflowV148','workflowV148Rest','reminders'],['workflowV152','workflowV152Rest','inbox']]){
+      if(!has(source,name))continue;
+      const rest=remainder(source[name],section);
+      if(!stickyRooms||Object.keys(rest).length||!has(source[name],section))draft.internal[part]=rest;
+    }
     // Never infer UID from display name; use the explicitly supplied mapping.
-    const bind=name=>{
+    const bind=(name,section)=>{
       const uid=identityByDisplayName[name];
-      if(!has(draft.personal,uid))draft.personal[uid]={
-        todos:safeObject(),inbox:safeObject(),reminders:safeObject()
-      };
-      return draft.personal[uid];
+      if(!has(draft.personal,uid))draft.personal[uid]=safeObject();
+      const person=draft.personal[uid];
+      if(!has(person,section))person[section]=safeObject();
+      return person[section];
     };
-    for(const [key,item] of enumerable(todos))bind(item.owner).todos[key]=jsonClone(item);
+    for(const [key,item] of enumerable(todos))bind(item.owner,'todos')[key]=jsonClone(item);
     for(const [name,events] of enumerable(inbox)){
-      const person=bind(name);
-      for(const [key,item] of enumerable(events))person.inbox[key]=jsonClone(item);
+      const entries=bind(name,'inbox');
+      for(const [key,item] of enumerable(events))entries[key]=jsonClone(item);
     }
     for(const [name,items] of enumerable(reminders)){
-      const person=bind(name);
-      for(const [key,item] of enumerable(items))person.reminders[key]=jsonClone(item);
+      const entries=bind(name,'reminders');
+      for(const [key,item] of enumerable(items))entries[key]=jsonClone(item);
     }
 
     // This new collection is projected ONLY in the explicitly isolated
@@ -233,12 +238,16 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
       if(!checkJson(draft))return report('projected-room-over-limit');
     }
 
+    if(stickyRooms){
+      if(!Object.keys(draft.shared).length)delete draft.shared;
+      if(!Object.keys(draft.personal).length)delete draft.personal;
+    }
     const recovered=safeObject();
     for(const key of sharedKeys)if(has(source,key))recovered[key]=jsonClone(draft.shared[key]);
     if(has(source,'meta'))recovered.meta=jsonClone(draft.internal.meta);
     if(has(source,'todos')){
       recovered.todos=safeObject();
-      for(const person of Object.values(draft.personal))
+      for(const person of Object.values(draft.personal??{}))
         for(const [key,item] of enumerable(person.todos??{})){
           if(has(recovered.todos,key))return report('todo-key-collision');
           recovered.todos[key]=jsonClone(item);
@@ -250,10 +259,10 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
     for(const [name,section] of [['workflowV148','reminders'],['workflowV152','inbox']]){
       if(!has(source,name))continue;
       const partName=name==='workflowV148'?'workflowV148Rest':'workflowV152Rest';
-      const raw=jsonClone(draft.internal[partName]);
+      const raw=jsonClone(draft.internal[partName]??safeObject());
       if(has(source[name],section)){
         raw[section]=safeObject();
-        for(const [uid,person] of enumerable(draft.personal)){
+        for(const [uid,person] of enumerable(draft.personal??{})){
           const displayName=inverse.get(uid);
           const entriesForUser=person[section];
           if(has(section==='inbox'?inbox:reminders,displayName))
@@ -340,7 +349,9 @@ export function prepareSyntheticLosslessDraftV582(source,identityByDisplayName,o
     source,identityByDisplayName,validated=>{draft=validated;},
     {sourceRoomId:'demo-v582-legacy',targetRoomId:options.targetRoomId});
   if(!check.roundTripVerified || !draft)return {report:check};
-  const unsafe=persistenceRisks(draft).unsafe;
+  // Check the original as well: omitting a generated empty container
+  // must not accidentally exempt an explicitly empty legacy collection.
+  const unsafe=Math.max(persistenceRisks(source).unsafe,persistenceRisks(draft).unsafe);
   if(unsafe){
     return {report:{...check,reason:'unsafe-rtdb-empty-or-null-values',
       persistenceVerified:false,persistenceHazards:unsafe}};

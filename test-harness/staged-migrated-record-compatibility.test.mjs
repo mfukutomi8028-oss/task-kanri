@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareSyntheticLosslessDraftV582,verifySyntheticPersistedRoundTripV582} from '../security/classic-lossless-schema-v576.mjs';
-import {syntheticRoomV582,syntheticUidMapV582,syntheticEmulatorOptionsV582} from './synthetic-room-v582.mjs';
+import {syntheticRoomV582,syntheticUidMapV582,syntheticEmulatorOptionsV582,syntheticCurrentSchemaRoomV582} from './synthetic-room-v582.mjs';
 import {planPersonalTodoWrite,orderedActivePersonalTodos} from '../security/staged-personal-todo-write.mjs';
 import {planRoomTodoPromotionV570} from '../security/room-atomic-promotion.mjs';
 import {planRoomTaskEditV578} from '../security/staged-task-edit-contract-v577.mjs';
@@ -108,5 +108,54 @@ test('each incompatible legacy shared or private collection independently blocks
   const isolated={...migrated,shared:{tasks:migrated.shared.tasks},personal:{uidA:{todos:migrated.personal.uidA.todos}}};
   if(['inbox','reminders'].includes(key))isolated.personal.uidA[key]=migrated.personal.uidA[key];else isolated.shared[key]=migrated.shared[key];
   assert.deepEqual(await readBoard(isolated),{code:503,body:{status:'unavailable'}},key);
+ }
+});
+
+// Current source field names, not invented compatibility aliases. Read the
+// complete projected room; assert every listed collection and owner scope.
+test('source-grounded complete migrated board reads all supported collections without inventing fields or sharing private records',async()=>{
+ const original=syntheticCurrentSchemaRoomV582(),before=structuredClone(original),prepared=prepare(original);
+ assert.equal(prepared.report.reason,'emulator-projection-only');
+ assert.equal(verify(original,prepared.draft).persistedRoundTripVerified,true);
+ const room=authorized(prepared.draft),saved=structuredClone(room);
+ for(const uid of ['uidA','uidB']){
+  const a=uid==='uidA',r=await readBoard(room,uid);assert.equal(r.code,200);const b=r.body.board;
+  assert.deepEqual(b.tasks.map(x=>x.id).sort(),['taskA','taskB']);
+  assert.deepEqual(b.schedules,[{id:'scheduleA',title:'Synthetic current schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z'}]);
+  assert.deepEqual(b.knowledge,[{id:'knowledgeA',title:'Synthetic current knowledge'}]);
+  assert.deepEqual(b.businessMemos,[{id:'memoA',title:'Synthetic current memo A'},{id:'memoB',title:'Synthetic current memo B'}]);
+  assert.deepEqual(b.taskStarts,[{id:'taskA',date:'2026-11-20'},{id:'taskB',date:''}]);
+  assert.deepEqual(b.todos.map(x=>x.id),[a?'todoA':'todoB']);assert.deepEqual(b.stickyNotes,[]);
+  assert.deepEqual(b.inbox,[{id:a?'eventA':'eventB',taskId:a?'taskA':'taskB',title:a?'Synthetic notice A':'Synthetic notice B',read:!a}]);
+  assert.deepEqual(b.reminders,[{id:a?'taskA':'taskB',at:a?1795575600000:1795579200000,note:a?'Synthetic reminder A':'Synthetic reminder B'}]);
+  assert.equal(Object.hasOwn(b.tasks[0],'lifecycleStatus'),false);
+  assert.equal(Object.hasOwn(b,'knowledgePreviewAvailable'),false);
+  const output=JSON.stringify(b);for(const privateValue of [a?'todoB':'todoA',a?'eventB':'eventA',a?'Synthetic reminder B':'Synthetic reminder A','Private synthetic body A','Private synthetic body B','Synthetic schedule memo','Synthetic checkpoint','Synthetic memo body','ownerUid','recurrenceSeriesId'])assert.equal(output.includes(privateValue),false,privateValue);
+ }
+ assert.deepEqual(room,saved);assert.deepEqual(original,before);
+ for(const key of ['schedules','knowledge','businessMemos','taskStarts'])assert.deepEqual(prepared.draft.shared[key],original[key]);
+});
+test('missing private sections do not generate empty RTDB maps or block complete board read',async()=>{
+ const r=syntheticCurrentSchemaRoomV582();delete r.workflowV152.inbox['\u8077\u54e1A'];delete r.workflowV148.reminders['\u8077\u54e1B'];
+ const p=prepare(r);assert.equal(p.report.reason,'emulator-projection-only');
+ assert.deepEqual(Object.keys(p.draft.personal.uidA).sort(),['reminders','todos']);assert.deepEqual(Object.keys(p.draft.personal.uidB).sort(),['inbox','todos']);
+ assert.equal(verify(r,p.draft).persistedRoundTripVerified,true);
+ const room=authorized(p.draft),a=(await readBoard(room,'uidA')).body.board,b=(await readBoard(room,'uidB')).body.board;
+ assert.deepEqual(a.inbox,[]);assert.equal(a.reminders.length,1);assert.equal(b.inbox.length,1);assert.deepEqual(b.reminders,[]);
+});
+test('workflow containing only moved private sections omits generated empty rest without dropping the source section',async()=>{
+ const r=syntheticCurrentSchemaRoomV582();r.workflowV148={reminders:r.workflowV148.reminders};r.workflowV152={inbox:r.workflowV152.inbox};
+ const p=prepare(r);assert.equal(p.report.reason,'emulator-projection-only');assert.equal(Object.hasOwn(p.draft.internal,'workflowV148Rest'),false);assert.equal(Object.hasOwn(p.draft.internal,'workflowV152Rest'),false);assert.equal(verify(r,p.draft).persistedRoundTripVerified,true);assert.equal((await readBoard(authorized(p.draft))).code,200);
+});
+test('rooms with no private or no shared records omit only generated empty roots',async()=>{
+ const shared=syntheticCurrentSchemaRoomV582();delete shared.todos;delete shared.workflowV148;delete shared.workflowV152;
+ const s=prepare(shared);assert.equal(s.report.reason,'emulator-projection-only');assert.equal(Object.hasOwn(s.draft,'personal'),false);assert.equal(verify(shared,s.draft).persistedRoundTripVerified,true);
+ const a=(await readBoard(authorized(s.draft))).body.board;assert.equal(a.tasks.length,2);assert.deepEqual(a.todos,[]);assert.deepEqual(a.inbox,[]);
+ const full=syntheticCurrentSchemaRoomV582(),privateOnly={meta:full.meta,todos:full.todos};const p=prepare(privateOnly);assert.equal(p.report.reason,'emulator-projection-only');assert.equal(Object.hasOwn(p.draft,'shared'),false);assert.equal(verify(privateOnly,p.draft).persistedRoundTripVerified,true);
+ const b=(await readBoard(authorized(p.draft))).body.board;assert.deepEqual(b.tasks,[]);assert.equal(b.todos.length,1);assert.deepEqual(b.schedules,[]);
+});
+test('explicit empty legacy containers remain persistence hazards even when projection has no corresponding branch',()=>{
+ for(const change of [r=>r.todos={},r=>r.workflowV148.reminders={},r=>r.workflowV152.inbox={},r=>r.workflowV152.inbox['\u8077\u54e1A']={},r=>r.schedules={}]){
+  const r=syntheticCurrentSchemaRoomV582();change(r);const p=prepare(r);assert.equal(p.draft,undefined);assert.equal(p.report.reason,'unsafe-rtdb-empty-or-null-values');assert.ok(p.report.persistenceHazards>=1);
  }
 });

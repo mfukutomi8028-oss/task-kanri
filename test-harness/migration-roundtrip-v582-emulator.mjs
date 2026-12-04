@@ -5,6 +5,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { planPersonalStickyWrite } from '../security/staged-personal-sticky-write.mjs';
 import { planPersonalTodoWrite } from '../security/staged-personal-todo-write.mjs';
+import { dispatchFormalPreviewRequest } from './staged-auth-ui-v580/formal-preview-http.mjs';
 import { DEMO_PROJECT_V573, DEMO_DB_URL_V573 } from '../security/firebase-admin-staging-v573.mjs';
 import {
   evaluateLosslessSchemaV576, prepareSyntheticLosslessDraftV582,
@@ -12,7 +13,7 @@ import {
 } from '../security/classic-lossless-schema-v576.mjs';
 import {
   syntheticRoomV582, syntheticUidMapV582, syntheticEmulatorOptionsV582,
-  syntheticStickyRoomV582, syntheticStickyUidMapV582
+  syntheticStickyRoomV582, syntheticStickyUidMapV582, syntheticCurrentSchemaRoomV582
 } from './synthetic-room-v582.mjs';
 
 const options=syntheticEmulatorOptionsV582();
@@ -218,6 +219,68 @@ try {
   assert.deepEqual((await stageRef.get()).val(),prior);
   assert.deepEqual((await sourceRef.get()).val(),before);
   console.log('ORIGIN_SYNTHETIC_STICKY_MIGRATION_ROUNDTRIP_PASSED: localhost only');
+
+  // Current Classic field names and optional private sections. Exercise the
+  // real board dispatcher against actual SDK leaf reads, with a separate
+  // synthetic scope fixture (not an authenticated or production cutover).
+  for(const sparse of [false,true]){
+    const current=syntheticCurrentSchemaRoomV582();
+    if(sparse){
+      delete current.workflowV152.inbox['\u8077\u54e1A'];
+      delete current.workflowV148.reminders['\u8077\u54e1B'];
+      current.workflowV148={reminders:current.workflowV148.reminders};
+      current.workflowV152={inbox:current.workflowV152.inbox};
+    }
+    await sourceRef.set(current);
+    try{
+      const baseline=(await sourceRef.get()).val();assert.deepEqual(baseline,current);
+      const prepared=prepareSyntheticLosslessDraftV582(baseline,identity,options);
+      assert.equal(prepared.report.reason,'emulator-projection-only');
+      assert.ok(prepared.draft);
+      await stageRef.set(prepared.draft);
+      const persisted=(await stageRef.get()).val();assert.deepEqual(persisted,prepared.draft);
+      assert.equal(verifySyntheticPersistedRoundTripV582(baseline,identity,persisted,(await sourceRef.get()).val(),options).persistedRoundTripVerified,true);
+      if(sparse){
+        assert.deepEqual(Object.keys(persisted.personal.uidA).sort(),['reminders','todos']);
+        assert.deepEqual(Object.keys(persisted.personal.uidB).sort(),['inbox','todos']);
+        assert.equal(Object.hasOwn(persisted.internal,'workflowV148Rest'),false);
+        assert.equal(Object.hasOwn(persisted.internal,'workflowV152Rest'),false);
+      }
+      for(const uid of ['uidA','uidB']){
+        const a=uid==='uidA',origin='http://127.0.0.1:54321';
+        const scope={uid,roomId:options.targetRoomId,role:a?'editor':'viewer',displayName:a?'\u8077\u54e1A':'\u8077\u54e1B',canWriteShared:a};
+        const base='roomsV2/'+options.targetRoomId,paths=[];
+        const allowed=[...['tasks','schedules','knowledge','businessMemos','taskStarts'].map(k=>base+'/shared/'+k),...['todos','stickyNotes','inbox','reminders'].map(k=>base+'/personal/'+uid+'/'+k)];
+        const response=await dispatchFormalPreviewRequest({method:'POST',pathname:'/formal/board',origin,originHeader:origin,authorizationHeader:'Bearer synthetic-token',hasBody:false},{
+          now:()=>1796263200000,inspect:async()=>({status:'bound',session:scope}),
+          readCollection:async path=>{assert.ok(allowed.includes(path));paths.push(path);return (await db.ref(path).get()).val();}
+        });
+        assert.equal(response.code,200);
+        assert.deepEqual(paths.sort(),allowed.sort());
+        const b=JSON.parse(response.body).board;
+        assert.deepEqual(b.tasks.map(x=>x.id).sort(),['taskA','taskB']);
+        assert.deepEqual(b.schedules,[{id:'scheduleA',title:'Synthetic current schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z'}]);
+        assert.deepEqual(b.knowledge,[{id:'knowledgeA',title:'Synthetic current knowledge'}]);
+        assert.deepEqual(b.businessMemos.map(x=>x.id).sort(),['memoA','memoB']);
+        assert.deepEqual(b.taskStarts.slice().sort((x,y)=>x.id.localeCompare(y.id)),[{id:'taskA',date:'2026-11-20'},{id:'taskB',date:''}]);
+        assert.deepEqual(b.todos.map(x=>x.id),[a?'todoA':'todoB']);
+        assert.deepEqual(b.inbox,sparse&&a?[]:[{id:a?'eventA':'eventB',taskId:a?'taskA':'taskB',title:a?'Synthetic notice A':'Synthetic notice B',read:!a}]);
+        assert.deepEqual(b.reminders,sparse&&!a?[]:[{id:a?'taskA':'taskB',at:a?1795575600000:1795579200000,note:a?'Synthetic reminder A':'Synthetic reminder B'}]);
+        assert.equal(b.tasks.some(x=>Object.hasOwn(x,'lifecycleStatus')),false);
+        assert.equal(Object.hasOwn(b,'knowledgePreviewAvailable'),false);
+        const output=JSON.stringify(b);
+        for(const value of [a?'todoB':'todoA',a?'eventB':'eventA',a?'Synthetic reminder B':'Synthetic reminder A','Private synthetic body A','Private synthetic body B','ownerUid','recurrenceSeriesId'])assert.equal(output.includes(value),false);
+      }
+      assert.deepEqual((await sourceRef.get()).val(),baseline);
+      assert.deepEqual((await stageRef.get()).val(),persisted);
+    }finally{
+      await stageRef.set(priorPersisted);
+      await sourceRef.set(before);
+    }
+    assert.deepEqual((await stageRef.get()).val(),prior);
+    assert.deepEqual((await sourceRef.get()).val(),before);
+  }
+  console.log('ORIGIN_SYNTHETIC_MIGRATED_BOARD_READ_PASSED: localhost only');
 } finally {
   try { await stageRef.remove(); } finally { await sourceRef.remove(); }
   await deleteApp(app);

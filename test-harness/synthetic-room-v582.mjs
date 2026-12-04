@@ -90,3 +90,29 @@ export function syntheticStickyRoomV582(){
   return source;
 }
 export const syntheticStickyUidMapV582=()=>({...syntheticUidMapV582(),'\u8077\u54e1C':'uidC'});
+
+// Source-grounded variant: the earlier fixture deliberately contains invented
+// incomplete shapes. These six collections use the actual current Classic
+// save field names (app.js; work-features-v167; workspace-*-v54x).
+// Both fixtures stay synthetic; neither describes a real room inventory.
+export function syntheticCurrentSchemaRoomV582(){
+  const r=syntheticRoomV582(),at=1795572000000;
+  r.schedules.scheduleA={id:'scheduleA',title:'Synthetic current schedule',
+    startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z',
+    assignee:'\u8077\u54e1A',location:'Synthetic location',category:'\u305d\u306e\u4ed6',memo:'Synthetic schedule memo',relatedTaskId:'taskA',
+    recurrenceSeriesId:'legacySeries',recurrenceDate:'2026-11-25',revision:3,createdAt:at,createdBy:'\u8077\u54e1A',updatedAt:at,updatedBy:'\u8077\u54e1A'};
+  r.knowledge.knowledgeA={id:'knowledgeA',taskId:'taskA',title:'Synthetic current knowledge',summary:'Synthetic summary',symptom:'Synthetic symptom',action:'Synthetic action',checkpoint:'Synthetic checkpoint',author:'\u8077\u54e1A',revision:2,createdAt:at};
+  for(const [id,title] of [['memoA','Synthetic current memo A'],['memoB','Synthetic current memo B']]){
+    r.businessMemos[id]={id,title,body:'Synthetic memo body '+id,category:'\u5b9a\u578b\u60c5\u5831',tags:['synthetic'],pinned:id==='memoA',paperColor:'ivory',revision:2,createdAt:at,createdBy:'\u8077\u54e1A',updatedAt:at,updatedBy:'\u8077\u54e1A'};
+  }
+  r.taskStarts={taskA:{date:'2026-11-20',updatedAt:at,updatedBy:'\u8077\u54e1A',revision:2},taskB:{date:'',updatedAt:at,updatedBy:'\u8077\u54e1B',revision:1}};
+  r.workflowV152.inbox={
+    '\u8077\u54e1A':{eventA:{taskId:'taskA',type:'update',title:'Synthetic notice A',body:'Private synthetic body A',actor:'\u8077\u54e1B',createdAt:at,readAt:0}},
+    '\u8077\u54e1B':{eventB:{taskId:'taskB',type:'update',title:'Synthetic notice B',body:'Private synthetic body B',actor:'\u8077\u54e1A',createdAt:at,readAt:at}}
+  };
+  r.workflowV148.reminders={
+    '\u8077\u54e1A':{taskA:{at:1795575600000,note:'Synthetic reminder A',updatedAt:at}},
+    '\u8077\u54e1B':{taskB:{at:1795579200000,note:'Synthetic reminder B',updatedAt:at}}
+  };
+  return r;
+}
