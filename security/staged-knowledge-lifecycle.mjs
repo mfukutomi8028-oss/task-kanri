@@ -335,8 +335,15 @@ export function prepareStagedTaskKnowledgeRemoval(room,intent,scope,approval){
   if(ended.status!=='reviewed'||ended.knowledge.length)return deny('unreviewed-knowledge');
   const collected=ended.collected;
   const archive=collected.activity.length?{version:1,authorUid:uid,requestId,expectedRevision,taskRevision:after.revision,committedAt:now,confirmation,history:[after.history[0],...collected.activity.map(e=>after.history[e.index])].map(h=>({...h})),chainDigest:archiveChainHash(collected)}:null;
-  // The final parent candidate must be rechecked after the archive is stored.
-  if(archive&&(!matchesParentKnowledgeChild(archive,collected,roomId)||!inspectRoom({...next,operations:{...next.operations,taskKnowledgeArchives:{...next.operations?.taskKnowledgeArchives,[taskKey]:archive}}},taskKey)))return deny('unreviewed-room');
+  // The archive replaces the task in the parent transaction. Do not charge
+  // both copies of its history against the durable room budget. This projected
+  // state is only a necessary bound; the parent must still verify the actual
+  // final candidate, including its new delete receipt and tombstone.
+  if(archive){
+   const remainingTasks={...next.shared.tasks};delete remainingTasks[taskKey];
+   const projected={...next,shared:{...next.shared,tasks:remainingTasks},operations:{...next.operations,taskKnowledgeArchives:{...next.operations?.taskKnowledgeArchives,[taskKey]:archive}}};
+   if(!matchesParentKnowledgeChild(archive,collected,roomId)||!inspectRoom(projected,taskKey))return deny('unreviewed-room');
+  }
   return {action:'prepared',room:next,knowledge:reviewed.knowledge,evidenceDigest:reviewed.evidenceDigest,archive,archiveDigest:archive?archiveHash(roomId,taskKey,archive):null,allowedTaskReferencePaths:collected.allowedTaskReferencePaths};
  }catch{return deny('invalid-room-or-intent');}
 }

@@ -132,3 +132,30 @@ test('deletes a task with more than 50 complete knowledge lifecycles and preserv
  assert.deepEqual(invoke(knowledgePlan,next,oldestUnlink,actor(scope)),{action:'replayed',taskKey:f.taskKey,taskRevision:3,knowledgeId:oldestId,knowledgeRevision:2});
  const corrupt=structuredClone(next);delete corrupt.operations.knowledgeWrites.admin.cycleCreate1;deny(corrupt,cmd);
 });
+
+// Reproduce the capacity boundary using real planner state. The live task
+// and its future archive are never persisted together by the parent writer.
+function padRoomTo(room,bytes){
+ const r=structuredClone(room);r.internal.syntheticCapacityPadding='';
+ const used=Buffer.byteLength(JSON.stringify(r),'utf8');assert.ok(used<bytes);
+ r.internal.syntheticCapacityPadding='x'.repeat(bytes-used);
+ assert.equal(Buffer.byteLength(JSON.stringify(r),'utf8'),bytes);return r;
+}
+test('historical-only deletion fits the durable room bound without counting the replaced task and archive twice',()=>{
+ const f=setup({unlinked:true,schedule:false}),room=padRoomTo(f.room,2097152-600),before=structuredClone(room);
+ const reviewed=review(room,f.plain);assert.equal(reviewed.status,'eligible',JSON.stringify(reviewed));assert.deepEqual(reviewed.knowledge,[]);
+ const command={...f.plain,effectsApproval:reviewed.confirmation},result=write(room,command);
+ assert.equal(result.action,'commit',result.reason);assert.equal(result.revision,5);
+ assert.ok(Buffer.byteLength(JSON.stringify(result.room),'utf8')<=2097152);
+ assert.deepEqual(result.room.internal,room.internal);assert.deepEqual(result.room.personal,room.personal);assert.deepEqual(room,before);
+ assert.deepEqual(write(result.room,command),{action:'replayed',taskKey:f.taskKey,revision:5});
+ assert.deepEqual(invoke(knowledgePlan,result.room,f.unlink,actor(admin)),{action:'replayed',taskKey:f.taskKey,taskRevision:4,knowledgeId:f.knowledgeId,knowledgeRevision:3});
+});
+test('mixed deletion keeps the original room bound and rejects an oversized source before producing a candidate',()=>{
+ const f=setup({unlinked:true,schedule:false}),i=approval(f),room=padRoomTo(f.room,2097153);
+ assert.notEqual(review(room,f.plain).status,'eligible');deny(room,i);
+});
+test('mixed deletion still refuses a bounded source whose durable archive and receipts exceed the hard bound',()=>{
+ const f=setup({unlinked:true,schedule:false}),i=approval(f),room=padRoomTo(f.room,2097152-64);
+ assert.notEqual(review(room,f.plain).status,'eligible');deny(room,i);
+});
