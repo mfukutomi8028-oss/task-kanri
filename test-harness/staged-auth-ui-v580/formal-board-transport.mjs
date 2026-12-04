@@ -43,6 +43,24 @@ const scheduleRevision=value=>Number.isSafeInteger(value)&&value>=0&&value<Numbe
 const scheduleRelationValid=intent=>!Object.hasOwn(intent??{},'relation')||
   (['create','update'].includes(intent.kind)&&exact(intent.relation,['taskId','expectedTaskRevision'])&&
     (intent.relation.taskId===''?intent.relation.expectedTaskRevision===null:scheduleKey(intent.relation.taskId)&&scheduleRevision(intent.relation.expectedTaskRevision)));
+// The browser checks the exact wire shape before any async credential work;
+// the trusted planner still owns semantic validation and configured labels.
+const compositeValueKeys=['title','description','assignee','category','status','priority','dueDate','dueTime','requester','tags','checklist','pinned','recurrence'];
+const wireRecord=(value,keys)=>exact(value,keys)&&Reflect.ownKeys(value).length===keys.length;
+const denseList=(value,max)=>Array.isArray(value)&&value.length<=max&&Reflect.ownKeys(value).length===value.length+1&&Array.from({length:value.length},(_,i)=>Object.hasOwn(value,i)).every(Boolean);
+function compositeCommandValid(intent){
+  if(!wireRecord(intent,['kind','requestId','scheduleId','expectedScheduleRevision','values'])||intent.kind!=='create-from-schedule'||!stickyRequestId(intent.requestId)||!scheduleKey(intent.scheduleId)||!scheduleRevision(intent.expectedScheduleRevision))return false;
+  const v=intent.values;
+  return wireRecord(v,compositeValueKeys)&&compositeValueKeys.filter(key=>!['tags','checklist','pinned'].includes(key)).every(key=>typeof v[key]==='string')&&
+    typeof v.pinned==='boolean'&&denseList(v.tags,20)&&v.tags.every(item=>typeof item==='string'&&item.length<=64)&&
+    denseList(v.checklist,40)&&v.checklist.every(item=>wireRecord(item,['text','done'])&&typeof item.text==='string'&&item.text.length<=200&&typeof item.done==='boolean');
+}
+async function compositeResult(uid,intent,result){
+  if(!['applied','already-applied','updated'].includes(result?.status))return exact(result,['status'])||exact(result,['status','retrySameRequestId'])&&result.status==='indeterminate'&&result.retrySameRequestId===true?result:unknown();
+  if(result.status==='updated'||!exact(result,['status','taskKey','revision','scheduleId','scheduleRevision'])||result.revision!==1||result.scheduleId!==intent.scheduleId||result.scheduleRevision!==intent.expectedScheduleRevision+1)return unknown();
+  const expected='formalTask_'+await digestHex(JSON.stringify([uid,intent.requestId]));
+  return result.taskKey===expected?result:unknown();
+}
 const scheduleInstant=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 function scheduleChoiceList(values,max){
   return Array.isArray(values)&&values.length>0&&values.length<=max&&values.every(scheduleLabel)&&
@@ -137,7 +155,15 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       try{
         if(!['task-edit','todo-write','task-lifecycle','sticky-write','schedule-write'].includes(route)||typeof isCurrent!=='function'||!isCurrent())return {status:'unavailable'};
         const lifecycle=route==='task-lifecycle',sticky=route==='sticky-write',schedule=route==='schedule-write';
+        const composite=lifecycle&&intent?.kind==='create-from-schedule';
         // Preserve the exact command across async credential/response checks.
+        if(composite){
+          if(!compositeCommandValid(intent))return unavailable();
+          const encoded=JSON.stringify(intent);
+          if(new TextEncoder().encode(encoded).length>131072)return unavailable();
+          intent=JSON.parse(encoded);scope={...scope};
+          if(!compositeCommandValid(intent))return unavailable();
+        }
         if(schedule){
           if(!scheduleRelationValid(intent))return unavailable();
           intent=JSON.parse(JSON.stringify(intent));
@@ -146,7 +172,7 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
             (intent.kind!=='create'&&(typeof intent.scheduleId!=='string'||!intent.scheduleId||!Number.isSafeInteger(intent.expectedRevision)||intent.expectedRevision<0||intent.expectedRevision>=Number.MAX_SAFE_INTEGER)))return {status:'unavailable'};
         }
         if(sticky&&(!['viewer','editor','admin'].includes(scope.role)||!['create','update','move','delete'].includes(intent?.kind)||!stickyRequestId(intent.requestId)))return {status:'unavailable'};
-        if(lifecycle&&(scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!['create','status','delete'].includes(intent?.kind)))return {status:'unavailable'};
+        if(lifecycle&&(scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!['create','status','delete','create-from-schedule'].includes(intent?.kind)))return {status:'unavailable'};
         const user=userFor(scope);if(!user)return {status:'unavailable'};
         const token=await credentialFor(user,scope);
         if(!token||!isCurrent()||userFor(scope)!==user)return {status:'unavailable'};
@@ -158,6 +184,10 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
         }
         if(schedule){
           const checked=await scheduleResult(user.uid,intent,result);
+          return isCurrent()&&userFor(scope)===user?checked:unknown();
+        }
+        if(composite){
+          const checked=await compositeResult(user.uid,intent,result);
           return isCurrent()&&userFor(scope)===user?checked:unknown();
         }
         return lifecycle?lifecycleResult(intent,result):result;
