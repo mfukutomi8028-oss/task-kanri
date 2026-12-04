@@ -116,8 +116,8 @@ try{
   const scheduleApp=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-browser-schedule-test');
   const scheduleRoom=getDatabase(scheduleApp).ref('roomsV2/room-a');
   const scheduleRef=scheduleRoom.child('shared/schedules'),receiptRef=scheduleRoom.child('operations/scheduleWrites');
-  const metaRef=scheduleRoom.child('internal/meta');
-  const originalSchedules=(await scheduleRef.get()).val(),originalReceipts=(await receiptRef.get()).val(),originalMeta=(await metaRef.get()).val();
+  const metaRef=scheduleRoom.child('internal/meta'),tombstoneRef=scheduleRoom.child('operations/scheduleTombstones');
+  const originalSchedules=(await scheduleRef.get()).val(),originalReceipts=(await receiptRef.get()).val(),originalMeta=(await metaRef.get()).val(),originalTombstones=(await tombstoneRef.get()).val();
   try{
     const original=originalSchedules['sample-schedule'];
     await scheduleRef.child('sample-schedule').set({...original,assignee:'職員A',category:'会議',startAt:'2026-12-03T00:00:12.345Z',endAt:'2026-12-03T01:00:12.345Z',location:'Synthetic room A',memo:'Synthetic existing memo',relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:''});
@@ -137,7 +137,7 @@ try{
     assert.ok(created);assert.match(created.id,/^formalSchedule_[0-9a-f]{64}$/);assert.equal(created.startAt,'2027-01-01T15:00:00.000Z');assert.equal(created.endAt,'2027-01-01T16:00:00.000Z');assert.equal(created.assignee,'職員A');assert.equal(created.category,'その他');assert.equal(created.location,'Synthetic room B');assert.equal(created.memo,'Synthetic browser schedule memo');
     await edit('formalScheduleSelect').selectOption(created.id);await edit('formalScheduleEdit').click();
     await expect(edit('formalScheduleStart')).toHaveValue('2027-01-02T00:00');await expect(edit('formalEditDetail')).toHaveValue('Synthetic browser schedule memo');
-    await expect(edit('formalEditDelete')).toBeHidden();reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
+    await expect(edit('formalEditDelete')).toBeEnabled();reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
 
     // Actual UI -> verified options/review -> existing trusted transaction.
     await metaRef.set({users:['職員A','職員B'],categories:['会議','その他'],roomName:'検証ルーム'});
@@ -163,8 +163,16 @@ try{
     assert.equal(approved.assignee,'職員A');assert.equal(approved.category,'会議');assert.equal(approved.revision,3);assert.equal(approved.updatedBy,'職員A');
     assert.deepEqual((await scheduleRef.child('sample-schedule').get()).val(),changed);
     console.log('FORMAL_ORIGIN_SCHEDULE_SELECTION_REVIEW_BROWSER_EMULATOR_PASSED: demo only');
+    await edit('formalScheduleSelect').selectOption(created.id);await edit('formalScheduleEdit').click();await expect(edit('formalEditDelete')).toBeEnabled();
+    let deleteText='';reopened.once('dialog',dialog=>{deleteText=dialog.message();return dialog.dismiss();});
+    await edit('formalEditDelete').click();await expect(edit('formalEditStatus')).toContainText('取り消');
+    assert.ok(deleteText.includes('Synthetic browser schedule'));assert.deepEqual((await scheduleRef.child(created.id).get()).val(),approved);
+    reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+    assert.equal((await scheduleRef.child(created.id).get()).val(),null);assert.equal((await tombstoneRef.child(created.id).get()).val(),4);
+    assert.deepEqual((await scheduleRef.child('sample-schedule').get()).val(),changed);
+    console.log('FORMAL_ORIGIN_SCHEDULE_DELETE_REVIEW_BROWSER_EMULATOR_PASSED: demo only');
   }finally{
-    try{await scheduleRef.set(originalSchedules);await receiptRef.set(originalReceipts);await metaRef.set(originalMeta);}finally{await deleteApp(scheduleApp);}
+    try{await scheduleRef.set(originalSchedules);await receiptRef.set(originalReceipts);await tombstoneRef.set(originalTombstones);await metaRef.set(originalMeta);}finally{await deleteApp(scheduleApp);}
   }
   await edit('formalBoardReload').click();await expect(edit('formalSchedules')).toContainText('架空の予定',{timeout:15000});await expect(edit('formalSchedules')).not.toContainText('Synthetic browser schedule');
   console.log('FORMAL_ORIGIN_SCHEDULE_EDITOR_BROWSER_EMULATOR_PASSED: demo only');
