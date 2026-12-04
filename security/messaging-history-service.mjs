@@ -1,4 +1,5 @@
 // Trusted server-side history boundary. Never import this into the browser.
+import {resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 import {isMessagingRoomId,isPersonId,compareCursor,isConversationId,isMessageId,isMessagingTimestamp,projectMessagingMessage} from '../workspace-messaging-core.js';
 
 // 'from' is an inclusive cursor: clients re-verify the rows they show starting
@@ -102,12 +103,11 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
 // Adapter for an explicitly trusted Firebase Admin Auth + RTDB instance.
 // No credentials are embedded; callers provide the initialized instances.
 // The module does not configure or deploy a production service.
-export function createFirebaseMessagingHistoryService({auth,database}={}) {
+export function createFirebaseMessagingHistoryService({auth,database,messagingAccess}={}) {
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function')throw new TypeError('Firebase Admin adapters required');
   const read=async path=>(await database.ref(path).get()).val();
   return createMessagingHistoryService({
-    verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    ...resolveFirebaseMessagingAccess({auth,database,messagingAccess}),
     readMember:({roomId,conversationId,personId})=>read('messagingV1/'+roomId+'/control/'+conversationId+'/members/'+personId),
     readTarget:({roomId,conversationId,messageId})=>read('messagingV1/'+roomId+'/messages/'+conversationId+'/'+messageId),
     // Two bounded queries around the target, each with a one-row probe for more.

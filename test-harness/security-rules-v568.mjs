@@ -23,6 +23,7 @@ try {
       roomsV2: {
         'room-a': {
           access: { members: { alice: 'editor', bob: 'viewer', chief: 'admin' } },
+          internal: { identities: { alice: { approved: true, displayName: 'Synthetic Alice' } } },
           shared: { tasks: { task1: { title: '共有業務', revision: 1 } } },
           personal: {
             alice: {
@@ -208,13 +209,15 @@ try {
     });
   });
   const demoToken = 'demo-id-token-alice-1234567';
+  let emailVerified = true;
   const service = {
     expectedProjectId: 'demo-task-kanri-v568',
     async verifyIdToken(token, checkRevoked) {
       assert.equal(checkRevoked, true);
       if (token !== demoToken) throw new Error('test-token-rejected');
       return { uid: 'alice', aud: this.expectedProjectId,
-        iss: 'https://securetoken.google.com/' + this.expectedProjectId };
+        iss: 'https://securetoken.google.com/' + this.expectedProjectId,
+        email_verified: emailVerified, firebase: { sign_in_provider: 'password' } };
     },
     makeTaskId: () => 'apiPromotedTask',
     now: () => 1761876000001,
@@ -242,6 +245,24 @@ try {
     intent: { todoId: 'apiTodo', expectedRevision: 1, requestId: 'apiRequest',
       title: '安全な受付', description: 'トランザクションの検証' }
   };
+  // The historical Rules proof now exercises the current formal writer contract.
+  // Neither the old Rules fixture nor the browser may provide approval.
+  emailVerified = false;
+  assert.deepEqual(await handleRoomTodoPromotionV572(request, service),
+    { status: 'unauthenticated' });
+  emailVerified = true;
+  await env.withSecurityRulesDisabled(async admin => {
+    await set(dbRef(admin, 'roomsV2/room-a/internal/identities/alice/approved'), false);
+  });
+  assert.deepEqual(await handleRoomTodoPromotionV572(request, service),
+    { status: 'forbidden' });
+  await env.withSecurityRulesDisabled(async admin => {
+    await set(dbRef(admin, 'roomsV2/room-a/internal/identities/alice/approved'), true);
+    const pending = await get(dbRef(admin, 'roomsV2/room-a/personal/alice/todos/apiTodo'));
+    assert.equal(pending.val().revision, 1);
+    assert.equal(pending.val().completed, false);
+    assert.equal((await get(dbRef(admin, 'roomsV2/room-a/shared/tasks/apiPromotedTask'))).exists(), false);
+  });
   assert.deepEqual(await handleRoomTodoPromotionV572(request, service),
     { status: 'created', taskId: 'apiPromotedTask' });
   assert.deepEqual(await handleRoomTodoPromotionV572(request, service),
