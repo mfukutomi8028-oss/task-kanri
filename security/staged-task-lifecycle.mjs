@@ -349,6 +349,10 @@ function mixedDeleteScope(room,scope){
   return canWriteShared===true&&['editor','admin'].includes(role)&&label(displayName)&&record(members)&&own(members,uid)&&members[uid]===role&&record(identities)&&own(identities,uid)&&isActiveApprovedIdentity(identities[uid])&&identities[uid].displayName===displayName;
 }
 const validMixedPlain=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&exact(intent,fields.delete);
+export function validStagedTaskDeletionV2Intent(intent){
+  if(!exact(intent,[...fields.delete,'effectsApproval'])||!digestHex(intent.effectsApproval))return false;
+  const {effectsApproval,...plain}=intent;return validMixedPlain(plain);
+}
 const mixedParentDigest=(scope,intent,confirmation)=>hash(['task-lifecycle-delete-review-v2',scope.roomId,scope.uid,intent.requestId,intent.taskKey,intent.expectedRevision,confirmation]);
 function verifyMixedDeletion(room,intent,scope,confirmation){
   const {uid,roomId}=scope,{taskKey:id,requestId,expectedRevision}=intent;
@@ -397,9 +401,9 @@ export function reviewStagedTaskDeletionV2(room,intent,scope,now){
 }
 export function planStagedTaskDeletionV2(room,intent,scope,now){
   try{
-    if(!exact(intent,[...fields.delete,'effectsApproval'])||!digestHex(intent.effectsApproval)||!Number.isSafeInteger(now)||now<=0)return deny('invalid-intent');
+    if(!validStagedTaskDeletionV2Intent(intent)||!Number.isSafeInteger(now)||now<=0)return deny('invalid-intent');
     const {effectsApproval,...plain}=intent;
-    if(!validMixedPlain(plain)||!mixedDeleteScope(room,scope))return deny('not-authorized-or-invalid-intent');
+    if(!mixedDeleteScope(room,scope))return deny('not-authorized');
     const {uid}=scope,{taskKey:id,requestId}=plain,operations=map(room,'operations');
     if(!operations)return deny('room-unavailable');
     const allWrites=map(operations,'taskLifecycleWrites'),writes=allWrites&&map(allWrites,uid),tombstones=map(operations,'taskLifecycleTombstones');
@@ -414,4 +418,19 @@ export function planStagedTaskDeletionV2(room,intent,scope,now){
     if(prepared.confirmation!==effectsApproval)return deny('stale-delete-review');
     return {action:'commit',...prepared.ack,room:prepared.candidate};
   }catch{return deny('invalid-room-or-intent');}
+}
+
+// Read-only consistency check for a previously authorized knowledge replay.
+// Reconstruct the historical parent identity solely for receipt verification;
+// this is NOT current authentication or authorization to perform a write.
+export function verifyStagedTaskDeletionV2Evidence(room,id,roomId){
+  try{
+    if(!record(room)||!taskKey(id)||!safeKey(roomId))return false;
+    const archives=room.operations?.taskKnowledgeArchives;
+    if(!record(archives)||!own(archives,id))return false;
+    const a=archives[id];
+    if(!record(a)||!safeKey(a.authorUid)||!safeKey(a.requestId)||!digestHex(a.confirmation))return false;
+    const intent={kind:'delete',taskKey:id,requestId:a.requestId,expectedRevision:a.expectedRevision};
+    return validMixedPlain(intent)&&Boolean(verifyMixedDeletion(room,intent,{uid:a.authorUid,roomId},a.confirmation));
+  }catch{return false;}
 }

@@ -6,7 +6,9 @@ import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-ed
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
-import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent } from './staged-task-lifecycle.mjs';
+import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
+import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
+import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
 import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
@@ -265,4 +267,36 @@ export function handleRoomTaskLifecycle(request,service){
 export function handleRoomScheduleWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedScheduleIntent,plan:planStagedScheduleWrite,
     ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
+}
+
+// Internal DEMO-only adapters. Neither operation is registered as an HTTP
+// route; the existing V1 handler does not accept a V2 command. The actual
+// demo SDK adapter also enforces loopback hosts and the demo project/DB URL.
+const mixedDemoProject='demo-task-kanri-v568';
+function planMixedDeleteInRoom(room,intent,trusted){
+  if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
+  const members=room.access?.members,identities=room.internal?.identities,{uid,roomId,now}=trusted;
+  if(!isRecord(members)||!Object.hasOwn(members,uid)||!['editor','admin'].includes(members[uid])
+    ||!isRecord(identities)||!Object.hasOwn(identities,uid)||!isActiveApprovedIdentity(identities[uid]))return {action:'deny',reason:'not-authorized'};
+  // Derive scope again on each SDK retry and when verifying the final snapshot.
+  return planStagedTaskDeletionV2(room,intent,{uid,roomId,role:members[uid],displayName:identities[uid].displayName,canWriteShared:true},now);
+}
+function planKnowledgeInRoom(room,intent,trusted){
+  const result=planStagedKnowledgeLifecycle(room,intent,trusted);
+  // The knowledge planner authenticates the current actor and checks its
+  // own archive. For a deleted parent, also verify schedule and task evidence
+  // with the historical parent identity (not a substitute for authorization).
+  if(result.action==='replayed'&&Object.hasOwn(room.operations?.taskLifecycleTombstones??{},intent.taskKey)
+    &&!verifyStagedTaskDeletionV2Evidence(room,intent.taskKey,trusted.roomId))return {action:'deny',reason:'request-id-reused'};
+  return result;
+}
+export async function handleRoomTaskDeletionV2(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskDeletionV2Intent,plan:planMixedDeleteInRoom,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
+}
+export async function handleRoomKnowledgeWrite(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedKnowledgeIntent,plan:planKnowledgeInRoom,
+    ack:(status,result)=>({status,taskKey:result.taskKey,taskRevision:result.taskRevision,knowledgeId:result.knowledgeId,knowledgeRevision:result.knowledgeRevision})});
 }
