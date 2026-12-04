@@ -1,10 +1,11 @@
 // Isolated trusted room planner, not a production writer. Deliberately excludes
-// recurrence, custom statuses and knowledge-dependent deletion. Reviewed
-// nonrecurring schedule unlink is the only dependent deletion extension.
+// recurrence and custom statuses. V2 mixed deletion remains an internal-only
+// extension; the existing V1 intent and route contract do not accept it.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {planStagedScheduleWrite,projectStagedScheduleEditor,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
+import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verifyStagedTaskKnowledgeArchive} from './staged-knowledge-lifecycle.mjs';
 
 const statuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
 const completed='完了';
@@ -88,19 +89,26 @@ function createdHere(writes,id,room){
 // Known historical receipt collections are not live references. All other
 // room data is checked conservatively for an exact task key/value. This is NOT
 // a proof about external stores or embedded links; production remains blocked.
-function hasDependency(room,tasks,id){
+function hasDependency(room,tasks,id,allowedPaths=null){
   const item=tasks[id];
-  if(item.knowledgeId||item.recurringParentId||item.nextRecurringTaskId)return true;
+  if(item?.knowledgeId||item?.recurringParentId||item?.nextRecurringTaskId)return true;
   const others={...tasks};delete others[id];
   const shared={...room.shared,tasks:others};
   const operations={...room.operations};
   for(const key of ['taskLifecycleWrites','taskLifecycleTombstones','taskEdits'])delete operations[key];
-  const stack=[{...room,shared,operations}];let visited=0;
+  // V1 retains exact-match behavior. Only the private reviewed V2 path can
+  // pass proven individual historical paths; it also checks embedded raw IDs.
+  const allowed=allowedPaths&&new Set(allowedPaths.map(path=>JSON.stringify(path)));
+  const matches=value=>allowed?typeof value==='string'&&value.includes(id):value===id;
+  const permitted=(value,path)=>Boolean(allowed&&value===id&&allowed.has(JSON.stringify(path)));
+  const stack=[[{...room,shared,operations},[]]];let visited=0;
   while(stack.length){
-    const value=stack.pop();if(++visited>100000)return true;
-    if(value===id)return true;
+    const [value,path]=stack.pop();if(++visited>100000)return true;
+    if(matches(value)&&!permitted(value,path))return true;
     if(value!==null&&typeof value==='object')for(const [key,child] of Object.entries(value)){
-      if(key===id)return true;stack.push(child);
+      const next=[...path,key];
+      if(matches(key)&&!permitted(key,next))return true;
+      stack.push([child,next]);
     }
   }
   return false;
@@ -163,7 +171,7 @@ function unlinkReceiptEvidence(room,uid,requestId,committedAt){
   matched.sort(([a],[b])=>a<b?-1:a>b?1:0);
   return {count:matched.length,digest:hash(['task-delete-unlink-receipts-v1',matched])};
 }
-function prepareReviewedTaskDeletion(room,intent,trusted){
+function prepareScheduleUnlinks(room,intent,trusted){
   if(!boundedDeleteReviewRoom(room))return deny('unreviewed-room');
   const {uid,roomId,now}=trusted,{taskKey:id,requestId,expectedRevision}=intent;
   const shared=map(room,'shared'),operations=map(room,'operations');
@@ -187,6 +195,13 @@ function prepareReviewedTaskDeletion(room,intent,trusted){
     if(step.action!=='commit')return deny('unreviewed-schedule');
     candidate=step.room;
   }
+  return {action:'prepared',candidate,before,affected};
+}
+function prepareReviewedTaskDeletion(room,intent,trusted){
+  const prepared=prepareScheduleUnlinks(room,intent,trusted);
+  if(prepared.action!=='prepared')return prepared;
+  const {uid,roomId,now}=trusted,{taskKey:id,requestId,expectedRevision}=intent;
+  const {candidate,before,affected}=prepared;
   // The original task planner still enforces provenance, recurrence, current
   // authorization, tombstones and all remaining live dependencies. Neither
   // this candidate nor its receipts are written by the review endpoint.
@@ -250,6 +265,11 @@ function planTaskFromSchedule(room,intent,trusted,{author,shared,operations,task
   return {action:'commit',...ack,room:{...child.room,operations:{...child.room.operations,taskLifecycleWrites:{...allWrites,[uid]:{...writes,[requestId]:marker}}}}};
 }
 export function planStagedTaskLifecycle(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted);
+}
+// Reference exemptions are intentionally private, never a client or caller
+// supplied option to the existing exported task mutation API.
+function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
   try{
     if(!record(room))return deny('room-unavailable');
     if(!validStagedTaskLifecycleIntent(intent)||!record(trusted)||!safeKey(trusted.uid)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
@@ -306,7 +326,7 @@ export function planStagedTaskLifecycle(room,intent,trusted){
       if(!standalone(before,id))return deny('unreviewed-task');
       if(kind==='delete'){
         if(!createdHere(allWrites,id,room))return deny('unreviewed-task');
-        if(hasDependency(room,tasks,id))return deny('dependent-task');
+        if(hasDependency(room,tasks,id,allowedPaths))return deny('dependent-task');
         delete nextTasks[id];nextTombstones[id]=rev;
       }else{
         if(own(before,'history')&&!Array.isArray(before.history))return deny('unreviewed-task');
@@ -318,5 +338,80 @@ export function planStagedTaskLifecycle(room,intent,trusted){
       }
     }
     return {action:'commit',taskKey:id,revision:rev,room:{...room,shared:{...shared,tasks:nextTasks},operations:{...operations,taskLifecycleWrites:{...allWrites,[uid]:{...writes,[requestId]:{kind,taskKey:id,revision:rev,digest,authorUid:uid,committedAt:now}}},...(kind==='delete'?{taskLifecycleTombstones:nextTombstones}:{})}}};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// Internal V2 contract: the verified room scope and clock come from the
+// trusted boundary, not the request. The current V1 validator rejects V2.
+function mixedDeleteScope(room,scope){
+  if(!record(room)||!record(scope)||!safeKey(scope.uid)||!safeKey(scope.roomId))return false;
+  const {uid,role,displayName,canWriteShared}=scope,members=room.access?.members,identities=room.internal?.identities;
+  return canWriteShared===true&&['editor','admin'].includes(role)&&label(displayName)&&record(members)&&own(members,uid)&&members[uid]===role&&record(identities)&&own(identities,uid)&&isActiveApprovedIdentity(identities[uid])&&identities[uid].displayName===displayName;
+}
+const validMixedPlain=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&exact(intent,fields.delete);
+const mixedParentDigest=(scope,intent,confirmation)=>hash(['task-lifecycle-delete-review-v2',scope.roomId,scope.uid,intent.requestId,intent.taskKey,intent.expectedRevision,confirmation]);
+function verifyMixedDeletion(room,intent,scope,confirmation){
+  const {uid,roomId}=scope,{taskKey:id,requestId,expectedRevision}=intent;
+  if(!boundedDeleteReviewRoom(room))return null;
+  const operations=room.operations,shared=room.shared;if(!record(operations)||!record(shared))return null;
+  const tasks=map(shared,'tasks'),archives=map(operations,'taskKnowledgeArchives'),allWrites=map(operations,'taskLifecycleWrites'),writes=allWrites&&map(allWrites,uid);
+  if(!tasks||!archives||!writes||!own(writes,requestId)||!own(archives,id))return null;
+  const parent=writes[requestId],archive=archives[id];
+  const proof=verifyStagedTaskKnowledgeArchive(room,id,roomId);
+  if(!proof||archive.authorUid!==uid||archive.requestId!==requestId||archive.expectedRevision!==expectedRevision||archive.confirmation!==confirmation||parent.digest!==mixedParentDigest(scope,intent,confirmation))return null;
+  const evidence=unlinkReceiptEvidence(room,uid,requestId,parent.committedAt);
+  if(!evidence||evidence.digest!==parent.unlinkReceiptDigest||hasDependency(room,tasks,id,[...proof.allowedTaskReferencePaths,['operations','taskKnowledgeArchives',id]]))return null;
+  return {taskKey:id,revision:parent.revision};
+}
+function prepareMixedDeletion(room,intent,scope,now){
+  const trusted={uid:scope.uid,roomId:scope.roomId,now};
+  const knowledgeReview=reviewStagedTaskKnowledgeEffects(room,intent,scope);
+  if(knowledgeReview.status!=='reviewed')return deny('unreviewed-knowledge');
+  const schedules=prepareScheduleUnlinks(room,intent,trusted);
+  if(schedules.action!=='prepared')return schedules;
+  const {before,affected}=schedules,{taskKey:id,requestId,expectedRevision}=intent,{uid,roomId,role,displayName}=scope;
+  const confirmation=hash(['task-delete-review-v2',roomId,uid,role,displayName,requestId,id,expectedRevision,canonicalDeleteSnapshot(before),affected.map(([key,row])=>[key,canonicalDeleteSnapshot(row)]),knowledgeReview.evidenceDigest]);
+  const knowledge=prepareStagedTaskKnowledgeRemoval(schedules.candidate,intent,scope,{now,evidenceDigest:knowledgeReview.evidenceDigest,confirmation});
+  if(knowledge.action!=='prepared')return knowledge;
+  // Ordinary schedule-only deletion belongs to the unchanged V1 interface.
+  if(!knowledge.archive)return deny('knowledge-review-not-needed');
+  const parentIntent={...intent,expectedRevision:knowledge.archive.taskRevision};
+  const deletion=planTaskLifecycle(knowledge.room,parentIntent,trusted,knowledge.allowedTaskReferencePaths);
+  if(deletion.action!=='commit')return deny('unreviewed-task-deletion');
+  const evidence=unlinkReceiptEvidence(deletion.room,uid,requestId,now);
+  if(!evidence||evidence.count!==affected.length)return deny('unreviewed-schedule');
+  const next=deletion.room,ops=next.operations,writes=ops.taskLifecycleWrites,marker=writes[uid][requestId];
+  const candidate={...next,operations:{...ops,taskKnowledgeArchives:{...ops.taskKnowledgeArchives,[id]:knowledge.archive},taskLifecycleWrites:{...writes,[uid]:{...writes[uid],[requestId]:{...marker,digest:mixedParentDigest(scope,intent,confirmation),unlinkReceiptDigest:evidence.digest,knowledgeArchiveDigest:knowledge.archiveDigest}}}}};
+  const ack=verifyMixedDeletion(candidate,intent,scope,confirmation);
+  if(!ack)return deny('unreviewed-room');
+  return {action:'prepared',candidate,ack,confirmation,task:{id,title:before.title,revision:before.revision},schedules:affected.map(([id,row])=>({id,title:row.title,startAt:row.startAt,endAt:row.endAt,revision:row.revision})),knowledge:knowledgeReview.knowledge};
+}
+export function reviewStagedTaskDeletionV2(room,intent,scope,now){
+  try{
+    if(!validMixedPlain(intent)||!Number.isSafeInteger(now)||now<=0||!record(room)||!record(scope)||!safeKey(scope.uid)||!safeKey(scope.roomId))return {status:'unreviewed'};
+    if(!mixedDeleteScope(room,scope))return {status:'forbidden'};
+    const result=prepareMixedDeletion(room,intent,scope,now);
+    if(result.action!=='prepared')return {status:result.reason==='unreviewed-room'?'unreviewed':'conflict'};
+    return {status:'eligible',task:result.task,schedules:result.schedules,knowledge:result.knowledge,confirmation:result.confirmation};
+  }catch{return {status:'unreviewed'};}
+}
+export function planStagedTaskDeletionV2(room,intent,scope,now){
+  try{
+    if(!exact(intent,[...fields.delete,'effectsApproval'])||!digestHex(intent.effectsApproval)||!Number.isSafeInteger(now)||now<=0)return deny('invalid-intent');
+    const {effectsApproval,...plain}=intent;
+    if(!validMixedPlain(plain)||!mixedDeleteScope(room,scope))return deny('not-authorized-or-invalid-intent');
+    const {uid}=scope,{taskKey:id,requestId}=plain,operations=map(room,'operations');
+    if(!operations)return deny('room-unavailable');
+    const allWrites=map(operations,'taskLifecycleWrites'),writes=allWrites&&map(allWrites,uid),tombstones=map(operations,'taskLifecycleTombstones');
+    if(!writes||!tombstones)return deny('room-unavailable');
+    if(own(writes,requestId)){
+      const ack=verifyMixedDeletion(room,plain,scope,effectsApproval);
+      return ack?{action:'replayed',...ack}:deny('request-id-reused');
+    }
+    if(own(tombstones,id))return deny('deleted-id');
+    const prepared=prepareMixedDeletion(room,plain,scope,now);
+    if(prepared.action!=='prepared')return prepared;
+    if(prepared.confirmation!==effectsApproval)return deny('stale-delete-review');
+    return {action:'commit',...prepared.ack,room:prepared.candidate};
   }catch{return deny('invalid-room-or-intent');}
 }

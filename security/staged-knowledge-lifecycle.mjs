@@ -325,3 +325,12 @@ function archivedTaskKnowledgeProof(room,taskKey,roomId){
  if(!collected||!collected.activity.length||collected.activity.length+1!==a.history.length||archiveChainHash(collected)!==a.chainDigest||!matchesParentKnowledgeChild(a,collected,roomId))return null;
  return collected;
 }
+
+// Internal parent replay verifier: no raw record or history is projected.
+export function verifyStagedTaskKnowledgeArchive(room,taskKey,roomId){
+ try{
+  if(!record(room)||typeof taskKey!=='string'||!/^formalTask_[0-9a-f]{64}$/.test(taskKey)||!safeKey(roomId)||!inspectRoom(room,taskKey))return null;
+  const proof=archivedTaskKnowledgeProof(room,taskKey,roomId);
+  return proof?{allowedTaskReferencePaths:proof.allowedTaskReferencePaths}:null;
+ }catch{return null;}
+}
