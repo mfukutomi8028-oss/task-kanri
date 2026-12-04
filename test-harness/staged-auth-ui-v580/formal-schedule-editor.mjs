@@ -44,6 +44,22 @@ export function scheduleEditorDraft(row){
   if(!values||values.title!==row.title||values.startAt!==row.startAt||values.endAt!==row.endAt||values.location!==metadata.location||values.memo!==metadata.memo)return null;
   return {...input,...values,revision:metadata.revision,assignee:metadata.assignee,category:metadata.category,...(linked?{relatedTaskId:metadata.relatedTaskId}:{})};
 }
+// Seed a task form from the saved schedule only. The captured source is a
+// revision fence, not permission to create or link a task. A future trusted
+// transaction must recheck the source and save both records atomically.
+export function scheduleTaskCreationSeed(row){
+  const draft=scheduleEditorDraft(row);
+  if(!draft||draft.relatedTaskId)return null;
+  const local=value=>(value.endsWith(':00.000')?value.slice(0,-7):value.endsWith('.000')?value.slice(0,-4):value).replace('T',' ');
+  return {source:Object.freeze({scheduleId:row.id,expectedRevision:draft.revision}),draft:{
+    title:draft.title+'の準備',description:[
+      '関連予定：'+draft.title,'日時：'+local(draft.startLocal)+' ～ '+local(draft.endLocal)+' JST',
+      draft.location?'場所：'+draft.location:'',draft.memo?'メモ：'+draft.memo:''
+    ].filter(Boolean).join('\n'),assignee:draft.assignee,category:draft.category,status:'未着手',priority:'中',
+    dueDate:draft.startLocal.slice(0,10),dueTime:draft.startLocal.slice(11,16),requester:'',tags:['予定関連'],
+    checklist:['準備内容確認','関係者へ連絡','当日対応','完了確認'].map(text=>({text,done:false})),pinned:false,recurrence:'none'
+  }};
+}
 export function createScheduleFields({group,title,start,end,location,memo,assignee,category,summaryGroup,assigneeLabel,assigneeSelect,categoryLabel,categorySelect,relationLabel,relationSelect}){
   let baseline=null,choices=null,visible=false,enabled=false,taskChoices=null,selectedTask=null,relationReady=false;
   const relationControls=relationLabel&&relationSelect;
