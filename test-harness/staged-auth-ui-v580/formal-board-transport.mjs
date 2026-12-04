@@ -85,6 +85,26 @@ function scheduleReadResult(body,scope,intent){
     row.assignee===assignee&&scheduleInstant(row.startAt)&&scheduleInstant(row.endAt)&&row.startAt<row.endAt&&row.startAt<intent.endAt&&row.endAt>intent.startAt))return unavailable();
   return {status:'ok',review:value};
 }
+// A review request has no approval; a write must carry exactly the captured
+// confirmation. Both are checked before asynchronous credential lookup.
+function taskDeletionCommandValid(intent,approved){
+  return wireRecord(intent,['kind','requestId','taskKey','expectedRevision',...(approved?['scheduleUnlinkApproval']:[])])&&intent.kind==='delete'&&stickyRequestId(intent.requestId)&&scheduleKey(intent.taskKey)&&scheduleRevision(intent.expectedRevision)&&
+    (!approved||typeof intent.scheduleUnlinkApproval==='string'&&/^[0-9a-f]{64}$/.test(intent.scheduleUnlinkApproval));
+}
+function taskDeletionReadResult(body,scope,intent){
+  if(body?.status!=='ok')return exact(body,['status'])&&readStatuses.has(body.status)?body:unavailable();
+  if(!exact(body,['status','scope','review'])||!exact(body.scope,scopeKeys)||scopeKeys.some(key=>body.scope[key]!==scope[key]))return unavailable();
+  const value=body.review,task=value?.task;
+  const title=(text,max)=>typeof text==='string'&&text.length<=max&&text.trim().length>0;
+  if(!exact(value,['status','task','schedules','confirmation'])||value.status!=='eligible'||typeof value.confirmation!=='string'||!/^[0-9a-f]{64}$/.test(value.confirmation)||
+    !exact(task,['id','title','revision'])||task.id!==intent.taskKey||task.revision!==intent.expectedRevision||!title(task.title,120)||
+    !denseList(value.schedules,50)||!value.schedules.every((row,i)=>exact(row,['id','title','startAt','endAt','revision'])&&scheduleKey(row.id)&&(!i||value.schedules[i-1].id<row.id)&&scheduleRevision(row.revision)&&title(row.title,80)&&scheduleInstant(row.startAt)&&scheduleInstant(row.endAt)&&row.startAt<row.endAt))return unavailable();
+  return {status:'ok',review:value};
+}
+function approvedTaskDeletionResult(intent,result){
+  if(['applied','already-applied','updated'].includes(result?.status))return lifecycleResult(intent,result);
+  return exact(result,['status'])&&statuses.has(result.status)&&result.status!=='indeterminate'||exact(result,['status','retrySameRequestId'])&&result.status==='indeterminate'&&result.retrySameRequestId===true?result:unknown();
+}
 export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}={}){
   async function request(path,token,intent,scheduleRead=false){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
@@ -136,7 +156,20 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       return isCurrent()&&userFor(scope)===user?scheduleReadResult(body,scope,intent):unavailable();
     }catch{return unavailable();}
   }
+  async function reviewTaskDeletion(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||scope?.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!taskDeletionCommandValid(intent,false))return unavailable();
+      scope={...scope};intent=JSON.parse(JSON.stringify(intent));
+      if(!taskDeletionCommandValid(intent,false))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      const body=await request('/formal/task-delete-review',token,intent,true);
+      return isCurrent()&&userFor(scope)===user?taskDeletionReadResult(body,scope,intent):unavailable();
+    }catch{return unavailable();}
+  }
   return Object.freeze({
+    reviewTaskDeletion,
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
     reviewScheduleDeletion:(scope,intent,isCurrent)=>readSchedule(scope,intent,isCurrent,true),
@@ -156,6 +189,12 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
         if(!['task-edit','todo-write','task-lifecycle','sticky-write','schedule-write'].includes(route)||typeof isCurrent!=='function'||!isCurrent())return {status:'unavailable'};
         const lifecycle=route==='task-lifecycle',sticky=route==='sticky-write',schedule=route==='schedule-write';
         const composite=lifecycle&&intent?.kind==='create-from-schedule';
+        const approvedDelete=lifecycle&&Object.hasOwn(intent??{},'scheduleUnlinkApproval');
+        if(approvedDelete){
+          if(!taskDeletionCommandValid(intent,true))return unavailable();
+          intent=JSON.parse(JSON.stringify(intent));scope={...scope};
+          if(!taskDeletionCommandValid(intent,true))return unavailable();
+        }
         // Preserve the exact command across async credential/response checks.
         if(composite){
           if(!compositeCommandValid(intent))return unavailable();
@@ -190,6 +229,7 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
           const checked=await compositeResult(user.uid,intent,result);
           return isCurrent()&&userFor(scope)===user?checked:unknown();
         }
+        if(approvedDelete)return approvedTaskDeletionResult(intent,result);
         return lifecycle?lifecycleResult(intent,result):result;
       }catch{return unknown();}
     }
