@@ -156,6 +156,10 @@
     noteEditor.installStyles(panel);
     const notePage = note => Number.isInteger(note?.layout?.page) && note.layout.page>=1 && note.layout.page<=5 ? note.layout.page : 1;
     const pageNotes = () => data.filter(note=>notePage(note)===activePage);
+    // The authenticated view exposes only the server's creation-order rank.
+    // Legacy records keep their original timestamp/ID tie break.
+    const compareMobile=(a,b)=>a.mobile.order-b.mobile.order||
+      (Number.isSafeInteger(a.creationOrder)&&Number.isSafeInteger(b.creationOrder)?a.creationOrder-b.creationOrder:a.createdAt-b.createdAt)||a.id.localeCompare(b.id);
     const pageKey = () => 'originStickyPageV660:'+encodeURIComponent(ownerRoom)+':'+encodeURIComponent(ownerUid);
     function readPage(){try{const value=Number(localStorage.getItem(pageKey()));return Number.isInteger(value)&&value>=1&&value<=5?value:1;}catch{return 1;}}
     function savePage(){try{localStorage.setItem(pageKey(),String(activePage));}catch{}}
@@ -271,15 +275,14 @@
       trashIcon.append(trashPath);
       remove.append(trashIcon);
       const mobileActions=createElement('div','sticky-origin-order');
-      const byOrder=pageNotes().slice().sort((a,b)=>a.mobile.order-b.mobile.order
-        || a.createdAt-b.createdAt || a.id.localeCompare(b.id));
+      const byOrder=pageNotes().slice().sort(compareMobile);
       const mobileIndex=byOrder.findIndex(item=>item.id===note.id);
       for(const [direction,label] of [['up','上へ'],['down','下へ']]){
         const control=button(label);
         control.dataset.stickyOrder=direction;
         control.dataset.id=note.id;
         control.setAttribute('aria-label','付箋を'+label+'移動');
-        control.disabled=direction==='up'?mobileIndex===0:mobileIndex===byOrder.length-1;
+        control.disabled=Array.isArray(note.mobileMoves)?!note.mobileMoves.includes(direction):(direction==='up'?mobileIndex===0:mobileIndex===byOrder.length-1);
         mobileActions.append(control);
       }
       const front=button('前面','sticky-origin-front');
@@ -441,7 +444,7 @@
       const term=query.normalize('NFKC').toLocaleLowerCase('ja');
       const shown=pageNotes().filter(note=>(colorFilter==='all'||note.appearance.color===colorFilter)
         && (!term || note.content.text.normalize('NFKC').toLocaleLowerCase('ja').includes(term)))
-        .sort((a,b)=>a.mobile.order-b.mobile.order||a.createdAt-b.createdAt||a.id.localeCompare(b.id));
+        .sort(compareMobile);
       canvas.replaceChildren();
       if(!shown.length) {
         canvas.append(createElement('p','sticky-origin-empty',
@@ -455,8 +458,7 @@
       index.replaceChildren();
       index.append(createElement('p','sticky-origin-index-label','全ページの付箋一覧 · '+data.length+'枚'));
       const grid=createElement('div','sticky-origin-index-grid');
-      const ordered=data.slice().sort((a,b)=>a.mobile.order-b.mobile.order
-        || a.createdAt-b.createdAt || a.id.localeCompare(b.id));
+      const ordered=data.slice().sort(compareMobile);
       for(const note of ordered){
         const entry=button('', 'sticky-origin-index-entry');
         entry.dataset.stickyIndexSelect=note.id;
@@ -621,7 +623,7 @@
         if(changedIdentity||state!=='ready'){
           ownerGeneration++;
           for(const timer of timers.values())clearTimeout(timer);
-          timers.clear();drafts.clear();saving.clear();activeMovement=null;composing=false;
+          timers.clear();drafts.clear();saving.clear();releaseMovement();composing=false;
           releaseExpandedEditor();
           // Clear immediately, even if an input was focused during signout.
           panel.replaceChildren();
@@ -790,16 +792,21 @@
       if(!result.ok){select.value=String(notePage(note));badge('付箋のページを移動できませんでした');}
       else draw();
     });
+    function releaseMovement(){
+      const movement=activeMovement;activeMovement=null;
+      if(movement?.target.hasPointerCapture(movement.pointerId))movement.target.releasePointerCapture(movement.pointerId);
+      return movement;
+    }
     panel.addEventListener('pointerdown',e=>{
       const target=e.target.closest('[data-sticky-move],[data-sticky-resize]');
-      if(!target||!isReady()||matchMedia('(max-width:767px)').matches)return;
+      if(!target||!isReady()||activeMovement||e.button!==0||e.isPrimary===false||matchMedia('(max-width:767px)').matches)return;
       const id=target.dataset.stickyMove||target.dataset.stickyResize,note=noteFromId(id);
       if(!note)return;
       const card=target.closest('.sticky-origin-card');
       const isSize=Boolean(target.dataset.stickyResize);
       activeMovement={id,card,target,isSize,x:e.clientX,y:e.clientY,
         initial:{...note.layout},pointerId:e.pointerId, moved:false};
-      target.setPointerCapture(e.pointerId);
+      try{target.setPointerCapture(e.pointerId);}catch{activeMovement=null;return;}
       e.preventDefault();
     });
     panel.addEventListener('pointermove',e=>{
@@ -829,15 +836,27 @@
     panel.addEventListener('pointerup',async e=>{
       const d=activeMovement;
       if(!d||d.pointerId!==e.pointerId)return;
-      activeMovement=null;
+      releaseMovement();
+      // The geometry was captured at pointerdown. A newer layout, deleted
+      // card, or remounted view must not silently rebase that gesture.
+      const current=noteFromId(d.id);
+      if(!isReady()||!panel.contains(d.card)||!current||current.layout.revision!==d.initial.revision){
+        if(isReady())badge('付箋の配置が更新されました。最新の状態を確認してください。');
+        draw();return;
+      }
       if(!d.moved)return;
       const values=d.isSize?
         {width:parseInt(d.card.style.width,10),height:parseInt(d.card.style.height,10)}:
         {x:parseInt(d.card.style.left,10),y:parseInt(d.card.style.top,10)};
-      const result=await commit(d.id,'layout',values);
+      const result=await commit(d.id,'layout',values,d.initial.revision);
       if(!result.ok)draw();
     });
-    panel.addEventListener('pointercancel',()=>{activeMovement=null;draw();});
+    function cancelMovement(event){
+      if(activeMovement?.pointerId!==event.pointerId)return;
+      releaseMovement();draw();
+    }
+    panel.addEventListener('pointercancel',cancelMovement);
+    panel.addEventListener('lostpointercapture',cancelMovement);
     panel.addEventListener('keydown',async e=>{
       if(e.key==='Escape'){
         const menu=panel.querySelector('.sticky-origin-palette:not([hidden])');
@@ -868,7 +887,7 @@
       hasPending(){return !disposed && (composing || drafts.size>0 || timers.size>0 || pendingWrites.size>0 || contentSaves.size>0);},
       destroy(){
         if(disposed)return;
-        disposed=true;
+        disposed=true;releaseMovement();
         window.removeEventListener('resize',applyBoardScale);
         unsubscribe();
         if(stageObserver)stageObserver.disconnect();

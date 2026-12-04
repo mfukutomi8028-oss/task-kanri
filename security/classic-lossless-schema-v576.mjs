@@ -2,6 +2,9 @@
 // Preserve every JSON value/field verbatim, segregate per-user data, then
 // reconstruct and compare locally. No names, IDs, contents or digests in reports.
 import { auditLegacyRoomForV574 } from './legacy-room-schema-audit-v574.mjs';
+import { userKeyFromDisplayName } from '../personal-sticky-store-v659.js';
+import { isStickyId, isStickyNote } from '../personal-sticky-core-v659.js';
+import { safeKey } from './staged-personal-write-scope.mjs';
 
 export const DRAFT_SCHEMA_V576 = 'roomsV2-lossless-draft/1';
 export const DRAFT_PATHS_V576 = Object.freeze({
@@ -9,11 +12,12 @@ export const DRAFT_PATHS_V576 = Object.freeze({
   knowledge:'shared/knowledge', businessMemos:'shared/businessMemos',
   taskStarts:'shared/taskStarts', todos:'personal/{uid}/todos',
   inbox:'personal/{uid}/inbox', reminders:'personal/{uid}/reminders',
+  personalStickyNotes:'personal/{uid}/stickyNotes',
   meta:'internal/meta', workflowV148Rest:'internal/workflowV148Rest',
   workflowV152Rest:'internal/workflowV152Rest'
 });
 const sharedKeys=['tasks','schedules','knowledge','businessMemos','taskStarts'];
-const rootKeys=[...sharedKeys,'todos','workflowV148','workflowV152','meta'];
+const rootKeys=[...sharedKeys,'todos','workflowV148','workflowV152','meta','personalStickyNotes'];
 const validUid = value=>typeof value==='string' && value.length>0 && value.length<=128
   && !/[.#$\/\[\]\u0000-\u001f\u007f]/.test(value)
   && !['__proto__','prototype','constructor'].includes(value);
@@ -74,7 +78,7 @@ const remainder=(source,omit)=>{
 // Explicit, externally approved identity mapping is REQUIRED before migration.
 // This test function cannot authenticate the approval; it NEVER declares GO.
 // It does not return a projection or copy data to any destination.
-function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidatedDraft) {
+function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidatedDraft,stickyRooms) {
   const inventory=auditLegacyRoomForV574(source);
   if(!inventory.countsVerified)return report('legacy-inventory-incomplete');
   if(!plain(source)||Object.keys(source).some(k=>!rootKeys.includes(k)))
@@ -138,13 +142,52 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
       for(const [key,item] of enumerable(items))person.reminders[key]=jsonClone(item);
     }
 
+    // This new collection is projected ONLY in the explicitly isolated
+    // synthetic migration. Display-name keys cannot establish identity.
+    const stickySourceByUid=new Map();
+    if(has(source,'personalStickyNotes')){
+      if(!stickyRooms)return report('sticky-source-room-unverified');
+      const {sourceRoomId,targetRoomId}=stickyRooms;
+      if(meta.users&&new Set(meta.users).size!==meta.users.length)
+        return report('sticky-owner-key-collision');
+      const uidByOwnerKey=new Map();
+      for(const name of names){
+        const key=userKeyFromDisplayName(name);
+        if(!key)return report('sticky-owner-unmapped');
+        if(uidByOwnerKey.has(key))return report('sticky-owner-key-collision');
+        uidByOwnerKey.set(key,identityByDisplayName[name]);
+      }
+      const sticky=source.personalStickyNotes;
+      if(!plain(sticky)||!Object.keys(sticky).length)return report('sticky-record-unreviewed');
+      for(const [owner,notes] of enumerable(sticky)){
+        const uid=uidByOwnerKey.get(owner);
+        if(!safeKey(uid))return report('sticky-owner-unmapped');
+        if(!plain(notes)||!Object.keys(notes).length)return report('sticky-record-unreviewed');
+        const projected=safeObject();
+        for(const [id,note] of enumerable(notes)){
+          if(!isStickyId(id)||['constructor','prototype','__proto__'].includes(id)
+            ||!plain(note)||!isStickyNote(note)||note.id!==id
+            ||note.ownerUid!==owner||note.roomId!==sourceRoomId)
+            return report('sticky-record-unreviewed');
+          const converted={...jsonClone(note),ownerUid:uid,roomId:targetRoomId};
+          if(!isStickyNote(converted))return report('sticky-record-unreviewed');
+          projected[id]=converted;
+        }
+        if(!has(draft.personal,uid))draft.personal[uid]=safeObject();
+        draft.personal[uid].stickyNotes=projected;
+        stickySourceByUid.set(uid,owner);
+      }
+      // Projected ownership/paths can grow beyond the source's own bounds.
+      if(!checkJson(draft))return report('projected-room-over-limit');
+    }
+
     const recovered=safeObject();
     for(const key of sharedKeys)if(has(source,key))recovered[key]=jsonClone(draft.shared[key]);
     if(has(source,'meta'))recovered.meta=jsonClone(draft.internal.meta);
     if(has(source,'todos')){
       recovered.todos=safeObject();
       for(const person of Object.values(draft.personal))
-        for(const [key,item] of enumerable(person.todos)){
+        for(const [key,item] of enumerable(person.todos??{})){
           if(has(recovered.todos,key))return report('todo-key-collision');
           recovered.todos[key]=jsonClone(item);
         }
@@ -167,6 +210,16 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
       }
       recovered[name]=raw;
     }
+    if(has(source,'personalStickyNotes')){
+      recovered.personalStickyNotes=safeObject();
+      for(const [uid,owner] of stickySourceByUid){
+        const notes=safeObject();
+        for(const [id,note] of enumerable(draft.personal[uid].stickyNotes)){
+          notes[id]={...jsonClone(note),ownerUid:owner,roomId:stickyRooms.sourceRoomId};
+        }
+        recovered.personalStickyNotes[owner]=notes;
+      }
+    }
     if(!equalJson(source,recovered))return report('round-trip-mismatch');
     // A private callback exists solely for the isolated demo Emulator harness.
     // The public Ver.576 auditor still returns metadata only, never record data.
@@ -178,7 +231,8 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
       identityMappingsSupplied:names.size,
       counts:{tasks:inventory.tasks.total,todos:inventory.todos.total,
         schedules:inventory.relations.schedules.total,
-        businessMemos:inventory.relations.businessMemos.total},
+        businessMemos:inventory.relations.businessMemos.total,
+        ...(has(source,'personalStickyNotes')?{personalStickyNotes:inventory.relations.personalStickyNotes.total}:{})},
       blockers:['identity-approval','target-rules-incompatible',
         'legacy-revision-and-id-constraints','backup-restore-unverified',
         'offline-client-cutover-unverified','operational-approval']
@@ -230,7 +284,8 @@ export function prepareSyntheticLosslessDraftV582(source,identityByDisplayName,o
   }
   let draft;
   const check=evaluateLosslessSchemaInternal(
-    source,identityByDisplayName,validated=>{draft=validated;});
+    source,identityByDisplayName,validated=>{draft=validated;},
+    {sourceRoomId:'demo-v582-legacy',targetRoomId:options.targetRoomId});
   if(!check.roundTripVerified || !draft)return {report:check};
   const unsafe=persistenceRisks(draft).unsafe;
   if(unsafe){
