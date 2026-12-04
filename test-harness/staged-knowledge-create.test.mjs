@@ -171,3 +171,79 @@ test('reserves a terminal receipt at the live history limit without admitting an
  assert.deepEqual(run(ended,terminal,later),{action:'replayed',taskKey,taskRevision:502,knowledgeId:id,knowledgeRevision:501});
  assert.deepEqual(run(ended),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
 });
+
+const {reviewStagedTaskKnowledgeEffects: reviewKnowledge}=await import('../security/staged-knowledge-lifecycle.mjs');
+const reviewScope={uid:'alice',roomId:'room-a',role:'editor',displayName:'Alice',canWriteShared:true};
+function reviewEffects(r,scope=reviewScope,overrides={}){
+ assert.equal(typeof reviewKnowledge,'function','knowledge deletion preflight is missing');
+ const before=structuredClone(r);
+ const result=reviewKnowledge(r,{kind:'delete',requestId:'reviewDelete',taskKey,expectedRevision:r.shared.tasks[taskKey].revision,...overrides},scope);
+ assert.deepEqual(r,before);
+ return result;
+}
+test('knowledge deletion preflight projects only the live affected title and revision',()=>{
+ const r=edited(),result=reviewEffects(r);
+ assert.equal(result.status,'reviewed');
+ assert.deepEqual(Object.keys(result).sort(),['evidenceDigest','knowledge','status']);
+ assert.deepEqual(result.knowledge,[{id,title:'Guide',revision:2}]);
+ assert.match(result.evidenceDigest,/^[0-9a-f]{64}$/);
+ assert.equal(reviewEffects(r).evidenceDigest,result.evidenceDigest);
+ assert.notEqual(reviewEffects(r,reviewScope,{requestId:'different'}).evidenceDigest,result.evidenceDigest);
+ assert.equal(JSON.stringify(result).includes('Updated'),false);
+});
+test('preflight validates terminal history and projects only a later live knowledge',()=>{
+ const r=removed(),historical=reviewEffects(r);
+ assert.equal(historical.status,'reviewed');assert.deepEqual(historical.knowledge,[]);
+ const recreated=commit(r,{...intent,requestId:'newKnowledge',expectedTaskRevision:4,values:{...values,title:'New guide'}},{...actor,now:remover.now+1});
+ const result=reviewEffects(recreated.room);
+ assert.equal(result.status,'reviewed');
+ assert.deepEqual(result.knowledge,[{id:recreated.knowledgeId,title:'New guide',revision:1}]);
+ assert.notEqual(result.evidenceDigest,historical.evidenceDigest);
+ assert.equal(reviewEffects(fixture()).status,'reviewed');
+});
+test('preflight rejects stale revision, scope mismatch and revoked authority',()=>{
+ const r=edited();
+ for(const scope of [{...reviewScope,uid:'bob',role:'viewer',displayName:'Bob'},{...reviewScope,role:'admin'},{...reviewScope,displayName:'Other'},{...reviewScope,canWriteShared:false}])assert.deepEqual(reviewEffects(r,scope),{status:'forbidden'});
+ assert.equal(reviewEffects(r,reviewScope,{expectedRevision:1}).status,'conflict');
+ assert.equal(reviewEffects(r,{...reviewScope,roomId:'other'}).status,'conflict');
+ const suspended=structuredClone(r);suspended.internal.identities.alice.suspendedAt=0;
+ assert.deepEqual(reviewEffects(suspended),{status:'forbidden'});
+});
+test('preflight denies corrupted history, missing tombstones and orphan knowledge activity',()=>{
+ for(const patch of [r=>delete r.operations.knowledgeTombstones[id],r=>r.operations.knowledgeTombstones[id].receiptDigest='0'.repeat(64),r=>r.shared.tasks[taskKey].history[1].author='Other',r=>{delete r.operations.knowledgeTombstones;delete r.operations.knowledgeWrites;},r=>r.operations.knowledgeWrites.admin.editA.taskKey='other']){
+  const r=removed();patch(r);assert.deepEqual(reviewEffects(r),{status:'conflict'});
+ }
+});
+test('preflight refuses unproven live records and residual references without disclosing them',()=>{
+ for(const patch of [r=>delete r.operations.knowledgeWrites,r=>r.shared.knowledge[id].action='Changed',r=>r.personal.bob.reminders.other.note='Private '+id,r=>r.operations.unrelated[id]=true,r=>r.shared.tasks.legacy.knowledgeId=id]){
+  const r=edited();patch(r);assert.deepEqual(reviewEffects(r),{status:'conflict'});
+ }
+ const r=removed();r.internal.hidden={url:'https://example.invalid/'+id};assert.deepEqual(reviewEffects(r),{status:'conflict'});
+});
+test('preflight rejects inconsistent ordering across separate knowledge lifecycles',()=>{
+ const r=commit(removed(),{...intent,requestId:'newKnowledge',expectedTaskRevision:4},{...actor,now:remover.now+1}).room;
+ const h=r.shared.tasks[taskKey].history;[h[3],h[4]]=[h[4],h[3]];
+ assert.deepEqual(reviewEffects(r),{status:'conflict'});
+});
+test('preflight evidence binds selected body and historical receipts, not object key order',()=>{
+ const original=commit().room;
+ const alternative=commit(fixture(),{...intent,values:{...values,action:'Different'}}).room;
+ assert.equal(original.shared.knowledge[id].revision,alternative.shared.knowledge[id].revision);
+ assert.notEqual(reviewEffects(original).evidenceDigest,reviewEffects(alternative).evidenceDigest);
+ const unlink={...remove,expectedTaskRevision:2,expectedKnowledgeRevision:1};
+ const first=commit(original,unlink,remover).room,second=commit(alternative,unlink,remover).room;
+ assert.notEqual(reviewEffects(first).evidenceDigest,reviewEffects(second).evidenceDigest);
+ const reorder=value=>Array.isArray(value)?value.map(reorder):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).reverse().map(k=>[k,reorder(value[k])])):value;
+ assert.deepEqual(reviewEffects(reorder(first)),reviewEffects(first));
+});
+test('preflight bounds historical chain count without silently ignoring over-limit effects',()=>{
+ let r=fixture();
+ for(let i=1;i<=51;i++){
+  const c=plan(r,{...intent,requestId:'cycleCreate'+i,expectedTaskRevision:2*i-1},{...actor,now:actor.now+2*i});
+  assert.equal(c.action,'commit',c.reason);
+  const u=plan(c.room,{...remove,requestId:'cycleUnlink'+i,knowledgeId:c.knowledgeId,expectedTaskRevision:2*i,expectedKnowledgeRevision:1},{...actor,now:actor.now+2*i+1});
+  assert.equal(u.action,'commit',u.reason);r=u.room;
+  if(i===50)assert.equal(reviewEffects(r).status,'reviewed');
+ }
+ assert.deepEqual(reviewEffects(r),{status:'conflict'});
+});
