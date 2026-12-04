@@ -54,6 +54,7 @@ function scheduleReadResult(body,scope,intent){
     return value===null||exact(value,['assignees','categories'])&&scheduleChoiceList(value.assignees,501)&&scheduleChoiceList(value.categories,500)?{status:'ok',options:value}:unavailable();
   }
   const value=body.review;
+  if(intent.kind==='delete')return exact(value,['status'])&&value.status==='eligible'?{status:'ok',review:{status:'eligible'}}:unavailable();
   if(exact(value,['status','conflicts'])&&value.status==='clear'&&Array.isArray(value.conflicts)&&!value.conflicts.length)return {status:'ok',review:value};
   if(!exact(value,['status','conflicts','confirmation'])||value.status!=='overlap'||typeof value.confirmation!=='string'||! /^[0-9a-f]{64}$/.test(value.confirmation)||
     !Array.isArray(value.conflicts)||value.conflicts.length<1||value.conflicts.length>500)return unavailable();
@@ -89,11 +90,18 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     const credential=await sdk.getIdTokenResult(user,false);
     return userFor(scope)===user&&credential.signInProvider==='password'&&credential.claims?.sub===scope.uid&&credential.claims?.email_verified===true&&typeof credential.token==='string'&&credential.token?credential.token:null;
   }
-  async function readSchedule(scope,intent,isCurrent){
+  async function readSchedule(scope,intent,isCurrent,deleting=false){
     try{
       if(typeof isCurrent!=='function'||!isCurrent()||scope?.canWriteShared!==true||!['editor','admin'].includes(scope.role))return unavailable();
       scope={...scope};
-      if(intent!==undefined){
+      if(deleting){
+        // Capture only an exact delete command. This is a read, never an
+        // authorization grant, reservation or a substitute for the writer.
+        const valid=value=>exact(value,['kind','requestId','scheduleId','expectedRevision'])&&value.kind==='delete'&&stickyRequestId(value.requestId)&&scheduleKey(value.scheduleId)&&scheduleRevision(value.expectedRevision);
+        if(!valid(intent))return unavailable();
+        intent=JSON.parse(JSON.stringify(intent));
+        if(!valid(intent))return unavailable();
+      }else if(intent!==undefined){
         intent=JSON.parse(JSON.stringify(intent));
         if(!['create','update'].includes(intent?.kind)||!stickyRequestId(intent.requestId)||Object.hasOwn(intent,'overlapApproval')||
           (intent.kind==='update'&&(!scheduleKey(intent.scheduleId)||!scheduleRevision(intent.expectedRevision))))return unavailable();
@@ -101,13 +109,14 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       const user=userFor(scope);if(!user)return unavailable();
       const token=await credentialFor(user,scope);
       if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
-      const body=await request(intent===undefined?'/formal/schedule-options':'/formal/schedule-review',token,intent,true);
+      const body=await request(deleting?'/formal/schedule-delete-review':intent===undefined?'/formal/schedule-options':'/formal/schedule-review',token,intent,true);
       return isCurrent()&&userFor(scope)===user?scheduleReadResult(body,scope,intent):unavailable();
     }catch{return unavailable();}
   }
   return Object.freeze({
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
+    reviewScheduleDeletion:(scope,intent,isCurrent)=>readSchedule(scope,intent,isCurrent,true),
     async readAccess({uid,roomId:scope,token}){
       if(scope!==roomId)return null;
       const body=await request('/formal/access',token);
