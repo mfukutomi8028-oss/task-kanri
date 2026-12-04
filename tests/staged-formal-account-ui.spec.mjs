@@ -676,3 +676,50 @@ test('scope switch while reviewing relation clears selection DOM and prevents wr
  await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
  await expect(el(page,'formalScheduleRelation').locator('option')).toHaveCount(0);await expect(el(page,'formalEditForm')).toBeHidden();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
 });
+
+async function openTaskFromSchedule(page){
+ await page.evaluate(()=>{fixture.seedScheduleEditors();fixture.setScheduleOptions({assignees:['Member','Assigned colleague'],categories:['Meeting','その他']});});
+ await login(page);await bound(page);await el(page,'formalScheduleSelect').selectOption('canonical-schedule');
+ await expect(el(page,'formalScheduleTaskAdd')).toBeEnabled();await el(page,'formalScheduleTaskAdd').click();
+ await expect(el(page,'formalTaskFromScheduleAssignee')).toBeEnabled();
+}
+test('schedule-to-task uses saved schedule seed and one full edited composite command',async({page})=>{
+ await openTaskFromSchedule(page);
+ await expect(el(page,'formalEditText')).toHaveValue('Canonical scheduleの準備');
+ await expect(el(page,'formalTaskFromScheduleAssignee')).toHaveValue('Assigned colleague');
+ await expect(el(page,'formalTaskFromScheduleCategory')).toHaveValue('Meeting');
+ await expect(el(page,'formalTaskFromScheduleDueDate')).toHaveValue('2027-01-01');await expect(el(page,'formalTaskFromScheduleDueTime')).toHaveValue('00:00');
+ expect(await el(page,'formalEditDetail').inputValue()).toContain('Original memo');
+ await expect(el(page,'formalEditDelete')).toBeHidden();
+ await el(page,'formalEditText').fill('Preparation task');await el(page,'formalEditDetail').fill('Edited task body');
+ await el(page,'formalTaskFromScheduleAssignee').selectOption('Member');await el(page,'formalTaskFromSchedulePriority').selectOption('高');
+ await el(page,'formalTaskFromScheduleRequester').fill('Ward');
+ await el(page,'formalTaskFromScheduleTagAdd').click();await page.locator('[data-task-seed-tag]').last().fill('Equipment');
+ await page.locator('[data-task-seed-check-done]').first().check();await el(page,'formalTaskFromSchedulePinned').check();
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalTasks')).toContainText('Preparation task');
+ const writes=await page.evaluate(()=>fixture.writes);expect(writes).toEqual([{uid:'alice',route:'task-lifecycle',intent:{kind:'create-from-schedule',requestId:'fixture-1',scheduleId:'canonical-schedule',expectedScheduleRevision:4,values:{title:'Preparation task',description:'Edited task body',assignee:'Member',category:'Meeting',status:'未着手',priority:'高',dueDate:'2027-01-01',dueTime:'00:00',requester:'Ward',tags:['予定関連','Equipment'],checklist:[{text:'準備内容確認',done:true},{text:'関係者へ連絡',done:false},{text:'当日対応',done:false},{text:'完了確認',done:false}],pinned:true,recurrence:'none'}}}]);
+ await expect(el(page,'formalScheduleTaskAdd')).toBeDisabled();await openScheduleEditor(page);
+ await expect(el(page,'formalScheduleRelation')).not.toHaveValue('');await expect(el(page,'formalEditDelete')).toBeHidden();
+});
+test('schedule-to-task cancellation and stale source do not dispatch a mutation',async({page})=>{
+ await openTaskFromSchedule(page);page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditCancel').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await expect(el(page,'formalScheduleTaskAdd')).toBeEnabled();await el(page,'formalScheduleTaskAdd').click();
+ await expect(el(page,'formalTaskFromScheduleAssignee')).toBeEnabled();await page.evaluate(()=>fixture.updateScheduleRemotely());
+ await el(page,'formalBoardReload').click();await expect(el(page,'formalTaskFromScheduleAssignee')).toBeEnabled();await expect(el(page,'formalSchedules')).toContainText('Remote schedule');
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('元の予定');await expect(el(page,'formalEditSave')).toBeDisabled();
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('schedule-to-task uncertain save retries exact nested fields without creating a second operation',async({page})=>{
+ await openTaskFromSchedule(page);await page.evaluate(()=>fixture.setWriteResult('indeterminate'));await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalTaskFromScheduleAssignee')).toBeDisabled();
+ await expect(el(page,'formalEditSave')).toHaveText('同じ操作を再試行');await page.evaluate(()=>fixture.setWriteResult(null));
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();const writes=await page.evaluate(()=>fixture.writes);
+ expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);await expect(el(page,'formalTasks')).toContainText('Canonical scheduleの準備');
+});
+test('schedule-to-task account change clears native fields and unsupported sources cannot open a draft',async({page})=>{
+ await openTaskFromSchedule(page);await el(page,'formalEditText').fill('Private task draft');await page.evaluate(()=>fixture.changeUser('bob'));
+ await expect(el(page,'role')).toHaveText('閲覧者');await expect(el(page,'formalScheduleTaskFields').locator('input,select,option,button')).toHaveCount(0);
+ await expect(el(page,'formalEditText')).toHaveValue('');await expect(el(page,'formalEditDetail')).toHaveValue('');await expect(el(page,'formalScheduleTaskAdd')).toBeDisabled();
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
