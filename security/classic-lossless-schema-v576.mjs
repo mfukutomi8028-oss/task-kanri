@@ -5,6 +5,7 @@ import { auditLegacyRoomForV574 } from './legacy-room-schema-audit-v574.mjs';
 import { userKeyFromDisplayName } from '../personal-sticky-store-v659.js';
 import { isStickyId, isStickyNote } from '../personal-sticky-core-v659.js';
 import { safeKey } from './staged-personal-write-scope.mjs';
+import { isCanonicalTodoId, TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH } from '../todo-sync-v136.js';
 
 export const DRAFT_SCHEMA_V576 = 'roomsV2-lossless-draft/1';
 export const DRAFT_PATHS_V576 = Object.freeze({
@@ -207,6 +208,31 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
     if(ambiguousWorkflowOwner(names,meta.users,inbox,reminders))
       return report('workflow-owner-key-ambiguous');
 
+    // Bind only the verified owner UID in the isolated synthetic projection.
+    // The original display label, IDs, revision and timestamps are evidence:
+    // never normalize or invent them to satisfy the new writer.
+    const addedTodoOwners=new Set();
+    if(stickyRooms){
+      for(const [id,item] of enumerable(todos)){
+        const uid=identityByDisplayName[item.owner];
+        if(!safeKey(uid))return report('todo-owner-unmapped');
+        if(has(item,'ownerUid')&&item.ownerUid!==uid)return report('todo-owner-conflict');
+        if(!isCanonicalTodoId(id)||Buffer.byteLength(id,'utf8')>768||/[\u0000-\u001f\u007f]/.test(id)
+          ||['constructor','prototype','__proto__'].includes(id)||item.id!==id
+          ||!Number.isSafeInteger(item.revision)||item.revision<0||item.revision>=Number.MAX_SAFE_INTEGER
+          ||typeof item.completed!=='boolean'||typeof item.text!=='string'||!item.text.trim()||item.text.length>TODO_MAX_LENGTH
+          ||has(item,'memo')&&(typeof item.memo!=='string'||item.memo.length>TODO_MEMO_MAX_LENGTH)
+          ||!Number.isFinite(item.order)||Math.abs(item.order)>Number.MAX_SAFE_INTEGER
+          ||['createdAt','updatedAt','completedAt'].some(k=>has(item,k)&&(!Number.isSafeInteger(item[k])||item[k]<0)))
+          return report('todo-record-unreviewed');
+        if(!has(item,'ownerUid')){
+          draft.personal[uid].todos[id].ownerUid=uid;
+          addedTodoOwners.add(id);
+        }
+      }
+      if(!checkJson(draft))return report('projected-room-over-limit');
+    }
+
     const recovered=safeObject();
     for(const key of sharedKeys)if(has(source,key))recovered[key]=jsonClone(draft.shared[key]);
     if(has(source,'meta'))recovered.meta=jsonClone(draft.internal.meta);
@@ -216,6 +242,7 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
         for(const [key,item] of enumerable(person.todos??{})){
           if(has(recovered.todos,key))return report('todo-key-collision');
           recovered.todos[key]=jsonClone(item);
+          if(addedTodoOwners.has(key))delete recovered.todos[key].ownerUid;
         }
     }
     const inverse=new Map(Object.entries(identityByDisplayName)

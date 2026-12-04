@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { planPersonalStickyWrite } from '../security/staged-personal-sticky-write.mjs';
+import { planPersonalTodoWrite } from '../security/staged-personal-todo-write.mjs';
 import { DEMO_PROJECT_V573, DEMO_DB_URL_V573 } from '../security/firebase-admin-staging-v573.mjs';
 import {
   evaluateLosslessSchemaV576, prepareSyntheticLosslessDraftV582,
@@ -80,6 +81,42 @@ try {
     assert.equal(verified.draftDeployable,false);
     noPrivateFields(verified);
     assert.deepEqual(unchanged,before,'legacy source must remain untouched');
+
+    // The imported owner UID is established by the isolated mapping, not by
+    // a legacy display name. Supply independent synthetic authorization only
+    // for this temporary writer drill; the lossless draft itself grants none.
+    assert.deepEqual(staged.personal.uidA.todos.todoA,{...baseline.todos.todoA,ownerUid:'uidA'});
+    assert.deepEqual(staged.personal.uidB.todos.todoB,{...baseline.todos.todoB,ownerUid:'uidB'});
+    assert.equal(Object.hasOwn(staged,'access'),false);
+    assert.equal(Object.hasOwn(staged,'operations'),false);
+    const authorized=structuredClone(staged);
+    authorized.access={members:{uidA:'editor',uidB:'viewer'}};
+    authorized.internal.identities={uidA:{approved:true,displayName:'Synthetic A'},uidB:{approved:true,displayName:'Synthetic B'}};
+    const command={kind:'update',requestId:'editImportedTodo',todoId:'todoA',expectedRevision:0,text:'Edited synthetic ToDo',memo:'Revised synthetic memo',completed:false};
+    const actor={uid:'uidA',roomId:options.targetRoomId,now:1796263200000};
+    assert.equal(planPersonalTodoWrite(authorized,command,{...actor,uid:'uidB'}).action,'deny');
+    const updated=planPersonalTodoWrite(authorized,command,actor);
+    assert.equal(updated.action,'commit',updated.reason);
+    try{
+      await stageRef.set(updated.room);
+      const readback=(await stageRef.get()).val();
+      assert.deepEqual(readback,updated.room);
+      assert.equal(readback.personal.uidA.todos.todoA.revision,1);
+      assert.equal(readback.personal.uidA.todos.todoA.owner,baseline.todos.todoA.owner);
+      assert.equal(readback.personal.uidA.todos.todoA.ownerUid,'uidA');
+      assert.deepEqual(readback.personal.uidB,staged.personal.uidB);
+      assert.deepEqual(planPersonalTodoWrite(readback,command,actor),{action:'replayed',todoId:'todoA',revision:1});
+      const deletion={kind:'delete',requestId:'deleteImportedTodo',todoId:'todoA',expectedRevision:1};
+      const removed=planPersonalTodoWrite(readback,deletion,actor);
+      assert.equal(removed.action,'commit',removed.reason);
+      assert.equal(Object.hasOwn(removed.room.personal.uidA.todos,'todoA'),false);
+      assert.equal(removed.room.operations.personalTodoTombstones.uidA.todoA,2);
+      assert.deepEqual(planPersonalTodoWrite(removed.room,command,actor),{action:'replayed',todoId:'todoA',revision:1});
+      assert.deepEqual(removed.room.personal.uidB,staged.personal.uidB);
+      assert.deepEqual((await sourceRef.get()).val(),before);
+    }finally{await stageRef.set(staged);}
+    assert.deepEqual((await stageRef.get()).val(),staged);
+    console.log('ORIGIN_SYNTHETIC_MIGRATED_TODO_WRITE_PASSED: localhost only');
 
     await stageRef.child('shared/businessMemos/memoA/paperColor').set('#000000');
     const corrupted=(await stageRef.get()).val();

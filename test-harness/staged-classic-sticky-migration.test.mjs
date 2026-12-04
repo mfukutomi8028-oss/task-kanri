@@ -30,7 +30,7 @@ test('synthetic migration maps only ownership and logical room, preserving all n
  }
  assert.deepEqual(Object.keys(prepared.draft.personal.uidC),['stickyNotes']);
  assert.equal(Object.hasOwn(prepared.draft.shared,'personalStickyNotes'),false);assert.equal(Object.hasOwn(prepared.draft,'access'),false);assert.equal(Object.hasOwn(prepared.draft,'operations'),false);
- assert.deepEqual(prepared.draft.shared.tasks,r.tasks);assert.deepEqual(prepared.draft.personal.uidA.todos.todoA,r.todos.todoA);
+ assert.deepEqual(prepared.draft.shared.tasks,r.tasks);assert.deepEqual(prepared.draft.personal.uidA.todos.todoA,{...r.todos.todoA,ownerUid:'uidA'});
  assert.deepEqual(r,before);assert.equal(verify(r,map(),prepared.draft,r).persistedRoundTripVerified,true);
 });
 test('public metadata-only auditor does not infer a source room or output a sticky projection',()=>{
