@@ -1,0 +1,244 @@
+// Isolated, pure candidate planner for ordinary staged-task knowledge creation
+// editing and unlink. No database call, HTTP route, UI or legacy migration.
+import {createHash} from 'node:crypto';
+import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
+import {validStagedKnowledgeIntent,validStagedKnowledgeRecord,inspectStagedKnowledgeLink} from './staged-knowledge-contract.mjs';
+import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
+
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const hex=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const positive=value=>Number.isSafeInteger(value)&&value>0;
+const label=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value===value.trim()&&!/[\u0000-\u001f\u007f\u2028\u2029\uD800-\uDFFF]/u.test(value);
+const map=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
+const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(k=>own(value,k));
+const contentKeys=['title','summary','symptom','action','checkpoint'];
+// The live chain has a separate terminal slot; an edit cannot consume it.
+const MAX_LIVE_KNOWLEDGE_RECEIPTS=500;
+const MAX_TERMINAL_KNOWLEDGE_RECEIPTS=MAX_LIVE_KNOWLEDGE_RECEIPTS+1;
+const taskStatuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
+const rowProof=row=>hash(['knowledge-row-v1',row.id,row.taskId,row.author,row.revision,row.createdAt,...contentKeys.map(k=>row[k])]);
+const receiptKeys=['kind','taskKey','taskRevision','knowledgeId','knowledgeRevision','digest','rowDigest','authorUid','committedAt'];
+const editReceiptKeys=[...receiptKeys,'previousRowDigest','authorName'];
+const unlinkReceiptKeys=[...receiptKeys,'authorName','chainDigest'];
+const historyText=kind=>kind==='create'?'タスクをナレッジ化しました。':kind==='edit'?'ナレッジを更新しました。':'ナレッジ化を解除しました。';
+const historyId=(kind,uid,requestId)=>'knowledgeAction_'+hash(['knowledge-'+kind+'-history-v1',uid,requestId]);
+const createKey=(roomId,uid,requestId)=>'formalKnowledge_'+hash(['knowledge-create-key-v1',roomId,uid,requestId]);
+function commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeId,knowledgeRevision,values){
+ const prefix=['knowledge-'+kind+'-v1',roomId,uid,requestId,taskKey,taskRevision,knowledgeId];
+ // The original create digest deliberately omits knowledgeRevision (always 1).
+ if(kind!=='create')prefix.push(knowledgeRevision);
+ return hash(kind==='unlink'?prefix:[...prefix,...contentKeys.map(k=>values[k])]);
+}
+
+// The trusted ledger contains digests, never historical knowledge bodies.
+// Canonical receipt encoding makes the terminal seal independent of JSON key order.
+const canonicalReceipt=r=>Object.keys(r).sort().map(k=>[k,r[k]]);
+const chainDigest=chain=>hash(['knowledge-chain-v1',chain.map(({uid,requestId,r,author})=>[uid,requestId,canonicalReceipt(r),author])]);
+const terminalDigest=({uid,requestId,r})=>hash(['knowledge-terminal-v1',uid,requestId,canonicalReceipt(r)]);
+function knowledgeProof(row,tomb,knowledgeId,taskKey,task,ledger,roomId){
+ const deleted=tomb!==null;
+ if(deleted?row!==null||!exact(tomb,['taskKey','taskRevision','knowledgeRevision','receiptDigest'])||tomb.taskKey!==taskKey||!positive(tomb.taskRevision)||!positive(tomb.knowledgeRevision)||!hex(tomb.receiptDigest):!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return null;
+ const revision=deleted?tomb.knowledgeRevision:row.revision;
+ const maxReceipts=deleted?MAX_TERMINAL_KNOWLEDGE_RECEIPTS:MAX_LIVE_KNOWLEDGE_RECEIPTS;
+ if(revision>maxReceipts)return null;
+ const chain=[],activity=new Map();
+ for(const [index,item] of task.history.entries()){
+  if(!record(item)||typeof item.id!=='string')continue;
+  if(activity.has(item.id))activity.set(item.id,null);else activity.set(item.id,{item,index});
+ }
+ for(const [uid,entries] of Object.entries(ledger)){
+  if(!safeKey(uid)||!record(entries))return null;
+  for(const [requestId,r] of Object.entries(entries)){
+   if(!record(r)||r.knowledgeId!==knowledgeId)continue;
+   if(!safeKey(requestId)||!['create','edit','unlink'].includes(r.kind)||!exact(r,r.kind==='create'?receiptKeys:r.kind==='edit'?editReceiptKeys:unlinkReceiptKeys)||r.taskKey!==taskKey||r.authorUid!==uid||!positive(r.taskRevision)||r.taskRevision>task.revision||!positive(r.knowledgeRevision)||!positive(r.committedAt)||!hex(r.digest)||!hex(r.rowDigest))return null;
+   if(r.kind!=='create'&&!label(r.authorName)||r.kind==='edit'&&!hex(r.previousRowDigest)||r.kind==='unlink'&&!hex(r.chainDigest))return null;
+   const hit=activity.get(historyId(r.kind,uid,requestId)),item=hit?.item;
+   if(!exact(item,['id','author','text','createdAt'])||!label(item.author)||(r.kind!=='create'&&item.author!==r.authorName)||item.text!==historyText(r.kind)||item.createdAt!==r.committedAt)return null;
+   chain.push({uid,requestId,r,index:hit.index,author:item.author});if(chain.length>maxReceipts)return null;
+  }
+ }
+ chain.sort((a,b)=>a.r.knowledgeRevision-b.r.knowledgeRevision);
+ if(chain.length!==revision||!chain.length)return null;
+ const first=chain[0],metadata={id:knowledgeId,taskId:taskKey,author:first.author,createdAt:first.r.committedAt};
+ for(let i=0;i<chain.length;i++){
+  const {uid,requestId,r,index}=chain[i],prev=chain[i-1]?.r;
+  if(r.knowledgeRevision!==i+1||index<1||i>0&&index<=chain[i-1].index)return null;
+  if(i===0){if(r.kind!=='create'||createKey(roomId,uid,requestId)!==knowledgeId||r.taskRevision<2)return null;}
+  else {
+   if(r.taskRevision<=prev.taskRevision||r.committedAt<prev.committedAt)return null;
+   if(r.kind==='unlink'){
+    if(!deleted||i!==chain.length-1||r.rowDigest!==prev.rowDigest||r.chainDigest!==chainDigest(chain.slice(0,-1)))return null;
+   }else if(r.kind!=='edit'||r.previousRowDigest!==prev.rowDigest)return null;
+  }
+ }
+ const last=chain.at(-1);
+ if(deleted){
+  if(last.r.kind!=='unlink'||tomb.taskRevision!==last.r.taskRevision||tomb.receiptDigest!==terminalDigest(last)||last.r.digest!==commandDigest('unlink',roomId,last.uid,last.requestId,taskKey,last.r.taskRevision,knowledgeId,revision))return null;
+ }else if(last.r.kind==='unlink'||metadata.author!==row.author||metadata.createdAt!==row.createdAt||last.r.rowDigest!==rowProof(row)||last.r.digest!==commandDigest(last.r.kind,roomId,last.uid,last.requestId,taskKey,last.r.taskRevision,knowledgeId,revision,row))return null;
+ return {chain,metadata};
+}
+
+// Permit only exact proven ledger reference fields and the selected tombstone
+// key; do not skip whole collections or any contents within those records.
+function residualReference(room,id,proof){
+ const allowed=new Set(proof.chain.map(({uid,requestId})=>JSON.stringify(['operations','knowledgeWrites',uid,requestId,'knowledgeId'])));
+ allowed.add(JSON.stringify(['operations','knowledgeTombstones',id]));
+ const result=inspectRoom(room,id,allowed);return !result||result.found;
+}
+
+// Bounded JSON traversal also detects any preexisting exact key/value reference
+// to a newly generated knowledge ID, including private and unknown collections.
+// The limit is post-read, not a network allocation or external-reference proof.
+function inspectRoom(room,id,allowed=null){
+ const stack=[[room,0,[]]],maxNodes=100000,maxBytes=2097152;let nodes=0,bytes=0,found=false;
+ const charge=s=>{bytes+=Buffer.byteLength(s,'utf8');return bytes<=maxBytes;};
+ while(stack.length){
+  const [value,depth,path]=stack.pop();if(++nodes>maxNodes||depth>64)return null;
+  const matches=v=>allowed?typeof v==='string'&&v.includes(id):v===id;
+  if(matches(value)&&!(allowed&&value===id&&allowed.has(JSON.stringify(path))))found=true;
+  if(value===null||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)||typeof value==='string'){
+   if(typeof value==='string'&&value.length>maxBytes||!charge(JSON.stringify(value)))return null;
+   continue;
+  }
+  const array=Array.isArray(value);if(!array&&!record(value))return null;
+  const keys=Object.keys(value);if(keys.length>maxNodes-nodes-stack.length||Reflect.ownKeys(value).length!==keys.length+(array?1:0)||array&&keys.length!==value.length)return null;
+  bytes+=2+Math.max(0,keys.length-1);if(bytes>maxBytes)return null;
+  for(let i=0;i<keys.length;i++){
+   const k=keys[i],p=Object.getOwnPropertyDescriptor(value,k);
+   if(!p||!own(p,'value')||array&&k!==String(i))return null;
+   const childPath=[...path,k];
+   if(matches(k)&&!(allowed&&k===id&&allowed.has(JSON.stringify(childPath))))found=true;
+   if(!array&&(k.length>maxBytes||!charge(JSON.stringify(k)+':')))return null;
+   stack.push([p.value,depth+1,childPath]);
+  }
+ }
+ return {found};
+}
+
+// Deliberately narrower than the existing deletion provenance predicate:
+// only ordinary create receipts with exact shape and matching creation history.
+// Composite creation and imported legacy records require separate proof.
+function ordinaryTaskProof(task,key,ledger){
+ if(!record(task)||task.id!==key||!/^formalTask_[0-9a-f]{64}$/.test(key)||!positive(task.revision)||task.recurrence!=='none'||!taskStatuses.has(task.status)||(own(task,'recurringParentId')&&task.recurringParentId!=='')||(own(task,'nextRecurringTaskId')&&task.nextRecurringTaskId!=='')||!Array.isArray(task.history)||!task.history.length)return false;
+ if(own(task,'recurrenceRule')&&(!record(task.recurrenceRule)||(own(task.recurrenceRule,'seriesId')&&!['',key].includes(task.recurrenceRule.seriesId))||(own(task.recurrenceRule,'occurrenceDate')&&task.recurrenceRule.occurrenceDate!=='')))return false;
+ let matches=0;
+ for(const [uid,entries] of Object.entries(ledger)){
+  if(!safeKey(uid)||!record(entries))return false;
+  for(const [requestId,r] of Object.entries(entries)){
+   if(!record(r)||r.taskKey!==key||r.kind!=='create')continue;
+   if(!safeKey(requestId)||key!=='formalTask_'+hash([uid,requestId])||!exact(r,['kind','taskKey','revision','digest','authorUid','committedAt'])||r.revision!==1||r.authorUid!==uid||!hex(r.digest)||!positive(r.committedAt)||r.committedAt!==task.createdAt)return false;
+   const first=task.history[0];if(!exact(first,['id','author','text','createdAt'])||first.id!=='taskAction_'+hash([uid,requestId])||first.author!==task.createdBy||first.text!=='タスクを作成しました。'||first.createdAt!==r.committedAt)return false;
+   if(task.revision===1&&r.digest!==hash(['task-lifecycle-v1','create',key,1,task.title,task.description]))return false;
+   matches++;
+  }
+ }
+ return matches===1;
+}
+
+export function planStagedKnowledgeLifecycle(room,intent,trusted){
+ try{
+  if(!record(room)||!validStagedKnowledgeIntent(intent)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!positive(trusted.now))return deny('invalid-intent');
+  const {uid,roomId,now}=trusted,{kind,taskKey,requestId,expectedTaskRevision,values}=intent;
+  const creating=kind==='create',unlinking=kind==='unlink',knowledgeId=creating?createKey(roomId,uid,requestId):intent.knowledgeId;
+  const inspection=inspectRoom(room,knowledgeId);if(!inspection)return deny('unreviewed-room');
+  const members=room.access?.members,identities=room.internal?.identities;
+  if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid]))return deny('not-authorized');
+  const author=identities[uid].displayName;if(!label(author))return deny('not-authorized');
+  const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return deny('room-unavailable');
+  const tasks=map(shared,'tasks'),knowledge=map(shared,'knowledge'),taskWrites=map(operations,'taskLifecycleWrites'),taskTombstones=map(operations,'taskLifecycleTombstones'),allWrites=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
+  const writes=allWrites&&map(allWrites,uid);if(!tasks||!knowledge||!taskWrites||!taskTombstones||!writes||!tombstones)return deny('room-unavailable');
+  const before=own(tasks,taskKey)?tasks[taskKey]:null,taskRevision=expectedTaskRevision+1,knowledgeRevision=creating?1:intent.expectedKnowledgeRevision+1;
+  if(own(taskTombstones,taskKey)||!ordinaryTaskProof(before,taskKey,taskWrites))return deny('unreviewed-task');
+  const link=inspectStagedKnowledgeLink(room,taskKey),digest=commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeId,knowledgeRevision,values);
+  const ack={taskKey,taskRevision,knowledgeId,knowledgeRevision};
+  const current=own(knowledge,knowledgeId)?knowledge[knowledgeId]:null;
+  const deleted=own(tombstones,knowledgeId),tomb=deleted?tombstones[knowledgeId]:null,replay=own(writes,requestId);
+  if(deleted&&(tomb===null||!replay||current!==null||link.status==='unreviewed'||link.knowledgeId===knowledgeId))return deny('unreviewed-knowledge');
+  const proof=deleted||(!creating||replay)&&link.status==='linked'&&link.knowledgeId===knowledgeId?knowledgeProof(current,tomb,knowledgeId,taskKey,before,allWrites,roomId):null;
+  if(replay){
+   const r=writes[requestId];
+   if(!proof||!proof.chain.some(entry=>entry.uid===uid&&entry.requestId===requestId)||r.kind!==kind||r.taskRevision!==taskRevision||r.knowledgeRevision!==knowledgeRevision||r.digest!==digest||!unlinking&&rowProof({...proof.metadata,...values,revision:knowledgeRevision})!==r.rowDigest||deleted&&residualReference(room,knowledgeId,proof))return deny('request-id-reused');
+   return {action:'replayed',...ack};
+  }
+  if(before.revision!==expectedTaskRevision||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(kind,uid,requestId)))return deny('unreviewed-task');
+  if(creating){
+   if(link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=500)return deny('unreviewed-task');
+  }else if(!proof||current.revision!==intent.expectedKnowledgeRevision||(!unlinking&&proof.chain.length>=MAX_LIVE_KNOWLEDGE_RECEIPTS)||now<proof.chain.at(-1).r.committedAt||!unlinking&&contentKeys.every(k=>current[k]===values[k]))return deny('unreviewed-knowledge');
+  const row=unlinking?null:creating?{...values,id:knowledgeId,taskId:taskKey,author,revision:1,createdAt:now}:{...current,...values,revision:knowledgeRevision};
+  if(!unlinking&&!validStagedKnowledgeRecord(row,knowledgeId,taskKey))return deny('unreviewed-knowledge');
+  const after={...before,knowledgeId:unlinking?'':knowledgeId,revision:taskRevision,updatedBy:author,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),history:[...before.history,{id:historyId(kind,uid,requestId),author,text:historyText(kind),createdAt:now}]};
+  if(!inspectTaskEditContractV577(before,after,{taskKey,expectedRevision:expectedTaskRevision}).candidateCompatible)return deny('unreviewed-task');
+  const receipt={kind,...ack,digest,rowDigest:rowProof(unlinking?current:row),authorUid:uid,committedAt:now,...(creating?{}:unlinking?{authorName:author,chainDigest:chainDigest(proof.chain)}:{previousRowDigest:rowProof(current),authorName:author})};
+  const rows={...knowledge};if(unlinking)delete rows[knowledgeId];else rows[knowledgeId]=row;
+  const nextTomb=unlinking?{taskKey,taskRevision,knowledgeRevision,receiptDigest:terminalDigest({uid,requestId,r:receipt})}:null;
+  const candidate={...room,shared:{...shared,tasks:{...tasks,[taskKey]:after},knowledge:rows},operations:{...operations,knowledgeWrites:{...allWrites,[uid]:{...writes,[requestId]:receipt}},...(unlinking?{knowledgeTombstones:{...tombstones,[knowledgeId]:nextTomb}}:{})}};
+  const nextProof=knowledgeProof(row,nextTomb,knowledgeId,taskKey,after,candidate.operations.knowledgeWrites,roomId);
+  if(!nextProof||!inspectRoom(candidate,knowledgeId)||unlinking&&residualReference(candidate,knowledgeId,nextProof))return deny('unreviewed-room');
+  return {action:'commit',...ack,room:candidate};
+ }catch{return deny('invalid-room-or-intent');}
+}
+
+// Internal read-only preflight for the future combined task deletion review.
+// This does NOT authorize or prepare the task deletion, exclude task references,
+// or replace the existing schedule-only confirmation protocol.
+export function reviewStagedTaskKnowledgeEffects(room,intent,scope){
+ const conflict=()=>({status:'conflict'}),unreviewed=()=>({status:'unreviewed'});
+ try{
+  if(!record(room)||!exact(intent,['kind','requestId','taskKey','expectedRevision'])||intent.kind!=='delete'||!safeKey(intent.requestId)||typeof intent.taskKey!=='string'||!/^formalTask_[0-9a-f]{64}$/.test(intent.taskKey)||!positive(intent.expectedRevision)||intent.expectedRevision>=Number.MAX_SAFE_INTEGER||!record(scope)||!safeKey(scope.uid)||!safeKey(scope.roomId))return unreviewed();
+  const {uid,roomId,role,displayName,canWriteShared}=scope,{taskKey,requestId,expectedRevision}=intent;
+  if(!inspectRoom(room,taskKey))return unreviewed();
+  const members=room.access?.members,identities=room.internal?.identities;
+  if(canWriteShared!==true||!['editor','admin'].includes(role)||!label(displayName)||!record(members)||!own(members,uid)||members[uid]!==role||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||identities[uid].displayName!==displayName)return {status:'forbidden'};
+  const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return unreviewed();
+  const tasks=map(shared,'tasks'),rows=map(shared,'knowledge'),taskWrites=map(operations,'taskLifecycleWrites'),taskTombstones=map(operations,'taskLifecycleTombstones'),ledger=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
+  if(!tasks||!rows||!taskWrites||!taskTombstones||!ledger||!tombstones)return unreviewed();
+  const task=own(tasks,taskKey)?tasks[taskKey]:null;
+  if(own(taskTombstones,taskKey)||!ordinaryTaskProof(task,taskKey,taskWrites)||task.revision!==expectedRevision||!inspectTaskEditContractV577(task,{...task,revision:expectedRevision+1},{taskKey,expectedRevision}).candidateCompatible)return conflict();
+  const link=inspectStagedKnowledgeLink(room,taskKey);if(link.status==='unreviewed')return conflict();
+  const liveId=link.status==='linked'?link.knowledgeId:null;
+  const ids=new Set(liveId?[liveId]:[]);
+  // Bound the number of historical chains, in addition to per-chain and room
+  // limits. No inferred history may be silently ignored on an over-limit task.
+  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return ids.size<=50;};
+  for(const [actor,entries] of Object.entries(ledger)){
+   if(!safeKey(actor)||!record(entries))return conflict();
+   for(const r of Object.values(entries))if(!record(r)||r.taskKey===taskKey&&!addId(r.knowledgeId))return conflict();
+  }
+  for(const [id,tomb] of Object.entries(tombstones))if(!record(tomb)||tomb.taskKey===taskKey&&!addId(id))return conflict();
+  if(liveId&&!addId(liveId))return conflict();
+  const effects=[],evidence=[],activity=[];
+  for(const id of [...ids].sort()){
+   const live=id===liveId;
+   if(live?own(tombstones,id):own(rows,id)||!own(tombstones,id))return conflict();
+   const row=live?rows[id]:null,tomb=live?null:tombstones[id];
+   const proof=knowledgeProof(row,tomb,id,taskKey,task,ledger,roomId);if(!proof)return conflict();
+   // For a live row simulate only its removal and forward unlink in a discarded
+   // snapshot. Historical chains must already be free of residual references.
+   let scan=room;
+   if(live){
+    const remaining={...rows};delete remaining[id];
+    scan={...room,shared:{...shared,knowledge:remaining,tasks:{...tasks,[taskKey]:{...task,knowledgeId:''}}}};
+    effects.push({id,title:row.title,revision:row.revision});
+   }
+   if(residualReference(scan,id,proof))return conflict();
+   evidence.push([id,live?'delete':'historical',live?rowProof(row):tomb.receiptDigest,chainDigest(proof.chain)]);
+   for(const entry of proof.chain)activity.push({...entry,id});
+  }
+  // Every knowledge activity on this task must be accounted for, and distinct
+  // lifecycles must not overlap or have non-increasing task revisions.
+  const indexes=new Set(activity.map(entry=>entry.index));
+  if(indexes.size!==activity.length)return conflict();
+  for(const [index,item] of task.history.entries())if(record(item)&&((typeof item.id==='string'&&item.id.startsWith('knowledgeAction_'))||['create','edit','unlink'].some(k=>item.text===historyText(k)))&&!indexes.has(index))return conflict();
+  activity.sort((a,b)=>a.index-b.index);
+  let active=null,previousRevision=0;
+  for(const {id,r} of activity){
+   if(r.taskRevision<=previousRevision)return conflict();
+   previousRevision=r.taskRevision;
+   if(r.kind==='create'){if(active!==null)return conflict();active=id;}
+   else if(active!==id)return conflict();
+   else if(r.kind==='unlink')active=null;
+  }
+  if(active!==liveId)return conflict();
+  return {status:'reviewed',knowledge:effects,evidenceDigest:hash(['task-knowledge-effects-v1',roomId,uid,role,displayName,requestId,taskKey,expectedRevision,evidence])};
+ }catch{return unreviewed();}
+}
