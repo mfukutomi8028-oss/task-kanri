@@ -60,3 +60,25 @@ test('offline operator command refuses malformed and oversized input without pri
  assert.deepEqual(runCli('x'.repeat(8388609),true),{code:2,report:{status:'input-too-large'}});
  assert.deepEqual(runCli(Buffer.from([0xff,0xfe,0x7b]),true),{code:2,report:{status:'invalid-input'}});
 });
+
+test('ordinary writes protect provisional headroom independently for bytes, nodes and depth',()=>{
+ assert.equal(typeof m.admitStagedRoomWrite,'function','missing staged capacity admission');
+ const admit=m.admitStagedRoomWrite;
+ for(const [before,after] of [[padded(1677721),padded(1677722)],[{items:Array(79998).fill(0)},{items:Array(79999).fill(0)}],[depth(51),depth(52)]]){
+  assert.equal(admit(before,after,false),false);
+  assert.equal(admit(before,after,true),true);
+  assert.equal(admit(after,before,false),true);
+  assert.equal(admit(after,structuredClone(after),false),true);
+ }
+ assert.equal(admit(padded(100),padded(1677721),false),true);
+ assert.equal(admit(padded(1800000),padded(1800001),false),false);
+ assert.equal(admit(padded(1800000),padded(1799999),false),true);
+ assert.equal(admit({pad:'x'.repeat(1800000),a:1},{pad:'x'.repeat(1799999),a:depth(52)},false),false);
+});
+test('terminal allowance does not weaken the original or final hard bounds or JSON validation',()=>{
+ assert.equal(typeof m.admitStagedRoomWrite,'function','missing staged capacity admission');
+ const admit=m.admitStagedRoomWrite;
+ for(const [before,after] of [[padded(2097153),{}],[{},padded(2097153)],[{},depth(65)],[{}, {items:Array(99999).fill(0)}],[{}, {bad:undefined}],[null,{}]])for(const terminal of [true,false])assert.equal(admit(before,after,terminal),false);
+ assert.equal(admit(padded(1800000),padded(2097152),true),true);
+ assert.equal(admit(padded(1800000),padded(2097152),'true'),false);
+});

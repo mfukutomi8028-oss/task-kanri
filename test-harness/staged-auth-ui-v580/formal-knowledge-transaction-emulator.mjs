@@ -48,12 +48,26 @@ export async function verifyFormalKnowledgeTransaction({app,service,alice,bob}){
   assert.deepEqual(await run(handleRoomTaskDeletionV2,approved,alice,competing),{status:'conflict'});assert.equal(races,1);
   const raced=await read();assert.deepEqual(raced.shared.tasks,before.shared.tasks);assert.deepEqual(raced.shared.knowledge,before.shared.knowledge);assert.equal(raced.shared.schedules[scheduleId].relatedTaskId,taskKey);assert.equal(raced.shared.schedules[scheduleId].memo,'Competing edit');
   const refreshed=reviewStagedTaskDeletionV2(raced,plain,scope,service.now());assert.equal(refreshed.status,'eligible');assert.notEqual(refreshed.confirmation,review.confirmation);
-  const final={...plain,effectsApproval:refreshed.confirmation};let committed=0;
-  const lost={...service,async transactRoom(id,update){const result=await service.transactRoom(id,update);assert.equal(result.committed,true);committed++;throw Error('Synthetic post-commit ACK loss');}};
+  // Exercise the opt-in capacity policy against the actual demo RTDB
+  // transaction adapter. The synthetic padding belongs to this isolated room
+  // only; its existing finally removes the room even on test failure.
+  const guarded={...service,capacityHeadroomPreview:true};
+  const padded={...raced,internal:{...raced.internal,syntheticHeadroomPadding:''}};
+  const used=Buffer.byteLength(JSON.stringify(padded),'utf8');assert.ok(used<1800000);
+  await room.child('internal/syntheticHeadroomPadding').set('x'.repeat(1800000-used));
+  const pressure=await read();assert.equal(Buffer.byteLength(JSON.stringify(pressure),'utf8'),1800000);
+  const extra={kind:'create',requestId:'headroomTask',title:'Synthetic blocked task',description:'Synthetic body'};
+  assert.deepEqual(await run(handleRoomTaskLifecycle,extra,alice,guarded),{status:'conflict'});
+  assert.deepEqual(await read(),pressure);
+  const pressureReview=reviewStagedTaskDeletionV2(pressure,plain,scope,service.now());assert.equal(pressureReview.status,'eligible');assert.equal(pressureReview.confirmation,refreshed.confirmation);
+  const final={...plain,effectsApproval:pressureReview.confirmation};let committed=0;
+  const lost={...guarded,async transactRoom(id,update){const result=await service.transactRoom(id,update);assert.equal(result.committed,true);committed++;throw Error('Synthetic post-commit ACK loss');}};
   assert.deepEqual(await run(handleRoomTaskDeletionV2,final,alice,lost),{status:'indeterminate',retrySameRequestId:true});assert.equal(committed,1);
   const after=await read();assert.equal(after.shared.tasks?.[taskKey],undefined);assert.equal(after.shared.knowledge?.[replacement.knowledgeId],undefined);assert.equal(after.shared.knowledge?.[knowledgeId],undefined);
   assert.equal(after.shared.schedules[scheduleId].relatedTaskId,'');assert.equal(after.shared.schedules[scheduleId].revision,3);assert.equal(after.shared.schedules[scheduleId].memo,'Competing edit');assert.deepEqual(after.personal,before.personal);assert.equal(after.operations.taskLifecycleTombstones[taskKey],7);
-  assert.deepEqual(await run(handleRoomTaskDeletionV2,final),{status:'already-applied',taskKey,revision:7});
+  assert.deepEqual(await run(handleRoomTaskDeletionV2,final,alice,guarded),{status:'already-applied',taskKey,revision:7});
+  assert.equal(after.internal.syntheticHeadroomPadding,pressure.internal.syntheticHeadroomPadding);
+  console.log('FORMAL_ORIGIN_ROOM_HEADROOM_EMULATOR_PASSED: demo only');
   assert.deepEqual(await run(handleRoomKnowledgeWrite,create),{status:'already-applied',taskKey,taskRevision:2,knowledgeId,knowledgeRevision:1});
   assert.deepEqual(await run(handleRoomKnowledgeWrite,edit),{status:'already-applied',taskKey,taskRevision:3,knowledgeId,knowledgeRevision:2});
   assert.deepEqual(await run(handleRoomKnowledgeWrite,unlink),{status:'already-applied',taskKey,taskRevision:4,knowledgeId,knowledgeRevision:3});

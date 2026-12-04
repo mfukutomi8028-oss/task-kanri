@@ -94,3 +94,73 @@ test('new handlers refuse a non-demo trusted adapter before accessing data',asyn
  for(const [handler,cmd] of [[mixed,f.approved],[knowledge,f.create]])assert.deepEqual(await request(f,handler,cmd),{status:'unavailable'});
  assert.deepEqual(f.counts(),counts);
 });
+
+function padTo(f,bytes){
+ const r=f.state();r.internal.syntheticHeadroomPadding='';
+ const used=Buffer.byteLength(JSON.stringify(r),'utf8');assert.ok(used<bytes);
+ r.internal.syntheticHeadroomPadding='x'.repeat(bytes-used);
+ assert.equal(Buffer.byteLength(JSON.stringify(r),'utf8'),bytes);
+}
+test('opt-in trusted room admission blocks ordinary growth near capacity but leaves existing default unchanged',async()=>{
+ for(const enabled of [false,true]){
+  const f=await setup();padTo(f,1677721);f.service.capacityHeadroomPreview=enabled;
+  const command={kind:'create',requestId:'newTask',title:'Extra task',description:'Extra body'};
+  const before=structuredClone(f.state()),counts=f.counts();const ack=await request(f,task,command);
+  assert.equal(ack.status,enabled?'conflict':'applied');
+  assert.equal(f.counts().commits,counts.commits+(enabled?0:1));
+  if(enabled)assert.deepEqual(f.state(),before);
+ }
+});
+test('all shared ordinary write families protect the same room headroom',async()=>{
+ const f=await setup();padTo(f,1800000);f.service.capacityHeadroomPreview=true;
+ const counts=f.counts(),before=structuredClone(f.state());
+ const requests=[
+  [task,{kind:'status',requestId:'statusPressure',taskKey:f.taskKey,expectedRevision:3,status:'対応中',completedMemo:''}],
+  [boundary.handleRoomTaskEditV578,{requestId:'titlePressure',taskKey:f.taskKey,expectedRevision:3,title:'Longer task title',description:'Longer task body'}],
+  [schedule,{kind:'update',requestId:'schedulePressure',scheduleId:f.scheduleId,expectedRevision:1,...event,memo:'Growing schedule memo'}],
+  [knowledge,{...f.edit,requestId:'knowledgePressure',expectedTaskRevision:3,expectedKnowledgeRevision:2,values:{...values,action:'A much longer guide'}}]
+ ];
+ for(const [handler,command] of requests){
+  const control=await setup();padTo(control,1800000);
+  const allowed=await request(control,handler,command);assert.ok(['applied','updated'].includes(allowed.status),JSON.stringify(allowed));
+  assert.deepEqual(await request(f,handler,command),{status:'conflict'});
+ }
+ assert.deepEqual(f.state(),before);assert.equal(f.counts().commits,counts.commits);
+});
+test('near-capacity mixed deletion and knowledge unlink remain available and exact retries are preserved',async()=>{
+ for(const useMixed of [true,false]){
+  const f=await setup();f.service.capacityHeadroomPreview=true;padTo(f,1800000);
+  const handler=useMixed?mixed:knowledge,command=useMixed?f.approved:f.unlink,counts=f.counts();
+  const reply=await request(f,handler,command);assert.equal(reply.status,'applied');
+  const saved=structuredClone(f.state());assert.equal(f.counts().commits,counts.commits+1);
+  assert.deepEqual(await request(f,handler,command),{...reply,status:'already-applied'});
+  assert.deepEqual(f.state(),saved);assert.equal(f.counts().commits,counts.commits+1);
+  assert.equal(Object.hasOwn(f.state().shared.knowledge,f.knowledgeId),false);
+  assert.equal(Object.hasOwn(f.state().shared.tasks,f.taskKey),!useMixed);
+ }
+});
+test('transaction retry rechecks headroom after a competing write without disclosing room content',async()=>{
+ const f=await setup();f.service.capacityHeadroomPreview=true;const counts=f.counts();
+ f.retry(()=>padTo(f,1800000));
+ const command={kind:'create',requestId:'competingTask',title:'Extra task',description:'Private body'};
+ assert.deepEqual(await request(f,task,command),{status:'conflict'});
+ assert.equal(f.counts().commits,counts.commits);
+ assert.equal(Object.keys(f.state().shared.tasks).length,1);
+});
+test('capacity admission cannot be selected in the client request or override authority',async()=>{
+ const f=await setup();f.service.capacityHeadroomPreview=true;padTo(f,1800000);
+ assert.deepEqual(await request(f,task,{kind:'create',requestId:'forged',title:'Extra',description:''},'alice',{capacityHeadroomPreview:false}),{status:'invalid-request'});
+ assert.deepEqual(await request(f,mixed,f.approved,'bob'),{status:'forbidden'});
+ assert.deepEqual(await request(f,knowledge,f.unlink,'bob'),{status:'forbidden'});
+ assert.deepEqual(await request(f,knowledge,f.create,'admin'),{status:'already-applied',taskKey:f.taskKey,taskRevision:2,knowledgeId:f.knowledgeId,knowledgeRevision:1});
+});
+test('legacy ToDo promotion participates in preview headroom without changing its original ACK contract',async()=>{
+ const handler=boundary.handleRoomTodoPromotionV572,command={todoId:'sourceTodo',expectedRevision:1,requestId:'promoteA',title:'Promoted task',description:'Body'};
+ for(const enabled of [false,true]){
+  const f=fixture();f.state().personal.alice={todos:{sourceTodo:{id:'sourceTodo',ownerUid:'alice',completed:false,revision:1,text:'Source'}}};
+  f.service.makeTaskId=()=> 'promotedTask';f.service.capacityHeadroomPreview=enabled;padTo(f,1800000);
+  const before=structuredClone(f.state()),result=await request(f,handler,command);
+  assert.deepEqual(result,enabled?{status:'conflict'}:{status:'created',taskId:'promotedTask'});
+  if(enabled)assert.deepEqual(f.state(),before);else assert.equal(f.state().personal.alice.todos.sourceTodo.completed,true);
+ }
+});

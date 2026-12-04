@@ -58,3 +58,23 @@ for(const op of ops){
     const g=fixture();g.override({committed:true,snapshot:{val(){throw Error('bad result');}}});assert.deepEqual(await run(op,g),{status:'indeterminate',retrySameRequestId:true});
   });
 }
+
+// Exercise actual private planners through the shared opt-in boundary.
+for(const op of ops)test(op.name+' headroom refuses ordinary growth, preserves deletion and exact historical retries',async()=>{
+  const f=fixture();f.service.capacityHeadroomPreview=true;
+  const a=await run(op,f);assert.equal(a.status,'applied');const id=a[op.id];
+  assert.deepEqual(await run(op,f,op.edit(id)),expectedAck(op,'applied',id,2));
+  f.mutate(r=>{r.internal.syntheticHeadroomPadding='';const n=Buffer.byteLength(JSON.stringify(r),'utf8');assert.ok(n<1800000);r.internal.syntheticHeadroomPadding='x'.repeat(1800000-n);});
+  const before=f.read(),counts=f.stats();
+  const extra={...op.intent,requestId:'headroomCreate'};
+  assert.deepEqual(await run(op,f,extra),{status:'conflict'});
+  assert.deepEqual(f.read(),before);assert.equal(f.stats().writes,counts.writes);
+  assert.deepEqual(await run(op,f,op.remove(id)),expectedAck(op,'applied',id,3));
+  const saved=f.read();assert.equal(saved.personal.alice[op.collection][id],undefined);
+  assert.deepEqual(saved.personal.bob,before.personal.bob);
+  assert.deepEqual(await run(op,f,op.remove(id)),expectedAck(op,'already-applied',id,3));
+  assert.deepEqual(await run(op,f),expectedAck(op,'already-applied',id,1));
+  assert.deepEqual(f.read(),saved);assert.equal(f.stats().writes,counts.writes+1);
+  f.service.capacityHeadroomPreview=false;
+  assert.equal((await run(op,f,extra)).status,'applied');
+});

@@ -55,3 +55,16 @@ export function assessStagedRoomCapacity(room){
   return {status,metrics,warnings};
  }catch{return invalid();}
 }
+
+// Preview policy: protect the advisory headroom in every dimension. Existing
+// pressure may be reduced (or left unchanged); do not require a room to be
+// below the warning threshold before permitting a size-reducing operation.
+// Terminal commands can use the full hard budget, never exceed it.
+export function admitStagedRoomWrite(before,after,terminal){
+ try{
+  if(typeof terminal!=='boolean'||!record(before)||!record(after))return false;
+  const prior=scanStagedRoom(before),next=scanStagedRoom(after);
+  if(prior.status!=='ok'||next.status!=='ok')return false;
+  return terminal||Object.keys(limits).every(key=>next[key]<=prior[key]||next[key]*5<limits[key]*4);
+ }catch{return false;}
+}
