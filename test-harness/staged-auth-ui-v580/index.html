@@ -12,60 +12,195 @@
   <div class="shell">
     <header class="masthead">
       <div class="brand"><span class="mark" aria-hidden="true">W</span>
-        <span><strong>業務管理ボード</strong><small>Authentication preview</small></span>
+        <span><strong>業務管理ボード</strong><small>Origin / 認証プレビュー</small></span>
       </div>
       <span class="environment">LOCAL EMULATOR ONLY</span>
     </header>
     <main class="workspace">
       <div class="intro">
-        <p class="eyebrow">認証・アカウント切替の検証</p>
+        <p class="eyebrow">Origin</p>
         <h1>本人を確認してから、利用者を切り替える。</h1>
-        <p class="description">実在の職員・本番業務データは使用しません。ログインと権限確認はローカルFirebase Emulatorで行います。</p>
+        <p class="description">承認されたアカウントで業務を始めます。</p>
+        <p class="preview-note">隔離検証画面です。架空のアカウントのみ使用でき、実際の業務データは表示されません。</p>
       </div>
       <div id="status" role="status" aria-live="polite" class="status" data-level="neutral">認証状態を確認しています。</div>
       <section id="authPanel" class="panel" hidden aria-label="サインイン">
         <div class="panel-heading">
-          <div><p class="eyebrow">SIGN IN</p><h2 id="authTitle">デモ用アカウントでログイン</h2></div>
-          <span class="number" aria-hidden="true">01</span>
+          <h2 id="authTitle">デモ用アカウントでログイン</h2>
         </div>
-        <form id="authForm" autocomplete="off">
+        <p id="switchHint" class="switch-hint" hidden>切替が完了するまで、現在の利用者と未保存入力は維持されます。</p>
+        <form id="authForm" autocomplete="off" aria-busy="false">
+          <div id="demoAccountFields">
           <label for="account">架空の職員アカウント</label>
           <select id="account" name="email" required>
             <option value="alice@example.invalid">職員A（編集者）</option>
             <option value="bob@example.invalid">職員B（閲覧者）</option>
           </select>
-          <label for="password">デモ用パスワード</label>
-          <input id="password" type="password" name="password" required
-                 placeholder="デモ用パスワードを入力" autocomplete="off" maxlength="128">
-          <p class="hint">テスト専用：職員A「Demo-Only-A!580」、職員B「Demo-Only-B!580」。実際のアカウントは使用できません。</p>
+          </div>
+          <div id="formalAccountFields" hidden>
+            <label for="formalEmail">メールアドレス</label>
+            <input id="formalEmail" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" disabled placeholder="職員用メールアドレス">
+          </div>
+          <label for="password" id="passwordLabel">デモ用パスワード</label>
+          <div class="password-field">
+            <input id="password" type="password" name="password" required
+                   placeholder="パスワードを入力" autocomplete="off" maxlength="128" aria-describedby="passwordHint">
+            <button id="togglePassword" class="password-toggle" type="button" aria-label="パスワードの表示" aria-controls="password" aria-pressed="false">表示</button>
+          </div>
+          <p id="passwordHint" class="hint">テスト専用：職員A「Demo-Only-A!580」、職員B「Demo-Only-B!580」。実際のアカウントは使用できません。</p>
+          <div id="formalOptions" hidden>
+            <label class="remember-choice" for="rememberAccount"><input type="checkbox" id="rememberAccount" disabled aria-describedby="rememberHint"><span>この端末でログイン状態を保持する</span></label>
+            <p id="rememberHint" class="hint">共有PCでは選択しないでください。</p>
+            <button type="button" id="requestReset" class="reset-link" disabled>パスワードをお忘れですか？</button>
+          </div>
           <div class="actions">
             <button id="signIn" class="primary" type="submit">ログインして確認</button>
             <button id="cancelSwitch" type="button" hidden>切替を中止</button>
           </div>
         </form>
       </section>
+      <section id="verificationPanel" class="panel" hidden aria-label="メールアドレス確認">
+        <h2>メールアドレスの確認</h2>
+        <p>確認メールのリンクを開き、確認が済んだら下のボタンを押してください。確認が完了するまでは業務データを表示しません。</p>
+        <div class="actions">
+          <button type="button" id="sendVerification" class="secondary">確認メールを要求</button>
+          <button type="button" id="checkVerification" class="primary">確認済みかチェック</button>
+          <button type="button" id="verificationSignOut" class="text-button">ログアウト</button>
+        </div>
+      </section>
       <section id="privatePanel" class="panel" hidden aria-label="認証済みの検証情報">
         <div class="panel-heading">
-          <div><p class="eyebrow">SIGNED IN</p><h2>認証済みの検証セッション</h2></div>
-          <span class="number" aria-hidden="true">02</span>
+          <h2>現在のログイン</h2>
+          <span class="session-label">認証済み</span>
         </div>
         <dl class="identity">
-          <div><dt>承認済みの利用者名</dt><dd id="displayName">-</dd></div>
+          <div class="identity-name"><dt>利用者</dt><dd id="displayName">-</dd></div>
           <div><dt>ルーム内の権限</dt><dd id="role">-</dd></div>
           <div><dt>共有データの書き込み</dt><dd id="writeAccess">-</dd></div>
         </dl>
+        <section id="formalBoardPanel" class="board-preview" hidden aria-labelledby="formalBoardTitle">
+          <div class="board-preview-heading">
+            <h3 id="formalBoardTitle">業務データ（隔離検証）</h3>
+            <button id="formalBoardReload" type="button" class="text-button">&#20877;&#35501;&#12415;&#36796;&#12415;</button>
+          </div>
+          <p id="formalBoardStatus" class="hint" role="status"></p>
+          <h4>&#20849;&#26377;&#12479;&#12473;&#12463;</h4>
+          <ul id="formalTasks" class="board-preview-list"></ul>
+          <h4>スケジュール</h4>
+          <ul id="formalSchedules" class="board-preview-list"></ul>
+          <h4>ナレッジ</h4>
+          <ul id="formalKnowledge" class="board-preview-list"></ul>
+          <h4>業務メモ</h4>
+          <ul id="formalBusinessMemos" class="board-preview-list"></ul>
+          <h4>タスク開始日</h4>
+          <ul id="formalTaskStarts" class="board-preview-list"></ul>
+          <h4>&#20491;&#20154;ToDo</h4>
+          <p id="formalTodoDragHint" class="hint" hidden>未完了・当日完了のToDoは、同じ区分内で並べ替えできます。上下移動ボタンも利用できます。</p>
+          <ul id="formalTodos" class="board-preview-list"></ul>
+          <h4>個人付箋</h4>
+          <ul id="formalStickyNotes" class="board-preview-list"></ul>
+          <button id="formalStickyCanvasOpen" type="button" class="secondary" disabled>付箋ボードを開く</button>
+          <section id="formalStickyCanvasRegion" hidden aria-label="個人付箋ボード（隔離検証）">
+            <div class="actions">
+              <button id="formalStickyCanvasClose" type="button" class="text-button" disabled>一覧に戻る</button>
+              <button id="formalStickyCanvasRetry" type="button" class="secondary" hidden disabled>同じ操作を再試行</button>
+            </div>
+            <p id="formalStickyCanvasStatus" class="hint" role="status"></p>
+            <div id="formalStickyCanvasHost" hidden></div>
+          </section>
+          <h4>通知</h4>
+          <ul id="formalInbox" class="board-preview-list"></ul>
+          <h4>リマインダー</h4>
+          <ul id="formalReminders" class="board-preview-list"></ul>
+          <section id="formalEditor" class="board-editor" hidden aria-labelledby="formalEditorTitle">
+            <h4 id="formalEditorTitle">保存操作の検証</h4>
+            <div id="formalTaskActions" hidden>
+              <label for="formalTaskSelect">編集する共有タスク</label>
+              <select id="formalTaskSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalTaskEdit" type="button" class="secondary" disabled>タスクを編集</button>
+                <button id="formalTaskAdd" type="button" class="text-button" disabled>タスクを作成</button>
+                <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
+              </div>
+            </div>
+            <div id="formalScheduleActions" hidden>
+              <label for="formalScheduleSelect">共有予定</label>
+              <select id="formalScheduleSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalScheduleEdit" type="button" class="secondary" disabled>予定を編集</button>
+                <button id="formalScheduleAdd" type="button" class="text-button" disabled>予定を作成</button>
+              </div>
+              <p class="hint">単独予定のみ編集できます。関連予定・繰り返し予定・削除は未対応です。</p>
+            </div>
+            <label for="formalTodoSelect">本人のToDo</label>
+            <select id="formalTodoSelect" disabled></select>
+            <div class="actions editor-actions">
+              <button id="formalTodoEdit" type="button" class="secondary" disabled>ToDoを編集</button>
+              <button id="formalTodoAdd" type="button" class="text-button" disabled>ToDoを追加</button>
+              <button id="formalTodoMoveUp" type="button" class="secondary" disabled>上へ移動</button>
+              <button id="formalTodoMoveDown" type="button" class="secondary" disabled>下へ移動</button>
+            </div>
+            <label for="formalStickySelect">本人の付箋</label>
+            <select id="formalStickySelect" disabled></select>
+            <div class="actions editor-actions">
+              <button id="formalStickyAdd" type="button" class="text-button" disabled>付箋を追加</button>
+              <button id="formalStickyEdit" type="button" class="secondary" disabled>本文を編集</button>
+              <button id="formalStickyAppearance" type="button" class="secondary" disabled>色を変更</button>
+              <button id="formalStickyLayout" type="button" class="secondary" disabled>配置・サイズ</button>
+              <button id="formalStickyMoveUp" type="button" class="secondary" disabled>表示順を上へ</button>
+              <button id="formalStickyMoveDown" type="button" class="secondary" disabled>表示順を下へ</button>
+            </div>
+            <p id="formalEditStatus" class="hint" role="status"></p>
+            <form id="formalEditForm" hidden autocomplete="off" aria-labelledby="formalEditHeading">
+              <h4 id="formalEditHeading"></h4>
+              <label id="formalEditTextLabel" for="formalEditText">件名</label>
+              <input id="formalEditText" required maxlength="120" disabled>
+              <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
+              <select id="formalEditTaskState" hidden disabled></select>
+              <div id="formalScheduleFields" hidden>
+                <p id="formalScheduleSummary"><span>現在の担当者：</span><span id="formalScheduleAssignee"></span> <span>現在の分類：</span><span id="formalScheduleCategory"></span></p>
+                <label id="formalScheduleAssigneeLabel" for="formalScheduleAssigneeChoice" hidden>担当者<select id="formalScheduleAssigneeChoice" required disabled></select></label>
+                <label id="formalScheduleCategoryLabel" for="formalScheduleCategoryChoice" hidden>分類<select id="formalScheduleCategoryChoice" required disabled></select></label>
+                <label for="formalScheduleStart">開始日時（日本時間）</label><input id="formalScheduleStart" type="datetime-local" step="0.001" required disabled>
+                <label for="formalScheduleEnd">終了日時（日本時間）</label><input id="formalScheduleEnd" type="datetime-local" step="0.001" required disabled>
+                <label for="formalScheduleLocation">場所</label><input id="formalScheduleLocation" maxlength="60" disabled>
+              </div>
+              <div id="formalStickyLayoutFields" hidden>
+                <label for="formalStickyX">横位置（X）</label><input id="formalStickyX" type="number" min="0" max="1400" step="1" disabled>
+                <label for="formalStickyY">縦位置（Y）</label><input id="formalStickyY" type="number" min="0" max="900" step="1" disabled>
+                <label for="formalStickyWidth">幅</label><input id="formalStickyWidth" type="number" min="220" max="760" step="1" disabled>
+                <label for="formalStickyHeight">高さ</label><input id="formalStickyHeight" type="number" min="160" max="720" step="1" disabled>
+              </div>
+              <label id="formalStickyPageLabel" for="formalStickyPage" hidden>作成するページ</label>
+              <select id="formalStickyPage" hidden disabled><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
+              <label id="formalStickyColorLabel" for="formalStickyColor" hidden>付箋の色</label>
+              <select id="formalStickyColor" hidden disabled></select>
+              <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
+              <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
+              <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>
+              <div class="actions editor-actions">
+                <button id="formalEditSave" type="submit" class="primary" disabled>保存</button>
+                <button id="formalEditDelete" type="button" class="text-button" hidden disabled>削除</button>
+                <button id="formalEditCancel" type="button" class="text-button" disabled>閉じる</button>
+              </div>
+            </form>
+          </section>
+        </section>
         <label for="draft">未保存入力の切替確認（模擬データ）</label>
         <textarea id="draft" rows="3" placeholder="ここに入力した内容は保存されません。アカウント切替前に破棄確認します。"></textarea>
-        <p class="hint">この画面では実際のタスクや個人ToDoを読み込みません。</p>
+        <p class="hint">この画面では本番の業務データを読み込みません。</p>
         <div class="actions">
           <button id="switchAccount" class="secondary" type="button">別アカウントへ切替</button>
           <button id="signOut" class="text-button" type="button">ログアウト</button>
         </div>
       </section>
       <section id="offlinePanel" class="panel offline" hidden aria-label="通信障害">
-        <h2>認証状態を確認できません</h2>
-        <p>通信障害中は、前の利用者の情報を表示しません。再接続して本人確認を行ってください。</p>
-        <button type="button" id="retry" class="secondary">接続を再確認</button>
+        <h2 id="lockedTitle">認証状態を確認できません</h2>
+        <p id="lockedDescription">通信障害中は、前の利用者の情報を表示しません。再接続して本人確認を行ってください。</p>
+        <div class="actions">
+          <button type="button" id="retry" class="secondary">接続を再確認</button>
+          <button type="button" id="lockedSignOut" class="text-button" hidden>ログアウトしてやり直す</button>
+        </div>
       </section>
       <footer>隔離検証専用 • Firebase Auth / Realtime Database Emulators • 本番への切替は未実施</footer>
     </main>

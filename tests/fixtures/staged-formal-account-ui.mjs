@@ -1,0 +1,176 @@
+import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/formal-ui.mjs';
+
+export function installFormalUiFixture(win=window){
+  const auth={currentUser:null};
+  let authChanged,connectionChanged,changed,approval=true,verified=true,failLogout=false,failReset=false,held=null,provider='password';
+  const calls=[],boardReads=[],writes=[];let writeResult=null,writeHeld=null,nextRequest=0;
+  const tasks=[{id:'task-a',title:'Shared task',description:'Existing task body',revision:1}];
+  const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
+  const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
+  const schedules=[{id:'schedule-a',title:'Shared schedule',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00'}];
+  const scheduleReviews=[];let scheduleOptions=null,scheduleReview={status:'ok',review:{status:'clear',conflicts:[]}},reviewHeld=null;
+  const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true,completedDay=null,completedDrop=true;
+  const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
+    onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
+    async getIdTokenResult(u){return {token:'synthetic-token',signInProvider:provider,claims:{sub:u.uid,email_verified:verified}};},
+    async setPersistence(a,p){calls.push(['persistence',p]);},
+    async signInWithEmailAndPassword(a,email,password){calls.push(['login',email]);if(password!=='synthetic')throw Error('bad');auth.currentUser={uid:email.startsWith('bob')?'bob':'alice',isAnonymous:false};authChanged(auth.currentUser);return {user:auth.currentUser};},
+    async signOut(){calls.push(['logout']);if(failLogout)throw Error('offline');auth.currentUser=null;authChanged(null);},
+    async sendPasswordResetEmail(a,email){calls.push(['reset',email]);if(failReset)throw Error('offline');},
+    async sendEmailVerification(u){calls.push(['verify',u.uid]);},
+    async reload(){calls.push(['reload']);verified=true;}
+  };
+  const view=mountFormalAccountUi({document:win.document,window:win,auth,sdk,roomId:'room-a',logoutGuard:{isPending:()=>false,markPending(){},clearPending(){}},
+    async readAccess({uid,roomId}){if(held)await held.promise;return approval?{uid,roomId,approved:true,role:uid==='bob'?'viewer':'editor',displayName:'Member'}:null;},
+    async readBoard(scope){
+      boardReads.push(scope.uid);const held=boardHeld;if(held)await held.promise;
+      if(boardFailure)throw Error('board unavailable');
+      const activeCount=todos[scope.uid].filter(row=>!row.completed).length;
+      const completedCount=todos[scope.uid].filter(row=>row.completed&&row.completedToday===true).length;
+      const completedMovable=completedDay&&completedCount>=2;
+      const projected=structuredClone(todos[scope.uid]).map(row=>{if(!completedMovable)delete row.completedToday;return row;});
+      return {...scope,tasks:structuredClone(tasks),todos:projected,...(activeCount>=2?{todoReorderAvailable:true,...(dropAvailable?{todoDropAvailable:true}:{})}:{}),
+        ...(completedMovable?{todoCompletedReorderDay:completedDay,...(completedDrop?{todoCompletedDropAvailable:true}:{})}:{}),
+        schedules:structuredClone(schedules).map(row=>{if(!scope.canWriteShared)delete row.editor;return row;}),
+        knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
+        businessMemos:malformedBoard?null:[{id:'memo-a',title:'<b>Shared memo</b>'}],
+        taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}],
+        stickyNotes:malformedPrivate?null:structuredClone(notes[scope.uid]).sort((a,b)=>(a.editor?.layout.page??99)-(b.editor?.layout.page??99)||(a.editor?.mobileOrder??0)-(b.editor?.mobileOrder??0)),
+        ...(!malformedPrivate&&notes[scope.uid].every(row=>row.editor)?{stickyCanvasOrder:notes[scope.uid].map(row=>row.id)}:{}),
+        inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
+        reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
+    },
+    async readScheduleOptions(scope,current){return scope.canWriteShared&&current()?{status:'ok',options:structuredClone(scheduleOptions)}:{status:'unavailable'};},
+    async reviewSchedule(scope,intent,current){
+      scheduleReviews.push({uid:scope.uid,intent:structuredClone(intent)});
+      const held=reviewHeld;if(held)await held.promise;
+      return scope.canWriteShared&&current()?structuredClone(scheduleReview):{status:'unavailable'};
+    },
+    makeRequestId:()=> 'fixture-'+(++nextRequest),
+    async writeBoard(scope,route,intent){
+      const command=structuredClone(intent);writes.push({uid:scope.uid,route,intent:command});
+      const pending=writeHeld;if(pending)await pending.promise;
+      if(writeResult)return {status:writeResult};
+      const key=scope.uid+':'+command.requestId;
+      if(receipts.has(key))return {...receipts.get(key),status:'already-applied'};
+      let result;
+      if(route==='task-edit'){
+        if(scope.role==='viewer')return {status:'forbidden'};
+        const row=tasks.find(r=>r.id===command.taskKey);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
+        Object.assign(row,{title:command.title,description:command.description,revision:row.revision+1});result={status:'updated',taskKey:row.id,revision:row.revision};
+      }else if(route==='schedule-write'){
+        if(!scope.canWriteShared||scope.role==='viewer')return {status:'forbidden'};
+        const {title,startAt,endAt,location,memo}=command;
+        if(command.kind==='create'){
+          const id='formalSchedule_'+Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.uid,command.requestId])))),byte=>byte.toString(16).padStart(2,'0')).join('');
+          schedules.push({id,title,startAt,endAt,editor:{revision:1,assignee:command.assignment?.assignee??scope.displayName,category:command.assignment?.category??'その他',location,memo}});
+          result={status:'applied',scheduleId:id,revision:1};
+        }else if(command.kind==='update'){
+          const row=schedules.find(r=>r.id===command.scheduleId);
+          if(!row?.editor||row.editor.revision!==command.expectedRevision)return {status:'conflict'};
+          Object.assign(row,{title,startAt,endAt});Object.assign(row.editor,{location,memo,...(command.assignment??{}),revision:row.editor.revision+1});
+          result={status:'applied',scheduleId:row.id,revision:row.editor.revision};
+        }else return {status:'invalid-request'};
+      }else if(route==='sticky-write'){
+        const rows=notes[scope.uid],row=rows.find(r=>r.id===command.noteId);
+        if(command.kind==='create'){
+          const id='formalNote_'+command.requestId.split('-').at(-1).padStart(64,'0');
+          rows.push({id,text:'',editor:{revisions:{content:1,appearance:1,layout:1,mobile:1},formatRuns:[],color:'lemon',layout:{x:24,y:24,width:280,height:220,zIndex:1,page:command.page},mobileOrder:1024}});
+          result={status:'applied',noteId:id};
+        }else{
+          if(!row?.editor)return {status:'conflict'};
+          if(command.kind==='delete'){
+            if(Object.keys(row.editor.revisions).some(k=>row.editor.revisions[k]!==command.expectedRevisions[k]))return {status:'conflict'};
+            rows.splice(rows.indexOf(row),1);
+          }else if(command.kind==='update'){
+            if(!['content','appearance','layout'].includes(command.field))return {status:'invalid-request'};
+            if(row.editor.revisions[command.field]!==command.expectedRevision)return {status:'conflict'};
+            row.editor.revisions[command.field]++;
+            if(command.field==='content'){row.text=command.values.text;row.editor.formatRuns=command.values.format?.runs??[];}
+            else if(command.field==='appearance')row.editor.color=command.values.color;
+            else {Object.assign(row.editor.layout,command.values);for(const item of rows)delete item.mobileMoves;}
+          }else if(command.kind==='move'){
+            if(row.editor.revisions.mobile!==command.expectedRevision||row.editor.revisions.layout!==command.expectedLayoutRevision||!row.mobileMoves?.includes(command.direction))return {status:'conflict'};
+            const ordered=rows.filter(r=>r.editor&&r.editor.layout.page===row.editor.layout.page).sort((a,b)=>a.editor.mobileOrder-b.editor.mobileOrder);
+            const peer=ordered[ordered.indexOf(row)+(command.direction==='up'?-1:1)];if(!peer)return {status:'conflict'};
+            row.editor.mobileOrder=peer.editor.mobileOrder+(command.direction==='up'?-1:1);row.editor.revisions.mobile++;
+            row.mobileMoves=[command.direction==='up'?'down':'up'];peer.mobileMoves=[command.direction];
+          }else return {status:'invalid-request'};
+          result={status:'applied',noteId:row.id};
+        }
+      }else if(route==='task-lifecycle'){
+        if(scope.role==='viewer')return {status:'forbidden'};
+        if(command.kind==='create'){
+          const id='formalTask_'+command.requestId.split('-').at(-1).padStart(64,'0');
+          const row={id,title:command.title,description:command.description,revision:1,lifecycleStatus:'未着手'};
+          tasks.push(row);result={status:'applied',taskKey:id,revision:1};
+        }else{
+          const row=tasks.find(r=>r.id===command.taskKey);
+          if(!row||!row.lifecycleStatus||row.revision!==command.expectedRevision)return {status:'conflict'};
+          const revision=row.revision+1;
+          if(command.kind==='delete'){
+            if(!/^formalTask_[0-9a-f]{64}$/.test(row.id))return {status:'conflict'};
+            tasks.splice(tasks.indexOf(row),1);
+          }else if(command.kind==='status'&&command.status!==row.lifecycleStatus)Object.assign(row,{lifecycleStatus:command.status,revision});
+          else return {status:'invalid-request'};
+          result={status:'applied',taskKey:row.id,revision};
+        }
+      }else{
+        const rows=todos[scope.uid];let row=rows.find(r=>r.id===command.todoId);
+        if(command.kind==='create'){row={id:'formalTodo_'+'a'.repeat(64),text:command.text,memo:command.memo,completed:command.completed,revision:1};rows.push(row);result={status:'applied',todoId:row.id,revision:1};}
+        else if(command.kind==='reorder'){
+          const today=command.segment==='completed-today';
+          if(today&&(!completedDay||command.day!==completedDay))return {status:'conflict'};
+          const active=rows.filter(r=>today?r.completed&&r.completedToday===true:!r.completed),sourceIndex=active.findIndex(r=>r.id===command.todoId);
+          if(sourceIndex<0||row.revision!==command.expectedRevision||JSON.stringify(command.baseline)!==JSON.stringify(active.map(r=>[r.id,r.revision])))return {status:'conflict'};
+          if(Object.hasOwn(command,'targetId')){
+            const target=active.find(r=>r.id===command.targetId);
+            if(!target||target===row||typeof command.after!=='boolean')return {status:'invalid-request'};
+            active.splice(sourceIndex,1);const destination=active.indexOf(target)+(command.after?1:0);
+            if(destination===sourceIndex)return {status:'conflict'};
+            active.splice(destination,0,row);row.revision++;
+          }else{
+            const next=sourceIndex+(command.direction==='up'?-1:1),target=active[next];
+            if(!target||!['up','down'].includes(command.direction))return {status:'conflict'};
+            active[sourceIndex]=target;active[next]=row;row.revision++;target.revision++;
+          }
+          todos[scope.uid]=today?[...rows.filter(r=>!r.completed),...active,...rows.filter(r=>r.completed&&!r.completedToday)]:[...active,...rows.filter(r=>r.completed)];
+          result={status:'applied',todoId:row.id,revision:row.revision};
+        }
+        else {if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
+          const revision=row.revision+1;if(command.kind==='delete')rows.splice(rows.indexOf(row),1);else Object.assign(row,{text:command.text,memo:command.memo,completed:command.completed,revision});result={status:'applied',todoId:row.id,revision};}
+      }
+      receipts.set(key,result);return result;
+    },
+    watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
+  });
+  authChanged(null);connectionChanged(true);
+  return {calls,boardReads,writes,view,scheduleReviews,setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
+  pauseScheduleReview(){let release;const promise=new Promise(r=>release=r);reviewHeld={promise,release};},resumeScheduleReview(){reviewHeld?.release();reviewHeld=null;},seedScheduleEditors(){
+    schedules.push({id:'canonical-schedule',title:'Canonical schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}},
+      {id:'linked-schedule',title:'Linked schedule',startAt:'2026-12-31T18:00:00.000Z',endAt:'2026-12-31T19:00:00.000Z'},
+      {id:'lossy-schedule',title:' Legacy whitespace',startAt:'2026-12-31T19:00:00.000Z',endAt:'2026-12-31T20:00:00.000Z',editor:{revision:1,assignee:'Member',category:'Meeting',location:'',memo:''}});
+  },updateScheduleRemotely(){const row=schedules.find(r=>r.id==='canonical-schedule');row.title='Remote schedule';row.editor.revision++;},seedStickyEditors(){
+    const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[{start:0,end:5,flags:3,color:'blue',size:'large'}],color:'mint',layout:{x:320,y:64,width:300,height:240,zIndex:5,page:3},mobileOrder:1024};
+    notes.alice=[{id:'note-alice',text:'Hello!',editor:structuredClone(editor)},{id:'old-alice',text:'Legacy note'}];
+    notes.bob=[{id:'note-bob',text:'Bob note',editor:{...structuredClone(editor),formatRuns:[]}}];
+  },seedCanvasNotes(){
+    const editor={revisions:{content:2,appearance:3,layout:4,mobile:5},formatRuns:[],color:'mint',layout:{x:24,y:24,width:300,height:240,zIndex:5,page:1},mobileOrder:1024};
+    for(const uid of ['alice','bob'])notes[uid]=[{id:'note-'+uid,text:'Canvas '+uid,editor:structuredClone(editor)}];
+  },seedStickyPeers(){
+    const row=notes.alice[0],peer=structuredClone(row);peer.id='peer-alice';peer.text='Peer note';peer.editor.formatRuns=[];peer.editor.mobileOrder=2048;
+    row.mobileMoves=['down'];peer.mobileMoves=['up'];notes.alice.push(peer);
+  },invalidStickyMoveHint(){notes.alice[0].mobileMoves=['down','invalid'];},corruptStickyEditor(){notes.alice[0].editor.formatRuns[0].end=99;},seedReorderTodos(){
+    for(const uid of ['alice','bob']){
+      const first=todos[uid][0];
+      todos[uid]=[{...first},{id:'todo-'+uid+'-2',text:'Second '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-3',text:'Third '+uid,memo:'Keep',completed:false,revision:1},{id:'todo-'+uid+'-done',text:'Done '+uid,memo:'Keep',completed:true,revision:1}];
+    }
+  },seedCompletedTodos(){
+    completedDay='2026-12-03';
+    for(const uid of ['alice','bob']){
+      todos[uid].splice(todos[uid].length-1,0,...['a','b','c'].map(id=>({id:'today-'+uid+'-'+id,text:'Today '+uid+' '+id,memo:'Keep',completed:true,completedToday:true,revision:1})));
+    }
+  },setCompletedDay(v){completedDay=v;},setCompletedDrop(v){completedDrop=v;},setDropAvailable(v){dropAvailable=v;},setWriteResult(v){writeResult=v;},pauseWrite(){let release;const promise=new Promise(r=>release=r);writeHeld={promise,release};},resumeWrite(){writeHeld?.release();writeHeld=null;},setMalformedPrivate(v){malformedPrivate=v;},setMalformedBoard(v){malformedBoard=v;},setBoardFailure(v){boardFailure=v;},pauseBoard(){let release;const promise=new Promise(r=>release=r);boardHeld={promise,release};},resumeBoard(){boardHeld?.release();boardHeld=null;},setVerified(v){verified=v;},setApproval(v){approval=v;changed?.();},setFailLogout(v){failLogout=v;},setFailReset(v){failReset=v;},disconnect(){connectionChanged(false);},
+    pauseRead(){let release;const promise=new Promise(r=>release=r);held={promise,release};},resumeRead(){held?.release();held=null;},refresh(){return view.refresh();},changeUser(uid){auth.currentUser={uid,isAnonymous:false};authChanged(auth.currentUser);},setProvider(v){provider=v;}
+  };
+}

@@ -22,9 +22,10 @@ try {
   const oldTodoId='todo_'+('a'.repeat(180));
   await env.withSecurityRulesDisabled(async admin=>{
     await set(at(admin,'/'),{
+      rooms:{roomA:{tasks:{legacy:{title:'Synthetic legacy task'}}}},
       roomsV2:{
         roomA:{
-          access:{members:{alice:'editor',bob:'viewer',chief:'admin',retired:'removed'}},
+          access:{members:{alice:'editor',bob:'viewer',chief:'admin',retired:'removed',pending:'editor'}},
           shared:{
             tasks:{taskA:{id:'taskA',title:'業務',revision:0,assignee:'職員A',
               history:[{text:'旧履歴'}],comments:[{body:'内容'}],custom:{legacy:true}}},
@@ -41,7 +42,7 @@ try {
             },
             bob:{todos:{todoB:{id:'todoB',owner:'職員B',text:'本人',revision:0}}}
           },
-          internal:{meta:{users:['職員A','職員B']},workflowV152Rest:{archives:{x:{at:1}}},identities:{alice:{approved:true},bob:{approved:true},chief:{approved:true}}},
+          internal:{meta:{users:['職員A','職員B']},workflowV152Rest:{archives:{x:{at:1}}},identities:{alice:{approved:true},bob:{approved:true},chief:{approved:true},retired:{approved:true},pending:{approved:false}}},
           operations:{promotions:{alice:{oldRequest:{taskId:'taskA'}}}}
         },
         roomB:{access:{members:{bob:'editor'}},internal:{identities:{bob:{approved:true}}},shared:{tasks:{secret:{title:'別室',revision:0}}}}
@@ -49,17 +50,29 @@ try {
     });
   });
   const anon=env.unauthenticatedContext();
-  const alice=env.authenticatedContext('alice');
-  const bob=env.authenticatedContext('bob');
-  const chief=env.authenticatedContext('chief');
-  const outsider=env.authenticatedContext('charlie');
-  const retired=env.authenticatedContext('retired');
+  // Rules fixtures supply synthetic token claims, never real credentials.
+  const formal=(uid,provider='password',verified=true)=>env.authenticatedContext(uid,{
+    email:uid+'@example.invalid',email_verified:verified,
+    firebase:{sign_in_provider:provider,identities:{email:[uid+'@example.invalid']}}
+  });
+  const alice=formal('alice');
+  const bob=formal('bob');
+  const chief=formal('chief');
+  const outsider=formal('charlie');
+  const retired=formal('retired');
+  const pending=formal('pending');
+  // Same UID as an approved member: membership cannot override token policy.
+  const wrongCredentials=[
+    formal('alice','anonymous'),formal('alice','password',false),
+    formal('alice','google.com'),formal('alice','custom'),
+    env.authenticatedContext('alice',{firebase:{sign_in_provider:'password'}})
+  ];
   const prefix='roomsV2/roomA/';
   const shared=['tasks','schedules','knowledge','businessMemos','taskStarts'];
   for(const key of shared){
     for(const user of [alice,bob,chief])
       await assertSucceeds(get(at(user,prefix+'shared/'+key)));
-    for(const user of [anon,outsider,retired])
+    for(const user of [anon,outsider,retired,pending,...wrongCredentials])
       await assertFails(get(at(user,prefix+'shared/'+key)));
   }
   const task=await assertSucceeds(get(at(bob,prefix+'shared/tasks/taskA')));
@@ -71,7 +84,7 @@ try {
   assert.equal(oldTodo.val().id,oldTodoId);
   for(const key of ['todos','inbox','reminders']){
     await assertSucceeds(get(at(alice,prefix+'personal/alice/'+key)));
-    for(const user of [anon,bob,chief,outsider,retired])
+    for(const user of [anon,bob,chief,outsider,retired,...wrongCredentials])
       await assertFails(get(at(user,prefix+'personal/alice/'+key)));
   }
   await assertSucceeds(get(at(bob,prefix+'personal/bob/todos')));
@@ -79,6 +92,18 @@ try {
   await assertSucceeds(get(at(alice,prefix+'access/members/alice')));
   await assertFails(get(at(bob,prefix+'access/members/alice')));
   await assertFails(get(at(retired,prefix+'access/members/retired')));
+  await assertFails(get(at(pending,prefix+'access/members/pending')));
+  await assertFails(get(at(pending,prefix+'personal/pending/todos')));
+  for(const user of wrongCredentials){
+    await assertFails(get(at(user,prefix+'access/members/alice')));
+    await assertFails(get(at(user,prefix+'shared/tasks/taskA')));
+    await assertFails(get(at(user,prefix+'personal/alice/todos/'+oldTodoId)));
+  }
+  // Actual populated legacy data must remain unreachable even by approved users.
+  for(const user of [anon,alice,bob,chief,...wrongCredentials]){
+    await assertFails(get(at(user,'rooms/roomA/tasks/legacy')));
+    await assertFails(set(at(user,'rooms/roomA/tasks/legacy/title'),'forged'));
+  }
 
   // Never grant access at a parent: RTDB grants cascade; child deny
   // cannot hide internal/private data once a parent is readable.
@@ -141,8 +166,8 @@ try {
   await env.withSecurityRulesDisabled(async admin=>{
     await set(at(admin,migrated.slice(0,-1)),candidateRoom);
   });
-  const uidA=env.authenticatedContext('uidA');
-  const uidB=env.authenticatedContext('uidB');
+  const uidA=formal('uidA');
+  const uidB=formal('uidB');
   const migratedTodoA=await assertSucceeds(
     get(at(uidA,migrated+'personal/uidA/todos/todoA')));
   assert.equal(migratedTodoA.val().text,'架空のToDo A');
@@ -167,6 +192,7 @@ try {
   });
   await assertFails(get(at(uidB,migrated+'personal/uidB/todos')));
   await assertFails(get(at(uidB,migrated+'shared/tasks')));
+  console.log('FORMAL_PASSWORD_VERIFIED_ROOM_READ_GATE_PASSED: demo only');
   console.log('VER583_SYNTHETIC_UID_APPROVAL_AND_PERSONAL_SCOPE_PASSED: demo only');
   console.log('VER577_READ_SCOPES_AND_SERVER_ONLY_WRITES_PASSED: demo emulator only');
 }finally{

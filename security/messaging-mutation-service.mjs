@@ -1,4 +1,4 @@
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {readApprovedMessagingActor,resolveFirebaseMessagingAccess} from './messaging-authorization.mjs';
 // Server-side orchestration. Persistence must enforce the exact supplied actor,
 // membership epoch and record at commit time, not just before a transaction.
 import {messagingBudgetDecision} from './messaging-budget.mjs';
@@ -172,18 +172,17 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
 // client authentication token containing this reserved service scope.
 /**
  * @param {{
- *   auth:any, database:any, withActorDatabase:any, digestKey:Uint8Array, clock?:()=>number,
+ *   auth:any, database:any, messagingAccess?:any, withActorDatabase:any, digestKey:Uint8Array, clock?:()=>number,
  *   claimAttachments?:any, reserveSend?:any, acquireAttachmentLease?:any,
  *   diagnostic?:((event:{stage:string,kind:string})=>void)|null,
  *   reportTiming?:((event:{command:string,stageMs:Record<string,number>,totalMs:number})=>unknown)|null
  * }} options
  */
-export function createFirebaseMessagingMutationService({auth,database,withActorDatabase,digestKey,clock,claimAttachments=null,reserveSend=null,acquireAttachmentLease=null,diagnostic=null,reportTiming=null}={}){
+export function createFirebaseMessagingMutationService({auth,database,messagingAccess,withActorDatabase,digestKey,clock,claimAttachments=null,reserveSend=null,acquireAttachmentLease=null,diagnostic=null,reportTiming=null}={}){
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||typeof withActorDatabase!=='function')throw new TypeError('Scoped Firebase adapters required');
   const read=async path=>(await database.ref(path).get()).val();
   return createMessagingMutationService({digestKey,clock,claimAttachments,reserveSend,acquireAttachmentLease,diagnostic,reportTiming,publishActivity:createFirebaseMessagingActivityPublisher({database}),
-    verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    ...resolveFirebaseMessagingAccess({auth,database,messagingAccess}),
     readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId),
     async transactMessage(scope,decide,timed){
       const override={uid:scope.uid,token:{workboardMessageMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,joinedAt:scope.joinedAt,messageId:scope.messageId,...(scope.controlRevision===undefined?{}:{controlRevision:scope.controlRevision})}};

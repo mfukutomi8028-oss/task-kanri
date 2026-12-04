@@ -1,0 +1,348 @@
+// Real Auth, HTTP and RTDB integration. Synthetic loopback fixture only.
+import assert from 'node:assert/strict';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getDatabase} from 'firebase-admin/database';
+import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
+import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite} from '../../security/room-promotion-request-v572.mjs';
+import {startStagedAuthPreviewV580} from './server.mjs';
+if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
+const preview=await startStagedAuthPreviewV580({formalMode:true});
+const app=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-write-test');
+const room=getDatabase(app).ref('roomsV2/room-a'),service=createDemoAdminServiceV573(app);
+const read=async path=>(await room.child(path).get()).val();
+async function signIn(uid,password){
+ const response=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:uid+'@example.invalid',password,returnSecureToken:true}),signal:AbortSignal.timeout(10000)});
+ assert.equal(response.ok,true);const result=await response.json();assert.equal(result.localId,uid);assert.equal(typeof result.idToken,'string');return 'Bearer '+result.idToken;
+}
+async function send(path,authorizationHeader,intent,status){
+ const response=await fetch(preview.url+'/formal/'+path,{method:'POST',headers:{origin:preview.url,authorization:authorizationHeader,'content-type':'application/json'},body:JSON.stringify(intent),signal:AbortSignal.timeout(15000)});
+ assert.equal(response.status,status,path);assert.equal(response.headers.get('cache-control'),'no-store');assert.equal(response.headers.get('set-cookie'),null);return response.json();
+}
+try{
+ const alice=await signIn('alice','Demo-Only-A!580'),bob=await signIn('bob','Demo-Only-B!580');
+ const task={taskKey:'sample',expectedRevision:1,requestId:'taskEditA',title:'Synthetic updated task',description:'Synthetic body'};
+ const beforeAlice=await read('personal/alice'),beforeBob=await read('personal/bob');
+ assert.deepEqual(await send('task-edit',bob,task,403),{status:'forbidden'});
+ assert.deepEqual(await send('task-edit',alice,{...task,ownerUid:'bob'},400),{status:'invalid-request'});
+ assert.deepEqual(await send('task-edit',alice,task,200),{status:'updated',taskKey:'sample',revision:2});
+ assert.deepEqual(await send('task-edit',alice,task,200),{status:'already-applied',taskKey:'sample',revision:2});
+ assert.deepEqual(await send('task-edit',alice,{...task,requestId:'staleEditA'},409),{status:'conflict'});
+ assert.deepEqual(await send('task-edit',alice,{...task,description:'Different command'},409),{status:'conflict'});
+ const saved=await read('shared/tasks/sample');assert.equal(saved.title,task.title);assert.equal(saved.description,task.description);assert.equal(saved.revision,2);
+ const create={kind:'create',requestId:'todoCreateB',text:'Synthetic private ToDo',memo:'Keep memo',completed:false};
+ const created=await send('todo-write',bob,create,200);assert.equal(created.status,'applied');assert.equal(created.revision,1);assert.match(created.todoId,/^formalTodo_[0-9a-f]{64}$/);
+ const todoId=created.todoId;
+ assert.deepEqual(await send('todo-write',bob,create,200),{status:'already-applied',todoId,revision:1});
+ const update={kind:'update',requestId:'todoEditB',todoId,expectedRevision:1,text:'Synthetic updated ToDo',memo:'Keep memo',completed:true};
+ assert.deepEqual(await send('todo-write',alice,update,409),{status:'conflict'});
+ assert.deepEqual(await send('todo-write',bob,update,200),{status:'applied',todoId,revision:2});
+ const own=await read('personal/bob/todos/'+todoId);assert.equal(own.ownerUid,'bob');assert.equal(own.memo,'Keep memo');assert.equal(own.completed,true);
+ const remove={kind:'delete',requestId:'todoDeleteB',todoId,expectedRevision:2};
+ assert.deepEqual(await send('todo-write',bob,remove,200),{status:'applied',todoId,revision:3});
+ assert.deepEqual(await send('todo-write',bob,remove,200),{status:'already-applied',todoId,revision:3});
+ assert.deepEqual(await send('todo-write',bob,create,200),{status:'already-applied',todoId,revision:1});assert.equal(await read('personal/bob/todos/'+todoId),null);
+ assert.deepEqual(await read('personal/alice'),beforeAlice);assert.deepEqual(await read('personal/bob'),beforeBob);
+
+ // Use actual bearer authentication, HTTP projection and RTDB transaction.
+ const readBoard=async authorizationHeader=>{
+  const response=await fetch(preview.url+'/formal/board',{method:'POST',headers:{origin:preview.url,authorization:authorizationHeader},signal:AbortSignal.timeout(15000)});
+  assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');return (await response.json()).board;
+ };
+ const createReorder=async(requestId,text,completed=false)=>(await send('todo-write',bob,{kind:'create',requestId,text,memo:'Preserve memo',completed},200)).todoId;
+ const firstId=await createReorder('reorderFirst','Synthetic first');
+ const secondId=await createReorder('reorderSecond','Synthetic second');
+ const doneId=await createReorder('reorderDone','Synthetic completed',true);
+ const reorderBefore=await read('personal/bob'),otherBefore=await read('personal/alice');
+ const board=await readBoard(bob);assert.equal(board.todoReorderAvailable,true);
+ assert.deepEqual(board.todos.map(row=>row.id),[secondId,firstId,'sample-bob',doneId]);
+ const move={kind:'reorder',requestId:'reorderMove',todoId:firstId,expectedRevision:1,direction:'up',baseline:[[secondId,1],[firstId,1],['sample-bob',1]]};
+ const wholeBefore=(await room.get()).val();
+ assert.deepEqual(await send('todo-write',alice,move,409),{status:'conflict'});
+ assert.deepEqual(await send('todo-write',bob,{...move,ownerUid:'alice'},400),{status:'invalid-request'});
+ assert.deepEqual((await room.get()).val(),wholeBefore);
+ assert.deepEqual(await send('todo-write',bob,move,200),{status:'applied',todoId:firstId,revision:2});
+ const moved=await read('personal/bob');
+ assert.deepEqual((await readBoard(bob)).todos.map(row=>[row.id,row.revision]),[[firstId,2],[secondId,2],['sample-bob',1],[doneId,1]]);
+ for(const id of [firstId,secondId]){
+  const row=moved.todos[id],original=reorderBefore.todos[id];assert.deepEqual(row,{...original,order:reorderBefore.todos[id===firstId?secondId:firstId].order,revision:2,updatedAt:row.updatedAt});
+ }
+ assert.deepEqual(moved.todos['sample-bob'],reorderBefore.todos['sample-bob']);assert.deepEqual(moved.todos[doneId],reorderBefore.todos[doneId]);
+ assert.deepEqual(await send('todo-write',bob,move,200),{status:'already-applied',todoId:firstId,revision:2});
+ assert.deepEqual(await send('todo-write',bob,{...move,requestId:'staleMove'},409),{status:'conflict'});
+ assert.deepEqual(await read('personal/bob'),moved);
+ const drop={kind:'reorder',requestId:'reorderDrop',todoId:firstId,expectedRevision:2,targetId:'sample-bob',after:true,baseline:[[firstId,2],[secondId,2],['sample-bob',1]]};
+ assert.deepEqual(await send('todo-write',bob,drop,200),{status:'applied',todoId:firstId,revision:3});
+ assert.deepEqual((await readBoard(bob)).todos.map(row=>[row.id,row.revision]),[[secondId,2],['sample-bob',1],[firstId,3],[doneId,1]]);
+ const dropped=await read('personal/bob');assert.deepEqual(dropped.todos[secondId],moved.todos[secondId]);assert.deepEqual(dropped.todos['sample-bob'],moved.todos['sample-bob']);assert.deepEqual(dropped.todos[doneId],moved.todos[doneId]);
+ assert.deepEqual(await send('todo-write',bob,drop,200),{status:'already-applied',todoId:firstId,revision:3});
+ assert.deepEqual(await read('personal/bob'),dropped);
+ for(const [id,revision,requestId] of [[firstId,3,'reorderDeleteFirst'],[secondId,2,'reorderDeleteSecond'],[doneId,1,'reorderDeleteDone']])
+  assert.deepEqual(await send('todo-write',bob,{kind:'delete',requestId,todoId:id,expectedRevision:revision},200),{status:'applied',todoId:id,revision:revision+1});
+ assert.deepEqual(await send('todo-write',bob,drop,200),{status:'already-applied',todoId:firstId,revision:3});
+ assert.equal(await read('personal/bob/todos/'+firstId),null);
+ assert.deepEqual(await read('personal/bob'),beforeBob);assert.deepEqual(await read('personal/alice'),otherBefore);
+ console.log('FORMAL_ORIGIN_TODO_REORDER_HTTP_EMULATOR_PASSED: demo only');
+
+ // Current-day completed reorder uses the real trusted service and RTDB.
+ // The archive timestamp is controlled synthetic test data, never live data.
+ const completedFirst=await createReorder('completedFirst','Synthetic completed first',true);
+ const completedSecond=await createReorder('completedSecond','Synthetic completed second',true);
+ const archivedId=await createReorder('completedArchive','Synthetic archive',true);
+ await room.child('personal/bob/todos/'+archivedId+'/completedAt').set(Date.now()-2*86400000);
+ const completedBefore=await read('personal/bob'),completedOtherBefore=await read('personal/alice');
+ const completedBoard=await readBoard(bob);
+ const day=completedBoard.todoCompletedReorderDay;
+ assert.match(day,/^\d{4}-\d{2}-\d{2}$/);
+ assert.equal(completedBoard.todoCompletedDropAvailable,true);
+ assert.deepEqual(completedBoard.todos.filter(row=>row.completedToday===true).map(row=>row.id),[completedSecond,completedFirst]);
+ const completedMove={kind:'reorder',requestId:'completedMove',todoId:completedFirst,expectedRevision:1,direction:'up',segment:'completed-today',day,baseline:[[completedSecond,1],[completedFirst,1]]};
+ assert.deepEqual(await send('todo-write',bob,{...completedMove,requestId:'wrongCompletedDay',day:'2000-01-01'},409),{status:'conflict'});
+ assert.deepEqual(await send('todo-write',alice,completedMove,409),{status:'conflict'});
+ assert.deepEqual(await read('personal/bob'),completedBefore);
+ assert.deepEqual(await send('todo-write',bob,completedMove,200),{status:'applied',todoId:completedFirst,revision:2});
+ const completedMoved=await read('personal/bob');
+ assert.deepEqual((await readBoard(bob)).todos.filter(row=>row.completedToday===true).map(row=>[row.id,row.revision]),[[completedFirst,2],[completedSecond,2]]);
+ for(const id of [completedFirst,completedSecond]){
+  const row=completedMoved.todos[id],original=completedBefore.todos[id];
+  assert.deepEqual(row,{...original,order:completedBefore.todos[id===completedFirst?completedSecond:completedFirst].order,revision:2,updatedAt:row.updatedAt});
+ }
+ for(const id of ['sample-bob',archivedId])assert.deepEqual(completedMoved.todos[id],completedBefore.todos[id]);
+ assert.deepEqual(await send('todo-write',bob,completedMove,200),{status:'already-applied',todoId:completedFirst,revision:2});
+ assert.deepEqual(await read('personal/bob'),completedMoved);
+ const completedDrop={kind:'reorder',requestId:'completedDrop',todoId:completedFirst,expectedRevision:2,targetId:completedSecond,after:true,segment:'completed-today',day,baseline:[[completedFirst,2],[completedSecond,2]]};
+ assert.deepEqual(await send('todo-write',bob,completedDrop,200),{status:'applied',todoId:completedFirst,revision:3});
+ const completedDropped=await read('personal/bob');
+ assert.deepEqual((await readBoard(bob)).todos.filter(row=>row.completedToday===true).map(row=>[row.id,row.revision]),[[completedSecond,2],[completedFirst,3]]);
+ assert.equal(completedDropped.todos[completedFirst].completedAt,completedBefore.todos[completedFirst].completedAt);
+ for(const id of [completedSecond,'sample-bob',archivedId])assert.deepEqual(completedDropped.todos[id],completedMoved.todos[id]);
+ assert.deepEqual(await send('todo-write',bob,completedDrop,200),{status:'already-applied',todoId:completedFirst,revision:3});
+ assert.deepEqual(await read('personal/bob'),completedDropped);
+ for(const [id,revision,requestId] of [[completedFirst,3,'deleteCompletedFirst'],[completedSecond,2,'deleteCompletedSecond'],[archivedId,1,'deleteCompletedArchive']])
+  assert.deepEqual(await send('todo-write',bob,{kind:'delete',requestId,todoId:id,expectedRevision:revision},200),{status:'applied',todoId:id,revision:revision+1});
+ assert.deepEqual(await read('personal/bob'),beforeBob);assert.deepEqual(await read('personal/alice'),completedOtherBefore);
+ console.log('FORMAL_ORIGIN_COMPLETED_TODO_REORDER_HTTP_EMULATOR_PASSED: demo only');
+
+ // Personal sticky operations through the existing trusted planner and real RTDB.
+ const stickyBefore=await read('personal/bob'),stickyOtherBefore=await read('personal/alice');
+ const stickyCreate={kind:'create',requestId:'stickyCreateB',page:2};
+ const stickyCreated=await send('sticky-write',bob,stickyCreate,200);
+ assert.equal(stickyCreated.status,'applied');assert.match(stickyCreated.noteId,/^formalNote_[0-9a-f]{64}$/);
+ const noteId=stickyCreated.noteId;
+ assert.deepEqual(await send('sticky-write',bob,stickyCreate,200),{status:'already-applied',noteId});
+ const notePath='personal/bob/stickyNotes/'+noteId;
+ const initialNote=await read(notePath);
+ assert.equal(initialNote.ownerUid,'bob');assert.equal(initialNote.roomId,'room-a');assert.equal(initialNote.content.text,'');assert.equal(initialNote.layout.page,2);
+ const initialEditor={revisions:{content:1,appearance:1,layout:1,mobile:1},formatRuns:[],color:'lemon',
+  layout:{x:24,y:24,width:280,height:220,zIndex:1,page:2},mobileOrder:1024};
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text:'',editor:initialEditor});
+ assert.equal((await readBoard(alice)).stickyNotes.some(row=>row.id===noteId),false);
+ const stickyPeer={kind:'create',requestId:'stickyPeerB',page:2};
+ const peerId=(await send('sticky-write',bob,stickyPeer,200)).noteId;
+ assert.notEqual(peerId,noteId);
+ const peerPath='personal/bob/stickyNotes/'+peerId,peerBefore=await read(peerPath);
+ assert.ok(peerBefore.mobile.order>initialNote.mobile.order);
+ const stickyMove={kind:'move',requestId:'stickyMoveB',noteId:peerId,direction:'up',expectedRevision:1,expectedLayoutRevision:1};
+ assert.deepEqual(await send('sticky-write',bob,stickyMove,200),{status:'applied',noteId:peerId});
+ const peerAfter=await read(peerPath);assert.ok(peerAfter.mobile.order<initialNote.mobile.order);
+ assert.equal(peerAfter.mobile.revision,2);
+ for(const field of ['content','appearance','layout'])assert.deepEqual(peerAfter[field],peerBefore[field]);
+ assert.deepEqual(await send('sticky-write',bob,stickyMove,200),{status:'already-applied',noteId:peerId});
+ assert.deepEqual(await read(peerPath),peerAfter);
+ const stickyLayout={kind:'update',requestId:'stickyLayoutB',noteId,field:'layout',expectedRevision:1,values:{x:320,y:64,page:3,width:300,height:240}};
+ const stickyColor={kind:'update',requestId:'stickyColorB',noteId,field:'appearance',expectedRevision:1,values:{color:'mint'}};
+ const text='Hello!',runs=[{start:0,end:5,flags:3,color:'blue',size:'large'}];
+ const stickyContent={kind:'update',requestId:'stickyContentB',noteId,field:'content',expectedRevision:1,values:{text,format:{text,runs}}};
+ const beforeForeignSticky=(await room.get()).val();
+ assert.deepEqual(await send('sticky-write',alice,stickyContent,409),{status:'conflict'});
+ assert.deepEqual(await send('sticky-write',bob,{...stickyContent,ownerUid:'alice'},400),{status:'invalid-request'});
+ assert.deepEqual((await room.get()).val(),beforeForeignSticky);
+ for(const command of [stickyLayout,stickyColor,stickyContent])assert.deepEqual(await send('sticky-write',bob,command,200),{status:'applied',noteId});
+ const stickySaved=await read(notePath);
+ assert.equal(stickySaved.content.text,text);assert.equal(stickySaved.content.revision,2);assert.deepEqual(stickySaved.content.format,{revision:2,runs});
+ assert.deepEqual(stickySaved.layout,{...initialNote.layout,...stickyLayout.values,revision:2,updatedAt:stickySaved.layout.updatedAt});
+ assert.deepEqual(stickySaved.appearance,{...initialNote.appearance,color:'mint',revision:2,updatedAt:stickySaved.appearance.updatedAt});
+ assert.deepEqual(stickySaved.mobile,initialNote.mobile);
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===noteId),{id:noteId,text,editor:{
+  revisions:{content:2,appearance:2,layout:2,mobile:1},formatRuns:runs,color:'mint',
+  layout:{x:320,y:64,width:300,height:240,zIndex:1,page:3},mobileOrder:1024}});
+ assert.deepEqual((await readBoard(bob)).stickyNotes.find(row=>row.id===peerId).editor.revisions,{content:1,appearance:1,layout:1,mobile:2});
+ assert.equal((await readBoard(alice)).stickyNotes.some(row=>row.id===noteId||row.id===peerId),false);
+ console.log('FORMAL_ORIGIN_STICKY_PROJECTION_EMULATOR_PASSED: demo only');
+ assert.deepEqual(await send('sticky-write',bob,stickyContent,200),{status:'already-applied',noteId});
+ assert.deepEqual(await send('sticky-write',bob,{...stickyContent,requestId:'stickyStaleB'},409),{status:'conflict'});
+ assert.deepEqual(await read(notePath),stickySaved);
+ const stickyRemove={kind:'delete',requestId:'stickyRemoveB',noteId,expectedRevisions:{content:2,appearance:2,layout:2,mobile:1}};
+ assert.deepEqual(await send('sticky-write',bob,{...stickyRemove,requestId:'stickyStaleRemoveB',expectedRevisions:{...stickyRemove.expectedRevisions,layout:1}},409),{status:'conflict'});
+ assert.deepEqual(await read(notePath),stickySaved);
+ assert.deepEqual(await send('sticky-write',bob,stickyRemove,200),{status:'applied',noteId});
+ assert.deepEqual(await send('sticky-write',bob,stickyRemove,200),{status:'already-applied',noteId});
+ assert.deepEqual(await send('sticky-write',bob,stickyCreate,200),{status:'already-applied',noteId});
+ assert.equal(await read(notePath),null);
+ assert.deepEqual(await send('sticky-write',bob,{kind:'delete',requestId:'stickyPeerRemoveB',noteId:peerId,expectedRevisions:{content:1,appearance:1,layout:1,mobile:2}},200),{status:'applied',noteId:peerId});
+ assert.deepEqual(await read('personal/bob'),stickyBefore);assert.deepEqual(await read('personal/alice'),stickyOtherBefore);
+ console.log('FORMAL_ORIGIN_STICKY_HTTP_EMULATOR_PASSED: demo only');
+
+ // Standalone schedules: only this synthetic demo fixture is temporarily
+ // replaced with a complete canonical record. The legacy seed is restored.
+ const scheduleSharedBefore=await read('shared'),schedulePrivateBefore=await read('personal');
+ const sampleScheduleRef=room.child('shared/schedules/sample-schedule');
+ const sampleSchedule=await read('shared/schedules/sample-schedule');
+ assert.ok(sampleSchedule);
+ const canonicalSample={...sampleSchedule,startAt:'2026-12-03T00:00:00.000Z',endAt:'2026-12-03T01:00:00.000Z',
+   assignee:'職員A',category:'会議',location:'Synthetic room A',memo:'Keep original memo',relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',
+   createdAt:1000,createdBy:'職員B',updatedAt:1000,updatedBy:'職員B',extension:{keep:true}};
+ const scheduleCreate={kind:'create',requestId:'scheduleCreateA',title:'Synthetic standalone schedule',startAt:'2026-12-03T01:00:00.000Z',endAt:'2026-12-03T02:00:00.000Z',location:'Synthetic room B',memo:'Keep body'};
+ await sampleScheduleRef.set(canonicalSample);
+ try{
+  const scheduleBeforeDenied=(await room.get()).val();
+  assert.deepEqual(await send('schedule-write',bob,scheduleCreate,403),{status:'forbidden'});
+  assert.deepEqual(await handleRoomScheduleWrite({authorizationHeader:bob,roomId:'room-a',intent:scheduleCreate},service),{status:'forbidden'});
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleCreate,assignee:'職員B'},400),{status:'invalid-request'});
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleCreate,startAt:'2026-02-30T00:00:00.000Z'},400),{status:'invalid-request'});
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleCreate,startAt:'2026-12-03T00:30:00.000Z'},409),{status:'conflict'});
+  assert.deepEqual(await send('schedule-write',alice,{kind:'delete',requestId:'scheduleDeleteOld',scheduleId:'sample-schedule',expectedRevision:1},409),{status:'conflict'});
+  assert.deepEqual((await room.get()).val(),scheduleBeforeDenied);
+  const scheduleMade=await send('schedule-write',alice,scheduleCreate,200);
+  assert.equal(scheduleMade.status,'applied');assert.equal(scheduleMade.revision,1);assert.match(scheduleMade.scheduleId,/^formalSchedule_[0-9a-f]{64}$/);
+  const scheduleId=scheduleMade.scheduleId,schedulePath='shared/schedules/'+scheduleId;
+  assert.deepEqual(await send('schedule-write',alice,scheduleCreate,200),{status:'already-applied',scheduleId,revision:1});
+  const scheduleSaved=await read(schedulePath);
+  assert.equal(scheduleSaved.assignee,'職員A');assert.equal(scheduleSaved.category,'その他');assert.equal(scheduleSaved.createdBy,'職員A');
+  assert.equal(scheduleSaved.memo,scheduleCreate.memo);assert.equal(scheduleSaved.startAt,scheduleCreate.startAt);
+  const scheduleBasic={id:scheduleId,title:scheduleCreate.title,startAt:scheduleCreate.startAt,endAt:scheduleCreate.endAt};
+  assert.deepEqual((await readBoard(bob)).schedules.find(row=>row.id===scheduleId),scheduleBasic);
+  assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id===scheduleId),{...scheduleBasic,editor:{revision:1,assignee:'職員A',category:'その他',location:scheduleCreate.location,memo:scheduleCreate.memo}});
+  assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule'),{id:'sample-schedule',title:canonicalSample.title,startAt:canonicalSample.startAt,endAt:canonicalSample.endAt,editor:{revision:1,assignee:canonicalSample.assignee,category:canonicalSample.category,location:canonicalSample.location,memo:canonicalSample.memo}});
+  const scheduleEdit={...scheduleCreate,kind:'update',requestId:'scheduleEditA',scheduleId,expectedRevision:1,title:'Synthetic changed schedule'};
+  assert.deepEqual(await send('schedule-write',alice,{...scheduleEdit,expectedRevision:0},409),{status:'conflict'});
+  assert.deepEqual(await send('schedule-write',alice,scheduleEdit,200),{status:'applied',scheduleId,revision:2});
+  const scheduleEdited=await read(schedulePath);
+  assert.equal(scheduleEdited.title,scheduleEdit.title);assert.equal(scheduleEdited.revision,2);
+  assert.equal(scheduleEdited.createdAt,scheduleSaved.createdAt);assert.equal(scheduleEdited.assignee,scheduleSaved.assignee);
+  assert.deepEqual((await readBoard(alice)).schedules.find(row=>row.id===scheduleId),{...scheduleBasic,title:scheduleEdit.title,editor:{revision:2,assignee:'職員A',category:'その他',location:scheduleCreate.location,memo:scheduleCreate.memo}});
+  const scheduleOldEdit={kind:'update',requestId:'scheduleEditOld',scheduleId:'sample-schedule',expectedRevision:1,title:canonicalSample.title,startAt:canonicalSample.startAt,endAt:canonicalSample.endAt,location:canonicalSample.location,memo:'Synthetic updated memo'};
+  assert.deepEqual(await send('schedule-write',alice,scheduleOldEdit,200),{status:'applied',scheduleId:'sample-schedule',revision:2});
+  const scheduleOldSaved=await read('shared/schedules/sample-schedule');
+  assert.deepEqual(scheduleOldSaved.extension,canonicalSample.extension);assert.equal(scheduleOldSaved.assignee,canonicalSample.assignee);
+  assert.equal(scheduleOldSaved.category,canonicalSample.category);assert.equal(scheduleOldSaved.createdBy,canonicalSample.createdBy);
+  const scheduleDelete={kind:'delete',requestId:'scheduleDeleteA',scheduleId,expectedRevision:2};
+  assert.deepEqual(await send('schedule-write',alice,scheduleDelete,200),{status:'applied',scheduleId,revision:3});
+  for(const [command,revision] of [[scheduleCreate,1],[scheduleEdit,2],[scheduleDelete,3]])assert.deepEqual(await send('schedule-write',alice,command,200),{status:'already-applied',scheduleId,revision});
+  assert.equal(await read(schedulePath),null);assert.equal(await read('operations/scheduleTombstones/'+scheduleId),3);
+  assert.ok(!(await readBoard(alice)).schedules.some(row=>row.id===scheduleId));
+
+  // The choice source is the migrated legacy metadata, not an identity or
+  // permission grant. This fixture is confined to the local demo room.
+  const metaRef=room.child('internal/meta'),metaBefore=await read('internal/meta');
+  const demoMeta={users:['職員A','職員B'],categories:['会議','その他'],roomName:'検証ルーム',privateSettings:{synthetic:'never disclose'}};
+  const selectedCreate={...scheduleCreate,requestId:'scheduleSelectionA',title:'Synthetic selected schedule',startAt:'2026-12-03T00:30:00.000Z',endAt:'2026-12-03T01:30:00.000Z',assignment:{assignee:'職員B',category:'会議'}};
+  try{
+   await metaRef.set(demoMeta);
+   const scheduleScope={uid:'alice',roomId:'room-a',displayName:'職員A',role:'editor',canWriteShared:true};
+   const beforeReview=(await room.get()).val();
+   assert.deepEqual(await send('schedule-options',alice,undefined,200),{status:'ok',scope:scheduleScope,options:{assignees:['検証ルーム','職員A','職員B'],categories:['会議','その他']}});
+   assert.deepEqual(await send('schedule-options',bob,undefined,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-review',bob,selectedCreate,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-review',alice,selectedCreate,200),{status:'ok',scope:scheduleScope,review:{status:'clear',conflicts:[]}});
+   assert.deepEqual(await send('schedule-review',alice,{...selectedCreate,assignment:{assignee:'Unknown',category:'会議'}},409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-review',alice,{...selectedCreate,overlapApproval:'0'.repeat(64)},400),{status:'invalid-request'});
+   assert.deepEqual((await room.get()).val(),beforeReview);
+   assert.deepEqual(await send('schedule-write',bob,selectedCreate,403),{status:'forbidden'});
+   assert.deepEqual(await send('schedule-write',alice,{...selectedCreate,assignment:{assignee:'Unknown',category:'会議'}},409),{status:'conflict'});
+   assert.deepEqual(await send('schedule-write',alice,{...selectedCreate,assignment:{assignee:'職員B',category:'Unknown'}},409),{status:'conflict'});
+   const selected=await send('schedule-write',alice,selectedCreate,200);
+   assert.equal(selected.status,'applied');assert.equal(selected.revision,1);
+   const selectedId=selected.scheduleId,selectedPath='shared/schedules/'+selectedId;
+   const chosen=await read(selectedPath);
+   assert.equal(chosen.assignee,'職員B');assert.equal(chosen.category,'会議');assert.equal(chosen.createdBy,'職員A');
+   const reassigned={...selectedCreate,kind:'update',requestId:'scheduleSelectionEditA',scheduleId:selectedId,expectedRevision:1,assignment:{assignee:'職員A',category:'その他'}};
+   assert.deepEqual(await send('schedule-write',alice,reassigned,409),{status:'conflict'});
+   const preflightBefore=(await room.get()).val();
+   const reviewed=await send('schedule-review',alice,reassigned,200);
+   assert.deepEqual(reviewed.scope,scheduleScope);assert.equal(reviewed.status,'ok');
+   const review=reviewed.review;
+   assert.deepEqual(Object.keys(review).sort(),['confirmation','conflicts','status']);
+   assert.match(review.confirmation,/^[0-9a-f]{64}$/);
+   assert.deepEqual((await room.get()).val(),preflightBefore);
+   assert.equal(review.status,'overlap');
+   assert.deepEqual(review.conflicts,[{id:'sample-schedule',revision:2,title:scheduleOldSaved.title,startAt:scheduleOldSaved.startAt,endAt:scheduleOldSaved.endAt,assignee:'職員A'}]);
+   const confirmed={...reassigned,overlapApproval:review.confirmation};
+   await sampleScheduleRef.child('revision').set(3);
+   const changedReview=(await send('schedule-review',alice,reassigned,200)).review;
+   assert.notEqual(changedReview.confirmation,review.confirmation);assert.equal(changedReview.conflicts[0].revision,3);
+   assert.deepEqual(await send('schedule-write',alice,confirmed,409),{status:'conflict'});
+   assert.deepEqual(await read(selectedPath),chosen);
+   await sampleScheduleRef.set(scheduleOldSaved);
+   assert.deepEqual(await send('schedule-write',alice,confirmed,200),{status:'applied',scheduleId:selectedId,revision:2});
+   const assigned=await read(selectedPath);
+   assert.equal(assigned.assignee,'職員A');assert.equal(assigned.category,'その他');assert.equal(assigned.updatedBy,'職員A');
+   assert.ok(assigned.lastChange.details.includes('担当変更'));assert.ok(assigned.lastChange.details.includes('分類変更'));
+   assert.equal((await readBoard(alice)).schedules.find(row=>row.id===selectedId).editor.revision,2);
+   await metaRef.child('users').set(['職員A']);
+   assert.deepEqual(await send('schedule-write',alice,selectedCreate,200),{status:'already-applied',scheduleId:selectedId,revision:1});
+   assert.deepEqual(await send('schedule-write',alice,confirmed,200),{status:'already-applied',scheduleId:selectedId,revision:2});
+   assert.deepEqual(await send('schedule-write',alice,{...confirmed,overlapApproval:'0'.repeat(64)},409),{status:'conflict'});
+   const deleteSelected={kind:'delete',requestId:'scheduleSelectionDeleteA',scheduleId:selectedId,expectedRevision:2};
+   assert.deepEqual(await send('schedule-write',alice,deleteSelected,200),{status:'applied',scheduleId:selectedId,revision:3});
+   assert.equal(await read(selectedPath),null);
+   console.log('FORMAL_ORIGIN_SCHEDULE_SELECTION_OVERLAP_EMULATOR_PASSED: demo only');
+   console.log('FORMAL_ORIGIN_SCHEDULE_REVIEW_HTTP_EMULATOR_PASSED: demo only');
+  }finally{await metaRef.set(metaBefore);}
+ }finally{await sampleScheduleRef.set(sampleSchedule);}
+ assert.deepEqual(await read('shared'),scheduleSharedBefore);assert.deepEqual(await read('personal'),schedulePrivateBefore);
+ assert.equal((await readBoard(alice)).schedules.find(row=>row.id==='sample-schedule').editor,undefined);
+ console.log('FORMAL_ORIGIN_SCHEDULE_PROJECTION_EMULATOR_PASSED: demo only');
+ console.log('FORMAL_ORIGIN_SCHEDULE_HTTP_EMULATOR_PASSED: demo only');
+
+ // Standalone task lifecycle through the same trusted transaction boundary.
+ const makeTask={kind:'create',requestId:'lifecycleCreateA',title:'Synthetic standalone task',description:'Keep body'};
+ const sharedBefore=await read('shared'),personalBefore=await read('personal');
+ assert.deepEqual(await send('task-lifecycle',bob,makeTask,403),{status:'forbidden'});
+ assert.deepEqual(await send('task-lifecycle',alice,{...makeTask,uid:'bob'},400),{status:'invalid-request'});
+ const made=await send('task-lifecycle',alice,makeTask,200);
+ assert.equal(made.status,'applied');assert.equal(made.revision,1);assert.match(made.taskKey,/^formalTask_[0-9a-f]{64}$/);
+ const lifecycleKey=made.taskKey;
+ assert.deepEqual(await send('task-lifecycle',alice,makeTask,200),{status:'already-applied',taskKey:lifecycleKey,revision:1});
+ let lifecycle=await read('shared/tasks/'+lifecycleKey);
+ assert.equal(lifecycle.status,'未着手');assert.equal(lifecycle.createdBy,'職員A');assert.equal(lifecycle.description,'Keep body');assert.equal(lifecycle.history.length,1);
+ const finish={kind:'status',requestId:'lifecycleFinishA',taskKey:lifecycleKey,expectedRevision:1,status:'完了',completedMemo:'Synthetic memo'};
+ assert.deepEqual(await send('task-lifecycle',alice,{...finish,expectedRevision:0},409),{status:'conflict'});
+ assert.deepEqual(await send('task-lifecycle',alice,finish,200),{status:'applied',taskKey:lifecycleKey,revision:2});
+ const finished=await read('shared/tasks/'+lifecycleKey);
+ assert.equal(finished.completedMemo,'Synthetic memo');assert.equal(finished.status,'完了');assert.ok(finished.completedAt>0);assert.deepEqual(finished.history.slice(0,-1),lifecycle.history);
+ const removeTask={kind:'delete',requestId:'lifecycleDeleteA',taskKey:lifecycleKey,expectedRevision:2};
+ const link=room.child('shared/schedules/lifecycle-linked-schedule');
+ await link.set({title:'Synthetic link',relatedTaskId:lifecycleKey,revision:1});
+ const beforeDenied=(await room.get()).val();
+ assert.deepEqual(await send('task-lifecycle',alice,removeTask,409),{status:'conflict'});
+ assert.deepEqual((await room.get()).val(),beforeDenied);
+ await link.remove(); // remove the synthetic test dependency only
+ assert.deepEqual(await send('task-lifecycle',alice,removeTask,200),{status:'applied',taskKey:lifecycleKey,revision:3});
+ for(const [command,revision] of [[makeTask,1],[finish,2],[removeTask,3]])assert.deepEqual(await send('task-lifecycle',alice,command,200),{status:'already-applied',taskKey:lifecycleKey,revision});
+ assert.equal(await read('shared/tasks/'+lifecycleKey),null);
+ assert.equal(await read('operations/taskLifecycleTombstones/'+lifecycleKey),3);
+ assert.deepEqual(await read('shared'),sharedBefore);assert.deepEqual(await read('personal'),personalBefore);
+ // The HTTP gate denies stopped users even when their original token is still
+ // present. Then bypass that preflight to test the actual transaction fence.
+ await preview.setDemoSuspensionForTest('alice',true);
+ const stopped=(await room.get()).val();
+ const nextTask={...task,requestId:'nextEditA',expectedRevision:2,title:'Must not save'};
+ assert.deepEqual(await send('task-edit',alice,nextTask,403),{status:'forbidden'});
+ assert.deepEqual(await handleRoomTaskEditV578({authorizationHeader:alice,roomId:'room-a',intent:nextTask},service),{status:'forbidden'});
+ assert.deepEqual(await handleRoomTaskEditV578({authorizationHeader:alice,roomId:'room-a',intent:task},service),{status:'forbidden'});
+ assert.deepEqual(await handlePersonalTodoWrite({authorizationHeader:alice,roomId:'room-a',intent:create},service),{status:'forbidden'});
+ assert.deepEqual(await send('task-lifecycle',alice,makeTask,403),{status:'forbidden'});
+ assert.deepEqual(await handleRoomTaskLifecycle({authorizationHeader:alice,roomId:'room-a',intent:makeTask},service),{status:'forbidden'});
+ assert.deepEqual(await send('schedule-write',alice,scheduleCreate,403),{status:'forbidden'});
+ assert.deepEqual(await send('schedule-options',alice,undefined,403),{status:'forbidden'});
+ assert.deepEqual(await send('schedule-review',alice,scheduleCreate,403),{status:'forbidden'});
+ assert.deepEqual(await handleRoomScheduleWrite({authorizationHeader:alice,roomId:'room-a',intent:scheduleCreate},service),{status:'forbidden'});
+ assert.deepEqual((await room.get()).val(),stopped);
+ await preview.setDemoSuspensionForTest('bob',true);
+ assert.deepEqual(await send('todo-write',bob,create,403),{status:'forbidden'});
+ assert.deepEqual(await handlePersonalTodoWrite({authorizationHeader:bob,roomId:'room-a',intent:create},service),{status:'forbidden'});
+ assert.deepEqual(await send('sticky-write',bob,stickyCreate,403),{status:'forbidden'});
+ assert.deepEqual(await handlePersonalStickyWrite({authorizationHeader:bob,roomId:'room-a',intent:stickyCreate},service),{status:'forbidden'});
+ console.log('FORMAL_ORIGIN_BOARD_WRITE_HTTP_EMULATOR_PASSED: demo only');
+ console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_HTTP_EMULATOR_PASSED: demo only');
+}finally{await preview.close();await room.remove();await deleteApp(app);}
