@@ -3,7 +3,8 @@ import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/forma
 export function installFormalUiFixture(win=window){
   const auth={currentUser:null};
   let authChanged,connectionChanged,changed,approval=true,verified=true,failLogout=false,failReset=false,held=null,provider='password';
-  const calls=[],boardReads=[],writes=[];let writeResult=null,writeHeld=null,nextRequest=0;
+  const calls=[],boardReads=[],writes=[],statusSettingsReads=[];let writeResult=null,writeHeld=null,nextRequest=0;
+  const statusSettings={alice:{status:'ok',settings:null},bob:{status:'ok',settings:null}},statusSettingsHeld=new Map();
   const tasks=[{id:'task-a',title:'Shared task',description:'Existing task body',revision:1}];
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
   const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
@@ -59,6 +60,9 @@ export function installFormalUiFixture(win=window){
         inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
         reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
     },
+    // A delayed fixture intentionally returns its captured reply even if the
+    // caller is no longer current, to exercise the UI's independent fence.
+    async readStatusSettings(scope){statusSettingsReads.push(scope.uid);const reply=structuredClone(statusSettings[scope.uid]);const held=statusSettingsHeld.get(scope.uid);if(held)await held.promise;return reply;},
     async readScheduleOptions(scope,current){return scope.canWriteShared&&current()?{status:'ok',options:structuredClone(scheduleOptions)}:{status:'unavailable'};},
     async reviewSchedule(scope,intent,current){
       scheduleReviews.push({uid:scope.uid,intent:structuredClone(intent)});
@@ -201,7 +205,7 @@ export function installFormalUiFixture(win=window){
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,writes,view,scheduleReviews,scheduleDeletionReviews,taskDeletionReviews,setTaskDeletionReview(v){taskDeletionReviewOverride=v;},
+  return {calls,boardReads,writes,view,statusSettingsReads,setStatusSettings(uid,reply){statusSettings[uid]=reply;},pauseStatusSettings(uid){let release;const promise=new Promise(r=>release=r);statusSettingsHeld.set(uid,{promise,release});},resumeStatusSettings(uid){statusSettingsHeld.get(uid)?.release();statusSettingsHeld.delete(uid);},scheduleReviews,scheduleDeletionReviews,taskDeletionReviews,setTaskDeletionReview(v){taskDeletionReviewOverride=v;},
   seedTaskDeletionLinks(taskId,count=2){
     for(const [id,title,startAt,endAt] of [['dependent-a','Linked meeting','2026-12-04T14:30:12.345Z','2026-12-04T16:15:00.000Z'],['dependent-b','Linked inspection','2026-12-05T01:00:00.000Z','2026-12-05T02:00:00.000Z']])schedules.push({id,title,startAt,endAt,editor:{revision:4,assignee:'Member',category:'Meeting',location:'Room A',memo:'Keep memo',relatedTaskId:taskId}});
     for(let i=2;i<count;i++)schedules.push({id:'dependent-extra-'+String(i).padStart(2,'0'),title:'Linked schedule '+(i+1),startAt:'2026-12-06T01:00:00.000Z',endAt:'2026-12-06T02:00:00.000Z',editor:{revision:4,assignee:'Member',category:'Meeting',location:'Room A',memo:'Keep memo',relatedTaskId:taskId}});

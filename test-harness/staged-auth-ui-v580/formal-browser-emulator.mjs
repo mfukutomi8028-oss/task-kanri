@@ -9,8 +9,16 @@ import {startStagedAuthPreviewV580} from './server.mjs';
 
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local emulator required');
 const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
-let browser;
+let browser,settingsApp,settingsRoot,settingsBefore;
+async function restoreStatusSettings(){
+  if(!settingsApp)return;
+  try{if(settingsBefore)await settingsRoot.update(settingsBefore);}finally{await deleteApp(settingsApp);settingsApp=null;}
+}
 try{
+  settingsApp=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-browser-status-settings-test');
+  settingsRoot=getDatabase(settingsApp).ref('roomsV2/room-a/personal');
+  settingsBefore=Object.fromEntries(await Promise.all(['alice','bob'].map(async uid=>[uid+'/statusSettings',(await settingsRoot.child(uid+'/statusSettings').get()).val()])));
+  await settingsRoot.update({'alice/statusSettings':{ownerUid:'alice',statuses:['<b>A waiting</b>','\u5b8c\u4e86']},'bob/statusSettings':{ownerUid:'bob',statuses:['B waiting','\u5b8c\u4e86']}});
   browser=await chromium.launch({headless:true});
   const context=await browser.newContext();
   const blocked=[];
@@ -39,9 +47,13 @@ try{
   await sharedLists();
   await expect(el('formalTodos')).toContainText('Synthetic Alice ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Bob ToDo');
   await privateLists('Alice','Bob');
+  await expect(el('formalStatusSettingsPanel')).toBeVisible({timeout:15000});
+  await el('formalStatusSettingsPanel').locator('summary').click();
+  await expect(el('formalStatusSettingsList').locator('li')).toHaveText(['<b>A waiting</b>','\u5b8c\u4e86'],{timeout:15000});
+  await expect(el('formalStatusSettingsList').locator('b')).toHaveCount(0);
   await page.reload();await bound();await expect(el('displayName')).toHaveText('職員A');
   await preview.setDemoApprovalForTest('alice',false);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();await expect(el('displayName')).toHaveText('-');
-  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders'])await expect(el(id)).toBeEmpty();
+  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders','formalStatusSettingsList','formalStatusSettingsNotice'])await expect(el(id)).toBeEmpty();
   await el('lockedSignOut').click();await authPanel();await preview.setDemoApprovalForTest('alice',true);
   await el('formalEmail').fill('alice@example.invalid');await el('requestReset').click();await expect(el('status')).toContainText('登録されている場合',{timeout:15000});
   await preview.setDemoEmailVerifiedForTest('bob',false);await login('bob@example.invalid','Demo-Only-B!580');await expect(el('verificationPanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();
@@ -52,6 +64,9 @@ try{
   await sharedLists();
   await expect(el('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Alice ToDo');
   await privateLists('Bob','Alice');
+  await expect(el('formalStatusSettingsList').locator('li')).toHaveText(['B waiting','\u5b8c\u4e86'],{timeout:15000});
+  await restoreStatusSettings();
+  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_BROWSER_EMULATOR_PASSED: demo only');
   await el('switchAccount').click();await authPanel();await login('alice@example.invalid','Demo-Only-A!580',true);await bound();
   await preview.setDemoSuspensionForTest('alice',true);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('formalTodos')).toBeEmpty();
@@ -666,4 +681,4 @@ try{
   console.log('FORMAL_ORIGIN_SHARED_COLLECTIONS_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_PRIVATE_COLLECTIONS_EMULATOR_PASSED: demo only');
   assert.deepEqual(blocked,[]);await context.close();console.log('FORMAL_BROWSER_UI_AUTH_EMULATOR_PASSED: demo only');
-}finally{await browser?.close();await preview.close();}
+}finally{try{await restoreStatusSettings();}finally{await browser?.close();await preview.close();}}

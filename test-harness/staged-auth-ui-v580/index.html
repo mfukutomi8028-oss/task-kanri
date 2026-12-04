@@ -78,6 +78,12 @@
           <div><dt>ルーム内の権限</dt><dd id="role">-</dd></div>
           <div><dt>共有データの書き込み</dt><dd id="writeAccess">-</dd></div>
         </dl>
+        <details id="formalStatusSettingsPanel" class="board-preview" hidden>
+          <summary>自分のステータス設定</summary>
+          <p id="formalStatusSettingsNotice" class="hint" role="status"></p>
+          <ol id="formalStatusSettingsList" class="board-preview-list" aria-label="自分のステータス設定"></ol>
+          <button id="formalStatusSettingsReload" type="button" class="text-button" disabled>設定を再読み込み</button>
+        </details>
         <section id="formalBoardPanel" class="board-preview" hidden aria-labelledby="formalBoardTitle">
           <div class="board-preview-heading">
             <h3 id="formalBoardTitle">業務データ（隔離検証）</h3>

@@ -831,3 +831,44 @@ test('conflicting custom and writable status metadata clears the board',async({p
  await expect(el(page,'formalTasks')).toBeEmpty();
  expect(await page.evaluate(()=>fixture.writes.length)).toBe(0);
 });
+
+test('own status settings show literal ordered labels for both roles without enlarging the write options',async({page})=>{
+ const done='\u5b8c\u4e86',a=['<b>Waiting A</b>','Review A',done],b=['Waiting B',done];
+ await page.evaluate(({a,b})=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:a}});fixture.setStatusSettings('bob',{status:'ok',settings:{statuses:b}});},{a,b});
+ await expect(el(page,'formalStatusSettingsPanel')).toBeHidden();
+ await login(page);await bound(page);
+ await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ const rows=el(page,'formalStatusSettingsList').locator('li');
+ await expect(rows).toHaveText(a);await expect(el(page,'formalStatusSettingsList').locator('b')).toHaveCount(0);
+ await expect(el(page,'formalEditTaskState').locator('option')).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done]);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');
+ await expect(rows).toHaveText(b);await expect(el(page,'formalStatusSettingsList')).not.toContainText('Waiting A');
+ await expect(el(page,'formalTaskStatus')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(0);
+});
+test('missing and malformed settings are distinct; isolated reload leaves the shared board intact',async({page})=>{
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ await expect(el(page,'formalStatusSettingsNotice')).toContainText('\u672a\u767b\u9332');
+ await expect(el(page,'formalStatusSettingsList')).toBeEmpty();
+ await expect(el(page,'formalTasks')).toHaveText('Shared task');
+ await page.evaluate(()=>fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:['Invalid missing completed']}}));
+ await el(page,'formalStatusSettingsReload').click();
+ await expect(el(page,'formalStatusSettingsNotice')).toContainText('\u53d6\u5f97\u3067\u304d\u307e\u305b\u3093');
+ await expect(el(page,'formalStatusSettingsList')).toBeEmpty();await expect(el(page,'formalTasks')).toHaveText('Shared task');
+ await page.evaluate(()=>fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:['Recovered','\u5b8c\u4e86']}}));
+ await el(page,'formalStatusSettingsReload').click();await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText(['Recovered','\u5b8c\u4e86']);
+ await expect(el(page,'formalTasks')).toHaveText('Shared task');
+});
+test('late settings reply after account switch or authority loss cannot restore private DOM',async({page})=>{
+ const done='\u5b8c\u4e86';
+ await page.evaluate(done=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:['Late A',done]}});fixture.setStatusSettings('bob',{status:'ok',settings:{statuses:['Current B',done]}});fixture.pauseStatusSettings('alice');},done);
+ await login(page);await bound(page);
+ await expect.poll(()=>page.evaluate(()=>fixture.statusSettingsReads.includes('alice'))).toBe(true);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText(['Current B',done]);
+ await page.evaluate(()=>fixture.resumeStatusSettings('alice'));
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText(['Current B',done]);
+ await page.evaluate(()=>fixture.setApproval(false));
+ await expect(el(page,'privatePanel')).toBeHidden();await expect(el(page,'formalStatusSettingsPanel')).toBeHidden();
+ await expect(el(page,'formalStatusSettingsList')).toBeEmpty();await expect(el(page,'formalStatusSettingsNotice')).toBeEmpty();
+});
