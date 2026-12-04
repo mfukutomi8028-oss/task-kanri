@@ -11,6 +11,9 @@ const writeBodyLimit=16384;
 // Keep the ordinary cap for all other commands; match the trusted sticky
 // service's existing bounded parsed-command contract for this route only.
 const stickyWriteBodyLimit=131072;
+// Full bounded task form fields may exceed the ordinary 16 KiB UTF-8 cap.
+// Use the existing trusted service cap only for the composite command.
+const compositeWriteBodyLimit=131072;
 const version='13.1.0';
 const importMap=JSON.stringify({imports:{
   ['https://www.gstatic.com/firebasejs/'+version+'/firebase-app.js']:'/formal/vendor/firebase-app.js',
@@ -213,7 +216,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now){
 const writePaths=new Set(['/formal/task-edit','/formal/todo-write','/formal/task-lifecycle','/formal/sticky-write','/formal/schedule-write']);
 const uncertain=()=>json(503,{status:'indeterminate',retrySameRequestId:true});
 const writeErrors=new Map([['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503]]);
-async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit){
+async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit,expandedCommand){
   if(typeof contentType!=='string'||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(contentType)
     ||typeof bodyStream?.[Symbol.asyncIterator]!=='function')return null;
   try{
@@ -227,7 +230,7 @@ async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit){
       chunks.push(Buffer.from(chunk));
     }
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
-    return plain(value)?value:null;
+    return plain(value)&&(!expandedCommand||size<=writeBodyLimit||expandedCommand(value))?value:null;
   }catch{return null;}
 }
 // These read-only routes disclose only the reviewed option/conflict projection,
@@ -297,7 +300,8 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
   const sticky=pathname==='/formal/sticky-write',schedule=pathname==='/formal/schedule-write';
   const writer=edit?writeTask:lifecycle?writeLifecycle:sticky?writeSticky:schedule?writeSchedule:writeTodo;
   if(typeof writer!=='function')return json(503,{status:'unavailable'});
-  const intent=hasBody?await readWriteIntent(contentType,bodyStream,sticky?stickyWriteBodyLimit:writeBodyLimit):null;
+  const intent=hasBody?await readWriteIntent(contentType,bodyStream,sticky?stickyWriteBodyLimit:lifecycle?compositeWriteBodyLimit:writeBodyLimit,
+    lifecycle?value=>value.kind==='create-from-schedule':undefined):null;
   if(!intent||(lifecycle&&!validStagedTaskLifecycleIntent(intent))||(schedule&&!validStagedScheduleIntent(intent)))return json(400,{status:'invalid-request'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -310,8 +314,14 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     if(writeErrors.has(result.status))return json(writeErrors.get(result.status),{status:result.status});
     if(![edit?'updated':'applied','already-applied'].includes(result.status))return uncertain();
     const key=sticky?'noteId':task?'taskKey':schedule?'scheduleId':'todoId',id=result[key];
+    const composite=lifecycle&&intent.kind==='create-from-schedule';
     const creating=!edit&&intent.kind==='create';
-    if(sticky){
+    if(composite){
+      const keys=['status','taskKey','revision','scheduleId','scheduleRevision'];
+      if(Reflect.ownKeys(result).length!==keys.length||!keys.every(key=>Object.hasOwn(result,key))||
+        id!==stagedTaskCreateKey(scope.uid,intent.requestId)||result.revision!==1||
+        result.scheduleId!==intent.scheduleId||result.scheduleRevision!==intent.expectedScheduleRevision+1)return uncertain();
+    }else if(sticky){
       // The existing sticky planner owns validation and per-field revisions.
       // A sticky ACK has no aggregate revision; verify the exact note identity
       // (including the planner's deterministic create ID) and disclose no body.
@@ -326,7 +336,8 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     }
     const current=boardScope(await inspect(authorizationHeader));
     if(!current||Object.keys(scope).some(key=>scope[key]!==current[key]))return uncertain();
-    return json(200,{status:result.status,[key]:id,...(sticky?{}:{revision:result.revision})});
+    return json(200,{status:result.status,[key]:id,...(sticky?{}:{revision:result.revision}),
+      ...(composite?{scheduleId:result.scheduleId,scheduleRevision:result.scheduleRevision}:{})});
   }catch{return uncertain();}
 }
 export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,readScheduleSettings,readScheduleDeletionRoom,now=Date.now}){
