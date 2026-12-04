@@ -240,7 +240,7 @@ async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomL
   try{finalState=plan(transaction.state,intent,trusted);}catch{return indeterminate();}
   // Never infer a successful save from the callback or committed flag alone.
   // Check the final durable operation marker and current authorization.
-  if(finalState.action==='replayed')return ack(transaction.committed?'applied':'already-applied',finalState);
+  if(finalState.action==='replayed')return ack(transaction.committed?'applied':'already-applied',finalState,intent);
   if(transaction.committed)return indeterminate();
   if(finalState.reason==='not-authorized')return {status:'forbidden'};
   if(['invalid-intent','invalid-update','invalid-create'].includes(finalState.reason))return {status:'invalid-request'};
@@ -258,7 +258,8 @@ export function handlePersonalStickyWrite(request,service){
 
 export function handleRoomTaskLifecycle(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskLifecycleIntent,plan:planStagedTaskLifecycle,
-    ack:(status,finalState)=>({status,taskKey:finalState.taskKey,revision:finalState.revision})});
+    ack:(status,finalState,intent)=>({status,taskKey:finalState.taskKey,revision:finalState.revision,
+      ...(intent.kind==='create-from-schedule'?{scheduleId:finalState.scheduleId,scheduleRevision:finalState.scheduleRevision}:{})})});
 }
 
 export function handleRoomScheduleWrite(request,service){
