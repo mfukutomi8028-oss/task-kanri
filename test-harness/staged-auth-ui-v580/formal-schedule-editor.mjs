@@ -60,6 +60,35 @@ export function scheduleTaskCreationSeed(row){
     checklist:['準備内容確認','関係者へ連絡','当日対応','完了確認'].map(text=>({text,done:false})),pinned:false,recurrence:'none'
   }};
 }
+// Validate and snapshot the existing task form before any credential lookup.
+// This is a presentation fence; the trusted room transaction independently
+// rechecks the actor, settings and captured schedule revision.
+export function prepareScheduleTaskCreation({scope,source,row,options,values,requestId}={}){
+  try{
+    if(scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId))return {status:'forbidden'};
+    const shape=(value,keys)=>exact(value,keys)&&Reflect.ownKeys(value).length===keys.length;
+    const invalid=()=>({status:'invalid-request'});
+    if(!shape(source,['scheduleId','expectedRevision'])||!key(source.scheduleId)||!revision(source.expectedRevision)||typeof requestId!=='string'||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(requestId)||['constructor','prototype','__proto__'].includes(requestId))return invalid();
+    const latest=scheduleTaskCreationSeed(row);
+    if(!latest||latest.source.scheduleId!==source.scheduleId||latest.source.expectedRevision!==source.expectedRevision)return {status:'stale'};
+    const dense=(list,max)=>Array.isArray(list)&&list.length<=max&&Reflect.ownKeys(list).length===list.length+1&&Array.from({length:list.length},(_,i)=>Object.hasOwn(list,i)).every(Boolean);
+    const choices=(list,max)=>dense(list,max)&&list.length>0&&list.every(label)&&new Set(list).size===list.length;
+    const fields=['title','description','assignee','category','status','priority','dueDate','dueTime','requester','tags','checklist','pinned','recurrence'];
+    if(!shape(options,['assignees','categories'])||!choices(options.assignees,501)||!choices(options.categories,500)||!shape(values,fields))return invalid();
+    const v=values,required=(s,max)=>text(s,max)&&Boolean(s.trim());
+    const date=s=>s===''||typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!s.startsWith('0000-')&&Number.isFinite(Date.parse(s+'T00:00:00.000Z'))&&new Date(s+'T00:00:00.000Z').toISOString().slice(0,10)===s;
+    const time=s=>s===''||typeof s==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
+    if(!required(v.title,120)||!text(v.description,2000)||!options.assignees.includes(v.assignee)||!options.categories.includes(v.category)||
+      !['未着手','対応中','確認待ち','保留'].includes(v.status)||!['緊急','高','中','低'].includes(v.priority)||!date(v.dueDate)||!time(v.dueTime)||v.dueTime&&!v.dueDate||!text(v.requester,120)||
+      !dense(v.tags,20)||!v.tags.every(tag=>required(tag,64))||!dense(v.checklist,40)||!v.checklist.every(item=>shape(item,['text','done'])&&required(item.text,200)&&typeof item.done==='boolean')||typeof v.pinned!=='boolean'||v.recurrence!=='none')return invalid();
+    // Keep all submitted fields, including intentionally empty lists. Freeze
+    // nested values so an uncertain retry cannot pick up later DOM edits.
+    const captured=Object.freeze({...Object.fromEntries(fields.map(k=>[k,v[k]])),tags:Object.freeze([...v.tags]),checklist:Object.freeze(v.checklist.map(({text,done})=>Object.freeze({text,done})))});
+    const intent=Object.freeze({kind:'create-from-schedule',requestId,scheduleId:source.scheduleId,expectedScheduleRevision:source.expectedRevision,values:captured});
+    if(new TextEncoder().encode(JSON.stringify(intent)).length>131072)return invalid();
+    return {status:'ready',intent};
+  }catch{return {status:'invalid-request'};}
+}
 export function createScheduleFields({group,title,start,end,location,memo,assignee,category,summaryGroup,assigneeLabel,assigneeSelect,categoryLabel,categorySelect,relationLabel,relationSelect}){
   let baseline=null,choices=null,visible=false,enabled=false,taskChoices=null,selectedTask=null,relationReady=false;
   const relationControls=relationLabel&&relationSelect;
