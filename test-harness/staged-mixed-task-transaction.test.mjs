@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as boundary from '../security/room-promotion-request-v572.mjs';
 import {reviewStagedTaskDeletionV2} from '../security/staged-task-lifecycle.mjs';
+import {withSyntheticRoomBackup} from './staged-room-backup-proof.mjs';
 
 const {handleRoomTaskLifecycle:task,handleRoomScheduleWrite:schedule,handleRoomKnowledgeWrite:knowledge,handleRoomTaskDeletionV2:mixed}=boundary;
 const project='demo-task-kanri-v568',roomId='room-a',now=1796263200000;
@@ -9,8 +10,8 @@ const scope={uid:'alice',roomId,role:'editor',displayName:'Alice',canWriteShared
 const token=uid=>'Bearer '+uid+'-synthetic-demo-token';
 const values={title:'Guide',summary:'Do not return body',symptom:'Issue',action:'Fix',checkpoint:''};
 const event={title:'Keep this schedule',startAt:'2026-12-05T01:00:00.000Z',endAt:'2026-12-05T02:00:00.000Z',location:'Room',memo:'Keep memo'};
-function fixture(){
- let state={access:{members:{alice:'editor',admin:'admin',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},admin:{approved:true,displayName:'Admin'},bob:{approved:true,displayName:'Bob'}}},shared:{tasks:{},schedules:{},knowledge:{}},personal:{bob:{todos:{keep:{title:'Private'}}}},operations:{}};
+function fixture(initial){
+ let state=initial===undefined?{access:{members:{alice:'editor',admin:'admin',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},admin:{approved:true,displayName:'Admin'},bob:{approved:true,displayName:'Bob'}}},shared:{tasks:{},schedules:{},knowledge:{}},personal:{bob:{todos:{keep:{title:'Private'}}}},operations:{}}:structuredClone(initial);
  let attempts=0,commits=0,checks=0,lose=false,retry=null,after=null,beforeToken=null,malformed=false;
  const service={expectedProjectId:project,now:()=>now+100,
   async verifyIdToken(t,checkRevoked){checks++;assert.equal(checkRevoked,true);if(beforeToken)await beforeToken();const uid=['alice','admin','bob'].find(u=>token(u)==='Bearer '+t);if(!uid)throw Error('Bad token');return {uid,aud:project,iss:'https://securetoken.google.com/'+project,email_verified:true,firebase:{sign_in_provider:'password'}};},
@@ -162,5 +163,60 @@ test('legacy ToDo promotion participates in preview headroom without changing it
   const before=structuredClone(f.state()),result=await request(f,handler,command);
   assert.deepEqual(result,enabled?{status:'conflict'}:{status:'created',taskId:'promotedTask'});
   if(enabled)assert.deepEqual(f.state(),before);else assert.equal(f.state().personal.alice.todos.sourceTodo.completed,true);
+ }
+});
+
+// A raw snapshot must preserve every receipt and the room/actor-bound IDs.
+test('restore a live snapshot into the same room and preserve the reviewed mixed deletion outcome',async()=>{
+ const f=await setup(),before=structuredClone(f.state());
+ await withSyntheticRoomBackup(before,async readBackup=>{
+  const recovered=fixture(readBackup());
+  assert.deepEqual(recovered.state(),before);
+  const reviewed=reviewStagedTaskDeletionV2(recovered.state(),f.plain,scope,now+100);
+  assert.equal(reviewed.status,'eligible');assert.equal(reviewed.confirmation,f.approved.effectsApproval);
+  assert.deepEqual(await request(recovered,mixed,f.approved),{status:'applied',taskKey:f.taskKey,revision:5});
+  assert.deepEqual(await request(f,mixed,f.approved),{status:'applied',taskKey:f.taskKey,revision:5});
+  assert.deepEqual(recovered.state(),f.state());assert.equal(recovered.counts().commits,1);
+  assert.deepEqual(readBackup(),before);
+ });
+});
+test('restore live-link and historical-only deletion snapshots without resurrecting records or repeating writes',async()=>{
+ for(const unlinked of [false,true]){
+  const f=await setup({unlinked});assert.deepEqual(await request(f,mixed,f.approved),{status:'applied',taskKey:f.taskKey,revision:5});
+  const before=structuredClone(f.state());
+  await withSyntheticRoomBackup(before,async readBackup=>{
+   const restored=fixture(readBackup());restored.service.capacityHeadroomPreview=true;
+   assert.deepEqual(await request(restored,mixed,f.approved),{status:'already-applied',taskKey:f.taskKey,revision:5});
+   assert.deepEqual(await request(restored,knowledge,f.create,'admin'),{status:'already-applied',taskKey:f.taskKey,taskRevision:2,knowledgeId:f.knowledgeId,knowledgeRevision:1});
+   assert.deepEqual(await request(restored,knowledge,f.edit),{status:'already-applied',taskKey:f.taskKey,taskRevision:3,knowledgeId:f.knowledgeId,knowledgeRevision:2});
+   if(unlinked)assert.deepEqual(await request(restored,knowledge,f.unlink),{status:'already-applied',taskKey:f.taskKey,taskRevision:4,knowledgeId:f.knowledgeId,knowledgeRevision:3});
+   assert.deepEqual(await request(restored,knowledge,{...f.create,requestId:'restoreNew',expectedTaskRevision:5},'admin'),{status:'conflict'});
+   assert.equal(Object.hasOwn(restored.state().shared.tasks,f.taskKey),false);
+   assert.equal(Object.hasOwn(restored.state().shared.knowledge,f.knowledgeId),false);
+   assert.equal(restored.state().shared.schedules[f.scheduleId].relatedTaskId,'');
+   assert.deepEqual(restored.state(),before);assert.equal(restored.counts().commits,0);
+   // Authorization must still be evaluated after restore; stale operation IDs
+   // do not grant access if membership is subsequently withdrawn.
+   restored.state().access.members.alice='viewer';const revoked=structuredClone(restored.state());
+   assert.deepEqual(await request(restored,mixed,f.approved),{status:'forbidden'});
+   assert.deepEqual(restored.state(),revoked);assert.equal(restored.counts().commits,0);
+  });
+ }
+});
+test('an incomplete restored deletion proof cannot claim a successful parent or knowledge retry',async()=>{
+ const f=await setup();assert.equal((await request(f,mixed,f.approved)).status,'applied');
+ const source=structuredClone(f.state());const child=Object.keys(source.operations.scheduleWrites.alice).find(k=>k.startsWith('taskUnlink_'));assert.ok(child);
+ for(const damage of [
+  r=>delete r.operations.taskKnowledgeArchives[f.taskKey],
+  r=>delete r.operations.taskLifecycleTombstones[f.taskKey],
+  r=>delete r.operations.taskLifecycleWrites.alice[f.approved.requestId],
+  r=>delete r.operations.scheduleWrites.alice[child],
+  r=>delete r.operations.knowledgeWrites.admin[f.create.requestId],
+  r=>delete r.operations.knowledgeTombstones[f.knowledgeId]
+ ]){
+  const copy=structuredClone(source);damage(copy);const restored=fixture(copy),before=structuredClone(copy);
+  assert.deepEqual(await request(restored,mixed,f.approved),{status:'conflict'});
+  assert.deepEqual(await request(restored,knowledge,f.create,'admin'),{status:'conflict'});
+  assert.deepEqual(restored.state(),before);assert.equal(restored.counts().commits,0);
  }
 });

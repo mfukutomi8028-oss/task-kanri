@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {getDatabase} from 'firebase-admin/database';
 import {handleRoomTaskLifecycle,handleRoomScheduleWrite,handleRoomKnowledgeWrite,handleRoomTaskDeletionV2} from '../../security/room-promotion-request-v572.mjs';
 import {reviewStagedTaskDeletionV2} from '../../security/staged-task-lifecycle.mjs';
+import {withSyntheticRoomBackup} from '../staged-room-backup-proof.mjs';
 import {DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
 
 export async function verifyFormalKnowledgeTransaction({app,service,alice,bob}){
@@ -72,6 +73,25 @@ export async function verifyFormalKnowledgeTransaction({app,service,alice,bob}){
   assert.deepEqual(await run(handleRoomKnowledgeWrite,edit),{status:'already-applied',taskKey,taskRevision:3,knowledgeId,knowledgeRevision:2});
   assert.deepEqual(await run(handleRoomKnowledgeWrite,unlink),{status:'already-applied',taskKey,taskRevision:4,knowledgeId,knowledgeRevision:3});
   assert.deepEqual(await run(handleRoomKnowledgeWrite,recreate),{...replacement,status:'already-applied'});assert.deepEqual(await read(),after);
+  // Drill only on this existing fixed synthetic room, after its real SDK
+  // deletion and durable receipt replays have succeeded. The verified file
+  // contains the entire snapshot, including all private/authorization and
+  // operation branches; never restore a hand-picked shared-data projection.
+  await withSyntheticRoomBackup(after,async readBackup=>{
+   assert.deepEqual(readBackup(),after);
+   assert.deepEqual(await read(),after);
+   await room.remove();assert.equal(await read(),null);
+   await room.set(readBackup());
+   assert.deepEqual(await read(),after);
+   assert.deepEqual(await run(handleRoomTaskDeletionV2,final,alice,guarded),{status:'already-applied',taskKey,revision:7});
+   assert.deepEqual(await run(handleRoomKnowledgeWrite,create),{status:'already-applied',taskKey,taskRevision:2,knowledgeId,knowledgeRevision:1});
+   assert.deepEqual(await run(handleRoomKnowledgeWrite,edit),{status:'already-applied',taskKey,taskRevision:3,knowledgeId,knowledgeRevision:2});
+   assert.deepEqual(await run(handleRoomKnowledgeWrite,unlink),{status:'already-applied',taskKey,taskRevision:4,knowledgeId,knowledgeRevision:3});
+   assert.deepEqual(await run(handleRoomKnowledgeWrite,recreate),{...replacement,status:'already-applied'});
+   assert.deepEqual(await run(handleRoomKnowledgeWrite,{...create,requestId:'newAfterRestore',expectedTaskRevision:7}),{status:'conflict'});
+   assert.deepEqual(await read(),after);
+  });
+  console.log('FORMAL_ORIGIN_ROOM_BACKUP_RESTORE_EMULATOR_PASSED: demo only');
   const child=Object.keys(after.operations.scheduleWrites.alice).find(k=>k.startsWith('taskUnlink_'));assert.ok(child);await room.child('operations/scheduleWrites/alice/'+child).remove();
   const corrupt=await read();assert.deepEqual(await run(handleRoomKnowledgeWrite,recreate),{status:'conflict'});assert.deepEqual(await run(handleRoomTaskDeletionV2,final),{status:'conflict'});assert.deepEqual(await read(),corrupt);
   console.log('FORMAL_ORIGIN_KNOWLEDGE_MIXED_TRANSACTION_EMULATOR_PASSED: demo only');
