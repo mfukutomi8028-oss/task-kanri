@@ -173,7 +173,7 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
    if(!proof||!proof.chain.some(entry=>entry.uid===uid&&entry.requestId===requestId)||r.kind!==kind||r.taskRevision!==taskRevision||r.knowledgeRevision!==knowledgeRevision||r.digest!==digest||!unlinking&&rowProof({...proof.metadata,...values,revision:knowledgeRevision})!==r.rowDigest||deleted&&residualReference(room,knowledgeId,proof))return deny('request-id-reused');
    return {action:'replayed',...ack};
   }
-  if(before.revision!==expectedTaskRevision||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(kind,uid,requestId)))return deny('unreviewed-task');
+  if(!isExplicitNonrecurringTask(before,taskKey,tasks)||before.revision!==expectedTaskRevision||now<before.createdAt||before.history.some(h=>record(h)&&h.id===historyId(kind,uid,requestId)))return deny('unreviewed-task');
   if(creating){
    if(link.status!=='unlinked'||inspection.found||Object.keys(knowledge).length>=MAX_ROOM_KNOWLEDGE_ROWS)return deny('unreviewed-task');
   }else if(!proof||current.revision!==intent.expectedKnowledgeRevision||(!unlinking&&proof.chain.length>=MAX_LIVE_KNOWLEDGE_RECEIPTS)||now<proof.chain.at(-1).r.committedAt||!unlinking&&contentKeys.every(k=>current[k]===values[k]))return deny('unreviewed-knowledge');
@@ -266,7 +266,7 @@ function inspectTaskKnowledgeEffects(room,intent,scope){
   const archives=map(operations,'taskKnowledgeArchives');
   if(!archives||own(archives,taskKey))return conflict();
   const task=own(tasks,taskKey)?tasks[taskKey]:null;
-  if(own(taskTombstones,taskKey)||!ordinaryTaskProof(task,taskKey,taskWrites)||task.revision!==expectedRevision||!inspectTaskEditContractV577(task,{...task,revision:expectedRevision+1},{taskKey,expectedRevision}).candidateCompatible)return conflict();
+  if(own(taskTombstones,taskKey)||!ordinaryTaskProof(task,taskKey,taskWrites)||!isExplicitNonrecurringTask(task,taskKey,tasks)||task.revision!==expectedRevision||!inspectTaskEditContractV577(task,{...task,revision:expectedRevision+1},{taskKey,expectedRevision}).candidateCompatible)return conflict();
   const link=inspectStagedKnowledgeLink(room,taskKey);if(link.status==='unreviewed')return conflict();
   const liveId=link.status==='linked'?link.knowledgeId:null;
   const collected=collectTaskKnowledgeProofs(room,taskKey,task,roomId,liveId);if(!collected)return conflict();

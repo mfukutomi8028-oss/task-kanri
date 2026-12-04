@@ -224,3 +224,45 @@ test('valid inactive task rules retain compatibility with the existing formal kn
   const d=planStagedTaskLifecycle(room,{kind:'delete',requestId:'deleteInactiveRule',taskKey,expectedRevision:1},actor);assert.equal(d.action,'commit',d.reason);
  }
 });
+
+test('incoming recurrence links hide ordinary task status and reject a fresh mutation',async()=>{
+ for(const patch of [{recurringParentId:'ordinaryLegacy'},{nextRecurringTaskId:'ordinaryLegacy'},{recurrenceRule:{seriesId:'ordinaryLegacy'}}]){
+  const room=fixture(ordinarySource());
+  room.shared.tasks.reverse={id:'reverse',title:'Synthetic reverse reference',revision:0,...patch};
+  const before=structuredClone(room),tasks=room.shared.tasks;
+  assert.equal(projectStagedTaskLifecycleStatus(tasks.ordinaryLegacy,'ordinaryLegacy',tasks),null);
+  rejectedCandidate(planStagedTaskLifecycle(room,finishImported,actor));
+  const response=await readBoard(room);assert.equal(response.code,200);
+  assert.equal(Object.hasOwn(response.body.board.tasks.find(x=>x.id==='ordinaryLegacy'),'lifecycleStatus'),false);
+  assert.deepEqual(room,before);
+ }
+});
+test('unrelated text references do not disable ordinary task status or schedule editing',async()=>{
+ const room=fixture(ordinarySource());
+ room.shared.tasks.reverse={id:'reverse',title:'Synthetic unrelated record',revision:0,description:'ordinaryLegacy',recurringParentId:'otherTask',recurrenceRule:{seriesId:'otherTask'}};
+ const response=await readBoard(room);assert.equal(response.code,200);
+ assert.equal(response.body.board.tasks.find(x=>x.id==='ordinaryLegacy').lifecycleStatus,'\u5bfe\u5fdc\u4e2d');
+ assert.equal(planStagedTaskLifecycle(room,finishImported,actor).action,'commit');
+ assert.equal(planStagedScheduleWrite(room,editImportedSchedule,actor).action,'commit');
+});
+test('incoming recurrence links block new knowledge mutations and hide the editor',()=>{
+ const made=planStagedTaskLifecycle(fixture(ordinarySource()),{kind:'create',requestId:'formalReverseLink',title:'Synthetic formal task',description:'Body'},actor);assert.equal(made.action,'commit',made.reason);
+ const taskKey=made.taskKey,scope={uid:'uidA',roomId,role:'editor',displayName:'\u8077\u54e1A',canWriteShared:true};
+ const create={kind:'create',requestId:'knowledgeReverseLink',taskKey,expectedTaskRevision:1,values:{title:'Guide',summary:'',symptom:'',action:'',checkpoint:''}};
+ const created=planStagedKnowledgeLifecycle(made.room,create,actor);assert.equal(created.action,'commit',created.reason);
+ for(const patch of [{recurringParentId:taskKey},{nextRecurringTaskId:taskKey},{recurrenceRule:{seriesId:taskKey}}]){
+  const room=structuredClone(made.room);room.shared.tasks.reverse={id:'reverse',title:'Synthetic reverse reference',revision:0,...patch};
+  const before=structuredClone(room);
+  rejectedCandidate(planStagedKnowledgeLifecycle(room,create,actor));
+  assert.notEqual(projectStagedKnowledgeEditor(room,{taskKey,expectedTaskRevision:1},scope).status,'ok');
+  assert.deepEqual(room,before);
+  const existing=structuredClone(created.room);existing.shared.tasks.reverse=room.shared.tasks.reverse;
+  const beforeExisting=structuredClone(existing);
+  const edit={kind:'edit',requestId:'editReverseKnowledge',taskKey,expectedTaskRevision:2,knowledgeId:created.knowledgeId,expectedKnowledgeRevision:1,values:{...create.values,title:'Updated guide'}};
+  const unlink={kind:'unlink',requestId:'unlinkReverseKnowledge',taskKey,expectedTaskRevision:2,knowledgeId:created.knowledgeId,expectedKnowledgeRevision:1};
+  rejectedCandidate(planStagedKnowledgeLifecycle(existing,edit,actor));
+  rejectedCandidate(planStagedKnowledgeLifecycle(existing,unlink,actor));
+  assert.deepEqual(planStagedKnowledgeLifecycle(existing,create,actor),{action:'replayed',taskKey,taskRevision:2,knowledgeId:created.knowledgeId,knowledgeRevision:1});
+  assert.deepEqual(existing,beforeExisting);
+ }
+});

@@ -46,11 +46,11 @@ export function validStagedTaskLifecycleIntent(intent){
   if(!taskKey(intent.taskKey)||!revision(intent.expectedRevision))return false;
   return intent.kind==='delete'||(statuses.has(intent.status)&&text(intent.completedMemo,2000)&&(intent.status===completed||intent.completedMemo===''));
 }
-const standalone=(item,id)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id)&&statuses.has(item.status);
+const standalone=(item,id,tasks)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id,tasks)&&statuses.has(item.status);
 // Read-only UI hint, not permission to write. The trusted transaction still
 // checks the current record, authorization, revision and requested mutation.
-export function projectStagedTaskLifecycleStatus(item,id){
-  if(!taskKey(id)||!standalone(item,id)||!revision(item.revision))return null;
+export function projectStagedTaskLifecycleStatus(item,id,tasks){
+  if(!taskKey(id)||!standalone(item,id,tasks)||!revision(item.revision))return null;
   if(!inspectTaskEditContractV577(item,{...item,revision:item.revision+1},{taskKey:id,expectedRevision:item.revision}).candidateCompatible)return null;
   return item.status;
 }
@@ -299,7 +299,7 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
     }else{
       const before=tasks[id];
       if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-task');
-      if(!standalone(before,id))return deny('unreviewed-task');
+      if(!standalone(before,id,kind==='status'?tasks:undefined))return deny('unreviewed-task');
       if(kind==='delete'){
         if(!createdHere(allWrites,id,room))return deny('unreviewed-task');
         if(hasDependency(room,tasks,id,allowedPaths))return deny('dependent-task');

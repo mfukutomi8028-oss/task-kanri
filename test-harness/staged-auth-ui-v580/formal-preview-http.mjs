@@ -114,7 +114,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now,kn
   };
   const tasks=projectRows(rawTasks,(id,item)=>{
     const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
-    const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id);
+    const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id,rawTasks);
     return lifecycleStatus===null?row:{...row,lifecycleStatus};
   });
   const knowledge=projectRows(rawKnowledge,titled);

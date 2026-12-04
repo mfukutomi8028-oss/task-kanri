@@ -9,7 +9,12 @@ const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=m
 const weekday=value=>integer(value,0,6);
 const weekdays=value=>Array.isArray(value)&&value.length>0&&value.length<=7&&Reflect.ownKeys(value).length===value.length+1&&Array.from({length:value.length},(_,i)=>own(value,i)&&weekday(value[i])).every(Boolean)&&new Set(value).size===value.length;
 
-export function isExplicitNonrecurringTask(task,id){
+// With a trusted task collection, reject incoming recurrence links as well.
+// The two-argument form is only a row-shape check (e.g. historical proofs).
+export function isExplicitNonrecurringTask(task,id,tasks){
+  if(tasks!==undefined&&(!record(tasks)||Object.entries(tasks).some(([key,other])=>key!==id&&record(other)&&(
+    other.recurringParentId===id||other.nextRecurringTaskId===id||
+    (record(other.recurrenceRule)&&other.recurrenceRule.seriesId===id)))))return false;
   if(!record(task)||task.recurrence!=='none'||!absentOr(task,'recurringParentId',v=>v==='')||!absentOr(task,'nextRecurringTaskId',v=>v===''))return false;
   if(!own(task,'recurrenceRule'))return true;
   const rule=task.recurrenceRule;
