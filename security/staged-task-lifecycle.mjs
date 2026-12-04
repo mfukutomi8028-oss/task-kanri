@@ -155,6 +155,9 @@ function unlinkReceiptEvidence(room,uid,requestId,committedAt){
     if(!record(receipt)||!taskKey(receipt.scheduleId)||key!==unlinkRequestId(uid,requestId,receipt.scheduleId))continue;
     if(!exact(receipt,['kind','scheduleId','revision','digest','authorUid','committedAt'])||receipt.kind!=='update'||receipt.authorUid!==uid||receipt.committedAt!==committedAt||
       !digestHex(receipt.digest)||!Number.isSafeInteger(receipt.revision)||receipt.revision<1||!receiptState(rows,tombstones,receipt.scheduleId,'update',receipt.revision))return null;
+    // At the committed revision the unlink itself must still be visible. A
+    // causally later schedule revision may legitimately link another task.
+    if(own(rows,receipt.scheduleId)&&rows[receipt.scheduleId].revision===receipt.revision&&rows[receipt.scheduleId].relatedTaskId!=='')return null;
     matched.push([key,canonicalDeleteSnapshot(receipt)]);if(matched.length>50)return null;
   }
   matched.sort(([a],[b])=>a<b?-1:a>b?1:0);
