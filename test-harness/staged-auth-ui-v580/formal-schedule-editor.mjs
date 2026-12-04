@@ -301,37 +301,135 @@ export async function prepareScheduleDeletion({scope,intent,row,isCurrent,review
 
 // The saved record, not the editable text field, identifies this deletion.
 // An approval is valid only for the exact reviewed command and active scope.
-export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,confirmDeletion}){
+const taskDeleteScopeKeys=['status','uid','roomId','role','displayName','canWriteShared'];
+export async function readTaskDeletionImpact({scope,intent,row,isCurrent,reviewTaskDeletion}){
   try{
     if(scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId))return {status:'forbidden'};
     if(typeof isCurrent!=='function'||!isCurrent())return {status:'stale'};
     const shape=(value,keys)=>exact(value,keys)&&Reflect.ownKeys(value).length===keys.length;
     if(!row||!/^formalTask_[0-9a-f]{64}$/.test(row.id)||!revision(row.revision)||!text(row.title,120)||!row.title.trim()||
       !['未着手','対応中','確認待ち','保留','完了'].includes(row.lifecycleStatus)||!shape(intent,['kind','requestId','taskKey','expectedRevision'])||intent.kind!=='delete'||intent.taskKey!==row.id||intent.expectedRevision!==row.revision||typeof intent.requestId!=='string'||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(intent.requestId)||['constructor','prototype','__proto__'].includes(intent.requestId))return {status:'invalid-request'};
-    if(typeof reviewTaskDeletion!=='function'||typeof confirmDeletion!=='function')return {status:'unavailable'};
+    if(typeof reviewTaskDeletion!=='function')return {status:'unavailable'};
     const command=Object.freeze({...intent}),savedTitle=row.title;
+    const capturedScope=Object.freeze(Object.fromEntries(taskDeleteScopeKeys.map(k=>[k,scope[k]])));
     const response=await reviewTaskDeletion(scope,command,isCurrent);
     if(!isCurrent())return {status:'stale'};
     if(response?.status!=='ok')return shape(response,['status'])&&['conflict','unreviewed','forbidden','unauthenticated','unavailable','invalid-request'].includes(response.status)?{status:response.status}:{status:'unavailable'};
     const review=response.review;
     if(!shape(response,['status','review'])||!shape(review,['status','task','schedules','confirmation'])||review.status!=='eligible'||!shape(review.task,['id','title','revision'])||review.task.id!==command.taskKey||review.task.revision!==command.expectedRevision||typeof review.confirmation!=='string'||! /^[0-9a-f]{64}$/.test(review.confirmation))return {status:'unavailable'};
     if(review.task.title!==savedTitle)return {status:'conflict'};
-    // Same conservative native-dialog bound as the overlap review. Never
-    // truncate the list and accept an impact the operator has not seen.
+    // Match the trusted server's maximum without truncating any review.
     const rows=review.schedules;
-    if(!Array.isArray(rows)||rows.length>20||Reflect.ownKeys(rows).length!==rows.length+1)return {status:'unreviewed'};
-    const lines=[];let previous='';
+    if(!Array.isArray(rows)||rows.length>50||Reflect.ownKeys(rows).length!==rows.length+1)return {status:'unreviewed'};
+    const schedules=[];let previous='';
     for(const item of rows){
       if(!shape(item,['id','title','startAt','endAt','revision'])||!key(item.id)||item.id<=previous||!revision(item.revision)||!text(item.title,80)||!item.title.trim())return {status:'unreviewed'};
       const from=scheduleUtcToJapanInput(item.startAt),to=scheduleUtcToJapanInput(item.endAt);
       if(!from||!to||from>=to)return {status:'unreviewed'};
       previous=item.id;
-      lines.push(JSON.stringify(item.title)+'\n'+from.replace('T',' ')+' - '+to.replace('T',' ')+' JST');
+      schedules.push(Object.freeze({title:item.title,startLocal:from,endLocal:to}));
     }
-    const message='以下の保存済みタスクを削除しますか？\n\n'+JSON.stringify(savedTitle)+'\n\n関連付けを解除する予定：'+rows.length+'件\n'+lines.join('\n\n')+'\n\n予定自体は削除しません。未保存の編集内容は反映されません。';
-    if(message.length>3500)return {status:'unreviewed'};
-    const approval=review.confirmation,accepted=confirmDeletion(message);
-    if(!isCurrent())return {status:'stale'};
-    return accepted===true?{status:'ready',intent:Object.freeze({...command,scheduleUnlinkApproval:approval})}:{status:'cancelled'};
+    const impact=Object.freeze({title:savedTitle,schedules:Object.freeze(schedules)});
+    return Object.freeze({status:'reviewed',scope:capturedScope,command,confirmation:review.confirmation,impact});
   }catch{return {status:'unavailable'};}
+}
+// A lengthy interactive review can span an ordinary same-account recheck.
+// After consent, re-read under the current verified generation and require
+// the original digest and display data; never generate a replacement approval.
+export async function reconfirmTaskDeletion({reviewed,scope,row,isCurrent,reviewTaskDeletion}){
+  try{
+    if(reviewed?.status!=='reviewed'||!scope||!taskDeleteScopeKeys.every(k=>scope[k]===reviewed.scope?.[k]))return {status:'stale'};
+    const fresh=await readTaskDeletionImpact({scope,intent:reviewed.command,row,isCurrent,reviewTaskDeletion});
+    if(fresh.status!=='reviewed')return fresh;
+    if(fresh.confirmation!==reviewed.confirmation||JSON.stringify(fresh.impact)!==JSON.stringify(reviewed.impact))return {status:'conflict'};
+    if(!isCurrent())return {status:'stale'};
+    return {status:'ready',intent:Object.freeze({...reviewed.command,scheduleUnlinkApproval:reviewed.confirmation})};
+  }catch{return {status:'unavailable'};}
+}
+// Keep the existing synchronous native confirmation until its scrollable
+// replacement has been integrated and verified. Both use one review parser.
+export async function prepareTaskDeletion({scope,intent,row,isCurrent,reviewTaskDeletion,confirmDeletion}){
+  try{
+    if(typeof confirmDeletion!=='function')return {status:'unavailable'};
+    const reviewed=await readTaskDeletionImpact({scope,intent,row,isCurrent,reviewTaskDeletion});
+    if(reviewed.status!=='reviewed')return reviewed;
+    const {title,schedules}=reviewed.impact;
+    if(schedules.length>20)return {status:'unreviewed'};
+    const lines=schedules.map(item=>JSON.stringify(item.title)+'\n'+item.startLocal.replace('T',' ')+' - '+item.endLocal.replace('T',' ')+' JST');
+    const message='以下の保存済みタスクを削除しますか？\n\n'+JSON.stringify(title)+'\n\n関連付けを解除する予定：'+schedules.length+'件\n'+lines.join('\n\n')+'\n\n予定自体は削除しません。未保存の編集内容は反映されません。';
+    if(message.length>3500)return {status:'unreviewed'};
+    if(!isCurrent())return {status:'stale'};
+    const accepted=confirmDeletion(message);
+    if(!isCurrent())return {status:'stale'};
+    return accepted===true?{status:'ready',intent:Object.freeze({...reviewed.command,scheduleUnlinkApproval:reviewed.confirmation})}:{status:'cancelled'};
+  }catch{return {status:'unavailable'};}
+}
+
+// A scrollable, native confirmation view. The caller must still renew the
+// exact server review before writing. No operation ID or approval is rendered.
+export function createTaskDeletionDialog(document){
+  let active=null;
+  const make=(tag,id,content)=>{const element=document.createElement(tag);if(id)element.id=id;if(content!==undefined)element.textContent=content;return element;};
+  const same=(a,b)=>a&&b&&taskDeleteScopeKeys.every(k=>a[k]===b[k]);
+  function detach(entry,remember){
+    const dialog=entry.dialog;entry.dialog=null;
+    if(!dialog)return;
+    if(remember){entry.scroll=dialog.querySelector('#formalTaskDeleteList')?.scrollTop??0;entry.outerScroll=dialog.scrollTop;}
+    if(dialog.open)dialog.close();
+    dialog.replaceChildren();dialog.remove();
+  }
+  function finish(entry,accepted){
+    if(active!==entry)return;
+    active=null;detach(entry,false);entry.impact=null;entry.scope=null;entry.resolve(accepted===true);
+  }
+  function mount(entry){
+    try{
+      const dialog=make('dialog','formalTaskDeleteDialog');
+      if(typeof dialog.showModal!=='function')throw Error('Modal unavailable');
+      dialog.className='task-deletion-dialog';dialog.setAttribute('aria-labelledby','formalTaskDeleteTitle');dialog.setAttribute('aria-describedby','formalTaskDeleteWarning');
+      const title=make('h1','formalTaskDeleteTitle','タスク削除の確認'),target=make('p','formalTaskDeleteTarget',entry.impact.title);
+      target.className='task-deletion-target';
+      const count=make('h2','formalTaskDeleteCount','関連付けを解除する予定：'+entry.impact.schedules.length+'件');
+      const list=make('ol','formalTaskDeleteList');list.className='task-deletion-list';list.setAttribute('aria-labelledby',count.id);
+      if(entry.impact.schedules.length)list.tabIndex=0;else list.hidden=true;
+      for(const item of entry.impact.schedules){
+        const li=make('li'),name=make('strong',null,item.title),time=make('span',null,item.startLocal.replace('T',' ')+' ～ '+item.endLocal.replace('T',' ')+' JST');
+        li.append(name,time);list.append(li);
+      }
+      const warning=make('p','formalTaskDeleteWarning','予定自体は削除しません。未保存の編集内容は反映されません。');warning.className='hint';
+      const form=make('form');form.method='dialog';form.className='task-deletion-actions';
+      const cancel=make('button','formalTaskDeleteCancel','キャンセル'),accept=make('button','formalTaskDeleteAccept','削除する');
+      cancel.type=accept.type='submit';cancel.value='cancel';cancel.autofocus=true;accept.value='delete';accept.className='task-deletion-danger';form.append(cancel,accept);
+      dialog.append(title,target,count,list,warning,form);entry.dialog=dialog;
+      dialog.addEventListener('close',()=>{
+        if(active!==entry||entry.dialog!==dialog)return;
+        const accepted=dialog.returnValue==='delete';dialog.returnValue='';finish(entry,accepted);
+      },{once:true});
+      document.body.append(dialog);dialog.showModal();list.scrollTop=entry.scroll;dialog.scrollTop=entry.outerScroll;
+    }catch{finish(entry,false);}
+  }
+  function request(impact,scope){
+    try{
+      if(active||scope?.status!=='bound'||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role)||!key(scope.uid)||!key(scope.roomId)||!exact(impact,['title','schedules'])||!text(impact.title,120)||!impact.title.trim())return Promise.resolve(false);
+      const rows=impact.schedules;
+      if(!Array.isArray(rows)||rows.length>50||Reflect.ownKeys(rows).length!==rows.length+1)return Promise.resolve(false);
+      const schedules=[];
+      for(const row of rows){
+        if(!exact(row,['title','startLocal','endLocal'])||!text(row.title,80)||!row.title.trim()||!scheduleJapanInputToUtc(row.startLocal)||!scheduleJapanInputToUtc(row.endLocal)||row.startLocal>=row.endLocal)return Promise.resolve(false);
+        schedules.push(Object.freeze({title:row.title,startLocal:row.startLocal,endLocal:row.endLocal}));
+      }
+      const view=Object.freeze({title:impact.title,schedules:Object.freeze(schedules)}),captured=Object.freeze(Object.fromEntries(taskDeleteScopeKeys.map(k=>[k,scope[k]])));
+      return new Promise(resolve=>{const entry={impact:view,scope:captured,resolve,dialog:null,scroll:0,outerScroll:0};active=entry;mount(entry);});
+    }catch{return Promise.resolve(false);}
+  }
+  function sync(scope,ready){
+    const entry=active;if(!entry)return;
+    if(scope?.status!=='bound'){
+      if(scope?.reason==='checking')detach(entry,true);else finish(entry,false);
+      return;
+    }
+    if(!same(entry.scope,scope)){finish(entry,false);return;}
+    if(!ready)detach(entry,true);else if(!entry.dialog)mount(entry);
+  }
+  return Object.freeze({request,sync,cancel:()=>{if(active)finish(active,false);}});
 }
