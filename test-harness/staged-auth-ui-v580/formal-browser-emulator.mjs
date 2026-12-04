@@ -205,6 +205,51 @@ try{
     assert.equal((await scheduleRef.child(linked.id).get()).val(),null);assert.equal((await tombstoneRef.child(linked.id).get()).val(),4);
     assert.deepEqual((await scheduleRoom.child('shared/tasks/sample').get()).val(),taskBeforeRelation);
     console.log('FORMAL_ORIGIN_SCHEDULE_RELATION_BROWSER_EMULATOR_PASSED: demo only');
+    // Actual full task editor and one composite write. Keep all synthetic
+    // shared/operation data isolated, including the new task receipt.
+    const compositeBrowserBefore=(await scheduleRoom.get()).val();
+    try{
+      await expect(edit('formalScheduleSelect')).toBeEnabled({timeout:15000});await edit('formalScheduleSelect').selectOption('sample-schedule');
+      await expect(edit('formalScheduleTaskAdd')).toBeEnabled();await edit('formalScheduleTaskAdd').click();
+      await expect(edit('formalTaskFromScheduleAssignee')).toHaveValue('職員A',{timeout:15000});
+      await expect(edit('formalTaskFromScheduleCategory')).toHaveValue('会議');
+      await expect(edit('formalTaskFromScheduleDueDate')).toHaveValue('2026-12-03');await expect(edit('formalTaskFromScheduleDueTime')).toHaveValue('09:00');
+      assert.ok((await edit('formalEditDetail').inputValue()).includes(changed.memo));
+      reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
+      await expect(edit('formalEditForm')).toBeHidden({timeout:15000});assert.deepEqual((await scheduleRoom.get()).val(),compositeBrowserBefore);
+      await expect(edit('formalScheduleTaskAdd')).toBeEnabled({timeout:15000});await edit('formalScheduleTaskAdd').click();
+      await expect(edit('formalTaskFromScheduleAssignee')).toBeEnabled({timeout:15000});
+      await edit('formalEditText').fill('Synthetic preparation task');
+      await edit('formalTaskFromScheduleAssignee').selectOption('職員B');await edit('formalTaskFromSchedulePriority').selectOption('高');
+      await edit('formalTaskFromScheduleTagAdd').click();await reopened.locator('[data-task-seed-tag]').last().fill('Synthetic tag');
+      await reopened.locator('[data-task-seed-check-done]').first().check();await edit('formalTaskFromSchedulePinned').check();
+      const commands=[],answers=[],routeName='**/formal/task-lifecycle';
+      const loseCompositeAck=async route=>{
+        const command=route.request().postDataJSON();commands.push(command);
+        const response=await route.fetch({maxRedirects:0,timeout:10000});const answer=await response.json();answers.push({code:response.status(),answer});
+        if(commands.length===1)await route.fulfill({status:503,contentType:'application/json',headers:{'cache-control':'no-store'},body:JSON.stringify({status:'indeterminate',retrySameRequestId:true})});
+        else await route.fulfill({response});
+      };
+      await reopened.route(routeName,loseCompositeAck);
+      try{
+        await edit('formalEditSave').click();
+        await expect(edit('formalEditStatus')).toContainText('未確認',{timeout:15000});
+        assert.equal(commands.length,1);assert.equal(answers.length,1);assert.equal(answers[0].code,200);assert.equal(answers[0].answer.status,'applied');
+        const taskId=answers[0].answer.taskKey;
+        assert.equal(answers[0].answer.scheduleId,'sample-schedule');assert.equal(answers[0].answer.scheduleRevision,changed.revision+1);
+        const beforeRetry=(await scheduleRoom.get()).val(),saved=beforeRetry.shared.tasks[taskId],source=beforeRetry.shared.schedules['sample-schedule'];
+        assert.equal(saved.title,'Synthetic preparation task');assert.equal(saved.assignee,'職員B');assert.equal(saved.priority,'高');assert.equal(saved.pinned,true);
+        assert.equal(saved.dueDate,'2026-12-03');assert.equal(saved.dueTime,'09:00');assert.deepEqual(saved.tags,['予定関連','Synthetic tag']);
+        assert.equal(saved.checklist[0].done,true);assert.equal(saved.checklist.length,4);assert.equal(source.relatedTaskId,taskId);assert.equal(source.revision,changed.revision+1);
+        assert.deepEqual(beforeRetry.shared.tasks.sample,compositeBrowserBefore.shared.tasks.sample);assert.deepEqual(beforeRetry.personal,compositeBrowserBefore.personal);
+        await expect(edit('formalEditSave')).toBeEnabled({timeout:15000});await edit('formalEditSave').click();
+        await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+        assert.equal(commands.length,2);assert.deepEqual(commands[1],commands[0]);assert.deepEqual(answers[1],{code:200,answer:{...answers[0].answer,status:'already-applied'}});
+        assert.deepEqual((await scheduleRoom.get()).val(),beforeRetry);
+        await expect(edit('formalTasks')).toContainText('Synthetic preparation task',{timeout:15000});await expect(edit('formalScheduleTaskAdd')).toBeDisabled();
+        console.log('FORMAL_ORIGIN_SCHEDULE_TASK_CREATE_BROWSER_EMULATOR_PASSED: demo only');
+      }finally{await reopened.unroute(routeName,loseCompositeAck);}
+    }finally{await scheduleRoom.set(compositeBrowserBefore);}
   }finally{
     try{await scheduleRef.set(originalSchedules);await receiptRef.set(originalReceipts);await tombstoneRef.set(originalTombstones);await metaRef.set(originalMeta);}finally{await deleteApp(scheduleApp);}
   }
