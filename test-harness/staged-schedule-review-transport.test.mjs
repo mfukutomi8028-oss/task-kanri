@@ -62,3 +62,17 @@ test('deletion review fails closed on malformed response or lost read and preser
  for(const [status,code] of [['conflict',409],['forbidden',403],['unauthenticated',401],['invalid-request',400],['unavailable',503]]){f.reply({status},code);assert.deepEqual(await f.inspectDeletion(deletion),{status});}
  f.reply({status:'conflict'},200);assert.deepEqual(await f.inspectDeletion(deletion),unavailable);f.reply({status:'conflict',detail:'private'},409);assert.deepEqual(await f.inspectDeletion(deletion),unavailable);f.fail();assert.deepEqual(await f.inspectDeletion(deletion),unavailable);
 });
+
+test('relation review captures exact nested selection and rejects malformed relation before dispatch',async()=>{
+ const f=fixture(),relation={taskId:'task-a',expectedTaskRevision:4},draft={...command,relation};f.reply({status:'ok',scope,review:{status:'clear',conflicts:[]}});f.afterToken(()=>{relation.taskId='tampered';});assert.deepEqual(await f.inspect(draft),{status:'ok',review:{status:'clear',conflicts:[]}});assert.equal(f.requests[0].body,JSON.stringify({...command,relation:{taskId:'task-a',expectedTaskRevision:4}}));
+ for(const bad of [null,{},[],{taskId:'../bad',expectedTaskRevision:4},{taskId:'task-a',expectedTaskRevision:null},{taskId:'',expectedTaskRevision:4},{taskId:'task-a',expectedTaskRevision:4,extra:undefined},{taskId:'task-a',expectedTaskRevision:-1}])assert.deepEqual(await f.inspect({...command,relation:bad}),unavailable);
+ assert.equal(f.requests.length,1);
+});
+test('relation-bearing write is validated before token or network and supports explicit unlink',async()=>{
+ const calls=[],auth={currentUser:{uid:'alice',isAnonymous:false}};
+ const transport=createFormalBoardTransport({auth,sdk:{getIdTokenResult:async()=>{calls.push('token');return {token:'synthetic',signInProvider:'password',claims:{sub:'alice',email_verified:true}};}},guard:{isPending:()=>false},roomId:'room-a',fetcher:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return new Response(JSON.stringify({status:'applied',scheduleId:'old',revision:5}),{status:200});}});
+ const update={...command,kind:'update',scheduleId:'old',expectedRevision:4};
+ for(const bad of [null,{taskId:'other',expectedTaskRevision:null},{taskId:'',expectedTaskRevision:0},{taskId:'task-a',expectedTaskRevision:4,uid:undefined}])assert.deepEqual(await transport.writeBoard(scope,'schedule-write',{...update,relation:bad},()=>true),unavailable);
+ assert.deepEqual(await transport.writeBoard(scope,'schedule-write',{kind:'delete',requestId:'d',scheduleId:'old',expectedRevision:4,relation:{taskId:'',expectedTaskRevision:null}},()=>true),unavailable);assert.deepEqual(calls,[]);
+ const unlink={...update,relation:{taskId:'',expectedTaskRevision:null}};assert.deepEqual(await transport.writeBoard(scope,'schedule-write',unlink,()=>true),{status:'applied',scheduleId:'old',revision:5});assert.deepEqual(calls,['token',['/formal/schedule-write',unlink]]);
+});
