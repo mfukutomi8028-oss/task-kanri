@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dispatchFormalPreviewRequest as dispatch} from './staged-auth-ui-v580/formal-preview-http.mjs';
+import {createFormalBoardTransport} from './staged-auth-ui-v580/formal-board-transport.mjs';
 import {handleRoomTaskLifecycle as task,handleRoomScheduleWrite as schedule,handleRoomKnowledgeWrite as knowledge,handleRoomTaskDeletionV2 as mixed} from '../security/room-promotion-request-v572.mjs';
 const origin='http://127.0.0.1:54321',project='demo-task-kanri-v568',roomId='room-a',now=1796263200000;
 const scope={uid:'alice',roomId,role:'editor',displayName:'Alice',canWriteShared:true};
@@ -87,4 +88,28 @@ test('knowledge route admits valid multi-byte content above ordinary limit witho
  const content={...values,summary:'\u8a66'.repeat(2000),symptom:'\u8a66'.repeat(2000),action:'\u8a66'.repeat(2000),checkpoint:'\u8a66'.repeat(8192)};
  const command={kind:'create',requestId:'largeKnowledge',taskKey:t.taskKey,expectedTaskRevision:1,values:content};assert.ok(Buffer.byteLength(JSON.stringify(command))>16384);expect(await f.call('knowledge-write',command),200);
  expect(await f.call('task-lifecycle',command),400,{status:'invalid-request'});
+});
+test('legacy sample schedule prevents unreviewed overlap and isolated synthetic fixture permits the exact retry',async()=>{
+ const f=fixture(),t=expect(await f.call('task-lifecycle',{kind:'create',requestId:'httpMixedTask',title:'Synthetic HTTP task',description:'Task body not projected'}),200);
+ f.state().shared.schedules['sample-schedule']={id:'sample-schedule',title:'\u67b6\u7a7a\u306e\u4e88\u5b9a',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',revision:1};
+ const command={kind:'create',requestId:'httpMixedSchedule',title:'Synthetic HTTP retained schedule',startAt:'2027-02-02T00:00:00.000Z',endAt:'2027-02-02T01:00:00.000Z',location:'Demo',memo:'Schedule body not projected',relation:{taskId:t.taskKey,expectedTaskRevision:1}};
+ const before=structuredClone(f.state());expect(await f.call('schedule-write',command),409,{status:'conflict'});assert.deepEqual(f.state(),before);
+ delete f.state().shared.schedules['sample-schedule'];const saved=expect(await f.call('schedule-write',command),200);assert.equal(saved.revision,1);assert.equal(f.state().shared.schedules[saved.scheduleId].relatedTaskId,t.taskKey);
+});
+test('browser transport interoperates with the real dispatcher through mixed deletion and exact lost ACK retry',async()=>{
+ const f=await setup(),user={uid:'alice',isAnonymous:false},isCurrent=()=>true;
+ const calls=[];
+ const transport=createFormalBoardTransport({auth:{currentUser:user},sdk:{async getIdTokenResult(){return {signInProvider:'password',claims:{sub:user.uid,email_verified:true},token:auth.slice(7)};}},guard:{isPending:()=>false},roomId,fetcher:async(path,options)=>{
+  assert.equal(options.credentials,'omit');assert.equal(options.cache,'no-store');
+  const command=JSON.parse(options.body);calls.push({path,command});
+  const response=await f.call(path.slice('/formal/'.length),command,{authorizationHeader:options.headers.authorization});
+  return {status:response.code,json:async()=>JSON.parse(response.body)};
+ }});
+ const updated={...f.edit,requestId:'browserEdit',expectedTaskRevision:3,expectedKnowledgeRevision:2,values:{...values,title:'Browser updated guide'}};
+ assert.deepEqual(await transport.writeKnowledge(scope,updated,isCurrent),{status:'applied',taskKey:f.taskKey,taskRevision:4,knowledgeId:f.knowledgeId,knowledgeRevision:3});
+ const plain={...f.plain,expectedRevision:4};const reviewed=await transport.reviewTaskDeletionV2(scope,plain,isCurrent);
+ assert.equal(reviewed.status,'ok');assert.deepEqual(reviewed.review.knowledge,[{id:f.knowledgeId,title:'Browser updated guide',revision:3}]);
+ f.lose(true);assert.deepEqual(await transport.writeReviewedTaskDeletionV2(scope,reviewed.review,isCurrent),{status:'indeterminate',retrySameRequestId:true});f.lose(false);
+ const saved=structuredClone(f.state());assert.deepEqual(await transport.writeReviewedTaskDeletionV2(scope,reviewed.review,isCurrent),{status:'already-applied',taskKey:f.taskKey,revision:6});
+ assert.deepEqual(calls.at(-1),calls.at(-2));assert.deepEqual(f.state(),saved);assert.equal(Object.hasOwn(saved.shared.tasks,f.taskKey),false);assert.equal(Object.hasOwn(saved.shared.knowledge,f.knowledgeId),false);assert.equal(saved.shared.schedules[f.scheduleId].relatedTaskId,'');
 });

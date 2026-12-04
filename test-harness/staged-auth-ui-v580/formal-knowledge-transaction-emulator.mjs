@@ -73,7 +73,16 @@ export async function verifyFormalKnowledgeHttp({room,send,alice,bob}){
  try{
   const task=await send('task-lifecycle',alice,{kind:'create',requestId:'httpMixedTask',title:'Synthetic HTTP task',description:'Task body not projected'},200),taskKey=task.taskKey;
   const event={title:'Synthetic HTTP retained schedule',startAt:'2027-02-02T00:00:00.000Z',endAt:'2027-02-02T01:00:00.000Z',location:'Demo',memo:'Schedule body not projected'};
-  const schedule=await send('schedule-write',alice,{kind:'create',requestId:'httpMixedSchedule',...event,relation:{taskId:taskKey,expectedTaskRevision:1}},200),scheduleId=schedule.scheduleId;
+  const scheduleCommand={kind:'create',requestId:'httpMixedSchedule',...event,relation:{taskId:taskKey,expectedTaskRevision:1}};
+  // The seeded legacy sample has no reviewed assignee/time format. Preserve
+  // the real safety refusal, then isolate just that synthetic fixture.
+  const sample=room.child('shared/schedules/sample-schedule'),sampleRow=(await sample.get()).val();
+  assert.deepEqual(sampleRow,{id:'sample-schedule',title:'\u67b6\u7a7a\u306e\u4e88\u5b9a',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',revision:1});
+  const withLegacy=(await room.get()).val();
+  assert.deepEqual(await send('schedule-write',alice,scheduleCommand,409),{status:'conflict'});
+  assert.deepEqual((await room.get()).val(),withLegacy);
+  await sample.remove(); // The existing finally restores the whole synthetic baseline.
+  const schedule=await send('schedule-write',alice,scheduleCommand,200),scheduleId=schedule.scheduleId;
   const values={title:'Synthetic HTTP knowledge',summary:'Knowledge body not projected',symptom:'Issue',action:'Fix',checkpoint:''};
   const create={kind:'create',requestId:'httpMixedKnowledge',taskKey,expectedTaskRevision:1,values};
   assert.deepEqual(await send('knowledge-write',bob,create,403),{status:'forbidden'});

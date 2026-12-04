@@ -91,19 +91,58 @@ function taskDeletionCommandValid(intent,approved){
   return wireRecord(intent,['kind','requestId','taskKey','expectedRevision',...(approved?['scheduleUnlinkApproval']:[])])&&intent.kind==='delete'&&stickyRequestId(intent.requestId)&&scheduleKey(intent.taskKey)&&scheduleRevision(intent.expectedRevision)&&
     (!approved||typeof intent.scheduleUnlinkApproval==='string'&&/^[0-9a-f]{64}$/.test(intent.scheduleUnlinkApproval));
 }
-function taskDeletionReadResult(body,scope,intent){
+function taskDeletionReadResult(body,scope,intent,mixed=false){
   if(body?.status!=='ok')return exact(body,['status'])&&readStatuses.has(body.status)?body:unavailable();
   if(!exact(body,['status','scope','review'])||!exact(body.scope,scopeKeys)||scopeKeys.some(key=>body.scope[key]!==scope[key]))return unavailable();
   const value=body.review,task=value?.task;
   const title=(text,max)=>typeof text==='string'&&text.length<=max&&text.trim().length>0;
-  if(!exact(value,['status','task','schedules','confirmation'])||value.status!=='eligible'||typeof value.confirmation!=='string'||!/^[0-9a-f]{64}$/.test(value.confirmation)||
+  if(!exact(value,['status','task','schedules','confirmation',...(mixed?['knowledge']:[])])||value.status!=='eligible'||typeof value.confirmation!=='string'||!/^[0-9a-f]{64}$/.test(value.confirmation)||
     !exact(task,['id','title','revision'])||task.id!==intent.taskKey||task.revision!==intent.expectedRevision||!title(task.title,120)||
     !denseList(value.schedules,50)||!value.schedules.every((row,i)=>exact(row,['id','title','startAt','endAt','revision'])&&scheduleKey(row.id)&&(!i||value.schedules[i-1].id<row.id)&&scheduleRevision(row.revision)&&title(row.title,80)&&scheduleInstant(row.startAt)&&scheduleInstant(row.endAt)&&row.startAt<row.endAt))return unavailable();
+  if(mixed&&(!denseList(value.knowledge,1)||!value.knowledge.every(row=>wireRecord(row,['id','title','revision'])&&formalKnowledgeKey(row.id)&&knowledgeLabel(row.title,120)&&knowledgeRevision(row.revision))||!Number.isSafeInteger(intent.expectedRevision+1+value.knowledge.length)))return unavailable();
   return {status:'ok',review:value};
 }
 function approvedTaskDeletionResult(intent,result){
   if(['applied','already-applied','updated'].includes(result?.status))return lifecycleResult(intent,result);
   return exact(result,['status'])&&statuses.has(result.status)&&result.status!=='indeterminate'||exact(result,['status','retrySameRequestId'])&&result.status==='indeterminate'&&result.retrySameRequestId===true?result:unknown();
+}
+// New commands are captured before async auth; keep the trusted server as the
+// authority for provenance, dependencies, and mutation. Browser-side checks
+// prevent accidental malformed requests and false success on invalid replies.
+const formalTaskKey=value=>typeof value==='string'&&/^formalTask_[0-9a-f]{64}$/.test(value);
+const formalKnowledgeKey=value=>typeof value==='string'&&/^formalKnowledge_[0-9a-f]{64}$/.test(value);
+const knowledgeRevision=value=>Number.isSafeInteger(value)&&value>0&&value<Number.MAX_SAFE_INTEGER;
+const knowledgeBody=(value,max)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\uD800-\uDFFF]/u.test(value);
+const knowledgeLabel=(value,max)=>knowledgeBody(value,max)&&value.length>0&&value.trim()===value&&!/[\t\r\n\u2028\u2029]/u.test(value);
+const knowledgeFields=['title','summary','symptom','action','checkpoint'];
+function validKnowledgeCommand(intent){
+  if(!intent||!['create','edit','unlink'].includes(intent.kind))return false;
+  const creating=intent.kind==='create',unlinking=intent.kind==='unlink';
+  const keys=['kind','requestId','taskKey','expectedTaskRevision',...(creating?[]:['knowledgeId','expectedKnowledgeRevision']),...(unlinking?[]:['values'])];
+  if(!wireRecord(intent,keys)||!stickyRequestId(intent.requestId)||!formalTaskKey(intent.taskKey)||!knowledgeRevision(intent.expectedTaskRevision)||!creating&&(!formalKnowledgeKey(intent.knowledgeId)||!knowledgeRevision(intent.expectedKnowledgeRevision)))return false;
+  const v=intent.values;
+  return unlinking||wireRecord(v,knowledgeFields)&&knowledgeLabel(v.title,120)&&knowledgeBody(v.summary,2000)&&knowledgeBody(v.symptom,2000)&&knowledgeBody(v.action,2000)&&knowledgeBody(v.checkpoint,8192);
+}
+function captureKnowledgeScope(scope){
+  if(!scope||!stickyRequestId(scope.uid)||!stickyRequestId(scope.roomId)||!knowledgeLabel(scope.displayName,64)||!['editor','admin'].includes(scope.role)||scope.canWriteShared!==true)return null;
+  return Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+}
+const sameKnowledgeScope=(a,b)=>Boolean(a&&b&&scopeKeys.every(key=>a[key]===b[key]));
+const validMixedReviewCommand=intent=>taskDeletionCommandValid(intent,false)&&formalTaskKey(intent.taskKey)&&knowledgeRevision(intent.expectedRevision);
+const validWriteError=result=>exact(result,['status'])&&['invalid-request','unauthenticated','forbidden','conflict','unavailable'].includes(result.status)||exact(result,['status','retrySameRequestId'])&&result.status==='indeterminate'&&result.retrySameRequestId===true;
+async function knowledgeWriteResult(scope,intent,result){
+  if(!['applied','already-applied'].includes(result?.status))return validWriteError(result)?result:unknown();
+  const creating=intent.kind==='create';
+  if(!wireRecord(result,['status','taskKey','taskRevision','knowledgeId','knowledgeRevision'])||result.taskKey!==intent.taskKey||result.taskRevision!==intent.expectedTaskRevision+1||result.knowledgeRevision!==(creating?1:intent.expectedKnowledgeRevision+1))return unknown();
+  const expected=creating?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
+  return result.knowledgeId===expected?result:unknown();
+}
+function mixedWriteResult(intent,expectedRevision,result){
+  if(!['applied','already-applied'].includes(result?.status))return validWriteError(result)?result:unknown();
+  return wireRecord(result,['status','taskKey','revision'])&&result.taskKey===intent.taskKey&&result.revision===expectedRevision?result:unknown();
+}
+function freezeMixedReview(value){
+  return Object.freeze({...value,task:Object.freeze({...value.task}),schedules:Object.freeze(value.schedules.map(row=>Object.freeze({...row}))),knowledge:Object.freeze(value.knowledge.map(row=>Object.freeze({...row})))});
 }
 export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}={}){
   async function request(path,token,intent,scheduleRead=false){
@@ -168,8 +207,67 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       return isCurrent()&&userFor(scope)===user?taskDeletionReadResult(body,scope,intent):unavailable();
     }catch{return unavailable();}
   }
+  // In-memory only, keyed by the exact immutable review handed to the UI.
+  // No raw approval is accepted from the caller, no token is retained, and
+  // a copied/forged review is not usable. The server still rechecks consent.
+  const mixedReviews=new WeakMap();
+  async function reviewTaskDeletionV2(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validMixedReviewCommand(intent))return unavailable();
+      scope=captureKnowledgeScope(scope);if(!scope)return unavailable();
+      intent=JSON.parse(JSON.stringify(intent));if(!validMixedReviewCommand(intent))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      const body=await request('/formal/task-delete-review-v2',token,intent,true);
+      if(!isCurrent()||userFor(scope)!==user)return unavailable();
+      const checked=taskDeletionReadResult(body,scope,intent,true);
+      if(checked.status!=='ok')return checked;
+      const review=freezeMixedReview(checked.review);
+      mixedReviews.set(review,{scope,user,isCurrent,intent:Object.freeze({...intent,effectsApproval:review.confirmation}),expectedRevision:intent.expectedRevision+1+review.knowledge.length,pending:false});
+      return {status:'ok',review};
+    }catch{return unavailable();}
+  }
+  async function writeReviewedTaskDeletionV2(scope,review,isCurrent){
+    let entry,dispatched=false,locked=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!review||typeof review!=='object')return unavailable();
+      scope=captureKnowledgeScope(scope);entry=mixedReviews.get(review);
+      if(!entry||entry.pending||!sameKnowledgeScope(scope,entry.scope)||!entry.isCurrent()||userFor(scope)!==entry.user)return unavailable();
+      entry.pending=true;locked=true;
+      const current=()=>isCurrent()&&entry.isCurrent()&&userFor(scope)===entry.user;
+      const token=await credentialFor(entry.user,scope);
+      if(!token||!current())return unavailable();
+      dispatched=true;
+      const result=await request('/formal/task-delete-v2',token,entry.intent);
+      if(!current())return unknown();
+      return mixedWriteResult(entry.intent,entry.expectedRevision,result);
+    }catch{return dispatched?unknown():unavailable();}
+    finally{if(locked)entry.pending=false;}
+  }
+  async function writeKnowledge(scope,intent,isCurrent){
+    let dispatched=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validKnowledgeCommand(intent))return unavailable();
+      scope=captureKnowledgeScope(scope);if(!scope)return unavailable();
+      const encoded=JSON.stringify(intent);
+      if(new TextEncoder().encode(encoded).length>131072)return unavailable();
+      intent=JSON.parse(encoded);if(!validKnowledgeCommand(intent))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      dispatched=true;
+      const result=await request('/formal/knowledge-write',token,intent);
+      if(!isCurrent()||userFor(scope)!==user)return unknown();
+      const checked=await knowledgeWriteResult(scope,intent,result);
+      return isCurrent()&&userFor(scope)===user?checked:unknown();
+    }catch{return dispatched?unknown():unavailable();}
+  }
   return Object.freeze({
     reviewTaskDeletion,
+    reviewTaskDeletionV2,
+    writeReviewedTaskDeletionV2,
+    writeKnowledge,
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
     reviewScheduleDeletion:(scope,intent,isCurrent)=>readSchedule(scope,intent,isCurrent,true),
