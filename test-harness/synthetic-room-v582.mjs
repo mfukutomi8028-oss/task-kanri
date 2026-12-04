@@ -116,3 +116,14 @@ export function syntheticCurrentSchemaRoomV582(){
   };
   return r;
 }
+
+// Actual Classic nonrecurring normalization writes these inactive defaults.
+// RTDB omits the empty selectedDates array. The old records have no formal
+// creation receipt, and retain their original IDs and links.
+export const syntheticOrdinaryRuleV582=()=>({interval:1,weekdays:[3],nth:'4',weekday:3,monthDay:25,anchorDate:'',occurrenceDate:'',seriesId:'',endMode:'count',count:4,endDate:'',generatedCount:0});
+export function syntheticOrdinaryMutationRoomV582(){
+ const r=syntheticCurrentSchemaRoomV582();
+ r.tasks.ordinaryLegacy={id:'ordinaryLegacy',title:'Synthetic ordinary task',description:'Keep original body',revision:0,status:'\u5bfe\u5fdc\u4e2d',recurrence:'none',recurrenceRule:syntheticOrdinaryRuleV582(),recurringParentId:'',nextRecurringTaskId:'',createdBy:'\u8077\u54e1A',createdAt:1795572000000,updatedBy:'\u8077\u54e1A',updatedAt:1795572000000,completedAt:0,completedMemo:'',knowledgeId:'',history:[{id:'oldActivity',author:'\u8077\u54e1A',text:'Original activity',createdAt:1795572000000}],futureExtension:{preserve:'original'}};
+ r.schedules.ordinarySchedule={...r.schedules.scheduleA,id:'ordinarySchedule',title:'Synthetic ordinary schedule',recurrenceSeriesId:'',recurrenceDate:'',relatedTaskId:'ordinaryLegacy',revision:0};
+ return r;
+}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareSyntheticLosslessDraftV582,verifySyntheticPersistedRoundTripV582} from '../security/classic-lossless-schema-v576.mjs';
-import {syntheticRoomV582,syntheticUidMapV582,syntheticEmulatorOptionsV582,syntheticCurrentSchemaRoomV582} from './synthetic-room-v582.mjs';
+import {syntheticRoomV582,syntheticUidMapV582,syntheticEmulatorOptionsV582,syntheticCurrentSchemaRoomV582,syntheticOrdinaryRuleV582 as ordinaryRule,syntheticOrdinaryMutationRoomV582 as ordinarySource} from './synthetic-room-v582.mjs';
 import {planPersonalTodoWrite,orderedActivePersonalTodos} from '../security/staged-personal-todo-write.mjs';
 import {planRoomTodoPromotionV570} from '../security/room-atomic-promotion.mjs';
 import {planRoomTaskEditV578} from '../security/staged-task-edit-contract-v577.mjs';
@@ -160,16 +160,6 @@ test('explicit empty legacy containers remain persistence hazards even when proj
  }
 });
 
-// Actual Classic nonrecurring normalization writes these inactive defaults.
-// RTDB omits the empty selectedDates array. The old records have no formal
-// creation receipt, and retain their original IDs and links.
-const ordinaryRule=()=>({interval:1,weekdays:[3],nth:'4',weekday:3,monthDay:25,anchorDate:'',occurrenceDate:'',seriesId:'',endMode:'count',count:4,endDate:'',generatedCount:0});
-function ordinarySource(){
- const r=syntheticCurrentSchemaRoomV582();
- r.tasks.ordinaryLegacy={id:'ordinaryLegacy',title:'Synthetic ordinary task',description:'Keep original body',revision:0,status:'\u5bfe\u5fdc\u4e2d',recurrence:'none',recurrenceRule:ordinaryRule(),recurringParentId:'',nextRecurringTaskId:'',createdBy:'\u8077\u54e1A',createdAt:1795572000000,updatedBy:'\u8077\u54e1A',updatedAt:1795572000000,completedAt:0,completedMemo:'',knowledgeId:'',history:[{id:'oldActivity',author:'\u8077\u54e1A',text:'Original activity',createdAt:1795572000000}],futureExtension:{preserve:'original'}};
- r.schedules.ordinarySchedule={...r.schedules.scheduleA,id:'ordinarySchedule',title:'Synthetic ordinary schedule',recurrenceSeriesId:'',recurrenceDate:'',relatedTaskId:'ordinaryLegacy',revision:0};
- return r;
-}
 const finishImported={kind:'status',requestId:'finishOrdinaryImported',taskKey:'ordinaryLegacy',expectedRevision:0,status:'\u5b8c\u4e86',completedMemo:'Verified synthetic completion'};
 const editImportedSchedule={kind:'update',requestId:'editOrdinarySchedule',scheduleId:'ordinarySchedule',expectedRevision:0,title:'Edited ordinary schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z',location:'Synthetic location',memo:'Updated memo'};
 const rejectedCandidate=result=>{assert.equal(result.action,'deny');assert.equal(Object.hasOwn(result,'room'),false);};

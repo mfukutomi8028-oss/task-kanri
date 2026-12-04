@@ -5,6 +5,8 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { planPersonalStickyWrite } from '../security/staged-personal-sticky-write.mjs';
 import { planPersonalTodoWrite } from '../security/staged-personal-todo-write.mjs';
+import { planStagedTaskLifecycle } from '../security/staged-task-lifecycle.mjs';
+import { planStagedScheduleWrite } from '../security/staged-schedule-write.mjs';
 import { dispatchFormalPreviewRequest } from './staged-auth-ui-v580/formal-preview-http.mjs';
 import { DEMO_PROJECT_V573, DEMO_DB_URL_V573 } from '../security/firebase-admin-staging-v573.mjs';
 import {
@@ -13,7 +15,7 @@ import {
 } from '../security/classic-lossless-schema-v576.mjs';
 import {
   syntheticRoomV582, syntheticUidMapV582, syntheticEmulatorOptionsV582,
-  syntheticStickyRoomV582, syntheticStickyUidMapV582, syntheticCurrentSchemaRoomV582
+  syntheticStickyRoomV582, syntheticStickyUidMapV582, syntheticCurrentSchemaRoomV582, syntheticOrdinaryMutationRoomV582
 } from './synthetic-room-v582.mjs';
 
 const options=syntheticEmulatorOptionsV582();
@@ -281,6 +283,91 @@ try {
     assert.deepEqual((await sourceRef.get()).val(),before);
   }
   console.log('ORIGIN_SYNTHETIC_MIGRATED_BOARD_READ_PASSED: localhost only');
+
+  async function verifyOrdinaryMutationPersistence(){
+    // Exercise planner candidates through real SDK persistence/readback. This
+    // is not the authenticated HTTP write service or a production transaction.
+    const ordinarySource=syntheticOrdinaryMutationRoomV582();
+    await sourceRef.set(ordinarySource);
+    try{
+      const baseline=(await sourceRef.get()).val();
+      assert.deepEqual(baseline,ordinarySource);
+      const prepared=prepareSyntheticLosslessDraftV582(baseline,identity,options);
+      assert.equal(prepared.report.reason,'emulator-projection-only');
+      await stageRef.set(prepared.draft);
+      const persisted=(await stageRef.get()).val();
+      assert.equal(verifySyntheticPersistedRoundTripV582(baseline,identity,persisted,(await sourceRef.get()).val(),options).persistedRoundTripVerified,true);
+      assert.equal(Object.hasOwn(persisted,'operations'),false);
+      assert.equal(Object.hasOwn(persisted,'access'),false);
+      const authorized=structuredClone(persisted);
+      authorized.access={members:{uidA:'editor',uidB:'viewer'}};
+      authorized.internal.identities={uidA:{approved:true,displayName:'\u8077\u54e1A'},uidB:{approved:true,displayName:'\u8077\u54e1B'}};
+      await stageRef.set(authorized);
+      let current=(await stageRef.get()).val();
+      assert.deepEqual(current,authorized);
+      const actor={uid:'uidA',roomId:options.targetRoomId,now:1796263200000};
+      const finish={kind:'status',requestId:'finishOrdinaryImported',taskKey:'ordinaryLegacy',expectedRevision:0,status:'\u5b8c\u4e86',completedMemo:'Verified synthetic completion'};
+      const reopen={...finish,requestId:'reopenOrdinaryImported',expectedRevision:1,status:'\u5bfe\u5fdc\u4e2d',completedMemo:''};
+      const edit={kind:'update',requestId:'editOrdinarySchedule',scheduleId:'ordinarySchedule',expectedRevision:0,title:'Edited ordinary schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z',location:'Synthetic location',memo:'Updated memo'};
+      async function apply(planner,command,context,ack){
+        assert.equal(planner(current,command,{...context,uid:'uidB'}).action,'deny');
+        const result=planner(current,command,context);
+        assert.equal(result.action,'commit',result.reason);
+        await stageRef.set(result.room);
+        current=(await stageRef.get()).val();
+        assert.deepEqual(current,result.room);
+        assert.deepEqual(planner(current,command,context),{action:'replayed',...ack});
+        assert.equal(planner(current,{...command,requestId:'stale'+command.requestId},context).action,'deny');
+        assert.deepEqual((await stageRef.get()).val(),current);
+        assert.deepEqual((await sourceRef.get()).val(),baseline);
+        assert.deepEqual(current.personal,persisted.personal);
+        assert.deepEqual(current.shared.knowledge,persisted.shared.knowledge);
+      }
+      await apply(planStagedTaskLifecycle,finish,actor,{taskKey:'ordinaryLegacy',revision:1});
+      assert.equal(current.shared.tasks.ordinaryLegacy.completedAt,actor.now);
+      assert.equal(current.shared.tasks.ordinaryLegacy.completedMemo,finish.completedMemo);
+      assert.deepEqual(current.shared.schedules,persisted.shared.schedules);
+      await apply(planStagedTaskLifecycle,reopen,{...actor,now:actor.now+10},{taskKey:'ordinaryLegacy',revision:2});
+      const task=current.shared.tasks.ordinaryLegacy;
+      assert.equal(task.completedAt,0);
+      assert.equal(task.completedMemo,'');
+      assert.deepEqual(task.recurrenceRule,persisted.shared.tasks.ordinaryLegacy.recurrenceRule);
+      assert.deepEqual(task.history.slice(0,-2),persisted.shared.tasks.ordinaryLegacy.history);
+      assert.deepEqual(task.futureExtension,persisted.shared.tasks.ordinaryLegacy.futureExtension);
+      assert.deepEqual(planStagedTaskLifecycle(current,finish,actor),{action:'replayed',taskKey:'ordinaryLegacy',revision:1});
+      const tasksBeforeEdit=structuredClone(current.shared.tasks);
+      await apply(planStagedScheduleWrite,edit,{...actor,now:actor.now+20},{scheduleId:'ordinarySchedule',revision:1});
+      assert.deepEqual(current.shared.tasks,tasksBeforeEdit);
+      assert.equal(current.shared.schedules.ordinarySchedule.relatedTaskId,'ordinaryLegacy');
+      assert.equal(current.shared.schedules.ordinarySchedule.createdAt,persisted.shared.schedules.ordinarySchedule.createdAt);
+      assert.equal(planStagedTaskLifecycle(current,{kind:'delete',requestId:'deleteOldTask',taskKey:'ordinaryLegacy',expectedRevision:2},actor).action,'deny');
+      assert.equal(planStagedScheduleWrite(current,{kind:'delete',requestId:'deleteOldSchedule',scheduleId:'ordinarySchedule',expectedRevision:1},actor).action,'deny');
+      for(const uid of ['uidA','uidB']){
+        const a=uid==='uidA',origin='http://127.0.0.1:54321';
+        const scope={uid,roomId:options.targetRoomId,role:a?'editor':'viewer',displayName:authorized.internal.identities[uid].displayName,canWriteShared:a};
+        const base='roomsV2/'+options.targetRoomId;
+        const allowed=[...['tasks','schedules','knowledge','businessMemos','taskStarts'].map(k=>base+'/shared/'+k),...['todos','stickyNotes','inbox','reminders'].map(k=>base+'/personal/'+uid+'/'+k)];
+        const response=await dispatchFormalPreviewRequest({method:'POST',pathname:'/formal/board',origin,originHeader:origin,authorizationHeader:'Bearer synthetic-token',hasBody:false},{now:()=>actor.now,inspect:async()=>({status:'bound',session:scope}),readCollection:async path=>{assert.ok(allowed.includes(path));return (await db.ref(path).get()).val();}});
+        assert.equal(response.code,200);
+        const b=JSON.parse(response.body).board,t=b.tasks.find(x=>x.id==='ordinaryLegacy'),s=b.schedules.find(x=>x.id==='ordinarySchedule');
+        assert.equal(t.revision,2);
+        assert.equal(t.lifecycleStatus,reopen.status);
+        assert.equal(s.title,edit.title);
+        if(a){assert.equal(s.editor.revision,1);assert.equal(s.editor.relatedTaskId,'ordinaryLegacy');assert.equal(s.editor.memo,edit.memo);}
+        else assert.equal(Object.hasOwn(s,'editor'),false);
+        assert.deepEqual(b.todos.map(x=>x.id),[a?'todoA':'todoB']);
+      }
+      assert.deepEqual((await stageRef.get()).val(),current);
+      assert.deepEqual((await sourceRef.get()).val(),baseline);
+    }finally{
+      await stageRef.set(priorPersisted);
+      await sourceRef.set(before);
+    }
+    assert.deepEqual((await stageRef.get()).val(),prior);
+    assert.deepEqual((await sourceRef.get()).val(),before);
+    console.log('ORIGIN_SYNTHETIC_MIGRATED_ORDINARY_MUTATIONS_PASSED: localhost only');
+  }
+  await verifyOrdinaryMutationPersistence();
 } finally {
   try { await stageRef.remove(); } finally { await sourceRef.remove(); }
   await deleteApp(app);
