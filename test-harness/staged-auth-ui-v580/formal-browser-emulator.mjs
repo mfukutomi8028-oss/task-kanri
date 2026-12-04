@@ -106,8 +106,8 @@ try{
   await edit('formalEditTaskState').selectOption('完了');await edit('formalEditDetail').fill('Synthetic completion memo');await edit('formalEditSave').click();await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle / 完了',{timeout:15000});
   await edit('formalTaskSelect').selectOption({label:'Synthetic browser lifecycle'});await edit('formalTaskStatus').click();await edit('formalEditTaskState').selectOption('対応中');await expect(edit('formalEditDetail')).toBeHidden();await edit('formalEditSave').click();await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle / 対応中',{timeout:15000});
   await edit('formalTaskSelect').selectOption({label:'Synthetic browser lifecycle'});await edit('formalTaskStatus').click();
-  reopened.once('dialog',dialog=>dialog.dismiss());await edit('formalEditDelete').click();await expect(edit('formalEditStatus')).toContainText('取り消し',{timeout:15000});await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle');
-  reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
+  await edit('formalEditDelete').click();await edit('formalTaskDeleteCancel').click();await expect(edit('formalEditStatus')).toContainText('取り消し',{timeout:15000});await expect(edit('formalTasks')).toContainText('Synthetic browser lifecycle');
+  await edit('formalEditDelete').click();await edit('formalTaskDeleteAccept').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
   console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_BROWSER_EMULATOR_PASSED: demo only');
 
   // The legacy demo schedule is intentionally noncanonical. Make a temporary
@@ -269,17 +269,19 @@ try{
       try{
         await expect(edit('formalTaskSelect')).toBeEnabled({timeout:15000});await edit('formalTaskSelect').selectOption(targetId);await edit('formalTaskStatus').click();
         await expect(edit('formalEditDelete')).toBeEnabled({timeout:15000});
-        let cancelledMessage;
-        reopened.once('dialog',async dialog=>{cancelledMessage=dialog.message();await dialog.dismiss();});
-        await edit('formalEditDelete').click();await expect(edit('formalEditStatus')).toContainText('取り消し',{timeout:15000});
-        assert.ok(cancelledMessage?.includes('Synthetic preparation task'));
-        assert.ok(cancelledMessage?.includes(beforeDelete.shared.schedules['sample-schedule'].title));
-        assert.ok(cancelledMessage?.includes('予定自体は削除しません'));
+        await edit('formalEditDelete').click();
+        const deletionDialog=edit('formalTaskDeleteDialog');
+        await expect(deletionDialog).toBeVisible({timeout:15000});
+        await expect(deletionDialog).toContainText('Synthetic preparation task');
+        await expect(deletionDialog).toContainText(beforeDelete.shared.schedules['sample-schedule'].title);
+        await expect(deletionDialog).toContainText('予定自体は削除しません');
+        await expect(deletionDialog.locator('li')).toHaveCount(1);
+        await edit('formalTaskDeleteCancel').click();await expect(edit('formalEditStatus')).toContainText('取り消し',{timeout:15000});
         assert.equal(reviews.length,1);assert.equal(reviews[0].code,200);assert.equal(deleteCommands.length,0);
         assert.deepEqual((await scheduleRoom.get()).val(),beforeDelete);
-        reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
+        await edit('formalEditDelete').click();await edit('formalTaskDeleteAccept').click();
         await expect(edit('formalEditStatus')).toContainText('未確認',{timeout:15000});
-        assert.equal(reviews.length,2);assert.equal(reviews[1].code,200);assert.equal(deleteCommands.length,1);assert.equal(deleteAnswers[0].code,200);
+        assert.equal(reviews.length,3);assert.equal(reviews[1].code,200);assert.equal(reviews[2].code,200);assert.deepEqual(reviews[1],reviews[2]);assert.equal(deleteCommands.length,1);assert.equal(deleteAnswers[0].code,200);
         const approved=deleteCommands[0],{scheduleUnlinkApproval,...plain}=approved;
         assert.deepEqual(plain,reviews[1].command);assert.equal(scheduleUnlinkApproval,reviews[1].answer.review.confirmation);
         assert.deepEqual(deleteAnswers[0].answer,{status:'applied',taskKey:targetId,revision:2});
@@ -292,12 +294,13 @@ try{
         assert.deepEqual(afterDelete.shared.tasks.sample,beforeDelete.shared.tasks.sample);assert.deepEqual(afterDelete.personal,beforeDelete.personal);
         await expect(edit('formalEditSave')).toBeEnabled({timeout:15000});await edit('formalEditSave').click();
         await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
-        assert.equal(reviews.length,2);assert.equal(deleteCommands.length,2);assert.deepEqual(deleteCommands[0],deleteCommands[1]);
+        assert.equal(reviews.length,3);assert.equal(deleteCommands.length,2);assert.deepEqual(deleteCommands[0],deleteCommands[1]);
         assert.deepEqual(deleteAnswers[1],{code:200,answer:{status:'already-applied',taskKey:targetId,revision:2}});
         assert.deepEqual((await scheduleRoom.get()).val(),afterDelete);
         await expect(edit('formalTasks')).not.toContainText('Synthetic preparation task',{timeout:15000});
         await expect(edit('formalSchedules')).toContainText(oldSource.title,{timeout:15000});
         console.log('FORMAL_ORIGIN_TASK_DELETE_REVIEW_BROWSER_EMULATOR_PASSED: demo only');
+        console.log('FORMAL_ORIGIN_TASK_DELETE_DIALOG_BROWSER_EMULATOR_PASSED: demo only');
       }finally{await reopened.unroute(reviewRoute,observeReview);await reopened.unroute(routeName,loseDeleteAck);}
     }finally{await scheduleRoom.set(compositeBrowserBefore);}
   }finally{
