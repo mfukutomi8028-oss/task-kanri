@@ -148,13 +148,16 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
   const tasks=map(shared,'tasks'),knowledge=map(shared,'knowledge'),taskWrites=map(operations,'taskLifecycleWrites'),taskTombstones=map(operations,'taskLifecycleTombstones'),allWrites=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
   const writes=allWrites&&map(allWrites,uid);if(!tasks||!knowledge||!taskWrites||!taskTombstones||!writes||!tombstones)return deny('room-unavailable');
   const before=own(tasks,taskKey)?tasks[taskKey]:null,taskRevision=expectedTaskRevision+1,knowledgeRevision=creating?1:intent.expectedKnowledgeRevision+1;
-  if(own(taskTombstones,taskKey)||!ordinaryTaskProof(before,taskKey,taskWrites))return deny('unreviewed-task');
-  const link=inspectStagedKnowledgeLink(room,taskKey),digest=commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeId,knowledgeRevision,values);
+  const archives=map(operations,'taskKnowledgeArchives');if(!archives)return deny('room-unavailable');
+  const deletedTask=own(taskTombstones,taskKey);
+  const archived=deletedTask&&own(writes,requestId)?archivedTaskKnowledgeProof(room,taskKey,roomId):null;
+  if(deletedTask?!archived:own(archives,taskKey)||!ordinaryTaskProof(before,taskKey,taskWrites))return deny('unreviewed-task');
+  const link=deletedTask?{status:'unlinked'}:inspectStagedKnowledgeLink(room,taskKey),digest=commandDigest(kind,roomId,uid,requestId,taskKey,taskRevision,knowledgeId,knowledgeRevision,values);
   const ack={taskKey,taskRevision,knowledgeId,knowledgeRevision};
   const current=own(knowledge,knowledgeId)?knowledge[knowledgeId]:null;
   const deleted=own(tombstones,knowledgeId),tomb=deleted?tombstones[knowledgeId]:null,replay=own(writes,requestId);
   if(deleted&&(tomb===null||!replay||current!==null||link.status==='unreviewed'||link.knowledgeId===knowledgeId))return deny('unreviewed-knowledge');
-  const proof=deleted||(!creating||replay)&&link.status==='linked'&&link.knowledgeId===knowledgeId?knowledgeProof(current,tomb,knowledgeId,taskKey,before,allWrites,roomId):null;
+  const proof=deletedTask?(deleted?archived.proofs.get(knowledgeId):null):deleted||(!creating||replay)&&link.status==='linked'&&link.knowledgeId===knowledgeId?knowledgeProof(current,tomb,knowledgeId,taskKey,before,allWrites,roomId):null;
   if(replay){
    const r=writes[requestId];
    if(!proof||!proof.chain.some(entry=>entry.uid===uid&&entry.requestId===requestId)||r.kind!==kind||r.taskRevision!==taskRevision||r.knowledgeRevision!==knowledgeRevision||r.digest!==digest||!unlinking&&rowProof({...proof.metadata,...values,revision:knowledgeRevision})!==r.rowDigest||deleted&&residualReference(room,knowledgeId,proof))return deny('request-id-reused');
@@ -178,10 +181,65 @@ export function planStagedKnowledgeLifecycle(room,intent,trusted){
  }catch{return deny('invalid-room-or-intent');}
 }
 
+// Validate every knowledge chain using the live or compact historical task activity.
+// The compact activity is only used after the actual parent receipt is verified.
+function collectTaskKnowledgeProofs(room,taskKey,task,roomId,liveId){
+  const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return null;
+  const tasks=map(shared,'tasks'),rows=map(shared,'knowledge'),ledger=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
+  if(!tasks||!rows||!ledger||!tombstones||Object.keys(rows).length>500||Object.entries(rows).some(([id,row])=>!record(row)||row.taskId===taskKey&&id!==liveId))return null;
+  const ids=new Set(liveId?[liveId]:[]);
+  // Bound the number of historical chains, in addition to per-chain and room
+  // limits. No inferred history may be silently ignored on an over-limit task.
+  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return ids.size<=50;};
+  for(const [actor,entries] of Object.entries(ledger)){
+   if(!safeKey(actor)||!record(entries))return null;
+   for(const r of Object.values(entries))if(!record(r)||r.taskKey===taskKey&&!addId(r.knowledgeId))return null;
+  }
+  for(const [id,tomb] of Object.entries(tombstones))if(!record(tomb)||tomb.taskKey===taskKey&&!addId(id))return null;
+  if(liveId&&!addId(liveId))return null;
+  const effects=[],evidence=[],activity=[],proofs=new Map(),allowedTaskReferencePaths=[];
+  for(const id of [...ids].sort()){
+   const live=id===liveId;
+   if(live?own(tombstones,id):own(rows,id)||!own(tombstones,id))return null;
+   const row=live?rows[id]:null,tomb=live?null:tombstones[id];
+   const proof=knowledgeProof(row,tomb,id,taskKey,task,ledger,roomId);if(!proof)return null;
+   // For a live row simulate only its removal and forward unlink in a discarded
+   // snapshot. Historical chains must already be free of residual references.
+   let scan=room;
+   if(live){
+    const remaining={...rows};delete remaining[id];
+    scan={...room,shared:{...shared,knowledge:remaining,tasks:{...tasks,[taskKey]:{...task,knowledgeId:''}}}};
+    effects.push({id,title:row.title,revision:row.revision});
+   }
+   if(residualReference(scan,id,proof))return null;
+   proofs.set(id,proof);
+   for(const {uid,requestId} of proof.chain)allowedTaskReferencePaths.push(['operations','knowledgeWrites',uid,requestId,'taskKey']);
+   if(!live)allowedTaskReferencePaths.push(['operations','knowledgeTombstones',id,'taskKey']);
+   evidence.push([id,live?'delete':'historical',live?rowProof(row):tomb.receiptDigest,chainDigest(proof.chain)]);
+   for(const entry of proof.chain)activity.push({...entry,id});
+  }
+  // Every knowledge activity on this task must be accounted for, and distinct
+  // lifecycles must not overlap or have non-increasing task revisions.
+  const indexes=new Set(activity.map(entry=>entry.index));
+  if(indexes.size!==activity.length)return null;
+  for(const [index,item] of task.history.entries())if(record(item)&&((typeof item.id==='string'&&item.id.startsWith('knowledgeAction_'))||['create','edit','unlink'].some(k=>item.text===historyText(k)))&&!indexes.has(index))return null;
+  activity.sort((a,b)=>a.index-b.index);
+  let active=null,previousRevision=0;
+  for(const {id,r} of activity){
+   if(r.taskRevision<=previousRevision)return null;
+   previousRevision=r.taskRevision;
+   if(r.kind==='create'){if(active!==null)return null;active=id;}
+   else if(active!==id)return null;
+   else if(r.kind==='unlink')active=null;
+  }
+  if(active!==liveId)return null;
+  return {effects,evidence,activity,proofs,allowedTaskReferencePaths};
+}
+
 // Internal read-only preflight for the future combined task deletion review.
 // This does NOT authorize or prepare the task deletion, exclude task references,
 // or replace the existing schedule-only confirmation protocol.
-export function reviewStagedTaskKnowledgeEffects(room,intent,scope){
+function inspectTaskKnowledgeEffects(room,intent,scope){
  const conflict=()=>({status:'conflict'}),unreviewed=()=>({status:'unreviewed'});
  try{
   if(!record(room)||!exact(intent,['kind','requestId','taskKey','expectedRevision'])||intent.kind!=='delete'||!safeKey(intent.requestId)||typeof intent.taskKey!=='string'||!/^formalTask_[0-9a-f]{64}$/.test(intent.taskKey)||!positive(intent.expectedRevision)||intent.expectedRevision>=Number.MAX_SAFE_INTEGER||!record(scope)||!safeKey(scope.uid)||!safeKey(scope.roomId))return unreviewed();
@@ -192,53 +250,78 @@ export function reviewStagedTaskKnowledgeEffects(room,intent,scope){
   const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return unreviewed();
   const tasks=map(shared,'tasks'),rows=map(shared,'knowledge'),taskWrites=map(operations,'taskLifecycleWrites'),taskTombstones=map(operations,'taskLifecycleTombstones'),ledger=map(operations,'knowledgeWrites'),tombstones=map(operations,'knowledgeTombstones');
   if(!tasks||!rows||!taskWrites||!taskTombstones||!ledger||!tombstones)return unreviewed();
+  const archives=map(operations,'taskKnowledgeArchives');
+  if(!archives||own(archives,taskKey))return conflict();
   const task=own(tasks,taskKey)?tasks[taskKey]:null;
   if(own(taskTombstones,taskKey)||!ordinaryTaskProof(task,taskKey,taskWrites)||task.revision!==expectedRevision||!inspectTaskEditContractV577(task,{...task,revision:expectedRevision+1},{taskKey,expectedRevision}).candidateCompatible)return conflict();
   const link=inspectStagedKnowledgeLink(room,taskKey);if(link.status==='unreviewed')return conflict();
   const liveId=link.status==='linked'?link.knowledgeId:null;
-  const ids=new Set(liveId?[liveId]:[]);
-  // Bound the number of historical chains, in addition to per-chain and room
-  // limits. No inferred history may be silently ignored on an over-limit task.
-  const addId=id=>{if(typeof id!=='string'||!/^formalKnowledge_[0-9a-f]{64}$/.test(id))return false;ids.add(id);return ids.size<=50;};
-  for(const [actor,entries] of Object.entries(ledger)){
-   if(!safeKey(actor)||!record(entries))return conflict();
-   for(const r of Object.values(entries))if(!record(r)||r.taskKey===taskKey&&!addId(r.knowledgeId))return conflict();
-  }
-  for(const [id,tomb] of Object.entries(tombstones))if(!record(tomb)||tomb.taskKey===taskKey&&!addId(id))return conflict();
-  if(liveId&&!addId(liveId))return conflict();
-  const effects=[],evidence=[],activity=[];
-  for(const id of [...ids].sort()){
-   const live=id===liveId;
-   if(live?own(tombstones,id):own(rows,id)||!own(tombstones,id))return conflict();
-   const row=live?rows[id]:null,tomb=live?null:tombstones[id];
-   const proof=knowledgeProof(row,tomb,id,taskKey,task,ledger,roomId);if(!proof)return conflict();
-   // For a live row simulate only its removal and forward unlink in a discarded
-   // snapshot. Historical chains must already be free of residual references.
-   let scan=room;
-   if(live){
-    const remaining={...rows};delete remaining[id];
-    scan={...room,shared:{...shared,knowledge:remaining,tasks:{...tasks,[taskKey]:{...task,knowledgeId:''}}}};
-    effects.push({id,title:row.title,revision:row.revision});
-   }
-   if(residualReference(scan,id,proof))return conflict();
-   evidence.push([id,live?'delete':'historical',live?rowProof(row):tomb.receiptDigest,chainDigest(proof.chain)]);
-   for(const entry of proof.chain)activity.push({...entry,id});
-  }
-  // Every knowledge activity on this task must be accounted for, and distinct
-  // lifecycles must not overlap or have non-increasing task revisions.
-  const indexes=new Set(activity.map(entry=>entry.index));
-  if(indexes.size!==activity.length)return conflict();
-  for(const [index,item] of task.history.entries())if(record(item)&&((typeof item.id==='string'&&item.id.startsWith('knowledgeAction_'))||['create','edit','unlink'].some(k=>item.text===historyText(k)))&&!indexes.has(index))return conflict();
-  activity.sort((a,b)=>a.index-b.index);
-  let active=null,previousRevision=0;
-  for(const {id,r} of activity){
-   if(r.taskRevision<=previousRevision)return conflict();
-   previousRevision=r.taskRevision;
-   if(r.kind==='create'){if(active!==null)return conflict();active=id;}
-   else if(active!==id)return conflict();
-   else if(r.kind==='unlink')active=null;
-  }
-  if(active!==liveId)return conflict();
-  return {status:'reviewed',knowledge:effects,evidenceDigest:hash(['task-knowledge-effects-v1',roomId,uid,role,displayName,requestId,taskKey,expectedRevision,evidence])};
+  const collected=collectTaskKnowledgeProofs(room,taskKey,task,roomId,liveId);if(!collected)return conflict();
+  const {effects,evidence}=collected;
+  return {status:'reviewed',knowledge:effects,evidenceDigest:hash(['task-knowledge-effects-v1',roomId,uid,role,displayName,requestId,taskKey,expectedRevision,evidence]),collected};
  }catch{return unreviewed();}
+}
+
+export function reviewStagedTaskKnowledgeEffects(room,intent,scope){
+ const {collected,...result}=inspectTaskKnowledgeEffects(room,intent,scope);return result;
+}
+
+const archiveKeys=['version','authorUid','requestId','expectedRevision','taskRevision','committedAt','confirmation','history','chainDigest'];
+const parentReceiptKeys=['kind','taskKey','revision','digest','authorUid','committedAt','unlinkReceiptDigest','knowledgeArchiveDigest'];
+const archiveHash=(roomId,taskKey,a)=>hash(['task-knowledge-archive-v1',roomId,taskKey,a.version,a.authorUid,a.requestId,a.expectedRevision,a.taskRevision,a.committedAt,a.confirmation,a.history.map(canonicalReceipt),a.chainDigest]);
+const archiveChainHash=collected=>hash(['task-knowledge-archive-chain-v1',collected.evidence]);
+const knowledgeDeleteChildId=(roomId,uid,requestId,id)=>'knowledgeDelete_'+hash(['task-knowledge-unlink-v1',roomId,uid,requestId,id]);
+function matchesParentKnowledgeChild(a,collected,roomId){
+ const children=collected.activity.filter(e=>e.uid===a.authorUid&&e.requestId===knowledgeDeleteChildId(roomId,a.authorUid,a.requestId,e.id));
+ if(a.taskRevision===a.expectedRevision)return children.length===0;
+ return children.length===1&&children[0]===collected.activity.at(-1)&&children[0].r.kind==='unlink'&&children[0].r.taskRevision===a.taskRevision&&children[0].r.committedAt===a.committedAt;
+}
+
+// Internal candidate only: the task stays live. A future mixed-delete parent
+// must recompute its full consent, unlink schedules, check remaining references
+// and persist the archive and parent receipt in the SAME room transaction.
+export function prepareStagedTaskKnowledgeRemoval(room,intent,scope,approval){
+ try{
+  if(!exact(approval,['now','evidenceDigest','confirmation'])||!positive(approval.now)||!hex(approval.evidenceDigest)||!hex(approval.confirmation))return deny('invalid-intent');
+  const reviewed=inspectTaskKnowledgeEffects(room,intent,scope);
+  if(reviewed.status!=='reviewed'||reviewed.evidenceDigest!==approval.evidenceDigest)return deny('stale-knowledge-review');
+  const {taskKey,requestId,expectedRevision}=intent,{uid,roomId}=scope,{now,confirmation}=approval;
+  const parentWrites=map(room.operations?.taskLifecycleWrites??{},uid);
+  if(!parentWrites||own(parentWrites,requestId))return deny('request-id-reused');
+  const before=room.shared.tasks[taskKey];
+  if(now<before.createdAt||reviewed.collected.activity.some(e=>e.r.committedAt>now))return deny('invalid-clock');
+  let next=room;
+  if(reviewed.knowledge.length){
+   const [{id,revision}]=reviewed.knowledge;
+   const step=planStagedKnowledgeLifecycle(room,{kind:'unlink',requestId:knowledgeDeleteChildId(roomId,uid,requestId,id),taskKey,expectedTaskRevision:expectedRevision,knowledgeId:id,expectedKnowledgeRevision:revision},{uid,roomId,now});
+   if(step.action!=='commit')return deny('unreviewed-knowledge');
+   next=step.room;
+  }
+  const after=next.shared.tasks[taskKey];
+  if(!positive(after.revision)||after.revision>=Number.MAX_SAFE_INTEGER)return deny('unreviewed-task');
+  const ended=inspectTaskKnowledgeEffects(next,{...intent,expectedRevision:after.revision},scope);
+  if(ended.status!=='reviewed'||ended.knowledge.length)return deny('unreviewed-knowledge');
+  const collected=ended.collected;
+  const archive=collected.activity.length?{version:1,authorUid:uid,requestId,expectedRevision,taskRevision:after.revision,committedAt:now,confirmation,history:[after.history[0],...collected.activity.map(e=>after.history[e.index])].map(h=>({...h})),chainDigest:archiveChainHash(collected)}:null;
+  // The final parent candidate must be rechecked after the archive is stored.
+  if(archive&&(!matchesParentKnowledgeChild(archive,collected,roomId)||!inspectRoom({...next,operations:{...next.operations,taskKnowledgeArchives:{...next.operations?.taskKnowledgeArchives,[taskKey]:archive}}},taskKey)))return deny('unreviewed-room');
+  return {action:'prepared',room:next,knowledge:reviewed.knowledge,evidenceDigest:reviewed.evidenceDigest,archive,archiveDigest:archive?archiveHash(roomId,taskKey,archive):null,allowedTaskReferencePaths:collected.allowedTaskReferencePaths};
+ }catch{return deny('invalid-room-or-intent');}
+}
+
+// Historical-only proof. Never use the compact record to authorize a new task
+// or a task mutation. The parent writer is not connected in this checkpoint.
+function archivedTaskKnowledgeProof(room,taskKey,roomId){
+ const shared=map(room,'shared'),operations=map(room,'operations');if(!shared||!operations)return null;
+ const tasks=map(shared,'tasks'),archives=map(operations,'taskKnowledgeArchives'),taskWrites=map(operations,'taskLifecycleWrites'),taskTombstones=map(operations,'taskLifecycleTombstones');
+ if(!tasks||!archives||!taskWrites||!taskTombstones||own(tasks,taskKey)||!own(archives,taskKey)||!own(taskTombstones,taskKey))return null;
+ const a=archives[taskKey];
+ if(!exact(a,archiveKeys)||a.version!==1||!safeKey(a.authorUid)||!safeKey(a.requestId)||!positive(a.expectedRevision)||!positive(a.taskRevision)||a.taskRevision>=Number.MAX_SAFE_INTEGER||![a.expectedRevision,a.expectedRevision+1].includes(a.taskRevision)||!positive(a.committedAt)||!hex(a.confirmation)||!hex(a.chainDigest)||!Array.isArray(a.history)||a.history.length<3||a.history.some(h=>!exact(h,['id','author','text','createdAt'])||!positive(h.createdAt)||h.createdAt>a.committedAt))return null;
+ const parent=taskWrites[a.authorUid]?.[a.requestId],revision=a.taskRevision+1;
+ if(!exact(parent,parentReceiptKeys)||parent.kind!=='delete'||parent.taskKey!==taskKey||parent.revision!==revision||taskTombstones[taskKey]!==revision||parent.authorUid!==a.authorUid||parent.committedAt!==a.committedAt||!hex(parent.unlinkReceiptDigest)||parent.digest!==hash(['task-lifecycle-delete-review-v2',roomId,a.authorUid,a.requestId,taskKey,a.expectedRevision,a.confirmation])||parent.knowledgeArchiveDigest!==archiveHash(roomId,taskKey,a))return null;
+ const first=a.history[0],task={id:taskKey,revision:a.taskRevision,recurrence:'none',status:'未着手',createdAt:first.createdAt,createdBy:first.author,history:a.history};
+ if(!ordinaryTaskProof(task,taskKey,taskWrites))return null;
+ const collected=collectTaskKnowledgeProofs(room,taskKey,task,roomId,null);
+ if(!collected||!collected.activity.length||collected.activity.length+1!==a.history.length||archiveChainHash(collected)!==a.chainDigest||!matchesParentKnowledgeChild(a,collected,roomId))return null;
+ return collected;
 }

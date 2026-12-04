@@ -247,3 +247,91 @@ test('preflight bounds historical chain count without silently ignoring over-lim
  }
  assert.deepEqual(reviewEffects(r),{status:'conflict'});
 });
+
+const {prepareStagedTaskKnowledgeRemoval:prepareRemoval}=await import('../security/staged-knowledge-lifecycle.mjs');
+const parentConfirmation='a'.repeat(64);
+const parentNow=remover.now+100;
+function prepareTaskRemoval(r,scope=reviewScope,changes={}){
+ assert.equal(typeof prepareRemoval,'function','terminal knowledge preparation is missing');
+ const command={kind:'delete',requestId:'reviewDelete',taskKey,expectedRevision:r.shared.tasks[taskKey].revision};
+ const approval={now:parentNow,evidenceDigest:reviewEffects(r).evidenceDigest,confirmation:parentConfirmation,...changes};
+ const snapshot=structuredClone(r),result=prepareRemoval(r,command,scope,approval);
+ assert.deepEqual(r,snapshot);
+ return result;
+}
+function preparedRemoval(r){const result=prepareTaskRemoval(r);assert.equal(result.action,'prepared',result.reason);return result;}
+function finalizedTask(prepared){
+ // Synthetic parent state only: actual task-planner integration is a separate gate.
+ const r=structuredClone(prepared.room),a=prepared.archive,revision=a.taskRevision+1;
+ delete r.shared.tasks[taskKey];
+ r.operations.taskLifecycleTombstones={[taskKey]:revision};
+ r.operations.taskKnowledgeArchives={[taskKey]:a};
+ r.operations.taskLifecycleWrites.alice.reviewDelete={kind:'delete',taskKey,revision,digest:hash(['task-lifecycle-delete-review-v2','room-a','alice','reviewDelete',taskKey,a.expectedRevision,parentConfirmation]),authorUid:'alice',committedAt:parentNow,unlinkReceiptDigest:'b'.repeat(64),knowledgeArchiveDigest:prepared.archiveDigest};
+ return r;
+}
+test('prepares live knowledge unlink and minimal archive for the parent without deleting the task',()=>{
+ const r=edited();r.shared.tasks[taskKey].description='Task body must not be archived';
+ r.shared.tasks[taskKey].history.push({id:'otherActivity',author:'Alice',text:'Private unrelated comment',createdAt:actor.now});
+ const p=preparedRemoval(r),t=p.room.shared.tasks[taskKey],a=p.archive;
+ assert.equal(t.revision,4);assert.equal(t.knowledgeId,'');assert.equal(Object.hasOwn(p.room.shared.knowledge,id),false);
+ assert.equal(t.description,'Task body must not be archived');assert.deepEqual(t.history.slice(0,-1),r.shared.tasks[taskKey].history);
+ assert.deepEqual(p.room.shared.schedules,r.shared.schedules);assert.deepEqual(p.room.personal,r.personal);
+ assert.equal(Object.hasOwn(p.room.operations,'taskKnowledgeArchives'),false);
+ assert.equal(a.expectedRevision,3);assert.equal(a.taskRevision,4);assert.equal(a.requestId,'reviewDelete');assert.equal(a.confirmation,parentConfirmation);
+ assert.deepEqual(a.history.map(x=>x.text),['\u30bf\u30b9\u30af\u3092\u4f5c\u6210\u3057\u307e\u3057\u305f\u3002','\u30bf\u30b9\u30af\u3092\u30ca\u30ec\u30c3\u30b8\u5316\u3057\u307e\u3057\u305f\u3002','\u30ca\u30ec\u30c3\u30b8\u3092\u66f4\u65b0\u3057\u307e\u3057\u305f\u3002','\u30ca\u30ec\u30c3\u30b8\u5316\u3092\u89e3\u9664\u3057\u307e\u3057\u305f\u3002']);
+ const serialized=JSON.stringify(a);for(const secret of ['Private unrelated comment','Task body must not be archived','Updated','Guide',id])assert.equal(serialized.includes(secret),false);
+ assert.match(p.archiveDigest,/^[a-f0-9]{64}$/);
+ const childId='knowledgeDelete_'+hash(['task-knowledge-unlink-v1','room-a','alice','reviewDelete',id]);
+ assert.equal(p.room.operations.knowledgeWrites.alice[childId].kind,'unlink');
+ const paths=p.allowedTaskReferencePaths.map(x=>JSON.stringify(x)).sort();
+ assert.deepEqual(paths,[['operations','knowledgeWrites','alice','knowledgeA','taskKey'],['operations','knowledgeWrites','admin','editA','taskKey'],['operations','knowledgeWrites','alice',childId,'taskKey'],['operations','knowledgeTombstones',id,'taskKey']].map(x=>JSON.stringify(x)).sort());
+});
+test('historical-only preparation adds no child mutation and no-history task needs no archive',()=>{
+ const r=removed(),p=preparedRemoval(r);assert.deepEqual(p.room,r);assert.equal(p.archive.taskRevision,4);assert.equal(p.archive.expectedRevision,4);
+ assert.equal(p.archive.history.length,4);assert.equal(p.allowedTaskReferencePaths.length,4);
+ const plain=fixture(),noHistory=preparedRemoval(plain);assert.deepEqual(noHistory.room,plain);assert.equal(noHistory.archive,null);assert.equal(noHistory.archiveDigest,null);assert.deepEqual(noHistory.allowedTaskReferencePaths,[]);
+});
+test('preparation fails closed on stale knowledge approval, revoked scope or invalid clock',()=>{
+ const r=edited();for(const [scope,changes] of [[reviewScope,{evidenceDigest:'0'.repeat(64)}],[reviewScope,{confirmation:'wrong'}],[reviewScope,{now:1}],[{...reviewScope,canWriteShared:false},{}],[{...reviewScope,displayName:'Other'},{}]]){
+  const result=prepareTaskRemoval(r,scope,changes);assert.equal(result.action,'deny');assert.equal(Object.hasOwn(result,'room'),false);
+ }
+ const conflict=structuredClone(r);conflict.personal.bob.reminders.other.knowledgeId=id;
+ const result=prepareTaskRemoval(conflict);assert.equal(result.action,'deny');assert.equal(Object.hasOwn(result,'room'),false);
+});
+test('exact old knowledge commands replay after the parent task is deleted, without resurrection',()=>{
+ const r=finalizedTask(preparedRemoval(removed()));
+ assert.deepEqual(run(r),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
+ assert.deepEqual(run(r,edit,admin),{action:'replayed',taskKey,taskRevision:3,knowledgeId:id,knowledgeRevision:2});
+ assert.deepEqual(run(r,remove,remover),{action:'replayed',taskKey,taskRevision:4,knowledgeId:id,knowledgeRevision:3});
+ assert.equal(Object.hasOwn(r.shared.tasks,taskKey),false);assert.equal(Object.hasOwn(r.shared.knowledge,id),false);
+ rejected(r,{...intent,requestId:'newAfterDelete',expectedTaskRevision:5});rejected(r,{...edit,values:{...edit.values,action:'Forged'}},admin);
+ const liveDeleted=finalizedTask(preparedRemoval(edited()));
+ assert.deepEqual(run(liveDeleted),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
+ assert.deepEqual(run(liveDeleted,edit,admin),{action:'replayed',taskKey,taskRevision:3,knowledgeId:id,knowledgeRevision:2});
+});
+test('archived replay refuses corrupted parent evidence, modified archive, live records, residual references and revoked authority',()=>{
+ const original=finalizedTask(preparedRemoval(removed()));
+ for(const patch of [r=>delete r.operations.taskKnowledgeArchives[taskKey],r=>r.operations.taskKnowledgeArchives[taskKey].history[1].author='Other',r=>r.operations.taskKnowledgeArchives[taskKey].confirmation='0'.repeat(64),r=>r.operations.taskLifecycleWrites.alice.reviewDelete.knowledgeArchiveDigest='0'.repeat(64),r=>r.operations.taskLifecycleWrites.alice.reviewDelete.digest='0'.repeat(64),r=>r.operations.taskLifecycleTombstones[taskKey]++,r=>r.operations.knowledgeWrites.admin.editA.rowDigest='0'.repeat(64),r=>r.shared.knowledge[id]=edited().shared.knowledge[id],r=>r.shared.knowledge.other.taskId=taskKey,r=>r.shared.tasks[taskKey]=removed().shared.tasks[taskKey],r=>r.personal.bob.reminders.other.note='Reference '+id,r=>r.internal.identities.alice.approved=false]){
+  const r=structuredClone(original);patch(r);rejected(r);
+ }
+ rejected(original,intent,{...actor,roomId:'different'});rejected(original,intent,{...actor,uid:'bob'});
+});
+test('archive replay accepts reordered JSON object keys but not unrelated activity added to archive',()=>{
+ const original=finalizedTask(preparedRemoval(removed()));
+ const reorder=value=>Array.isArray(value)?value.map(reorder):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).reverse().map(k=>[k,reorder(value[k])])):value;
+ assert.deepEqual(run(reorder(original)),{action:'replayed',taskKey,taskRevision:2,knowledgeId:id,knowledgeRevision:1});
+ const r=structuredClone(original);r.operations.taskKnowledgeArchives[taskKey].history.push({id:'other',author:'Alice',text:'unrelated',createdAt:1});rejected(r);
+});
+test('preparation rejects parent request ID collision and archives already present on a live task',()=>{
+ const r=edited();r.operations.taskLifecycleWrites.alice.reviewDelete={kind:'status',taskKey,revision:2,digest:'c'.repeat(64),authorUid:'alice',committedAt:actor.now};
+ const result=prepareTaskRemoval(r);assert.equal(result.action,'deny');assert.equal(Object.hasOwn(result,'room'),false);
+ const live=edited();live.operations.taskKnowledgeArchives={[taskKey]:{version:1}};
+ rejected(live,edit,admin);assert.equal(prepareTaskRemoval(live).action,'deny');
+});
+test('terminal archive cannot claim the wrong parent-child revision relation even with recomputed checksums',()=>{
+ const r=finalizedTask(preparedRemoval(edited())),a=r.operations.taskKnowledgeArchives[taskKey],p=r.operations.taskLifecycleWrites.alice.reviewDelete;
+ a.expectedRevision=a.taskRevision; // Pretend the actual parent child unlink was historical only.
+ p.digest=hash(['task-lifecycle-delete-review-v2','room-a','alice','reviewDelete',taskKey,a.expectedRevision,a.confirmation]);
+ p.knowledgeArchiveDigest=hash(['task-knowledge-archive-v1','room-a',taskKey,a.version,a.authorUid,a.requestId,a.expectedRevision,a.taskRevision,a.committedAt,a.confirmation,a.history.map(h=>Object.keys(h).sort().map(k=>[k,h[k]])),a.chainDigest]);
+ rejected(r);
+});
