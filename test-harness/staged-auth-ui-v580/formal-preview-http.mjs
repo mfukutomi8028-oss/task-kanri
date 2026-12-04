@@ -1,5 +1,6 @@
 // Fixed routes for the explicitly enabled loopback emulator preview only.
 import {createHash} from 'node:crypto';
+import {projectTaskStatusFields} from './formal-task-status-label.mjs';
 import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
@@ -32,6 +33,7 @@ const csp="default-src 'none'; script-src 'self' 'sha256-"+createHash('sha256').
 const baseHeaders={'cache-control':'no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','content-security-policy':csp};
 const assets=new Map([
   ['/formal/','index.html'],['/formal/style.css','style.css'],['/formal/formal-entry.mjs','formal-entry.mjs'],['/formal/formal-ui.mjs','formal-ui.mjs'],
+  ['/formal/formal-task-status-label.mjs','formal-task-status-label.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/formal/formal-knowledge-editor.mjs','formal-knowledge-editor.mjs'],
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
@@ -115,7 +117,7 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now,kn
   const tasks=projectRows(rawTasks,(id,item)=>{
     const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
     const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id,rawTasks);
-    return lifecycleStatus===null?row:{...row,lifecycleStatus};
+    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus)};
   });
   const knowledge=projectRows(rawKnowledge,titled);
   const businessMemos=projectRows(rawMemos,titled);

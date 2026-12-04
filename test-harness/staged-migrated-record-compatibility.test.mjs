@@ -266,3 +266,27 @@ test('incoming recurrence links block new knowledge mutations and hide the edito
   assert.deepEqual(existing,beforeExisting);
  }
 });
+
+test('migrated custom status and personal settings survive without expanding shared write authority',async()=>{
+ const source=ordinarySource(),status='\u696d\u8005\u78ba\u8a8d\u4e2d';
+ source.tasks.ordinaryLegacy.status=status;
+ source.meta.statusesByUser={'\u8077\u54e1A':[status,'Unused A','\u5b8c\u4e86'],'\u8077\u54e1B':['Unused B','\u5b8c\u4e86']};
+ source.meta.statuses=[status,'\u5b8c\u4e86'];
+ const original=structuredClone(source),p=prepare(source);assert.equal(p.report.reason,'emulator-projection-only');
+ assert.deepEqual(p.draft.internal.meta,source.meta);
+ assert.equal(p.draft.shared.tasks.ordinaryLegacy.status,status);
+ assert.equal(verify(source,p.draft).persistedRoundTripVerified,true);
+ const room=authorized(p.draft),before=structuredClone(room);
+ for(const uid of ['uidA','uidB']){
+  const r=await readBoard(room,uid);assert.equal(r.code,200);
+  const row=r.body.board.tasks.find(x=>x.id==='ordinaryLegacy');
+  assert.equal(row.readOnlyStatus,status);assert.equal(Object.hasOwn(row,'lifecycleStatus'),false);
+  for(const text of ['statusesByUser','Unused A','Unused B'])assert.equal(JSON.stringify(r.body).includes(text),false);
+ }
+ rejectedCandidate(planStagedTaskLifecycle(room,finishImported,actor));
+ rejectedCandidate(planStagedTaskLifecycle(room,{...finishImported,status:'Unused A',completedMemo:''},actor));
+ const edit=planRoomTaskEditV578(room,{taskKey:'ordinaryLegacy',requestId:'editCustomTitle',expectedRevision:0,title:'Edited ordinary title',description:'Keep original body'},actor);
+ assert.equal(edit.action,'commit');assert.equal(edit.room.shared.tasks.ordinaryLegacy.status,status);
+ assert.deepEqual(edit.room.internal.meta,room.internal.meta);
+ assert.deepEqual(room,before);assert.deepEqual(source,original);
+});

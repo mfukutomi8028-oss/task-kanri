@@ -21,10 +21,10 @@ test('reviewed standalone status is projected to both viewer and editor without 
  const tasks=Object.fromEntries(statuses.map((status,i)=>['t'+i,task('t'+i,{status,completedMemo:'Not projected',history:[{text:'History'}],comments:[{text:'Comment'}],createdBy:'Internal author',extension:{secret:'Not projected'}})]));
  for(const role of ['editor','viewer']){const result=await read(tasks,role);assert.equal(result.code,200);assert.deepEqual(result.body.board.tasks,statuses.map((lifecycleStatus,i)=>projected('t'+i,{lifecycleStatus})));assert.equal(result.body.board.canWriteShared,role==='editor');}
 });
-test('unsupported legacy, recurring, custom-status or activity-shape records retain read-only legacy projection',async()=>{
+test('unsupported legacy and recurring rows retain existing projection; stored custom labels are display-only',async()=>{
  const patches=[{recurrence:'monthly'},{recurrence:undefined},{status:'custom'},{status:undefined},{recurrenceRule:{seriesId:'other'}},{recurrenceRule:{occurrenceDate:'2026-12-03'}},{recurringParentId:'parent'},{nextRecurringTaskId:'next'},{history:{old:'Legacy'}},{comments:{old:'Legacy'}}];
  const tasks=Object.fromEntries(patches.map((patch,i)=>{const id='t'+i;const item=task(id,patch);for(const k of Object.keys(item))if(item[k]===undefined)delete item[k];return [id,item];}));
- const result=await read(tasks);assert.equal(result.code,200);assert.deepEqual(result.body.board.tasks,patches.map((_,i)=>projected('t'+i)));
+ const result=await read(tasks);assert.equal(result.code,200);assert.deepEqual(result.body.board.tasks,patches.map((_,i)=>projected('t'+i,i===2?{readOnlyStatus:'custom'}:{})));
 });
 test('actual planner-created task and subsequent completion/reopening retain status across reads',async()=>{
  const trusted={uid:'alice',roomId:'room-a',now},room={access:{members:{alice:'editor'}},internal:{identities:{alice:{approved:true,displayName:'Alice'}}},shared:{tasks:{}}};
@@ -35,4 +35,14 @@ test('actual planner-created task and subsequent completion/reopening retain sta
 });
 test('scope loss or role change discards status projection with all board content',async()=>{
  for(const role of [null,'viewer']){const result=await read({t1:task('t1')},'editor',role);assert.deepEqual(result,{code:403,body:{status:'forbidden'}});}
+});
+
+test('custom labels are returned as exact read-only text without adding configuration reads or write authority',async()=>{
+ const labels=['\u696d\u8005\u78ba\u8a8d\u4e2d','<b>pending</b>','\u5b8c \u4e86','x'.repeat(20),'x'.repeat(21),' a','A\u202eB','\uff23ustom'];
+ const tasks=Object.fromEntries(labels.map((status,i)=>['t'+i,task('t'+i,{status,completedMemo:'Private memo',history:[{text:'Private history'}]})]));
+ for(const role of ['editor','viewer']){
+  const r=await read(tasks,role);assert.equal(r.code,200);
+  assert.deepEqual(r.body.board.tasks,labels.map((label,i)=>projected('t'+i,i<4?{readOnlyStatus:label}:{})));
+ }
+ for(const role of [null,'viewer'])assert.deepEqual(await read(tasks,'editor',role),{code:403,body:{status:'forbidden'}});
 });

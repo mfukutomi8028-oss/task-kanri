@@ -1,4 +1,5 @@
 import {createStagedBrowserAccountSession} from '../../security/staged-browser-account-session.mjs';
+import {taskStates,lifecycleReady,validTaskStatusFields,taskLabel} from './formal-task-status-label.mjs';
 import '../../note-text-format-v671.js';
 import '../../origin-note-editor-v671.js';
 import '../../origin-personal-sticky-v659.js';
@@ -48,14 +49,12 @@ function stickyDirections(row){
   const moves=row?.mobileMoves;
   return editableSticky(row)&&Array.isArray(moves)&&moves.length<=2&&new Set(moves).size===moves.length&&moves.every(v=>v==='up'||v==='down')?moves:[];
 }
-const taskStates=Object.freeze(['未着手','対応中','確認待ち','保留','完了']);
-const lifecycleReady=row=>taskStates.includes(row?.lifecycleStatus);
 // A staged key is only a UI filter; the server must verify its creation
 // receipt and dependencies in the current room transaction before deletion.
 const mayRequestTaskDelete=row=>lifecycleReady(row)&&/^formalTask_[0-9a-f]{64}$/.test(row.id);
 const reminderTime=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',dateStyle:'medium',timeStyle:'short'});
 const collections=Object.freeze([
-  {key:'tasks',id:'formalTasks',valid:row=>titled(row)&&revisioned(row)&&detail(row.description,2000)&&(!Object.hasOwn(row,'lifecycleStatus')||lifecycleReady(row)),empty:'タスクはありません',label:row=>row.title+(lifecycleReady(row)?' / '+row.lifecycleStatus:'')},
+  {key:'tasks',id:'formalTasks',valid:row=>titled(row)&&revisioned(row)&&detail(row.description,2000)&&validTaskStatusFields(row),empty:'タスクはありません',label:taskLabel},
   {key:'schedules',id:'formalSchedules',valid:row=>titled(row)&&typeof row.startAt==='string'&&typeof row.endAt==='string',empty:'予定はありません',label:row=>row.title+' / '+row.startAt+' - '+row.endAt},
   {key:'knowledge',id:'formalKnowledge',valid:titled,empty:'ナレッジはありません',label:row=>row.title},
   {key:'businessMemos',id:'formalBusinessMemos',valid:titled,empty:'業務メモはありません',label:row=>row.title},

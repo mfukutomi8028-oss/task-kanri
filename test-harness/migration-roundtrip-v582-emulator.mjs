@@ -227,6 +227,9 @@ try {
   // synthetic scope fixture (not an authenticated or production cutover).
   for(const sparse of [false,true]){
     const current=syntheticCurrentSchemaRoomV582();
+    current.tasks.taskA.status='\u696d\u8005\u78ba\u8a8d\u4e2d';
+    current.meta.statusesByUser={'\u8077\u54e1A':[current.tasks.taskA.status,'Unused A','\u5b8c\u4e86'],'\u8077\u54e1B':['Unused B','\u5b8c\u4e86']};
+    current.meta.statuses=[current.tasks.taskA.status,'\u5b8c\u4e86'];
     if(sparse){
       delete current.workflowV152.inbox['\u8077\u54e1A'];
       delete current.workflowV148.reminders['\u8077\u54e1B'];
@@ -261,6 +264,8 @@ try {
         assert.deepEqual(paths.sort(),allowed.sort());
         const b=JSON.parse(response.body).board;
         assert.deepEqual(b.tasks.map(x=>x.id).sort(),['taskA','taskB']);
+        assert.equal(b.tasks.find(x=>x.id==='taskA').readOnlyStatus,'\u696d\u8005\u78ba\u8a8d\u4e2d');
+        assert.deepEqual(persisted.internal.meta,baseline.meta);
         assert.deepEqual(b.schedules,[{id:'scheduleA',title:'Synthetic current schedule',startAt:'2026-11-25T05:00:00.000Z',endAt:'2026-11-25T06:00:00.000Z'}]);
         assert.deepEqual(b.knowledge,[{id:'knowledgeA',title:'Synthetic current knowledge'}]);
         assert.deepEqual(b.businessMemos.map(x=>x.id).sort(),['memoA','memoB']);
@@ -271,7 +276,7 @@ try {
         assert.equal(b.tasks.some(x=>Object.hasOwn(x,'lifecycleStatus')),false);
         assert.equal(Object.hasOwn(b,'knowledgePreviewAvailable'),false);
         const output=JSON.stringify(b);
-        for(const value of [a?'todoB':'todoA',a?'eventB':'eventA',a?'Synthetic reminder B':'Synthetic reminder A','Private synthetic body A','Private synthetic body B','ownerUid','recurrenceSeriesId'])assert.equal(output.includes(value),false);
+        for(const value of [a?'todoB':'todoA',a?'eventB':'eventA',a?'Synthetic reminder B':'Synthetic reminder A','Private synthetic body A','Private synthetic body B','ownerUid','recurrenceSeriesId','statusesByUser','Unused A','Unused B'])assert.equal(output.includes(value),false);
       }
       assert.deepEqual((await sourceRef.get()).val(),baseline);
       assert.deepEqual((await stageRef.get()).val(),persisted);

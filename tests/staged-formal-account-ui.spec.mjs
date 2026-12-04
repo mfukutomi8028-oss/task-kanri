@@ -807,3 +807,27 @@ test('account change during renewed review cannot dispatch an approved delete',a
  await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
  await expect(el(page,'formalTaskDeleteDialog')).toHaveCount(0);await expect(el(page,'formalEditForm')).toBeHidden();expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
 });
+
+test('formal custom status is literal read-only text while the title editor remains available',async({page})=>{
+ const status='<b>pending</b>',suffix=' / '+status+'\uff08\u53c2\u7167\u306e\u307f\uff09';
+ await page.evaluate(status=>fixture.setTaskStatusFields({readOnlyStatus:status}),status);
+ await login(page);await bound(page);
+ await expect(el(page,'formalTasks')).toHaveText('Shared task'+suffix);
+ await expect(el(page,'formalTasks').locator('b')).toHaveCount(0);
+ await el(page,'formalTaskSelect').selectOption('task-a');
+ await expect(el(page,'formalTaskStatus')).toBeDisabled();
+ await openTask(page);await el(page,'formalEditText').fill('Updated title');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalTasks')).toHaveText('Updated title'+suffix);
+ expect(await page.evaluate(()=>fixture.writes[0].intent)).toEqual({taskKey:'task-a',expectedRevision:1,requestId:'fixture-1',title:'Updated title',description:'Existing task body'});
+ await page.evaluate(()=>fixture.changeUser('bob'));
+ await expect(el(page,'formalTasks')).toHaveText('Updated title'+suffix);
+ await expect(el(page,'formalTaskEdit')).toBeHidden();
+});
+test('conflicting custom and writable status metadata clears the board',async({page})=>{
+ await login(page);await bound(page);await expect(el(page,'formalTasks')).toHaveText('Shared task');
+ await page.evaluate(()=>fixture.setTaskStatusFields({readOnlyStatus:'custom',lifecycleStatus:'\u5b8c\u4e86'}));
+ await el(page,'formalBoardReload').click();
+ await expect(el(page,'formalBoardStatus')).toContainText('\u8aad\u307f\u8fbc\u3081\u307e\u305b\u3093');
+ await expect(el(page,'formalTasks')).toBeEmpty();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(0);
+});
