@@ -148,6 +148,22 @@ export function reviewStagedScheduleIntent(rows,meta,intent,scope){
   if(draft.action==='deny')return {status:'conflict'};
   return draft.checkOverlap?reviewStagedScheduleOverlap(rows,draft.candidate):{status:'clear',conflicts:[]};
 }
+// Read-only deletion review for an explicitly selected schedule. The caller
+// must supply a trusted snapshot of the exact verified room, never client data.
+// Reuse the existing pure transaction planner so the review and mutation
+// cannot disagree on provenance, revisions, dependencies or tombstones.
+// Return only eligibility; never expose private references, receipts or a room.
+export function reviewStagedScheduleDeletion(room,intent,scope){
+  try{
+    if(!validStagedScheduleIntent(intent)||intent.kind!=='delete'||!record(room)||!record(scope)||!safeKey(scope.uid))return {status:'unreviewed'};
+    const {uid,role,displayName,canWriteShared}=scope,members=room.access?.members,identities=room.internal?.identities;
+    if(canWriteShared!==true||!['editor','admin'].includes(role)||!label(displayName)||!record(members)||!own(members,uid)||members[uid]!==role||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||identities[uid].displayName!==displayName)return {status:'forbidden'};
+    // The positive synthetic timestamp is used only in a discarded candidate;
+    // this read never reserves an operation ID, writes a receipt or deletes data.
+    const result=planStagedScheduleWrite(room,intent,{uid,now:1});
+    return {status:result.action==='commit'?'eligible':'conflict'};
+  }catch{return {status:'unreviewed'};}
+}
 function activity(before,after){
   const labels=['\u65e5\u6642\u5909\u66f4','\u5834\u6240\u5909\u66f4','\u4ef6\u540d\u5909\u66f4','\u30e1\u30e2\u66f4\u65b0','\u62c5\u5f53\u5909\u66f4','\u5206\u985e\u5909\u66f4'];
   const details=before?[before.startAt!==after.startAt||before.endAt!==after.endAt,before.location!==after.location,before.title!==after.title,before.memo!==after.memo,before.assignee!==after.assignee,before.category!==after.category].flatMap((changed,i)=>changed?[labels[i]]:[]):['\u65b0\u898f\u4e88\u5b9a'];
