@@ -116,7 +116,7 @@ const knowledgeBody=(value,max)=>typeof value==='string'&&value.length<=max&&!/[
 const knowledgeLabel=(value,max)=>knowledgeBody(value,max)&&value.length>0&&value.trim()===value&&!/[\t\r\n\u2028\u2029]/u.test(value);
 const knowledgeFields=['title','summary','symptom','action','checkpoint'];
 const validKnowledgeValues=v=>wireRecord(v,knowledgeFields)&&knowledgeLabel(v.title,120)&&knowledgeBody(v.summary,2000)&&knowledgeBody(v.symptom,2000)&&knowledgeBody(v.action,2000)&&knowledgeBody(v.checkpoint,8192);
-function validKnowledgeCommand(intent){
+export function validKnowledgeCommand(intent){
   if(!intent||!['create','edit','unlink'].includes(intent.kind))return false;
   const creating=intent.kind==='create',unlinking=intent.kind==='unlink';
   const keys=['kind','requestId','taskKey','expectedTaskRevision',...(creating?[]:['knowledgeId','expectedKnowledgeRevision']),...(unlinking?[]:['values'])];
@@ -146,7 +146,7 @@ function captureKnowledgeScope(scope){
 const sameKnowledgeScope=(a,b)=>Boolean(a&&b&&scopeKeys.every(key=>a[key]===b[key]));
 const validMixedReviewCommand=intent=>taskDeletionCommandValid(intent,false)&&formalTaskKey(intent.taskKey)&&knowledgeRevision(intent.expectedRevision);
 const validWriteError=result=>exact(result,['status'])&&['invalid-request','unauthenticated','forbidden','conflict','unavailable'].includes(result.status)||exact(result,['status','retrySameRequestId'])&&result.status==='indeterminate'&&result.retrySameRequestId===true;
-async function knowledgeWriteResult(scope,intent,result){
+export async function knowledgeWriteResult(scope,intent,result){
   if(!['applied','already-applied'].includes(result?.status))return validWriteError(result)?result:unknown();
   const creating=intent.kind==='create';
   if(!wireRecord(result,['status','taskKey','taskRevision','knowledgeId','knowledgeRevision'])||result.taskKey!==intent.taskKey||result.taskRevision!==intent.expectedTaskRevision+1||result.knowledgeRevision!==(creating?1:intent.expectedKnowledgeRevision+1))return unknown();

@@ -33,6 +33,7 @@ const baseHeaders={'cache-control':'no-store','x-content-type-options':'nosniff'
 const assets=new Map([
   ['/formal/','index.html'],['/formal/style.css','style.css'],['/formal/formal-entry.mjs','formal-entry.mjs'],['/formal/formal-ui.mjs','formal-ui.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
+  ['/formal/formal-knowledge-editor.mjs','formal-knowledge-editor.mjs'],
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
   ['/formal/formal-schedule-editor.mjs','formal-schedule-editor.mjs'],
   ['/note-text-format-v671.js','../../note-text-format-v671.js'],

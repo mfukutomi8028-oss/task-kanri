@@ -8,7 +8,7 @@ import {DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-
 import {startStagedAuthPreviewV580} from './server.mjs';
 
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local emulator required');
-const preview=await startStagedAuthPreviewV580({formalMode:true});
+const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
 let browser;
 try{
   browser=await chromium.launch({headless:true});
@@ -308,9 +308,76 @@ try{
   }
   await edit('formalBoardReload').click();await expect(edit('formalSchedules')).toContainText('架空の予定',{timeout:15000});await expect(edit('formalSchedules')).not.toContainText('Synthetic browser schedule');
   console.log('FORMAL_ORIGIN_SCHEDULE_EDITOR_BROWSER_EMULATOR_PASSED: demo only');
-  await edit('signOut').click();await expectLogin(reopened);
+  // Real mounted editor, SDK, opt-in HTTP and RTDB in a temporary synthetic
+  // snapshot. Restore before the following viewer and personal-data scenarios.
+  const knowledgeApp=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-browser-knowledge-test');
+  const knowledgeRoom=getDatabase(knowledgeApp).ref('roomsV2/room-a');
+  const knowledgeBefore=(await knowledgeRoom.get()).val();
+  try{
+    await expect(edit('formalTaskAdd')).toBeEnabled({timeout:15000});
+    await edit('formalTaskAdd').click();await edit('formalEditText').fill('Synthetic knowledge task');await edit('formalEditDetail').fill('Original task body');await edit('formalEditSave').click();
+    await expect(edit('formalTasks')).toContainText('Synthetic knowledge task / 未着手',{timeout:15000});
+    const task=Object.values((await knowledgeRoom.child('shared/tasks').get()).val()).find(row=>row.title==='Synthetic knowledge task');assert.ok(task);
+    async function openKnowledge(){
+      await expect(edit('formalTaskSelect')).toBeEnabled({timeout:15000});await edit('formalTaskSelect').selectOption(task.id);
+      await expect(edit('formalKnowledgeOpen')).toBeEnabled({timeout:15000});await edit('formalKnowledgeOpen').click();
+      await expect(edit('formalKnowledgeFields')).toBeVisible({timeout:15000});
+      await expect(edit('formalKnowledgeTitle')).toBeEnabled();
+    }
+    const input={Title:'Synthetic browser guide',Summary:'Synthetic summary',Symptom:'Synthetic issue',Action:'Synthetic solution',Checkpoint:'Synthetic checkpoint'};
+    await openKnowledge();
+    const beforeCancel=(await knowledgeRoom.get()).val();
+    await expect(edit('formalKnowledgeTitle')).toBeFocused();await edit('formalKnowledgeTitle').fill('Unsaved guide');
+    reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+    assert.deepEqual((await knowledgeRoom.get()).val(),beforeCancel);
+    await openKnowledge();await expect(edit('formalKnowledgeTitle')).toHaveValue('');
+    for(const [key,value] of Object.entries(input))await edit('formalKnowledge'+key).fill(value);
+    await edit('formalEditSave').click();
+    await expect(edit('formalKnowledge')).toContainText(input.Title,{timeout:15000});
+    const created=(await knowledgeRoom.child('shared/tasks/'+task.id).get()).val(),knowledgeId=created.knowledgeId;
+    assert.match(knowledgeId,/^formalKnowledge_[0-9a-f]{64}$/);assert.equal(created.revision,2);
+    const saved=(await knowledgeRoom.child('shared/knowledge/'+knowledgeId).get()).val();
+    for(const [key,value] of Object.entries(input))assert.equal(saved[key[0].toLowerCase()+key.slice(1)],value);
+    await openKnowledge();await expect(edit('formalKnowledgeAction')).toHaveValue(input.Action);
+    await edit('formalKnowledgeAction').fill('Synthetic revised solution');
+    const commands=[],routeName='**/formal/knowledge-write';let injected=false,injectionError=null;
+    const loseEditAck=async route=>{
+      try{
+        const intent=route.request().postDataJSON();assert.equal(intent.kind,'edit');commands.push(intent);
+        const response=await route.fetch();assert.equal(response.status(),200);
+        const ack=await response.json();
+        if(!injected){assert.deepEqual(ack,{status:'applied',taskKey:task.id,taskRevision:3,knowledgeId,knowledgeRevision:2});injected=true;
+          await route.fulfill({status:503,contentType:'application/json',headers:{'cache-control':'no-store'},body:JSON.stringify({status:'indeterminate',retrySameRequestId:true})});
+        }else{assert.deepEqual(ack,{status:'already-applied',taskKey:task.id,taskRevision:3,knowledgeId,knowledgeRevision:2});await route.fulfill({response});}
+      }catch(error){injectionError=error;await route.abort().catch(()=>{});}
+    };
+    await reopened.route(routeName,loseEditAck);
+    try{
+      await edit('formalEditSave').click();await expect(edit('formalEditStatus')).toContainText('未確認',{timeout:15000});
+      if(injectionError)throw injectionError;assert.equal(injected,true);await expect(edit('formalKnowledgeAction')).toBeDisabled();
+      await expect(edit('formalEditSave')).toBeEnabled({timeout:15000});const afterFirst=(await knowledgeRoom.get()).val();
+      await edit('formalEditSave').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+      await expect(edit('formalEditStatus')).toContainText('保存を確認',{timeout:15000});if(injectionError)throw injectionError;
+      assert.equal(commands.length,2);assert.deepEqual(commands[0],commands[1]);assert.deepEqual((await knowledgeRoom.get()).val(),afterFirst);
+    }finally{await reopened.unroute(routeName,loseEditAck);}
+    await openKnowledge();await expect(edit('formalKnowledgeAction')).toHaveValue('Synthetic revised solution');
+    const beforeUnlink=(await knowledgeRoom.get()).val();
+    reopened.once('dialog',dialog=>dialog.dismiss());await edit('formalEditDelete').click();await expect(edit('formalEditStatus')).toContainText('取り消し');assert.deepEqual((await knowledgeRoom.get()).val(),beforeUnlink);
+    reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditDelete').click();
+    await expect(edit('formalKnowledge')).not.toContainText(input.Title,{timeout:15000});await expect(edit('formalTasks')).toContainText('Synthetic knowledge task');
+    const unlinked=(await knowledgeRoom.get()).val();
+    assert.equal(unlinked.shared.knowledge[knowledgeId],undefined);assert.equal(unlinked.shared.tasks[task.id].knowledgeId,'');assert.equal(unlinked.shared.tasks[task.id].revision,4);assert.equal(unlinked.shared.tasks[task.id].description,'Original task body');
+    await openKnowledge();await expect(edit('formalKnowledgeTitle')).toHaveValue('');await edit('formalKnowledgeTitle').fill('Synthetic private draft');
+    await preview.setDemoApprovalForTest('alice',false);await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(edit('offlinePanel')).toBeVisible({timeout:15000});await expect(edit('formalKnowledgeFields')).toBeHidden();
+    for(const key of Object.keys(input))await expect(edit('formalKnowledge'+key)).toHaveValue('');
+    await edit('lockedSignOut').click();await expectLogin(reopened);
+    console.log('FORMAL_ORIGIN_KNOWLEDGE_EDITOR_BROWSER_EMULATOR_PASSED: demo only');
+  }finally{
+    try{await knowledgeRoom.set(knowledgeBefore);await preview.setDemoApprovalForTest('alice',true);}finally{await deleteApp(knowledgeApp);}
+  }
   await loginAs(reopened,'bob@example.invalid','Demo-Only-B!580');
-  await expect(edit('formalTaskEdit')).toBeHidden();await expect(edit('formalTaskAdd')).toBeHidden();await expect(edit('formalTaskStatus')).toBeHidden();
+  await expect(edit('formalTaskEdit')).toBeHidden();await expect(edit('formalTaskAdd')).toBeHidden();await expect(edit('formalTaskStatus')).toBeHidden();await expect(edit('formalKnowledgeOpen')).toBeHidden();
   await expect(edit('formalScheduleActions')).toBeHidden();await expect(edit('formalScheduleAdd')).toBeDisabled();
   await edit('formalTodoSelect').selectOption('sample-bob');await edit('formalTodoEdit').click();await expect(edit('formalEditDetail')).toHaveValue('Synthetic Bob memo');
   await edit('formalEditCompleted').check();await edit('formalEditSave').click();await expect(edit('formalTodos')).toContainText('完了 Synthetic Bob ToDo',{timeout:15000});
