@@ -69,6 +69,29 @@ const nestedMap=(raw)=>{
   if(!isRecord(raw))throw Error('not-a-map');
   return raw;
 };
+// Classic workflow-core-v150 and workflow-v152 use path-safe display-name
+// keys, not UID ownership. Also consider their current-user normalization
+// and the board's 12-character label normalization. A historical alias that
+// can designate an existing private partition requires manual adjudication;
+// an explicit UID for the partition's literal key does not resolve ambiguity.
+const workflowOwnerKey=name=>(name||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60);
+function ambiguousWorkflowOwner(names,users,inbox,reminders){
+  const partitions=new Set([...Object.keys(inbox),...Object.keys(reminders)]);
+  if(!partitions.size)return false;
+  const seen=new Set();
+  for(const name of users??[]){
+    if(seen.has(name)&&partitions.has(name))return true;
+    seen.add(name);
+  }
+  for(const name of names){
+    const normalized=name.normalize('NFKC');
+    for(const label of [name,normalized.trim(),normalized.replace(/\s+/g,'').slice(0,12)]){
+      const key=workflowOwnerKey(label);
+      if(key!==name&&partitions.has(key))return true;
+    }
+  }
+  return false;
+}
 const remainder=(source,omit)=>{
   const result=safeObject();
   for(const [k,v] of enumerable(source))if(k!==omit)result[k]=jsonClone(v);
@@ -180,6 +203,9 @@ function evaluateLosslessSchemaInternal(source,identityByDisplayName,onValidated
       // Projected ownership/paths can grow beyond the source's own bounds.
       if(!checkJson(draft))return report('projected-room-over-limit');
     }
+
+    if(ambiguousWorkflowOwner(names,meta.users,inbox,reminders))
+      return report('workflow-owner-key-ambiguous');
 
     const recovered=safeObject();
     for(const key of sharedKeys)if(has(source,key))recovered[key]=jsonClone(draft.shared[key]);
