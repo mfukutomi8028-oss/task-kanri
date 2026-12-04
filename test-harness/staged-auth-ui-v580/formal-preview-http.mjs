@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
-import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent} from '../../security/staged-task-lifecycle.mjs';
+import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent,reviewStagedTaskDeletion} from '../../security/staged-task-lifecycle.mjs';
 import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor,projectStagedScheduleOptions,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion} from '../../security/staged-schedule-write.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
@@ -295,6 +295,25 @@ async function readFormalSchedule({pathname,authorizationHeader,hasBody,contentT
   if(reviewing&&['unreviewed','conflict'].includes(result.status))return json(409,{status:result.status});
   return json(200,{status:'ok',scope,...(reviewing?{review:result}:{options:result})});
 }
+// A deletion review uses the existing fixed-room server adapter. The full
+// snapshot remains server-side; only the bounded impact projection is returned.
+async function readFormalTaskDeletion({authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom}){
+  const intent=hasBody?await readWriteIntent(contentType,bodyStream):null;
+  if(!validStagedTaskLifecycleIntent(intent)||intent.kind!=='delete'||Object.hasOwn(intent,'scheduleUnlinkApproval'))return json(400,{status:'invalid-request'});
+  const first=await inspect(authorizationHeader),scope=boardScope(first);
+  if(!scope)return deniedAuthority(first);
+  if(!scope.canWriteShared)return json(403,{status:'forbidden'});
+  if(typeof readScheduleDeletionRoom!=='function')return json(503,{status:'unavailable'});
+  const room=await readScheduleDeletionRoom(scope.roomId);
+  const result=reviewStagedTaskDeletion(room,intent,scope);
+  const last=await inspect(authorizationHeader),current=boardScope(last);
+  if(!current)return deniedAuthority(last);
+  if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  if(result.status==='forbidden')return json(403,{status:'forbidden'});
+  if(['conflict','unreviewed'].includes(result.status))return json(409,{status:result.status});
+  if(result.status!=='eligible')return json(503,{status:'unavailable'});
+  return json(200,{status:'ok',scope,review:result});
+}
 async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule}){
   const edit=pathname==='/formal/task-edit',lifecycle=pathname==='/formal/task-lifecycle',task=edit||lifecycle;
   const sticky=pathname==='/formal/sticky-write',schedule=pathname==='/formal/schedule-write';
@@ -321,6 +340,9 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
       if(Reflect.ownKeys(result).length!==keys.length||!keys.every(key=>Object.hasOwn(result,key))||
         id!==stagedTaskCreateKey(scope.uid,intent.requestId)||result.revision!==1||
         result.scheduleId!==intent.scheduleId||result.scheduleRevision!==intent.expectedScheduleRevision+1)return uncertain();
+    }else if(lifecycle&&intent.kind==='delete'&&Object.hasOwn(intent,'scheduleUnlinkApproval')){
+      const keys=['status','taskKey','revision'];
+      if(Reflect.ownKeys(result).length!==keys.length||!keys.every(key=>Object.hasOwn(result,key))||id!==intent.taskKey||result.revision!==intent.expectedRevision+1)return uncertain();
     }else if(sticky){
       // The existing sticky planner owns validation and per-field revisions.
       // A sticky ACK has no aggregate revision; verify the exact note identity
@@ -351,12 +373,13 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
     }
     return response(200,body,name==='index.html'?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
   }
-  if(method!=='POST'||!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review',...writePaths].includes(pathname))return null;
+  if(method!=='POST'||!['/formal/access','/formal/board','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review','/formal/task-delete-review',...writePaths].includes(pathname))return null;
   if(originHeader!==origin)return json(403,{status:'forbidden'});
-  if(hasBody&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review')return json(400,{status:'invalid-request'});
+  if(hasBody&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review'&&pathname!=='/formal/task-delete-review')return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
     if(writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule});
+    if(pathname==='/formal/task-delete-review')return await readFormalTaskDeletion({authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom});
     if(pathname==='/formal/schedule-options'||pathname==='/formal/schedule-review'||pathname==='/formal/schedule-delete-review')return await readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings,readScheduleDeletionRoom});
     if(pathname==='/formal/board')return await readFormalBoard(authorizationHeader,inspect,readCollection,now);
     const result=await inspect(authorizationHeader);
