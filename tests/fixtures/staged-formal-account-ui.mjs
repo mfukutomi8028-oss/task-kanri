@@ -19,6 +19,15 @@ export function installFormalUiFixture(win=window){
       (selected.taskId===''?selected.expectedTaskRevision===null:tasks.some(task=>task.id===selected.taskId&&task.revision===selected.expectedTaskRevision));
   };
   const scheduleReviews=[],scheduleDeletionReviews=[];let scheduleDeletionReview={status:'ok',review:{status:'eligible'}},scheduleOptions=null,scheduleReview={status:'ok',review:{status:'clear',conflicts:[]}},reviewHeld=null;
+  const taskDeletionReviews=[];let taskDeletionReviewOverride=null;
+  async function taskDeletionImpact(scope,intent){
+    const task=tasks.find(row=>row.id===intent.taskKey);
+    if(!task?.lifecycleStatus||!/^formalTask_[0-9a-f]{64}$/.test(task.id)||task.revision!==intent.expectedRevision)return {status:'conflict'};
+    const related=schedules.filter(row=>row.editor?.relatedTaskId===task.id).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    const bytes=new TextEncoder().encode(JSON.stringify([scope.uid,scope.roomId,scope.role,intent.requestId,task,related]));
+    const confirmation=Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
+    return {status:'ok',review:{status:'eligible',task:{id:task.id,title:task.title,revision:task.revision},schedules:related.map(({id,title,startAt,endAt,editor})=>({id,title,startAt,endAt,revision:editor.revision})),confirmation}};
+  }
   const receipts=new Map();let boardHeld=null,boardFailure=false,malformedBoard=false,malformedPrivate=false,dropAvailable=true,completedDay=null,completedDrop=true;
   const sdk={browserSessionPersistence:'session',browserLocalPersistence:'local',
     onIdTokenChanged(a,callback){authChanged=callback;return()=>{};},
@@ -64,6 +73,13 @@ export function installFormalUiFixture(win=window){
       const row=schedules.find(item=>item.id===intent.scheduleId);
       if(!row?.editor||row.editor.revision!==intent.expectedRevision||!scheduleRelationValid(intent))return {status:'conflict'};
       return structuredClone(scheduleDeletionReview);
+    },
+    async reviewTaskDeletion(scope,intent,current){
+      taskDeletionReviews.push({uid:scope.uid,intent:structuredClone(intent)});
+      const held=reviewHeld;if(held)await held.promise;
+      if(!scope.canWriteShared||!current())return {status:'unavailable'};
+      const result=taskDeletionReviewOverride?structuredClone(taskDeletionReviewOverride):await taskDeletionImpact(scope,intent);
+      return current()?result:{status:'unavailable'};
     },
     makeRequestId:()=> 'fixture-'+(++nextRequest),
     async writeBoard(scope,route,intent){
@@ -144,6 +160,12 @@ export function installFormalUiFixture(win=window){
           const revision=row.revision+1;
           if(command.kind==='delete'){
             if(!/^formalTask_[0-9a-f]{64}$/.test(row.id))return {status:'conflict'};
+            const related=schedules.filter(item=>item.editor?.relatedTaskId===row.id);
+            if(Object.hasOwn(command,'scheduleUnlinkApproval')){
+              const impact=await taskDeletionImpact(scope,command);
+              if(impact.status!=='ok'||impact.review.confirmation!==command.scheduleUnlinkApproval)return {status:'conflict'};
+              for(const item of related){delete item.editor.relatedTaskId;item.editor.revision++;}
+            }else if(related.length)return {status:'conflict'};
             tasks.splice(tasks.indexOf(row),1);
           }else if(command.kind==='status'&&command.status!==row.lifecycleStatus)Object.assign(row,{lifecycleStatus:command.status,revision});
           else return {status:'invalid-request'};
@@ -179,7 +201,12 @@ export function installFormalUiFixture(win=window){
     watchAccess(scope,next){changed=next;return()=>{};},watchConnection(next){connectionChanged=next;return()=>{};}
   });
   authChanged(null);connectionChanged(true);
-  return {calls,boardReads,writes,view,scheduleReviews,scheduleDeletionReviews,setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
+  return {calls,boardReads,writes,view,scheduleReviews,scheduleDeletionReviews,taskDeletionReviews,setTaskDeletionReview(v){taskDeletionReviewOverride=v;},
+  seedTaskDeletionLinks(taskId){
+    for(const [id,title,startAt,endAt] of [['dependent-a','Linked meeting','2026-12-04T14:30:12.345Z','2026-12-04T16:15:00.000Z'],['dependent-b','Linked inspection','2026-12-05T01:00:00.000Z','2026-12-05T02:00:00.000Z']])schedules.push({id,title,startAt,endAt,editor:{revision:4,assignee:'Member',category:'Meeting',location:'Room A',memo:'Keep memo',relatedTaskId:taskId}});
+  },
+  changeTaskDeletionLink(){const row=schedules.find(item=>item.id==='dependent-b');row.editor.revision++;row.title='Changed inspection';},
+  taskDeletionLinks(){return structuredClone(schedules.filter(item=>item.id.startsWith('dependent-')));},setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
   seedRelationTasks(){tasks.push({id:'task-b',title:'Second shared task',description:'Keep',revision:7});},
   updateRelationTaskRemotely(){const row=tasks.find(task=>task.id==='task-b');row.revision++;},
   seedLinkedSchedule(){schedules.push({id:'formalSchedule_'+'b'.repeat(64),title:'Editable linked schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo',relatedTaskId:'task-a'}});},
