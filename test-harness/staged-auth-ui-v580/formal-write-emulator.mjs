@@ -6,9 +6,9 @@ import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
 import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
-import {verifyFormalKnowledgeTransaction} from './formal-knowledge-transaction-emulator.mjs';
+import {verifyFormalKnowledgeTransaction,verifyFormalKnowledgeHttp} from './formal-knowledge-transaction-emulator.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
-const preview=await startStagedAuthPreviewV580({formalMode:true});
+const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
 const app=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-write-test');
 const room=getDatabase(app).ref('roomsV2/room-a'),service=createDemoAdminServiceV573(app);
 const read=async path=>(await room.child(path).get()).val();
@@ -580,6 +580,7 @@ try{
  assert.deepEqual(await read('shared'),sharedBefore);assert.deepEqual(await read('personal'),personalBefore);
  // Exercise the internal knowledge/mixed write boundary in its own demo room.
  await verifyFormalKnowledgeTransaction({app,service,alice,bob});
+ await verifyFormalKnowledgeHttp({room,send,alice,bob});
  // The HTTP gate denies stopped users even when their original token is still
  // present. Then bypass that preflight to test the actual transaction fence.
  await preview.setDemoSuspensionForTest('alice',true);

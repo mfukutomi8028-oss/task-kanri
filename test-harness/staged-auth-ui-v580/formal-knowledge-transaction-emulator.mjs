@@ -64,3 +64,37 @@ export async function verifyFormalKnowledgeTransaction({app,service,alice,bob}){
  }finally{await room.remove();}
  assert.equal(await read(),null,'isolated room cleanup');
 }
+
+// Real HTTP route coverage through the opt-in formal loopback server. The
+// existing harness owns room-a; preserve its synthetic baseline on exit.
+export async function verifyFormalKnowledgeHttp({room,send,alice,bob}){
+ if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001')throw Error('Local demo emulators required');
+ const before=(await room.get()).val();
+ try{
+  const task=await send('task-lifecycle',alice,{kind:'create',requestId:'httpMixedTask',title:'Synthetic HTTP task',description:'Task body not projected'},200),taskKey=task.taskKey;
+  const event={title:'Synthetic HTTP retained schedule',startAt:'2027-02-02T00:00:00.000Z',endAt:'2027-02-02T01:00:00.000Z',location:'Demo',memo:'Schedule body not projected'};
+  const schedule=await send('schedule-write',alice,{kind:'create',requestId:'httpMixedSchedule',...event,relation:{taskId:taskKey,expectedTaskRevision:1}},200),scheduleId=schedule.scheduleId;
+  const values={title:'Synthetic HTTP knowledge',summary:'Knowledge body not projected',symptom:'Issue',action:'Fix',checkpoint:''};
+  const create={kind:'create',requestId:'httpMixedKnowledge',taskKey,expectedTaskRevision:1,values};
+  assert.deepEqual(await send('knowledge-write',bob,create,403),{status:'forbidden'});
+  const knowledge=await send('knowledge-write',alice,create,200),knowledgeId=knowledge.knowledgeId;
+  assert.deepEqual(knowledge,{status:'applied',taskKey,taskRevision:2,knowledgeId,knowledgeRevision:1});
+  const plain={kind:'delete',requestId:'httpMixedDelete',taskKey,expectedRevision:2};
+  const saved=(await room.get()).val();
+  assert.deepEqual(await send('task-delete-review-v2',bob,plain,403),{status:'forbidden'});
+  const review=await send('task-delete-review-v2',alice,plain,200);assert.equal(review.status,'ok');
+  assert.deepEqual(review.review.knowledge,[{id:knowledgeId,title:values.title,revision:1}]);
+  assert.deepEqual(review.review.schedules,[{id:scheduleId,title:event.title,startAt:event.startAt,endAt:event.endAt,revision:1}]);
+  assert.equal(JSON.stringify(review).includes('not projected'),false);assert.deepEqual((await room.get()).val(),saved);
+  const approved={...plain,effectsApproval:review.review.confirmation};
+  assert.deepEqual(await send('task-lifecycle',alice,approved,400),{status:'invalid-request'});
+  assert.deepEqual(await send('task-delete-v2',bob,approved,403),{status:'forbidden'});
+  assert.deepEqual(await send('task-delete-v2',alice,approved,200),{status:'applied',taskKey,revision:4});
+  const after=(await room.get()).val();assert.equal(after.shared.tasks[taskKey],undefined);assert.equal(after.shared.knowledge[knowledgeId],undefined);
+  assert.equal(after.shared.schedules[scheduleId].relatedTaskId,'');assert.equal(after.shared.schedules[scheduleId].revision,2);assert.deepEqual(after.personal,before.personal);
+  assert.deepEqual(await send('task-delete-v2',alice,approved,200),{status:'already-applied',taskKey,revision:4});
+  assert.deepEqual(await send('knowledge-write',alice,create,200),{...knowledge,status:'already-applied'});assert.deepEqual((await room.get()).val(),after);
+ }finally{await room.set(before);}
+ assert.deepEqual((await room.get()).val(),before);
+ console.log('FORMAL_ORIGIN_KNOWLEDGE_MIXED_HTTP_EMULATOR_PASSED: demo only');
+}
