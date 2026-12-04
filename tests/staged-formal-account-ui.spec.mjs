@@ -495,10 +495,11 @@ test('schedule create sends JST as canonical UTC through the shared editor',asyn
  expect(await page.evaluate(()=>fixture.writes)).toEqual([{uid:'alice',route:'schedule-write',intent:{kind:'create',requestId:'fixture-1',title:'New schedule',startAt:'2027-01-01T15:00:00.000Z',endAt:'2027-01-01T16:00:00.000Z',location:'Room B',memo:'New memo'}}]);
  await el(page,'formalScheduleSelect').selectOption({label:'New schedule'});await el(page,'formalScheduleEdit').click();
  await expect(el(page,'formalScheduleStart')).toHaveValue('2027-01-02T00:00');await expect(el(page,'formalEditDetail')).toHaveValue('New memo');
- await expect(el(page,'formalEditDelete')).toBeHidden();
+ await expect(el(page,'formalEditDelete')).toBeEnabled();
 });
 test('schedule edit preserves milliseconds, assignee, category and captured revision; rejects unchanged and reversed dates',async({page})=>{
  await seedScheduleEditor(page);await openScheduleEditor(page);
+ await expect(el(page,'formalEditDelete')).toBeHidden();
  await expect(el(page,'formalScheduleStart')).toHaveValue('2027-01-01T00:00:12.345');await expect(el(page,'formalScheduleEnd')).toHaveValue('2027-01-01T01:00:12.345');
  await expect(el(page,'formalScheduleAssignee')).toHaveText('Assigned colleague');await expect(el(page,'formalScheduleCategory')).toHaveText('Meeting');
  await el(page,'formalEditSave').click();await expect(el(page,'formalEditStatus')).toContainText('変更内容がありません');
@@ -594,4 +595,41 @@ test('definitive conflict with unchanged target revision requires fresh review, 
  await expect(el(page,'formalEditSave')).toBeEnabled();await expect(el(page,'formalEditSave')).toHaveText('保存');
  await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
  const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleReviews,writes:fixture.writes}));expect(reviews).toHaveLength(2);expect(writes).toHaveLength(2);expect(writes[0].intent.requestId).not.toBe(writes[1].intent.requestId);
+});
+
+const deletableScheduleId='formalSchedule_'+'a'.repeat(64);
+async function openDeletableSchedule(page){
+ await page.evaluate(()=>{fixture.seedScheduleEditors();fixture.seedDeletableSchedule();});
+ await login(page);await bound(page);await openScheduleEditor(page,deletableScheduleId);
+ await expect(el(page,'formalEditDelete')).toBeEnabled();
+}
+test('schedule delete reviews the stored target, cancellation writes nothing, approval deletes only that target',async({page})=>{
+ await openDeletableSchedule(page);await el(page,'formalEditText').fill('Unsaved title');
+ let message='';page.once('dialog',dialog=>{message=dialog.message();return dialog.dismiss();});
+ await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('取り消');
+ expect(message).toContain('Deletable schedule');expect(message).toContain('Assigned colleague');expect(message).toContain('2027-01-01 00:00:12.345');expect(message).not.toContain('Unsaved title');
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalSchedules')).not.toContainText('Deletable schedule');await expect(el(page,'formalSchedules')).toContainText('Canonical schedule');
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleDeletionReviews,writes:fixture.writes}));
+ expect(reviews).toHaveLength(2);expect(writes).toEqual([{uid:'alice',route:'schedule-write',intent:{kind:'delete',requestId:'fixture-2',scheduleId:deletableScheduleId,expectedRevision:4}}]);expect(writes[0].intent).toEqual(reviews[1].intent);
+});
+test('schedule delete read failure remains editable; definitive mutation conflict requires reopening',async({page})=>{
+ await openDeletableSchedule(page);await page.evaluate(()=>fixture.setScheduleDeletionReview({status:'unavailable'}));
+ await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('削除前の確認');await expect(el(page,'formalEditDelete')).toBeEnabled();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+ await page.evaluate(()=>{fixture.setScheduleDeletionReview({status:'ok',review:{status:'eligible'}});fixture.setWriteResult('conflict');});
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('削除できません');await expect(el(page,'formalEditSave')).toBeDisabled();await expect(el(page,'formalEditDelete')).toBeDisabled();await expect(el(page,'formalSchedules')).toContainText('Deletable schedule');
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(1);
+});
+test('uncertain schedule delete retries the exact approved command without another read or prompt',async({page})=>{
+ await openDeletableSchedule(page);await page.evaluate(()=>fixture.setWriteResult('indeterminate'));
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalEditDelete').click();await expect(el(page,'formalEditStatus')).toContainText('未確認');await expect(el(page,'formalEditDelete')).toBeDisabled();
+ await page.evaluate(()=>fixture.setWriteResult(null));await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ const {reviews,writes}=await page.evaluate(()=>({reviews:fixture.scheduleDeletionReviews,writes:fixture.writes}));expect(reviews).toHaveLength(1);expect(writes).toHaveLength(2);expect(writes[1]).toEqual(writes[0]);expect(writes[0].intent).toEqual(reviews[0].intent);await expect(el(page,'formalSchedules')).not.toContainText('Deletable schedule');
+});
+test('account switch during schedule deletion review discards late eligibility without writing',async({page})=>{
+ await openDeletableSchedule(page);await page.evaluate(()=>fixture.pauseScheduleReview());await el(page,'formalEditDelete').click();
+ await expect.poll(()=>page.evaluate(()=>fixture.scheduleDeletionReviews.length)).toBe(1);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('閲覧者');await page.evaluate(()=>fixture.resumeScheduleReview());
+ await expect(el(page,'formalEditForm')).toBeHidden();await expect(el(page,'formalEditDelete')).toBeHidden();expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
 });
