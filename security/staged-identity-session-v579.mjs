@@ -1,6 +1,6 @@
 // Ver.579: FUTURE-ONLY verified Firebase UID / legacy user-label binding.
 // Trusted Node service probe only. Not deployed in the existing browser app.
-import { verifiedUidV578, validKey } from './room-promotion-request-v572.mjs';
+import { verifiedIdentityV578, validKey } from './room-promotion-request-v572.mjs';
 
 const roles = new Set(['viewer', 'editor', 'admin']);
 const requestKeys = new Set(['authorizationHeader', 'roomId', 'targetDisplayName']);
@@ -20,7 +20,7 @@ const result = (status, clearPrivateState = false) =>
  * Server-owned membership and approved UID-to-label binding are mandatory.
  * This preflight NEVER grants Firebase database permissions.
  */
-export async function inspectStagedIdentityV579(request, service) {
+async function inspectIdentity(request, service, requirePasswordEmail) {
   if (!isRecord(service) || typeof service.verifyIdToken !== 'function'
     || typeof service.readIdentityBinding !== 'function'
     || typeof service.expectedProjectId !== 'string') return result('unavailable', true);
@@ -30,8 +30,10 @@ export async function inspectStagedIdentityV579(request, service) {
     || (request.targetDisplayName !== undefined && !validLabel(request.targetDisplayName))) {
     return result('invalid-request');
   }
-  const uid = await verifiedUidV578(request.authorizationHeader, service);
-  if (!uid) return result('unauthenticated', true);
+  const identity = await verifiedIdentityV578(request.authorizationHeader, service);
+  if (!identity || (requirePasswordEmail && !identity.passwordEmailVerified))
+    return result('unauthenticated', true);
+  const { uid } = identity;
 
   let binding;
   try {
@@ -57,6 +59,16 @@ export async function inspectStagedIdentityV579(request, service) {
     status: 'bound', session,
     clearPrivateState: false, productionReady: false
   });
+}
+
+// Preserve the original staged callers. Formal account approval is a distinct
+// policy, not a client-selectable request flag or a second verification call.
+export function inspectStagedIdentityV579(request, service) {
+  return inspectIdentity(request, service, false);
+}
+
+export function inspectApprovedAccount(request, service) {
+  return inspectIdentity(request, service, true);
 }
 
 /**
