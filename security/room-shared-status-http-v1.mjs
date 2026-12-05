@@ -14,7 +14,7 @@ const roomKey=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
   (Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);
 const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
-const jsonContentType=value=>typeof value==='string'&&/^application\\/json(?:;\\s*charset=utf-8)?$/i.test(value);
+const jsonContentType=value=>typeof value==='string'&&/^application\/json(?:;\s*charset=utf-8)?$/i.test(value);
 const bearer=value=>typeof value==='string'&&/^Bearer [A-Za-z0-9._~-]{16,8192}$/.test(value);
 const writeCodes={ 'invalid-request':400, unauthenticated:401, forbidden:403, conflict:409, unavailable:503, indeterminate:503 };
 const reviewCodes={ 'invalid-request':400, unauthenticated:401, forbidden:403, conflict:409, unreviewed:409, 'over-limit':409, unavailable:503 };
