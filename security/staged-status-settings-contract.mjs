@@ -8,3 +8,13 @@ export function validStatusSettingsList(value){
     Array.from({length:value.length},(_,i)=>Object.hasOwn(value,i)).every(Boolean)&&value.every(label)&&
     value.includes(completed)&&new Set(value.map(statusKey)).size===value.length;
 }
+
+// Canonical status syntax only. Membership and shared write authority are
+// evaluated against the current trusted room by the lifecycle planner.
+export const stagedTaskDefaultStatuses=Object.freeze(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',completed]);
+export function validStagedTaskTransitionStatus(value){
+  if(!label(value))return false;
+  const key=statusKey(value);
+  return Boolean(key)&&(stagedTaskDefaultStatuses.includes(value)||!stagedTaskDefaultStatuses.some(item=>statusKey(item)===key));
+}
+export const sameStagedTaskStatus=(a,b)=>statusKey(a)===statusKey(b);

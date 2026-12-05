@@ -27,7 +27,7 @@ test('completion and reopening preserve existing fields/history and update revis
  const state=created();state.shared.tasks[taskKey].unknown={keep:'unchanged'};const original=structuredClone(state.shared.tasks[taskKey]);const result=commit(state,status);const item=result.room.shared.tasks[taskKey];assert.equal(item.status,'完了');assert.equal(item.completedAt,now);assert.equal(item.completedMemo,'Done');assert.equal(item.revision,2);assert.deepEqual(item.unknown,original.unknown);assert.deepEqual(item.history.slice(0,-1),original.history);assert.equal(item.history.at(-1).author,'Alice');assert.equal(item.updatedBy,'Alice');const reopened=commit(result.room,{...status,requestId:'reopenA',expectedRevision:2,status:'対応中',completedMemo:''},{...actor,now:now+10});const next=reopened.room.shared.tasks[taskKey];assert.equal(next.completedAt,0);assert.equal(next.completedMemo,'');assert.equal(next.status,'対応中');assert.equal(next.revision,3);assert.deepEqual(next.history.slice(0,-1),item.history);
 });
 test('recurring or unreviewed tasks, stale revisions and no-op status commands are rejected',()=>{
- for(const patch of [{recurrence:'monthly'},{recurringParentId:'parent'},{nextRecurringTaskId:'child'},{status:'custom'},{history:{one:'legacy'}},{revision:2}]){const state=created();Object.assign(state.shared.tasks[taskKey],patch);denied(state,status,patch.revision?'stale-or-missing-task':'unreviewed-task');}
+ for(const patch of [{recurrence:'monthly'},{recurringParentId:'parent'},{nextRecurringTaskId:'child'},{status:'完 了'},{history:{one:'legacy'}},{revision:2}]){const state=created();Object.assign(state.shared.tasks[taskKey],patch);denied(state,status,patch.revision?'stale-or-missing-task':'unreviewed-task');}
  const state=created();denied(state,{...status,status:'未着手',completedMemo:''},'no-change');
 });
 test('delete uses a tombstone and historical replay does not recreate an edited or deleted task',()=>{
@@ -45,4 +45,55 @@ test('different approved editor may operate a shared task, but request IDs remai
 });
 test('corrupt operation state or colliding task ID fails without overwriting',()=>{
  const s=room();s.shared.tasks[taskKey]={title:'Collision'};denied(s,create,'record-conflict');const bad=room();bad.operations.taskLifecycleWrites=[];denied(bad,create,'room-unavailable');const replay=created();replay.operations.taskLifecycleWrites.alice.createA.digest='wrong';denied(replay,create,'request-id-reused');
+});
+
+test('ordinary custom status changes use the current owned list and preserve lifecycle receipts',()=>{
+ const state=created();
+ state.personal.alice={statusSettings:{ownerUid:'alice',statuses:['Waiting A','\u5b8c\u4e86']}};
+ state.personal.bob.statusSettings={ownerUid:'bob',statuses:['Waiting B','\u5b8c\u4e86']};
+ state.internal.meta={statuses:['Global only','\u5b8c\u4e86']};
+ const original=structuredClone(state),command={...status,requestId:'customA',status:'Waiting A',completedMemo:''};
+ assert.equal(valid(command),true);
+ for(const target of ['Unknown','Waiting B','Global only','waiting a'])denied(state,{...command,status:target},'unreviewed-status');
+ denied(state,{...command,status:'\u5b8c \u4e86'},'invalid-intent');
+ denied(state,{...command,completedMemo:'Not a completion'},'invalid-intent');
+ denied(state,command,'not-authorized',{...actor,uid:'bob'});
+ const opened=commit(state,command),row=opened.room.shared.tasks[taskKey];
+ assert.equal(row.status,'Waiting A');assert.equal(row.revision,2);assert.equal(row.completedAt,0);assert.equal(row.completedMemo,'');
+ assert.deepEqual(row.history.slice(0,-1),original.shared.tasks[taskKey].history);
+ assert.equal(row.history.at(-1).author,'Alice');
+ assert.deepEqual(opened.room.personal,state.personal);assert.deepEqual(opened.room.shared.schedules,state.shared.schedules);
+ const finish={...status,requestId:'finishCustomA',expectedRevision:2};
+ const finished=commit(opened.room,finish,{...actor,now:now+10}),completed=finished.room.shared.tasks[taskKey];
+ assert.equal(completed.status,'\u5b8c\u4e86');assert.equal(completed.completedAt,now+10);assert.equal(completed.completedMemo,'Done');
+ const reopen={...command,requestId:'reopenCustomA',expectedRevision:3};
+ const reopened=commit(finished.room,reopen,{...actor,now:now+20}),latest=reopened.room.shared.tasks[taskKey];
+ assert.equal(latest.status,'Waiting A');assert.equal(latest.completedAt,0);assert.equal(latest.completedMemo,'');assert.equal(latest.revision,4);
+ assert.deepEqual(latest.history.slice(0,-2),row.history);
+ const changed=structuredClone(reopened.room);delete changed.personal.alice.statusSettings;
+ assert.deepEqual(apply(changed,reopen),{action:'replayed',taskKey,revision:4});
+ denied(changed,{...command,requestId:'freshCustom',expectedRevision:4,status:'Waiting B'},'unreviewed-status');
+ denied(changed,{...command,requestId:'staleCustom',expectedRevision:1},'stale-or-missing-task');
+ denied(changed,{...reopen,status:'Waiting B'},'request-id-reused');
+ assert.deepEqual(state,original);
+});
+test('a shared canonical custom source is completable by another editor without borrowing private settings',()=>{
+ const state=created();state.shared.tasks[taskKey].status='Waiting B';
+ const next=commit(state,status,{...actor,uid:'admin'}).room.shared.tasks[taskKey];
+ assert.equal(next.status,'\u5b8c\u4e86');assert.equal(next.updatedBy,'Admin');assert.equal(next.completedAt,now);
+});
+test('custom status writes retain recurrence, revision and historical activity fences',()=>{
+ const command={...status,status:'Waiting A',completedMemo:''};
+ for(const patch of [{recurrence:'monthly'},{recurringParentId:'other'},{nextRecurringTaskId:'other'},{history:{old:'legacy'}},{comments:{old:'legacy'}}]){
+  const state=created();state.personal.alice={statusSettings:{ownerUid:'alice',statuses:['Waiting A','\u5b8c\u4e86']}};
+  Object.assign(state.shared.tasks[taskKey],patch);denied(state,command,'unreviewed-task');
+ }
+ for(const patch of [{recurringParentId:taskKey},{nextRecurringTaskId:taskKey},{recurrenceRule:{seriesId:taskKey}}]){
+  const state=created();state.personal.alice={statusSettings:{ownerUid:'alice',statuses:['Waiting A','\u5b8c\u4e86']}};
+  Object.assign(state.shared.tasks.legacy,patch);denied(state,command,'unreviewed-task');
+ }
+ for(const patch of [{completedAt:now},{completedMemo:'Inconsistent legacy completion'}]){
+  const state=created();Object.assign(state.shared.tasks[taskKey],{status:'Waiting A',...patch});
+  denied(state,status,'unreviewed-task');
+ }
 });

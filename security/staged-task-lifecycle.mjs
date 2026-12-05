@@ -1,15 +1,18 @@
-// Isolated trusted room planner, not a production writer. Deliberately excludes
-// recurrence and custom statuses. V2 mixed deletion remains an internal-only
+// Isolated trusted room planner, not a production writer. Custom status
+// transitions use the verified account's current preferences; recurrence
+// mutation remains excluded. V2 mixed deletion remains an internal-only
 // extension; the existing V1 intent and route contract do not accept it.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
+import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
+import {reviewStagedTaskStatusTransition} from './staged-task-status-transition.mjs';
 import {planStagedScheduleWrite,projectStagedScheduleEditor,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verifyStagedTaskKnowledgeArchive} from './staged-knowledge-lifecycle.mjs';
 
-const statuses=new Set(['未着手','対応中','確認待ち','保留','完了']);
+const statuses=new Set(stagedTaskDefaultStatuses);
 const completed='完了';
 const compositeKind='create-from-schedule';
 const fields=Object.freeze({[compositeKind]:['kind','requestId','scheduleId','expectedScheduleRevision','values'],create:['kind','requestId','title','description'],status:['kind','requestId','taskKey','expectedRevision','status','completedMemo'],delete:['kind','requestId','taskKey','expectedRevision']});
@@ -44,9 +47,10 @@ export function validStagedTaskLifecycleIntent(intent){
   if(intent.kind==='create')return text(intent.title,120,true)&&text(intent.description,2000);
   if(intent.kind===compositeKind)return taskKey(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&validCompositeValues(intent.values);
   if(!taskKey(intent.taskKey)||!revision(intent.expectedRevision))return false;
-  return intent.kind==='delete'||(statuses.has(intent.status)&&text(intent.completedMemo,2000)&&(intent.status===completed||intent.completedMemo===''));
+  return intent.kind==='delete'||(validStagedTaskTransitionStatus(intent.status)&&text(intent.completedMemo,2000)&&(intent.status===completed||intent.completedMemo===''));
 }
-const standalone=(item,id,tasks)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id,tasks)&&statuses.has(item.status);
+const ordinaryShape=(item,id,tasks)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id,tasks);
+const standalone=(item,id,tasks)=>ordinaryShape(item,id,tasks)&&statuses.has(item.status);
 // Read-only UI hint, not permission to write. The trusted transaction still
 // checks the current record, authorization, revision and requested mutation.
 export function projectStagedTaskLifecycleStatus(item,id,tasks){
@@ -299,14 +303,20 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
     }else{
       const before=tasks[id];
       if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-task');
-      if(!standalone(before,id,kind==='status'?tasks:undefined))return deny('unreviewed-task');
+      if(kind==='status'){
+        if(!ordinaryShape(before,id,tasks))return deny('unreviewed-task');
+        // Do not erase contradictory imported completion metadata when
+        // enabling a formerly unsupported custom source state.
+        if(!statuses.has(before.status)&&((own(before,'completedAt')&&before.completedAt!==0)||(own(before,'completedMemo')&&before.completedMemo!=='')))return deny('unreviewed-task');
+        const issue=reviewStagedTaskStatusTransition(room,uid,before.status,intent.status);
+        if(issue)return deny(issue);
+      }else if(!standalone(before,id))return deny('unreviewed-task');
       if(kind==='delete'){
         if(!createdHere(allWrites,id,room))return deny('unreviewed-task');
         if(hasDependency(room,tasks,id,allowedPaths))return deny('dependent-task');
         delete nextTasks[id];nextTombstones[id]=rev;
       }else{
         if(own(before,'history')&&!Array.isArray(before.history))return deny('unreviewed-task');
-        if(before.status===intent.status)return deny('no-change');
         const message='状態を「'+before.status+'」から「'+intent.status+'」へ変更しました。'+(payload[1]?' 完了メモ：'+payload[1]:'');
         const after={...before,status:intent.status,revision:rev,updatedBy:author,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),completedAt:intent.status===completed?now:0,completedMemo:payload[1],history:[...(before.history??[]),historyEntry(message)],lastChange:{label:'状態変更',summary:before.status+' → '+intent.status,details:['状態: '+before.status+' → '+intent.status],historyText:message}};
         if(!inspectTaskEditContractV577(before,after,{taskKey:id,expectedRevision:intent.expectedRevision}).candidateCompatible)return deny('unreviewed-task');

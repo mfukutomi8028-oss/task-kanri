@@ -9,7 +9,15 @@ import {startStagedAuthPreviewV580} from './server.mjs';
 
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local emulator required');
 const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
-let browser,settingsApp,settingsRoot,settingsBefore;
+let browser,settingsApp,settingsRoot,settingsBefore,diagnosticContext;
+const recentRequests=[];
+const diagnosticPaths=new Set(['/formal/access','/formal/board','/formal/status-settings','/formal/task-edit','/formal/task-lifecycle','/formal/sticky-write','/formal/todo-write','/formal/schedule-write','/formal/knowledge-write','/formal/task-delete-v2']);
+function recordDiagnostic(kind,request,code){
+ const path=new URL(request.url()).pathname;
+ if(!diagnosticPaths.has(path))return;
+ recentRequests.push({kind,path,...(code===undefined?{}:{code}),at:Date.now()});
+ if(recentRequests.length>60)recentRequests.shift();
+}
 async function restoreStatusSettings(){
   if(!settingsApp)return;
   try{if(settingsBefore)await settingsRoot.update(settingsBefore);}finally{await deleteApp(settingsApp);settingsApp=null;}
@@ -20,7 +28,10 @@ try{
   settingsBefore=Object.fromEntries(await Promise.all(['alice','bob'].map(async uid=>[uid+'/statusSettings',(await settingsRoot.child(uid+'/statusSettings').get()).val()])));
   await settingsRoot.update({'alice/statusSettings':{ownerUid:'alice',statuses:['<b>A waiting</b>','\u5b8c\u4e86']},'bob/statusSettings':{ownerUid:'bob',statuses:['B waiting','\u5b8c\u4e86']}});
   browser=await chromium.launch({headless:true});
-  const context=await browser.newContext();
+  const context=await browser.newContext();diagnosticContext=context;
+  context.on('request',request=>recordDiagnostic('request',request));
+  context.on('response',response=>recordDiagnostic('response',response.request(),response.status()));
+  context.on('requestfailed',request=>recordDiagnostic('failed',request));
   const blocked=[];
   await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.hostname==='127.0.0.1'&&url.protocol==='http:'&&[new URL(preview.url).port,'9099'].includes(url.port))return route.continue();blocked.push(url.origin);return route.abort();});
   const page=await context.newPage();const el=id=>page.locator('#'+id);
@@ -681,4 +692,15 @@ try{
   console.log('FORMAL_ORIGIN_SHARED_COLLECTIONS_EMULATOR_PASSED: demo only');
   console.log('FORMAL_ORIGIN_PRIVATE_COLLECTIONS_EMULATOR_PASSED: demo only');
   assert.deepEqual(blocked,[]);await context.close();console.log('FORMAL_BROWSER_UI_AUTH_EMULATOR_PASSED: demo only');
+}catch(error){
+ // A failed assertion must remain a failure. This bounded structural dump
+ // distinguishes a locked session, loading board and uncertain save without
+ // printing task/note bodies, private status names or authentication material.
+ const states=await Promise.allSettled((diagnosticContext?.pages()??[]).map(page=>page.evaluate(()=>{
+  const get=id=>document.getElementById(id),hidden=id=>get(id)?.hidden??null;
+  const select=get('formalStickySelect'),form=get('formalEditForm'),save=get('formalEditSave');
+  return {privateHidden:hidden('privatePanel'),boardHidden:hidden('formalBoardPanel'),editorHidden:hidden('formalEditor'),formHidden:hidden('formalEditForm'),formBusy:form?.getAttribute('aria-busy')??null,saveDisabled:save?.disabled??null,retrySame:save?.textContent==='\u540c\u3058\u64cd\u4f5c\u3092\u518d\u8a66\u884c',stickyDisabled:select?.disabled??null,stickyOptions:select?.options.length??null,statusSettingsHidden:hidden('formalStatusSettingsPanel')};
+ })));
+ console.error('FORMAL_BROWSER_FAILURE_STATE',JSON.stringify({recentRequests,states:states.map(value=>value.status==='fulfilled'?value.value:{unavailable:true})}));
+ throw error;
 }finally{try{await restoreStatusSettings();}finally{await browser?.close();await preview.close();}}

@@ -267,7 +267,7 @@ test('incoming recurrence links block new knowledge mutations and hide the edito
  }
 });
 
-test('migrated custom status and personal settings survive without expanding shared write authority',async()=>{
+test('migrated custom status and personal settings support reviewed transitions without exposing private options',async()=>{
  const source=ordinarySource(),status='\u696d\u8005\u78ba\u8a8d\u4e2d';
  source.tasks.ordinaryLegacy.status=status;
  source.meta.statusesByUser={'\u8077\u54e1A':[status,'Unused A','\u5b8c\u4e86'],'\u8077\u54e1B':['Unused B','\u5b8c\u4e86']};
@@ -283,8 +283,26 @@ test('migrated custom status and personal settings survive without expanding sha
   assert.equal(row.readOnlyStatus,status);assert.equal(Object.hasOwn(row,'lifecycleStatus'),false);
   for(const text of ['statusesByUser','Unused A','Unused B'])assert.equal(JSON.stringify(r.body).includes(text),false);
  }
- rejectedCandidate(planStagedTaskLifecycle(room,finishImported,actor));
- rejectedCandidate(planStagedTaskLifecycle(room,{...finishImported,status:'Unused A',completedMemo:''},actor));
+ rejectedCandidate(planStagedTaskLifecycle(room,finishImported,{...actor,uid:'uidB'}));
+ rejectedCandidate(planStagedTaskLifecycle(room,{...finishImported,status:'Unused B',completedMemo:''},actor));
+ const move={...finishImported,status:'Unused A',completedMemo:''};
+ const moved=planStagedTaskLifecycle(room,move,actor);assert.equal(moved.action,'commit',moved.reason);
+ assert.equal(moved.room.shared.tasks.ordinaryLegacy.status,'Unused A');
+ const finish={...finishImported,requestId:'finishCustomImported',expectedRevision:1};
+ const finished=planStagedTaskLifecycle(moved.room,finish,{...actor,now:now+10});assert.equal(finished.action,'commit',finished.reason);
+ assert.equal(finished.room.shared.tasks.ordinaryLegacy.completedAt,now+10);
+ assert.equal(finished.room.shared.tasks.ordinaryLegacy.completedMemo,finish.completedMemo);
+ const reopen={...move,requestId:'reopenCustomImported',expectedRevision:2,status};
+ const reopened=planStagedTaskLifecycle(finished.room,reopen,{...actor,now:now+20});assert.equal(reopened.action,'commit',reopened.reason);
+ const saved=reopened.room.shared.tasks.ordinaryLegacy;
+ assert.equal(saved.status,status);assert.equal(saved.completedAt,0);assert.equal(saved.completedMemo,'');assert.equal(saved.revision,3);
+ assert.deepEqual(saved.history.slice(0,-3),room.shared.tasks.ordinaryLegacy.history);
+ assert.deepEqual(saved.recurrenceRule,room.shared.tasks.ordinaryLegacy.recurrenceRule);
+ assert.deepEqual(saved.futureExtension,room.shared.tasks.ordinaryLegacy.futureExtension);
+ assert.deepEqual(reopened.room.personal,room.personal);assert.deepEqual(reopened.room.internal.meta,room.internal.meta);
+ assert.deepEqual(reopened.room.shared.schedules,room.shared.schedules);assert.deepEqual(reopened.room.shared.knowledge,room.shared.knowledge);
+ assert.deepEqual(planStagedTaskLifecycle(reopened.room,finish,actor),{action:'replayed',taskKey:'ordinaryLegacy',revision:2});
+ rejectedCandidate(planStagedTaskLifecycle(reopened.room,{kind:'delete',taskKey:'ordinaryLegacy',requestId:'deleteCustomImported',expectedRevision:3},actor));
  const edit=planRoomTaskEditV578(room,{taskKey:'ordinaryLegacy',requestId:'editCustomTitle',expectedRevision:0,title:'Edited ordinary title',description:'Keep original body'},actor);
  assert.equal(edit.action,'commit');assert.equal(edit.room.shared.tasks.ordinaryLegacy.status,status);
  assert.deepEqual(edit.room.internal.meta,room.internal.meta);

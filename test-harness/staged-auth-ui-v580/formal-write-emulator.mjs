@@ -41,6 +41,40 @@ try{
  }finally{await aRef.remove();await bRef.remove();}
  assert.deepEqual(await read('personal'),statusBefore);
  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_HTTP_EMULATOR_PASSED: demo only');
+ // Exercise actual trusted transaction/HTTP writes with private settings, not
+ // a fixture-only planner. Restore this synthetic room before other drills.
+ {
+  const baseline=(await room.get()).val();
+  try{
+   await aRef.set({ownerUid:'alice',statuses:aStatuses});await bRef.set({ownerUid:'bob',statuses:bStatuses});
+   const made=await send('task-lifecycle',alice,{kind:'create',requestId:'customTaskHttpA',title:'Synthetic custom status task',description:'Preserve body'},200);
+   const key=made.taskKey,baseRow=await read('shared/tasks/'+key);
+   const move={kind:'status',requestId:'customMoveHttpA',taskKey:key,expectedRevision:1,status:aStatuses[0],completedMemo:''};
+   assert.deepEqual(await send('task-lifecycle',bob,move,403),{status:'forbidden'});
+   assert.deepEqual(await send('task-lifecycle',alice,{...move,status:bStatuses[0]},409),{status:'conflict'});
+   assert.deepEqual(await send('task-lifecycle',alice,{...move,status:'\u5b8c \u4e86'},400),{status:'invalid-request'});
+   assert.deepEqual(await send('task-lifecycle',alice,move,200),{status:'applied',taskKey:key,revision:2});
+   const changed=await read('shared/tasks/'+key);assert.equal(changed.status,aStatuses[0]);assert.equal(changed.completedAt,0);
+   const finish={...move,requestId:'customFinishHttpA',expectedRevision:2,status:'\u5b8c\u4e86',completedMemo:'Synthetic memo'};
+   assert.deepEqual(await send('task-lifecycle',alice,finish,200),{status:'applied',taskKey:key,revision:3});
+   const finished=await read('shared/tasks/'+key);assert.ok(finished.completedAt>0);assert.equal(finished.completedMemo,finish.completedMemo);
+   const reopen={...move,requestId:'customReopenHttpA',expectedRevision:3};
+   assert.deepEqual(await send('task-lifecycle',alice,reopen,200),{status:'applied',taskKey:key,revision:4});
+   const latest=await read('shared/tasks/'+key);assert.equal(latest.status,aStatuses[0]);assert.equal(latest.completedAt,0);
+   // RTDB may elide empty strings only where the existing model allows it;
+   // the trusted writer stores the explicit empty completion memo.
+   assert.equal(latest.completedMemo,'');assert.equal(latest.revision,4);
+   assert.deepEqual(latest.history.slice(0,-3),baseRow.history);
+   assert.deepEqual(await read('personal/bob/statusSettings'),{ownerUid:'bob',statuses:bStatuses});
+   await aRef.remove();
+   assert.deepEqual(await send('task-lifecycle',alice,reopen,200),{status:'already-applied',taskKey:key,revision:4});
+   assert.deepEqual(await send('task-lifecycle',alice,{...move,requestId:'customStaleHttpA'},409),{status:'conflict'});
+   assert.deepEqual(await send('task-lifecycle',alice,{...move,requestId:'customUnconfiguredHttpA',expectedRevision:4,status:aStatuses[0]},409),{status:'conflict'});
+   assert.deepEqual(await read('shared/tasks/'+key),latest);
+  }finally{await room.set(baseline);}
+  assert.deepEqual((await room.get()).val(),baseline);
+  console.log('FORMAL_ORIGIN_CUSTOM_STATUS_HTTP_EMULATOR_PASSED: demo only');
+ }
  const task={taskKey:'sample',expectedRevision:1,requestId:'taskEditA',title:'Synthetic updated task',description:'Synthetic body'};
  const beforeAlice=await read('personal/alice'),beforeBob=await read('personal/bob');
  assert.deepEqual(await send('task-edit',bob,task,403),{status:'forbidden'});
