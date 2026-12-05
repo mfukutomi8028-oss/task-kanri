@@ -66,6 +66,16 @@ A no-cost, non-deployed foundation has been added on the stacked branch `feature
 
 This is not a deployed production service: no HTTPS route, Functions wrapper, CORS allowlist, live Admin SDK initialization, credentials, Firebase Rules, live DB access, billing change or migration has been performed. The runtime-neutral foundation reduces duplicate security logic but does not change the NO_GO decision. Detailed record: `docs/superpowers/plans/2026-12-05-origin-production-admin-service-adapter.md`.
 
+## Production HTTP boundary checkpoint (2026-12-05)
+
+The next no-cost server-side step is also implemented on the stacked branch:
+- `security/room-shared-status-http-v1.mjs` defines `POST /api/v1/shared-status/review` and `POST /api/v1/shared-status/retire`.
+- It requires an injected exact HTTPS Origin allowlist, supports preflight, bearer-only JSON POST, strict request envelope, 128 KiB streaming limit and no-store responses.
+- The browser receives only the reviewed count, destination label and opaque confirmation; task IDs/revisions remain server-side. Write responses require the exact request ID and count; uncertain commits retain same-ID retry semantics.
+- Focused HTTP tests are added but have not been executed. The test script is `npm run test:admin:room-service:v1`.
+
+No production origin, hosting runtime, endpoint registration or deployment is configured. The code is a host-neutral handler, not a live server. Full board authentication and data migration are still required before exposing it.
+
 ## Current decision
 
 The internal shared-status transaction is proven in the prior isolated candidate CI. The current PR #1065 is still useful as a demo-only integration checkpoint, but merging it to main would not release the feature and could create a misleading impression of production readiness. Keep PR #1064 and #1065 in Draft; do not merge, deploy or change production Rules/data yet.
