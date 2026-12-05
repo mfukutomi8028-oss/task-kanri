@@ -6,7 +6,8 @@ import {
   validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck
 } from './security/staged-status-settings-contract.mjs';
 import {boardReviewOperations,projectBoardReviewResponse} from './security/board-review-contract-v1.mjs';
-import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1} from './security/task-detail-fields-v1.mjs';
+import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './security/task-detail-fields-v1.mjs';
+import {validTaskCollectionsV1} from './security/task-collection-fields-v1.mjs';
 import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
@@ -78,9 +79,9 @@ function validStickyEditor(value,noteText){
 function validBoardRow(key,row,scope){
   if(!recordBody(row)||!id(row.id))return false;
   switch(key){
-    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus','details'])&&
+    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus','details','collections'])&&
       titled(row)&&text(row.description,2000)&&revision(row.revision)&&validStatusFields(row)&&
-      (!Object.hasOwn(row,'details')||scope.canWriteShared&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskDetailFieldsV1(row.details));
+      (!Object.hasOwn(row,'details')||scope.canWriteShared&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskDetailFieldsV1(row.details))&&(!Object.hasOwn(row,'collections')||Object.hasOwn(row,'details')&&validTaskCollectionsV1(row.collections));
     case 'schedules':return shape(row,['id','title','startAt','endAt'],['editor'])&&titled(row)&&instant(row.startAt)&&instant(row.endAt)&&
       (!Object.hasOwn(row,'editor')||scope.canWriteShared&&validScheduleEditor(row.editor));
     case 'knowledge':case 'businessMemos':return exact(row,['id','title'])&&titled(row);
@@ -176,7 +177,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   const spec=boardWrites[route],kind=intent.kind;
-  if(route==='task-edit')return Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+  if(route==='task-edit')return Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
     if(kind==='create')return exact(intent,[...commandBase,'page'])&&integer(intent.page,1,5);
@@ -211,7 +212,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='knowledge-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
+    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;

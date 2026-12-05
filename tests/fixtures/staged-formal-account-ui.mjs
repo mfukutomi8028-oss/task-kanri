@@ -1,7 +1,8 @@
 import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/formal-ui.mjs';
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus,validPersonalStatusSettingsIntent,derivePersonalStatusSettingsList} from '../../security/staged-status-settings-contract.mjs';
 
-import {validTaskDetailEditCommandV1,taskDetailAssignmentAllowedV1} from '../../security/task-detail-fields-v1.mjs';
+import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1,taskDetailAssignmentAllowedV1} from '../../security/task-detail-fields-v1.mjs';
+import {resolveTaskCollectionDraftV1,taskCollectionChangeAllowedV1} from '../../security/task-collection-fields-v1.mjs';
 import {validDetailedTaskCreationV1,normalizedTaskCreationValuesV1} from '../../security/task-creation-fields-v1.mjs';
 
 export function installFormalUiFixture(win=window){
@@ -55,7 +56,7 @@ export function installFormalUiFixture(win=window){
       const completedCount=todos[scope.uid].filter(row=>row.completed&&row.completedToday===true).length;
       const completedMovable=completedDay&&completedCount>=2;
       const projected=structuredClone(todos[scope.uid]).map(row=>{if(!completedMovable)delete row.completedToday;return row;});
-      return {...scope,...(taskCreationDetailsAvailable&&scope.canWriteShared?{taskCreationDetailsAvailable:true}:{}),tasks:structuredClone(tasks).map(row=>{if(!scope.canWriteShared)delete row.details;return row;}),todos:projected,...(activeCount>=2?{todoReorderAvailable:true,...(dropAvailable?{todoDropAvailable:true}:{})}:{}),
+      return {...scope,...(taskCreationDetailsAvailable&&scope.canWriteShared?{taskCreationDetailsAvailable:true}:{}),tasks:structuredClone(tasks).map(row=>{if(!scope.canWriteShared){delete row.details;delete row.collections;}return row;}),todos:projected,...(activeCount>=2?{todoReorderAvailable:true,...(dropAvailable?{todoDropAvailable:true}:{})}:{}),
         ...(completedMovable?{todoCompletedReorderDay:completedDay,...(completedDrop?{todoCompletedDropAvailable:true}:{})}:{}),
         schedules:structuredClone(schedules).map(row=>{if(!scope.canWriteShared)delete row.editor;return row;}),
         knowledge:[{id:'knowledge-a',title:'Shared knowledge'}],
@@ -119,7 +120,12 @@ export function installFormalUiFixture(win=window){
       if(route==='task-edit'){
         if(scope.role==='viewer')return {status:'forbidden'};
         const row=tasks.find(r=>r.id===command.taskKey);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
-        if(Object.hasOwn(command,'details')&&(!validTaskDetailEditCommandV1(command)||!taskDetailAssignmentAllowedV1(command.details,row.details,scheduleOptions)))return {status:'invalid-request'};
+        if(Object.hasOwn(command,'details')&&(!(validTaskDetailEditCommandV1(command)||validTaskCollectionEditCommandV1(command))||!taskDetailAssignmentAllowedV1(command.details,row.details,scheduleOptions)))return {status:'invalid-request'};
+        if(Object.hasOwn(command,'collections')){
+          if(!taskCollectionChangeAllowedV1(command.collections,row.collections))return {status:'invalid-request'};
+          const lists=resolveTaskCollectionDraftV1(command.collections,index=>'fixture-check-'+command.requestId+'-'+index);
+          if(!lists)return {status:'invalid-request'};row.collections=lists;
+        }
         Object.assign(row,{title:command.title,description:command.description,revision:row.revision+1,...(Object.hasOwn(command,'details')?{details:structuredClone(command.details)}:{})});result={status:'updated',taskKey:row.id,revision:row.revision};
       }else if(route==='schedule-write'){
         if(!scope.canWriteShared||scope.role==='viewer')return {status:'forbidden'};
@@ -185,7 +191,7 @@ export function installFormalUiFixture(win=window){
           const id='formalTask_'+Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.uid,command.requestId])))),byte=>byte.toString(16).padStart(2,'0')).join('');
           if(tasks.some(row=>row.id===id))return {status:'conflict'};
           const {assignee,category,priority,requester,dueDate,dueTime,pinned}=values;
-          tasks.push({id,title:values.title,description:values.description,revision:1,lifecycleStatus:values.status,details:{assignee,category,priority,requester,dueDate,dueTime,pinned}});
+          tasks.push({id,title:values.title,description:values.description,revision:1,lifecycleStatus:values.status,details:{assignee,category,priority,requester,dueDate,dueTime,pinned},collections:{tags:[...values.tags],checklist:values.checklist.map((item,index)=>({id:'fixture-check-'+command.requestId+'-'+index,...item}))}});
           result={status:'applied',taskKey:id,revision:1};
         }else if(command.kind==='create'){
           const id='formalTask_'+command.requestId.split('-').at(-1).padStart(64,'0');
@@ -253,6 +259,7 @@ export function installFormalUiFixture(win=window){
   changeTaskDeletionLink(){const row=schedules.find(item=>item.id==='dependent-b');row.editor.revision++;row.title='Changed inspection';},
   taskDeletionLinks(){return structuredClone(schedules.filter(item=>item.id.startsWith('dependent-')));},setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
   setTaskCreationDetailsAvailable(value){taskCreationDetailsAvailable=value===true;},
+  setTaskCollections(value){const row=tasks.find(item=>item.id==='task-a');if(value===null)delete row.collections;else row.collections=structuredClone(value);},
   setTaskDetails(value){const row=tasks.find(item=>item.id==='task-a');if(value===null)delete row.details;else {row.details=structuredClone(value);row.lifecycleStatus='未着手';}},
   setTaskStatusFields(fields){const row=tasks.find(item=>item.id==='task-a');delete row.readOnlyStatus;delete row.lifecycleStatus;delete row.customLifecycleStatus;Object.assign(row,fields);},
   seedRelationTasks(){tasks.push({id:'task-b',title:'Second shared task',description:'Keep',revision:7});},

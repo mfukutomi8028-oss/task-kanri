@@ -2,8 +2,8 @@
 // A real backend must supply Firebase Admin Auth.verifyIdToken and a privileged,
 // hydrated room transaction adapter. Do not expose the injected service to clients.
 import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
-import { planRoomTaskEditV578, validTaskEditCommandV578, planRoomTaskDetailEditV1 } from './staged-task-edit-contract-v577.mjs';
-import {validTaskDetailEditCommandV1} from './task-detail-fields-v1.mjs';
+import { planRoomTaskEditV578, validTaskEditCommandV578, planRoomTaskDetailEditV1, planRoomTaskCollectionEditV1 } from './staged-task-edit-contract-v577.mjs';
+import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
 import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
@@ -283,8 +283,8 @@ async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomL
 // exact committed-room evidence. The demo V578 handler retains its old shape.
 export async function handleProductionRoomTaskDetailEditV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
-  return handleStagedRoomWrite(request,service,{validIntent:validTaskDetailEditCommandV1,
-    plan:(room,intent,trusted)=>planApprovedWrite(planRoomTaskDetailEditV1,room,intent,trusted),exactCommitEvidence:true,
+  return handleStagedRoomWrite(request,service,{validIntent:intent=>validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent),
+    plan:(room,intent,trusted)=>planApprovedWrite(Object.hasOwn(intent,'collections')?planRoomTaskCollectionEditV1:planRoomTaskDetailEditV1,room,intent,trusted),exactCommitEvidence:true,
     ack:(status,result)=>({status:status==='applied'?'updated':status,taskKey:result.taskKey,revision:result.revision})});
 }
 // Private preference change; shared edit permissions are intentionally not

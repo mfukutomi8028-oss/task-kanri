@@ -83,7 +83,7 @@ export function createProductionBoardWriteGatewayV1({inspect,contracts}={}){
     try{
       const json=JSON.stringify(request.intent);
       if(typeof json!=='string')return reply(400,'invalid-request');
-      const large=operation==='knowledge-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
+      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
       if(Buffer.byteLength(json,'utf8')>(large?131072:16384))return reply(400,'invalid-request');
       intent=JSON.parse(json);
       if(!record(intent)||!safeKey(intent.requestId)||!contract.validate(intent))return reply(400,'invalid-request');

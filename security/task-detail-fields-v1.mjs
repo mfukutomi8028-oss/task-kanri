@@ -1,4 +1,5 @@
 // Browser-safe wire contract for ordinary task scalar fields. No authority.
+import {validTaskCollectionsV1} from './task-collection-fields-v1.mjs';
 const keys=['assignee','category','priority','requester','dueDate','dueTime','pinned'];
 const record=v=>v!==null&&typeof v==='object'&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 const exact=(v,names)=>record(v)&&Reflect.ownKeys(v).length===names.length&&names.every(k=>Object.hasOwn(v,k));
@@ -17,6 +18,11 @@ export function validTaskDetailEditCommandV1(v){
     typeof v.requestId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(v.requestId)&&safe(v.requestId)&&
     Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&v.expectedRevision<Number.MAX_SAFE_INTEGER-1&&
     text(v.title,120)&&Boolean(v.title.trim())&&text(v.description,2000)&&validTaskDetailFieldsV1(v.details);
+}
+export function validTaskCollectionEditCommandV1(v){
+  if(!exact(v,['taskKey','expectedRevision','requestId','title','description','details','collections']))return false;
+  const {collections,...scalar}=v;
+  return validTaskDetailEditCommandV1(scalar)&&validTaskCollectionsV1(collections,{draft:true});
 }
 export function projectTaskDetailFieldsV1(row){
   if(!record(row)||!keys.every(k=>Object.hasOwn(row,k)))return null;

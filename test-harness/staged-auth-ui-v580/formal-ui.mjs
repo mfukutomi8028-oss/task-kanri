@@ -69,6 +69,7 @@ const collections=Object.freeze([
 ]);
 import {createTaskDetailFields,prepareTaskDetailEdit} from './formal-task-detail-editor-v1.mjs';
 import {validTaskDetailFieldsV1} from '../../security/task-detail-fields-v1.mjs';
+import {validTaskCollectionsV1,snapshotTaskCollectionDraftV1} from '../../security/task-collection-fields-v1.mjs';
 import {prepareDetailedTaskCreationV1} from '../../security/task-creation-fields-v1.mjs';
 
 export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,reviewSharedStatusRetirement,writeSharedStatusRetirement,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
@@ -210,7 +211,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy&&!canvasSession;
   const validBoardProjection=(data,scope)=>sameScope(data,scope)&&(!Object.hasOwn(data,'taskCreationDetailsAvailable')||scope.canWriteShared&&data.taskCreationDetailsAvailable===true)&&collections.every(({key,valid,limit=500})=>
     Array.isArray(data[key])&&data[key].length<=limit&&data[key].every(row=>typeof row?.id==='string'&&valid(row)&&
-      (key!=='tasks'||!Object.hasOwn(row,'details')||scope.canWriteShared&&statusTransitionReady(row)&&validTaskDetailFieldsV1(row.details))));
+      (key!=='tasks'||(!Object.hasOwn(row,'details')||scope.canWriteShared&&statusTransitionReady(row)&&validTaskDetailFieldsV1(row.details))&&(!Object.hasOwn(row,'collections')||Object.hasOwn(row,'details')&&validTaskCollectionsV1(row.collections)))));
   function canvasReady(rows){
     return !!stickyPanel&&Array.isArray(rows?.stickyNotes)&&Array.isArray(rows.stickyCanvasOrder)&&
       rows.stickyCanvasOrder.length===rows.stickyNotes.length&&new Set(rows.stickyCanvasOrder).size===rows.stickyNotes.length&&
@@ -316,7 +317,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     }
     if(ready&&editor?.detailRow){
       const latest=rows.tasks.find(row=>row.id===editor.id);
-      if(!latest?.details){
+      if(!latest?.details||Object.hasOwn(editor.detailRow,'collections')&&!validTaskCollectionsV1(latest.collections)){
         const uncertain=['saving','uncertain'].includes(editor.state);
         clearEditor();ui.formalEditStatus.textContent=uncertain?'保存結果は未確認です。最新のタスクをご確認ください。':'タスク詳細を編集できなくなりました。最新の一覧をご確認ください。';return;
       }
@@ -447,8 +448,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     }
     if(type==='task'&&row&&validTaskDetailFieldsV1(row.details)){
       const entry=editor,generation=snapshot;
-      entry.detailRow=Object.freeze({...row,details:Object.freeze({...row.details})});
-      entry.state='loading-options';taskDetailFields.fill(row.details);
+      entry.detailRow=Object.freeze({...row,details:Object.freeze({...row.details}),...(Object.hasOwn(row,'collections')?{collections:snapshotTaskCollectionDraftV1(row.collections)}:{})});
+      entry.state='loading-options';taskDetailFields.fill(row.details,row.collections);
       ui.formalEditStatus.textContent='担当者・分類を確認しています…';renderEditor();
       const current=()=>currentScopeForEditor(entry,generation)&&entry.state==='loading-options'&&boardState.data.tasks.some(item=>item.id===entry.id&&item.revision===entry.revision&&validTaskDetailFieldsV1(item.details));
       let result;try{result=typeof readScheduleOptions==='function'?await readScheduleOptions(generation,current):null;}catch{result=null;}
@@ -688,11 +689,11 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       let compositeIntent,detailIntent;
       if(entry.detailRow){
         const latest=boardState.data.tasks.find(row=>row.id===entry.id);
-        if(!latest||latest.revision!==entry.revision||!validTaskDetailFieldsV1(latest.details)){
+        if(!latest||latest.revision!==entry.revision||!validTaskDetailFieldsV1(latest.details)||Object.hasOwn(entry.detailRow,'collections')&&!validTaskCollectionsV1(latest.collections)){
           entry.state='conflict';ui.formalEditStatus.textContent='タスクが更新されました。閉じて最新の内容から編集してください。';renderEditor();return;
         }
-        const prepared=prepareTaskDetailEdit({row:entry.detailRow,options:taskDetailFields.options(),title:text,description:body,details:taskDetailFields.read(),requestId});
-        if(prepared.status!=='ready'){ui.formalEditStatus.textContent='担当者・分類・期限などの入力内容をご確認ください。';return;}
+        const prepared=prepareTaskDetailEdit({row:entry.detailRow,options:taskDetailFields.options(),title:text,description:body,details:taskDetailFields.read(),collections:taskDetailFields.readCollections(),requestId});
+        if(prepared.status!=='ready'){ui.formalEditStatus.textContent='担当者・分類・期限・タグ・チェックリストなどの入力内容をご確認ください。';return;}
         detailIntent=prepared.intent;
       }
       if(detailedCreate){
@@ -805,7 +806,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const success=result&&[entry.route==='task-edit'?'updated':'applied','already-applied'].includes(result.status)&&(sticky?
       Object.keys(result).length===2&&typeof result.noteId==='string'&&(entry.id?result.noteId===entry.id:/^formalNote_[0-9a-f]{64}$/.test(result.noteId)):
       composite?exact(result,['status','taskKey','revision','scheduleId','scheduleRevision'])&&result.revision===1&&typeof result.taskKey==='string'&&createdKey.test(result.taskKey)&&result.scheduleId===entry.source.scheduleId&&result.scheduleRevision===entry.source.expectedRevision+1:
-      (!(deletingTask||detailedCreate)||exact(result,['status','taskKey','revision']))&&(!schedule||Object.keys(result).length===3)&&result.revision===expectedRevision&&(entry.id?result[key]===entry.id:typeof result[key]==='string'&&createdKey.test(result[key])));
+      (!(deletingTask||detailedCreate||entry.detailRow)||exact(result,['status','taskKey','revision']))&&(!schedule||Object.keys(result).length===3)&&result.revision===expectedRevision&&(entry.id?result[key]===entry.id:typeof result[key]==='string'&&createdKey.test(result[key])));
     if(success){clearEditor();ui.formalEditStatus.textContent=deleting?'削除を確認しました。':composite?'タスクの作成と関連付けを確認しました。':'保存を確認しました。';void loadBoard();return;}
     if(!retrying&&(result?.status==='conflict'||((entry.type==='todo-reorder'||deleting)&&result?.status==='invalid-request'))){
       entry.state='conflict';entry.pending=null;entry.mixedReview=null;entry.mixedReviewLease=null;ui.formalEditStatus.textContent=deletingTask?'タスクまたは関連データが競合しているか、安全に削除できません。閉じて最新の内容をご確認ください。':deletingSchedule?'この予定は削除できません。閉じて最新の内容をご確認ください。':entry.type==='todo-reorder'?'並べ替えが競合または拒否されました。閉じて最新の一覧をご確認ください。':'更新が競合しました。入力を確認し、閉じて最新の内容から編集してください。';

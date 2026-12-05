@@ -1,6 +1,7 @@
 // Shared authenticated board-read projection. No HTTP runtime or Firebase initialization.
 import {isDeepStrictEqual} from 'node:util';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
+import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
 import {projectTaskStatusFields} from './staged-status-settings-contract.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
@@ -94,7 +95,8 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
     const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
     const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id,rawTasks,{includeCustom:true});
     const details=taskDetailsAvailable===true&&scope.canWriteShared&&lifecycleStatus!==null?projectTaskDetailFieldsV1(item):null;
-    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus),...(details?{details}:{})};
+    const collections=details?projectTaskCollectionsV1(item):null;
+    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus),...(details?{details}:{}) ,...(collections?{collections}:{})};
   });
   const knowledge=projectRows(rawKnowledge,titled);
   const businessMemos=projectRows(rawMemos,titled);
