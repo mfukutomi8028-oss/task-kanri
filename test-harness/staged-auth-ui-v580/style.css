@@ -109,6 +109,20 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 #formalKnowledgeFields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .editor-check { display: flex; align-items: center; gap: 9px; min-height: 44px; }
 .editor-check input { width: 20px; min-height: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.task-checklist-preview { display: grid; gap: 2px; margin: 6px 0; }
+.task-checklist-preview .hint { margin: 0; }
+.task-activity-check { margin: 0; font-size: 12px; }
+.task-activity-check input { flex: 0 0 20px; }
+.task-comment-preview { margin: 6px 0; padding: 6px 0; }
+.task-comment-preview summary { cursor: pointer; min-height: 32px; display: list-item; }
+.task-comment-entry { border-inline-start: 2px solid var(--line); padding-inline-start: 10px; margin: 8px 0; }
+.task-comment-entry p { margin: 4px 0; }
+.task-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-comment-add { padding-inline: 6px; }
+.task-comment-thread { margin: 6px 0; }
+.task-thread-controls { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.task-comment-thread [data-task-comment-thread-page] { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.task-comment-thread .hint { margin: 4px 0; }
 
 /* Staged desktop drag only; up/down controls remain the touch/keyboard path. */
 #formalTodos li[draggable="true"] { cursor: grab; padding-inline: 8px; }
@@ -137,3 +151,6 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 .task-deletion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .task-deletion-actions button { min-height: 44px; padding: 8px 14px; }
 .task-deletion-actions .task-deletion-danger { background: #a52d26; color: #fff; border: 1px solid #a52d26; }
+
+.task-comment-reaction[aria-pressed="true"] { background: #e3f0fa; color: #174b75; border-color: #6b9cc7; font-weight: 600; }
+.task-comment-reaction { min-width: 44px; }

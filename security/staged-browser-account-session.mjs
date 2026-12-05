@@ -169,7 +169,7 @@ export function createStagedBrowserAccountSession({auth,sdk,readAccess,watchAcce
       if(credential.claims.email_verified!==true)return deny(credential.claims.email_verified===false?'email-unverified':'not-authenticated');
       const scope=Object.freeze({uid:user.uid,roomId:room});
       if(!watch(scope)||!current())return snapshot;
-      const binding=await readAccess({...scope,token:credential.token});
+      const binding=await readAccess({...scope,token:credential.token},current);
       if(!current())return snapshot;
       if(!binding||binding.uid!==scope.uid||binding.roomId!==room||binding.approved!==true||!roles.has(binding.role)||!label(binding.displayName))return deny('not-authorized');
       if(lastBound&&(lastBound.role!==binding.role||lastBound.displayName!==binding.displayName))clear();

@@ -150,7 +150,14 @@
             <div id="formalStickyCanvasHost" hidden></div>
           </section>
           <h4>通知</h4>
+          <p id="formalInboxSummary" class="hint" role="status"></p>
+          <button id="formalInboxRefresh" type="button" class="text-button" hidden disabled>通知を更新</button>
+          <p id="formalInboxRefreshStatus" class="hint" role="status"></p>
           <ul id="formalInbox" class="board-preview-list"></ul>
+          <details id="formalInboxArchiveSection" hidden>
+            <summary id="formalInboxArchiveSummary">アーカイブ</summary>
+            <ul id="formalInboxArchive" class="board-preview-list"></ul>
+          </details>
           <h4>リマインダー</h4>
           <ul id="formalReminders" class="board-preview-list"></ul>
           <section id="formalEditor" class="board-editor" hidden aria-labelledby="formalEditorTitle">
@@ -210,6 +217,7 @@
                 <label for="formalScheduleLocation">場所</label><input id="formalScheduleLocation" maxlength="60" disabled>
               </div>
               <fieldset id="formalScheduleTaskFields" hidden disabled></fieldset>
+              <fieldset id="formalTaskDetailFields" hidden disabled></fieldset>
               <fieldset id="formalKnowledgeFields" hidden disabled aria-label="ナレッジの入力項目"></fieldset>
               <div id="formalStickyLayoutFields" hidden>
                 <label for="formalStickyX">横位置（X）</label><input id="formalStickyX" type="number" min="0" max="1400" step="1" disabled>
@@ -221,8 +229,19 @@
               <select id="formalStickyPage" hidden disabled><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
               <label id="formalStickyColorLabel" for="formalStickyColor" hidden>付箋の色</label>
               <select id="formalStickyColor" hidden disabled></select>
+              <label id="formalTaskCommentTypeLabel" for="formalTaskCommentType" hidden>コメント種別</label>
+              <select id="formalTaskCommentType" hidden disabled></select>
               <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
               <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
+              <fieldset id="formalTaskMentionFields" hidden disabled>
+                <legend>メンション・通知先</legend>
+                <p class="hint">新規コメント・返信時に、選択した利用者へ通知します。</p>
+                <button id="formalTaskMentionLoad" type="button" class="text-button" disabled>通知先を取得</button>
+                <label for="formalTaskMentionSelect">通知先</label>
+                <select id="formalTaskMentionSelect" disabled></select>
+                <button id="formalTaskMentionAdd" type="button" class="text-button" disabled>本文へ追加</button>
+                <p id="formalTaskMentionStatus" class="hint" role="status"></p>
+              </fieldset>
               <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>
               <div class="actions editor-actions">
                 <button id="formalEditSave" type="submit" class="primary" disabled>保存</button>
