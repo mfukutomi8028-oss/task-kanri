@@ -45,6 +45,7 @@ const assets=new Map([
   ['/security/task-detail-fields-v1.mjs','../../security/task-detail-fields-v1.mjs'],
   ['/security/task-collection-fields-v1.mjs','../../security/task-collection-fields-v1.mjs'],
   ['/security/task-activity-v1.mjs','../../security/task-activity-v1.mjs'],
+  ['/security/task-mention-wire-v1.mjs','../../security/task-mention-wire-v1.mjs'],
   ['/security/task-creation-fields-v1.mjs','../../security/task-creation-fields-v1.mjs'],
   ['/note-text-format-v671.js','../../note-text-format-v671.js'],
   ['/origin-note-editor-v671.js','../../origin-note-editor-v671.js'],

@@ -226,6 +226,15 @@
               <select id="formalTaskCommentType" hidden disabled></select>
               <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
               <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
+              <fieldset id="formalTaskMentionFields" hidden disabled>
+                <legend>メンション・通知先</legend>
+                <p class="hint">新規コメント・返信時に、選択した利用者へ通知します。</p>
+                <button id="formalTaskMentionLoad" type="button" class="text-button" disabled>通知先を取得</button>
+                <label for="formalTaskMentionSelect">通知先</label>
+                <select id="formalTaskMentionSelect" disabled></select>
+                <button id="formalTaskMentionAdd" type="button" class="text-button" disabled>本文へ追加</button>
+                <p id="formalTaskMentionStatus" class="hint" role="status"></p>
+              </fieldset>
               <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>
               <div class="actions editor-actions">
                 <button id="formalEditSave" type="submit" class="primary" disabled>保存</button>

@@ -1,7 +1,8 @@
 // Shared wire projection for authenticated read-only review routes. No authority.
 import {validKnowledgeDetail,validMixedKnowledgeEffects} from './board-knowledge-wire-v1.mjs';
 import {validTaskCommentThreadV1} from './task-activity-v1.mjs';
-export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review','knowledge-detail','task-delete-review-v2','task-comment-thread']);
+import {validTaskMentionOptionsV1} from './task-mention-wire-v1.mjs';
+export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review','knowledge-detail','task-delete-review-v2','task-comment-thread','task-mention-options']);
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Reflect.ownKeys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const key=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
@@ -18,6 +19,7 @@ export function validBoardReviewProjection(operation,value,intent,scope){
   if(operation==='schedule-delete-review')return exact(value,['status'])&&value.status==='eligible';
   if(operation==='knowledge-detail')return validKnowledgeDetail(value,intent);
   if(operation==='task-comment-thread')return validTaskCommentThreadV1(value,intent,scope);
+  if(operation==='task-mention-options')return exact(intent,[])&&scope?.canWriteShared===true&&validTaskMentionOptionsV1(value);
   if(operation==='task-delete-review-v2'){
     if(!exact(value,['status','task','schedules','knowledge','confirmation'])||!validMixedKnowledgeEffects(value.knowledge,intent))return false;
     const {knowledge,...base}=value;return validBoardReviewProjection('task-delete-review',base,intent,scope);

@@ -374,7 +374,9 @@ export function createProductionSharedStatusTransportV1({
     try{
       if(!boardReviewOperations.includes(operation)||typeof isCurrent!=='function'||!isCurrent()||!(operation==='task-comment-thread'?validScope(scope,roomId):writableScope(scope,roomId)))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
-      if(operation==='task-comment-thread'){
+      if(operation==='task-mention-options'){
+        if(!exact(intent,[]))return unavailable();intent={};
+      }else if(operation==='task-comment-thread'){
         if(!validTaskCommentThreadQueryV1(intent))return unavailable();
         intent=JSON.parse(JSON.stringify(intent));if(!validTaskCommentThreadQueryV1(intent))return unavailable();
       }else if(operation==='knowledge-detail'||operation==='task-delete-review-v2'){
@@ -432,6 +434,7 @@ export function createProductionSharedStatusTransportV1({
   }
   return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,writeBoard,
     readTaskCommentThread:(scope,intent,current)=>readBoardReview(scope,'task-comment-thread',intent,current),
+    readTaskMentionOptions:(scope,current)=>readBoardReview(scope,'task-mention-options',{},current),
     readKnowledgeDetail:(scope,intent,current)=>readBoardReview(scope,'knowledge-detail',intent,current),
     writeKnowledge:(scope,intent,current)=>writeBoard(scope,'knowledge-write',intent,current),
     reviewTaskDeletionV2,writeReviewedTaskDeletionV2,

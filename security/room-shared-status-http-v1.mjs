@@ -16,6 +16,7 @@ import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
 import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
 import {validTaskActivityCommandV1,validTaskCommentThreadQueryV1,projectTaskCommentThreadV1} from './task-activity-v1.mjs';
 import {verifiedTaskCommentOwnerV1} from './task-comment-owner-v1.mjs';
+import {projectTaskMentionOptionsV1} from './task-comment-notifications-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2,projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
 import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
@@ -68,6 +69,7 @@ function createBoardReviewer(service,enableKnowledge,enableTaskDetails){
       'schedule-delete-review':{validate:validScheduleDelete,review:async(intent,scope)=>reviewStagedScheduleDeletion(await checkedRoom(scope),intent,scope)},
       'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)},
       ...(enableTaskDetails?{
+        'task-mention-options':{validate:intent=>record(intent)&&Reflect.ownKeys(intent).length===0,review:async(_,scope)=>projectTaskMentionOptionsV1(await checkedRoom(scope),scope.uid)??{status:'unreviewed'}},
         'task-comment-thread':{validate:validTaskCommentThreadQueryV1,review:async(intent,scope)=>{
           // Ownership hints require the trusted creation ledger. Only the
           // explicit comment projection leaves this bounded server snapshot.
@@ -259,7 +261,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
     const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
-    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||operation!=='task-comment-thread');
+    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;

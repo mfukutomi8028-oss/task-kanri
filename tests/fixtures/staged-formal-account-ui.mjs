@@ -89,6 +89,7 @@ export function installFormalUiFixture(win=window){
       const held=statusWriteHeld;if(held)await held.promise;
       return {status:'applied',requestId:command.requestId};
     },
+    async readTaskMentionOptions(scope,current){return scope.canWriteShared&&current()?{status:'ok',review:{names:['Reviewer']}}:{status:'unavailable'};},
     async readTaskCommentThread(scope,query,current){
       const row=tasks.find(item=>item.id===query.taskKey),comments=commentThreads.get(query.taskKey);
       if(!row||row.revision!==query.expectedRevision)return {status:'conflict'};

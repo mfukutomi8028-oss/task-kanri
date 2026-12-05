@@ -2,6 +2,7 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {verifiedTaskCommentOwnerV1} from './task-comment-owner-v1.mjs';
+import {planTaskCommentNotificationsV1} from './task-comment-notifications-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
@@ -59,7 +60,11 @@ export function planRoomTaskActivityV1(room,intent,trusted){
     const {patch,message}=change,changeLabel=mutation?message:activity.kind==='checklist-set'?'\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8\u66f4\u65b0':activity.type+(activity.kind==='comment-reply'?'\u8fd4\u4fe1':'\u8ffd\u52a0');
     const after={...before,...patch,revision,updatedBy:author,updatedAt:Math.max(now,stamp(before.updatedAt)?before.updatedAt:0),history:[...(before.history??[]),mutation?change.event:{id:eventId,author,text:message,createdAt:now}],lastChange:{label:changeLabel,summary:message.slice(0,140),details:[message],historyText:message}};
     if(!inspectTaskEditContractV577(before,after,{taskKey,expectedRevision}).candidateCompatible)return deny('unreviewed-task');
-    const candidate={...room,shared:{...shared,tasks:{...tasks,[taskKey]:after}},operations:{...operations,taskEdits:{...allEdits,[uid]:{...edits,[requestId]:{taskKey,revision,digest,authorUid:uid,committedAt:now}}}}};
+    // Notification routing and the task mutation share the same atomic room commit.
+    // Historical retries above never re-resolve names or reset an inbox entry.
+    const notices=planTaskCommentNotificationsV1(room,{uid,roomId,taskKey,requestId,now,activity});
+    if(notices.status!=='ok')return deny(notices.reason);
+    const candidate={...room,...notices.patch,shared:{...shared,tasks:{...tasks,[taskKey]:after}},operations:{...operations,taskEdits:{...allEdits,[uid]:{...edits,[requestId]:{taskKey,revision,digest,authorUid:uid,committedAt:now}}}}};
     if(scanStagedRoom(candidate).status!=='ok')return deny('room-capacity');
     return {action:'commit',taskKey,revision,room:candidate};
   }catch{return deny('invalid-room-or-intent');}
