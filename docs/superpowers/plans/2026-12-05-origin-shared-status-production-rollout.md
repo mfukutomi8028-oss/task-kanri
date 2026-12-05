@@ -76,6 +76,12 @@ The next no-cost server-side step is also implemented on the stacked branch:
 
 No production origin, hosting runtime, endpoint registration or deployment is configured. The code is a host-neutral handler, not a live server. Full board authentication and data migration are still required before exposing it.
 
+## Browser transport checkpoint (2026-12-05)
+
+Added `origin-production-shared-status-transport-v1.mjs` on the same stacked draft. It obtains a short-lived ID token from the current Firebase Auth SDK user, checks password/email-verified claims and editor/admin scope, snapshots the command before asynchronous work, and calls the host-neutral HTTPS routes. It omits cookies, disables caching/redirects, fences account changes and never retries automatically. A post-dispatch uncertainty returns the same request ID for explicit retry.
+
+The module is not imported by main `app.js`, the emulator preview or any deployed page. The production API origin and runtime remain unconfigured. Its focused tests are added but not executed.
+
 ## Current decision
 
 The internal shared-status transaction is proven in the prior isolated candidate CI. The current PR #1065 is still useful as a demo-only integration checkpoint, but merging it to main would not release the feature and could create a misleading impression of production readiness. Keep PR #1064 and #1065 in Draft; do not merge, deploy or change production Rules/data yet.
