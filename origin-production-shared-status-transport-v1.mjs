@@ -81,8 +81,12 @@ export function createProductionSharedStatusTransportV1({
   let base;
   try{
     const url=new URL(apiBaseUrl);
-    if(url.protocol!=='https:'||!url.hostname||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
-      ['localhost','127.0.0.1','::1'].includes(url.hostname.toLowerCase()))throw Error();
+    const hostname=url.hostname.toLowerCase().replace(/^\\[|\\]$/g,'');
+    const ipAddress=/^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
+    const localHost=hostname==='localhost'||hostname.endsWith('.localhost')||hostname.endsWith('.local')||
+      hostname.startsWith('127.')||hostname==='0.0.0.0';
+    if(url.protocol!=='https:'||!hostname.includes('.')||ipAddress||localHost||url.username||url.password||
+      url.pathname!=='/'||url.search||url.hash)throw Error();
     base=url.origin;
   }catch{throw new TypeError('Exact HTTPS API origin required');}
   if(!requestId(roomId)||!auth||!sdk||typeof sdk.getIdTokenResult!=='function'||
