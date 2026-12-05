@@ -28,7 +28,8 @@ test('used rename requires a separate impact confirmation before the same ticket
  assert.equal(f.commits.length,0);assert.equal(f.privateWrites.length,0);
  await e.confirmShared();
  assert.equal(f.commits.length,1);assert.equal(f.commits[0].ticket,review);
- assert.equal(f.last().phase,'confirmed');assert.equal(f.last().selected,'New review');
+ assert.equal(f.last().phase,'confirmed');
+ e.setRead({status:'ready',statuses:['Waiting A','New review','Other A',done]});assert.equal(f.last().selected,'New review');
  assert.equal(f.reloads(),1);assert.equal(f.boardReloads(),1);
 });
 test('used delete requires a chosen noncompleted replacement and explicit impact confirmation',async()=>{
