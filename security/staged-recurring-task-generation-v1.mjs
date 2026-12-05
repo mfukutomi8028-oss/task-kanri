@@ -8,6 +8,7 @@ import {reviewedTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
 import {reviewRecurringRuleProofChainV1} from './task-recurring-scope-v1.mjs';
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
+import {reviewRecurringMiddleRemovalHistoryV1} from './task-recurring-middle-removal-v1.mjs';
 import {validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -33,7 +34,13 @@ function historyEvidence(row,uid,op,receipt){
   return events.length===1&&events[0].createdAt===receipt.committedAt&&typeof events[0].author==='string'&&events[0].author.length>0&&typeof events[0].text==='string'?events[0]:null;
 }
 const validReceipt=(r,uid,keys)=>exact(r,keys)&&r.authorUid===uid&&key(r.taskKey)&&revision(r.revision)&&digest(r.digest)&&stamp(r.committedAt);
-export function reviewRecurringTaskSeriesV1(room,selected,roomId){
+export function reviewRecurringTaskSeriesV1(room,selected,roomId){return reviewSeries(room,selected,roomId,null);}
+// Explicit read-only candidate review. Existing mutation planners deliberately
+// use the original entry point until removal persistence and replay are ready.
+export function reviewRecurringTaskSeriesAfterMiddleRemovalV1(room,selected,roomId,uid,requestId){
+  return safeKey(uid)&&safeKey(requestId)?reviewSeries(room,selected,roomId,{uid,requestId}):null;
+}
+function reviewSeries(room,selected,roomId,locator){
   try{
     if(!record(room)||!safeKey(roomId)||!key(selected)||scanStagedRoom(room).status!=='ok')return null;
     const tasks=room.shared?.tasks,ops=room.operations;
@@ -43,6 +50,14 @@ export function reviewRecurringTaskSeriesV1(room,selected,roomId){
     const selectedRule=reviewedTaskRecurrenceV1(tasks[selected]);if(!selectedRule)return null;
     const root=selectedRule.seriesId,source=own(tasks,root)?tasks[root]:null,rootRule=reviewedTaskRecurrenceV1(source);
     if(!rootRule||rootRule.seriesId!==root||rootRule.occurrenceDate!==''||source.recurringParentId!=='')return null;
+    let removal=null,removed=null;
+    if(locator){
+      const {uid,requestId}=locator,ledger=ops.recurringMiddleRemovalsV1;
+      // The current unpersisted proof format supports exactly one removal.
+      if(!exact(ledger,[uid])||!exact(ledger[uid],[requestId])||!reviewRecurringMiddleRemovalHistoryV1(room,roomId,uid,requestId))return null;
+      removal=ledger[uid][requestId];removed=removal.removed;
+      if(removal.root!==root||!removed.occurrenceDate||removed.id!==childKey(root,removed.occurrenceDate)||!reviewedTaskRecurrenceV1({...source,id:removed.id,recurrenceRule:{...source.recurrenceRule,occurrenceDate:removed.occurrenceDate,generatedCount:removed.generatedCount}}))return null;
+    }
     const repeat=canonicalTaskRecurrenceV1({method:rootRule.method,rule:rootRule.rule});
     const proof=recurringRuleProofV1(roomId,root,repeat);
     const roots=[],ruleUpdates=[],edges=new Map();
@@ -66,32 +81,40 @@ export function reviewRecurringTaskSeriesV1(room,selected,roomId){
       }
     }
     if(roots.length!==1||!reviewRecurringRuleProofChainV1(roots[0].recurrenceDigest,proof,ruleUpdates.map(({r})=>r)))return null;
-    const ids=[],seen=new Set();let id=root,parent='',priorDate='';
+    const ids=[],seen=new Set();let id=root,parent='',priorDate='',removedSeen=false;
     while(id){
       if(!key(id)||seen.has(id)||!own(tasks,id)||own(tombstones,id))return null;
       const row=tasks[id],r=reviewedTaskRecurrenceV1(row);
       if(!r||row.id!==id||r.seriesId!==root||!revision(row.revision)||!validStagedTaskTransitionStatus(row.status)||row.recurringParentId!==parent||typeof row.nextRecurringTaskId!=='string'||!Array.isArray(row.history)||!isDeepStrictEqual(canonicalTaskRecurrenceV1({method:r.method,rule:r.rule}),repeat))return null;
-      const index=ids.length,next=row.nextRecurringTaskId;
+      const index=ids.length+Number(removedSeen),next=row.nextRecurringTaskId;
       if(index===0?r.occurrenceDate!=='':!r.occurrenceDate||r.occurrenceDate<=priorDate||id!==childKey(root,r.occurrenceDate))return null;
       if(r.generatedCount!==index+(next?1:0))return null;
       const evidence=edges.get(id)??[];
-      if(next){
+      const bridge=removed?.parentId===id;
+      if(bridge){
+        if(removedSeen||!next||next!==removed.nextId||!own(tasks,next)||removed.generatedCount!==index+2||removed.occurrenceDate<=r.occurrenceDate||evidence.length!==1)return null;
+        const {uid,op,r:incoming}=evidence[0],outgoingEdges=edges.get(removed.id)??[];
+        if(!safeKey(op)||!validReceipt(incoming,uid,[...commonReceipt,'successorId','successorDate'])||incoming.revision>=removal.survivors.find(s=>s.id===id).revision||incoming.successorId!==removed.id||incoming.successorDate!==removed.occurrenceDate||incoming.committedAt>removal.committedAt||!historyEvidence(row,uid,op,incoming)||outgoingEdges.length!==1)return null;
+        const {uid:outUid,op:outOp,r:outgoing}=outgoingEdges[0],child=tasks[next];
+        if(!safeKey(outOp)||!validReceipt(outgoing,outUid,[...commonReceipt,'successorId','successorDate'])||outgoing.revision>=removed.revision||outgoing.successorId!==next||outgoing.successorDate!==child?.recurrenceRule?.occurrenceDate||outgoing.committedAt!==child?.createdAt||outgoing.committedAt<incoming.committedAt||outgoing.committedAt>removal.committedAt||child?.operationId!==next||historyEvidence(child,outUid,outOp,outgoing)?.author!==child.createdBy)return null;
+        removedSeen=true;seen.add(removed.id);
+      }else if(next){
         if(evidence.length!==1||!own(tasks,next)||!key(next))return null;
         const {uid,op,r:receipt}=evidence[0],child=tasks[next];
         if(!safeKey(op)||!validReceipt(receipt,uid,[...commonReceipt,'successorId','successorDate'])||receipt.revision>row.revision||receipt.successorId!==next||receipt.successorDate!==child?.recurrenceRule?.occurrenceDate||receipt.committedAt!==child?.createdAt||!historyEvidence(row,uid,op,receipt)||child?.operationId!==next)return null;
         const created=Array.isArray(child.history)?child.history.filter(e=>e?.id===historyId(uid,op)):[];
         if(created.length!==1||created[0].createdAt!==receipt.committedAt||created[0].author!==child.createdBy)return null;
       }else if(evidence.length)return null;
-      ids.push(id);seen.add(id);parent=id;priorDate=r.occurrenceDate;id=next;
+      ids.push(id);seen.add(id);parent=id;priorDate=bridge?removed.occurrenceDate:r.occurrenceDate;id=next;
     }
-    if(!seen.has(selected))return null;
+    if(!seen.has(selected)||removed&&!removedSeen)return null;
     for(const {uid,op,r} of ruleUpdates){
-      if(!seen.has(r.selectedId)||tasks[r.selectedId].revision<r.selectedRevision||historyEvidence(tasks[r.selectedId],uid,op,r)?.text!=='繰り返し条件を変更しました。')return null;
+      if(!seen.has(r.selectedId)||!own(tasks,r.selectedId)||tasks[r.selectedId].revision<r.selectedRevision||historyEvidence(tasks[r.selectedId],uid,op,r)?.text!=='繰り返し条件を変更しました。')return null;
     }
     // Reject external incoming/outgoing edges and disconnected same-series rows.
     for(const [other,row] of Object.entries(tasks))if(!seen.has(other)&&record(row)&&(seen.has(row.recurringParentId)||seen.has(row.nextRecurringTaskId)||seen.has(row.recurrenceRule?.seriesId)))return null;
     for(const [parent,evidence] of edges)if(!seen.has(parent)&&evidence.some(({r})=>seen.has(r.successorId)))return null;
-    return {root,ids,repeat};
+    return {root,ids,repeat,...(removed?{removedId:removed.id,consumedCount:tasks[ids.at(-1)].recurrenceRule.generatedCount}:{})};
   }catch{return null;}
 }
 export function prepareRecurringTaskGenerationV1(room,taskKey,after,actor){
