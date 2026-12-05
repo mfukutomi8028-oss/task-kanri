@@ -16,7 +16,7 @@
     "test:migration:v582": "firebase emulators:exec --only database --project demo-task-kanri-v568 --config firebase.v568.candidate.json \"node test-harness/migration-roundtrip-v582-emulator.mjs\"",
     "test:firebase:sticky:v659": "firebase emulators:exec --only database --project demo-task-kanri \"node test-harness/personal-sticky-noauth-emulator-v659.mjs\"",
     "test:messaging:rules": "firebase emulators:exec --only auth,database --project demo-task-kanri-messaging --config firebase.messaging.candidate.json \"node test-harness/messaging-rules-emulator.mjs && node test-harness/messaging-history-emulator.mjs && node test-harness/messaging-record-origin-emulator.mjs && node test-harness/messaging-device-admin-emulator.mjs && node test-harness/messaging-directory-admin-emulator.mjs && node test-harness/staged-formal-messaging-rules-emulator.mjs\"",
-    "test:admin:room-service:v1": "node --test test-harness/firebase-admin-room-service-v1.test.mjs test-harness/staged-shared-status-service.test.mjs test-harness/room-shared-status-http-v1.test.mjs"
+    "test:admin:room-service:v1": "node --test test-harness/firebase-admin-room-service-v1.test.mjs test-harness/staged-shared-status-service.test.mjs test-harness/room-shared-status-http-v1.test.mjs test-harness/origin-production-shared-status-transport-v1.test.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
