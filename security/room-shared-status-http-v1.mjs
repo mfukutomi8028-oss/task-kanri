@@ -22,8 +22,8 @@ const noStore={'cache-control':'no-store','content-type':'application/json; char
 const isAllowedOrigin=value=>{
   if(typeof value!=='string')return false;
   try{
-    const url=new URL(value),hostname=url.hostname.toLowerCase().replace(/^\\[|\\]$/g,'');
-    const ipAddress=/^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
+    const url=new URL(value),hostname=url.hostname.toLowerCase().replace(/^\[|\]$/g,'');
+    const ipAddress=/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
     const localHost=hostname==='localhost'||hostname.endsWith('.localhost')||hostname.endsWith('.local')||
       hostname.startsWith('127.')||hostname==='0.0.0.0';
     return url.protocol==='https:'&&url.origin===value&&hostname.includes('.')&&!ipAddress&&!localHost&&
