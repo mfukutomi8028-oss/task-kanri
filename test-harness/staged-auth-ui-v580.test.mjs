@@ -35,7 +35,8 @@ test('Ver.580 local server is loopback and emulator only with non-exportable ses
   assert.match(server,/x-frame-options':'DENY'/);
   assert.match(server,/content-security-policy/);
   assert.match(server,/req\.headers\.origin !== origin/);
-  assert.match(server,/inspectStagedIdentityV579/);
+  assert.match(server,/inspectApprovedAccount/);
+  assert.doesNotMatch(server,/inspectStagedIdentityV579/);
   assert.match(server,/status:'invalid-origin'/);
   assert.match(server,/createDemoAdminServiceV573/);
   assert.doesNotMatch(server,/firebase deploy|setRules|rules:deploy/);
