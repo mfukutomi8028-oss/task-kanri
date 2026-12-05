@@ -8,7 +8,7 @@ import {
 import {boardReviewOperations,projectBoardReviewResponse} from './security/board-review-contract-v1.mjs';
 import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './security/task-detail-fields-v1.mjs';
 import {validTaskCollectionsV1} from './security/task-collection-fields-v1.mjs';
-import {validTaskActivityCommandV1,validTaskCommentPreviewV1} from './security/task-activity-v1.mjs';
+import {validTaskActivityCommandV1,validTaskCommentPreviewV1,validTaskCommentThreadQueryV1} from './security/task-activity-v1.mjs';
 import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
@@ -372,9 +372,12 @@ export function createProductionSharedStatusTransportV1({
   }
   async function readBoardReview(scope,operation,intent,isCurrent){
     try{
-      if(!boardReviewOperations.includes(operation)||typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
+      if(!boardReviewOperations.includes(operation)||typeof isCurrent!=='function'||!isCurrent()||!(operation==='task-comment-thread'?validScope(scope,roomId):writableScope(scope,roomId)))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
-      if(operation==='knowledge-detail'||operation==='task-delete-review-v2'){
+      if(operation==='task-comment-thread'){
+        if(!validTaskCommentThreadQueryV1(intent))return unavailable();
+        intent=JSON.parse(JSON.stringify(intent));if(!validTaskCommentThreadQueryV1(intent))return unavailable();
+      }else if(operation==='knowledge-detail'||operation==='task-delete-review-v2'){
         const validate=operation==='knowledge-detail'?validKnowledgeQuery:validMixedReviewCommand;
         if(!validate(intent))return unavailable();
         intent=JSON.parse(JSON.stringify(intent));if(!validate(intent))return unavailable();
@@ -428,6 +431,7 @@ export function createProductionSharedStatusTransportV1({
     finally{if(locked)entry.pending=false;}
   }
   return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,writeBoard,
+    readTaskCommentThread:(scope,intent,current)=>readBoardReview(scope,'task-comment-thread',intent,current),
     readKnowledgeDetail:(scope,intent,current)=>readBoardReview(scope,'knowledge-detail',intent,current),
     writeKnowledge:(scope,intent,current)=>writeBoard(scope,'knowledge-write',intent,current),
     reviewTaskDeletionV2,writeReviewedTaskDeletionV2,

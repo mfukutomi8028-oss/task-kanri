@@ -23,7 +23,7 @@ test('direct toggle updates only target item and audit metadata, not unrelated t
 test('append has deterministic server identity and time, preserves prior metadata, and replays only exact payload',()=>{
   const result=planRoomTaskActivityV1(fixture(),add,trusted);assert.equal(result.action,'commit');
   const saved=result.room.shared.tasks['task-a'];assert.deepEqual(saved.comments[0],row.comments[0]);assert.match(saved.comments[1].id,/^taskComment_[0-9a-f]{64}$/);
-  assert.deepEqual({...saved.comments[1],id:'new'},{id:'new',author:'Alice',type:'業者回答',text:'New response',createdAt:trusted.now});
+  assert.deepEqual({...saved.comments[1],id:'new'},{id:'new',author:'Alice',authorUid:'alice',type:'業者回答',text:'New response',createdAt:trusted.now});
   assert.deepEqual(saved.checklist,row.checklist);assert.equal(saved.history.length,2);
   assert.equal(planRoomTaskActivityV1(result.room,add,{...trusted,now:trusted.now+100}).action,'replayed');
   assert.equal(planRoomTaskActivityV1(result.room,{...add,activity:{...add.activity,text:'Different'}},trusted).action,'deny');
@@ -35,4 +35,14 @@ test('denies stale, recurring, missing item, legacy malformed thread and unappro
   }
   const legacy=fixture();legacy.shared.tasks['task-a'].comments=[{text:'Legacy'}];assert.equal(planRoomTaskActivityV1(legacy,add,trusted).action,'deny');
   assert.equal(planRoomTaskActivityV1(fixture(),{...toggle,activity:{...toggle.activity,itemId:'absent'}},trusted).action,'deny');
+});
+
+test('reply stays in same task, preserves original comment and uses exact historical receipt',()=>{
+  const command={...add,requestId:'reply-a',activity:{kind:'comment-reply',type:'作業メモ',text:'Reply',replyTo:'comment-old'}};
+  const result=planRoomTaskActivityV1(fixture(),command,trusted);assert.equal(result.action,'commit');
+  const saved=result.room.shared.tasks['task-a'];assert.deepEqual(saved.comments[0],row.comments[0]);
+  assert.equal(saved.comments[1].replyTo,'comment-old');assert.equal(saved.comments[1].authorUid,'alice');
+  assert.equal(planRoomTaskActivityV1(result.room,command,trusted).action,'replayed');
+  assert.equal(planRoomTaskActivityV1(result.room,{...command,activity:{...command.activity,replyTo:'elsewhere'}},trusted).action,'deny');
+  assert.equal(planRoomTaskActivityV1(fixture(),{...command,activity:{...command.activity,replyTo:'elsewhere'}},trusted).action,'deny');
 });

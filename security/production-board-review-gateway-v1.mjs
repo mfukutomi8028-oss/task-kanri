@@ -30,7 +30,10 @@ export function createProductionBoardReviewGatewayV1({inspect,contracts}={}){
     }catch{return reply(400,'invalid-request');}
     try{
       const first=await inspect({authorizationHeader,roomId}),scope=scopeFrom(first,roomId);
-      if(!scope)return denial(first);if(!scope.canWriteShared)return reply(403,'forbidden');
+      if(!scope)return denial(first);
+      // The thread route is read-only shared content. All other review
+      // operations keep the existing editor/admin prerequisite.
+      if(!scope.canWriteShared&&operation!=='task-comment-thread')return reply(403,'forbidden');
       const result=await contract.review(intent,scope);
       const last=await inspect({authorizationHeader,roomId}),current=scopeFrom(last,roomId);
       if(!current)return denial(last);
@@ -40,7 +43,7 @@ export function createProductionBoardReviewGatewayV1({inspect,contracts}={}){
         if(['conflict','unreviewed'].includes(result.status))return reply(409,result.status);
       }
       if(!validBoardReviewProjection(operation,result,intent,scope))return reply(503,'unavailable');
-      return {code:200,body:{status:'ok',scope,[options?'options':operation==='knowledge-detail'?'detail':'review']:result}};
+      return {code:200,body:{status:'ok',scope,[options?'options':(operation==='knowledge-detail'||operation==='task-comment-thread')?'detail':'review']:result}};
     }catch{return reply(503,'unavailable');}
   };
 }

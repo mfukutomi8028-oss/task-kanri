@@ -14,9 +14,9 @@ import {createProductionBoardWriteGatewayV1} from './production-board-write-gate
 import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
 import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
 import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
-import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
+import {validTaskActivityCommandV1,validTaskCommentThreadQueryV1,projectTaskCommentThreadV1} from './task-activity-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
-import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2} from './staged-task-lifecycle.mjs';
+import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2,projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
 import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
 import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from './staged-knowledge-lifecycle.mjs';
 import {validKnowledgeCommand,validMixedReviewCommand} from './board-knowledge-wire-v1.mjs';
@@ -34,7 +34,7 @@ const knowledgeOperations=new Set(['knowledge-detail','knowledge-write','task-de
 // The exact existing planner functions own review semantics. Options and
 // overlaps only read reviewed metadata/shared leaves; deletion checks alone
 // receive a bounded server-side room snapshot.
-function createBoardReviewer(service,enableKnowledge){
+function createBoardReviewer(service,enableKnowledge,enableTaskDetails){
   const validScheduleDelete=intent=>validStagedScheduleIntent(intent)&&intent.kind==='delete';
   const validTaskDelete=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&!Object.hasOwn(intent,'scheduleUnlinkApproval');
   const checkedRoom=async scope=>{
@@ -66,6 +66,15 @@ function createBoardReviewer(service,enableKnowledge){
       }},
       'schedule-delete-review':{validate:validScheduleDelete,review:async(intent,scope)=>reviewStagedScheduleDeletion(await checkedRoom(scope),intent,scope)},
       'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)},
+      ...(enableTaskDetails?{
+        'task-comment-thread':{validate:validTaskCommentThreadQueryV1,review:async(intent,scope)=>{
+          const tasks=await checkedCollection(scope,'tasks');
+          if(!record(tasks)||!Object.hasOwn(tasks,intent.taskKey)||tasks[intent.taskKey]?.revision!==intent.expectedRevision)return {status:'conflict'};
+          const task=tasks[intent.taskKey];
+          if(projectStagedTaskLifecycleStatus(task,intent.taskKey,tasks,{includeCustom:true})===null)return {status:'unreviewed'};
+          return projectTaskCommentThreadV1(task,intent,scope.canWriteShared)??{status:'unreviewed'};
+        }}
+      }:{}),
       ...(enableKnowledge?{
         'knowledge-detail':{validate:validStagedKnowledgeDetailIntent,review:async(intent,scope)=>{
           const result=projectStagedKnowledgeEditor(await checkedRoom(scope),intent,scope);
@@ -235,7 +244,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
   if(typeof enableBoardTaskDetails!=='boolean'||(enableBoardTaskDetails&&(!enableBoardReads||!enableBoardWrites||!enableBoardReviews)))
     throw new TypeError('Task details require explicitly enabled board reads, writes and reviews');
   const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails):null;
-  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge):null;
+  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -247,7 +256,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
     const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
-    const operationEnabled=operation=>enableBoardKnowledge||!knowledgeOperations.has(operation);
+    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||operation!=='task-comment-thread');
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;

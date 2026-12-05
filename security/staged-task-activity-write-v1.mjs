@@ -12,6 +12,7 @@ const label=v=>typeof v==='string'&&v.length>0&&v.length<=64&&v===v.trim()&&!/[\
 const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000;
 const historyText=(row,activity,commentId)=>{
   if(activity.kind==='comment-add')return activity.type+'\u3092\u8ffd\u52a0\u3057\u307e\u3057\u305f\u3002';
+  if(activity.kind==='comment-reply')return activity.type+'\u3067\u8fd4\u4fe1\u3057\u307e\u3057\u305f\u3002';
   const item=projectTaskCollectionsV1(row)?.checklist.find(value=>value.id===activity.itemId);
   return item&&item.done===activity.done?'\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8\u300c'+item.text+'\u300d\u3092'+(activity.done?'\u5b8c\u4e86':'\u672a\u5b8c\u4e86')+'\u306b\u3057\u307e\u3057\u305f\u3002':null;
 };
@@ -28,7 +29,7 @@ export function planRoomTaskActivityV1(room,intent,trusted){
     if(!edits)return deny('room-unavailable');
     if(!record(before)||projectStagedTaskLifecycleStatus(before,taskKey,tasks,{includeCustom:true})===null)return deny('unreviewed-task');
     const revision=expectedRevision+1;
-    const digest=hash(['task-activity-v1',roomId,uid,taskKey,expectedRevision,activity.kind,...(activity.kind==='checklist-set'?[activity.itemId,activity.done]:[activity.type,activity.text.trim()])]);
+    const digest=hash(['task-activity-v1',roomId,uid,taskKey,expectedRevision,activity.kind,...(activity.kind==='checklist-set'?[activity.itemId,activity.done]:[activity.type,activity.text.trim(),...(activity.kind==='comment-reply'?[activity.replyTo]:[])])]);
     const eventId='taskActivity_'+hash([roomId,uid,taskKey,requestId]),commentId='taskComment_'+hash([roomId,uid,taskKey,requestId]);
     if(own(edits,requestId)){
       const previous=edits[requestId];
@@ -36,19 +37,19 @@ export function planRoomTaskActivityV1(room,intent,trusted){
       const events=Array.isArray(before.history)?before.history.filter(item=>item?.id===eventId):[];
       const event=events[0];
       if(events.length!==1||!record(event)||!label(event.author)||event.createdAt!==previous.committedAt||typeof event.text!=='string'||!event.text)return deny('request-id-reused');
-      if(activity.kind==='comment-add'){
+      if(activity.kind==='comment-add'||activity.kind==='comment-reply'){
         const comments=Array.isArray(before.comments)?before.comments.filter(item=>item?.id===commentId):[];
         const saved=comments[0];
-        if(comments.length!==1||!record(saved)||saved.author!==event.author||saved.createdAt!==previous.committedAt||saved.type!==activity.type||saved.text!==activity.text.trim()||event.text!==historyText(before,activity,commentId))return deny('request-id-reused');
+        if(comments.length!==1||!record(saved)||saved.author!==event.author||saved.createdAt!==previous.committedAt||saved.type!==activity.type||saved.text!==activity.text.trim()||(own(saved,'authorUid')&&saved.authorUid!==uid)||(activity.kind==='comment-reply'&&(saved.authorUid!==uid||saved.replyTo!==activity.replyTo))||(activity.kind==='comment-add'&&own(saved,'replyTo'))||event.text!==historyText(before,activity,commentId))return deny('request-id-reused');
       }
       if(before.revision===revision&&(before.updatedBy!==event.author||!stamp(before.updatedAt)||before.updatedAt<previous.committedAt||event.text!==historyText(before,activity,commentId)))return deny('request-id-reused');
       return {action:'replayed',taskKey,revision,room};
     }
     if(before.revision!==expectedRevision)return deny('stale-or-missing-task');
     if(own(before,'history')&&!Array.isArray(before.history)||(before.history??[]).some(item=>item?.id===eventId))return deny('unreviewed-history');
-    const change=buildTaskActivityPatchV1(before,activity,{author,now,commentId});
+    const change=buildTaskActivityPatchV1(before,activity,{author,uid,now,commentId});
     if(!change)return deny('unreviewed-task-activity');
-    const {patch,message}=change,changeLabel=activity.kind==='checklist-set'?'\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8\u66f4\u65b0':activity.type+'\u8ffd\u52a0';
+    const {patch,message}=change,changeLabel=activity.kind==='checklist-set'?'\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8\u66f4\u65b0':activity.type+(activity.kind==='comment-reply'?'\u8fd4\u4fe1':'\u8ffd\u52a0');
     const after={...before,...patch,revision,updatedBy:author,updatedAt:Math.max(now,stamp(before.updatedAt)?before.updatedAt:0),history:[...(before.history??[]),{id:eventId,author,text:message,createdAt:now}],lastChange:{label:changeLabel,summary:message.slice(0,140),details:[message],historyText:message}};
     if(!inspectTaskEditContractV577(before,after,{taskKey,expectedRevision}).candidateCompatible)return deny('unreviewed-task');
     const candidate={...room,shared:{...shared,tasks:{...tasks,[taskKey]:after}},operations:{...operations,taskEdits:{...allEdits,[uid]:{...edits,[requestId]:{taskKey,revision,digest,authorUid:uid,committedAt:now}}}}};

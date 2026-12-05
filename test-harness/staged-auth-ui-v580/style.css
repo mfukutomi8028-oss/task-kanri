@@ -119,6 +119,10 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 .task-comment-entry p { margin: 4px 0; }
 .task-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-comment-add { padding-inline: 6px; }
+.task-comment-thread { margin: 6px 0; }
+.task-thread-controls { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.task-comment-thread [data-task-comment-thread-page] { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.task-comment-thread .hint { margin: 4px 0; }
 
 /* Staged desktop drag only; up/down controls remain the touch/keyboard path. */
 #formalTodos li[draggable="true"] { cursor: grab; padding-inline: 8px; }
