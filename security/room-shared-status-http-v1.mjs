@@ -104,8 +104,11 @@ function validProductionService(service){
  * Create a Node-compatible handler for two production-only shared-status routes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins}={}){
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,
+  reviewHandler=handleProductionRoomSharedStatusReviewV1,
+  writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
+  if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
     throw new TypeError('Exact HTTPS Origin allowlist required');
@@ -163,7 +166,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
 
     if(path===reviewPath){
       try{
-        const result=await handleProductionRoomSharedStatusReviewV1({authorizationHeader,roomId:body.roomId,intent:body.intent},service);
+        const result=await reviewHandler({authorizationHeader,roomId:body.roomId,intent:body.intent},service);
         const projected=projectReview(result);
         send(response,projected.code,projected.body,origin);
       }catch{
@@ -174,7 +177,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
 
     let result;
     try{
-      result=await handleProductionRoomSharedStatusRetirementV1({authorizationHeader,roomId:body.roomId,intent:body.intent},service);
+      result=await writeHandler({authorizationHeader,roomId:body.roomId,intent:body.intent},service);
     }catch{
       // A write-side exception can happen after a durable commit. Never tell
       // the browser it failed definitively; it must retry the same request ID.
