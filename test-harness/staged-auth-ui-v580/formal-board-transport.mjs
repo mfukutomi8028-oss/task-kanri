@@ -1,6 +1,6 @@
 // Isolated browser transport. The server still owns authorization and paths.
 // No cookies, client-selected room paths, or persistent record/draft cache.
-import {validStatusSettingsList,validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck,statusSettingsWriteBodyLimit} from '../../security/staged-status-settings-contract.mjs';
+import {validStatusSettingsList,validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck,statusSettingsWriteBodyLimit,stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,sameStagedTaskStatus} from '../../security/staged-status-settings-contract.mjs';
 const unknown=()=>({status:'indeterminate',retrySameRequestId:true});
 const statuses=new Map([['updated',200],['applied',200],['already-applied',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503],['indeterminate',503]]);
 // The server validates the deterministic create key against the authenticated UID.
@@ -35,7 +35,7 @@ async function scheduleResult(uid,intent,result){
   return result.scheduleId===expected?result:unknown();
 }
 const unavailable=()=>({status:'unavailable'});
-const readStatuses=new Map([['ok',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unreviewed',409],['unavailable',503]]);
+const readStatuses=new Map([['ok',200],['ready',200],['not-in-use',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unreviewed',409],['over-limit',409],['unavailable',503]]);
 const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
 const scheduleLabel=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value.trim()===value&&!/[\u0000-\u001f\u007f]/.test(value);
@@ -190,6 +190,73 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
   const validSettingsScope=scope=>scope&&stickyRequestId(scope.uid)&&stickyRequestId(scope.roomId)&&
     typeof scope.displayName==='string'&&Boolean(scope.displayName.trim())&&scope.displayName.length<=64&&
     ['viewer','editor','admin'].includes(scope.role)&&scope.canWriteShared===(scope.role!=='viewer');
+
+  const sharedStatusBodyLimit=131072;
+  const customStatus=value=>validStagedTaskTransitionStatus(value)&&!stagedTaskDefaultStatuses.includes(value);
+  function validSharedStatusIntent(intent,withConfirmation=false){
+    const kind=intent?.kind;
+    const keys=kind==='rename-shared'
+      ?['kind','requestId','baseline','status','nextStatus']
+      :kind==='delete-shared'
+        ?['kind','requestId','baseline','status','replacementStatus']:[];
+    if(!keys.length)return false;
+    if(withConfirmation)keys.push('confirmation');
+    if(!exact(intent,keys)||!stickyRequestId(intent.requestId)||!validStatusSettingsList(intent.baseline)||
+      !customStatus(intent.status)||!intent.baseline.includes(intent.status))return false;
+    const target=kind==='rename-shared'?intent.nextStatus:intent.replacementStatus;
+    if(!validStagedTaskTransitionStatus(target)||target==='完了'||target===intent.status)return false;
+    if(kind==='rename-shared'){
+      if(!customStatus(target)||intent.baseline.some(value=>sameStagedTaskStatus(value,target)))return false;
+    }else if(!intent.baseline.includes(target))return false;
+    return !withConfirmation||typeof intent.confirmation==='string'&&/^[0-9a-f]{64}$/.test(intent.confirmation);
+  }
+  async function reviewSharedStatusRetirement(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validSettingsScope(scope)||scope.canWriteShared!==true||
+        !['editor','admin'].includes(scope.role)||!validSharedStatusIntent(intent,false))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      const encoded=JSON.stringify(intent);
+      if(new TextEncoder().encode(encoded).length>sharedStatusBodyLimit)return unavailable();
+      intent=JSON.parse(encoded);
+      if(!validSharedStatusIntent(intent,false))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      const body=await request('/formal/shared-status-review',token,intent,true);
+      if(!isCurrent()||userFor(scope)!==user)return unavailable();
+      if(exact(body,['status'])&&body.status==='not-in-use')return {status:'not-in-use'};
+      const target=intent.kind==='rename-shared'?intent.nextStatus:intent.replacementStatus;
+      if(exact(body,['status','count','targetStatus','confirmation'])&&body.status==='ready'&&
+        Number.isSafeInteger(body.count)&&body.count>=1&&body.count<=50&&body.targetStatus===target&&
+        typeof body.confirmation==='string'&&/^[0-9a-f]{64}$/.test(body.confirmation))
+        return {status:'ready',count:body.count,targetStatus:body.targetStatus,confirmation:body.confirmation};
+      if(exact(body,['status'])&&['invalid-request','unauthenticated','forbidden','conflict','unreviewed','over-limit','unavailable'].includes(body.status))return body;
+      return unavailable();
+    }catch{return unavailable();}
+  }
+  async function writeSharedStatusRetirement(scope,intent,isCurrent){
+    let dispatched=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validSettingsScope(scope)||scope.canWriteShared!==true||
+        !['editor','admin'].includes(scope.role)||!validSharedStatusIntent(intent,true))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      const encoded=JSON.stringify(intent);
+      if(new TextEncoder().encode(encoded).length>sharedStatusBodyLimit)return unavailable();
+      intent=JSON.parse(encoded);
+      if(!validSharedStatusIntent(intent,true))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      dispatched=true;
+      const result=await request('/formal/shared-status-retirement',token,intent);
+      if(!isCurrent()||userFor(scope)!==user)return unknown();
+      if(exact(result,['status','requestId','count'])&&
+        ['applied','already-applied'].includes(result.status)&&result.requestId===intent.requestId&&
+        Number.isSafeInteger(result.count)&&result.count>=1&&result.count<=50)return result;
+      if(exact(result,['status'])&&['invalid-request','unauthenticated','forbidden','conflict','unavailable'].includes(result.status))return result;
+      return unknown();
+    }catch{return dispatched?unknown():unavailable();}
+  }
   async function readStatusSettings(scope,isCurrent){
     try{
       if(typeof isCurrent!=='function'||!isCurrent()||!validSettingsScope(scope))return unavailable();
@@ -340,6 +407,8 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     writeKnowledge,
     readStatusSettings,
     writeStatusSettings,
+    reviewSharedStatusRetirement,
+    writeSharedStatusRetirement,
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
     reviewScheduleDeletion:(scope,intent,isCurrent)=>readSchedule(scope,intent,isCurrent,true),
