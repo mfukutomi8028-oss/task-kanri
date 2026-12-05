@@ -4,7 +4,7 @@
 import {
   handleProductionRoomSharedStatusReviewV1,
   handleProductionRoomSharedStatusRetirementV1,
-  handleRoomTaskEditV578,handleRoomTaskLifecycle,handleRoomScheduleWrite,
+  handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleRoomTaskLifecycle,handleRoomScheduleWrite,
   handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,
   handleProductionRoomTaskDeletionV2,handleProductionRoomKnowledgeWriteV1
 } from './room-promotion-request-v572.mjs';
@@ -13,6 +13,7 @@ import {handleProductionBoardReadV1,supportsProductionBoardReadsV1} from './prod
 import {createProductionBoardWriteGatewayV1} from './production-board-write-gateway-v1.mjs';
 import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
 import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
+import {validTaskDetailEditCommandV1} from './task-detail-fields-v1.mjs';
 import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2} from './staged-task-lifecycle.mjs';
 import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
 import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from './staged-knowledge-lifecycle.mjs';
@@ -87,12 +88,13 @@ const boardWritePaths=new Map([
 // Bind the already reviewed validators and transaction handlers at the trusted
 // host boundary. No generic planner, UID, role or database path is selectable
 // from a browser request.
-function createBoardWriter(service,enableKnowledge){
+function createBoardWriter(service,enableKnowledge,enableTaskDetails){
   const bind=(validate,writer)=>({validate,write:request=>writer(request,service)});
   return createProductionBoardWriteGatewayV1({
     inspect:request=>inspectApprovedAccount(request,service),
     contracts:{
-      'task-edit':bind(validTaskEditCommandV578,handleRoomTaskEditV578),
+      'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&validTaskDetailEditCommandV1(intent)),
+        (request,adapter)=>Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
       'task-lifecycle':bind(validStagedTaskLifecycleIntent,handleRoomTaskLifecycle),
       'schedule-write':bind(validStagedScheduleIntent,handleRoomScheduleWrite),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
@@ -215,7 +217,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -227,7 +229,9 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     throw new TypeError('Board reviews require explicitly enabled board reads and trusted schedule metadata');
   if(typeof enableBoardKnowledge!=='boolean'||(enableBoardKnowledge&&(!enableBoardReads||!enableBoardWrites||!enableBoardReviews)))
     throw new TypeError('Knowledge requires explicitly enabled board reads, writes and reviews');
-  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge):null;
+  if(typeof enableBoardTaskDetails!=='boolean'||(enableBoardTaskDetails&&(!enableBoardReads||!enableBoardWrites||!enableBoardReviews)))
+    throw new TypeError('Task details require explicitly enabled board reads, writes and reviews');
+  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails):null;
   const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
@@ -294,7 +298,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     }
 
     if(boardOperation){
-      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge});
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails});
       send(response,result.code,result.body,origin);
       return true;
     }

@@ -1,5 +1,6 @@
 // Shared authenticated board-read projection. No HTTP runtime or Firebase initialization.
 import {isDeepStrictEqual} from 'node:util';
+import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
 import {projectTaskStatusFields} from './staged-status-settings-contract.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
@@ -64,7 +65,7 @@ export async function readFormalStatusSettings(authorizationHeader,inspect,readC
   if(settings===undefined)return json(503,{status:'unavailable'});
   return json(200,{status:'ok',scope,settings});
 }
-export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false){
+export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -92,7 +93,8 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   const tasks=projectRows(rawTasks,(id,item)=>{
     const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
     const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id,rawTasks,{includeCustom:true});
-    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus)};
+    const details=taskDetailsAvailable===true&&scope.canWriteShared&&lifecycleStatus!==null?projectTaskDetailFieldsV1(item):null;
+    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus),...(details?{details}:{})};
   });
   const knowledge=projectRows(rawKnowledge,titled);
   const businessMemos=projectRows(rawMemos,titled);
