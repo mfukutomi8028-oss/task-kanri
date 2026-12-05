@@ -15,9 +15,12 @@ function validDatabaseUrl(value){
   if(typeof value!=='string')return false;
   try{
     const url=new URL(value);
-    return url.protocol==='https:'&&Boolean(url.hostname)&&!url.username&&!url.password&&
-      url.pathname==='/'&&!url.search&&!url.hash&&
-      !['localhost','127.0.0.1','::1'].includes(url.hostname.toLowerCase());
+    const hostname=url.hostname.toLowerCase().replace(/^\\[|\\]$/g,'');
+    const ipAddress=/^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
+    const localHost=hostname==='localhost'||hostname.endsWith('.localhost')||hostname.endsWith('.local')||
+      hostname.startsWith('127.')||hostname==='0.0.0.0';
+    return url.protocol==='https:'&&hostname.includes('.')&&!ipAddress&&!localHost&&
+      !url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash;
   }catch{return false;}
 }
 function configuredEmulator(environment){
