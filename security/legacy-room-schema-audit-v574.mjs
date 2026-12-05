@@ -7,7 +7,7 @@ const record = v => v !== null && typeof v === 'object'
 const newKey = v => /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(v)
   && !['__proto__', 'constructor', 'prototype'].includes(v);
 const futureTaskFields = new Set(['title', 'description', 'revision']);
-const otherCollections = Object.freeze(['schedules', 'knowledge', 'businessMemos', 'taskStarts', 'meta', 'workflowV148', 'workflowV152']);
+const otherCollections = Object.freeze(['schedules', 'knowledge', 'businessMemos', 'taskStarts', 'meta', 'workflowV148', 'workflowV152', 'personalStickyNotes']);
 const resultUnavailable = reason => ({
   result: 'NO_GO', scope: 'legacy-read-only', reason,
   // Never infer that an inaccessible or malformed snapshot means empty.
@@ -116,6 +116,17 @@ function inspectRelationsV575(room, taskKeys) {
       const normalized=name.trim().normalize('NFKC');
       if(names.has(normalized))summary.users.normalizedNameCollisions++;
       names.add(normalized);
+    }
+  }
+  // Count the later Origin collection without inferring verified ownership.
+  // Its display-name partitions are NOT Firebase Auth UID partitions.
+  if(Object.hasOwn(room,'personalStickyNotes')){
+    const partitions=entries(room.personalStickyNotes);
+    summary.personalStickyNotes={partitions:partitions.length,total:0};
+    for(const [,notes] of partitions){
+      for(const [,note] of entries(notes)){
+        item(note);summary.personalStickyNotes.total++;
+      }
     }
   }
   return summary;
