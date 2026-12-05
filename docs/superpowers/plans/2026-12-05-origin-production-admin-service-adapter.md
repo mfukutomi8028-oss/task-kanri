@@ -35,15 +35,26 @@ These are service functions, not HTTP endpoints. No browser can invoke them dire
 Added `test:admin:room-service:v1` to run:
 - `test-harness/firebase-admin-room-service-v1.test.mjs`
 - `test-harness/staged-shared-status-service.test.mjs`
+- `test-harness/room-shared-status-http-v1.test.mjs`
 
 The tests cover project/emulator guards, same-app binding, identity approval and duplicate-name rejection, `roomsV2` path confinement, atomic transaction behavior, and separation between demo and production handler entry points.
 
 **The tests were not executed** under the current regression freeze. No GitHub Actions run was started.
 
+### Runtime-neutral HTTP boundary
+
+Added `security/room-shared-status-http-v1.mjs` with two exact POST routes:
+- `/api/v1/shared-status/review`
+- `/api/v1/shared-status/retire`
+
+The handler accepts a Node request/response pair so a future host can wrap it without moving authorization or transaction logic. It requires an explicit HTTPS Origin allowlist, validates CORS preflight, accepts only bearer-authenticated JSON POST requests, enforces a 128 KiB streaming body limit, rejects extra envelope fields, and returns no-store responses. The review projection omits all task IDs and revisions; write ACKs require the exact request ID and affected count. Exceptions after a write are returned as indeterminate with same-request-ID retry guidance.
+
+Added `test-harness/room-shared-status-http-v1.test.mjs` for the route contract, CORS, minimal projection, invalid envelopes, body limits and uncertain write ACKs. The focused test command now includes the HTTP boundary.
+
 ## Deliberately not implemented
 
 - No Firebase Functions dependency, Hosting dependency or new paid runtime.
-- No HTTPS listener, CORS origin allowlist, streaming request parser or production route registration.
+- No hosting-runtime listener/wrapper, production Origin values, production route registration or deployment. The route contract is implemented but remains unexecuted and unregistered.
 - No live Admin SDK initialization, service account, secret, token, production project lookup or database read.
 - No Firebase Rules change, data migration, backup, deployment or main merge.
 - No public Origin app / Classic app integration. The current main branch still uses the legacy `rooms/{roomId}` path and browser-selected user key.
@@ -56,13 +67,7 @@ A standalone shared-status endpoint must not be released while the rest of the b
 
 ## Next no-cost engineering step
 
-Implement a runtime-neutral streaming HTTP boundary with:
-- exact POST routes and JSON content type,
-- a bounded streaming body parser,
-- injected allowlisted Origin/CORS policy,
-- bearer-token handling and no-store responses,
-- minimal review projection (count, target label and opaque confirmation only),
-- exact write acknowledgement and indeterminate/lost-ACK handling.
+Implement the hosting-runtime wrapper and deployment-neutral browser transport, then stage a complete authenticated board read/write migration. The HTTP contract is ready for that wrapper, but the exact production Origin and hosting configuration remain unprovided.
 
 Keep the runtime adapter injectable. Bind it to Cloud Functions or another production host only after the user explicitly approves any billing-plan change and hosting costs.
 
