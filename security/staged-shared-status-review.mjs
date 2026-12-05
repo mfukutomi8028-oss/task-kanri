@@ -88,3 +88,17 @@ export function verifyStagedSharedStatusReview(room,intent,trusted,confirmation)
   const review=reviewStagedSharedStatusRetirement(room,intent,trusted);
   return review.status==='ready'&&review.confirmation===confirmation;
 }
+
+// Local to one trusted transaction invocation. A fresh SDK callback must
+// replace (or clear) the proof, never reuse an earlier proposed commit.
+// Compare bounded canonical JSON, not the SDK committed flag alone.
+function commitRoomDigest(room){
+  try{return record(room)&&scanStagedRoom(room).status==='ok'?hash(['shared-status-committed-room-v1',canonical(room)]):null;}catch{return null;}
+}
+export function createStagedSharedStatusCommitEvidence(){
+  let expected=null;
+  return Object.freeze({
+    capture(proposed){expected=proposed?.action==='commit'?commitRoomDigest(proposed.room):null;return expected!==null;},
+    matches(snapshot){return expected!==null&&commitRoomDigest(snapshot)===expected;}
+  });
+}

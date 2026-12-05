@@ -42,6 +42,12 @@ export function createDemoAdminServiceV573(app) {
         other !== uid && value?.displayName === profile.displayName)) return null;
       return {role, displayName: profile.displayName, approved: profile.approved};
     },
+    // Internal bounded review consumes a trusted demo room snapshot only.
+    async readRoom(roomId) {
+      if (typeof roomId !== 'string' || !ROOM_ID.test(roomId)
+        || ['constructor','prototype','__proto__'].includes(roomId)) throw new Error('Invalid room review request');
+      return (await db.ref('roomsV2/' + roomId).get()).val();
+    },
     now: () => Date.now(),
     async transactRoom(roomId, updateRoom) {
       if (typeof roomId !== 'string' || !ROOM_ID.test(roomId)

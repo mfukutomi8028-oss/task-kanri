@@ -7,6 +7,7 @@ import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../
 import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite,handlePersonalStatusSettingsWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
 import {verifyFormalKnowledgeTransaction,verifyFormalKnowledgeHttp} from './formal-knowledge-transaction-emulator.mjs';
+import {verifyFormalSharedStatusTransaction} from './formal-shared-status-transaction-emulator.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
 const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
 const app=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-write-test');
@@ -746,6 +747,7 @@ try{
  assert.equal(await read('operations/taskLifecycleTombstones/'+lifecycleKey),3);
  assert.deepEqual(await read('shared'),sharedBefore);assert.deepEqual(await read('personal'),personalBefore);
  // Exercise the internal knowledge/mixed write boundary in its own demo room.
+ await verifyFormalSharedStatusTransaction({app,service,alice,bob});
  await verifyFormalKnowledgeTransaction({app,service,alice,bob});
  await verifyFormalKnowledgeHttp({room,send,alice,bob});
  // The HTTP gate denies stopped users even when their original token is still

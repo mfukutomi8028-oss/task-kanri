@@ -12,6 +12,8 @@ import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
 import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
 import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
 import { admitStagedRoomWrite } from './staged-room-capacity.mjs';
+import { createStagedSharedStatusCommitEvidence, parseStagedSharedStatusRetirement, reviewStagedSharedStatusRetirement } from './staged-shared-status-review.mjs';
+import { planStagedSharedStatusRetirement, validStagedSharedStatusWriteIntent } from './staged-shared-status-write.mjs';
 
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const projectPattern = /^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -227,7 +229,7 @@ export async function handleRoomTaskEditV578(request,service){
 // Staged shared lifecycle and private writes reuse one trusted transaction boundary.
 // Each planner enforces current role/approval and applicable UID ownership,
 // including on replay. The response is a historical ACK, never record content.
-async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomLimit=80,terminalIntent=()=>false}){
+async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomLimit=80,terminalIntent=()=>false,exactCommitEvidence=false}){
   if(!isRecord(service)||!projectPattern.test(service.expectedProjectId)
     ||typeof service.verifyIdToken!=='function'||typeof service.transactRoom!=='function'
     ||typeof service.now!=='function')throw new TypeError('Trusted service adapter is not configured');
@@ -250,15 +252,20 @@ async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomL
   if(!Number.isSafeInteger(now)||now<=0)return {status:'unavailable'};
   const trusted={uid,roomId,now};
   const enabled=headroomEnabled(service),terminal=terminalIntent(intent);
+  // Opt-in only for the reviewed multi-record status operation. Capture the
+  // last SDK proposal, clearing proof whenever the callback is retried/denied.
+  const evidence=exactCommitEvidence?createStagedSharedStatusCommitEvidence():null;
   let result;
   try{
     result=await service.transactRoom(roomId,current=>{
       const proposed=checkedRoomPlan(plan,current,intent,trusted,enabled,terminal);
+      if(evidence&&!evidence.capture(proposed))return undefined;
       return proposed.action==='commit'?proposed.room:undefined;
     });
   }catch{return indeterminate();}
   const transaction=transactionSnapshotV578(result);
   if(!transaction)return indeterminate();
+  if(transaction.committed&&evidence&&!evidence.matches(transaction.state))return indeterminate();
   let finalState;
   try{finalState=checkedRoomPlan(plan,transaction.state,intent,trusted,enabled,terminal);}catch{return indeterminate();}
   // Never infer a successful save from the callback or committed flag alone.
@@ -325,4 +332,32 @@ export async function handleRoomKnowledgeWrite(request,service){
   if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validStagedKnowledgeIntent,plan:planKnowledgeInRoom,terminalIntent:unlinkIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,taskRevision:result.taskRevision,knowledgeId:result.knowledgeId,knowledgeRevision:result.knowledgeRevision})});
+}
+
+
+// Trusted DEMO-only shared-status operations. No HTTP or browser registration.
+// The full snapshot and internal confirmation remain inside the service.
+export async function handleRoomSharedStatusReview(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')throw new TypeError('Trusted service adapter is not configured');
+  let roomId,intent,authorizationHeader;
+  try{
+    if(!isRecord(request)||!hasOnly(request,requestFields)||!validKey(request.roomId)||!parseStagedSharedStatusRetirement(request.intent))return {status:'invalid-request'};
+    ({roomId,authorizationHeader}=request);
+    const encoded=JSON.stringify(request.intent);
+    if(typeof encoded!=='string'||Buffer.byteLength(encoded,'utf8')>131072)return {status:'invalid-request'};
+    intent=JSON.parse(encoded);
+    if(!parseStagedSharedStatusRetirement(intent))return {status:'invalid-request'};
+  }catch{return {status:'invalid-request'};}
+  const uid=await verifiedFormalUid(authorizationHeader,service);
+  if(!uid)return {status:'unauthenticated'};
+  try{
+    const room=await service.readRoom(roomId);
+    return reviewStagedSharedStatusRetirement(room,intent,{uid,roomId});
+  }catch{return {status:'unavailable'};}
+}
+export async function handleRoomSharedStatusRetirement(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
+    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
 }
