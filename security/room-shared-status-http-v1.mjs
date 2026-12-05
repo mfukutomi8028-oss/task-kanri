@@ -15,6 +15,7 @@ import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
 import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
 import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
 import {validTaskActivityCommandV1,validTaskCommentThreadQueryV1,projectTaskCommentThreadV1} from './task-activity-v1.mjs';
+import {verifiedTaskCommentOwnerV1} from './task-comment-owner-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2,projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
 import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
@@ -68,11 +69,13 @@ function createBoardReviewer(service,enableKnowledge,enableTaskDetails){
       'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)},
       ...(enableTaskDetails?{
         'task-comment-thread':{validate:validTaskCommentThreadQueryV1,review:async(intent,scope)=>{
-          const tasks=await checkedCollection(scope,'tasks');
+          // Ownership hints require the trusted creation ledger. Only the
+          // explicit comment projection leaves this bounded server snapshot.
+          const room=await checkedRoom(scope),tasks=room.shared?.tasks;
           if(!record(tasks)||!Object.hasOwn(tasks,intent.taskKey)||tasks[intent.taskKey]?.revision!==intent.expectedRevision)return {status:'conflict'};
           const task=tasks[intent.taskKey];
           if(projectStagedTaskLifecycleStatus(task,intent.taskKey,tasks,{includeCustom:true})===null)return {status:'unreviewed'};
-          return projectTaskCommentThreadV1(task,intent,scope.canWriteShared)??{status:'unreviewed'};
+          return projectTaskCommentThreadV1(task,intent,scope.canWriteShared,{uid:scope.uid,owns:comment=>verifiedTaskCommentOwnerV1(room,{uid:scope.uid,roomId:scope.roomId,taskKey:intent.taskKey,comment})})??{status:'unreviewed'};
         }}
       }:{}),
       ...(enableKnowledge?{

@@ -151,3 +151,6 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 .task-deletion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .task-deletion-actions button { min-height: 44px; padding: 8px 14px; }
 .task-deletion-actions .task-deletion-danger { background: #a52d26; color: #fff; border: 1px solid #a52d26; }
+
+.task-comment-reaction[aria-pressed="true"] { background: #e3f0fa; color: #174b75; border-color: #6b9cc7; font-weight: 600; }
+.task-comment-reaction { min-width: 44px; }

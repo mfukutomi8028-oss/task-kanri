@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planRoomTaskActivityV1} from '../security/staged-task-activity-write-v1.mjs';
+import {projectTaskCommentThreadV1,projectTaskCommentPreviewV1} from '../security/task-activity-v1.mjs';
+import {verifiedTaskCommentOwnerV1} from '../security/task-comment-owner-v1.mjs';
+const t={uid:'alice',roomId:'room-a',now:1796428800000};
+const fixture=()=>({access:{members:{alice:'editor',bob:'editor',carol:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'},carol:{approved:true,displayName:'Carol'}}},shared:{tasks:{'task-a':{id:'task-a',title:'Task',description:'Body',status:'未着手',revision:1,recurrence:'none',history:[{id:'old',text:'Keep'}]}}}});
+const intent=(rev,requestId,activity)=>({taskKey:'task-a',expectedRevision:rev,requestId,activity});
+const post=intent(1,'post-a',{kind:'comment-add',type:'作業メモ',text:'Original'});
+const advance=(room,command,trusted=t)=>{const result=planRoomTaskActivityV1(room,command,trusted);assert.equal(result.action,'commit');return result.room;};
+test('comment mutation transaction preserves original post proof through edit, reaction and logical deletion',()=>{
+  const first=advance(fixture(),post),original=structuredClone(first.shared.tasks['task-a'].comments[0]);
+  const edit=intent(2,'edit-a',{kind:'comment-edit',commentId:original.id,type:'作業メモ',text:'Edited'});
+  assert.equal(planRoomTaskActivityV1(first,edit,{...t,uid:'bob'}).action,'deny');
+  const edited=advance(first,edit),reaction=intent(3,'reaction-a',{kind:'comment-reaction-set',commentId:original.id,reaction:'👍',enabled:true});
+  const reacted=advance(edited,reaction,{...t,uid:'bob'});
+  const del=intent(4,'delete-a',{kind:'comment-delete',commentId:original.id});
+  const deleted=advance(reacted,del),saved=deleted.shared.tasks['task-a'];
+  assert.deepEqual(saved.comments[0],original);assert.equal(saved.history[0].text,'Keep');
+  assert.equal(projectTaskCommentPreviewV1(saved,true).recent[0].text,'削除されたコメント');
+  assert.equal(planRoomTaskActivityV1(deleted,post,t).action,'replayed');
+  assert.equal(planRoomTaskActivityV1(deleted,edit,t).action,'replayed');
+  assert.equal(planRoomTaskActivityV1(deleted,reaction,{...t,uid:'bob'}).action,'replayed');
+  assert.equal(planRoomTaskActivityV1(deleted,del,t).action,'replayed');
+  const p=projectTaskCommentThreadV1(saved,{taskKey:'task-a',expectedRevision:5,offset:0},true,{uid:'alice',owns:comment=>verifiedTaskCommentOwnerV1(deleted,{...t,taskKey:'task-a',comment})});
+  assert.equal(p.comments[0].interaction.deleted,true);
+  assert.equal(planRoomTaskActivityV1(deleted,intent(5,'new-edit',{...edit.activity}),t).action,'deny');
+});
+test('same display name and imported UID do not grant edit; viewer and stale actions fail',()=>{
+  const room=fixture();room.shared.tasks['task-a'].comments=[{id:'legacy',author:'Alice',authorUid:'alice',type:'作業メモ',text:'Old',createdAt:t.now}];
+  const edit=intent(1,'edit-a',{kind:'comment-edit',commentId:'legacy',type:'作業メモ',text:'Changed'});
+  assert.equal(planRoomTaskActivityV1(room,edit,t).action,'deny');
+  const reaction=intent(1,'react-a',{kind:'comment-reaction-set',commentId:'legacy',reaction:'✅',enabled:true});
+  assert.equal(planRoomTaskActivityV1(room,reaction,{...t,uid:'carol'}).action,'deny');
+  assert.equal(planRoomTaskActivityV1(room,{...reaction,expectedRevision:0},t).action,'deny');
+});

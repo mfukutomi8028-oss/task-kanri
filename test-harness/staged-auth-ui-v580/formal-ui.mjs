@@ -341,7 +341,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         const uncertain=['saving','uncertain'].includes(editor.state);
         clearEditor();ui.formalEditStatus.textContent=uncertain?'操作結果は未確認です。最新のタスクをご確認ください。':'タスクの操作を利用できなくなりました。';return;
       }
-      if(editor.state==='editing'&&(latest.revision!==editor.revision||(editor.activityKind!=='checklist-set'&&!latest.commentPreview.canAppend))){
+      if(editor.state==='editing'&&(latest.revision!==editor.revision||(['comment-add','comment-reply'].includes(editor.activityKind)&&!latest.commentPreview.canAppend))){
         editor.state='conflict';ui.formalEditStatus.textContent='タスクが更新されたか、操作を利用できません。閉じて最新の内容をご確認ください。';
       }
     }
@@ -407,7 +407,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const taskDetailEdit=Boolean(open&&editor.detailRow);
     taskDetailFields.render(taskDetailEdit,Boolean(editing&&ready),Boolean(ready));
     const sticky=open&&editor.route==='sticky-write',stickyCreate=sticky&&editor.type==='sticky-create',stickyAppearance=sticky&&editor.type==='sticky-appearance',stickyLayout=sticky&&editor.type==='sticky-layout',stickyMove=sticky&&editor.type==='sticky-move';
-    const activityEdit=Boolean(open&&editor.type==='task-activity'),commentEdit=activityEdit&&editor.activityKind!=='checklist-set';
+    const activityEdit=Boolean(open&&editor.type==='task-activity'),commentEdit=activityEdit&&['comment-add','comment-reply','comment-edit'].includes(editor.activityKind);
     const showDetail=!knowledgeEdit&&!reorderEdit&&!stickyCreate&&!stickyAppearance&&!stickyLayout&&!stickyMove&&(!activityEdit||commentEdit)&&(!statusEdit||ui.formalEditTaskState.value==='完了');
     ui.formalTaskCommentTypeLabel.hidden=!commentEdit;ui.formalTaskCommentType.hidden=!commentEdit;ui.formalTaskCommentType.disabled=!editing||!commentEdit||!ready;
     ui.formalEditTextLabel.hidden=Boolean(sticky||knowledgeEdit);ui.formalEditText.hidden=Boolean(sticky||knowledgeEdit);
@@ -432,7 +432,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditDelete.textContent=knowledgeEdit?'ナレッジ化を解除':scheduleEdit||statusEdit?'削除の確認':'削除';
     ui.formalEditDelete.disabled=!editing||!ready;
     ui.formalEditSave.disabled=!open||!ready||!['editing','uncertain'].includes(editor.state)||Boolean(editing&&statusEdit&&!validStatusSelection(editor))||Boolean(editing&&scheduleTaskEdit&&!taskFields.hasOptions())||Boolean(editing&&taskDetailEdit&&!taskDetailFields.hasOptions())||Boolean(knowledgeEdit&&editing&&!knowledgeCanSave);
-    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':(reorderEdit||stickyMove)?'並べ替え':'保存';
+    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':(reorderEdit||stickyMove)?'並べ替え':activityEdit&&editor.activityKind==='comment-delete'?'削除する':'保存';
     ui.formalEditCancel.disabled=!open||editor.state==='saving';
     ui.formalEditForm.setAttribute('aria-busy',String(Boolean(open&&['saving','reviewing','loading-options'].includes(editor.state))));
     renderTaskActivityControls(Boolean(ready&&snapshot.canWriteShared&&!editor));renderTodoDrag();renderCanvasControls();
@@ -452,19 +452,24 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     if(!writableScope()||!snapshot.canWriteShared||editor||!sameScope(rows,snapshot))return;
     const row=rows.tasks.find(item=>item.id===taskId);
     if(!statusTransitionReady(row))return;
-    const checklist=kind==='checklist-set';
-    if(!checklist&&!['comment-add','comment-reply'].includes(kind))return;
-    const reply=kind==='comment-reply',parent=reply&&validTaskCommentThreadV1(thread,{taskKey:row.id,expectedRevision:row.revision,offset:thread?.offset},snapshot)&&thread.canAppend?thread.comments.find(comment=>comment.id===itemId):null;
-    if(reply&&!parent)return;
+    const checklist=kind==='checklist-set',reply=kind==='comment-reply',edit=kind==='comment-edit',remove=kind==='comment-delete',react=kind==='comment-reaction-set',add=kind==='comment-add';
+    if(!checklist&&!reply&&!edit&&!remove&&!react&&!add)return;
+    const pageValid=validTaskCommentThreadV1(thread,{taskKey:row.id,expectedRevision:row.revision,offset:thread?.offset},snapshot);
+    const parent=pageValid?thread.comments.find(comment=>comment.id===itemId):null,interaction=parent?.interaction;
     const item=checklist&&validTaskCollectionsV1(row.collections)?row.collections.checklist.find(value=>value.id===itemId):null;
-    if(checklist?(!item||typeof done!=='boolean'||item.done===done):(!validTaskCommentPreviewV1(row.commentPreview)||!row.commentPreview.canAppend))return;
-    editor={scope:snapshot,type:'task-activity',route:'task-edit',id:row.id,revision:row.revision,state:'editing',pending:null,activityKind:kind,itemId,done,...(reply?{thread:structuredClone(thread)}:{})};
+    if(checklist&&(!item||typeof done!=='boolean'||item.done===done))return;
+    if(!checklist&&!validTaskCommentPreviewV1(row.commentPreview))return;
+    if((add||reply)&&!row.commentPreview.canAppend)return;
+    if(reply&&(!parent||!thread.canAppend||interaction?.deleted))return;
+    if(edit&&!interaction?.canEdit||remove&&!interaction?.canDelete)return;
+    if(react&&(!interaction?.canReact||!interaction.reactions.some(value=>value.reaction===done?.reaction&&value.mine!==done.enabled&&typeof done.enabled==='boolean')))return;
+    editor={scope:snapshot,type:'task-activity',route:'task-edit',id:row.id,revision:row.revision,state:'editing',pending:null,activityKind:kind,itemId,done,...(pageValid?{thread:structuredClone(thread)}:{})};
     ui.formalEditText.maxLength=512;ui.formalEditText.value=row.title;
-    ui.formalEditHeading.textContent=checklist?'チェックリスト：'+item.text+' → '+(done?'完了':'未完了'):reply?'返信：'+parent.author+' / '+parent.text.slice(0,60):'コメント・作業メモを追加';
+    ui.formalEditHeading.textContent=checklist?'チェックリスト：'+item.text+' → '+(done?'完了':'未完了'):reply?'返信：'+parent.author+' / '+parent.text.slice(0,60):edit?'コメントを編集':remove?'コメントを削除しますか？（本文を非表示にします）':react?'リアクションを更新':'コメント・作業メモを追加';
     ui.formalEditTextLabel.textContent='対象タスク';ui.formalEditDetailLabel.textContent='コメント本文';
-    ui.formalEditDetail.maxLength=2000;ui.formalEditDetail.value='';ui.formalTaskCommentType.value=reply?parent.type:taskCommentTypesV1[0];
-    ui.formalEditTaskState.value='';ui.formalEditCompleted.checked=false;ui.formalEditStatus.textContent='';
-    renderEditor();if(checklist)void saveEditor();else ui.formalEditDetail.focus();
+    ui.formalEditDetail.maxLength=2000;ui.formalEditDetail.value=edit?parent.text:'';ui.formalTaskCommentType.value=reply||edit?parent.type:taskCommentTypesV1[0];
+    ui.formalEditTaskState.value='';ui.formalEditCompleted.checked=false;ui.formalEditStatus.textContent=remove?'対象：'+parent.text.slice(0,120)+'。返信関係と監査記録は保持されます。':'';
+    renderEditor();if(checklist||react)void saveEditor();else if(remove)ui.formalEditCancel.focus();else ui.formalEditDetail.focus();
   }
   async function openEditor(type,id=null){
     const rows=boardState?.data;
@@ -732,7 +737,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       const text=ui.formalEditText.value,body=ui.formalEditDetail.value;
       let compositeIntent,detailIntent,activityIntent;
       if(activityEdit){
-        const latest=activityTarget(entry,boardState.data),activity=entry.activityKind==='checklist-set'?{kind:'checklist-set',itemId:entry.itemId,done:entry.done}:{kind:entry.activityKind,type:ui.formalTaskCommentType.value,text:body,...(entry.activityKind==='comment-reply'?{replyTo:entry.itemId}:{})};
+        const latest=activityTarget(entry,boardState.data),kind=entry.activityKind;
+        const activity=kind==='checklist-set'?{kind,itemId:entry.itemId,done:entry.done}:kind==='comment-delete'?{kind,commentId:entry.itemId}:kind==='comment-reaction-set'?{kind,commentId:entry.itemId,reaction:entry.done.reaction,enabled:entry.done.enabled}:{kind,type:ui.formalTaskCommentType.value,text:body,...(kind==='comment-reply'?{replyTo:entry.itemId}:kind==='comment-edit'?{commentId:entry.itemId}:{})};
         const prepared=prepareTaskActivityV1({scope:snapshot,row:latest,thread:entry.thread,expectedRevision:entry.revision,requestId,activity});
         if(prepared.status!=='ready'){
           if(prepared.status==='stale'){entry.state='conflict';ui.formalEditStatus.textContent='タスクが更新されました。閉じて最新の内容をご確認ください。';renderEditor();void loadBoard();}
@@ -933,9 +939,25 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
           reference.textContent=parent?'返信先：'+parent.author+' / '+parent.text.slice(0,60):'返信（前のページのコメント）';entry.append(reference);
         }
         entry.append(body);
-        if(page.canAppend){
-          const reply=document.createElement('button');reply.type='button';reply.className='text-button';reply.textContent='返信';reply.dataset.taskActivityAction='comment-reply';reply.dataset.commentId=comment.id;
-          reply.disabled=true;reply.addEventListener('click',()=>{if(current()&&page&&!reply.disabled)openTaskActivity(row.id,'comment-reply',comment.id,undefined,page);});entry.append(reply);
+        const interaction=comment.interaction;
+        if(interaction?.edited&&!interaction.deleted){const edited=document.createElement('span');edited.className='hint';edited.textContent='（編集済み）';meta.append(edited);}
+        if(!interaction?.deleted){
+          const actions=document.createElement('div');actions.className='task-thread-controls';
+          const action=(kind,label,value,pressed)=>{
+            const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent=label;button.dataset.taskActivityAction=kind;button.dataset.commentId=comment.id;button.disabled=true;
+            if(pressed!==undefined){button.classList.add('task-comment-reaction');button.setAttribute('aria-pressed',String(pressed));button.setAttribute('aria-label',label);}
+            button.addEventListener('click',()=>{if(current()&&page&&!button.disabled)openTaskActivity(row.id,kind,comment.id,value,page);});actions.append(button);
+          };
+          if(page.canAppend)action('comment-reply','返信');
+          if(interaction?.canEdit)action('comment-edit','編集');
+          if(interaction?.canDelete)action('comment-delete','削除');
+          if(interaction?.legacyReactions){const note=document.createElement('span');note.className='hint';note.textContent='旧リアクションは移行対象';actions.append(note);}
+          else if(interaction)for(const reaction of interaction.reactions){
+            const label=reaction.reaction+' '+reaction.count;
+            if(interaction.canReact)action('comment-reaction-set',label,{reaction:reaction.reaction,enabled:!reaction.mine},reaction.mine);
+            else if(reaction.count){const count=document.createElement('span');count.className='hint';count.textContent=label;actions.append(count);}
+          }
+          entry.append(actions);
         }
         list.append(entry);
       }
