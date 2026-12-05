@@ -30,11 +30,12 @@ function workUnits(action,payload){
   if(action==='attachmentUpload'||action==='attachmentDownload')return 64;
   return 24;
 }
-export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
+export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,requireCurrentActor=false,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
   if(!Array.isArray(allowedOrigins)||!allowedOrigins.length||allowedOrigins.some(origin=>{try{const url=new URL(origin);return url.protocol!=='https:'||url.origin!==origin;}catch(_){return true;}}))throw new TypeError('Explicit HTTPS origins required');
   if(checkAvailable!==null&&typeof checkAvailable!=='function')throw new TypeError('Invalid messaging stop control');
   if(authorizeRequest!==null&&typeof authorizeRequest!=='function')throw new TypeError('Invalid messaging request authorization');
   if(reserveRequest!==null&&(typeof reserveRequest!=='function'||!authorizeRequest))throw new TypeError('Invalid messaging request budget');
+  if(typeof requireCurrentActor!=='boolean'||requireCurrentActor&&!authorizeRequest)throw new TypeError('Current actor authorization required');
   if(reportTiming!==null&&typeof reportTiming!=='function')throw new TypeError('Invalid messaging timing reporter');
   // Temporary diagnostics only: bound the records per warm handler, not per user.
   // No identifiers, input, response data, or exception text enter a timing record.
@@ -80,8 +81,18 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
         if(!await timed('stopBefore',enabled))return finish(unavailable());
         const limited=await timed('budget',()=>budget(action,payload,actor));
         if(limited)return finish(limited);
+        // Formal candidate only: reject a changed actor after the budget
+        // reservation and again before releasing an operation response.
+        // This gates disclosure; it cannot undo a committed mutation.
+        async function sameCurrentActor(){
+          const current=await authorizeRequest({token:bearer[1],roomId:payload.roomId});
+          return Boolean(current&&actor&&current.uid===actor.uid&&current.personId===actor.personId);
+        }
+        if(requireCurrentActor&&!await timed('authorizeBeforeOperation',sameCurrentActor))return finish(json(403,{status:'forbidden'}));
         const response=await timed('operation',perform);
-        return finish(response.ok&&!await timed('stopAfter',enabled)?unavailable():response);
+        if(response.ok&&!await timed('stopAfter',enabled))return finish(unavailable());
+        if(requireCurrentActor&&!await timed('authorizeAfterOperation',sameCurrentActor))return finish(json(403,{status:'forbidden'}));
+        return finish(response);
       }finally{
         if(stageMs!==null){
           try{Promise.resolve(reportTiming({action,httpStatus,stageMs,totalMs:Math.round(performance.now()-started)})).catch(()=>{});}catch(_){/* Diagnostics cannot affect a request. */}
