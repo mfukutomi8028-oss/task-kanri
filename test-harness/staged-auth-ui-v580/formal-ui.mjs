@@ -126,7 +126,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     }
     if(select.value!==view.selected)select.value=view.selected;
     const sharedBusy=sharedStatusRetirement.isBusy();
-    const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function';
+    const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function'&&snapshot.status==='bound'&&snapshot.canWriteShared===true&&['editor','admin'].includes(snapshot.role);
     name.disabled=select.disabled=!view.canEdit||sharedBusy;
     add.disabled=!view.canAdd||sharedBusy;up.disabled=!view.canUp||sharedBusy;down.disabled=!view.canDown||sharedBusy;
     renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||(sharedAvailable&&!ui.formalStatusSettingsReplacement.value)||sharedBusy;
@@ -155,7 +155,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         ui.formalStatusSettingsDown.disabled=busy||!settings.canDown;
         ui.formalStatusSettingsRenameName.disabled=busy||!settings.canRetire;
         ui.formalStatusSettingsRename.disabled=busy||!settings.canRename;
-        const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function';
+        const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function'&&snapshot.status==='bound'&&snapshot.canWriteShared===true&&['editor','admin'].includes(snapshot.role);
         ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||(sharedAvailable&&!select.value);
       }
       ui.formalSharedStatusRetry.hidden=ui.formalSharedStatusRetry.disabled=!view.canRetry;
@@ -879,7 +879,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       if(window.confirm('未使用のステータス「'+selected+'」を自分の設定から削除しますか？'))
         await statusSettingsEditor.deleteSelected(selected);
     };
-    if(typeof reviewSharedStatusRetirement!=='function'||typeof writeSharedStatusRetirement!=='function'){
+    if(typeof reviewSharedStatusRetirement!=='function'||typeof writeSharedStatusRetirement!=='function'||
+      snapshot.canWriteShared!==true||!['editor','admin'].includes(snapshot.role)){
       await privateFallback();return;
     }
     sharedStatusRetirement.setScope(snapshot);
