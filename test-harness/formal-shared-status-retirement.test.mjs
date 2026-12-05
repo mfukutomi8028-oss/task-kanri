@@ -16,6 +16,17 @@ test('review is read-only, returns only count and target, then exact confirmatio
  assert.equal(f.writes.length,0);assert.deepEqual(await f.editor.confirm(true),{status:'confirmed'});
  assert.equal(f.writes.length,1);assert.equal(f.writes[0].c.kind,'rename-shared');
 });
+test('an unused status can be delegated to the existing private settings writer',async()=>{
+ const f=fixture();f.reply({status:'not-in-use'});
+ assert.deepEqual(await f.editor.beginRename(),{status:'not-in-use'});
+ assert.equal(f.writes.length,0);
+});
+test('cancelling a reviewed operation clears the confirmation handle',async()=>{
+ const f=fixture();await f.editor.beginRename();
+ assert.deepEqual(await f.editor.confirm(false),{status:'cancelled'});
+ assert.deepEqual(await f.editor.confirm(true),{status:'cancelled'});
+ assert.equal(f.writes.length,0);
+});
 test('scope change invalidates a delayed review and prevents stale confirmation',async()=>{
  const f=fixture(),release=f.pause(),pending=f.editor.beginRename();f.editor.setScope({...scope,uid:'bob'});release();
  assert.deepEqual(await pending,{status:'stale'});assert.equal(f.last().canConfirm,false);
