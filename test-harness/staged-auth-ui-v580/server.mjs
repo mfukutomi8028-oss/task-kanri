@@ -10,7 +10,9 @@ import { getDatabase } from 'firebase-admin/database';
 import {
   createDemoAdminServiceV573, DEMO_PROJECT_V573, DEMO_DB_URL_V573
 } from '../../security/firebase-admin-staging-v573.mjs';
-import { inspectStagedIdentityV579 } from '../../security/staged-identity-session-v579.mjs';
+import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
+import { dispatchFormalPreviewRequest } from './formal-preview-http.mjs';
+import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2 } from '../../security/room-promotion-request-v572.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -79,14 +81,14 @@ const publicAccount = session => ({
   canWriteShared:session.canWriteShared, mode:'emulator-only'
 });
 
-async function seedDemo(app) {
+async function seedDemo(app,formalMode) {
   const auth = getAuth(app), db = getDatabase(app);
   for (const user of USERS) {
-    try { await auth.createUser({uid:user.uid,email:user.email,password:user.password}); }
+    try { await auth.createUser({uid:user.uid,email:user.email,password:user.password,emailVerified:true}); }
     catch (error) {
       if (error?.code !== 'auth/uid-already-exists'
         && error?.code !== 'auth/email-already-exists') throw error;
-      await auth.updateUser(user.uid,{email:user.email,password:user.password,disabled:false});
+      await auth.updateUser(user.uid,{email:user.email,password:user.password,disabled:false,emailVerified:true});
     }
   }
   const members = {}, identities = {};
@@ -97,7 +99,26 @@ async function seedDemo(app) {
   // Synthetic data on a demo project only; never touches /rooms or real data.
   await db.ref('roomsV2/' + ROOM).set({
     access:{members},internal:{identities},
-    shared:{tasks:{sample:{title:'架空の業務タスク',revision:1}}}
+    shared:{
+      tasks:{sample:{title:'架空の業務タスク',revision:1,...(formalMode?{description:'Synthetic existing task body'}:{})}},
+      ...(formalMode?{
+        schedules:{'sample-schedule':{id:'sample-schedule',title:'架空の予定',startAt:'2026-12-03T09:00',endAt:'2026-12-03T10:00',revision:1}},
+        knowledge:{'sample-knowledge':{id:'sample-knowledge',title:'架空のナレッジ',summary:'Synthetic only',revision:1}},
+        businessMemos:{'sample-memo':{id:'sample-memo',title:'架空の業務メモ',body:'Synthetic only',revision:1}},
+        taskStarts:{sample:{date:'2026-12-03',revision:1},'sample-unassigned':{date:'',revision:1}}
+      }:{})
+    },
+    ...(formalMode?{personal:Object.fromEntries(USERS.map(({uid})=>{
+      const label=uid==='alice'?'Alice':'Bob',noteId='note-'+uid;
+      return [uid,{
+        todos:{['sample-'+uid]:{id:'sample-'+uid,ownerUid:uid,text:'Synthetic '+label+' ToDo',memo:'Synthetic '+label+' memo',completed:false,revision:1,order:0}},
+        stickyNotes:{[noteId]:{schemaVersion:1,id:noteId,ownerUid:uid,roomId:ROOM,createdAt:1000,updatedAt:1000,
+          content:{revision:1,text:'Synthetic '+label+' note',updatedAt:1000},appearance:{revision:1,color:'lemon',updatedAt:1000},
+          layout:{revision:1,x:24,y:24,width:280,height:220,zIndex:1,page:1,updatedAt:1000},mobile:{revision:1,order:0,updatedAt:1000}}},
+        inbox:{['event-'+uid]:{taskId:'sample',type:'update',title:'Synthetic '+label+' notice',body:'Synthetic only',actor:'Demo',createdAt:1000,readAt:0}},
+        reminders:{sample:{at:1796263200000,note:'Synthetic '+label+' reminder',updatedAt:1000}}
+      }];
+    }))}:{})
   });
 }
 
@@ -106,43 +127,63 @@ async function seedDemo(app) {
  * tokens remain server-side; the browser only receives a SameSite HttpOnly
  * cookie and the approved display name / role.
  */
-export async function startStagedAuthPreviewV580() {
+export async function startStagedAuthPreviewV580({formalMode=false,knowledgePreview=false}={}) {
   requireDemoEmulators();
+  if(typeof formalMode!=='boolean')throw new TypeError('Explicit formal preview mode required');
+  if(typeof knowledgePreview!=='boolean'||(knowledgePreview&&!formalMode))throw new TypeError('Explicit formal knowledge preview mode required');
   const app = initializeApp({
     projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573
   }, 'v580-auth-preview-' + (++instanceNumber));
   let server;
   try {
     const service = createDemoAdminServiceV573(app);
-    await seedDemo(app);
+    await seedDemo(app,formalMode);
     const sessions = new Map();
-    let simulateOffline = false;
+    let simulateOffline = false, sessionPause = null;
 
-    async function inspectSession(req, res) {
-      const id = cookieId(req), stored = id && sessions.get(id);
-      if (!stored) {
-        json(res, 200, {status:'signed-out'}, {'set-cookie':makeCookie('',0)});
-        return;
+    // A GET must not modify the browser cookie. A delayed response for an old
+    // session could otherwise erase a newly issued cookie in another tab.
+    function rejectStaleSession(id, stored, res) {
+      if (!stored || sessions.get(id) !== stored) {
+        json(res,200,{status:'signed-out'});
+        return true;
       }
       if (stored.expiresAt <= Date.now()) {
         sessions.delete(id);
-        json(res,401,{status:'session-expired'}, {'set-cookie':makeCookie('',0)});
-        return;
+        json(res,401,{status:'session-expired'});
+        return true;
       }
+      return false;
+    }
+
+    async function inspectSession(req, res) {
+      const id = cookieId(req), stored = id && sessions.get(id);
+      if (rejectStaleSession(id, stored, res)) return;
       if (simulateOffline) {
         json(res,503,{status:'offline'});
         return;
       }
-      const verified = await inspectStagedIdentityV579({
+      const verified = await inspectApprovedAccount({
         authorizationHeader:'Bearer ' + stored.idToken, roomId:ROOM
       },service);
-      if (verified.status === 'unavailable') {
+      // The demo-only Node test harness can pause this exact boundary.
+      const pause = sessionPause;
+      if (pause && !pause.claimed) {
+        pause.claimed = true;
+        pause.enter();
+        await pause.wait;
+        if (sessionPause === pause) sessionPause = null;
+      }
+      // Auth and membership checks are asynchronous. Recheck session identity
+      // and expiry before publishing any private account information.
+      if (rejectStaleSession(id, stored, res)) return;
+      if (simulateOffline || verified.status === 'unavailable') {
         json(res,503,{status:'offline'});
         return;
       }
       if (verified.status !== 'bound' || verified.session.uid !== stored.uid) {
         sessions.delete(id);
-        json(res,401,{status:'sign-in-required'}, {'set-cookie':makeCookie('',0)});
+        json(res,401,{status:'sign-in-required'});
         return;
       }
       json(res,200,publicAccount(verified.session));
@@ -186,7 +227,7 @@ export async function startStagedAuthPreviewV580() {
         json(res,503,{status:'offline'});
         return;
       }
-      const verified = await inspectStagedIdentityV579({
+      const verified = await inspectApprovedAccount({
         authorizationHeader:'Bearer ' + payload.idToken, roomId:ROOM
       },service);
       if (verified.status !== 'bound') {
@@ -213,6 +254,60 @@ export async function startStagedAuthPreviewV580() {
       let pathname;
       try { pathname = new URL(req.url || '/',origin).pathname; }
       catch { json(res,400,{status:'invalid-request'}); return; }
+      // Optional SDK preview. Do not mix its bearer authority with cookie sessions.
+      if(formalMode){
+        try{
+          const formal=await dispatchFormalPreviewRequest({
+            method:req.method,pathname,origin,originHeader:req.headers.origin,
+            authorizationHeader:req.headers.authorization,
+            contentType:req.headers['content-type'],bodyStream:req,
+            hasBody:Boolean(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)>0)
+          },{
+            inspect:async authorizationHeader=>simulateOffline?{status:'unavailable'}:
+              inspectApprovedAccount({authorizationHeader,roomId:ROOM},service),
+            writeTask:request=>handleRoomTaskEditV578(request,service),
+            writeTodo:request=>handlePersonalTodoWrite(request,service),
+            writeSticky:request=>handlePersonalStickyWrite(request,service),
+            writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
+            writeSchedule:request=>handleRoomScheduleWrite(request,service),
+            knowledgePreview,
+            writeKnowledge:request=>handleRoomKnowledgeWrite(request,service),
+            writeMixedDeletion:request=>handleRoomTaskDeletionV2(request,service),
+            async readScheduleDeletionRoom(roomId){
+              // Explicitly selected demo-room deletion review only. The complete
+              // room is needed for dependency checks; never return it to clients
+              // or add this parent read to ordinary board projection.
+              // The dispatcher bounds processing after the SDK snapshot read.
+              if(simulateOffline||roomId!==ROOM)throw Error('Deletion review unavailable');
+              return (await getDatabase(app).ref('roomsV2/'+ROOM).get()).val();
+            },
+            async readScheduleSettings(roomId){
+              // Fixed leaves only. No caller-selected metadata path, full
+              // internal/meta snapshot, identity map or other private data.
+              if(simulateOffline||roomId!==ROOM)throw Error('Schedule settings unavailable');
+              const base='roomsV2/'+ROOM+'/internal/meta/';
+              const [users,categories,roomName]=await Promise.all([
+                getDatabase(app).ref(base+'users').orderByKey().limitToFirst(501).get(),
+                getDatabase(app).ref(base+'categories').orderByKey().limitToFirst(501).get(),
+                getDatabase(app).ref(base+'roomName').get()
+              ]);
+              const name=roomName.val();
+              return {users:users.val(),categories:categories.val(),...(name===null?{}:{roomName:name})};
+            },
+            async readCollection(path){
+              // Restrict even trusted adapter inputs to the synthetic room's
+              // reviewed leaf collection types and known fixture identities.
+              const allowed=[
+                ...['tasks','schedules','knowledge','businessMemos','taskStarts'].map(key=>'roomsV2/'+ROOM+'/shared/'+key),
+                ...USERS.flatMap(user=>['todos','stickyNotes','inbox','reminders','statusSettings'].map(key=>'roomsV2/'+ROOM+'/personal/'+user.uid+'/'+key))
+              ];
+              if(simulateOffline||!allowed.includes(path))throw Error('Collection unavailable');
+              return (await getDatabase(app).ref(path).orderByKey().limitToFirst(path.endsWith('/stickyNotes')?201:501).get()).val();
+            }
+          });
+          if(formal){res.writeHead(formal.code,formal.headers);res.end(formal.body);return;}
+        }catch{json(res,503,{status:'offline'});return;}
+      }
       if (req.method === 'GET' && STATIC[pathname]) {
         const [file,type] = STATIC[pathname];
         res.writeHead(200,headers({'content-type':type}));
@@ -248,6 +343,7 @@ export async function startStagedAuthPreviewV580() {
     });
     return Object.freeze({
       url:'http://' + HOST + ':' + server.address().port,
+      ...(formalMode?{formalUrl:'http://'+HOST+':'+server.address().port+'/formal/'}:{}),
       setOfflineForTest(value) { simulateOffline = value === true; },
       // Test-only helpers are returned to the Node harness; no HTTP endpoint
       // mutates roles, approvals or sessions. Emulator data only.
@@ -267,6 +363,27 @@ export async function startStagedAuthPreviewV580() {
         await getDatabase(app).ref('roomsV2/' + ROOM + '/internal/identities/'
           + uid + '/approved').set(approved);
       },
+      async setDemoSuspensionForTest(uid, suspended) {
+        if (!formalMode || !USERS.some(user => user.uid === uid) || typeof suspended !== 'boolean')
+          throw new Error('Invalid demo-only suspension');
+        // Keep the approval flag unchanged to exercise the persisted fence.
+        await getDatabase(app).ref('roomsV2/' + ROOM + '/internal/identities/' + uid)
+          .update({suspendedAt:suspended?Date.now():null,suspendedByUid:suspended?'synthetic-admin':null});
+      },
+      async setDemoEmailVerifiedForTest(uid, emailVerified) {
+        if (!USERS.some(user => user.uid === uid) || typeof emailVerified !== 'boolean') {
+          throw new Error('Invalid demo-only email verification state');
+        }
+        await getAuth(app).updateUser(uid,{emailVerified});
+      },
+      pauseNextSessionCheckForTest() {
+        if (sessionPause) throw new Error('A demo-only session check is already paused');
+        let enter, release;
+        const entered = new Promise(resolve => { enter = resolve; });
+        const wait = new Promise(resolve => { release = resolve; });
+        sessionPause = {enter,wait,release,claimed:false};
+        return Object.freeze({entered,release});
+      },
       expireSessionForTest(cookieHeader) {
         const id = cookieId({headers:{cookie:String(cookieHeader || '')}});
         const stored = id && sessions.get(id);
@@ -274,6 +391,7 @@ export async function startStagedAuthPreviewV580() {
         stored.expiresAt = Date.now() - 1;
       },
       async close() {
+        sessionPause?.release();
         sessions.clear();
         await new Promise(resolve => server.close(resolve));
         await deleteApp(app);
@@ -287,9 +405,9 @@ export async function startStagedAuthPreviewV580() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  startStagedAuthPreviewV580().then(preview => {
+  startStagedAuthPreviewV580({formalMode:process.argv.includes('--formal')}).then(preview => {
     // Never print credentials, cookies, tokens or Firebase real project IDs.
-    process.stdout.write('Auth Emulator preview: ' + preview.url + '\n');
+    process.stdout.write('Auth Emulator preview: ' + (preview.formalUrl||preview.url) + '\n');
     for (const signal of ['SIGINT','SIGTERM'])
       process.once(signal,() => preview.close().then(() => process.exit(0)));
   }).catch(() => {

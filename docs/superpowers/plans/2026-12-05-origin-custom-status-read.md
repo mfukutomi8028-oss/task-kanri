@@ -1,0 +1,19 @@
+# Origin migrated custom status read compatibility Implementation Plan
+
+**Goal:** Preserve exact stored custom task statuses and display them as reference-only during formal account preview, without expanding state-change authority.
+**Architecture:** Extract the existing preview task-state display contract to one shared browser/server module and add a separate readOnlyStatus projection; leave trusted planners, database Rules, ownership and receipt semantics unchanged. Retain the complete original status settings in the lossless migration metadata without exposing them through the board response.
+**Tech Stack:** Node ES modules, node:test, Playwright, isolated RTDB Emulator.
+**Spec:** docs/superpowers/plans/2026-12-05-origin-incoming-recurrence.md
+
+## Global constraints and design
+- Production NO_GO. No main merge, deployment, real data, Rules, new write routes or permission expansion.
+- Source app.js lines 11280-11435, 11456-11556 and 12829-12832 at bc29a3c: per-display-name status lists live in localStorage and meta.statusesByUser; meta.statuses is also persisted. Classic uses NFKC/trim/control removal and 20 UTF-16 units, normalized comparison for completion, and rename/delete may update shared tasks. Do not treat a private preference list as write authority, infer UID ownership from names, normalize old task data, or turn a custom label into a completed/open classification.
+- Considered exposing raw settings (privacy/ownership conflict), treating every stored label as editable (unsafe), and read-only labels with unchanged trusted write contract (selected for this checkpoint). Malformed/noncanonical labels, bidi controls and lone surrogates are not projected. The old data is retained, not rewritten. Built-in unsupported task rows keep their prior projection.
+- Only an already authorized shared task label is disclosed. Existing leaf reads, repeated session inspection, textContent rendering, title/body edits and fixed-state planner validation remain in force. New module is served via the explicit local preview asset allowlist.
+
+## Checkpoint
+- [x] Prior #1048 draft/unmerged at bc29a3cf962bbf5b478864f292217511cf7d7dc9. Collaborator permission admin. #1045 complete 10/10; #1046 6 passed; #1047 3 passed; #1048 1 passed at initial check. #1047 authorization job 145191540394 emitted ORIGIN_SYNTHETIC_MIGRATED_ORDINARY_MUTATIONS_PASSED; full candidate CI not yet complete.
+- [x] Local extracted baseline projection/label functions exercised against four tests: RED 1/4, three expected assertion failures. Implement shared pure display contract: GREEN 4/4 zero failures; node --check both module/test; hashes 70407053a94ac022c14a332bbf8da07dfe674c88 and 85a62c0e255cfae7a4ab57daacbb6820c19b9b42 match remote blobs. This is a focused extraction test, not a run of the original whole route/UI.
+- [x] Wire the helper into the existing isolated preview board and UI. Add exact HTTP projection, authorization-loss, asset, synthetic migration, actual Emulator persistence and browser checks. Browser fixture tests literal text, unchanged title editing, no status editing, conflicting payload clearing. These integration checks are not yet executed.
+- [ ] Run full protocol/Emulator/browser CI on exact candidate, including prior ordinary mutation marker and new custom-status assertions. Local git ls-remote failed DNS; npm test exit 254 ENOENT (partial workspace). Independent review is not available in this session. No claim of full regression.
+- [ ] Next: review per-user configuration inventory and explicit UID ownership (including legacy fallback, local-only settings, aliases and collisions); design authorized status change/options, separate destructive rename/delete, and preserve normalized completion semantics. Actual recurrence operations, imported knowledge, linking, identity/cutover remain unfinished.
