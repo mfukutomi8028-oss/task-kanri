@@ -126,9 +126,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     }
     if(select.value!==view.selected)select.value=view.selected;
     const sharedBusy=sharedStatusRetirement.isBusy();
+    const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function';
     name.disabled=select.disabled=!view.canEdit||sharedBusy;
     add.disabled=!view.canAdd||sharedBusy;up.disabled=!view.canUp||sharedBusy;down.disabled=!view.canDown||sharedBusy;
-    renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||!ui.formalStatusSettingsReplacement.value||sharedBusy;
+    renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||(sharedAvailable&&!ui.formalStatusSettingsReplacement.value)||sharedBusy;
     sharedStatusRetirement.select(view.selected);
     retry.hidden=retry.disabled=!view.canRetry;discard.hidden=discard.disabled=!view.canDiscard;
     notice.textContent=({idle:'',saving:'設定を保存しています…',confirmed:'保存を確認しました。',conflict:'設定が変更されたか、入力が拒否されました。最新の一覧を確認してから操作してください。','retirement-conflict':'名称変更・削除は保存されませんでした。共有タスク等で使用中、影響を確認できない、または設定が変更された可能性があります。最新の一覧を確認してください。',uncertain:'保存結果は未確認です。同じ操作IDで再試行するか、操作を破棄して一覧をご確認ください。',discarded:'操作を破棄しました。保存済みの可能性があるため最新の一覧をご確認ください。'})[view.phase];
@@ -154,7 +155,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         ui.formalStatusSettingsDown.disabled=busy||!settings.canDown;
         ui.formalStatusSettingsRenameName.disabled=busy||!settings.canRetire;
         ui.formalStatusSettingsRename.disabled=busy||!settings.canRename;
-        ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||!select.value;
+        const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function';
+        ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||(sharedAvailable&&!select.value);
       }
       ui.formalSharedStatusRetry.hidden=ui.formalSharedStatusRetry.disabled=!view.canRetry;
       ui.formalSharedStatusDiscard.hidden=ui.formalSharedStatusDiscard.disabled=!view.canDiscard;
@@ -185,7 +187,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalStatusSettingsList.replaceChildren();
     ui.formalStatusSettingsPanel.hidden=state.status==='hidden';
     ui.formalStatusSettingsReload.disabled=state.status==='hidden'||state.status==='loading';
-    ui.formalStatusSettingsNotice.textContent=({hidden:'',loading:'読み込み中…',ready:typeof writeStatusSettings==='function'?'移行済みの設定（追加・並べ替え・未使用の名称変更・削除）':'移行済みの設定（参照のみ）',missing:'移行済みの設定は未登録です。',unavailable:'設定を取得できません。再読み込みしてください。'})[state.status];
+    ui.formalStatusSettingsNotice.textContent=({hidden:'',loading:'読み込み中…',ready:typeof writeStatusSettings==='function'?'移行済みの設定（追加・並べ替え・使用中のタスクも含む名称変更・削除）':'移行済みの設定（参照のみ）',missing:'移行済みの設定は未登録です。',unavailable:'設定を取得できません。再読み込みしてください。'})[state.status];
     if(state.status==='ready')for(const label of state.statuses){
       const item=document.createElement('li');item.textContent=label;ui.formalStatusSettingsList.append(item);
     }
