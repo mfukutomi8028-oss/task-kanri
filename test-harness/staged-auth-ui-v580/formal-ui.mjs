@@ -376,7 +376,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditText.value=row?(shared?row.title:row.text):'';
     ui.formalEditDetail.value=statusEdit?'':row?(shared?row.description:row.memo):'';
     ui.formalEditTaskState.value='';
-    ui.formalEditCompleted.checked=Boolean(row?.completed);ui.formalEditStatus.textContent='';renderEditor();(statusEdit?ui.formalEditTaskState:ui.formalEditText).focus();
+    ui.formalEditCompleted.checked=Boolean(row?.completed);
+    ui.formalEditStatus.textContent=statusEdit&&row?.recurrenceCompletionBlocked===true
+      ?'繰り返しタスクの完了は、次回タスクを同時生成する処理に対応するまで利用できません。その他の状態変更は可能です。':'';
+    renderEditor();(statusEdit?ui.formalEditTaskState:ui.formalEditText).focus();
   }
   async function openKnowledge(){
     const rows=boardState?.data,row=rows?.tasks.find(item=>item.id===ui.formalTaskSelect.value);

@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {isStickyNote,stickyPage,planMobileMove} from '../../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus,stagedTaskCreateKey,validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2} from '../../security/staged-task-lifecycle.mjs';
+import {projectStagedTaskRecurrencePolicy} from '../../security/staged-recurrence-guard.mjs';
 import {stagedScheduleCreateKey,validStagedScheduleIntent,projectStagedScheduleEditor,projectStagedScheduleOptions,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion} from '../../security/staged-schedule-write.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from '../../security/staged-personal-todo-write.mjs';
 import {validStagedKnowledgeIntent} from '../../security/staged-knowledge-contract.mjs';
@@ -136,7 +137,8 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now,kn
   const tasks=projectRows(rawTasks,(id,item)=>{
     const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
     const lifecycleStatus=projectStagedTaskLifecycleStatus(item,id,rawTasks,{includeCustom:true});
-    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus)};
+    const recurrencePolicy=projectStagedTaskRecurrencePolicy(item,id,rawTasks);
+    return {...row,...projectTaskStatusFields(item.status,lifecycleStatus),...(recurrencePolicy==='recurring'?{recurrenceCompletionBlocked:true}:{})};
   });
   const knowledge=projectRows(rawKnowledge,titled);
   const businessMemos=projectRows(rawMemos,titled);

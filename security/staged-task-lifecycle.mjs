@@ -1,12 +1,13 @@
 // Isolated trusted room planner, not a production writer. Custom status
-// transitions use the verified account's current preferences; recurrence
-// mutation remains excluded. V2 mixed deletion remains an internal-only
+// transitions use the verified account's current preferences. Non-completion
+// status edits may preserve a validated recurrence; occurrence generation
+// remains excluded. V2 mixed deletion remains an internal-only
 // extension; the existing V1 intent and route contract do not accept it.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
-import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
+import {isExplicitNonrecurringTask,isReviewableTaskStatusRecord,isRecurringTaskStatusRecord} from './staged-recurrence-guard.mjs';
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 import {reviewStagedTaskStatusTransition} from './staged-task-status-transition.mjs';
 import {buildStagedTaskStatusRow,stagedTaskHistoryEntry as taskHistoryEntry,stagedTaskStatusReceiptDigest} from './staged-task-status-change.mjs';
@@ -52,9 +53,9 @@ export function validStagedTaskLifecycleIntent(intent){
 }
 const ordinaryShape=(item,id,tasks)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id,tasks);
 const standalone=(item,id,tasks)=>ordinaryShape(item,id,tasks)&&statuses.has(item.status);
-// Shared status-source guard; do not extend the separate deletion/knowledge
-// eligibility merely because a custom source can now change state.
-const reviewableStatusSource=(item,id,tasks)=>ordinaryShape(item,id,tasks)&&validStagedTaskTransitionStatus(item.status)&&
+// Status edits may preserve a complete, validated recurrence chain. The
+// separate delete/knowledge eligibility remains explicitly nonrecurring.
+const reviewableStatusSource=(item,id,tasks)=>record(item)&&(!own(item,'id')||item.id===id)&&isReviewableTaskStatusRecord(item,id,tasks)&&validStagedTaskTransitionStatus(item.status)&&
   (statuses.has(item.status)||(!own(item,'completedAt')||item.completedAt===0)&&(!own(item,'completedMemo')||item.completedMemo===''));
 // Read-only UI hint, not permission to write. The trusted transaction still
 // checks the current record, authorization, revision and requested mutation.
@@ -308,6 +309,10 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
       if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-task');
       if(kind==='status'){
         if(!reviewableStatusSource(before,id,tasks))return deny('unreviewed-task');
+        // Completion must atomically create or reconcile the next occurrence.
+        // This lifecycle path only handles status edits that preserve the
+        // existing series without generating a new task.
+        if(intent.status===completed&&isRecurringTaskStatusRecord(before,id,tasks))return deny('recurrence-completion-requires-series-transaction');
         const issue=reviewStagedTaskStatusTransition(room,uid,before.status,intent.status);
         if(issue)return deny(issue);
       }else if(!standalone(before,id))return deny('unreviewed-task');

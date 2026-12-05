@@ -12,7 +12,7 @@ export const lifecycleReady=row=>hasOnly(row,'lifecycleStatus')&&taskStates.incl
 const customReady=row=>hasOnly(row,'customLifecycleStatus')&&customLabel(row.customLifecycleStatus);
 export const statusTransitionReady=row=>lifecycleReady(row)||customReady(row);
 export const currentTaskStatus=row=>lifecycleReady(row)?row.lifecycleStatus:customReady(row)?row.customLifecycleStatus:null;
-export const validTaskStatusFields=row=>row!=null&&(fields.every(key=>!Object.hasOwn(row,key))||statusTransitionReady(row)||(hasOnly(row,'readOnlyStatus')&&readOnlyLabel(row.readOnlyStatus)));
+export const validTaskStatusFields=row=>row!=null&&(!Object.hasOwn(row,'recurrenceCompletionBlocked')||typeof row.recurrenceCompletionBlocked==='boolean')&&(fields.every(key=>!Object.hasOwn(row,key))||statusTransitionReady(row)||(hasOnly(row,'readOnlyStatus')&&readOnlyLabel(row.readOnlyStatus)));
 export function projectTaskStatusFields(status,lifecycleStatus){
   if(lifecycleStatus!==null){
     if(lifecycleStatus!==status)return {};
@@ -24,7 +24,7 @@ export function projectTaskStatusFields(status,lifecycleStatus){
 export function taskTransitionOptions(row,settings){
   const current=currentTaskStatus(row);
   if(current===null)return [];
-  const options=[...(customReady(row)?[current]:[]),...taskStates];
+  const options=[...(customReady(row)?[current]:[]),...taskStates.filter(value=>row?.recurrenceCompletionBlocked!==true||value===current||value!=='完了')];
   if(validStatusSettingsList(settings))for(const label of settings){
     if(customLabel(label)&&!options.some(value=>sameStagedTaskStatus(value,label)))options.push(label);
   }

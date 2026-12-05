@@ -7,7 +7,7 @@ import {parseStagedSharedStatusRetirement,maxSharedStatusAffected} from './stage
 export {parseStagedSharedStatusRetirement,maxSharedStatusAffected} from './staged-status-settings-contract.mjs';
 import {reviewPersonalStatusSettingsRetirement} from './staged-status-settings-write.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
-import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
+import {isReviewableTaskStatusRecord} from './staged-recurrence-guard.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 
 const map=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
@@ -51,10 +51,10 @@ export function reviewStagedSharedStatusRetirement(room,intent,trusted){
     if(entries.length!==impact.exactTasks||!knowledgeClear(room,new Set(entries.map(([key])=>key))))return blocked('unreviewed');
     const affected=[];
     for(const [taskKey,row] of entries){
-      // Keep this deliberately narrower than a normal single-task mutation.
-      // Imported completion contradictions and active/reverse recurrence
-      // must not be silently erased by a bulk operation.
-      if(!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>=Number.MAX_SAFE_INTEGER||!isExplicitNonrecurringTask(row,taskKey,tasks)||
+      // Preserve validated recurrence links and rule fields exactly. Reject
+      // incomplete, contradictory or ambiguous series rather than guessing
+      // which occurrence should be updated.
+      if(!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>=Number.MAX_SAFE_INTEGER||!isReviewableTaskStatusRecord(row,taskKey,tasks)||
         (own(row,'completedAt')&&row.completedAt!==0)||(own(row,'completedMemo')&&row.completedMemo!=='')||(own(row,'knowledgeId')&&row.knowledgeId!==''))return blocked('unreviewed');
       const expectedRevision=row.revision;
       const candidate={...row,status:parsed.targetStatus,revision:expectedRevision+1};
