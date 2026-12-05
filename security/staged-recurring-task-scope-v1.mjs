@@ -5,6 +5,7 @@ import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-persona
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
 import {nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
+import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
 import {reviewRecurringTaskSeriesV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {recurringScopeTargetsV1,recurringRuleChangeKindV1,recurringScopeConfirmationV1,reviewRecurringDeleteReferencesV1,buildRecurringRuleRowsV1,buildFullRecurringDeleteV1} from './task-recurring-scope-v1.mjs';
@@ -86,17 +87,16 @@ function prepareDeletion(room,intent,actor){
   if(!ids)return null;
   const references=reviewRecurringDeleteReferencesV1(room,series,ids);
   if(!references)return null;
-  let continuationDate='';
-  if(intent.scope==='one'&&series.ids.at(-1)===intent.taskKey){
-    const next=nextTaskRecurrenceV1(tasks[intent.taskKey],actor.now);if(!next)return null;
-    continuationDate=next.date;
-  }
+  const next=intent.scope==='one'&&series.ids.at(-1)===intent.taskKey?nextTaskRecurrenceV1(tasks[intent.taskKey],actor.now):null;
+  const topology=planRecurringRemovalProofV1(room,series,intent.taskKey,intent.scope,next);
+  if(!topology||topology.removed.length!==ids.length||topology.removed.some((slot,index)=>slot.id!==ids[index]))return null;
+  const continuationDate=topology.replacement?.date??'';
   // Only whole-series deletion without unresolved dependencies is writable
   // in this checkpoint. Never truncate a series or silently lose successors.
   const candidate=continuationDate?null:buildFullRecurringDeleteV1(room,series,ids);
   const effect={ids,continuationDate,references,starts:references.startIds.map(id=>[id,room.shared.taskStarts[id]])};
   const confirmation=candidate?recurringScopeConfirmationV1(series,tasks,plainIntent(intent),actor.scope,effect):null;
-  const review={status:'ready',scope:intent.scope,targets:ids.map(id=>({id,title:tasks[id].title,revision:tasks[id].revision})),startCount:references.startIds.length,scheduleCount:references.scheduleCount,otherReferenceCount:references.otherReferenceCount,continuationDate,canApply:Boolean(confirmation),...(confirmation?{confirmation}:{})};
+  const review={status:'ready',scope:intent.scope,targets:ids.map(id=>({id,title:tasks[id].title,revision:tasks[id].revision})),startCount:references.startIds.length,scheduleCount:references.scheduleCount,otherReferenceCount:references.otherReferenceCount,continuationDate,continuationMode:topology.mode,survivorCount:topology.survivorIds.length,canApply:Boolean(confirmation),...(confirmation?{confirmation}:{})};
   return {series,ids,candidate,confirmation,review};
 }
 export function reviewRecurringDeletionV1(room,intent,trusted){

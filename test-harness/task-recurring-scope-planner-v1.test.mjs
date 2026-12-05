@@ -37,11 +37,11 @@ test('all three deletion scopes preview exact reviewed occurrences; partial remo
   const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
   for(const [scope,ids,canApply] of [['one',[first.successorId],false],['following',[first.successorId,second.successorId],false],['all',[root.taskKey,first.successorId,second.successorId],true]]){
     const cmd=deletion(first.successorId,2,'delete-a',scope),review=reviewRecurringDeletionV1(second.room,cmd,trusted);
-    assert.equal(review.status,'ready');assert.deepEqual(review.targets.map(r=>r.id),ids);assert.equal(review.canApply,canApply);
+    assert.equal(review.status,'ready');assert.deepEqual(review.targets.map(r=>r.id),ids);assert.equal(review.canApply,canApply);assert.equal(review.continuationMode,scope==='one'?'keep-existing':'stop');assert.equal(review.survivorCount,3-ids.length);
     if(!canApply)assert.equal(planRoomRecurringDeletionV1(second.room,{...cmd,confirmation:'a'.repeat(64)},trusted).action,'deny');
   }
   const cmd=deletion(second.successorId,1,'delete-tail','one'),review=reviewRecurringDeletionV1(second.room,cmd,trusted);
-  assert.equal(review.continuationDate,'2027-03-25');assert.equal(review.canApply,false);
+  assert.equal(review.continuationDate,'2027-03-25');assert.equal(review.continuationMode,'replace-tail');assert.equal(review.survivorCount,2);assert.equal(review.canApply,false);
 });
 test('full-series deletion is atomic, confirmation-bound, receipt-backed and blocks new dependencies',()=>{
   const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),source=structuredClone(first.room);
