@@ -26,8 +26,10 @@ function commandValid(command, statuses) {
       !Array.isArray(command.baseline) || command.baseline.length < 1 || command.baseline.length > 500 ||
       !command.baseline.every(label) || !command.baseline.includes(command.status) || !label(command.status)) return false;
   const target = command.kind === 'rename-shared' ? command.nextStatus : command.replacementStatus;
-  return label(target) && target !== '完了' && command.baseline.includes(target) &&
-    target !== command.status && statuses.includes(target);
+  return label(target) && target !== '完了' && target !== command.status &&
+    (command.kind === 'rename-shared'
+      ? !statuses.some(value => value.normalize('NFKC').toLowerCase().replace(/\\s+/g,'') === target.normalize('NFKC').toLowerCase().replace(/\\s+/g,''))
+      : statuses.includes(target));
 }
 export function createFormalSharedStatusRetirement({review, write, makeRequestId, publish, reload, refreshAuthority} = {}) {
   const enabled = typeof review === 'function' && typeof write === 'function' &&
