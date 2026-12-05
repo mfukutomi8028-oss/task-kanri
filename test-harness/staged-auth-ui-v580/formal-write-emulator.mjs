@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createDemoAdminServiceV573,DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
-import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite} from '../../security/room-promotion-request-v572.mjs';
+import {handleRoomTaskEditV578,handlePersonalTodoWrite,handleRoomTaskLifecycle,handlePersonalStickyWrite,handleRoomScheduleWrite,handlePersonalStatusSettingsWrite} from '../../security/room-promotion-request-v572.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
 import {verifyFormalKnowledgeTransaction,verifyFormalKnowledgeHttp} from './formal-knowledge-transaction-emulator.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
@@ -41,6 +41,72 @@ try{
  }finally{await aRef.remove();await bRef.remove();}
  assert.deepEqual(await read('personal'),statusBefore);
  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_HTTP_EMULATOR_PASSED: demo only');
+ // Actual signed-in account writes to the existing isolated RTDB transaction.
+ // Restore all synthetic settings and receipts before subsequent scenarios.
+ const addStatus={kind:'add',requestId:'settingsAddA',baseline:aStatuses,status:'New A'};
+ {
+  const original=(await room.get()).val(),route='status-settings-write';
+  try{
+   assert.deepEqual(await send(route,alice,addStatus,409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),original);
+   await aRef.set({ownerUid:'alice',statuses:aStatuses});
+   await bRef.set({ownerUid:'bob',statuses:bStatuses});
+   const before=(await room.get()).val();
+   for(const forged of [{...addStatus,uid:'bob'},{...addStatus,ownerUid:'bob'},{...addStatus,kind:'rename'},{...addStatus,kind:'delete'}]){
+    assert.deepEqual(await send(route,alice,forged,400),{status:'invalid-request'});
+   }
+   assert.deepEqual(await send(route,bob,addStatus,409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),before);
+   assert.deepEqual(await send(route,alice,addStatus,200),{status:'applied',requestId:addStatus.requestId});
+   const ownAdded=[...aStatuses,'New A'];
+   assert.deepEqual(await read('personal/alice/statusSettings'),{ownerUid:'alice',statuses:ownAdded});
+   const committed=(await room.get()).val();
+   assert.deepEqual(await send(route,alice,addStatus,200),{status:'already-applied',requestId:addStatus.requestId});
+   assert.deepEqual(await send(route,alice,{...addStatus,status:'Changed A'},409),{status:'conflict'});
+   assert.deepEqual(await send(route,alice,{...addStatus,requestId:'settingsStaleA'},409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),committed);
+   const bobCommand={...addStatus,baseline:bStatuses,status:'New B'};
+   assert.deepEqual(await send(route,bob,bobCommand,200),{status:'applied',requestId:bobCommand.requestId});
+   const bobAdded=[...bStatuses,'New B'];
+   const order=['New A',...aStatuses];
+   const reorder={kind:'reorder',requestId:'settingsOrderA',baseline:ownAdded,statuses:order};
+   assert.deepEqual(await send(route,alice,reorder,200),{status:'applied',requestId:reorder.requestId});
+   assert.deepEqual(await send('status-settings',alice,undefined,200),{status:'ok',scope:settingsScope('alice','editor'),settings:{statuses:order}});
+   assert.deepEqual(await send('status-settings',bob,undefined,200),{status:'ok',scope:settingsScope('bob','viewer'),settings:{statuses:bobAdded}});
+   const ordered=(await room.get()).val();
+   assert.deepEqual(await send(route,alice,addStatus,200),{status:'already-applied',requestId:addStatus.requestId});
+   assert.deepEqual((await room.get()).val(),ordered);
+   // Two valid commands with the same observed baseline cannot both commit.
+   const commands=['Race A','Race B'].map((status,i)=>({kind:'add',requestId:'settingsRace'+i,baseline:order,status}));
+   const results=await Promise.all(commands.map(async command=>{
+    const response=await fetch(preview.url+'/formal/'+route,{method:'POST',headers:{origin:preview.url,authorization:alice,'content-type':'application/json'},body:JSON.stringify(command),signal:AbortSignal.timeout(15000)});
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('set-cookie'),null);
+    return {command,code:response.status,answer:await response.json()};
+   }));
+   assert.deepEqual(results.map(x=>x.code).sort((a,b)=>a-b),[200,409]);
+   const winner=results.find(x=>x.code===200),loser=results.find(x=>x.code===409);
+   assert.deepEqual(winner.answer,{status:'applied',requestId:winner.command.requestId});
+   assert.deepEqual(loser.answer,{status:'conflict'});
+   const final=(await room.get()).val(),finalStatuses=[...order,winner.command.status];
+   assert.deepEqual(final.personal.alice.statusSettings,{ownerUid:'alice',statuses:finalStatuses});
+   assert.deepEqual(final.personal.bob.statusSettings,{ownerUid:'bob',statuses:bobAdded});
+   assert.deepEqual(Object.keys(final.operations.personalStatusSettingsWrites.alice).sort(),[addStatus.requestId,reorder.requestId,winner.command.requestId].sort());
+   assert.deepEqual(Object.keys(final.operations.personalStatusSettingsWrites.bob),[bobCommand.requestId]);
+   assert.deepEqual(await send(route,alice,winner.command,200),{status:'already-applied',requestId:winner.command.requestId});
+   assert.deepEqual((await room.get()).val(),final);
+   const strip=value=>{
+    const copy=structuredClone(value);
+    for(const uid of ['alice','bob'])delete copy.personal[uid].statusSettings;
+    if(copy.operations){delete copy.operations.personalStatusSettingsWrites;if(!Object.keys(copy.operations).length)delete copy.operations;}
+    return copy;
+   };
+   assert.deepEqual(strip(final),strip(before));
+  }finally{await room.set(original);}
+  assert.deepEqual((await room.get()).val(),original);
+  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_WRITE_HTTP_EMULATOR_PASSED: demo only');
+ }
+
  // Exercise actual trusted transaction/HTTP writes with private settings, not
  // a fixture-only planner. Restore this synthetic room before other drills.
  {
@@ -638,6 +704,8 @@ try{
  // present. Then bypass that preflight to test the actual transaction fence.
  await preview.setDemoSuspensionForTest('alice',true);
  assert.deepEqual(await send('status-settings',alice,undefined,403),{status:'forbidden'});
+ assert.deepEqual(await send('status-settings-write',alice,addStatus,403),{status:'forbidden'});
+ assert.deepEqual(await handlePersonalStatusSettingsWrite({authorizationHeader:alice,roomId:'room-a',intent:addStatus},service),{status:'forbidden'});
  const stopped=(await room.get()).val();
  const nextTask={...task,requestId:'nextEditA',expectedRevision:2,title:'Must not save'};
  assert.deepEqual(await send('task-edit',alice,nextTask,403),{status:'forbidden'});

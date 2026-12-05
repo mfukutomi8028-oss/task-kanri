@@ -1,0 +1,23 @@
+# Origin own status settings authenticated write API Implementation Plan
+
+> CI-only candidate; do not merge to main or deploy.
+
+**Goal:** Connect the previously reviewed append/reorder planner to the existing isolated authenticated HTTP and trusted transaction service, with a dedicated browser transport method.
+**Architecture:** Reuse handleStagedRoomWrite and writeFormalBoard. The browser sends only an operation ID, exact baseline and permitted append/permutation command. The trusted service derives UID from verified password credentials, applies the existing planner with current membership inside the room transaction, then proves the durable receipt. HTTP rechecks the same scope before returning the exact ACK; browser generation fences discard late responses.
+**Tech Stack:** Node ES modules, node:test, existing synthetic Firebase Auth and RTDB Emulator.
+**Spec:** docs/superpowers/plans/2026-12-05-origin-status-settings-edit.md
+
+## Global constraints and design decisions
+- Production NO_GO. No main merge, deployment, live data, Rules, new product UI, identity approval, initialization, rename/delete, recurrence or shared task changes.
+- Use POST /formal/status-settings-write with the existing local-origin, bearer and body-parser gates. No client-supplied roomId/UID/owner, cookie, general database path or new transaction engine. Both viewer and editor/admin may edit existing own preferences; shared mutation permissions remain unchanged.
+- Extract the existing pure intent validator into the already allowlisted staged-status-settings-contract.mjs, re-export from planner to retain its public interface. Share exact ACK validator (status and matching requestId only). Dedicated 131072-byte UTF-8 cap for this route matches the existing trusted parsed command cap. The maximum 500-label permutation can exceed 16 KiB; do not increase other route limits.
+- Missing or malformed migrated settings stay blocked. Preserve exact ordered baseline and historical receipt, no auto retry or stale-state overwrite. On uncertain response, return same-request-ID retry indication, never generate a new ID. Browser snapshots scope and command before async credentials, checks current verified account and generation before and after dispatch. UI integration is intentionally deferred.
+- Considered a separate writer and direct personal leaf writes (rejected because they bypass the reviewed shared authorization/receipt transaction); selected existing staged transaction and dispatcher. Existing record schema and content-based optimistic concurrency remain unchanged; an ABA return to identical list content is not detected.
+- Prior #1056 protocol, scope, authorization, Firebase, browser shards 1 and 4 passed initially. At later recheck messaging also passed; shards 2 and 3 still executing. #1055 three assertion failures are cleared in #1056 browser shard 4. Earlier intermittent #1047/#1052 causes remain unconfirmed.
+
+## Checkpoint
+- [x] Admin connector permission and exact prior candidate CI verified.
+- [x] Test-first shared command/ACK contract RED 0/4 (missing validator/ACK projection), GREEN 4/4. Local node --test test-harness/*.test.mjs with exact copied dependency and prior planner blobs: 16/16 pass, zero failures. Local hashes contract 5093d2bd5bdf727ce6fb86c4b08cd6f97d6ab848; new test 537106b88e1c8d72638ce4d4293ac2627c5c0b5d; refactored planner 2813007495a46427a5d1c5a488fb346407aade85; prior planner test ee7b8b73de59e57061ce62fe41bd60d0df82daf4. Node --check on these three changed/new modules passed.
+- [x] Add eight dispatcher + trusted service fixture cases and six browser transport cases covering valid roles, stale baseline, missing/invalid settings, exact ACK, stale authority, forged fields, bounds and durable receipt. Add actual Auth/HTTP/RTDB fixture check for add, reorder, peer isolation, readback, historical replay, concurrent baseline conflict, suspension and complete original synthetic room restoration. Required marker FORMAL_ORIGIN_STATUS_SETTINGS_WRITE_HTTP_EMULATOR_PASSED.
+- [ ] Execute exact candidate CI including new HTTP/service and browser transport cases, actual Firebase Auth/RTDB writes and existing regression. Local git ls-remote returned DNS failure (128); npm test in partial checkout returned ENOENT (254). No local full integration run or independent reviewer available. Only the pure contract and planner tests are locally verified. New route remains isolated.
+- [ ] Next: inspect exact CI evidence, then connect existing read-only preference section to add/reorder editing with immutable request and reload behavior. Review rename/delete/shared references, unresolved initialization, imported knowledge, recurrence and operational cutover separately.

@@ -1,6 +1,6 @@
 // Isolated browser transport. The server still owns authorization and paths.
 // No cookies, client-selected room paths, or persistent record/draft cache.
-import {validStatusSettingsList} from '../../security/staged-status-settings-contract.mjs';
+import {validStatusSettingsList,validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck,statusSettingsWriteBodyLimit} from '../../security/staged-status-settings-contract.mjs';
 const unknown=()=>({status:'indeterminate',retrySameRequestId:true});
 const statuses=new Map([['updated',200],['applied',200],['already-applied',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503],['indeterminate',503]]);
 // The server validates the deterministic create key against the authenticated UID.
@@ -187,11 +187,12 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     const credential=await sdk.getIdTokenResult(user,false);
     return userFor(scope)===user&&credential.signInProvider==='password'&&credential.claims?.sub===scope.uid&&credential.claims?.email_verified===true&&typeof credential.token==='string'&&credential.token?credential.token:null;
   }
+  const validSettingsScope=scope=>scope&&stickyRequestId(scope.uid)&&stickyRequestId(scope.roomId)&&
+    typeof scope.displayName==='string'&&Boolean(scope.displayName.trim())&&scope.displayName.length<=64&&
+    ['viewer','editor','admin'].includes(scope.role)&&scope.canWriteShared===(scope.role!=='viewer');
   async function readStatusSettings(scope,isCurrent){
     try{
-      if(typeof isCurrent!=='function'||!isCurrent()||!scope||!stickyRequestId(scope.uid)||!stickyRequestId(scope.roomId)||
-        typeof scope.displayName!=='string'||!scope.displayName.trim()||scope.displayName.length>64||
-        !['viewer','editor','admin'].includes(scope.role)||scope.canWriteShared!==(scope.role!=='viewer'))return unavailable();
+      if(typeof isCurrent!=='function'||!isCurrent()||!validSettingsScope(scope))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
       const user=userFor(scope);if(!user)return unavailable();
       const token=await credentialFor(user,scope);
@@ -204,6 +205,27 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       if(!exact(body.settings,['statuses'])||!validStatusSettingsList(body.settings.statuses))return unavailable();
       return {status:'ok',settings:{statuses:[...body.settings.statuses]}};
     }catch{return unavailable();}
+  }
+  // No automatic retry: the caller must keep the immutable request ID
+  // and show an uncertain result only after dispatch if authority changes.
+  async function writeStatusSettings(scope,intent,isCurrent){
+    let dispatched=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validSettingsScope(scope)||!validPersonalStatusSettingsIntent(intent))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      const encoded=JSON.stringify(intent);
+      if(new TextEncoder().encode(encoded).length>statusSettingsWriteBodyLimit)return unavailable();
+      intent=JSON.parse(encoded);
+      if(!validPersonalStatusSettingsIntent(intent))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      dispatched=true;
+      const result=await request('/formal/status-settings-write',token,intent);
+      if(!isCurrent()||userFor(scope)!==user)return unknown();
+      const ack=projectPersonalStatusSettingsWriteAck(intent,result);
+      return ack??(validWriteError(result)?result:unknown());
+    }catch{return dispatched?unknown():unavailable();}
   }
   async function readSchedule(scope,intent,isCurrent,deleting=false){
     try{
@@ -317,6 +339,7 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     readKnowledgeDetail,
     writeKnowledge,
     readStatusSettings,
+    writeStatusSettings,
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
     reviewScheduleDeletion:(scope,intent,isCurrent)=>readSchedule(scope,intent,isCurrent,true),

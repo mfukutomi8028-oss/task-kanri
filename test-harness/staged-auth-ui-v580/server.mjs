@@ -12,7 +12,7 @@ import {
 } from '../../security/firebase-admin-staging-v573.mjs';
 import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
 import { dispatchFormalPreviewRequest } from './formal-preview-http.mjs';
-import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2 } from '../../security/room-promotion-request-v572.mjs';
+import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2, handlePersonalStatusSettingsWrite } from '../../security/room-promotion-request-v572.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -267,6 +267,7 @@ export async function startStagedAuthPreviewV580({formalMode=false,knowledgePrev
               inspectApprovedAccount({authorizationHeader,roomId:ROOM},service),
             writeTask:request=>handleRoomTaskEditV578(request,service),
             writeTodo:request=>handlePersonalTodoWrite(request,service),
+            writeStatusSettings:request=>handlePersonalStatusSettingsWrite(request,service),
             writeSticky:request=>handlePersonalStickyWrite(request,service),
             writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
             writeSchedule:request=>handleRoomScheduleWrite(request,service),

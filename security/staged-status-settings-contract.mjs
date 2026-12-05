@@ -18,3 +18,22 @@ export function validStagedTaskTransitionStatus(value){
   return Boolean(key)&&(stagedTaskDefaultStatuses.includes(value)||!stagedTaskDefaultStatuses.some(item=>statusKey(item)===key));
 }
 export const sameStagedTaskStatus=(a,b)=>statusKey(a)===statusKey(b);
+
+// Browser-safe command/ACK contract. The server still owns identity, scope,
+// the current list, receipt checks and the transaction. No client UID fields.
+const commandRecord=value=>value!==null&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);
+const exactCommand=(value,keys)=>commandRecord(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const requestKey=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+const writeFields={add:['kind','requestId','baseline','status'],reorder:['kind','requestId','baseline','statuses']};
+export const statusSettingsWriteBodyLimit=131072;
+export function validPersonalStatusSettingsIntent(intent){
+  try{
+    if(!commandRecord(intent)||typeof intent.kind!=='string'||!Object.hasOwn(writeFields,intent.kind)||!exactCommand(intent,writeFields[intent.kind])||!requestKey(intent.requestId)||!validStatusSettingsList(intent.baseline))return false;
+    if(intent.kind==='add')return validStagedTaskTransitionStatus(intent.status)&&!stagedTaskDefaultStatuses.includes(intent.status)&&validStatusSettingsList([...intent.baseline,intent.status]);
+    return validStatusSettingsList(intent.statuses)&&intent.statuses.length===intent.baseline.length&&intent.statuses.every(status=>intent.baseline.includes(status));
+  }catch{return false;}
+}
+export function projectPersonalStatusSettingsWriteAck(intent,result){
+  if(!validPersonalStatusSettingsIntent(intent)||!exactCommand(result,['status','requestId'])||!['applied','already-applied'].includes(result.status)||result.requestId!==intent.requestId)return null;
+  return {status:result.status,requestId:result.requestId};
+}

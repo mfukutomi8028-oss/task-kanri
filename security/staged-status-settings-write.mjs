@@ -4,21 +4,13 @@
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,resolvePersonalWriteScope} from './staged-personal-write-scope.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
-import {validStatusSettingsList,validStagedTaskTransitionStatus,stagedTaskDefaultStatuses} from './staged-status-settings-contract.mjs';
+import {validPersonalStatusSettingsIntent} from './staged-status-settings-contract.mjs';
+export {validPersonalStatusSettingsIntent} from './staged-status-settings-contract.mjs';
 import {scanStagedRoom,admitStagedRoomWrite} from './staged-room-capacity.mjs';
 
 const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(key=>own(value,key));
 const sameList=(a,b)=>a.length===b.length&&a.every((value,i)=>value===b[i]);
 const ledger='personalStatusSettingsWrites';
-const fields={add:['kind','requestId','baseline','status'],reorder:['kind','requestId','baseline','statuses']};
-
-export function validPersonalStatusSettingsIntent(intent){
-  try{
-    if(!record(intent)||typeof intent.kind!=='string'||!own(fields,intent.kind)||!exact(intent,fields[intent.kind])||!safeKey(intent.requestId)||!validStatusSettingsList(intent.baseline))return false;
-    if(intent.kind==='add')return validStagedTaskTransitionStatus(intent.status)&&!stagedTaskDefaultStatuses.includes(intent.status)&&validStatusSettingsList([...intent.baseline,intent.status]);
-    return validStatusSettingsList(intent.statuses)&&intent.statuses.length===intent.baseline.length&&intent.statuses.every(status=>intent.baseline.includes(status));
-  }catch{return false;}
-}
 
 export function planPersonalStatusSettingsWrite(room,intent,trusted){
   try{

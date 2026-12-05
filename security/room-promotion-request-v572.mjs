@@ -4,6 +4,7 @@
 import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
 import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-edit-contract-v577.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
 import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
@@ -268,6 +269,12 @@ async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomL
   if(['invalid-intent','invalid-update','invalid-create'].includes(finalState.reason))return {status:'invalid-request'};
   if(finalState.action==='commit'||['room-unavailable','invalid-room-or-intent'].includes(finalState.reason))return indeterminate();
   return {status:'conflict'};
+}
+// Private preference change; shared edit permissions are intentionally not
+// a prerequisite. The planner rechecks membership and approval every attempt.
+export function handlePersonalStatusSettingsWrite(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalStatusSettingsIntent,plan:planPersonalStatusSettingsWrite,
+    ack:(status,finalState,intent)=>({status,requestId:intent.requestId})});
 }
 export function handlePersonalTodoWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,terminalIntent:deletionIntent,
