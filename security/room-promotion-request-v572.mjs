@@ -4,11 +4,12 @@
 import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
 import { planRoomTaskEditV578, validTaskEditCommandV578, planRoomTaskDetailEditV1 } from './staged-task-edit-contract-v577.mjs';
 import {validTaskDetailEditCommandV1} from './task-detail-fields-v1.mjs';
+import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
 import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
-import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
+import { planStagedTaskLifecycle, planRoomDetailedTaskCreationV1, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
 import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
 import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
 import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
@@ -299,6 +300,12 @@ export function handlePersonalTodoWrite(request,service){
 export function handlePersonalStickyWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,terminalIntent:deletionIntent,roomLimit:60,
     ack:(status,finalState)=>({status,noteId:finalState.noteId})});
+}
+
+export async function handleProductionRoomDetailedTaskCreationV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validDetailedTaskCreationV1,plan:planRoomDetailedTaskCreationV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
 
 export function handleRoomTaskLifecycle(request,service){

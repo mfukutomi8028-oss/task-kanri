@@ -7,6 +7,7 @@ import {
 } from './security/staged-status-settings-contract.mjs';
 import {boardReviewOperations,projectBoardReviewResponse} from './security/board-review-contract-v1.mjs';
 import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1} from './security/task-detail-fields-v1.mjs';
+import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
@@ -95,10 +96,11 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['knowledgePreviewAvailable','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['knowledgePreviewAvailable','taskCreationDetailsAvailable','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
+  if(Object.hasOwn(board,'taskCreationDetailsAvailable')&&(board.taskCreationDetailsAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'knowledgePreviewAvailable')&&(board.knowledgePreviewAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'stickyCanvasOrder')&&(!list(board.stickyCanvasOrder,200,id)||
     board.stickyCanvasOrder.length!==board.stickyNotes.length||new Set(board.stickyCanvasOrder).size!==board.stickyNotes.length||
@@ -186,7 +188,7 @@ function validBoardWriteIntent(route,intent){
   const creating=kind==='create',base=creating?commandBase:[...commandBase,...existingFields(spec.key)];
   if(!creating&&(!id(intent[spec.key])||!revision(intent.expectedRevision)))return false;
   if(route==='task-lifecycle'){
-    if(kind==='create')return exact(intent,[...base,'title','description'])&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+    if(kind==='create')return Object.hasOwn(intent,'values')?validDetailedTaskCreationV1(intent):exact(intent,[...base,'title','description'])&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
     if(kind==='status')return exact(intent,[...base,'status','completedMemo'])&&validStagedTaskTransitionStatus(intent.status)&&typeof intent.completedMemo==='string';
     return kind==='delete'&&shape(intent,base,['scheduleUnlinkApproval'])&&(!Object.hasOwn(intent,'scheduleUnlinkApproval')||typeof intent.scheduleUnlinkApproval==='string'&&/^[0-9a-f]{64}$/.test(intent.scheduleUnlinkApproval));
   }
@@ -209,7 +211,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='knowledge-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&intent.kind==='create-from-schedule';
+    const large=route==='knowledge-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;
