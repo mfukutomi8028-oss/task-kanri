@@ -56,6 +56,16 @@ A status-only endpoint is insufficient while other board operations continue to 
 - [ ] Confirm the operator, cutover window, success criteria and rollback trigger before changing production settings or data.
 - [ ] Deploy the backend and public UI only after all preceding gates pass; verify the deployed commit, endpoint and Pages release.
 
+## Runtime-neutral Admin foundation checkpoint (2026-12-05)
+
+A no-cost, non-deployed foundation has been added on the stacked branch `feature/origin-production-admin-service-adapter-20261205`:
+
+- `security/firebase-admin-room-service-v1.mjs` accepts an already initialized Admin SDK app and requires exact non-demo project/database configuration, same-app Auth/Database instances, HTTPS database URL and no Emulator environment variables. It only addresses `roomsV2`.
+- `handleProductionRoomSharedStatusReviewV1` and `handleProductionRoomSharedStatusRetirementV1` reuse the existing trusted review/atomic transaction core while keeping the original demo handlers demo-only.
+- `npm run test:admin:room-service:v1` is available for the adapter and service-boundary unit tests. It has not been run under the current regression freeze.
+
+This is not a deployed production service: no HTTPS route, Functions wrapper, CORS allowlist, live Admin SDK initialization, credentials, Firebase Rules, live DB access, billing change or migration has been performed. The runtime-neutral foundation reduces duplicate security logic but does not change the NO_GO decision. Detailed record: `docs/superpowers/plans/2026-12-05-origin-production-admin-service-adapter.md`.
+
 ## Current decision
 
 The internal shared-status transaction is proven in the prior isolated candidate CI. The current PR #1065 is still useful as a demo-only integration checkpoint, but merging it to main would not release the feature and could create a misleading impression of production readiness. Keep PR #1064 and #1065 in Draft; do not merge, deploy or change production Rules/data yet.
