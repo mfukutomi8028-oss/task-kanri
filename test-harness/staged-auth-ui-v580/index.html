@@ -98,12 +98,25 @@
               </div>
               <label for="formalStatusSettingsRenameName">変更後の名称</label>
               <input id="formalStatusSettingsRenameName" type="text" maxlength="20" autocomplete="off" aria-describedby="formalStatusSettingsRetireHint" disabled>
-              <p id="formalStatusSettingsRetireHint" class="hint">既定のステータスは変更・削除できません。共有タスク等で使用中の場合や影響を確認できない場合、名称変更・削除は保存されません。</p>
+              <p id="formalStatusSettingsRetireHint" class="hint">既定のステータスは変更・削除できません。使用中の場合は対象タスクと振替先を確認してから一括変更します。</p>
               <div class="actions editor-actions">
                 <button id="formalStatusSettingsRename" type="button" class="secondary" disabled>名称を変更</button>
                 <button id="formalStatusSettingsDelete" type="button" class="text-button" aria-describedby="formalStatusSettingsRetireHint" disabled>選択した名称を削除</button>
               </div>
+              <label id="formalStatusSettingsReplacementLabel" for="formalStatusSettingsReplacement" hidden>削除後の振替先</label>
+              <select id="formalStatusSettingsReplacement" disabled hidden>
+                <option value="">振替先を選択してください</option>
+              </select>
             </div>
+            <section id="formalStatusSettingsImpact" class="board-preview" hidden aria-labelledby="formalStatusSettingsImpactTitle">
+              <h3 id="formalStatusSettingsImpactTitle">一括変更の確認</h3>
+              <p id="formalStatusSettingsImpactSummary" role="status"></p>
+              <p class="hint">対象タスクの履歴を保持して変更履歴を追加します。確認期限は5分です。確定後は別の変更操作で戻してください。</p>
+              <div class="actions editor-actions">
+                <button id="formalStatusSettingsConfirmShared" type="button" class="secondary" disabled>この内容で一括変更</button>
+                <button id="formalStatusSettingsCancelShared" type="button" class="text-button" disabled>キャンセル</button>
+              </div>
+            </section>
             <p id="formalStatusSettingsWriteNotice" class="hint" role="status"></p>
             <div class="actions editor-actions">
               <button id="formalStatusSettingsRetry" type="button" class="secondary" hidden disabled>同じ操作を再試行</button>
