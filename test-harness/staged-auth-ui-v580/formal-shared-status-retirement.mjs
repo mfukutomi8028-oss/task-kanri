@@ -63,7 +63,8 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
     render();
   }
   function setStatuses(values) {
-    invalidate();pending=null;phase='idle';
+    const keepNotice=phase==='confirmed'||phase==='discarded';
+    invalidate();pending=null;if(!keepNotice)phase='idle';
     statuses=visible()&&validStatusSettingsList(values)?Object.freeze([...values]):null;
     if (statuses) {
       if (!customStatus(selected)||!statuses.includes(selected)) selected=statuses.find(customStatus)??'';
