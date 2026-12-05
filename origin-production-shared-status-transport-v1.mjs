@@ -1,8 +1,8 @@
-// Browser-safe production transport for authenticated shared-status operations.
+// Browser-safe production transport for authenticated board reads and shared-status operations.
 // No storage, cookies, automatic retry or client-side shared-task authority.
 import {
   validStatusSettingsList,stagedTaskDefaultStatuses,
-  validStagedTaskTransitionStatus,sameStagedTaskStatus
+  validStagedTaskTransitionStatus,sameStagedTaskStatus,projectTaskStatusFields
 } from './security/staged-status-settings-contract.mjs';
 
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
@@ -16,10 +16,91 @@ const uncertain=()=>({status:'indeterminate',retrySameRequestId:true});
 const readCodes=new Map([[200,new Set(['ready','not-in-use'])],[400,new Set(['invalid-request'])],[401,new Set(['unauthenticated'])],[403,new Set(['forbidden'])],[409,new Set(['conflict','unreviewed','over-limit'])],[503,new Set(['unavailable'])]]);
 const writeCodes=new Map([[400,new Set(['invalid-request'])],[401,new Set(['unauthenticated'])],[403,new Set(['forbidden'])],[409,new Set(['conflict'])]]);
 function validScope(scope,roomId){
-  return (scope?.status===undefined||scope.status==='bound')&&typeof scope.uid==='string'&&requestId(scope.uid)&&
+  return !!scope&&(scope.status===undefined||scope.status==='bound')&&requestId(scope.uid)&&
     scope.roomId===roomId&&requestId(scope.roomId)&&typeof scope.displayName==='string'&&
     scope.displayName.length>0&&scope.displayName.length<=64&&scope.displayName===scope.displayName.trim()&&
-    ['editor','admin'].includes(scope.role)&&scope.canWriteShared===true;
+    !/[\u0000-\u001f\u007f]/.test(scope.displayName)&&['viewer','editor','admin'].includes(scope.role)&&
+    scope.canWriteShared===(scope.role!=='viewer');
+}
+const writableScope=(scope,roomId)=>validScope(scope,roomId)&&scope.canWriteShared===true;
+const sameScope=(value,scope)=>scopeKeys.every(key=>value?.[key]===scope[key]);
+const boardCollections=['tasks','schedules','knowledge','businessMemos','taskStarts','todos','stickyNotes','inbox','reminders'];
+const shape=(value,required,optional=[])=>recordBody(value)&&required.every(k=>Object.hasOwn(value,k))&&
+  Reflect.ownKeys(value).every(k=>required.includes(k)||optional.includes(k));
+const text=(value,max)=>typeof value==='string'&&value.length<=max;
+const titled=row=>text(row.title,512)&&!!row.title.trim();
+const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
+const revision=value=>integer(value,0,Number.MAX_SAFE_INTEGER-1);
+const id=value=>typeof value==='string'&&value.length>0&&new TextEncoder().encode(value).length<=768&&
+  !/[.#$\/\[\]\u0000-\u001f\u007f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+const day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&
+  new Date(value).toISOString().slice(0,10)===value;
+const instant=value=>text(value,64)&&Number.isFinite(Date.parse(value));
+const list=(values,max,check)=>Array.isArray(values)&&values.length<=max&&
+  Reflect.ownKeys(values).length===values.length+1&&Array.from({length:values.length},(_,i)=>Object.hasOwn(values,i)&&check(values[i])).every(Boolean);
+function validStatusFields(row){
+  const fields=['lifecycleStatus','customLifecycleStatus','readOnlyStatus'].filter(key=>Object.hasOwn(row,key));
+  if(!fields.length)return true;
+  if(fields.length!==1)return false;
+  const key=fields[0],value=row[key];
+  const projected=projectTaskStatusFields(value,key==='readOnlyStatus'?null:value);
+  return exact(projected,[key])&&projected[key]===value;
+}
+function validScheduleEditor(value){
+  return shape(value,['revision','assignee','category','location','memo'],['relatedTaskId'])&&revision(value.revision)&&
+    text(value.assignee,64)&&text(value.category,64)&&text(value.location,60)&&text(value.memo,1000)&&
+    (!Object.hasOwn(value,'relatedTaskId')||id(value.relatedTaskId));
+}
+function validStickyEditor(value,noteText){
+  if(!shape(value,['revisions','formatRuns','color','layout','mobileOrder'])||
+    !exact(value.revisions,['content','appearance','layout','mobile'])||!Object.values(value.revisions).every(revision)||
+    !['ivory','lemon','peach','mint','sky','lavender'].includes(value.color)||!integer(value.mobileOrder,0,1000000000)||
+    !exact(value.layout,['x','y','width','height','zIndex','page']))return false;
+  const l=value.layout;
+  if(!integer(l.x,0,1400)||!integer(l.y,0,900)||!integer(l.width,220,760)||!integer(l.height,160,720)||
+    !integer(l.zIndex,-1000000000,1000000000)||!integer(l.page,1,5))return false;
+  let end=0;
+  return list(value.formatRuns,512,run=>{
+    if(!shape(run,['start','end'],['flags','color','size'])||!integer(run.start,end,noteText.length)||
+      !integer(run.end,run.start+1,noteText.length)||
+      (Object.hasOwn(run,'flags')&&!integer(run.flags,1,15))||
+      (Object.hasOwn(run,'color')&&!['red','blue','green','purple','amber'].includes(run.color))||
+      (Object.hasOwn(run,'size')&&!['small','large','xlarge','xxlarge','huge','display'].includes(run.size))||
+      !(run.flags||run.color||run.size))return false;
+    end=run.end;return true;
+  });
+}
+function validBoardRow(key,row,scope){
+  if(!recordBody(row)||!id(row.id))return false;
+  switch(key){
+    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus'])&&
+      titled(row)&&text(row.description,2000)&&revision(row.revision)&&validStatusFields(row);
+    case 'schedules':return shape(row,['id','title','startAt','endAt'],['editor'])&&titled(row)&&instant(row.startAt)&&instant(row.endAt)&&
+      (!Object.hasOwn(row,'editor')||scope.canWriteShared&&validScheduleEditor(row.editor));
+    case 'knowledge':case 'businessMemos':return exact(row,['id','title'])&&titled(row);
+    case 'taskStarts':return exact(row,['id','date'])&&(row.date===''||day(row.date));
+    case 'todos':return shape(row,['id','text','memo','completed','revision'],['completedToday'])&&text(row.text,100)&&!!row.text.trim()&&
+      text(row.memo,1000)&&typeof row.completed==='boolean'&&revision(row.revision)&&(!Object.hasOwn(row,'completedToday')||row.completedToday===true&&row.completed);
+    case 'stickyNotes':return shape(row,['id','text'],['editor','mobileMoves'])&&text(row.text,2000)&&
+      (!Object.hasOwn(row,'editor')||validStickyEditor(row.editor,row.text))&&
+      (!Object.hasOwn(row,'mobileMoves')||Object.hasOwn(row,'editor')&&list(row.mobileMoves,2,v=>v==='up'||v==='down')&&new Set(row.mobileMoves).size===row.mobileMoves.length);
+    case 'inbox':return exact(row,['id','taskId','title','read'])&&id(row.taskId)&&text(row.title,120)&&!!row.title.trim()&&typeof row.read==='boolean';
+    case 'reminders':return exact(row,['id','at','note'])&&integer(row.at,1,8640000000000000)&&text(row.note,240);
+    default:return false;
+  }
+}
+function validBoard(board,scope){
+  const hints=['stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
+    !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
+      new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
+  if(Object.hasOwn(board,'stickyCanvasOrder')&&(!list(board.stickyCanvasOrder,200,id)||
+    board.stickyCanvasOrder.length!==board.stickyNotes.length||new Set(board.stickyCanvasOrder).size!==board.stickyNotes.length||
+    !board.stickyNotes.every(row=>row.editor&&board.stickyCanvasOrder.includes(row.id))))return false;
+  return ['todoReorderAvailable','todoDropAvailable','todoCompletedDropAvailable'].every(k=>!Object.hasOwn(board,k)||board[k]===true)&&
+    (!board.todoDropAvailable||board.todoReorderAvailable===true)&&
+    (!Object.hasOwn(board,'todoCompletedReorderDay')||day(board.todoCompletedReorderDay))&&
+    (!board.todoCompletedDropAvailable||day(board.todoCompletedReorderDay));
 }
 function validCommand(intent,withConfirmation){
   const rename=intent?.kind==='rename-shared';
@@ -86,8 +167,9 @@ export function createProductionSharedStatusTransportV1({
     typeof fetcher!=='function'||typeof guard?.isPending!=='function')
     throw new TypeError('Authenticated browser transport dependencies required');
 
-  const userFor=scope=>validScope(scope,roomId)&&auth.currentUser?.uid===scope.uid&&
-    auth.currentUser.isAnonymous===false&&!guard.isPending()?auth.currentUser:null;
+  const identityUser=uid=>requestId(uid)&&auth.currentUser?.uid===uid&&
+    auth.currentUser.isAnonymous===false&&guard.isPending()===false?auth.currentUser:null;
+  const userFor=scope=>validScope(scope,roomId)?identityUser(scope.uid):null;
   async function credentialFor(user,scope){
     const result=await sdk.getIdTokenResult(user,false);
     return userFor(scope)===user&&result?.signInProvider==='password'&&
@@ -107,9 +189,52 @@ export function createProductionSharedStatusTransportV1({
       return {status:response.status,body};
     }finally{clearTimeout(timer);}
   }
+  async function readAccess(input,isCurrent=()=>true){
+    try{
+      if(!exact(input,['uid','roomId','token'])||input.roomId!==roomId||typeof input.token!=='string'||!input.token||
+        typeof isCurrent!=='function'||!isCurrent())return null;
+      const {uid,token}=input,user=identityUser(uid);if(!user)return null;
+      const result=await post('/api/v1/board/access',token);
+      if(!isCurrent()||identityUser(uid)!==user||result.status!==200||!exact(result.body,['status','session'])||result.body.status!=='bound')return null;
+      const session=result.body.session;
+      return exact(session,[...scopeKeys,'approved'])&&validScope(session,roomId)&&session.uid===uid&&session.approved===true?session:null;
+    }catch{return null;}
+  }
+  async function readScoped(scope,isCurrent,path){
+    if(typeof isCurrent!=='function'||!isCurrent()||!validScope(scope,roomId))return null;
+    scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+    const user=userFor(scope);if(!user)return null;
+    const token=await credentialFor(user,scope);
+    if(!token||!isCurrent()||userFor(scope)!==user)return null;
+    const result=await post(path,token);
+    return isCurrent()&&userFor(scope)===user?{result,scope,user}:null;
+  }
+  async function readBoard(scope,isCurrent){
+    try{
+      const read=await readScoped(scope,isCurrent,'/api/v1/board/read');
+      if(!read||!isCurrent()||userFor(read.scope)!==read.user||read.result.status!==200||!exact(read.result.body,['status','board'])||read.result.body.status!=='ok')return null;
+      const board=read.result.body.board;
+      return validBoard(board,read.scope)?board:null;
+    }catch{return null;}
+  }
+  async function readStatusSettings(scope,isCurrent){
+    try{
+      const read=await readScoped(scope,isCurrent,'/api/v1/board/status-settings');
+      if(!read||!isCurrent()||userFor(read.scope)!==read.user)return unavailable();
+      const {status,body}=read.result;
+      if(status!==200){
+        const expected={400:'invalid-request',401:'unauthenticated',403:'forbidden',503:'unavailable'}[status];
+        return expected&&exact(body,['status'])&&body.status===expected?body:unavailable();
+      }
+      if(!exact(body,['status','scope','settings'])||body.status!=='ok'||!exact(body.scope,scopeKeys)||!sameScope(body.scope,read.scope))return unavailable();
+      if(body.settings===null)return {status:'ok',settings:null};
+      return exact(body.settings,['statuses'])&&validStatusSettingsList(body.settings.statuses)
+        ?{status:'ok',settings:{statuses:[...body.settings.statuses]}}:unavailable();
+    }catch{return unavailable();}
+  }
   async function review(scope,intent,isCurrent){
     try{
-      if(typeof isCurrent!=='function'||!isCurrent()||!validScope(scope,roomId))return unavailable();
+      if(typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
       intent=snapshotIntent(intent,false);if(!intent)return unavailable();
       const user=userFor(scope);if(!user)return unavailable();
@@ -123,7 +248,7 @@ export function createProductionSharedStatusTransportV1({
   async function write(scope,intent,isCurrent){
     let dispatched=false;
     try{
-      if(typeof isCurrent!=='function'||!isCurrent()||!validScope(scope,roomId))return unavailable();
+      if(typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
       intent=snapshotIntent(intent,true);if(!intent)return unavailable();
       const user=userFor(scope);if(!user)return unavailable();
@@ -135,5 +260,5 @@ export function createProductionSharedStatusTransportV1({
       return checkedWrite(result.status,result.body,intent);
     }catch{return dispatched?uncertain():unavailable();}
   }
-  return Object.freeze({review,write});
+  return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,reviewSharedStatusRetirement:review,writeSharedStatusRetirement:write});
 }

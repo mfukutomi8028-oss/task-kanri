@@ -248,7 +248,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       },
       readBoard:async()=>{
         const verified=snapshot;if(!authorized())return null;
-        const fresh=await readBoard(verified);
+        const fresh=await readBoard(verified,()=>authorized()&&snapshot===verified);
         return authorized()&&snapshot===verified?fresh:null;
       },
       publishBoard:fresh=>{
@@ -796,7 +796,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     boardState={status:'loading'};renderBoard();
     const current=()=>!disposed&&ticket===boardGeneration&&snapshot===scope;
     try{
-      const data=await readBoard(scope);
+      const data=await readBoard(scope,current);
       if(!current())return;
       if(!validBoardProjection(data,scope))throw Error('Invalid board projection');
       boardState={status:'ready',data};

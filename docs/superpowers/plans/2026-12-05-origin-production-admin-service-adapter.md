@@ -103,3 +103,17 @@ The production Admin adapter now exposes a scoped leaf-read method. The trusted 
 The host-neutral HTTP handler accepts three read routes only with explicit trusted `enableBoardReads: true`: `/api/v1/board/access`, `/api/v1/board/read` and `/api/v1/board/status-settings`. Their request body contains only roomId; browser-supplied UID, role and paths are rejected. No route is registered or enabled in production.
 
 Local targeted path-fence test: 3 passed (new component only). The full read integration test file is prepared but not executed because the repository cannot be cloned into the local execution environment (GitHub DNS resolution failed). No regression/Actions or production access. Run `npm run test:production:board-read:v1` at the later approved verification gate. Read projection reuse and write operation coverage still require an integrated candidate review; the board is not ready for cutover.
+
+## Authenticated browser board-read transport (2026-12-05)
+
+The existing production transport module `origin-production-shared-status-transport-v1.mjs` now exposes `readAccess`, `readBoard`, and `readStatusSettings`, in addition to its existing shared-status review/write methods and compatible UI adapter names. It reuses the same HTTPS request and token-validation machinery rather than introducing a parallel login mechanism.
+
+- Access bootstrap binds the existing session controller's verified bearer credential to the configured room and current Firebase Auth user. Only the room ID is sent in read request bodies.
+- Board and personal settings reads accept viewer, editor, and admin sessions, while shared-status review/write still explicitly require editor/admin authority.
+- The browser validates the exact response envelope, active identity/role, reviewed collection names, record field shapes and collection limits. Unexpected fields, duplicate IDs, mismatched private scope and invalid nested editor metadata fail closed. Missing private status settings remain distinct from unavailable settings.
+- Read operations require the caller's current-generation predicate and recheck the current Auth user and logout fence around asynchronous credential/response work. The existing session controller forwards its current predicate to readAccess; the isolated formal UI forwards the corresponding predicate to board and canvas refresh. Older preview callbacks may ignore the additional argument.
+- The new focused test command is `npm run test:production:board-read-transport:v1`.
+
+Verification: the new synthetic transport test file failed in the initial state because read methods were missing, and passed 10/10 after implementation. The changed transport also passed Node syntax checking. The local transport/test Git blob hashes are `e6a6faec376fd15a01915b140cf6a3d0f42ea09d` and `4c3469994f8aa3f9fc5a521c14f8306addf3ddf4` respectively, and the same blobs are used in the commit. These are focused local tests with injected HTTP/Auth responses, not an integrated browser, Admin SDK or Firebase Emulator test. Existing regression suites are deliberately unexecuted. No GitHub Actions dispatch, production runtime, live data read or production app.js change.
+
+Next: implement the remaining authenticated mutation routes, then integrate the production transport into the real Origin host and complete the existing migration, backup/restore and release gates. The production rollout remains NO_GO. Independent code review and real integrated browser/Emulator checks remain pending.

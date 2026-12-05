@@ -99,3 +99,7 @@ The next implementation step depends on whether the user approves a production b
 ## Authenticated board-read candidate (2026-12-05)
 
 The shared server projection and scoped read gateway now prepare authenticated access, board snapshot and own status-settings routes in the same draft branch. Routes require explicit opt-in by a trusted host; no host or public UI is connected. The next no-cost engineering work is the browser read transport and expansion of authenticated write contracts. The full integration gate and cutover remain NO_GO. See the Admin adapter checkpoint for verification limits.
+
+## Browser read transport candidate (2026-12-05)
+
+The production browser transport now supports the three authenticated read contracts and the existing session/UI adapters forward their current-generation checks. Ten new focused synthetic tests passed locally; the full production/UI/Firebase Emulator integration is unexecuted. No actual host, public entry point, runtime configuration, credentials or live data were connected. Proceed with the authenticated mutation contract expansion on this draft branch, retaining the no-cost/no-deploy constraint and the production NO_GO gate.
