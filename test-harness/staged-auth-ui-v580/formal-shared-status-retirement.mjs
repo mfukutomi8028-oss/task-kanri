@@ -21,7 +21,7 @@ const unknown = () => ({status:'indeterminate', retrySameRequestId:true});
 const terminal = new Set(['not-in-use','conflict','forbidden','unauthenticated','invalid-request','unavailable','unreviewed','over-limit']);
 const customStatus = value => validStagedTaskTransitionStatus(value) && !stagedTaskDefaultStatuses.includes(value);
 function commandValid(command, statuses) {
-  if (!validStatusSettingsList(statuses) || !exact(command, command.kind === 'rename-shared'
+  if (!command || typeof command !== 'object' || !validStatusSettingsList(statuses) || !exact(command, command.kind === 'rename-shared'
     ? ['kind','requestId','baseline','status','nextStatus']
     : ['kind','requestId','baseline','status','replacementStatus'])) return false;
   if (!['rename-shared','delete-shared'].includes(command.kind) || !requestId(command.requestId) ||
@@ -70,7 +70,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   }
   function select(value) {
     if(ready()&&!pending&&statuses.includes(value)&&customStatus(value)){
-      invalidate();selected=value;
+      invalidate();selected=value;phase='idle';
       if(replacement===selected||!statuses.includes(replacement)||replacement==='完了')replacement=statuses.find(item=>item!==selected&&item!=='完了')??'';
       render();
     }
@@ -78,7 +78,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   function setReplacement(value) { if(ready()&&!pending&&typeof value==='string'){invalidate();replacement=value;phase='idle';render();} }
   async function begin(kind) {
     if(!ready()||pending||!label(selected))return {status:'invalid-request'};
-    const target=kind==='rename-shared'?replacement:replacement;
+    const target=replacement;
     const command={kind,requestId:makeRequestId(),baseline:[...statuses],status:selected,
       ...(kind==='rename-shared'?{nextStatus:target}:{replacementStatus:target})};
     if(!commandValid(command,statuses))return {status:'invalid-request'};
@@ -90,12 +90,12 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
     catch { result=null; }
     if(!current(ticket)||pending!==entry||scope!==capturedScope)return {status:'stale'};
     if(result?.status!=='ready'||!Number.isSafeInteger(result.count)||result.count<1||result.count>50||
-       !label(result.targetStatus)||!digest(result.confirmation)) {
+       result.targetStatus!==target||!label(result.targetStatus)||!digest(result.confirmation)) {
       pending=null;phase=terminal.has(result?.status)?result.status:'unavailable';render();
       if(result?.status==='forbidden'||result?.status==='unauthenticated')refreshAuthority?.();
       return {status:phase};
     }
-    entry.confirmation=result.confirmation;
+    entry.confirmation=result.confirmation;entry.count=result.count;
     activeReview=entry;pending=null;phase='reviewed';render();
     return {status:'reviewed',count:result.count,targetStatus:result.targetStatus};
   }
@@ -111,7 +111,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
     if(!isCurrent())return {status:'stale'};
     if(exact(result,['status','requestId','count'])&&
        ['applied','already-applied'].includes(result.status)&&
-       result.requestId===entry.command.requestId&&result.count>=1&&result.count<=50) {
+       result.requestId===entry.command.requestId&&result.count===entry.count) {
       pending=null;phase='confirmed';statuses=null;render();reload?.();return {status:'confirmed'};
     }
     if(exact(result,['status'])&&terminal.has(result.status)&&result.status!=='unavailable') {
@@ -131,7 +131,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
     try { result=await write(entry.scope,intent,isCurrent); } catch { result=null; }
     if(!isCurrent())return {status:'stale'};
     if(exact(result,['status','requestId','count'])&&['applied','already-applied'].includes(result.status)&&
-       result.requestId===entry.command.requestId&&result.count>=1&&result.count<=50) {
+       result.requestId===entry.command.requestId&&result.count===entry.count) {
       pending=null;phase='confirmed';statuses=null;render();reload?.();return {status:'confirmed'};
     }
     if(exact(result,['status'])&&terminal.has(result.status)&&result.status!=='unavailable'){
