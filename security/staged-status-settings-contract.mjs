@@ -81,3 +81,25 @@ export function projectSharedStatusReview(intent,value){
     return Object.freeze({status:value.status,requestId:value.requestId,count:value.count,sourceStatus:value.sourceStatus,targetStatus:value.targetStatus,reviewId:value.reviewId,expiresAt:value.expiresAt});
   }catch{return null;}
 }
+
+// Browser sends the opaque review ID, never the internal room digest.
+export function captureSharedStatusCommitRequest(value){
+  try{
+    if(!exactCommand(value,['intent','reviewId'])||!parseStagedSharedStatusRetirement(value.intent)||!validSharedStatusReviewId(value.reviewId))return null;
+    const encoded=JSON.stringify(value);
+    if(new TextEncoder().encode(encoded).length>statusSettingsWriteBodyLimit)return null;
+    const captured=JSON.parse(encoded);
+    if(!exactCommand(captured,['intent','reviewId'])||!parseStagedSharedStatusRetirement(captured.intent)||!validSharedStatusReviewId(captured.reviewId))return null;
+    return Object.freeze({intent:Object.freeze({...captured.intent,baseline:Object.freeze([...captured.intent.baseline])}),reviewId:captured.reviewId});
+  }catch{return null;}
+}
+// Strict projection for both trusted service ACK and browser response.
+export function projectSharedStatusCommitResult(intent,count,result){
+  try{
+    if(!parseStagedSharedStatusRetirement(intent)||!validSharedStatusCount(count))return null;
+    if(exactCommand(result,['status','requestId','count'])&&['applied','already-applied'].includes(result.status)&&result.requestId===intent.requestId&&result.count===count)return {status:result.status,requestId:result.requestId,count};
+    if(exactCommand(result,['status'])&&['invalid-request','unauthenticated','forbidden','conflict','unavailable','review-unavailable'].includes(result.status))return {status:result.status};
+    if(exactCommand(result,['status','retrySameRequestId'])&&result.status==='indeterminate'&&result.retrySameRequestId===true)return {status:'indeterminate',retrySameRequestId:true};
+    return null;
+  }catch{return null;}
+}

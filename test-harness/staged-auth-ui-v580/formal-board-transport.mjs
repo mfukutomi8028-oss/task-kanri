@@ -1,6 +1,6 @@
 // Isolated browser transport. The server still owns authorization and paths.
 // No cookies, client-selected room paths, or persistent record/draft cache.
-import {validStatusSettingsList,validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck,statusSettingsWriteBodyLimit,parseStagedSharedStatusRetirement,projectSharedStatusReview} from '../../security/staged-status-settings-contract.mjs';
+import {validStatusSettingsList,validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck,statusSettingsWriteBodyLimit,parseStagedSharedStatusRetirement,projectSharedStatusReview,captureSharedStatusCommitRequest,projectSharedStatusCommitResult} from '../../security/staged-status-settings-contract.mjs';
 const unknown=()=>({status:'indeterminate',retrySameRequestId:true});
 const statuses=new Map([['updated',200],['applied',200],['already-applied',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503],['indeterminate',503]]);
 // The server validates the deterministic create key against the authenticated UID.
@@ -37,6 +37,7 @@ async function scheduleResult(uid,intent,result){
 const unavailable=()=>({status:'unavailable'});
 const readStatuses=new Map([['ok',200],['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unreviewed',409],['unavailable',503]]);
 const sharedStatusReadStatuses=new Map([...readStatuses,['not-in-use',409],['over-limit',409]]);
+const sharedStatusCommitStatuses=new Map([...statuses,['review-unavailable',409]]);
 const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
 const scheduleLabel=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value.trim()===value&&!/[\u0000-\u001f\u007f]/.test(value);
@@ -163,7 +164,8 @@ function freezeMixedReview(value){
   return Object.freeze({...value,task:Object.freeze({...value.task}),schedules:Object.freeze(value.schedules.map(row=>Object.freeze({...row}))),knowledge:Object.freeze(value.knowledge.map(row=>Object.freeze({...row})))});
 }
 export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}={}){
-  async function request(path,token,intent,scheduleRead=false,readCodes=readStatuses){
+  const sharedStatusReviews=new WeakMap();
+  async function request(path,token,intent,scheduleRead=false,readCodes=readStatuses,writeCodes=statuses){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
     try{
       const headers={authorization:'Bearer '+token};
@@ -176,7 +178,7 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       }
       if(intent!==undefined){
         const body=await response.json();
-        return body&&statuses.get(body.status)===response.status?body:unknown();
+        return body&&writeCodes.get(body.status)===response.status?body:unknown();
       }
       if(response.status===401||response.status===403)return null;
       if(!response.ok)throw Error('Formal read unavailable');
@@ -246,8 +248,33 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
       if(body?.status!=='ok')return wireRecord(body,['status'])&&sharedStatusReadStatuses.has(body.status)?body:unavailable();
       if(!wireRecord(body,['status','scope','review'])||!wireRecord(body.scope,scopeKeys)||scopeKeys.some(key=>scope[key]!==body.scope[key]))return unavailable();
       const review=projectSharedStatusReview(intent,body.review);
-      return review?{status:'ok',review}:unavailable();
+      if(!review)return unavailable();
+      const command=captureSharedStatusCommitRequest({intent,reviewId:review.reviewId});
+      if(!command)return unavailable();
+      sharedStatusReviews.set(review,{scope:Object.freeze({...scope}),user,command,count:review.count,pending:false});
+      return {status:'ok',review};
     }catch{return unavailable();}
+  }
+  // Only a review obtained by this transport can dispatch its captured
+  // command. A fresh current-session fence is required on every attempt.
+  // Keep the same immutable command for explicit retry; never auto-reissue.
+  async function writeReviewedSharedStatus(scope,review,isCurrent){
+    let entry=null,locked=false,dispatched=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!validSettingsScope(scope)||!scope.canWriteShared)return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      entry=sharedStatusReviews.get(review);
+      const user=userFor(scope);
+      if(!entry||entry.pending||!user||entry.user!==user||scopeKeys.some(key=>scope[key]!==entry.scope[key]))return unavailable();
+      entry.pending=true;locked=true;
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      dispatched=true;
+      const result=await request('/formal/shared-status-write',token,entry.command,false,readStatuses,sharedStatusCommitStatuses);
+      if(!isCurrent()||userFor(scope)!==user)return unknown();
+      return projectSharedStatusCommitResult(entry.command.intent,entry.count,result)??unknown();
+    }catch{return dispatched?unknown():unavailable();}
+    finally{if(locked)entry.pending=false;}
   }
   async function readSchedule(scope,intent,isCurrent,deleting=false){
     try{
@@ -363,6 +390,7 @@ export function createFormalBoardTransport({auth,sdk,guard,roomId,fetcher=fetch}
     readStatusSettings,
     writeStatusSettings,
     reviewSharedStatus,
+    writeReviewedSharedStatus,
     readScheduleOptions:(scope,isCurrent)=>readSchedule(scope,undefined,isCurrent),
     reviewSchedule:(scope,intent,isCurrent)=>intent===undefined?Promise.resolve(unavailable()):readSchedule(scope,intent,isCurrent),
     reviewScheduleDeletion:(scope,intent,isCurrent)=>readSchedule(scope,intent,isCurrent,true),
