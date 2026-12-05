@@ -9,7 +9,7 @@ import {boardReviewOperations,projectBoardReviewResponse} from './security/board
 import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './security/task-detail-fields-v1.mjs';
 import {validTaskCollectionsV1} from './security/task-collection-fields-v1.mjs';
 import {validTaskActivityCommandV1,validTaskCommentPreviewV1,validTaskCommentThreadQueryV1} from './security/task-activity-v1.mjs';
-import {validInboxStateIntentV1,validInboxStateRowV1} from './security/inbox-state-v1.mjs';
+import {validInboxStateIntentV1,validInboxStateRowV1,validInboxFeedV1} from './security/inbox-state-v1.mjs';
 import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
@@ -314,6 +314,18 @@ export function createProductionSharedStatusTransportV1({
       return validBoard(board,read.scope)?board:null;
     }catch{return null;}
   }
+  async function readInboxFeed(scope,isCurrent){
+    try{
+      const read=await readScoped(scope,isCurrent,'/api/v1/board/inbox-feed');
+      if(!read||!isCurrent()||userFor(read.scope)!==read.user)return unavailable();
+      const {status,body}=read.result;
+      if(status!==200){
+        const expected={401:'unauthenticated',403:'forbidden',404:'not-found',503:'unavailable'}[status];
+        return expected&&exact(body,['status'])&&body.status===expected?body:unavailable();
+      }
+      return exact(body,['status','scope','feed'])&&body.status==='ok'&&exact(body.scope,scopeKeys)&&sameScope(body.scope,read.scope)&&validInboxFeedV1(body.feed)?{status:'ok',feed:body.feed}:unavailable();
+    }catch{return unavailable();}
+  }
   async function readStatusSettings(scope,isCurrent){
     try{
       const read=await readScoped(scope,isCurrent,'/api/v1/board/status-settings');
@@ -437,7 +449,7 @@ export function createProductionSharedStatusTransportV1({
     }catch{return dispatched?uncertain():unavailable();}
     finally{if(locked)entry.pending=false;}
   }
-  return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,writeBoard,
+  return Object.freeze({review,write,readAccess,readBoard,readInboxFeed,readStatusSettings,writeBoard,
     readTaskCommentThread:(scope,intent,current)=>readBoardReview(scope,'task-comment-thread',intent,current),
     readTaskMentionOptions:(scope,current)=>readBoardReview(scope,'task-mention-options',{},current),
     readKnowledgeDetail:(scope,intent,current)=>readBoardReview(scope,'knowledge-detail',intent,current),

@@ -76,6 +76,17 @@ export function createFirebaseAdminRoomServiceV1({
     },
     // Browser-facing board reads are limited to reviewed leaves of the
     // authenticated session. Room-root reads are reserved for trusted reviews.
+    // One private-person snapshot makes an archive transfer visible atomically.
+    // The dedicated method never accepts a database path from its caller and
+    // only returns the two inbox leaves, not the rest of the private record.
+    async readOwnInboxSnapshot(scope){
+      if(!validKey(scope?.roomId)||!validKey(scope?.uid)||!['viewer','editor','admin'].includes(scope.role)||scope.canWriteShared!==(scope.role!=='viewer'))
+        throw new TypeError('Inbox read outside verified scope');
+      const person=(await database.ref('roomsV2/'+scope.roomId+'/personal/'+scope.uid).get()).val();
+      if(person===null)return null;
+      if(!record(person))throw new TypeError('Invalid personal snapshot');
+      return Object.fromEntries(['inbox','inboxArchive'].filter(key=>Object.hasOwn(person,key)).map(key=>[key,person[key]]));
+    },
     async readBoardCollection(path,scope){
       if(!validProductionBoardReadPath(path,scope))throw new TypeError('Board read path outside verified scope');
       return (await database.ref(path).get()).val();

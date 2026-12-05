@@ -53,6 +53,10 @@ export function installFormalUiFixture(win=window){
   };
   const view=mountFormalAccountUi({document:win.document,window:win,auth,sdk,roomId:'room-a',logoutGuard:{isPending:()=>false,markPending(){},clearPending(){}},
     async readAccess({uid,roomId}){if(held)await held.promise;return approval?{uid,roomId,approved:true,role:uid==='bob'?'viewer':'editor',displayName:'Member'}:null;},
+    async readInboxFeed(scope,current){
+      if(!inboxStateAvailable||!current())return {status:'unavailable'};
+      const rows=inboxes[scope.uid];return {status:'ok',feed:{inbox:rows.filter(row=>!row.archived).map(({archived,...row})=>({...row})),inboxArchive:rows.filter(row=>row.archived).map(({archived,...row})=>({...row}))}};
+    },
     async readBoard(scope){
       boardReads.push(scope.uid);const held=boardHeld;if(held)await held.promise;
       if(boardFailure)throw Error('board unavailable');
@@ -307,6 +311,7 @@ export function installFormalUiFixture(win=window){
   changeTaskDeletionTarget(taskId){const row=tasks.find(item=>item.id===taskId);row.revision++;row.title='Changed target task';},
   changeTaskDeletionLink(){const row=schedules.find(item=>item.id==='dependent-b');row.editor.revision++;row.title='Changed inspection';},
   taskDeletionLinks(){return structuredClone(schedules.filter(item=>item.id.startsWith('dependent-')));},setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
+  addInboxNotice(uid,row){const rows=inboxes[uid];const index=rows.findIndex(value=>value.id===row.id);if(index<0)rows.push(structuredClone(row));else rows[index]=structuredClone(row);},
   setInboxStateAvailable(value){inboxStateAvailable=value===true;},
   setTaskCreationDetailsAvailable(value){taskCreationDetailsAvailable=value===true;},
   setTaskCommentThread(value){const row=tasks.find(item=>item.id==='task-a');commentThreads.set(row.id,structuredClone(value));commentEvents.delete(row.id);row.commentPreview=projectTaskCommentPreviewV1({comments:value},true);},

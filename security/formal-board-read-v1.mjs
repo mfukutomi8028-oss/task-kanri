@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
 import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
 import {projectTaskCommentPreviewV1} from './task-activity-v1.mjs';
-import {projectInboxStateV1} from './inbox-state-v1.mjs';
+import {projectInboxStateV1,projectInboxFeedV1} from './inbox-state-v1.mjs';
 import {projectTaskStatusFields} from './staged-status-settings-contract.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
@@ -68,18 +68,29 @@ export async function readFormalStatusSettings(authorizationHeader,inspect,readC
   if(settings===undefined)return json(503,{status:'unavailable'});
   return json(200,{status:'ok',scope,settings});
 }
-export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false){
+export async function readFormalInboxFeed(authorizationHeader,inspect,readOwnInboxSnapshot){
+  const first=await inspect(authorizationHeader),scope=boardScope(first);
+  if(!scope)return deniedAuthority(first);
+  if(typeof readOwnInboxSnapshot!=='function')return json(503,{status:'unavailable'});
+  const feed=projectInboxFeedV1(await readOwnInboxSnapshot(scope),scope);
+  const last=await inspect(authorizationHeader),current=boardScope(last);
+  if(!current)return deniedAuthority(last);
+  if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  return feed?json(200,{status:'ok',scope,feed}):json(503,{status:'unavailable'});
+}
+export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
   const base='roomsV2/'+scope.roomId;
   const personal=base+'/personal/'+scope.uid;
+  const ownInbox=taskDetailsAvailable===true&&typeof readOwnInboxSnapshot==='function'?Promise.resolve().then(()=>readOwnInboxSnapshot(scope)):null;
   const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts,rawSticky,rawInbox,rawReminders,rawInboxArchive]=await Promise.all([
     readCollection(base+'/shared/tasks',scope),readCollection(personal+'/todos',scope),
     readCollection(base+'/shared/schedules',scope),readCollection(base+'/shared/knowledge',scope),
     readCollection(base+'/shared/businessMemos',scope),readCollection(base+'/shared/taskStarts',scope),
-    readCollection(personal+'/stickyNotes',scope),readCollection(personal+'/inbox',scope),readCollection(personal+'/reminders',scope),
-    taskDetailsAvailable===true?readCollection(personal+'/inboxArchive',scope):null
+    readCollection(personal+'/stickyNotes',scope),ownInbox?ownInbox.then(person=>person?.inbox??null):readCollection(personal+'/inbox',scope),readCollection(personal+'/reminders',scope),
+    taskDetailsAvailable===true?(ownInbox?ownInbox.then(person=>person?.inboxArchive??null):readCollection(personal+'/inboxArchive',scope)):null
   ]);
   const titled=(id,item)=>{
     if(!validText(item.title,512))throw Error('Invalid shared title');

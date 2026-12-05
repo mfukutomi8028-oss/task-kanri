@@ -131,7 +131,8 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails){
 const boardReadPaths=new Map([
   ['/api/v1/board/access','access'],
   ['/api/v1/board/read','board'],
-  ['/api/v1/board/status-settings','status-settings']
+  ['/api/v1/board/status-settings','status-settings'],
+  ['/api/v1/board/inbox-feed','inbox-feed']
 ]);
 const reviewPath='/api/v1/shared-status/review';
 const writePath='/api/v1/shared-status/retire';
@@ -263,7 +264,8 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const url=parseRequestUrl(request?.url);
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
-    const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
+    const requestedRead=boardReadPaths.get(path);
+    const boardOperation=enableBoardReads&&(requestedRead!=='inbox-feed'||enableBoardTaskDetails===true)?requestedRead:undefined;
     const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
