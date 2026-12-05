@@ -34,3 +34,50 @@ test('formal preview serves the exact reviewed formatting codec without widening
  assert.equal(response.code,200);assert.equal(response.headers['content-type'],'text/javascript; charset=utf-8');assert.equal(response.body,'// ../../note-text-format-v671.js');assert.deepEqual(f.calls,[]);
  assert.equal(await f.run(request('GET','/personal-sticky-core-v659.js')),null);
 });
+
+const jsonStream=value=>({async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify(value),'utf8');}});
+const sharedRename={kind:'rename-shared',requestId:'httpStatusRenameA',baseline:['未着手','Waiting','完了'],status:'Waiting',nextStatus:'Review'};
+const formalPost=(pathname,intent)=>request('POST',pathname,{
+ authorizationHeader:'Bearer synthetic',hasBody:true,contentType:'application/json',bodyStream:jsonStream(intent)
+});
+test('shared status review is opt-in and returns only the minimal confirmation projection',async()=>{
+ const f=fixture(),review={status:'ready',count:2,targetStatus:'Review',confirmation:'a'.repeat(64),
+  affected:[{taskKey:'private-task-a',expectedRevision:1},{taskKey:'private-task-b',expectedRevision:4}]};
+ assert.equal(await f.run(formalPost('/formal/shared-status-review',sharedRename)),null);
+ const response=await formal.dispatchFormalPreviewRequest(formalPost('/formal/shared-status-review',sharedRename),{
+  inspect:f.inspect,readAsset:f.readAsset,sharedStatusPreview:true,
+  reviewSharedStatus:async input=>{assert.equal(input.roomId,'room-a');assert.deepEqual(input.intent,sharedRename);return review;}
+ });
+ assert.equal(response.code,200);
+ assert.deepEqual(JSON.parse(response.body),{status:'ready',count:2,targetStatus:'Review',confirmation:'a'.repeat(64)});
+ assert.doesNotMatch(response.body,/private-task-a|private-task-b|expectedRevision/);
+});
+test('shared status review rejects a changed authority scope after the server-side scan',async()=>{
+ let count=0;
+ const response=await formal.dispatchFormalPreviewRequest(formalPost('/formal/shared-status-review',sharedRename),{
+  inspect:async()=>{count++;return {status:'bound',session:{uid:'alice',roomId:'room-a',displayName:'Alice',
+   role:count===1?'editor':'viewer',canWriteShared:count===1}};},
+  sharedStatusPreview:true,
+  reviewSharedStatus:async()=>({status:'ready',count:1,targetStatus:'Review',confirmation:'b'.repeat(64),
+   affected:[{taskKey:'private-task',expectedRevision:1}]})
+ });
+ assert.equal(response.code,403);assert.deepEqual(JSON.parse(response.body),{status:'forbidden'});assert.equal(count,2);
+});
+test('shared status retirement write is opt-in and returns only its strict receipt acknowledgement',async()=>{
+ const f=fixture(),intent={...sharedRename,confirmation:'c'.repeat(64)};
+ assert.equal(await f.run(formalPost('/formal/shared-status-retirement',intent)),null);
+ const response=await formal.dispatchFormalPreviewRequest(formalPost('/formal/shared-status-retirement',intent),{
+  inspect:f.inspect,sharedStatusPreview:true,
+  writeSharedStatus:async input=>({status:'applied',requestId:input.intent.requestId,count:2})
+ });
+ assert.equal(response.code,200);
+ assert.deepEqual(JSON.parse(response.body),{status:'applied',requestId:intent.requestId,count:2});
+});
+test('shared status retirement write rejects viewers before invoking the trusted writer',async()=>{
+ let writes=0;
+ const response=await formal.dispatchFormalPreviewRequest(formalPost('/formal/shared-status-retirement',{...sharedRename,confirmation:'d'.repeat(64)}),{
+  inspect:async()=>({status:'bound',session:{uid:'bob',roomId:'room-a',displayName:'Bob',role:'viewer',canWriteShared:false}}),
+  sharedStatusPreview:true,writeSharedStatus:async()=>{writes++;return {status:'applied',requestId:'bad',count:1};}
+ });
+ assert.equal(response.code,403);assert.deepEqual(JSON.parse(response.body),{status:'forbidden'});assert.equal(writes,0);
+});
