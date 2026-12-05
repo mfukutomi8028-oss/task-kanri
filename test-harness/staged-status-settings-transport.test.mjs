@@ -79,3 +79,21 @@ test('validated server denial and historical uncertain result preserve exact out
  const f=fixture();for(const [status,code] of [['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503]]){f.reply({status},code);assert.deepEqual(await f.write(add),{status});}
  f.reply(unknown,503);assert.deepEqual(await f.write(add),unknown);
 });
+
+test('retirement uses the same fixed authenticated endpoint and strict matching acknowledgement',async()=>{
+ const baseline=['Waiting',done];
+ for(const [s,command] of [[scope,{kind:'rename',requestId:'renameA',baseline,status:'Waiting',nextStatus:'Review'}],[{...scope,uid:'bob',role:'viewer',canWriteShared:false},{kind:'delete',requestId:'deleteB',baseline,status:'Waiting'}]]){
+  const f=fixture(s.uid),answer={status:'applied',requestId:command.requestId};f.reply(answer);
+  assert.deepEqual(await f.write(command,s),answer);
+  assert.deepEqual(f.requests,[{path:'/formal/status-settings-write',method:'POST',credentials:'omit',cache:'no-store',headers:{authorization:'Bearer synthetic','content-type':'application/json'},body:JSON.stringify(command)}]);
+  f.reply({status:'conflict'},409);assert.deepEqual(await f.write(command,s),{status:'conflict'});
+  f.reply({...answer,affectedTasks:['secret']});assert.deepEqual(await f.write(command,s),unknown);
+  const blocked=fixture(s.uid);assert.deepEqual(await blocked.write({...command,force:true},s),unavailable);assert.deepEqual(blocked.requests,[]);
+ }
+});
+test('retirement snapshots original command and never accepts late account-scope response',async()=>{
+ const command={kind:'rename',requestId:'renameA',baseline:['Waiting',done],status:'Waiting',nextStatus:'Review'};
+ const f=fixture(),original=JSON.stringify(command);f.reply({status:'applied',requestId:command.requestId});
+ f.afterToken(()=>{command.nextStatus='Changed';command.baseline.reverse();});f.afterFetch(()=>{f.auth.currentUser={uid:'bob',isAnonymous:false};});
+ assert.deepEqual(await f.write(command),unknown);assert.equal(f.requests.length,1);assert.equal(f.requests[0].body,original);
+});

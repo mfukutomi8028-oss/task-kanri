@@ -8,7 +8,7 @@ const initial=()=>({access:{members:{alice:'editor',bob:'viewer'}},internal:{ide
 const rename=(patch={})=>({kind:'rename',requestId:'renameA',baseline:[...base],status:old,nextStatus:replacement,...patch});
 const remove=(patch={})=>({kind:'delete',requestId:'deleteA',baseline:[...base],status:old,...patch});
 function review(room,intent,context=actor){assert.equal(typeof api.reviewPersonalStatusSettingsRetirement,'function','missing retirement reviewer');const before=structuredClone(room),command=structuredClone(intent);const result=api.reviewPersonalStatusSettingsRetirement(room,intent,context);assert.deepEqual(room,before);assert.deepEqual(intent,command);return result;}
-function plan(room,intent,context=actor){assert.equal(typeof api.planReviewedPersonalStatusSettingsRetirement,'function','missing retirement planner');const before=structuredClone(room),command=structuredClone(intent);const result=api.planReviewedPersonalStatusSettingsRetirement(room,intent,context);assert.deepEqual(room,before);assert.deepEqual(intent,command);return result;}
+function plan(room,intent,context=actor){assert.equal(typeof api.planPersonalStatusSettingsWrite,'function','missing settings planner');const before=structuredClone(room),command=structuredClone(intent);const result=api.planPersonalStatusSettingsWrite(room,intent,context);assert.deepEqual(room,before);assert.deepEqual(intent,command);return result;}
 function commit(room,intent,context=actor){const result=plan(room,intent,context);assert.equal(result.action,'commit',result.reason);return result.room;}
 const clear={status:'eligible',exactTasks:0,aliasTasks:0,otherSharedReference:false};
 const deny=(room,intent,reason,context=actor)=>assert.deepEqual(plan(room,intent,context),{action:'deny',reason});
@@ -50,8 +50,14 @@ test('protected default labels, aliases, missing sources and duplicate destinati
   assert.deepEqual(review(room,command),{status:'invalid-request'});deny(room,command,'invalid-intent');
  }
 });
-test('existing HTTP command allowlist and normal planner still reject rename and delete',()=>{
- for(const command of [rename(),remove()]){assert.equal(validPersonalStatusSettingsIntent(command),false);assert.deepEqual(api.planPersonalStatusSettingsWrite(initial(),command,actor),{action:'deny',reason:'invalid-intent'});}
+test('the shared command contract accepts reviewed retirement shapes but never authorizes shared changes',()=>{
+ for(const command of [rename(),remove()]){
+  assert.equal(validPersonalStatusSettingsIntent(command),true);
+  const room=initial();room.shared.tasks.new={status:old};deny(room,command,'shared-status-in-use');
+  for(const key of ['uid','roomId','ownerUid','force','fallback','tasks']){
+   const forged={...command,[key]:'bob'};assert.equal(validPersonalStatusSettingsIntent(forged),false);deny(room,forged,'invalid-intent');
+  }
+ }
 });
 test('current membership, own exact baseline and newly appearing shared references are rechecked',()=>{
  const room=initial(),command=rename();assert.deepEqual(review(room,command),clear);

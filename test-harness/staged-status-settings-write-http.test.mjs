@@ -98,3 +98,58 @@ test('malformed or mismatched ACKs and missing durable receipts never imply succ
  }
  const f=fixture();f.omitReceipt();assert.deepEqual(await f.run(),response(503,unknown));assert.equal(f.counts().writes,1);
 });
+
+test('unused custom rename and delete reuse authenticated own-settings route for both roles',async()=>{
+ const f=fixture(),before=f.room();
+ const renamed={kind:'rename',requestId:'renameUnusedB',baseline:peer,status:'Waiting B',nextStatus:'Renamed B'};
+ assert.deepEqual(await f.run(renamed,'bob'),applied(renamed.requestId));
+ assert.deepEqual(f.room().personal.bob.statusSettings,{ownerUid:'bob',statuses:['Renamed B',done]});
+ const removed={kind:'delete',requestId:'removeUnusedB',baseline:['Renamed B',done],status:'Renamed B'};
+ assert.deepEqual(await f.run(removed,'bob'),applied(removed.requestId));
+ assert.deepEqual(f.room().personal.bob.statusSettings,{ownerUid:'bob',statuses:[done]});
+ assert.deepEqual(await f.run(renamed,'bob'),replayed(renamed.requestId));
+ assert.deepEqual(await f.run(removed,'bob'),replayed(removed.requestId));
+ assert.deepEqual(f.room().personal.alice,before.personal.alice);
+ assert.deepEqual(f.room().shared,before.shared);
+ assert.deepEqual(f.room().internal,before.internal);
+ assert.equal(f.counts().writes,2);
+ const editor=fixture();assert.deepEqual(await editor.run(),applied(add.requestId));
+ const command={kind:'rename',requestId:'renameExtraA',baseline:[...base,'Extra A'],status:'Extra A',nextStatus:'Review A'};
+ assert.deepEqual(await editor.run(command),applied(command.requestId));
+ const next=editor.room();assert.deepEqual(next.personal.alice.statusSettings.statuses,[...base,'Review A']);
+ assert.deepEqual(next.shared,before.shared);assert.deepEqual(next.personal.bob,before.personal.bob);
+});
+test('used, alias-used, uncertain shared references and newly introduced references deny retirement atomically',async()=>{
+ const command={kind:'delete',requestId:'removeUnusedB',baseline:peer,status:'Waiting B'};
+ for(const mutate of [
+  r=>{r.shared.tasks.next={status:'Waiting B',revision:1,recurrence:'monthly'};},
+  r=>{r.shared.tasks.next={status:'waiting  b',revision:1};},
+  r=>{r.shared.schedules={s:{statusFilter:'Waiting B'}};},
+  r=>{r.shared.tasks.broken={title:'No status'};}
+ ]){
+  const f=fixture();f.mutate(mutate);const before=f.room();
+  assert.deepEqual(await f.run(command,'bob'),rejected(409,'conflict'));assert.deepEqual(f.room(),before);
+  assert.equal(f.counts().writes,0);
+ }
+ const f=fixture();const original=f.room();f.retry(r=>{r.shared.tasks.next={status:'Waiting B',revision:1};});
+ assert.deepEqual(await f.run(command,'bob'),rejected(409,'conflict'));assert.equal(f.counts().writes,0);
+ assert.deepEqual(f.room().personal,original.personal);assert.deepEqual(f.room().operations,original.operations);
+ assert.deepEqual(f.room().shared.tasks.next,{status:'Waiting B',revision:1});
+});
+test('forged force or shared target fields and default removal cannot dispatch retirement',async()=>{
+ const command={kind:'delete',requestId:'removeUnusedB',baseline:peer,status:'Waiting B'};
+ for(const intent of [{...command,force:true},{...command,ownerUid:'alice'},{...command,roomId:'room-b'},{...command,fallback:done},{...command,tasks:['sample']},{...command,status:done}]){
+  const f=fixture();assert.deepEqual(await f.run(intent,'bob'),rejected(400,'invalid-request'));
+  assert.deepEqual(f.counts(),{checks:0,writes:0,transactions:0,writerCalls:0});
+ }
+});
+test('retirement with stale baseline and historical ACK after new references does not change settings',async()=>{
+ const f=fixture(),command={kind:'rename',requestId:'renameUnusedB',baseline:peer,status:'Waiting B',nextStatus:'Review B'};
+ assert.deepEqual(await f.run(command,'bob'),applied(command.requestId));
+ f.mutate(r=>{r.shared.tasks.next={status:'Waiting B',revision:1};r.personal.bob.statusSettings.statuses=[done,'Review B'];});
+ const after=f.room();
+ assert.deepEqual(await f.run(command,'bob'),replayed(command.requestId));
+ assert.deepEqual(await f.run({...command,nextStatus:'Other B'},'bob'),rejected(409,'conflict'));
+ assert.deepEqual(await f.run({...command,requestId:'staleB'},'bob'),rejected(409,'conflict'));
+ assert.deepEqual(f.room(),after);assert.equal(f.counts().writes,1);
+});

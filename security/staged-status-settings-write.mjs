@@ -1,11 +1,11 @@
 // Isolated trusted room planner, not an HTTP endpoint or a client writer.
 // trusted.uid must be derived from verified room authority by the caller.
-// Existing public write path permits append/permutation only. The separately
-// exported retirement candidate is internal-only until transport review.
+// Append, permutation and unused-custom retirement share one transaction.
+// The current shared impact must be checked for every new retirement.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,resolvePersonalWriteScope} from './staged-personal-write-scope.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
-import {validPersonalStatusSettingsIntent,validStatusSettingsList,validStagedTaskTransitionStatus,stagedTaskDefaultStatuses,sameStagedTaskStatus} from './staged-status-settings-contract.mjs';
+import {derivePersonalStatusSettingsList,validStagedTaskTransitionStatus,sameStagedTaskStatus} from './staged-status-settings-contract.mjs';
 export {validPersonalStatusSettingsIntent} from './staged-status-settings-contract.mjs';
 import {scanStagedRoom,admitStagedRoomWrite} from './staged-room-capacity.mjs';
 
@@ -13,14 +13,7 @@ const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.le
 const sameList=(a,b)=>a.length===b.length&&a.every((value,i)=>value===b[i]);
 const ledger='personalStatusSettingsWrites';
 
-// Do not add these commands to the existing browser/HTTP allowlist yet.
-const custom=value=>validStagedTaskTransitionStatus(value)&&!stagedTaskDefaultStatuses.includes(value);
-function retirementList(intent){
-  if(!record(intent)||!['rename','delete'].includes(intent.kind)||!exact(intent,intent.kind==='rename'?['kind','requestId','baseline','status','nextStatus']:['kind','requestId','baseline','status'])||!safeKey(intent.requestId)||!validStatusSettingsList(intent.baseline)||!custom(intent.status)||!intent.baseline.includes(intent.status))return null;
-  if(intent.kind==='rename'&&(!custom(intent.nextStatus)||intent.baseline.some(value=>sameStagedTaskStatus(value,intent.nextStatus))))return null;
-  const desired=intent.kind==='rename'?intent.baseline.map(value=>value===intent.status?intent.nextStatus:value):intent.baseline.filter(value=>value!==intent.status);
-  return validStatusSettingsList(desired)?desired:null;
-}
+const retirement=intent=>intent?.kind==='rename'||intent?.kind==='delete';
 function settingsScope(room,uid){
   const scope=resolvePersonalWriteScope(room,uid,'statusSettings',ledger,'personalStatusSettingsTombstones');
   if(scope.action==='deny')return scope;
@@ -53,7 +46,7 @@ function inspectSharedStatusImpact(room,status){
 }
 export function reviewPersonalStatusSettingsRetirement(room,intent,trusted){
   try{
-    if(!retirementList(intent)||!record(trusted)||!safeKey(trusted.uid))return {status:'invalid-request'};
+    if(!retirement(intent)||!derivePersonalStatusSettingsList(intent)||!record(trusted)||!safeKey(trusted.uid))return {status:'invalid-request'};
     const scope=settingsScope(room,trusted.uid);
     if(scope.action==='deny')return {status:scope.reason==='not-authorized'?'forbidden':scope.reason==='unreviewed-settings'?'conflict':'unreviewed'};
     if(!sameList(scope.current.statuses,intent.baseline))return {status:'conflict'};
@@ -61,21 +54,14 @@ export function reviewPersonalStatusSettingsRetirement(room,intent,trusted){
   }catch{return {status:'unreviewed'};}
 }
 export function planPersonalStatusSettingsWrite(room,intent,trusted){
-  return planStatusSettingsWrite(room,intent,trusted,false);
-}
-export function planReviewedPersonalStatusSettingsRetirement(room,intent,trusted){
-  return planStatusSettingsWrite(room,intent,trusted,true);
-}
-function planStatusSettingsWrite(room,intent,trusted,retirement){
   try{
     if(!record(room))return deny('room-unavailable');
-    const retired=retirement?retirementList(intent):null;
-    if(!(retirement?retired:validPersonalStatusSettingsIntent(intent))||!record(trusted)||!safeKey(trusted.uid)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
+    const desired=derivePersonalStatusSettingsList(intent);
+    if(!desired||!record(trusted)||!safeKey(trusted.uid)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
     const {uid,now}=trusted,{kind,requestId,baseline}=intent;
     const scope=settingsScope(room,uid);
     if(scope.action==='deny')return scope;
     const {current}=scope;
-    const desired=retirement?retired:kind==='add'?[...baseline,intent.status]:[...intent.statuses];
     const digest=createHash('sha256').update(JSON.stringify(['personal-status-settings-v1',uid,kind,baseline,desired])).digest('hex');
     if(own(scope.writes,requestId)){
       const receipt=scope.writes[requestId];
@@ -85,7 +71,7 @@ function planStatusSettingsWrite(room,intent,trusted,retirement){
     }
     if(!sameList(current.statuses,baseline))return deny('stale-settings');
     if(sameList(current.statuses,desired))return deny('no-change');
-    if(retirement){
+    if(retirement(intent)){
       const impact=inspectSharedStatusImpact(room,intent.status);
       if(impact.status!=='eligible')return deny(impact.status==='shared-review-required'?'shared-status-in-use':'unreviewed-shared-status');
     }

@@ -107,6 +107,54 @@ try{
   console.log('FORMAL_ORIGIN_STATUS_SETTINGS_WRITE_HTTP_EMULATOR_PASSED: demo only');
  }
 
+ // Real authenticated retirement against a controlled synthetic shared set.
+ // All demo data, including receipts, is restored even if an assertion fails.
+ {
+  const original=(await room.get()).val(),route='status-settings-write',done='\u5b8c\u4e86';
+  const listA=['Retire A','In use A',done],listB=['Retire B','Retire A',done];
+  const rename={kind:'rename',requestId:'settingsRenameA',baseline:listA,status:'Retire A',nextStatus:'Renamed A'};
+  const remove={kind:'delete',requestId:'settingsRemoveB',baseline:listB,status:'Retire B'};
+  try{
+   await room.child('shared').set({tasks:{one:{status:'In use A',revision:1,recurrence:'monthly',history:[{text:'Preserve original history',createdAt:1}]},two:{status:'\u672a\u7740\u624b',revision:1}},schedules:{one:{title:'Preserve schedule'}}});
+   await aRef.set({ownerUid:'alice',statuses:listA});await bRef.set({ownerUid:'bob',statuses:listB});
+   const before=(await room.get()).val();
+   assert.deepEqual(await send(route,alice,{...rename,status:'In use A'},409),{status:'conflict'});
+   assert.deepEqual(await send(route,alice,{kind:'delete',requestId:'deleteUsed',baseline:listA,status:'In use A'},409),{status:'conflict'});
+   assert.deepEqual(await send(route,bob,rename,409),{status:'conflict'});
+   assert.deepEqual(await send(route,bob,{...remove,force:true},400),{status:'invalid-request'});
+   assert.deepEqual((await room.get()).val(),before);
+   assert.deepEqual(await send(route,alice,rename,200),{status:'applied',requestId:rename.requestId});
+   assert.deepEqual(await read('personal/alice/statusSettings'),{ownerUid:'alice',statuses:['Renamed A','In use A',done]});
+   assert.deepEqual(await read('personal/bob/statusSettings'),{ownerUid:'bob',statuses:listB});
+   assert.deepEqual(await send(route,bob,remove,200),{status:'applied',requestId:remove.requestId});
+   assert.deepEqual(await send('status-settings',alice,undefined,200),{status:'ok',scope:settingsScope('alice','editor'),settings:{statuses:['Renamed A','In use A',done]}});
+   assert.deepEqual(await send('status-settings',bob,undefined,200),{status:'ok',scope:settingsScope('bob','viewer'),settings:{statuses:['Retire A',done]}});
+   const saved=(await room.get()).val();
+   assert.equal(saved.operations.personalStatusSettingsWrites.alice[rename.requestId].kind,'rename');
+   assert.equal(saved.operations.personalStatusSettingsWrites.bob[remove.requestId].kind,'delete');
+   assert.deepEqual(await send(route,alice,rename,200),{status:'already-applied',requestId:rename.requestId});
+   assert.deepEqual(await send(route,bob,remove,200),{status:'already-applied',requestId:remove.requestId});
+   assert.deepEqual(await send(route,alice,{...rename,requestId:'staleRename'},409),{status:'conflict'});
+   assert.deepEqual(await send(route,alice,{...rename,nextStatus:'Other A'},409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),saved);
+   const strip=value=>{
+    const copy=structuredClone(value);
+    for(const uid of ['alice','bob'])delete copy.personal[uid].statusSettings;
+    if(copy.operations){delete copy.operations.personalStatusSettingsWrites;if(!Object.keys(copy.operations).length)delete copy.operations;}
+    return copy;
+   };
+   assert.deepEqual(strip(saved),strip(before));
+   await room.child('shared/tasks/three').set({status:'Retire A',revision:1});
+   const withNewReference=(await room.get()).val();
+   assert.deepEqual(await send(route,alice,rename,200),{status:'already-applied',requestId:rename.requestId});
+   assert.deepEqual(await send(route,bob,{kind:'delete',requestId:'retireNewReference',baseline:['Retire A',done],status:'Retire A'},409),{status:'conflict'});
+   assert.deepEqual((await room.get()).val(),withNewReference);
+  }finally{await room.set(original);}
+  assert.deepEqual((await room.get()).val(),original);
+  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_RETIREMENT_HTTP_EMULATOR_PASSED: demo only');
+ }
+
+
  // Exercise actual trusted transaction/HTTP writes with private settings, not
  // a fixture-only planner. Restore this synthetic room before other drills.
  {
