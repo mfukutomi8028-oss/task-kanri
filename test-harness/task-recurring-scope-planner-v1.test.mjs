@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1} from '../security/staged-task-lifecycle.mjs';
+import {reviewRecurringTaskSeriesV1} from '../security/staged-recurring-task-generation-v1.mjs';
+import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
+const trusted={uid:'alice',roomId:'room-a',now:Date.parse('2026-12-05T12:00:00Z')};
+const fixture=()=>({access:{members:{alice:'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice'],categories:['IT']}},shared:{schedules:{keep:{title:'Keep'}}}});
+const repeat={method:'monthlyDay',rule:{anchorDate:'2027-01-01',interval:1,weekdays:[5],nth:'1',weekday:5,monthDay:25,endMode:'count',count:4,endDate:'',selectedDates:[]}};
+const create={kind:'create',requestId:'create-a',values:{title:'Inspection',description:'Memo',assignee:'Alice',category:'IT',status:'未着手',priority:'中',dueDate:'2027-01-03',dueTime:'09:00',requester:'Bob',tags:['IT'],checklist:[{text:'Check',done:true}],pinned:true,recurrence:'none'},repeat};
+function setup(){const r=planRoomRecurringTaskCreationV1(fixture(),create,trusted);assert.equal(r.action,'commit');return r;}
+function complete(room,id,revision,op,actor=trusted){const r=planRoomRecurringTaskStatusV1(room,{kind:'recurring-status',requestId:op,taskKey:id,expectedRevision:revision,status:'完了',completedMemo:'Done'},actor);assert.equal(r.action,'commit');return r;}
+const edit=(taskKey,expectedRevision,requestId,repeat)=>({kind:'recurring-rule-update',taskKey,expectedRevision,requestId,repeat});
+const deletion=(taskKey,expectedRevision,requestId,scope)=>({kind:'recurring-delete',taskKey,expectedRevision,requestId,scope});
+test('termination reduction below consumed count preserves occurrences and prevents further generation',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const id=second.successorId,cmd=edit(id,1,'rule-a',{...repeat,rule:{...repeat.rule,count:1}});
+  const review=reviewRecurringRuleUpdateV1(second.room,cmd,trusted);assert.equal(review.status,'ready');assert.equal(review.nextDate,'');assert.equal(review.affected.length,3);
+  const write={...cmd,confirmation:review.confirmation},saved=planRoomRecurringRuleUpdateV1(second.room,write,trusted);
+  assert.equal(saved.action,'commit');assert.equal(saved.room.shared.tasks[id].recurrenceRule.generatedCount,2);assert.equal(saved.room.shared.tasks[id].recurrenceRule.count,1);
+  assert.equal(saved.room.shared.tasks[id].recurrenceRule.occurrenceDate,'2027-02-25');assert.equal(saved.room.shared.tasks[root.taskKey].recurrenceRule.generatedCount,1);
+  assert.ok(reviewRecurringTaskSeriesV1(saved.room,id,trusted.roomId));
+  assert.equal(planRoomRecurringRuleUpdateV1(saved.room,write,trusted).action,'replayed');
+  const done=complete(saved.room,id,2,'finish-c',{...trusted,now:Date.parse('2027-02-26T12:00:00Z')});assert.equal(done.successorId,'');
+  assert.equal(planRoomRecurringRuleUpdateV1(done.room,write,trusted).action,'replayed');
+  assert.equal(planRoomRecurringTaskCreationV1(done.room,create,trusted).action,'replayed');
+});
+test('cadence change is supported before generation, but generated series require an explicit split',()=>{
+  const root=setup(),cmd=edit(root.taskKey,1,'rule-a',{...repeat,rule:{...repeat.rule,interval:2}});
+  const review=reviewRecurringRuleUpdateV1(root.room,cmd,trusted);assert.equal(review.status,'ready');assert.equal(review.changeKind,'cadence');
+  const write={...cmd,confirmation:review.confirmation},saved=planRoomRecurringRuleUpdateV1(root.room,write,trusted);assert.equal(saved.action,'commit');
+  const first=complete(saved.room,root.taskKey,2,'finish-a');assert.equal(first.successorDate,'2027-01-25');
+  const changed=edit(first.successorId,1,'rule-b',{...repeat,rule:{...repeat.rule,interval:3}});
+  assert.notEqual(reviewRecurringRuleUpdateV1(first.room,changed,trusted).status,'ready');
+  const damaged=structuredClone(first.room);damaged.operations.taskLifecycleWrites.alice['rule-a'].previousRuleDigest='0'.repeat(64);assert.equal(reviewRecurringTaskSeriesV1(damaged,root.taskKey,trusted.roomId),null);
+});
+test('all three deletion scopes preview exact reviewed occurrences; partial removal cannot be committed yet',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  for(const [scope,ids,canApply] of [['one',[first.successorId],false],['following',[first.successorId,second.successorId],false],['all',[root.taskKey,first.successorId,second.successorId],true]]){
+    const cmd=deletion(first.successorId,2,'delete-a',scope),review=reviewRecurringDeletionV1(second.room,cmd,trusted);
+    assert.equal(review.status,'ready');assert.deepEqual(review.targets.map(r=>r.id),ids);assert.equal(review.canApply,canApply);
+    if(!canApply)assert.equal(planRoomRecurringDeletionV1(second.room,{...cmd,confirmation:'a'.repeat(64)},trusted).action,'deny');
+  }
+  const cmd=deletion(second.successorId,1,'delete-tail','one'),review=reviewRecurringDeletionV1(second.room,cmd,trusted);
+  assert.equal(review.continuationDate,'2027-03-25');assert.equal(review.canApply,false);
+});
+test('full-series deletion is atomic, confirmation-bound, receipt-backed and blocks new dependencies',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),source=structuredClone(first.room);
+  source.shared.taskStarts={[first.successorId]:{date:'2027-01-25'},other:{date:''}};
+  const cmd=deletion(root.taskKey,2,'delete-a','all'),review=reviewRecurringDeletionV1(source,cmd,trusted);
+  assert.equal(review.status,'ready');assert.equal(review.canApply,true);assert.equal(review.startCount,1);
+  const write={...cmd,confirmation:review.confirmation};
+  const changed=structuredClone(source);changed.shared.tasks[first.successorId].title='Concurrent edit';
+  assert.equal(planRoomRecurringDeletionV1(changed,write,trusted).action,'deny');
+  const linked=structuredClone(source);linked.personal={bob:{inbox:{n:{taskId:first.successorId,title:'Private'}}}};
+  assert.equal(reviewRecurringDeletionV1(linked,cmd,trusted).canApply,false);
+  assert.equal(planRoomRecurringDeletionV1(linked,write,trusted).action,'deny');
+  assert.equal(planRoomRecurringDeletionV1(source,write,{...trusted,uid:'bob'}).action,'deny');
+  const before=structuredClone(source),saved=planRoomRecurringDeletionV1(source,write,trusted);assert.equal(saved.action,'commit');
+  assert.equal(Object.hasOwn(saved.room.shared,'tasks'),false);assert.deepEqual(saved.room.shared.taskStarts,{other:{date:''}});assert.deepEqual(saved.room.shared.schedules,source.shared.schedules);
+  assert.equal(saved.room.operations.taskLifecycleTombstones[root.taskKey],3);assert.equal(saved.room.operations.taskLifecycleTombstones[first.successorId],2);assert.deepEqual(source,before);
+  assert.equal(planRoomRecurringDeletionV1(saved.room,write,trusted).action,'replayed');
+  assert.equal(planRoomRecurringDeletionV1(saved.room,{...write,scope:'following'},trusted).action,'deny');
+  const damaged=structuredClone(saved.room);delete damaged.operations.taskLifecycleTombstones[first.successorId];assert.equal(planRoomRecurringDeletionV1(damaged,write,trusted).action,'deny');
+});

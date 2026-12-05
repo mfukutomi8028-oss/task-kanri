@@ -77,7 +77,9 @@ export function reviewedTaskRecurrenceV1(row){
   if(!record(row)||!taskKey(row.id)||!record(r)||!taskKey(r.seriesId)||!int(r.generatedCount,0,Number.MAX_SAFE_INTEGER-1)||(r.occurrenceDate!==''&&!day(r.occurrenceDate)))return null;
   const config=Object.fromEntries(keys.map(k=>[k,k==='selectedDates'&&!own(r,k)?[]:r[k]]));
   if(!Reflect.ownKeys(r).every(k=>[...keys,'seriesId','occurrenceDate','generatedCount'].includes(k))||!validTaskRecurrenceV1({method,rule:config}))return null;
-  if(config.endMode==='count'&&r.generatedCount>config.count)return null;
+  // A reviewed termination edit may lower the quota below the historical
+  // consumed count. The full series proof still validates that count; the
+  // preview clamps remaining successors to zero rather than resetting it.
   return {method,rule:config,seriesId:r.seriesId,occurrenceDate:r.occurrenceDate,generatedCount:r.generatedCount};
 }
 // Review and calculate a single candidate, not a write. The caller must check

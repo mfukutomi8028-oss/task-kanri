@@ -6,6 +6,7 @@ import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {reviewedTaskRecurrenceV1,nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
+import {reviewRecurringRuleProofChainV1} from './task-recurring-scope-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import {validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -44,21 +45,27 @@ export function reviewRecurringTaskSeriesV1(room,selected,roomId){
     if(!rootRule||rootRule.seriesId!==root||rootRule.occurrenceDate!==''||source.recurringParentId!=='')return null;
     const repeat=canonicalTaskRecurrenceV1({method:rootRule.method,rule:rootRule.rule});
     const proof=recurringRuleProofV1(roomId,root,repeat);
-    const roots=[],edges=new Map();
+    const roots=[],ruleUpdates=[],edges=new Map();
     for(const [uid,entries] of Object.entries(writes)){
       if(!safeKey(uid)||!record(entries))return null;
       for(const [op,r] of Object.entries(entries)){
         if(!record(r))return null;
         if(r.kind==='create-recurring'&&r.taskKey===root){
-          if(!safeKey(op)||!validReceipt(r,uid,[...commonReceipt,'recurrenceDigest'])||r.revision!==1||r.recurrenceDigest!==proof||root!=='formalTask_'+hash([uid,op])||source.createdAt!==r.committedAt||historyEvidence(source,uid,op,r)?.text!=='タスクを作成しました。')return null;
+          if(!safeKey(op)||!validReceipt(r,uid,[...commonReceipt,'recurrenceDigest'])||r.revision!==1||!digest(r.recurrenceDigest)||root!=='formalTask_'+hash([uid,op])||source.createdAt!==r.committedAt||historyEvidence(source,uid,op,r)?.text!=='タスクを作成しました。')return null;
           roots.push(r);
+        }
+        if(r.kind==='recurring-rule-update'&&r.taskKey===root){
+          if(!safeKey(op)||!validReceipt(r,uid,[...commonReceipt,'selectedId','selectedRevision','previousRuleDigest','recurrenceDigest','previousRuleJson'])||r.revision>source.revision||!key(r.selectedId)||!revision(r.selectedRevision)||!digest(r.previousRuleDigest)||!digest(r.recurrenceDigest)||typeof r.previousRuleJson!=='string'||r.previousRuleJson.length>8192||historyEvidence(source,uid,op,r)?.text!=='繰り返し条件を変更しました。')return null;
+          const previous=canonicalTaskRecurrenceV1(JSON.parse(r.previousRuleJson));
+          if(!previous||JSON.stringify(previous)!==r.previousRuleJson||recurringRuleProofV1(roomId,root,previous)!==r.previousRuleDigest)return null;
+          ruleUpdates.push({uid,op,r});
         }
         if(r.kind==='recurring-status'&&r.successorId){
           const list=edges.get(r.taskKey)??[];list.push({uid,op,r});edges.set(r.taskKey,list);
         }
       }
     }
-    if(roots.length!==1)return null;
+    if(roots.length!==1||!reviewRecurringRuleProofChainV1(roots[0].recurrenceDigest,proof,ruleUpdates.map(({r})=>r)))return null;
     const ids=[],seen=new Set();let id=root,parent='',priorDate='';
     while(id){
       if(!key(id)||seen.has(id)||!own(tasks,id)||own(tombstones,id))return null;
@@ -78,6 +85,9 @@ export function reviewRecurringTaskSeriesV1(room,selected,roomId){
       ids.push(id);seen.add(id);parent=id;priorDate=r.occurrenceDate;id=next;
     }
     if(!seen.has(selected))return null;
+    for(const {uid,op,r} of ruleUpdates){
+      if(!seen.has(r.selectedId)||tasks[r.selectedId].revision<r.selectedRevision||historyEvidence(tasks[r.selectedId],uid,op,r)?.text!=='繰り返し条件を変更しました。')return null;
+    }
     // Reject external incoming/outgoing edges and disconnected same-series rows.
     for(const [other,row] of Object.entries(tasks))if(!seen.has(other)&&record(row)&&(seen.has(row.recurringParentId)||seen.has(row.nextRecurringTaskId)||seen.has(row.recurrenceRule?.seriesId)))return null;
     for(const [parent,evidence] of edges)if(!seen.has(parent)&&evidence.some(({r})=>seen.has(r.successorId)))return null;
