@@ -280,7 +280,7 @@ test('migrated custom status and personal settings support reviewed transitions 
  for(const uid of ['uidA','uidB']){
   const r=await readBoard(room,uid);assert.equal(r.code,200);
   const row=r.body.board.tasks.find(x=>x.id==='ordinaryLegacy');
-  assert.equal(row.readOnlyStatus,status);assert.equal(Object.hasOwn(row,'lifecycleStatus'),false);
+  assert.equal(row.customLifecycleStatus,status);assert.equal(Object.hasOwn(row,'lifecycleStatus'),false);assert.equal(Object.hasOwn(row,'readOnlyStatus'),false);
   for(const text of ['statusesByUser','Unused A','Unused B'])assert.equal(JSON.stringify(r.body).includes(text),false);
  }
  rejectedCandidate(planStagedTaskLifecycle(room,finishImported,{...actor,uid:'uidB'}));

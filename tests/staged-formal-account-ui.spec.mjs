@@ -898,3 +898,64 @@ test('sticky move committed during a locked recheck retains the exact uncertain 
  expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
  expect(writes[0].intent).toEqual({kind:'move',requestId:'fixture-1',noteId:'note-alice',direction:'down',expectedRevision:5,expectedLayoutRevision:4});
 });
+
+test('own custom choices support ordinary lifecycle changes without granting custom-source deletion',async({page})=>{
+ const done='\u5b8c\u4e86',custom='<b>Waiting A</b>',peer='Waiting B';
+ await page.evaluate(({done,custom,peer})=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:[custom,done]}});fixture.setStatusSettings('bob',{status:'ok',settings:{statuses:[peer,done]}});},{done,custom,peer});
+ await login(page);await bound(page);
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([custom,done]);
+ const key=await addLifecycleTask(page,'Custom lifecycle');
+ await openLifecycleState(page,key);
+ const options=el(page,'formalEditTaskState').locator('option');
+ await expect(options).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done,custom]);
+ await expect(options.locator('b')).toHaveCount(0);
+ await el(page,'formalEditTaskState').selectOption(custom);
+ await expect(el(page,'formalEditDetail')).toBeHidden();
+ await el(page,'formalEditSave').click();await expect(el(page,'formalEditForm')).toBeHidden();
+ await expect(el(page,'formalTasks')).toContainText('Custom lifecycle / '+custom);
+ await openLifecycleState(page,key);await expect(el(page,'formalEditTaskState')).toHaveValue(custom);
+ await expect(el(page,'formalEditDelete')).toBeHidden();
+ await expect(el(page,'formalEditSave')).toBeDisabled();
+ await el(page,'formalEditTaskState').selectOption(done);
+ await el(page,'formalEditDetail').fill('Complete memo');await el(page,'formalEditSave').click();
+ await expect(el(page,'formalTasks')).toContainText('Custom lifecycle / '+done);
+ await openLifecycleState(page,key);await el(page,'formalEditTaskState').selectOption(custom);await el(page,'formalEditSave').click();
+ await expect(el(page,'formalTasks')).toContainText('Custom lifecycle / '+custom);
+ const writes=await page.evaluate(()=>fixture.writes);
+ expect(writes.slice(1).map(w=>w.intent)).toEqual([
+  {kind:'status',requestId:'fixture-2',taskKey:key,expectedRevision:1,status:custom,completedMemo:''},
+  {kind:'status',requestId:'fixture-3',taskKey:key,expectedRevision:2,status:done,completedMemo:'Complete memo'},
+  {kind:'status',requestId:'fixture-4',taskKey:key,expectedRevision:3,status:custom,completedMemo:''}
+ ]);
+ await page.evaluate(()=>fixture.changeUser('bob'));
+ await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');
+ await expect(el(page,'formalTaskStatus')).toBeHidden();
+ await expect(options).not.toContainText(custom);
+});
+test('settings refresh and authority recheck remove private options; a removed choice cannot submit a new write',async({page})=>{
+ const done='\u5b8c\u4e86',custom='Waiting A';
+ await page.evaluate(({done,custom})=>{fixture.setTaskStatusFields({lifecycleStatus:'\u5bfe\u5fdc\u4e2d'});fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:[custom,done]}});},{done,custom});
+ await login(page);await bound(page);await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([custom,done]);
+ await openLifecycleState(page,'task-a');await el(page,'formalEditTaskState').selectOption(custom);
+ await expect(el(page,'formalEditSave')).toBeEnabled();
+ await page.evaluate(done=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:[done]}});fixture.pauseRead();void fixture.refresh();},done);
+ await expect(el(page,'privatePanel')).toBeHidden();
+ await expect(el(page,'formalEditTaskState').locator('option')).not.toContainText(custom);
+ await page.evaluate(()=>fixture.resumeRead());await bound(page);
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([done]);
+ await expect(el(page,'formalEditTaskState')).toHaveValue('');
+ await expect(el(page,'formalEditSave')).toBeDisabled();
+ expect(await page.evaluate(()=>fixture.writes.length)).toBe(0);
+ await el(page,'formalEditTaskState').selectOption(done);await el(page,'formalEditSave').click();
+ await expect(el(page,'formalTasks')).toContainText('Shared task / '+done);
+});
+test('canonical peer source may be completed without adding its name to private choices on other tasks',async({page})=>{
+ const peer='Former status',done='\u5b8c\u4e86';
+ await page.evaluate(peer=>fixture.setTaskStatusFields({customLifecycleStatus:peer}),peer);
+ await login(page);await bound(page);await openLifecycleState(page,'task-a');
+ await expect(el(page,'formalEditTaskState')).toHaveValue(peer);
+ await expect(el(page,'formalEditDelete')).toBeHidden();
+ await el(page,'formalEditTaskState').selectOption(done);await el(page,'formalEditSave').click();
+ await expect(el(page,'formalTasks')).toContainText('Shared task / '+done);
+ await openLifecycleState(page,'task-a');await expect(el(page,'formalEditTaskState').locator('option')).not.toContainText(peer);
+});

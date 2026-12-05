@@ -51,10 +51,14 @@ export function validStagedTaskLifecycleIntent(intent){
 }
 const ordinaryShape=(item,id,tasks)=>record(item)&&(!own(item,'id')||item.id===id)&&isExplicitNonrecurringTask(item,id,tasks);
 const standalone=(item,id,tasks)=>ordinaryShape(item,id,tasks)&&statuses.has(item.status);
+// Shared status-source guard; do not extend the separate deletion/knowledge
+// eligibility merely because a custom source can now change state.
+const reviewableStatusSource=(item,id,tasks)=>ordinaryShape(item,id,tasks)&&validStagedTaskTransitionStatus(item.status)&&
+  (statuses.has(item.status)||(!own(item,'completedAt')||item.completedAt===0)&&(!own(item,'completedMemo')||item.completedMemo===''));
 // Read-only UI hint, not permission to write. The trusted transaction still
 // checks the current record, authorization, revision and requested mutation.
-export function projectStagedTaskLifecycleStatus(item,id,tasks){
-  if(!taskKey(id)||!standalone(item,id,tasks)||!revision(item.revision))return null;
+export function projectStagedTaskLifecycleStatus(item,id,tasks,{includeCustom=false}={}){
+  if(!taskKey(id)||!(includeCustom?reviewableStatusSource(item,id,tasks):standalone(item,id,tasks))||!revision(item.revision))return null;
   if(!inspectTaskEditContractV577(item,{...item,revision:item.revision+1},{taskKey:id,expectedRevision:item.revision}).candidateCompatible)return null;
   return item.status;
 }
@@ -304,10 +308,7 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
       const before=tasks[id];
       if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-task');
       if(kind==='status'){
-        if(!ordinaryShape(before,id,tasks))return deny('unreviewed-task');
-        // Do not erase contradictory imported completion metadata when
-        // enabling a formerly unsupported custom source state.
-        if(!statuses.has(before.status)&&((own(before,'completedAt')&&before.completedAt!==0)||(own(before,'completedMemo')&&before.completedMemo!=='')))return deny('unreviewed-task');
+        if(!reviewableStatusSource(before,id,tasks))return deny('unreviewed-task');
         const issue=reviewStagedTaskStatusTransition(room,uid,before.status,intent.status);
         if(issue)return deny(issue);
       }else if(!standalone(before,id))return deny('unreviewed-task');

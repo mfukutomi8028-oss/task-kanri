@@ -1,4 +1,5 @@
 import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/formal-ui.mjs';
+import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus} from '../../security/staged-status-settings-contract.mjs';
 
 export function installFormalUiFixture(win=window){
   const auth={currentUser:null};
@@ -160,7 +161,7 @@ export function installFormalUiFixture(win=window){
           tasks.push(row);result={status:'applied',taskKey:id,revision:1};
         }else{
           const row=tasks.find(r=>r.id===command.taskKey);
-          if(!row||!row.lifecycleStatus||row.revision!==command.expectedRevision)return {status:'conflict'};
+          if(!row||!(row.lifecycleStatus||command.kind==='status'&&row.customLifecycleStatus)||row.revision!==command.expectedRevision)return {status:'conflict'};
           const revision=row.revision+1;
           if(command.kind==='delete'){
             if(!/^formalTask_[0-9a-f]{64}$/.test(row.id))return {status:'conflict'};
@@ -171,8 +172,14 @@ export function installFormalUiFixture(win=window){
               for(const item of related){delete item.editor.relatedTaskId;item.editor.revision++;}
             }else if(related.length)return {status:'conflict'};
             tasks.splice(tasks.indexOf(row),1);
-          }else if(command.kind==='status'&&command.status!==row.lifecycleStatus)Object.assign(row,{lifecycleStatus:command.status,revision});
-          else return {status:'invalid-request'};
+          }else if(command.kind==='status'){
+            const previous=row.lifecycleStatus??row.customLifecycleStatus,target=command.status;
+            if(!validStagedTaskTransitionStatus(target)||sameStagedTaskStatus(previous,target))return {status:'invalid-request'};
+            const list=statusSettings[scope.uid]?.settings?.statuses;
+            if(!stagedTaskDefaultStatuses.includes(target)&&(!validStatusSettingsList(list)||!list.includes(target)))return {status:'conflict'};
+            delete row.customLifecycleStatus;delete row.lifecycleStatus;
+            row[stagedTaskDefaultStatuses.includes(target)?'lifecycleStatus':'customLifecycleStatus']=target;row.revision=revision;
+          }else return {status:'invalid-request'};
           result={status:'applied',taskKey:row.id,revision};
         }
       }else{
@@ -213,7 +220,7 @@ export function installFormalUiFixture(win=window){
   changeTaskDeletionTarget(taskId){const row=tasks.find(item=>item.id===taskId);row.revision++;row.title='Changed target task';},
   changeTaskDeletionLink(){const row=schedules.find(item=>item.id==='dependent-b');row.editor.revision++;row.title='Changed inspection';},
   taskDeletionLinks(){return structuredClone(schedules.filter(item=>item.id.startsWith('dependent-')));},setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
-  setTaskStatusFields(fields){const row=tasks.find(item=>item.id==='task-a');delete row.readOnlyStatus;delete row.lifecycleStatus;Object.assign(row,fields);},
+  setTaskStatusFields(fields){const row=tasks.find(item=>item.id==='task-a');delete row.readOnlyStatus;delete row.lifecycleStatus;delete row.customLifecycleStatus;Object.assign(row,fields);},
   seedRelationTasks(){tasks.push({id:'task-b',title:'Second shared task',description:'Keep',revision:7});},
   updateRelationTaskRemotely(){const row=tasks.find(task=>task.id==='task-b');row.revision++;},
   seedLinkedSchedule(){schedules.push({id:'formalSchedule_'+'b'.repeat(64),title:'Editable linked schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo',relatedTaskId:'task-a'}});},

@@ -153,6 +153,78 @@ try{
   await edit('formalEditDelete').click();await edit('formalTaskDeleteAccept').click();await expect(edit('formalEditForm')).toBeHidden({timeout:15000});await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
   console.log('FORMAL_ORIGIN_TASK_LIFECYCLE_BROWSER_EMULATOR_PASSED: demo only');
 
+  // Exercise the custom state editor with actual verified SDK/HTTP/RTDB.
+  // Restore the complete synthetic room, including receipts, afterwards.
+  {
+    const customApp=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-browser-custom-status-test');
+    const customRoom=getDatabase(customApp).ref('roomsV2/room-a');
+    let before;
+    const custom='<b>Waiting A</b>',done='\u5b8c\u4e86',open='\u5bfe\u5fdc\u4e2d';
+    const endpoint='/formal/task-lifecycle';
+    const submit=async()=>{
+      const pending=reopened.waitForResponse(response=>new URL(response.url()).pathname===endpoint&&response.request().method()==='POST',{timeout:15000});
+      await edit('formalEditSave').click();
+      const response=await pending;
+      return {command:response.request().postDataJSON(),code:response.status(),answer:await response.json()};
+    };
+    const saveAndConfirm=async(validate)=>{
+      const first=await submit();
+      assert.equal(first.code,200);assert.equal(first.answer.status,'applied');
+      const saved=(await customRoom.get()).val();
+      validate(first,saved);
+      await settleFormalAckReplay({command:first.command,ack:first.answer,waitPhase:()=>waitReplayPhase('formalTaskSelect'),retry:submit,assertUnchanged:async()=>assert.deepEqual((await customRoom.get()).val(),saved)});
+      assert.deepEqual((await customRoom.get()).val(),saved);
+      return first.answer.taskKey;
+    };
+    try{
+      before=(await customRoom.get()).val();
+      await customRoom.child('personal/alice/statusSettings').set({ownerUid:'alice',statuses:[custom,done]});
+      await customRoom.child('personal/bob/statusSettings').set({ownerUid:'bob',statuses:['Waiting B',done]});
+      await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await expect(edit('formalStatusSettingsList').locator('li')).toHaveText([custom,done],{timeout:15000});
+      await expect(edit('formalTaskAdd')).toBeEnabled({timeout:15000});
+      await edit('formalTaskAdd').click();await edit('formalEditText').fill('Synthetic custom UI task');await edit('formalEditDetail').fill('Keep body');
+      const key=await saveAndConfirm((first,saved)=>{
+        assert.equal(first.command.kind,'create');assert.equal(first.answer.revision,1);
+        assert.equal(saved.shared.tasks[first.answer.taskKey].status,'\u672a\u7740\u624b');
+      });
+      async function openState(expected){
+        await edit('formalTaskSelect').selectOption(key);await edit('formalTaskStatus').click();
+        await expect(edit('formalEditTaskState')).toHaveValue(expected);
+      }
+      await openState('\u672a\u7740\u624b');
+      await expect(edit('formalEditTaskState').locator('option')).toHaveText(['\u672a\u7740\u624b',open,'\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done,custom]);
+      await expect(edit('formalEditTaskState').locator('b')).toHaveCount(0);
+      await edit('formalEditTaskState').selectOption(custom);await expect(edit('formalEditDetail')).toBeHidden();
+      await saveAndConfirm((first,saved)=>{
+        assert.equal(first.command.status,custom);assert.equal(first.command.expectedRevision,1);assert.equal(first.command.completedMemo,'');
+        const row=saved.shared.tasks[key];assert.equal(row.status,custom);assert.equal(row.revision,2);assert.equal(row.completedAt,0);assert.equal(row.description,'Keep body');
+      });
+      await expect(edit('formalTasks')).toContainText('Synthetic custom UI task / '+custom);
+      await openState(custom);await expect(edit('formalEditDelete')).toBeHidden();
+      await edit('formalEditTaskState').selectOption(done);await edit('formalEditDetail').fill('Synthetic completion memo');
+      await saveAndConfirm((first,saved)=>{
+        assert.equal(first.command.expectedRevision,2);assert.equal(first.command.status,done);
+        const row=saved.shared.tasks[key];assert.equal(row.status,done);assert.equal(row.revision,3);assert.ok(row.completedAt>0);assert.equal(row.completedMemo,'Synthetic completion memo');
+      });
+      await openState(done);await edit('formalEditTaskState').selectOption(custom);
+      await saveAndConfirm((first,saved)=>{
+        assert.equal(first.command.expectedRevision,3);assert.equal(first.command.status,custom);assert.equal(first.command.completedMemo,'');
+        const row=saved.shared.tasks[key];assert.equal(row.status,custom);assert.equal(row.revision,4);assert.equal(row.completedAt,0);assert.equal(row.completedMemo,'');assert.equal(row.description,'Keep body');
+      });
+      await openState(custom);await expect(edit('formalEditDelete')).toBeHidden();
+      reopened.once('dialog',dialog=>dialog.accept());await edit('formalEditCancel').click();
+      await expect(edit('formalEditForm')).toBeHidden();
+      console.log('FORMAL_ORIGIN_CUSTOM_STATUS_BROWSER_EMULATOR_PASSED: demo only');
+    }finally{
+      try{if(before)await customRoom.set(before);}finally{await deleteApp(customApp);}
+    }
+    await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(edit('formalTasks')).toHaveText('Synthetic edited task',{timeout:15000});
+    await expect(edit('formalStatusSettingsList')).toBeEmpty();
+  }
+
+
   // The legacy demo schedule is intentionally noncanonical. Make a temporary
   // canonical fixture only in the isolated demo emulator, then restore it.
   await expect(edit('formalScheduleEdit')).toBeDisabled();

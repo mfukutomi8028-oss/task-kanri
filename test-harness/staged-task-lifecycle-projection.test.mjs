@@ -21,10 +21,10 @@ test('reviewed standalone status is projected to both viewer and editor without 
  const tasks=Object.fromEntries(statuses.map((status,i)=>['t'+i,task('t'+i,{status,completedMemo:'Not projected',history:[{text:'History'}],comments:[{text:'Comment'}],createdBy:'Internal author',extension:{secret:'Not projected'}})]));
  for(const role of ['editor','viewer']){const result=await read(tasks,role);assert.equal(result.code,200);assert.deepEqual(result.body.board.tasks,statuses.map((lifecycleStatus,i)=>projected('t'+i,{lifecycleStatus})));assert.equal(result.body.board.canWriteShared,role==='editor');}
 });
-test('unsupported legacy and recurring rows retain existing projection; stored custom labels are display-only',async()=>{
+test('reviewed ordinary custom source is projected separately from unsupported legacy and recurrence',async()=>{
  const patches=[{recurrence:'monthly'},{recurrence:undefined},{status:'custom'},{status:undefined},{recurrenceRule:{seriesId:'other'}},{recurrenceRule:{occurrenceDate:'2026-12-03'}},{recurringParentId:'parent'},{nextRecurringTaskId:'next'},{history:{old:'Legacy'}},{comments:{old:'Legacy'}}];
  const tasks=Object.fromEntries(patches.map((patch,i)=>{const id='t'+i;const item=task(id,patch);for(const k of Object.keys(item))if(item[k]===undefined)delete item[k];return [id,item];}));
- const result=await read(tasks);assert.equal(result.code,200);assert.deepEqual(result.body.board.tasks,patches.map((_,i)=>projected('t'+i,i===2?{readOnlyStatus:'custom'}:{})));
+ const result=await read(tasks);assert.equal(result.code,200);assert.deepEqual(result.body.board.tasks,patches.map((_,i)=>projected('t'+i,i===2?{customLifecycleStatus:'custom'}:{})));
 });
 test('actual planner-created task and subsequent completion/reopening retain status across reads',async()=>{
  const trusted={uid:'alice',roomId:'room-a',now},room={access:{members:{alice:'editor'}},internal:{identities:{alice:{approved:true,displayName:'Alice'}}},shared:{tasks:{}}};
@@ -45,4 +45,16 @@ test('custom labels are returned as exact read-only text without adding configur
   assert.deepEqual(r.body.board.tasks,labels.map((label,i)=>projected('t'+i,i<4?{readOnlyStatus:label}:{})));
  }
  for(const role of [null,'viewer'])assert.deepEqual(await read(tasks,'editor',role),{code:403,body:{status:'forbidden'}});
+});
+
+test('custom transition projection uses the same recurrence and completion metadata fence as the planner',async()=>{
+ const status='Waiting A',patches=[{}, {completedAt:1},{completedMemo:'Old memo'},{recurrence:'monthly'},{history:{old:'Legacy'}},{recurringParentId:'parent'}];
+ const tasks=Object.fromEntries(patches.map((patch,i)=>['c'+i,task('c'+i,{status,...patch})]));
+ tasks.incoming=task('incoming',{status:'Waiting B'});
+ tasks.reverse=task('reverse',{recurringParentId:'incoming'});
+ for(const role of ['editor','viewer']){
+  const result=await read(tasks,role);assert.equal(result.code,200);
+  for(let i=0;i<patches.length;i++)assert.deepEqual(result.body.board.tasks.find(row=>row.id==='c'+i),projected('c'+i,i===0?{customLifecycleStatus:status}:{readOnlyStatus:status}));
+  assert.deepEqual(result.body.board.tasks.find(row=>row.id==='incoming'),projected('incoming',{readOnlyStatus:'Waiting B'}));
+ }
 });
