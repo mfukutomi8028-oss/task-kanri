@@ -11,6 +11,7 @@ const request = Object.freeze({
 function fixture() {
   return {
     access: { members: { alice: 'editor', bob: 'viewer', chief: 'admin' } },
+    internal: { identities: { alice: { approved: true, displayName: 'Alice' }, bob: { approved: true, displayName: 'Bob' }, chief: { approved: true, displayName: 'Chief' } } },
     shared: { tasks: { existing: { title: '以前のタスク', revision: 1 } } },
     personal: { alice: { todos: { todo1: {
       id: 'todo1', ownerUid: 'alice', text: '提出', revision: 3, completed: false
@@ -33,6 +34,8 @@ function sandbox() {
         uid,
         aud: wrongProject ? 'another-project' : project,
         iss: 'https://securetoken.google.com/' + project,
+        email_verified: true,
+        firebase: { sign_in_provider: 'password' },
         role: 'admin' // intentionally malicious claim; room membership is authoritative
       };
     },

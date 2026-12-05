@@ -31,7 +31,10 @@ try {
   assert.equal(js.status,200);
   assert.match(await js.text(),/reauthentication|再認証/);
 
-  assert.equal((await request('/api/session')).body.status,'signed-out');
+  const initialSession = await request('/api/session');
+  assert.equal(initialSession.body.status,'signed-out');
+  assert.equal(initialSession.headers.get('set-cookie'),null,
+    'read-only session checks must not overwrite cookies');
   assert.equal((await request('/api/login',{
     post:{email:'alice@example.invalid',password:'Demo-Only-A!580'},
     wrongOrigin:true
@@ -39,6 +42,18 @@ try {
   assert.equal((await request('/api/login',{
     post:{email:'alice@example.invalid',password:'wrong'}
   })).body.status,'invalid-credentials');
+  await preview.setDemoEmailVerifiedForTest('alice',false);
+  try {
+    const unverified = await request('/api/login',{
+      post:{email:'alice@example.invalid',password:'Demo-Only-A!580'}
+    });
+    assert.equal(unverified.code,403);
+    assert.equal(unverified.body.status,'not-authorized');
+    assert.equal(unverified.headers.get('set-cookie'),null);
+    assert.equal((await request('/api/session')).body.status,'signed-out');
+  } finally {
+    await preview.setDemoEmailVerifiedForTest('alice',true);
+  }
   assert.equal((await request('/api/login',{
     post:{email:'alice@example.invalid',password:'Demo-Only-A!580'}
   })).body.displayName,'職員A');
@@ -131,6 +146,46 @@ try {
   assert.equal(forbiddenBob.code,401);
   assert.equal(forbiddenBob.body.status,'sign-in-required');
   await preview.setDemoRoleForTest('bob','viewer');
+
+  // Pause a read after successful identity verification, then invalidate
+  // that exact session before the response. A stale GET must neither expose
+  // the old account nor erase a new cookie issued by another tab.
+  for (const action of ['logout','switch','expiry']) {
+    const signedIn = await request('/api/login',{
+      post:{email:'alice@example.invalid',password:'Demo-Only-A!580'}
+    });
+    assert.equal(signedIn.body.status,'signed-in');
+    const staleCookie = cookie;
+    const pause = preview.pauseNextSessionCheckForTest();
+    const pending = fetch(origin+'/api/session',{
+      headers:{cookie:staleCookie},cache:'no-store',signal:AbortSignal.timeout(15000)
+    });
+    try {
+      await Promise.race([pause.entered,pending.then(()=>{
+        throw new Error('Session verification did not reach the paused boundary');
+      })]);
+      if (action === 'logout') {
+        assert.equal((await request('/api/logout',{post:{}})).body.status,'signed-out');
+      } else if (action === 'switch') {
+        const switched = await request('/api/login',{
+          post:{email:'bob@example.invalid',password:'Demo-Only-B!580'}
+        });
+        assert.equal(switched.body.displayName,'職員B');
+        assert.notEqual(cookie,staleCookie);
+      } else {
+        preview.expireSessionForTest(staleCookie);
+      }
+    } finally { pause.release(); }
+    const stale = await pending;
+    assert.equal(stale.status,action === 'expiry' ? 401 : 200);
+    assert.equal((await stale.json()).status,action === 'expiry' ? 'session-expired' : 'signed-out');
+    assert.equal(stale.headers.get('set-cookie'),null);
+    assert.equal((await request('/api/session')).body.status,
+      action === 'switch' ? 'signed-in' : 'signed-out');
+    if (action === 'switch') {
+      assert.equal((await request('/api/session')).body.displayName,'職員B');
+    }
+  }
 
   // Fetch may rewrite the Host header. Use raw Node HTTP to test host rejection.
   const target=new URL(origin);
