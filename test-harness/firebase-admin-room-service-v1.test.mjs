@@ -46,7 +46,8 @@ test('production adapter rejects demo projects, emulator hosts and mismatched Ad
     {FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099'},
     {FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9001'}
   ])assert.throws(()=>createFirebaseAdminRoomServiceV1({...base,environment}),/configuration rejected/);
-  assert.throws(()=>createFirebaseAdminRoomServiceV1({...base,databaseURL:'http://localhost:9000'}),/configuration rejected/);
+  for(const databaseURL of ['http://localhost:9000','https://127.0.0.2','https://[::1]','https://firebase.local'])
+    assert.throws(()=>createFirebaseAdminRoomServiceV1({...base,databaseURL,app:{options:{projectId:project,databaseURL}}}),/configuration rejected/);
   assert.throws(()=>createFirebaseAdminRoomServiceV1({...base,app:{options:{projectId:'other-project',databaseURL}}}),/configuration rejected/);
   assert.throws(()=>createFirebaseAdminRoomServiceV1({...base,auth:{...auth,app:{}}}),/configuration rejected/);
   assert.throws(()=>createFirebaseAdminRoomServiceV1({...base,database:{...database,app:{}}}),/configuration rejected/);
