@@ -1,0 +1,75 @@
+# Origin production Admin service adapter — runtime-neutral checkpoint
+
+> **Status: isolated code candidate only. Production NO_GO.** No Functions deployment, billing change, production credentials, live Firebase access or Rules changes were made.
+
+## Goal
+
+Prepare a production-capable Firebase Admin service adapter and trusted shared-status entry points without selecting or deploying a billable hosting runtime.
+
+## Implemented
+
+### Firebase Admin room service
+
+Added `security/firebase-admin-room-service-v1.mjs`.
+
+- Accepts an already initialized Admin SDK app, Auth instance and Realtime Database instance. It does not initialize credentials or read a service-account file.
+- Requires an exact non-demo project ID and HTTPS database URL matching the same Admin app.
+- Rejects `demo-*` project IDs, localhost URLs, mismatched app instances and either Firebase Emulator environment variable.
+- Exposes the existing trusted service contract: revoked-token verification, task ID generation, trusted time, approved identity binding lookup, server-side room read and atomic room-root transaction.
+- Restricts all room paths to validated `roomsV2/{roomId}` keys. It does not read or write the legacy `rooms/{roomId}` path.
+- Duplicate display names, unapproved identities and suspended identity records fail closed.
+
+### Production-only shared-status service entry points
+
+Added two trusted server-only entry points to `security/room-promotion-request-v572.mjs`:
+
+- `handleProductionRoomSharedStatusReviewV1`
+- `handleProductionRoomSharedStatusRetirementV1`
+
+They reuse the existing verified password/email identity checks, full-room review, atomic planner, transaction proof and exact historical receipt logic. They reject demo project IDs. The original demo entry points retain their explicit demo-project gate and behavior.
+
+These are service functions, not HTTP endpoints. No browser can invoke them directly.
+
+### Focused test command
+
+Added `test:admin:room-service:v1` to run:
+- `test-harness/firebase-admin-room-service-v1.test.mjs`
+- `test-harness/staged-shared-status-service.test.mjs`
+
+The tests cover project/emulator guards, same-app binding, identity approval and duplicate-name rejection, `roomsV2` path confinement, atomic transaction behavior, and separation between demo and production handler entry points.
+
+**The tests were not executed** under the current regression freeze. No GitHub Actions run was started.
+
+## Deliberately not implemented
+
+- No Firebase Functions dependency, Hosting dependency or new paid runtime.
+- No HTTPS listener, CORS origin allowlist, streaming request parser or production route registration.
+- No live Admin SDK initialization, service account, secret, token, production project lookup or database read.
+- No Firebase Rules change, data migration, backup, deployment or main merge.
+- No public Origin app / Classic app integration. The current main branch still uses the legacy `rooms/{roomId}` path and browser-selected user key.
+
+## Why the release remains blocked
+
+The Admin adapter and trusted handler are only the server-side foundation. The public app still needs a coordinated verified-Auth migration to `roomsV2`, a production HTTP runtime, restrictive production Rules, approved UID mapping, independent recoverable backups and a rollback/cutover procedure.
+
+A standalone shared-status endpoint must not be released while the rest of the board continues to write through the legacy unauthenticated room path.
+
+## Next no-cost engineering step
+
+Implement a runtime-neutral streaming HTTP boundary with:
+- exact POST routes and JSON content type,
+- a bounded streaming body parser,
+- injected allowlisted Origin/CORS policy,
+- bearer-token handling and no-store responses,
+- minimal review projection (count, target label and opaque confirmation only),
+- exact write acknowledgement and indeterminate/lost-ACK handling.
+
+Keep the runtime adapter injectable. Bind it to Cloud Functions or another production host only after the user explicitly approves any billing-plan change and hosting costs.
+
+## Verification record
+
+- Files created/updated: Admin adapter, service boundary tests, package test script, trusted request handler exports and this plan.
+- Test command available: `npm run test:admin:room-service:v1`.
+- Execution status: not run.
+- Production / emulator / live data: no connection made by this checkpoint.
+- Release decision: NO_GO.
