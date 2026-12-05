@@ -23,7 +23,7 @@ function validOrigin(value){
   catch{return false;}
 }
 function validScope(scope,roomId){
-  return scope?.status==='bound'&&typeof scope.uid==='string'&&requestId(scope.uid)&&
+  return (scope?.status===undefined||scope.status==='bound')&&typeof scope.uid==='string'&&requestId(scope.uid)&&
     scope.roomId===roomId&&requestId(scope.roomId)&&typeof scope.displayName==='string'&&
     scope.displayName.length>0&&scope.displayName.length<=64&&scope.displayName===scope.displayName.trim()&&
     ['editor','admin'].includes(scope.role)&&scope.canWriteShared===true;
