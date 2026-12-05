@@ -142,7 +142,8 @@ function inspectTaskStatusSeries(task,id,tasks){
       if(!record(child)||!members.has(links.next)||child.recurringParentId!==key)return null;
     }
     if(rule?.occurrenceDate){
-      const occurrenceSeries=rule.seriesId||series;
+      const parentSeries=links.parent&&own(tasks,links.parent)?taskSeriesId(tasks[links.parent],links.parent):'';
+      const occurrenceSeries=rule.seriesId||series||parentSeries;
       if(occurrenceSeries){
         const occurrenceKey=occurrenceSeries+'|'+rule.occurrenceDate;
         if(occurrences.has(occurrenceKey))return null;
