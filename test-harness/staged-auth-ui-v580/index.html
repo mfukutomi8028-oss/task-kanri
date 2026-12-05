@@ -82,6 +82,27 @@
           <summary>自分のステータス設定</summary>
           <p id="formalStatusSettingsNotice" class="hint" role="status"></p>
           <ol id="formalStatusSettingsList" class="board-preview-list" aria-label="自分のステータス設定"></ol>
+          <div id="formalStatusSettingsEditor" hidden aria-busy="false">
+            <div id="formalStatusSettingsControls" hidden>
+              <label for="formalStatusSettingsName">追加するステータス名</label>
+              <input id="formalStatusSettingsName" type="text" maxlength="20" autocomplete="off" aria-describedby="formalStatusSettingsNameHint" disabled>
+              <p id="formalStatusSettingsNameHint" class="hint">20文字以内。同じ名前や既定のステータス名は追加できません。</p>
+              <div class="actions editor-actions">
+                <button id="formalStatusSettingsAdd" class="secondary" type="button" disabled>追加して保存</button>
+              </div>
+              <label for="formalStatusSettingsSelect">並べ替えるステータス</label>
+              <select id="formalStatusSettingsSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalStatusSettingsUp" type="button" disabled>上へ移動</button>
+                <button id="formalStatusSettingsDown" type="button" disabled>下へ移動</button>
+              </div>
+            </div>
+            <p id="formalStatusSettingsWriteNotice" class="hint" role="status"></p>
+            <div class="actions editor-actions">
+              <button id="formalStatusSettingsRetry" type="button" class="secondary" hidden disabled>同じ操作を再試行</button>
+              <button id="formalStatusSettingsDiscard" type="button" class="text-button" hidden disabled>操作を破棄</button>
+            </div>
+          </div>
           <button id="formalStatusSettingsReload" type="button" class="text-button" disabled>設定を再読み込み</button>
         </details>
         <section id="formalBoardPanel" class="board-preview" hidden aria-labelledby="formalBoardTitle">

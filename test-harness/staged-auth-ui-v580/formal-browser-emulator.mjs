@@ -12,7 +12,7 @@ if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREB
 const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
 let browser,settingsApp,settingsRoot,settingsBefore,diagnosticContext;
 const recentRequests=[];
-const diagnosticPaths=new Set(['/formal/access','/formal/board','/formal/status-settings','/formal/task-edit','/formal/task-lifecycle','/formal/sticky-write','/formal/todo-write','/formal/schedule-write','/formal/knowledge-write','/formal/task-delete-v2']);
+const diagnosticPaths=new Set(['/formal/access','/formal/board','/formal/status-settings','/formal/status-settings-write','/formal/task-edit','/formal/task-lifecycle','/formal/sticky-write','/formal/todo-write','/formal/schedule-write','/formal/knowledge-write','/formal/task-delete-v2']);
 function recordDiagnostic(kind,request,code){
  const path=new URL(request.url()).pathname;
  if(!diagnosticPaths.has(path))return;
@@ -54,6 +54,60 @@ try{
       await expect(el(id)).not.toContainText('Synthetic '+other+' '+kind);
     }
   }
+  // Exercise the real settings controls for both approved roles. The
+  // original synthetic room (including receipts) is restored before the
+  // rest of the authentication and shared board scenarios.
+  async function exerciseSettingsEdit(uid,baseline,label){
+    const root=getDatabase(settingsApp).ref('roomsV2/room-a');
+    const original=(await root.get()).val();
+    const panel=el('formalStatusSettingsPanel');
+    if(await panel.getAttribute('open')===null)await panel.locator('summary').click();
+    const rows=el('formalStatusSettingsList').locator('li'),name=el('formalStatusSettingsName'),select=el('formalStatusSettingsSelect');
+    const submit=async id=>{
+      const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/formal/status-settings-write'&&r.request().method()==='POST',{timeout:15000});
+      await el(id).click();const answer=await response;
+      return {command:answer.request().postDataJSON(),code:answer.status(),answer:await answer.json()};
+    };
+    async function save(id,expected,expectedCommand){
+      const first=await submit(id);
+      assert.equal(first.code,200);assert.equal(first.answer.status,'applied');assert.equal(first.answer.requestId,first.command.requestId);
+      assert.deepEqual({...first.command,requestId:'synthetic'},expectedCommand);
+      const saved=(await root.get()).val();
+      assert.deepEqual(saved.personal[uid].statusSettings,{ownerUid:uid,statuses:expected});
+      assert.equal(saved.operations.personalStatusSettingsWrites[uid][first.command.requestId].kind,first.command.kind);
+      const strip=value=>{const copy=structuredClone(value);delete copy.personal[uid].statusSettings;if(copy.operations){delete copy.operations.personalStatusSettingsWrites;if(!Object.keys(copy.operations).length)delete copy.operations;}return copy;};
+      assert.deepEqual(strip(saved),strip(original));
+      const waitPhase=async()=>{
+        let phase;
+        await expect.poll(async()=>{
+          phase=await page.evaluate(()=>{
+            const get=id=>document.getElementById(id);
+            if(get('privatePanel').hidden||get('formalStatusSettingsPanel').hidden)return 'locked';
+            if(!get('formalStatusSettingsRetry').hidden&&!get('formalStatusSettingsRetry').disabled)return 'uncertain';
+            if(get('formalStatusSettingsWriteNotice').textContent==='\u4fdd\u5b58\u3092\u78ba\u8a8d\u3057\u307e\u3057\u305f\u3002'&&!get('formalStatusSettingsSelect').disabled)return 'confirmed';
+            return 'pending';
+          });return phase;
+        },{timeout:15000}).toMatch(/^(confirmed|uncertain)$/);
+        return phase;
+      };
+      await settleFormalAckReplay({command:first.command,ack:first.answer,waitPhase,retry:()=>submit('formalStatusSettingsRetry'),assertUnchanged:async()=>assert.deepEqual((await root.get()).val(),saved)});
+      await expect(rows).toHaveText(expected,{timeout:15000});await expect(select.locator('option')).toHaveText(expected);
+      assert.deepEqual((await root.get()).val(),saved);
+    }
+    try{
+      await expect(rows).toHaveText(baseline,{timeout:15000});
+      await name.fill(label);
+      const added=[...baseline,label];
+      await save('formalStatusSettingsAdd',added,{kind:'add',requestId:'synthetic',baseline,status:label});
+      await expect(name).toHaveValue('');
+      await select.selectOption(label);
+      const ordered=[...baseline.slice(0,-1),label,baseline.at(-1)];
+      await save('formalStatusSettingsUp',ordered,{kind:'reorder',requestId:'synthetic',baseline:added,statuses:ordered});
+      await expect(select).toHaveValue(label);
+    }finally{await root.set(original);}
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(rows).toHaveText(baseline,{timeout:15000});
+  }
   await page.goto(preview.formalUrl);await authPanel();await expect(el('rememberAccount')).not.toBeChecked();
   await login('alice@example.invalid','Demo-Only-A!580');await bound();await expect(el('displayName')).toHaveText('職員A');
   await sharedLists();
@@ -63,9 +117,11 @@ try{
   await el('formalStatusSettingsPanel').locator('summary').click();
   await expect(el('formalStatusSettingsList').locator('li')).toHaveText(['<b>A waiting</b>','\u5b8c\u4e86'],{timeout:15000});
   await expect(el('formalStatusSettingsList').locator('b')).toHaveCount(0);
+  await exerciseSettingsEdit('alice',['<b>A waiting</b>','\u5b8c\u4e86'],'<i>A extra</i>');
   await page.reload();await bound();await expect(el('displayName')).toHaveText('職員A');
   await preview.setDemoApprovalForTest('alice',false);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();await expect(el('displayName')).toHaveText('-');
-  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders','formalStatusSettingsList','formalStatusSettingsNotice'])await expect(el(id)).toBeEmpty();
+  for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders','formalStatusSettingsList','formalStatusSettingsNotice','formalStatusSettingsWriteNotice','formalStatusSettingsSelect'])await expect(el(id)).toBeEmpty();
+  await expect(el('formalStatusSettingsName')).toHaveValue('');
   await el('lockedSignOut').click();await authPanel();await preview.setDemoApprovalForTest('alice',true);
   await el('formalEmail').fill('alice@example.invalid');await el('requestReset').click();await expect(el('status')).toContainText('登録されている場合',{timeout:15000});
   await preview.setDemoEmailVerifiedForTest('bob',false);await login('bob@example.invalid','Demo-Only-B!580');await expect(el('verificationPanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();
@@ -77,6 +133,9 @@ try{
   await expect(el('formalTodos')).toContainText('Synthetic Bob ToDo');await expect(el('formalTodos')).not.toContainText('Synthetic Alice ToDo');
   await privateLists('Bob','Alice');
   await expect(el('formalStatusSettingsList').locator('li')).toHaveText(['B waiting','\u5b8c\u4e86'],{timeout:15000});
+  await exerciseSettingsEdit('bob',['B waiting','\u5b8c\u4e86'],'B extra');
+  await expect(el('formalTaskStatus')).toBeHidden();
+  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_EDIT_BROWSER_EMULATOR_PASSED: demo only');
   await restoreStatusSettings();
   console.log('FORMAL_ORIGIN_STATUS_SETTINGS_BROWSER_EMULATOR_PASSED: demo only');
   await el('switchAccount').click();await authPanel();await login('alice@example.invalid','Demo-Only-A!580',true);await bound();

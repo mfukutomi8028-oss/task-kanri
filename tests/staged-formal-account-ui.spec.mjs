@@ -959,3 +959,87 @@ test('canonical peer source may be completed without adding its name to private 
  await expect(el(page,'formalTasks')).toContainText('Shared task / '+done);
  await openLifecycleState(page,'task-a');await expect(el(page,'formalEditTaskState').locator('option')).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done]);
 });
+
+test('personal settings editor appends and reorders verified lists, then updates shared task choices',async({page})=>{
+ const done='\u5b8c\u4e86',custom='<b>Review A</b>',base=['Waiting A',done];
+ await page.evaluate(({base,done})=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}});fixture.setStatusSettings('bob',{status:'ok',settings:{statuses:['Peer B',done]}});fixture.setTaskStatusFields({lifecycleStatus:'\u5bfe\u5fdc\u4e2d'});},{base,done});
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ const name=el(page,'formalStatusSettingsName'),select=el(page,'formalStatusSettingsSelect'),rows=el(page,'formalStatusSettingsList').locator('li');
+ await expect(rows).toHaveText(base);await expect(el(page,'formalStatusSettingsUp')).toBeDisabled();
+ await name.fill('waiting a');await expect(el(page,'formalStatusSettingsAdd')).toBeDisabled();
+ await name.fill(custom);await el(page,'formalStatusSettingsAdd').click();
+ await expect(rows).toHaveText([...base,custom]);await expect(name).toHaveValue('');
+ await expect(rows.locator('b')).toHaveCount(0);await expect(select.locator('option')).toHaveText([...base,custom]);
+ await select.selectOption(custom);await expect(el(page,'formalStatusSettingsDown')).toBeDisabled();
+ await el(page,'formalStatusSettingsUp').click();await expect(rows).toHaveText(['Waiting A',custom,done]);await expect(select).toHaveValue(custom);
+ const writes=await page.evaluate(()=>fixture.statusSettingsWrites);
+ expect(writes).toEqual([
+  {uid:'alice',intent:{kind:'add',requestId:'fixture-1',baseline:base,status:custom}},
+  {uid:'alice',intent:{kind:'reorder',requestId:'fixture-2',baseline:[...base,custom],statuses:['Waiting A',custom,done]}}
+ ]);
+ await openLifecycleState(page,'task-a');
+ await expect(el(page,'formalEditTaskState').locator('option')).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done,'Waiting A',custom]);
+ await expect(el(page,'formalTasks')).toHaveText('Shared task / \u5bfe\u5fdc\u4e2d');
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');
+ await expect(rows).toHaveText(['Peer B',done]);await expect(name).toHaveValue('');
+ await name.fill('Viewer extra');await el(page,'formalStatusSettingsAdd').click();await expect(rows).toHaveText(['Peer B',done,'Viewer extra']);
+ await expect(el(page,'formalTaskStatus')).toBeHidden();
+ const final=await page.evaluate(()=>fixture.statusSettingsWrites);
+ expect(final.at(-1)).toEqual({uid:'bob',intent:{kind:'add',requestId:'fixture-3',baseline:['Peer B',done],status:'Viewer extra'}});
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('stale settings refresh without automatic rebasing and missing settings cannot initialize',async({page})=>{
+ const done='\u5b8c\u4e86',base=['Waiting A',done];
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ await expect(el(page,'formalStatusSettingsControls')).toBeHidden();
+ await page.evaluate(base=>fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}}),base);
+ await el(page,'formalStatusSettingsReload').click();
+ await el(page,'formalStatusSettingsName').fill('Draft label');
+ await page.evaluate(({base})=>fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:[...base,'Remote label']}}),{base});
+ await el(page,'formalStatusSettingsAdd').click();
+ await expect(el(page,'formalStatusSettingsWriteNotice')).toContainText('\u8a2d\u5b9a\u304c\u5909\u66f4');
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([...base,'Remote label']);
+ await expect(el(page,'formalStatusSettingsName')).toHaveValue('Draft label');
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(1);
+ await el(page,'formalStatusSettingsAdd').click();
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([...base,'Remote label','Draft label']);
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites.map(x=>x.intent))).toEqual([
+  {kind:'add',requestId:'fixture-1',baseline:base,status:'Draft label'},
+  {kind:'add',requestId:'fixture-2',baseline:[...base,'Remote label'],status:'Draft label'}
+ ]);
+});
+test('committed settings ACK during recheck requires exact manual replay and clears private DOM while locked',async({page})=>{
+ const done='\u5b8c\u4e86',base=['Waiting A',done];
+ await page.evaluate(base=>fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}}),base);
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ await el(page,'formalStatusSettingsName').fill('Late A');await page.evaluate(()=>fixture.pauseStatusWrite());
+ await el(page,'formalStatusSettingsAdd').click();await expect.poll(()=>page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(1);
+ await page.evaluate(()=>{fixture.pauseRead();void fixture.refresh();});await expect(el(page,'privatePanel')).toBeHidden();
+ await expect(el(page,'formalStatusSettingsName')).toHaveValue('');await expect(el(page,'formalStatusSettingsSelect').locator('option')).toHaveCount(0);
+ await page.evaluate(()=>fixture.resumeStatusWrite());await page.evaluate(()=>fixture.resumeRead());await bound(page);
+ await expect(el(page,'formalStatusSettingsRetry')).toBeVisible();await expect(el(page,'formalStatusSettingsAdd')).toBeDisabled();
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([...base,'Late A']);
+ await el(page,'formalStatusSettingsRetry').click();await expect(el(page,'formalStatusSettingsWriteNotice')).toContainText('\u4fdd\u5b58\u3092\u78ba\u8a8d');
+ await expect(el(page,'formalStatusSettingsRetry')).toBeHidden();await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([...base,'Late A']);
+ const writes=await page.evaluate(()=>fixture.statusSettingsWrites);expect(writes).toHaveLength(2);expect(writes[1]).toEqual(writes[0]);
+});
+test('account changes destroy unsaved settings and late ACK cannot affect new owner',async({page})=>{
+ const done='\u5b8c\u4e86',base=['Waiting A',done],peer=['Peer B',done];
+ await page.evaluate(({base,peer})=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}});fixture.setStatusSettings('bob',{status:'ok',settings:{statuses:peer}});},{base,peer});
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ await el(page,'formalStatusSettingsName').fill('Private draft');
+ await page.evaluate(()=>{fixture.pauseRead();void fixture.refresh();});await expect(el(page,'privatePanel')).toBeHidden();
+ await expect(el(page,'formalStatusSettingsName')).toHaveValue('');await page.evaluate(()=>fixture.resumeRead());await bound(page);
+ await expect(el(page,'formalStatusSettingsName')).toHaveValue('Private draft');
+ await page.evaluate(()=>fixture.pauseStatusWrite());await el(page,'formalStatusSettingsAdd').click();
+ await expect.poll(()=>page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(1);
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');
+ await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText(peer);await expect(el(page,'formalStatusSettingsName')).toHaveValue('');
+ await page.evaluate(()=>fixture.resumeStatusWrite());
+ await expect(el(page,'formalStatusSettingsSelect').locator('option')).toHaveText(peer);
+ await expect(el(page,'formalStatusSettingsRetry')).toBeHidden();await expect(el(page,'formalStatusSettingsWriteNotice')).toBeEmpty();
+ await el(page,'formalStatusSettingsName').fill('Bob draft');
+ page.once('dialog',dialog=>dialog.accept());await el(page,'switchAccount').click();
+ await expect(el(page,'authPanel')).toBeVisible();await expect(el(page,'formalStatusSettingsName')).toHaveValue('');
+ await expect(el(page,'formalStatusSettingsSelect').locator('option')).toHaveCount(0);
+});

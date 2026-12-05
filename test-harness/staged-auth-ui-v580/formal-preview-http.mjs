@@ -37,6 +37,7 @@ const assets=new Map([
   ['/formal/','index.html'],['/formal/style.css','style.css'],['/formal/formal-entry.mjs','formal-entry.mjs'],['/formal/formal-ui.mjs','formal-ui.mjs'],
   ['/formal/formal-task-status-label.mjs','formal-task-status-label.mjs'],
   ['/formal/formal-status-settings-reader.mjs','formal-status-settings-reader.mjs'],
+  ['/formal/formal-status-settings-editor.mjs','formal-status-settings-editor.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/formal/formal-knowledge-editor.mjs','formal-knowledge-editor.mjs'],
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
