@@ -1,0 +1,91 @@
+// Production-capable Firebase Admin room adapter.
+// Runtime-agnostic: no Functions/Hosting dependency, deployment or credentials.
+// The caller must initialize Admin SDK with Application Default Credentials and
+// pass the exact production project/database URL. Emulator targets are rejected.
+import {randomUUID} from 'node:crypto';
+
+const projectPattern=/^[a-z0-9][a-z0-9-]{3,99}$/;
+const keyPattern=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const reserved=new Set(['constructor','prototype','__proto__']);
+const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
+  (Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);
+const validKey=value=>typeof value==='string'&&keyPattern.test(value)&&!reserved.has(value);
+
+function validDatabaseUrl(value){
+  try{
+    const url=new URL(value);
+    return url.protocol==='https:'&&Boolean(url.hostname)&&!url.username&&!url.password&&
+      url.pathname==='/'&&!url.search&&!url.hash&&
+      !['localhost','127.0.0.1','::1'].includes(url.hostname.toLowerCase());
+  }catch{return false;}
+}
+function configuredEmulator(environment){
+  return ['FIREBASE_AUTH_EMULATOR_HOST','FIREBASE_DATABASE_EMULATOR_HOST']
+    .some(key=>typeof environment?.[key]==='string'&&environment[key].length>0);
+}
+function roomReference(database,roomId){
+  if(!validKey(roomId))throw new TypeError('Invalid room ID');
+  return database.ref('roomsV2/'+roomId);
+}
+
+/**
+ * Build the trusted Admin SDK service consumed by the existing Auth/session
+ * and room-transaction handlers. No client-controlled project, UID, role or
+ * database path is accepted. This factory does not initialize Admin SDK.
+ */
+export function createFirebaseAdminRoomServiceV1({
+  app,auth,database,expectedProjectId,databaseURL,
+  environment=process.env,now=Date.now,makeId=()=>randomUUID()
+}={}){
+  if(!projectPattern.test(expectedProjectId??'')||expectedProjectId.startsWith('demo-')||
+    !validDatabaseUrl(databaseURL)||app?.options?.projectId!==expectedProjectId||
+    app?.options?.databaseURL!==databaseURL||auth?.app!==app||database?.app!==app||
+    typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||
+    typeof now!=='function'||typeof makeId!=='function'||configuredEmulator(environment)){
+    throw new TypeError('Production Firebase Admin configuration rejected');
+  }
+
+  return Object.freeze({
+    expectedProjectId,
+    verifyIdToken:(token,checkRevoked)=>auth.verifyIdToken(token,checkRevoked),
+    makeTaskId:()=> 'task_'+String(makeId()).replaceAll('-',''),
+    now,
+    // Identity is server-owned. Duplicate legacy display names, suspended
+    // profiles and unapproved users require explicit reconciliation.
+    async readIdentityBinding(roomId,uid){
+      if(!validKey(roomId)||!validKey(uid))return null;
+      const root='roomsV2/'+roomId+'/';
+      const [roleSnapshot,identitySnapshot]=await Promise.all([
+        database.ref(root+'access/members/'+uid).get(),
+        database.ref(root+'internal/identities').get()
+      ]);
+      const role=roleSnapshot?.val?.();
+      const identities=identitySnapshot?.val?.();
+      const profile=record(identities)&&Object.hasOwn(identities,uid)?identities[uid]:null;
+      if(!record(profile)||profile.approved!==true||
+        Object.hasOwn(profile,'suspendedAt')||Object.hasOwn(profile,'suspendedByUid')||
+        typeof profile.displayName!=='string'||!profile.displayName.trim())return null;
+      if(Object.entries(identities).some(([other,value])=>
+        other!==uid&&record(value)&&value.displayName===profile.displayName))return null;
+      return {role,displayName:profile.displayName,approved:true};
+    },
+    async readRoom(roomId){
+      return (await roomReference(database,roomId).get()).val();
+    },
+    async transactRoom(roomId,updateRoom){
+      if(typeof updateRoom!=='function')throw new TypeError('Room transaction callback required');
+      const reference=roomReference(database,roomId);
+      let observer;
+      try{
+        // Keep a warm server read until the Admin SDK transaction completes.
+        await new Promise((resolve,reject)=>{
+          observer=()=>resolve();
+          reference.on('value',observer,reject);
+        });
+        return await reference.transaction(updateRoom,undefined,false);
+      }finally{
+        if(observer)reference.off('value',observer);
+      }
+    }
+  });
+}
