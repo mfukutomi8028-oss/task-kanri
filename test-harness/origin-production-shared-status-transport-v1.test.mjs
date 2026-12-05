@@ -99,7 +99,7 @@ test('changed account after a dispatched write is treated as uncertain',async()=
 
 test('transport requires an HTTPS API origin and valid room identity at construction',()=>{
  const args={auth:{currentUser:user},sdk:{getIdTokenResult(){}},roomId,fetcher:async()=>({})};
- for(const apiBaseUrl of ['http://api.example','https://api.example/path','https://localhost','*'])
+ for(const apiBaseUrl of ['http://api.example','https://api.example/path','https://localhost','https://127.0.0.2','https://[::1]','https://api.local','*'])
   assert.throws(()=>createProductionSharedStatusTransportV1({...args,apiBaseUrl}),/HTTPS API origin/);
  assert.throws(()=>createProductionSharedStatusTransportV1({...args,apiBaseUrl:'https://api.example',roomId:'../room'}),/dependencies required/);
 });
