@@ -2,6 +2,7 @@ import {createStagedBrowserAccountSession} from '../../security/staged-browser-a
 import {taskStates,lifecycleReady,statusTransitionReady,currentTaskStatus,taskTransitionOptions,canSelectTaskTransition,validTaskStatusFields,taskLabel} from './formal-task-status-label.mjs';
 import {createFormalStatusSettingsReader} from './formal-status-settings-reader.mjs';
 import {createFormalStatusSettingsEditor} from './formal-status-settings-editor.mjs';
+import {createFormalSharedStatusRetirement} from './formal-shared-status-retirement.mjs';
 import '../../note-text-format-v671.js';
 import '../../origin-note-editor-v671.js';
 import '../../origin-personal-sticky-v659.js';
@@ -66,8 +67,8 @@ const collections=Object.freeze([
   {key:'inbox',id:'formalInbox',valid:row=>titled(row)&&typeof row.taskId==='string'&&typeof row.read==='boolean',empty:'通知はありません',label:row=>(row.read?'既読 ':'未読 ')+row.title},
   {key:'reminders',id:'formalReminders',valid:row=>Number.isSafeInteger(row?.at)&&row.at>0&&Number.isFinite(new Date(row.at).getTime())&&typeof row.note==='string',empty:'リマインダーはありません',label:(row,taskTitles)=>(taskTitles.get(row.id)??'関連タスク未確認')+' / '+reminderTime.format(row.at)+' JST'+(row.note?' / '+row.note:'')}
 ]);
-export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
-  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalStatusSettingsPanel','formalStatusSettingsNotice','formalStatusSettingsList','formalStatusSettingsReload','formalStatusSettingsEditor','formalStatusSettingsControls','formalStatusSettingsName','formalStatusSettingsAdd','formalStatusSettingsSelect','formalStatusSettingsUp','formalStatusSettingsDown','formalStatusSettingsRenameName','formalStatusSettingsRename','formalStatusSettingsDelete','formalStatusSettingsWriteNotice','formalStatusSettingsRetry','formalStatusSettingsDiscard','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalKnowledgeOpen','formalKnowledgeFields','formalScheduleActions','formalScheduleSelect','formalScheduleEdit','formalScheduleAdd','formalScheduleTaskAdd','formalScheduleTaskFields','formalScheduleFields','formalScheduleStart','formalScheduleEnd','formalScheduleLocation','formalScheduleAssignee','formalScheduleCategory','formalScheduleSummary','formalScheduleAssigneeLabel','formalScheduleAssigneeChoice','formalScheduleCategoryLabel','formalScheduleCategoryChoice','formalScheduleRelationLabel','formalScheduleRelation','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
+export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,reviewSharedStatusRetirement,writeSharedStatusRetirement,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
+  const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalStatusSettingsPanel','formalStatusSettingsNotice','formalStatusSettingsList','formalStatusSettingsReload','formalStatusSettingsEditor','formalStatusSettingsControls','formalStatusSettingsName','formalStatusSettingsAdd','formalStatusSettingsSelect','formalStatusSettingsUp','formalStatusSettingsDown','formalStatusSettingsRenameName','formalStatusSettingsRename','formalStatusSettingsDelete','formalStatusSettingsReplacement','formalStatusSettingsWriteNotice','formalSharedStatusNotice','formalSharedStatusRetry','formalSharedStatusDiscard','formalStatusSettingsRetry','formalStatusSettingsDiscard','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalKnowledgeOpen','formalKnowledgeFields','formalScheduleActions','formalScheduleSelect','formalScheduleEdit','formalScheduleAdd','formalScheduleTaskAdd','formalScheduleTaskFields','formalScheduleFields','formalScheduleStart','formalScheduleEnd','formalScheduleLocation','formalScheduleAssignee','formalScheduleCategory','formalScheduleSummary','formalScheduleAssigneeLabel','formalScheduleAssigneeChoice','formalScheduleCategoryLabel','formalScheduleCategoryChoice','formalScheduleRelationLabel','formalScheduleRelation','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
   if(ids.some(id=>!ui[id]))throw Error('Formal preview markup unavailable');
   for(const [value,label] of Object.entries(stickyColors)){const option=document.createElement('option');option.value=value;option.textContent=label;ui.formalStickyColor.append(option);}
@@ -110,7 +111,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   }
   // Keep the committed list and form drafts separate. The existing scoped
   // reader alone supplies choices; a mutation ACK triggers a fresh read.
+  let statusSettingsView=null;
   const statusSettingsEditor=createFormalStatusSettingsEditor({writeStatusSettings,makeRequestId,reload:()=>void loadStatusSettings(),refreshAuthority:()=>void session.refresh({force:true}),publish(view){
+    statusSettingsView=view;
     const {formalStatusSettingsEditor:panel,formalStatusSettingsControls:controls,formalStatusSettingsName:name,formalStatusSettingsSelect:select,formalStatusSettingsAdd:add,formalStatusSettingsUp:up,formalStatusSettingsDown:down,formalStatusSettingsRenameName:renameName,formalStatusSettingsRename:rename,formalStatusSettingsDelete:remove,formalStatusSettingsWriteNotice:notice,formalStatusSettingsRetry:retry,formalStatusSettingsDiscard:discard}=ui;
     panel.hidden=!view.visible;
     controls.hidden=!view.ready;
@@ -122,20 +125,71 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       for(const value of view.options){const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option);}
     }
     if(select.value!==view.selected)select.value=view.selected;
-    name.disabled=select.disabled=!view.canEdit;
-    add.disabled=!view.canAdd;up.disabled=!view.canUp;down.disabled=!view.canDown;
-    renameName.disabled=!view.canRetire;rename.disabled=!view.canRename;remove.disabled=!view.canDelete;
+    const sharedBusy=sharedStatusRetirement.isBusy();
+    const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function'&&snapshot.status==='bound'&&snapshot.canWriteShared===true&&['editor','admin'].includes(snapshot.role);
+    name.disabled=select.disabled=!view.canEdit||sharedBusy;
+    add.disabled=!view.canAdd||sharedBusy;up.disabled=!view.canUp||sharedBusy;down.disabled=!view.canDown||sharedBusy;
+    const replacement=ui.formalStatusSettingsReplacement.value;
+    const replacementValid=Array.isArray(ownStatusOptions)&&ownStatusOptions.includes(replacement)&&replacement!==view.selected&&replacement!=='完了';
+    renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||(sharedAvailable&&!replacementValid)||sharedBusy;
+    sharedStatusRetirement.select(view.selected);
     retry.hidden=retry.disabled=!view.canRetry;discard.hidden=discard.disabled=!view.canDiscard;
     notice.textContent=({idle:'',saving:'設定を保存しています…',confirmed:'保存を確認しました。',conflict:'設定が変更されたか、入力が拒否されました。最新の一覧を確認してから操作してください。','retirement-conflict':'名称変更・削除は保存されませんでした。共有タスク等で使用中、影響を確認できない、または設定が変更された可能性があります。最新の一覧を確認してください。',uncertain:'保存結果は未確認です。同じ操作IDで再試行するか、操作を破棄して一覧をご確認ください。',discarded:'操作を破棄しました。保存済みの可能性があるため最新の一覧をご確認ください。'})[view.phase];
   }});
+  const sharedStatusRetirement=createFormalSharedStatusRetirement({
+    review:reviewSharedStatusRetirement,write:writeSharedStatusRetirement,makeRequestId,
+    reload:()=>{void loadStatusSettings();void loadBoard();},
+    refreshAuthority:()=>void session.refresh({force:true}),
+    publish(view){
+      const select=ui.formalStatusSettingsReplacement,options=view.replacementOptions??[];
+      if(select.options.length!==options.length||options.some((value,i)=>select.options[i]?.value!==value)){
+        select.replaceChildren();
+        for(const value of options){const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option);}
+      }
+      if(select.value!==view.replacement)select.value=view.replacement;
+      const busy=Boolean(view.busy),settings=statusSettingsView;
+      select.disabled=!view.ready||!options.length||busy||!settings?.canRetire;
+      if(settings){
+        ui.formalStatusSettingsName.disabled=busy||!settings.canEdit;
+        ui.formalStatusSettingsSelect.disabled=busy||!settings.canEdit;
+        ui.formalStatusSettingsAdd.disabled=busy||!settings.canAdd;
+        ui.formalStatusSettingsUp.disabled=busy||!settings.canUp;
+        ui.formalStatusSettingsDown.disabled=busy||!settings.canDown;
+        ui.formalStatusSettingsRenameName.disabled=busy||!settings.canRetire;
+        ui.formalStatusSettingsRename.disabled=busy||!settings.canRename;
+        const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function'&&snapshot.status==='bound'&&snapshot.canWriteShared===true&&['editor','admin'].includes(snapshot.role);
+        ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||(sharedAvailable&&!view.canDelete);
+      }
+      ui.formalSharedStatusRetry.hidden=ui.formalSharedStatusRetry.disabled=!view.canRetry;
+      ui.formalSharedStatusDiscard.hidden=ui.formalSharedStatusDiscard.disabled=!view.canDiscard;
+      ui.formalSharedStatusNotice.textContent=({
+        idle:'',reviewing:'共有タスクでの使用状況を確認しています…',
+        reviewed:'変更内容を確認してください。',
+        saving:'共有タスクと自分のステータス設定を更新しています…',
+        confirmed:'共有タスクと自分のステータス設定の更新を確認しました。',
+        'not-in-use':'共有タスクでは使用されていません。自分の設定のみ変更します。',
+        cancelled:'確認を取り消しました。変更していません。',
+        conflict:'他の操作と競合しました。最新の一覧を読み込んでください。',
+        forbidden:'共有データを変更する権限がありません。',
+        unauthenticated:'本人確認が必要です。再ログインしてください。',
+        'invalid-request':'変更内容を確認してください。',
+        unreviewed:'影響範囲を安全に確認できません。変更していません。',
+        'over-limit':'対象タスクが上限を超えています。変更していません。',
+        unavailable:'使用状況または保存結果を確認できません。',
+        uncertain:'保存結果は未確認です。同じ操作で再試行するか、最新の一覧を確認してください。',
+        discarded:'未確認の操作を破棄しました。保存済みの可能性があるため一覧を再確認してください。'
+      })[view.phase]??'';
+    }
+  });
   // Settings read failure does not clear the shared board or default choices.
   const statusSettingsReader=createFormalStatusSettingsReader({readStatusSettings,publish(state){
     ownStatusOptions=state.status==='ready'?Object.freeze([...state.statuses]):null;
+    sharedStatusRetirement.setStatuses(ownStatusOptions);
     if(state.status==='hidden')syncStatusOptions();
     ui.formalStatusSettingsList.replaceChildren();
     ui.formalStatusSettingsPanel.hidden=state.status==='hidden';
     ui.formalStatusSettingsReload.disabled=state.status==='hidden'||state.status==='loading';
-    ui.formalStatusSettingsNotice.textContent=({hidden:'',loading:'読み込み中…',ready:typeof writeStatusSettings==='function'?'移行済みの設定（追加・並べ替え・未使用の名称変更・削除）':'移行済みの設定（参照のみ）',missing:'移行済みの設定は未登録です。',unavailable:'設定を取得できません。再読み込みしてください。'})[state.status];
+    ui.formalStatusSettingsNotice.textContent=({hidden:'',loading:'読み込み中…',ready:typeof writeStatusSettings==='function'?'移行済みの設定（追加・並べ替え・使用中のタスクも含む名称変更・削除）':'移行済みの設定（参照のみ）',missing:'移行済みの設定は未登録です。',unavailable:'設定を取得できません。再読み込みしてください。'})[state.status];
     if(state.status==='ready')for(const label of state.statuses){
       const item=document.createElement('li');item.textContent=label;ui.formalStatusSettingsList.append(item);
     }
@@ -146,7 +200,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const scope=snapshot;
     return statusSettingsReader.load(scope,()=>!disposed&&snapshot===scope);
   }
-  function clearPrivate(){ui.draft.value='';clearPassword();statusSettingsEditor.clear();statusSettingsReader.clear();clearBoard();clearEditor();}
+  function clearPrivate(){ui.draft.value='';clearPassword();statusSettingsEditor.clear();statusSettingsReader.clear();sharedStatusRetirement.clear();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
   const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy&&!canvasSession;
   const validBoardProjection=(data,scope)=>sameScope(data,scope)&&collections.every(({key,valid,limit=500})=>
@@ -781,7 +835,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     // Keep only in-memory selection IDs during a transient recheck; the
     // private DOM and reads are still invalidated, and a new scope never inherits them.
     const keepSelections=next.status==='bound'?sameScope(selectionScope,next):next.reason==='checking';
-    revision++;statusSettingsEditor.setScope(next);statusSettingsReader.clear();clearBoard(keepCanvas,keepSelections);snapshot=next;
+    revision++;statusSettingsEditor.setScope(next);statusSettingsReader.clear();clearBoard(keepCanvas,keepSelections);snapshot=next;sharedStatusRetirement.setScope(next);
     if(next.status==='bound')selectionScope=next;
     if((next.status!=='bound'&&next.reason!=='checking')||(editor&&next.status==='bound'&&!sameScope(editor.scope,next)))clearEditor();
     if(next.status==='bound'){
@@ -810,7 +864,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   function focusLogin(){if(!ui.authPanel.hidden)ui.formalEmail.focus();}
   function leave(switching=false){
     if(busy||disposed)return;
-    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor||statusSettingsEditor.hasChanges()||canvasSession?.view?.hasPending())&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
+    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor||statusSettingsEditor.hasChanges()||sharedStatusRetirement.hasPending()||canvasSession?.view?.hasPending())&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
     clearPrivate();ui.formalEmail.value='';ui.rememberAccount.checked=false;
     void run(()=>session.signOut(),result=>{
       if(result.status==='signed-out'&&snapshot.reason==='signed-out'){
@@ -818,6 +872,38 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         queueMicrotask(focusLogin);
       }
     });
+  }
+  async function handleSharedStatusRetirement(kind){
+    const selected=ui.formalStatusSettingsSelect.value;
+    if(busy||snapshot.status!=='bound'||!selected||taskStates.includes(selected)||!ownStatusOptions)return;
+    const privateFallback=async()=>{
+      if(kind==='rename'){await statusSettingsEditor.rename();return;}
+      if(window.confirm('ステータス「'+selected+'」を自分の設定から削除しますか？共有タスクで使用中の場合は削除できません。'))
+        await statusSettingsEditor.deleteSelected(selected);
+    };
+    if(typeof reviewSharedStatusRetirement!=='function'||typeof writeSharedStatusRetirement!=='function'||
+      snapshot.canWriteShared!==true||!['editor','admin'].includes(snapshot.role)){
+      await privateFallback();return;
+    }
+    sharedStatusRetirement.setScope(snapshot);
+    sharedStatusRetirement.setStatuses(ownStatusOptions);
+    sharedStatusRetirement.select(selected);
+    sharedStatusRetirement.setReplacement(kind==='rename'?ui.formalStatusSettingsRenameName.value:ui.formalStatusSettingsReplacement.value);
+    const reviewed=kind==='rename'
+      ?await sharedStatusRetirement.beginRename()
+      :await sharedStatusRetirement.beginDelete();
+    if(reviewed.status==='not-in-use'){await privateFallback();return;}
+    if(reviewed.status!=='reviewed'){
+      if(['forbidden','unauthenticated'].includes(reviewed.status))void session.refresh({force:true});
+      return;
+    }
+    const target=reviewed.targetStatus;
+    const message=kind==='rename'
+      ?reviewed.count+'件の共有タスクで「'+selected+'」が使用されています。\n\n共有タスクの状態と自分のステータス設定を「'+target+'」へ変更します。\n\nタスクの他の情報と履歴は保持し、他の利用者の個人設定は変更しません。続行しますか？'
+      :reviewed.count+'件の共有タスクで「'+selected+'」が使用されています。\n\n共有タスクの状態を「'+target+'」へ移行し、自分のステータス設定から「'+selected+'」を削除します。\n\nタスクの他の情報と履歴は保持し、他の利用者の個人設定は変更しません。続行しますか？';
+    if(!window.confirm(message)){await sharedStatusRetirement.confirm(false);return;}
+    const outcome=await sharedStatusRetirement.confirm(true);
+    if(['forbidden','unauthenticated'].includes(outcome.status))void session.refresh({force:true});
   }
   on(ui.authForm,'submit',event=>{
     event.preventDefault();if(busy||!loginReasons.has(snapshot.reason))return;
@@ -866,14 +952,13 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   on(ui.formalStatusSettingsSelect,'change',()=>statusSettingsEditor.select(ui.formalStatusSettingsSelect.value));
   on(ui.formalStatusSettingsUp,'click',()=>void statusSettingsEditor.move('up'));
   on(ui.formalStatusSettingsDown,'click',()=>void statusSettingsEditor.move('down'));
-  on(ui.formalStatusSettingsRenameName,'input',()=>statusSettingsEditor.setRenameDraft(ui.formalStatusSettingsRenameName.value));
-  on(ui.formalStatusSettingsRenameName,'keydown',event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void statusSettingsEditor.rename();}});
-  on(ui.formalStatusSettingsRename,'click',()=>void statusSettingsEditor.rename());
-  on(ui.formalStatusSettingsDelete,'click',()=>{
-    if(ui.formalStatusSettingsDelete.disabled)return;
-    const label=ui.formalStatusSettingsSelect.value;
-    if(label&&window.confirm('自分の設定から「'+label+'」を削除しますか？\n共有タスク等で使用中の場合や影響を確認できない場合は削除されません。'))void statusSettingsEditor.deleteSelected(label);
-  });
+  on(ui.formalStatusSettingsRenameName,'input',()=>{statusSettingsEditor.setRenameDraft(ui.formalStatusSettingsRenameName.value);sharedStatusRetirement.setReplacement(ui.formalStatusSettingsRenameName.value);});
+  on(ui.formalStatusSettingsReplacement,'change',()=>sharedStatusRetirement.setReplacement(ui.formalStatusSettingsReplacement.value));
+  on(ui.formalStatusSettingsRenameName,'keydown',event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void handleSharedStatusRetirement('rename');}});
+  on(ui.formalStatusSettingsRename,'click',()=>void handleSharedStatusRetirement('rename'));
+  on(ui.formalStatusSettingsDelete,'click',()=>{if(!ui.formalStatusSettingsDelete.disabled)void handleSharedStatusRetirement('delete');});
+  on(ui.formalSharedStatusRetry,'click',()=>void sharedStatusRetirement.retry());
+  on(ui.formalSharedStatusDiscard,'click',()=>{if(window.confirm('共有変更の保存結果は未確認です。操作を破棄して最新の一覧を読み込みますか？'))sharedStatusRetirement.discard();});
   on(ui.formalStatusSettingsRetry,'click',()=>void statusSettingsEditor.retry());
   on(ui.formalStatusSettingsDiscard,'click',()=>{if(window.confirm('保存済みの可能性があります。未確認の操作を破棄し、最新の一覧を読み込みますか？'))statusSettingsEditor.discard();});
   on(ui.formalStickyCanvasOpen,'click',openCanvas);

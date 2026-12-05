@@ -98,13 +98,20 @@
               </div>
               <label for="formalStatusSettingsRenameName">変更後の名称</label>
               <input id="formalStatusSettingsRenameName" type="text" maxlength="20" autocomplete="off" aria-describedby="formalStatusSettingsRetireHint" disabled>
-              <p id="formalStatusSettingsRetireHint" class="hint">既定のステータスは変更・削除できません。共有タスク等で使用中の場合や影響を確認できない場合、名称変更・削除は保存されません。</p>
+              <label for="formalStatusSettingsReplacement">削除時の移行先</label>
+              <select id="formalStatusSettingsReplacement" disabled></select>
+              <p id="formalStatusSettingsRetireHint" class="hint">既定のステータスは変更・削除できません。使用中の名称を変更・削除する場合は、対象タスクを一括変更する内容を確認してから保存します。</p>
               <div class="actions editor-actions">
                 <button id="formalStatusSettingsRename" type="button" class="secondary" disabled>名称を変更</button>
                 <button id="formalStatusSettingsDelete" type="button" class="text-button" aria-describedby="formalStatusSettingsRetireHint" disabled>選択した名称を削除</button>
               </div>
             </div>
             <p id="formalStatusSettingsWriteNotice" class="hint" role="status"></p>
+            <p id="formalSharedStatusNotice" class="hint" role="status"></p>
+            <div class="actions editor-actions">
+              <button id="formalSharedStatusRetry" type="button" class="secondary" hidden disabled>共有変更を同じ操作で再試行</button>
+              <button id="formalSharedStatusDiscard" type="button" class="text-button" hidden disabled>共有変更の未確認操作を破棄</button>
+            </div>
             <div class="actions editor-actions">
               <button id="formalStatusSettingsRetry" type="button" class="secondary" hidden disabled>同じ操作を再試行</button>
               <button id="formalStatusSettingsDiscard" type="button" class="text-button" hidden disabled>操作を破棄</button>

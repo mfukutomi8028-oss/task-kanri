@@ -9,7 +9,7 @@ import {startStagedAuthPreviewV580} from './server.mjs';
 import {verifyFormalKnowledgeTransaction,verifyFormalKnowledgeHttp} from './formal-knowledge-transaction-emulator.mjs';
 import {verifyFormalSharedStatusTransaction} from './formal-shared-status-transaction-emulator.mjs';
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local demo emulators required');
-const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
+const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true,sharedStatusPreview:true});
 const app=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-write-test');
 const room=getDatabase(app).ref('roomsV2/room-a'),service=createDemoAdminServiceV573(app);
 const read=async path=>(await room.child(path).get()).val();
@@ -746,6 +746,45 @@ try{
  assert.equal(await read('shared/tasks/'+lifecycleKey),null);
  assert.equal(await read('operations/taskLifecycleTombstones/'+lifecycleKey),3);
  assert.deepEqual(await read('shared'),sharedBefore);assert.deepEqual(await read('personal'),personalBefore);
+ // Exercise the shared-status review and retirement over the authenticated
+ // loopback HTTP boundary. The complete room and affected task IDs stay server-side.
+ {
+  const original=(await room.get()).val(),done='\u5b8c\u4e86',open='\u672a\u7740\u624b';
+  const source='Shared HTTP A',renamed='Shared HTTP B',replacement='HTTP Replace 1205';
+  const baseline=[open,source,replacement,done];
+  const row=title=>({title,description:'Preserve task body',status:source,revision:1,recurrence:'none',completedAt:0,completedMemo:'',history:[{text:'Preserve prior history',createdAt:1}]});
+  const rename={kind:'rename-shared',requestId:'sharedHttpRenameA',baseline,status:source,nextStatus:renamed};
+  try{
+   await room.child('shared/tasks').set({statusHttpA:row('Synthetic shared task A'),statusHttpB:row('Synthetic shared task B')});
+   await room.child('personal/alice/statusSettings').set({ownerUid:'alice',statuses:baseline});
+   const before=(await room.get()).val();
+   const review=await send('shared-status-review',alice,rename,200);
+   assert.deepEqual(Object.keys(review).sort(),['confirmation','count','status','targetStatus']);
+   assert.equal(review.status,'ready');assert.equal(review.count,2);assert.equal(review.targetStatus,renamed);
+   assert.match(review.confirmation,/^[0-9a-f]{64}$/);assert.deepEqual((await room.get()).val(),before);
+   const command={...rename,confirmation:review.confirmation};
+   assert.deepEqual(await send('shared-status-retirement',alice,command,200),{status:'applied',requestId:rename.requestId,count:2});
+   const renamedRoom=(await room.get()).val();
+   assert.deepEqual(renamedRoom.personal.alice.statusSettings,{ownerUid:'alice',statuses:[open,renamed,replacement,done]});
+   for(const id of ['statusHttpA','statusHttpB']){assert.equal(renamedRoom.shared.tasks[id].status,renamed);assert.equal(renamedRoom.shared.tasks[id].revision,2);}
+   assert.deepEqual(await send('shared-status-retirement',alice,command,200),{status:'already-applied',requestId:rename.requestId,count:2});
+   assert.deepEqual((await room.get()).val(),renamedRoom);
+   const unused={kind:'rename-shared',requestId:'sharedHttpUnused',baseline:[open,renamed,replacement,done],status:replacement,nextStatus:'Unused HTTP'};
+   assert.deepEqual(await send('shared-status-review',alice,unused,200),{status:'not-in-use'});
+   const remove={kind:'delete-shared',requestId:'sharedHttpDeleteA',baseline:[open,renamed,replacement,done],status:renamed,replacementStatus:open};
+   const deleteReview=await send('shared-status-review',alice,remove,200);
+   assert.equal(deleteReview.status,'ready');assert.equal(deleteReview.count,2);assert.equal(deleteReview.targetStatus,open);
+   const deleteCommand={...remove,confirmation:deleteReview.confirmation};
+   assert.deepEqual(await send('shared-status-retirement',alice,deleteCommand,200),{status:'applied',requestId:remove.requestId,count:2});
+   const deletedRoom=(await room.get()).val();
+   assert.deepEqual(deletedRoom.personal.alice.statusSettings,{ownerUid:'alice',statuses:[open,replacement,done]});
+   for(const id of ['statusHttpA','statusHttpB']){assert.equal(deletedRoom.shared.tasks[id].status,open);assert.equal(deletedRoom.shared.tasks[id].revision,3);}
+   assert.deepEqual(await send('shared-status-retirement',alice,deleteCommand,200),{status:'already-applied',requestId:remove.requestId,count:2});
+   assert.deepEqual((await room.get()).val(),deletedRoom);
+  }finally{await room.set(original);}
+  assert.deepEqual((await room.get()).val(),original);
+  console.log('FORMAL_ORIGIN_SHARED_STATUS_HTTP_PASSED: demo only');
+ }
  // Exercise the internal knowledge/mixed write boundary in its own demo room.
  await verifyFormalSharedStatusTransaction({app,service,alice,bob});
  await verifyFormalKnowledgeTransaction({app,service,alice,bob});

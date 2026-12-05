@@ -12,6 +12,8 @@ import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanD
 import {validStagedKnowledgeIntent} from '../../security/staged-knowledge-contract.mjs';
 import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from '../../security/staged-knowledge-lifecycle.mjs';
 import {validFormalMixedReviewIntent,projectFormalKnowledgeAck,projectFormalMixedDeleteAck} from './formal-knowledge-http-contract.mjs';
+import {parseStagedSharedStatusRetirement} from '../../security/staged-shared-status-review.mjs';
+import {validStagedSharedStatusWriteIntent} from '../../security/staged-shared-status-write.mjs';
 const writeBodyLimit=16384;
 // Knowledge text may exceed 16 KiB in UTF-8; retain the trusted service cap.
 const knowledgeWriteBodyLimit=131072;
@@ -38,6 +40,7 @@ const assets=new Map([
   ['/formal/formal-task-status-label.mjs','formal-task-status-label.mjs'],
   ['/formal/formal-status-settings-reader.mjs','formal-status-settings-reader.mjs'],
   ['/formal/formal-status-settings-editor.mjs','formal-status-settings-editor.mjs'],
+  ['/formal/formal-shared-status-retirement.mjs','formal-shared-status-retirement.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/formal/formal-knowledge-editor.mjs','formal-knowledge-editor.mjs'],
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
@@ -241,6 +244,8 @@ async function readFormalBoard(authorizationHeader,inspect,readCollection,now,kn
 // and recheck current authorization/revision in the room transaction itself.
 const writePaths=new Set(['/formal/task-edit','/formal/todo-write','/formal/task-lifecycle','/formal/sticky-write','/formal/schedule-write','/formal/status-settings-write']);
 const knowledgeWritePaths=new Set(['/formal/knowledge-write','/formal/task-delete-v2']);
+const sharedStatusWritePath='/formal/shared-status-retirement';
+const sharedStatusReviewPath='/formal/shared-status-review';
 const uncertain=()=>json(503,{status:'indeterminate',retrySameRequestId:true});
 const writeErrors=new Map([['invalid-request',400],['unauthenticated',401],['forbidden',403],['conflict',409],['unavailable',503]]);
 async function readWriteIntent(contentType,bodyStream,limit=writeBodyLimit,expandedCommand){
@@ -360,18 +365,18 @@ async function readFormalKnowledgeDetail({authorizationHeader,hasBody,contentTyp
   if(result.status!=='ok')return json(503,{status:'unavailable'});
   return json(200,{status:'ok',scope,detail:result.detail});
 }
-async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,writeKnowledge,writeMixedDeletion,writeStatusSettings}){
+async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,writeKnowledge,writeMixedDeletion,writeStatusSettings,writeSharedStatus}){
   const edit=pathname==='/formal/task-edit',lifecycle=pathname==='/formal/task-lifecycle',task=edit||lifecycle;
   const sticky=pathname==='/formal/sticky-write',schedule=pathname==='/formal/schedule-write',settingsWrite=pathname==='/formal/status-settings-write';
-  const knowledge=pathname==='/formal/knowledge-write',mixed=pathname==='/formal/task-delete-v2';
-  const writer=settingsWrite?writeStatusSettings:knowledge?writeKnowledge:mixed?writeMixedDeletion:edit?writeTask:lifecycle?writeLifecycle:sticky?writeSticky:schedule?writeSchedule:writeTodo;
+  const knowledge=pathname==='/formal/knowledge-write',mixed=pathname==='/formal/task-delete-v2',sharedStatusWrite=pathname===sharedStatusWritePath;
+  const writer=sharedStatusWrite?writeSharedStatus:settingsWrite?writeStatusSettings:knowledge?writeKnowledge:mixed?writeMixedDeletion:edit?writeTask:lifecycle?writeLifecycle:sticky?writeSticky:schedule?writeSchedule:writeTodo;
   if(typeof writer!=='function')return json(503,{status:'unavailable'});
-  const intent=hasBody?await readWriteIntent(contentType,bodyStream,settingsWrite?statusSettingsWriteBodyLimit:knowledge?knowledgeWriteBodyLimit:sticky?stickyWriteBodyLimit:lifecycle?compositeWriteBodyLimit:writeBodyLimit,
+  const intent=hasBody?await readWriteIntent(contentType,bodyStream,sharedStatusWrite?131072:settingsWrite?statusSettingsWriteBodyLimit:knowledge?knowledgeWriteBodyLimit:sticky?stickyWriteBodyLimit:lifecycle?compositeWriteBodyLimit:writeBodyLimit,
     lifecycle?value=>value.kind==='create-from-schedule':undefined):null;
-  if(!intent||(settingsWrite&&!validPersonalStatusSettingsIntent(intent))||(lifecycle&&!validStagedTaskLifecycleIntent(intent))||(schedule&&!validStagedScheduleIntent(intent))||(knowledge&&!validStagedKnowledgeIntent(intent))||(mixed&&!validStagedTaskDeletionV2Intent(intent)))return json(400,{status:'invalid-request'});
+  if(!intent||(settingsWrite&&!validPersonalStatusSettingsIntent(intent))||(sharedStatusWrite&&!validStagedSharedStatusWriteIntent(intent))||(lifecycle&&!validStagedTaskLifecycleIntent(intent))||(schedule&&!validStagedScheduleIntent(intent))||(knowledge&&!validStagedKnowledgeIntent(intent))||(mixed&&!validStagedTaskDeletionV2Intent(intent)))return json(400,{status:'invalid-request'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
-  if((task||schedule||knowledge||mixed)&&!scope.canWriteShared)return json(403,{status:'forbidden'});
+  if((task||schedule||knowledge||mixed||sharedStatusWrite)&&!scope.canWriteShared)return json(403,{status:'forbidden'});
   // From invocation onward a thrown error can mean a lost post-commit ACK.
   // Never return a different request ID or imply that the mutation rolled back.
   try{
@@ -379,8 +384,13 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
     if(!plain(result))return uncertain();
     if(writeErrors.has(result.status))return json(writeErrors.get(result.status),{status:result.status});
     if(![edit?'updated':'applied','already-applied'].includes(result.status))return uncertain();
-    if(knowledge||mixed||settingsWrite){
-      const ack=settingsWrite?projectPersonalStatusSettingsWriteAck(intent,result):knowledge?projectFormalKnowledgeAck(intent,result,scope):projectFormalMixedDeleteAck(intent,result);
+    if(knowledge||mixed||settingsWrite||sharedStatusWrite){
+      const sharedAck=plain(result)&&Reflect.ownKeys(result).length===3&&
+        ['status','requestId','count'].every(key=>Object.hasOwn(result,key))&&
+        ['applied','already-applied'].includes(result.status)&&result.requestId===intent.requestId&&
+        Number.isSafeInteger(result.count)&&result.count>=1&&result.count<=50
+        ?{status:result.status,requestId:result.requestId,count:result.count}:null;
+      const ack=sharedStatusWrite?sharedAck:settingsWrite?projectPersonalStatusSettingsWriteAck(intent,result):knowledge?projectFormalKnowledgeAck(intent,result,scope):projectFormalMixedDeleteAck(intent,result);
       if(!ack)return uncertain();
       const current=boardScope(await inspect(authorizationHeader));
       if(!current||Object.keys(scope).some(key=>scope[key]!==current[key]))return uncertain();
@@ -416,7 +426,36 @@ async function writeFormalBoard({pathname,authorizationHeader,hasBody,contentTyp
       ...(composite?{scheduleId:result.scheduleId,scheduleRevision:result.scheduleRevision}:{})});
   }catch{return uncertain();}
 }
-export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,readScheduleSettings,readScheduleDeletionRoom,now=Date.now,knowledgePreview=false,writeKnowledge,writeMixedDeletion,writeStatusSettings}){
+// Shared-status review is an internal server operation. The browser receives
+// only the count, target label and opaque confirmation; task IDs and the room
+// snapshot never cross this boundary.
+async function readFormalSharedStatusReview({authorizationHeader,hasBody,contentType,bodyStream},{inspect,reviewSharedStatus}){
+  const intent=hasBody?await readWriteIntent(contentType,bodyStream,131072):null;
+  const parsed=parseStagedSharedStatusRetirement(intent);
+  if(!parsed)return json(400,{status:'invalid-request'});
+  const first=await inspect(authorizationHeader),scope=boardScope(first);
+  if(!scope)return deniedAuthority(first);
+  if(!scope.canWriteShared)return json(403,{status:'forbidden'});
+  if(typeof reviewSharedStatus!=='function')return json(503,{status:'unavailable'});
+  const result=await reviewSharedStatus({authorizationHeader,roomId:scope.roomId,intent});
+  const last=await inspect(authorizationHeader),current=boardScope(last);
+  if(!current)return deniedAuthority(last);
+  if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
+  if(plain(result)&&Reflect.ownKeys(result).length===1&&result.status==='not-in-use')return json(200,{status:'not-in-use'});
+  if(plain(result)&&Reflect.ownKeys(result).length===5&&
+    ['status','count','targetStatus','affected','confirmation'].every(key=>Object.hasOwn(result,key))&&
+    result.status==='ready'&&Number.isSafeInteger(result.count)&&result.count>=1&&result.count<=50&&
+    result.targetStatus===parsed.targetStatus&&typeof result.confirmation==='string'&&/^[0-9a-f]{64}$/.test(result.confirmation)&&
+    Array.isArray(result.affected)&&Reflect.ownKeys(result.affected).length===result.affected.length+1&&
+    result.affected.length===result.count&&result.affected.every(row=>plain(row)&&Reflect.ownKeys(row).length===2&&
+      Object.hasOwn(row,'taskKey')&&Object.hasOwn(row,'expectedRevision')&&recordKey(row.taskKey)&&
+      Number.isSafeInteger(row.expectedRevision)&&row.expectedRevision>=0))
+    return json(200,{status:'ready',count:result.count,targetStatus:result.targetStatus,confirmation:result.confirmation});
+  if(plain(result)&&Reflect.ownKeys(result).length===1&&writeErrors.has(result.status))return json(writeErrors.get(result.status),{status:result.status});
+  if(plain(result)&&Reflect.ownKeys(result).length===1&&['unreviewed','over-limit'].includes(result.status))return json(409,{status:result.status});
+  return json(503,{status:'unavailable'});
+}
+export async function dispatchFormalPreviewRequest({method,pathname,origin,originHeader,authorizationHeader,hasBody=false,contentType,bodyStream},{inspect,readAsset=textAsset,readCollection,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,readScheduleSettings,readScheduleDeletionRoom,now=Date.now,knowledgePreview=false,sharedStatusPreview=false,writeKnowledge,writeMixedDeletion,writeStatusSettings,reviewSharedStatus,writeSharedStatus}){
   if(!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(origin))throw Error('Local preview origin required');
   if(method==='GET'&&assets.has(pathname)){
     const name=assets.get(pathname);let body=readAsset(name);
@@ -427,13 +466,16 @@ export async function dispatchFormalPreviewRequest({method,pathname,origin,origi
     }
     return response(200,body,name==='index.html'?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');
   }
-  const newWrite=knowledgePreview===true&&knowledgeWritePaths.has(pathname),newReview=knowledgePreview===true&&pathname==='/formal/task-delete-review-v2',newDetail=knowledgePreview===true&&pathname==='/formal/knowledge-detail';
-  if(method!=='POST'||(!newWrite&&!newReview&&!newDetail&&!['/formal/access','/formal/board','/formal/status-settings','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review','/formal/task-delete-review',...writePaths].includes(pathname)))return null;
+  const newWrite=knowledgePreview===true&&knowledgeWritePaths.has(pathname)||sharedStatusPreview===true&&pathname===sharedStatusWritePath;
+  const newReview=knowledgePreview===true&&pathname==='/formal/task-delete-review-v2',newDetail=knowledgePreview===true&&pathname==='/formal/knowledge-detail';
+  const newSharedStatusReview=sharedStatusPreview===true&&pathname===sharedStatusReviewPath;
+  if(method!=='POST'||(!newWrite&&!newReview&&!newDetail&&!newSharedStatusReview&&!['/formal/access','/formal/board','/formal/status-settings','/formal/schedule-options','/formal/schedule-review','/formal/schedule-delete-review','/formal/task-delete-review',...writePaths].includes(pathname)))return null;
   if(originHeader!==origin)return json(403,{status:'forbidden'});
-  if(hasBody&&!newWrite&&!newReview&&!newDetail&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review'&&pathname!=='/formal/task-delete-review')return json(400,{status:'invalid-request'});
+  if(hasBody&&!newWrite&&!newReview&&!newDetail&&!newSharedStatusReview&&!writePaths.has(pathname)&&pathname!=='/formal/schedule-review'&&pathname!=='/formal/schedule-delete-review'&&pathname!=='/formal/task-delete-review')return json(400,{status:'invalid-request'});
   if(typeof authorizationHeader!=='string'||!/^Bearer \S{1,16384}$/.test(authorizationHeader))return json(401,{status:'unauthenticated'});
   try{
-    if(newWrite||writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,writeKnowledge,writeMixedDeletion,writeStatusSettings});
+    if(newWrite||writePaths.has(pathname))return await writeFormalBoard({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,writeTask,writeTodo,writeLifecycle,writeSticky,writeSchedule,writeKnowledge,writeMixedDeletion,writeStatusSettings,writeSharedStatus});
+    if(newSharedStatusReview)return await readFormalSharedStatusReview({authorizationHeader,hasBody,contentType,bodyStream},{inspect,reviewSharedStatus});
     if(newDetail)return await readFormalKnowledgeDetail({authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom});
     if(newReview||pathname==='/formal/task-delete-review')return await readFormalTaskDeletion({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readScheduleDeletionRoom,now});
     if(pathname==='/formal/schedule-options'||pathname==='/formal/schedule-review'||pathname==='/formal/schedule-delete-review')return await readFormalSchedule({pathname,authorizationHeader,hasBody,contentType,bodyStream},{inspect,readCollection,readScheduleSettings,readScheduleDeletionRoom});

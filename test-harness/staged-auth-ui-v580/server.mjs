@@ -12,7 +12,7 @@ import {
 } from '../../security/firebase-admin-staging-v573.mjs';
 import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
 import { dispatchFormalPreviewRequest } from './formal-preview-http.mjs';
-import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2, handlePersonalStatusSettingsWrite } from '../../security/room-promotion-request-v572.mjs';
+import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2, handlePersonalStatusSettingsWrite, handleRoomSharedStatusReview, handleRoomSharedStatusRetirement } from '../../security/room-promotion-request-v572.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -127,10 +127,11 @@ async function seedDemo(app,formalMode) {
  * tokens remain server-side; the browser only receives a SameSite HttpOnly
  * cookie and the approved display name / role.
  */
-export async function startStagedAuthPreviewV580({formalMode=false,knowledgePreview=false}={}) {
+export async function startStagedAuthPreviewV580({formalMode=false,knowledgePreview=false,sharedStatusPreview=false}={}) {
   requireDemoEmulators();
   if(typeof formalMode!=='boolean')throw new TypeError('Explicit formal preview mode required');
   if(typeof knowledgePreview!=='boolean'||(knowledgePreview&&!formalMode))throw new TypeError('Explicit formal knowledge preview mode required');
+  if(typeof sharedStatusPreview!=='boolean'||(sharedStatusPreview&&!formalMode))throw new TypeError('Explicit formal shared-status preview mode required');
   const app = initializeApp({
     projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573
   }, 'v580-auth-preview-' + (++instanceNumber));
@@ -272,8 +273,11 @@ export async function startStagedAuthPreviewV580({formalMode=false,knowledgePrev
             writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
             writeSchedule:request=>handleRoomScheduleWrite(request,service),
             knowledgePreview,
+            sharedStatusPreview,
             writeKnowledge:request=>handleRoomKnowledgeWrite(request,service),
             writeMixedDeletion:request=>handleRoomTaskDeletionV2(request,service),
+            reviewSharedStatus:request=>handleRoomSharedStatusReview(request,service),
+            writeSharedStatus:request=>handleRoomSharedStatusRetirement(request,service),
             async readScheduleDeletionRoom(roomId){
               // Explicitly selected demo-room deletion review only. The complete
               // room is needed for dependency checks; never return it to clients
