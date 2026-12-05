@@ -1,8 +1,9 @@
-// Browser-safe production transport for authenticated board reads and shared-status operations.
+// Browser-safe production transport for authenticated board reads and mutations.
 // No storage, cookies, automatic retry or client-side shared-task authority.
 import {
   validStatusSettingsList,stagedTaskDefaultStatuses,
-  validStagedTaskTransitionStatus,sameStagedTaskStatus,projectTaskStatusFields
+  validStagedTaskTransitionStatus,sameStagedTaskStatus,projectTaskStatusFields,
+  validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck
 } from './security/staged-status-settings-contract.mjs';
 
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
@@ -149,6 +150,84 @@ function checkedWrite(responseStatus,body,intent){
   return uncertain();
 }
 
+// Browser-side wire validation is not write authority. Semantic validation,
+// ownership and concurrency remain with the existing trusted server planners.
+const boardWrites=Object.freeze({
+  'task-edit':{key:'taskKey',shared:true},
+  'task-lifecycle':{key:'taskKey',shared:true,prefix:'formalTask_',scoped:true},
+  'schedule-write':{key:'scheduleId',shared:true,prefix:'formalSchedule_',scoped:true},
+  'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
+  'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
+  'status-settings-write':{key:'requestId',shared:false}
+});
+const commandBase=['kind','requestId'];
+const scheduleFields=['title','startAt','endAt','location','memo'];
+const existingFields=key=>[key,'expectedRevision'];
+function validBoardWriteIntent(route,intent){
+  if(!Object.hasOwn(boardWrites,route)||!recordBody(intent)||!requestId(intent.requestId))return false;
+  if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
+  const spec=boardWrites[route],kind=intent.kind;
+  if(route==='task-edit')return exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+  if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
+  if(route==='sticky-write'){
+    if(kind==='create')return exact(intent,[...commandBase,'page'])&&integer(intent.page,1,5);
+    if(!id(intent.noteId))return false;
+    if(kind==='delete')return exact(intent,[...commandBase,'noteId','expectedRevisions'])&&exact(intent.expectedRevisions,['content','appearance','layout','mobile'])&&Object.values(intent.expectedRevisions).every(revision);
+    if(kind==='update')return exact(intent,[...commandBase,...existingFields(spec.key),'field','values'])&&revision(intent.expectedRevision)&&['content','appearance','layout','mobile'].includes(intent.field)&&recordBody(intent.values);
+    return kind==='move'&&exact(intent,[...commandBase,...existingFields(spec.key),'direction','expectedLayoutRevision'])&&revision(intent.expectedRevision)&&revision(intent.expectedLayoutRevision)&&['up','down'].includes(intent.direction);
+  }
+  const creating=kind==='create',base=creating?commandBase:[...commandBase,...existingFields(spec.key)];
+  if(!creating&&(!id(intent[spec.key])||!revision(intent.expectedRevision)))return false;
+  if(route==='task-lifecycle'){
+    if(kind==='create')return exact(intent,[...base,'title','description'])&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+    if(kind==='status')return exact(intent,[...base,'status','completedMemo'])&&validStagedTaskTransitionStatus(intent.status)&&typeof intent.completedMemo==='string';
+    return kind==='delete'&&shape(intent,base,['scheduleUnlinkApproval'])&&(!Object.hasOwn(intent,'scheduleUnlinkApproval')||typeof intent.scheduleUnlinkApproval==='string'&&/^[0-9a-f]{64}$/.test(intent.scheduleUnlinkApproval));
+  }
+  if(route==='schedule-write'){
+    if(kind==='delete')return exact(intent,base);
+    return ['create','update'].includes(kind)&&shape(intent,[...base,...scheduleFields],['assignment','relation','overlapApproval']);
+  }
+  if(route==='todo-write'){
+    if(kind==='delete')return exact(intent,base);
+    if(kind==='reorder'){
+      const move=Object.hasOwn(intent,'targetId')?['targetId','after']:['direction'];
+      const segment=Object.hasOwn(intent,'segment')||Object.hasOwn(intent,'day')?['segment','day']:[];
+      return exact(intent,[...base,...move,'baseline',...segment])&&Array.isArray(intent.baseline);
+    }
+    return ['create','update'].includes(kind)&&exact(intent,[...base,'text','memo','completed'])&&text(intent.text,100)&&!!intent.text.trim()&&text(intent.memo,1000)&&typeof intent.completed==='boolean';
+  }
+  return false;
+}
+function snapshotBoardWrite(route,intent,roomId){
+  try{
+    if(!validBoardWriteIntent(route,intent))return null;
+    const encoded=JSON.stringify(intent);
+    const large=route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&intent.kind==='create-from-schedule';
+    const copy=JSON.parse(encoded),encoder=new TextEncoder();
+    if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
+    return validBoardWriteIntent(route,copy)?copy:null;
+  }catch{return null;}
+}
+const digestHex=async value=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),byte=>byte.toString(16).padStart(2,'0')).join('');
+async function expectedBoardWriteId(route,intent,scope){
+  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule');
+  return creating?spec.prefix+await digestHex(spec.scoped?JSON.stringify([scope.uid,intent.requestId]):intent.requestId):intent[spec.key];
+}
+function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
+  const errors=writeCodes.get(responseStatus);
+  if(errors?.has(body?.status)&&exact(body,['status']))return body;
+  if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
+  if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
+  const spec=boardWrites[route];
+  if(body[spec.key]!==expectedId||!id(expectedId))return uncertain();
+  if(route==='sticky-write')return exact(body,['status','noteId'])?body:uncertain();
+  const composite=route==='task-lifecycle'&&intent.kind==='create-from-schedule';
+  const expectedRevision=route!=='task-edit'&&(intent.kind==='create'||composite)?1:intent.expectedRevision+1;
+  if(!Number.isSafeInteger(expectedRevision)||body.revision!==expectedRevision)return uncertain();
+  if(composite)return exact(body,['status','taskKey','revision','scheduleId','scheduleRevision'])&&body.scheduleId===intent.scheduleId&&body.scheduleRevision===intent.expectedScheduleRevision+1?body:uncertain();
+  return exact(body,['status',spec.key,'revision'])?body:uncertain();
+}
+
 export function createProductionSharedStatusTransportV1({
   auth,sdk,guard={isPending:()=>false},roomId,apiBaseUrl,fetcher=globalThis.fetch
 }={}){
@@ -260,5 +339,25 @@ export function createProductionSharedStatusTransportV1({
       return checkedWrite(result.status,result.body,intent);
     }catch{return dispatched?uncertain():unavailable();}
   }
-  return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,reviewSharedStatusRetirement:review,writeSharedStatusRetirement:write});
+  async function writeBoard(scope,route,intent,isCurrent){
+    let dispatched=false;
+    try{
+      if(!Object.hasOwn(boardWrites,route)||typeof isCurrent!=='function'||!isCurrent()||!validScope(scope,roomId)||
+        (boardWrites[route].shared&&!writableScope(scope,roomId)))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      intent=snapshotBoardWrite(route,intent,roomId);if(!intent)return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const expectedId=route==='status-settings-write'?intent.requestId:await expectedBoardWriteId(route,intent,scope);
+      if(!isCurrent()||userFor(scope)!==user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      dispatched=true;
+      const result=await post('/api/v1/board/'+route,token,intent);
+      if(!isCurrent()||userFor(scope)!==user)return uncertain();
+      return checkedBoardWrite(route,intent,expectedId,result.status,result.body);
+    }catch{return dispatched?uncertain():unavailable();}
+  }
+  return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,writeBoard,
+    writeStatusSettings:(scope,intent,isCurrent)=>writeBoard(scope,'status-settings-write',intent,isCurrent),
+    reviewSharedStatusRetirement:review,writeSharedStatusRetirement:write});
 }

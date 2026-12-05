@@ -107,3 +107,7 @@ The production browser transport now supports the three authenticated read contr
 ## Authenticated board-write candidate (2026-12-05)
 
 The first six reviewed mutation families now have a host-neutral trusted gateway behind explicit opt-in flags. Eight new gateway tests passed locally; the actual HTTP/planner integration test is prepared but unexecuted. Continue with browser-side write transport and schedule/task review contracts. Knowledge and mixed-deletion production routes remain separate work. No public app, hosting/billing, Rules, data migration or deployment change. Production NO_GO remains in force.
+
+## Browser mutation transport checkpoint (2026-12-05)
+
+The six existing candidate write routes now have a compatible authenticated browser transport. New isolated synthetic transport checks: 10/10 passed; syntax checked. Full board integration, schedule/task impact reviews, knowledge/mixed deletion, production hosting and migration remain pending. No regression or production changes; the rollout stays NO_GO.

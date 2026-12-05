@@ -129,3 +129,18 @@ Goal: reuse the reviewed transaction planners for six board mutation families ra
 - Remaining work includes browser mutation methods and review/read endpoints required by schedule/composite/deletion operations. The six routes are candidate contracts, not a complete production UI.
 
 Verification: new gateway-only synthetic tests passed 8/8 and the gateway passed Node syntax checking. The exact locally tested source/test blobs are `8887b2a92ea2d94de46585f11eae08182b0ce904` and `e9a9e71ceb0331cf96d4d01c4080aceeafd5366d`. The added HTTP/real-planner fixture test is not executed: the full repository cannot be cloned in this environment (GitHub DNS failure). Commands: `npm run test:production:board-write-gateway:v1` and `npm run test:production:board-write-http:v1`. No regression suite, manual Actions dispatch, Firebase Emulator, real production Auth/RTDB or independent review completed. Release remains NO_GO.
+
+## Authenticated browser mutation transport (2026-12-05)
+
+Extended the existing production browser transport in `origin-production-shared-status-transport-v1.mjs`, without adding another Auth/session or HTTP client:
+
+- Exposes `writeBoard(scope,route,intent,isCurrent)` and `writeStatusSettings(scope,intent,isCurrent)` matching the isolated UI callback interfaces.
+- All six reviewed write routes are fixed and known; commands are snapshotted before asynchronous work, root fields and critical IDs/revisions are checked, and both intent and HTTP envelope sizes are bounded. The existing trusted server validators remain the final authority on command semantics and nested payloads.
+- Shared task/schedule writes require editor/admin scope; viewers may submit own ToDo, sticky and status preference writes.
+- Uses the same verified Firebase credential, room/user fence, no-store HTTPS POST and generation checks as the existing read transport. No client-selected identity, raw database path, cookies or automatic retry.
+- Exact acknowledgements are tied to deterministic create IDs or existing record IDs and revisions, including the linked schedule revision for composite task creation. Status-setting ACK validation reuses the existing browser-safe contract. Lost/malformed ACKs or changes after dispatch remain indeterminate and require the same request ID for replay.
+- The server-side receipt validation remains separate during the regression freeze. The public UI and legacy persistence paths are not switched to the new transport.
+
+Verification: new synthetic browser transport tests failed before implementation (missing write methods), then passed 10/10. Node syntax check passed. Locally verified Git blobs: `4493e56e826625743276293cc424f820f323c9ca` (transport) and `5d89cce373d54beca57eff9cc8e788845efd0464` (tests). Command: `npm run test:production:board-write-transport:v1`. No regression tests, Actions dispatch, real Firebase, production UI or integrated HTTP/browser test. Independent review is pending.
+
+Next: connect schedule options/overlap/deletion and task deletion impact review to authenticated read APIs and browser callbacks. Knowledge and mixed deletion remain separate work. Keep all production deployment, billing, Rules and migration gates blocked until separately approved and verified.
