@@ -103,3 +103,7 @@ The shared server projection and scoped read gateway now prepare authenticated a
 ## Browser read transport candidate (2026-12-05)
 
 The production browser transport now supports the three authenticated read contracts and the existing session/UI adapters forward their current-generation checks. Ten new focused synthetic tests passed locally; the full production/UI/Firebase Emulator integration is unexecuted. No actual host, public entry point, runtime configuration, credentials or live data were connected. Proceed with the authenticated mutation contract expansion on this draft branch, retaining the no-cost/no-deploy constraint and the production NO_GO gate.
+
+## Authenticated board-write candidate (2026-12-05)
+
+The first six reviewed mutation families now have a host-neutral trusted gateway behind explicit opt-in flags. Eight new gateway tests passed locally; the actual HTTP/planner integration test is prepared but unexecuted. Continue with browser-side write transport and schedule/task review contracts. Knowledge and mixed-deletion production routes remain separate work. No public app, hosting/billing, Rules, data migration or deployment change. Production NO_GO remains in force.

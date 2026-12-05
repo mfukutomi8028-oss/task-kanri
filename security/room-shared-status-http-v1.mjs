@@ -1,12 +1,48 @@
-// Runtime-neutral HTTPS boundary for production shared-status operations and opt-in board reads.
+// Runtime-neutral HTTPS boundary for production shared-status and opt-in board reads/writes.
 // The hosting runtime supplies a Node IncomingMessage/ServerResponse pair.
 // No Functions import, credential initialization, deployment or live access.
 import {
   handleProductionRoomSharedStatusReviewV1,
-  handleProductionRoomSharedStatusRetirementV1
+  handleProductionRoomSharedStatusRetirementV1,
+  handleRoomTaskEditV578,handleRoomTaskLifecycle,handleRoomScheduleWrite,
+  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite
 } from './room-promotion-request-v572.mjs';
 
 import {handleProductionBoardReadV1,supportsProductionBoardReadsV1} from './production-board-read-v1.mjs';
+import {createProductionBoardWriteGatewayV1} from './production-board-write-gateway-v1.mjs';
+import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
+import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
+import {validStagedTaskLifecycleIntent} from './staged-task-lifecycle.mjs';
+import {validStagedScheduleIntent} from './staged-schedule-write.mjs';
+import {validPersonalTodoIntent} from './staged-personal-todo-write.mjs';
+import {validPersonalStickyIntent} from './staged-personal-sticky-write.mjs';
+import {validPersonalStatusSettingsIntent} from './staged-status-settings-contract.mjs';
+
+const boardWritePaths=new Map([
+  ['/api/v1/board/task-edit','task-edit'],
+  ['/api/v1/board/task-lifecycle','task-lifecycle'],
+  ['/api/v1/board/schedule-write','schedule-write'],
+  ['/api/v1/board/todo-write','todo-write'],
+  ['/api/v1/board/sticky-write','sticky-write'],
+  ['/api/v1/board/status-settings-write','status-settings-write']
+]);
+// Bind the already reviewed validators and transaction handlers at the trusted
+// host boundary. No generic planner, UID, role or database path is selectable
+// from a browser request.
+function createBoardWriter(service){
+  const bind=(validate,writer)=>({validate,write:request=>writer(request,service)});
+  return createProductionBoardWriteGatewayV1({
+    inspect:request=>inspectApprovedAccount(request,service),
+    contracts:{
+      'task-edit':bind(validTaskEditCommandV578,handleRoomTaskEditV578),
+      'task-lifecycle':bind(validStagedTaskLifecycleIntent,handleRoomTaskLifecycle),
+      'schedule-write':bind(validStagedScheduleIntent,handleRoomScheduleWrite),
+      'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
+      'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),
+      'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite)
+    }
+  });
+}
 
 const boardReadPaths=new Map([
   ['/api/v1/board/access','access'],
@@ -114,15 +150,18 @@ function validProductionService(service){
 }
 
 /**
- * Create a Node-compatible handler for shared-status routes and opt-in board reads.
+ * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
   if(typeof enableBoardReads!=='boolean'||(enableBoardReads&&!supportsProductionBoardReadsV1(service)))
     throw new TypeError('Explicit trusted board-read configuration required');
+  if(typeof enableBoardWrites!=='boolean'||(enableBoardWrites&&!enableBoardReads))
+    throw new TypeError('Board writes require explicitly enabled board reads');
+  const boardWriter=enableBoardWrites?createBoardWriter(service):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -134,8 +173,9 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
     const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
+    const mutationOperation=boardWriter?boardWritePaths.get(path):undefined;
     if(request.url!==path){send(response,400,{status:'invalid-request'});return true;}
-    if(path!==reviewPath&&path!==writePath&&!boardOperation){send(response,404,{status:'not-found'});return true;}
+    if(path!==reviewPath&&path!==writePath&&!boardOperation&&!mutationOperation){send(response,404,{status:'not-found'});return true;}
     const origin=request.headers?.origin;
     if(typeof origin!=='string'||!origins.has(origin)){send(response,403,{status:'forbidden'});return true;}
 
@@ -184,6 +224,11 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
 
     if(boardOperation){
       const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service);
+      send(response,result.code,result.body,origin);
+      return true;
+    }
+    if(mutationOperation){
+      const result=await boardWriter(mutationOperation,{authorizationHeader,roomId:body.roomId,intent:body.intent});
       send(response,result.code,result.body,origin);
       return true;
     }
