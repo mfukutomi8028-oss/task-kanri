@@ -6,6 +6,7 @@ import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {DEMO_PROJECT_V573,DEMO_DB_URL_V573} from '../../security/firebase-admin-staging-v573.mjs';
 import {startStagedAuthPreviewV580} from './server.mjs';
+import {settleFormalAckReplay} from './formal-ack-replay.mjs';
 
 if(process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9001'||DEMO_PROJECT_V573!=='demo-task-kanri-v568')throw Error('Local emulator required');
 const preview=await startStagedAuthPreviewV580({formalMode:true,knowledgePreview:true});
@@ -118,6 +119,22 @@ try{
   // Keep these mutations last so previous read-only scenarios retain fixtures.
   await loginAs(reopened,'alice@example.invalid','Demo-Only-A!580');
   const edit=id=>reopened.locator('#'+id);
+  // A board read may expose the durable mutation before the editor has
+  // accepted its ACK. Only a closed editor with a ready list is confirmed.
+  async function waitReplayPhase(selectId){
+    let phase;
+    await expect.poll(async()=>{
+      phase=await reopened.evaluate(id=>{
+        const get=key=>document.getElementById(key);
+        if(get('privatePanel').hidden||get('formalBoardPanel').hidden)return 'locked';
+        if(get('formalEditForm').hidden)return get(id).disabled?'list-disabled':'confirmed';
+        const save=get('formalEditSave');
+        return save.textContent==='\u540c\u3058\u64cd\u4f5c\u3092\u518d\u8a66\u884c'&&!save.disabled?'uncertain':'editor-open';
+      },selectId);
+      return phase;
+    },{timeout:15000}).toMatch(/^(confirmed|uncertain)$/);
+    return phase;
+  }
   await edit('formalTaskSelect').selectOption('sample');await edit('formalTaskEdit').click();
   await expect(edit('formalEditDetail')).toHaveValue('Synthetic existing task body');
   await edit('formalEditText').fill('Synthetic edited task');await edit('formalEditSave').click();
@@ -268,10 +285,21 @@ try{
         assert.equal(saved.dueDate,'2026-12-03');assert.equal(saved.dueTime,'09:00');assert.deepEqual(saved.tags,['予定関連','Synthetic tag']);
         assert.equal(saved.checklist[0].done,true);assert.equal(saved.checklist.length,4);assert.equal(source.relatedTaskId,taskId);assert.equal(source.revision,changed.revision+1);
         assert.deepEqual(beforeRetry.shared.tasks.sample,compositeBrowserBefore.shared.tasks.sample);assert.deepEqual(beforeRetry.personal,compositeBrowserBefore.personal);
-        await expect(edit('formalEditSave')).toBeEnabled({timeout:15000});await edit('formalEditSave').click();
-        await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
-        assert.equal(commands.length,2);assert.deepEqual(commands[1],commands[0]);assert.deepEqual(answers[1],{code:200,answer:{...answers[0].answer,status:'already-applied'}});
+        const retries=await settleFormalAckReplay({
+          command:commands[0],ack:answers[0].answer,
+          waitPhase:()=>waitReplayPhase('formalScheduleSelect'),
+          retry:async()=>{
+            const index=commands.length;
+            const response=reopened.waitForResponse(r=>new URL(r.url()).pathname==='/formal/task-lifecycle'&&r.request().method()==='POST',{timeout:15000});
+            await edit('formalEditSave').click();await response;
+            assert.equal(commands.length,index+1);assert.equal(answers.length,index+1);
+            return {...answers[index],command:commands[index]};
+          },
+          assertUnchanged:async()=>assert.deepEqual((await scheduleRoom.get()).val(),beforeRetry)
+        });
+        assert.ok(retries>=1);assert.equal(commands.length,1+retries);
         assert.deepEqual((await scheduleRoom.get()).val(),beforeRetry);
+        await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
         await expect(edit('formalTasks')).toContainText('Synthetic preparation task',{timeout:15000});await expect(edit('formalScheduleTaskAdd')).toBeDisabled();
         console.log('FORMAL_ORIGIN_SCHEDULE_TASK_CREATE_BROWSER_EMULATOR_PASSED: demo only');
       }finally{await reopened.unroute(routeName,loseCompositeAck);}
@@ -572,9 +600,92 @@ try{
   await edit('formalEditDetail').fill('Synthetic mobile peer');await edit('formalEditSave').click();
   const stickyRows=edit('formalStickyNotes').locator('li');await expect(stickyRows).toHaveText(['Synthetic Bob note','Synthetic browser sticky','Synthetic mobile peer'],{timeout:15000});
   await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await expect(edit('formalStickyMoveUp')).toBeDisabled();await expect(edit('formalStickyMoveDown')).toBeEnabled();
-  await edit('formalStickyMoveDown').click();await expect(stickyRows).toHaveText(['Synthetic Bob note','Synthetic mobile peer','Synthetic browser sticky'],{timeout:15000});
+  async function moveSelectedSticky(direction,expectedRows,{overlap=false}={}){
+    const id=await edit('formalStickySelect').inputValue();
+    assert.ok(id);
+    const routeName='**/formal/sticky-write',accessName='**/formal/access',commands=[],answers=[];
+    const moveApp=initializeApp({projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573},'formal-browser-sticky-move-test');
+    const moveRoom=getDatabase(moveApp).ref('roomsV2/room-a');
+    let releaseAccess,releaseAck,holdAccess=false,heldAccess=0;
+    const accessGate=new Promise(resolve=>{releaseAccess=resolve;});
+    const ackGate=new Promise(resolve=>{releaseAck=resolve;});
+    const matching=request=>{
+      if(new URL(request.url()).pathname!=='/formal/sticky-write'||request.method()!=='POST')return false;
+      try{const command=request.postDataJSON();return command?.kind==='move'&&command.noteId===id;}catch{return false;}
+    };
+    const capture=async route=>{
+      if(!matching(route.request()))return route.continue();
+      commands.push(route.request().postDataJSON());
+      const response=await route.fetch({maxRedirects:0,timeout:5000});
+      answers.push({code:response.status(),answer:await response.json()});
+      if(overlap&&commands.length===1)await ackGate;
+      await route.fulfill({response});
+    };
+    const hold=async route=>{
+      if(holdAccess){heldAccess++;await accessGate;}
+      await route.continue();
+    };
+    try{
+      await reopened.route(routeName,capture);
+      if(overlap)await reopened.route(accessName,hold);
+      const before=(await moveRoom.get()).val();
+      const firstResponse=reopened.waitForResponse(r=>matching(r.request()),{timeout:15000});
+      await edit(direction==='up'?'formalStickyMoveUp':'formalStickyMoveDown').click();
+      await expect.poll(()=>answers.length,{timeout:5000}).toBe(1);
+      assert.equal(commands.length,1);
+      assert.equal(commands[0].direction,direction);
+      assert.deepEqual(answers[0],{code:200,answer:{status:'applied',noteId:id}});
+      const saved=(await moveRoom.get()).val(),previous=before.personal.bob.stickyNotes[id],next=saved.personal.bob.stickyNotes[id];
+      assert.equal(next.mobile.revision,previous.mobile.revision+1);
+      assert.deepEqual(next.layout,previous.layout);assert.deepEqual(next.content,previous.content);assert.deepEqual(next.appearance,previous.appearance);
+      assert.deepEqual(saved.shared,before.shared);assert.deepEqual(saved.personal.alice,before.personal.alice);
+      const marker=saved.operations.personalStickyWrites.bob[commands[0].requestId];
+      assert.equal(marker.kind,'move');assert.equal(marker.noteId,id);
+      if(overlap){
+        // The write really committed. Keep its actual HTTP 200 response on
+        // hold while an independently requested authority check locks the
+        // UI. Deliver the old ACK during checking, not after a new binding.
+        assert.equal(await reopened.evaluate(()=>document.hidden),false);
+        holdAccess=true;
+        await reopened.evaluate(()=>window.dispatchEvent(new Event('focus')));
+        await expect(edit('privatePanel')).toBeHidden({timeout:5000});
+        await expect(edit('formalStickySelect').locator('option')).toHaveCount(0);
+        await expect.poll(()=>heldAccess,{timeout:5000}).toBeGreaterThan(0);
+        releaseAck();await firstResponse;
+        await expect(edit('formalEditStatus')).toContainText('\u672a\u78ba\u8a8d',{timeout:5000});
+        holdAccess=false;releaseAccess();
+        assert.equal(await waitReplayPhase('formalStickySelect'),'uncertain');
+        await expect(edit('formalStickySelect')).toBeDisabled();
+        await expect(stickyRows).toHaveText(expectedRows,{timeout:15000});
+      }else await firstResponse;
+      const retries=await settleFormalAckReplay({
+        command:commands[0],ack:answers[0].answer,waitPhase:()=>waitReplayPhase('formalStickySelect'),
+        retry:async()=>{
+          const index=commands.length;
+          const response=reopened.waitForResponse(r=>matching(r.request()),{timeout:15000});
+          await edit('formalEditSave').click();await response;
+          assert.equal(commands.length,index+1);assert.equal(answers.length,index+1);
+          return {...answers[index],command:commands[index]};
+        },
+        assertUnchanged:async()=>assert.deepEqual((await moveRoom.get()).val(),saved)
+      });
+      if(overlap)assert.ok(retries>=1);
+      assert.equal(commands.length,1+retries);
+      assert.deepEqual((await moveRoom.get()).val(),saved);
+      await expect(edit('formalEditForm')).toBeHidden({timeout:15000});
+      await expect(stickyRows).toHaveText(expectedRows,{timeout:15000});
+      await expect(edit('formalStickySelect')).toBeEnabled({timeout:15000});
+      await expect(edit('formalStickySelect')).toHaveValue(id);
+      if(overlap)console.log('FORMAL_ORIGIN_STICKY_MOVE_RECHECK_REPLAY_PASSED: demo only');
+    }finally{
+      holdAccess=false;releaseAccess();releaseAck();
+      try{await reopened.unroute(routeName,capture);if(overlap)await reopened.unroute(accessName,hold);}
+      finally{await deleteApp(moveApp);}
+    }
+  }
+  await moveSelectedSticky('down',['Synthetic Bob note','Synthetic mobile peer','Synthetic browser sticky']);
   await expect(edit('formalStickySelect').locator('option:checked')).toHaveText('Synthetic browser sticky');await expect(edit('formalStickyMoveDown')).toBeDisabled();
-  await edit('formalStickyMoveUp').click();await expect(stickyRows).toHaveText(['Synthetic Bob note','Synthetic browser sticky','Synthetic mobile peer'],{timeout:15000});
+  await moveSelectedSticky('up',['Synthetic Bob note','Synthetic browser sticky','Synthetic mobile peer'],{overlap:true});
   await edit('formalBoardReload').click();await edit('formalStickySelect').selectOption({label:'Synthetic browser sticky'});await edit('formalStickyAppearance').click();await expect(edit('formalStickyColor')).toHaveValue('peach');
   // The list may be refreshed while a mutation ACK is still unresolved.
   // Never interpret list disappearance alone as a confirmed deletion. Capture

@@ -872,3 +872,29 @@ test('late settings reply after account switch or authority loss cannot restore 
  await expect(el(page,'privatePanel')).toBeHidden();await expect(el(page,'formalStatusSettingsPanel')).toBeHidden();
  await expect(el(page,'formalStatusSettingsList')).toBeEmpty();await expect(el(page,'formalStatusSettingsNotice')).toBeEmpty();
 });
+
+test('sticky move committed during a locked recheck retains the exact uncertain operation until manual replay',async({page})=>{
+ await page.evaluate(()=>{fixture.seedStickyEditors();fixture.seedStickyPeers();});
+ await login(page);await bound(page);
+ await el(page,'formalStickySelect').selectOption('note-alice');
+ await page.evaluate(()=>fixture.pauseWrite());
+ await el(page,'formalStickyMoveDown').click();
+ await expect.poll(()=>page.evaluate(()=>fixture.writes.length)).toBe(1);
+ await page.evaluate(()=>{fixture.pauseRead();void fixture.refresh();});
+ await expect(el(page,'privatePanel')).toBeHidden();
+ await expect(el(page,'formalStickySelect').locator('option')).toHaveCount(0);
+ await page.evaluate(()=>fixture.resumeWrite());
+ await expect(el(page,'formalEditStatus')).toContainText('\u672a\u78ba\u8a8d');
+ await page.evaluate(()=>fixture.resumeRead());await bound(page);
+ await expect(el(page,'formalStickyNotes').locator('li')).toHaveText(['Peer note','Hello!','Legacy note']);
+ await expect(el(page,'formalStickySelect')).toBeDisabled();
+ await expect(el(page,'formalEditSave')).toHaveText('\u540c\u3058\u64cd\u4f5c\u3092\u518d\u8a66\u884c');
+ await el(page,'formalEditSave').click();
+ await expect(el(page,'formalEditForm')).toBeHidden();
+ await expect(el(page,'formalStickySelect')).toHaveValue('note-alice');
+ await expect(el(page,'formalStickySelect')).toBeEnabled();
+ await expect(el(page,'formalStickyNotes').locator('li')).toHaveText(['Peer note','Hello!','Legacy note']);
+ const writes=await page.evaluate(()=>fixture.writes);
+ expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+ expect(writes[0].intent).toEqual({kind:'move',requestId:'fixture-1',noteId:'note-alice',direction:'down',expectedRevision:5,expectedLayoutRevision:4});
+});
