@@ -85,7 +85,7 @@ test('room reads and writes are restricted to one validated roomsV2 root transac
   assert.deepEqual(result.snapshot.val(),store['roomsV2/room-a']);
   assert.equal(paths.every(path=>path.startsWith('roomsV2/room-a')),true);
   assert.equal(paths.some(path=>path.startsWith('rooms/')),false);
-  assert.throws(()=>service.readRoom('../other'),/Invalid room ID/);
+  await assert.rejects(()=>service.readRoom('../other'),/Invalid room ID/);
   await assert.rejects(()=>service.transactRoom('room-a',null),/callback required/);
 });
 
