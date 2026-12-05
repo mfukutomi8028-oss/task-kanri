@@ -903,7 +903,6 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       :reviewed.count+'件の共有タスクで「'+selected+'」が使用されています。\n\n共有タスクの状態を「'+target+'」へ移行し、自分のステータス設定から「'+selected+'」を削除します。\n\nタスクの他の情報と履歴は保持します。続行しますか？';
     if(!window.confirm(message)){await sharedStatusRetirement.confirm(false);return;}
     const outcome=await sharedStatusRetirement.confirm(true);
-    if(outcome.status==='confirmed')void loadBoard();
     if(['forbidden','unauthenticated'].includes(outcome.status))void session.refresh({force:true});
   }
   on(ui.authForm,'submit',event=>{
