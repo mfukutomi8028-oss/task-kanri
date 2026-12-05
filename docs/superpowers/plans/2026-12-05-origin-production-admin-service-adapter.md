@@ -93,3 +93,13 @@ Keep the runtime adapter injectable. Bind it to Cloud Functions or another produ
 - Execution status: not run.
 - Production / emulator / live data: no connection made by this checkpoint.
 - Release decision: NO_GO.
+
+## Authenticated board read foundation (2026-12-05)
+
+Reused the isolated preview's existing board and private status-settings projection in `security/formal-board-read-v1.mjs`. The preview delegates to the same implementation; public app.js and legacy paths remain unchanged. The browser status-label helper re-exports the shared status projection without duplicating it.
+
+The production Admin adapter now exposes a scoped leaf-read method. The trusted request handler derives room membership and UID from verified password/email Auth and server-owned approval, constructs only reviewed shared and own-private leaf paths, and repeats identity inspection before returning protected records. The path fence independently rejects other rooms, other users, parent/internal paths and unreviewed collections.
+
+The host-neutral HTTP handler accepts three read routes only with explicit trusted `enableBoardReads: true`: `/api/v1/board/access`, `/api/v1/board/read` and `/api/v1/board/status-settings`. Their request body contains only roomId; browser-supplied UID, role and paths are rejected. No route is registered or enabled in production.
+
+Local targeted path-fence test: 3 passed (new component only). The full read integration test file is prepared but not executed because the repository cannot be cloned into the local execution environment (GitHub DNS resolution failed). No regression/Actions or production access. Run `npm run test:production:board-read:v1` at the later approved verification gate. Read projection reuse and write operation coverage still require an integrated candidate review; the board is not ready for cutover.

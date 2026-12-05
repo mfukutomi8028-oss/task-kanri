@@ -3,6 +3,7 @@
 // The caller must initialize Admin SDK with Application Default Credentials and
 // pass the exact production project/database URL. Emulator targets are rejected.
 import {randomUUID} from 'node:crypto';
+import {validProductionBoardReadPath} from './production-board-read-path-v1.mjs';
 
 const projectPattern=/^[a-z0-9][a-z0-9-]{3,99}$/;
 const keyPattern=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
@@ -72,6 +73,12 @@ export function createFirebaseAdminRoomServiceV1({
       if(Object.entries(identities).some(([other,value])=>
         other!==uid&&record(value)&&value.displayName===profile.displayName))return null;
       return {role,displayName:profile.displayName,approved:true};
+    },
+    // Browser-facing board reads are limited to reviewed leaves of the
+    // authenticated session. Room-root reads are reserved for trusted reviews.
+    async readBoardCollection(path,scope){
+      if(!validProductionBoardReadPath(path,scope))throw new TypeError('Board read path outside verified scope');
+      return (await database.ref(path).get()).val();
     },
     async readRoom(roomId){
       return (await roomReference(database,roomId).get()).val();

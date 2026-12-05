@@ -1,4 +1,4 @@
-// Runtime-neutral HTTPS boundary for production shared-status operations.
+// Runtime-neutral HTTPS boundary for production shared-status operations and opt-in board reads.
 // The hosting runtime supplies a Node IncomingMessage/ServerResponse pair.
 // No Functions import, credential initialization, deployment or live access.
 import {
@@ -6,6 +6,13 @@ import {
   handleProductionRoomSharedStatusRetirementV1
 } from './room-promotion-request-v572.mjs';
 
+import {handleProductionBoardReadV1,supportsProductionBoardReadsV1} from './production-board-read-v1.mjs';
+
+const boardReadPaths=new Map([
+  ['/api/v1/board/access','access'],
+  ['/api/v1/board/read','board'],
+  ['/api/v1/board/status-settings','status-settings']
+]);
 const reviewPath='/api/v1/shared-status/review';
 const writePath='/api/v1/shared-status/retire';
 const bodyLimit=131072;
@@ -107,13 +114,15 @@ function validProductionService(service){
 }
 
 /**
- * Create a Node-compatible handler for two production-only shared-status routes.
+ * Create a Node-compatible handler for shared-status routes and opt-in board reads.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
+  if(typeof enableBoardReads!=='boolean'||(enableBoardReads&&!supportsProductionBoardReadsV1(service)))
+    throw new TypeError('Explicit trusted board-read configuration required');
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -124,7 +133,9 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const url=parseRequestUrl(request?.url);
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
-    if(path!==reviewPath&&path!==writePath){send(response,404,{status:'not-found'});return true;}
+    const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
+    if(request.url!==path){send(response,400,{status:'invalid-request'});return true;}
+    if(path!==reviewPath&&path!==writePath&&!boardOperation){send(response,404,{status:'not-found'});return true;}
     const origin=request.headers?.origin;
     if(typeof origin!=='string'||!origins.has(origin)){send(response,403,{status:'forbidden'});return true;}
 
@@ -163,13 +174,19 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
       const text=bytes.toString('utf8');
       if(!Buffer.from(text,'utf8').equals(bytes))throw new InvalidBody();
       body=JSON.parse(text);
-      if(!exact(body,['roomId','intent'])||!roomKey(body.roomId)||!record(body.intent))throw new InvalidBody();
+      if(!exact(body,boardOperation?['roomId']:['roomId','intent'])||!roomKey(body.roomId)||
+        (!boardOperation&&!record(body.intent)))throw new InvalidBody();
     }catch(error){
       send(response,error instanceof BodyTooLarge?413:400,
         {status:error instanceof BodyTooLarge?'request-too-large':'invalid-request'},origin);
       return true;
     }
 
+    if(boardOperation){
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service);
+      send(response,result.code,result.body,origin);
+      return true;
+    }
     if(path===reviewPath){
       try{
         const result=await reviewHandler({authorizationHeader,roomId:body.roomId,intent:body.intent},service);

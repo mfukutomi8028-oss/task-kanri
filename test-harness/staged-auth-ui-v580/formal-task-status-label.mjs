@@ -13,14 +13,7 @@ const customReady=row=>hasOnly(row,'customLifecycleStatus')&&customLabel(row.cus
 export const statusTransitionReady=row=>lifecycleReady(row)||customReady(row);
 export const currentTaskStatus=row=>lifecycleReady(row)?row.lifecycleStatus:customReady(row)?row.customLifecycleStatus:null;
 export const validTaskStatusFields=row=>row!=null&&(fields.every(key=>!Object.hasOwn(row,key))||statusTransitionReady(row)||(hasOnly(row,'readOnlyStatus')&&readOnlyLabel(row.readOnlyStatus)));
-export function projectTaskStatusFields(status,lifecycleStatus){
-  if(lifecycleStatus!==null){
-    if(lifecycleStatus!==status)return {};
-    if(taskStates.includes(status))return {lifecycleStatus:status};
-    return customLabel(status)?{customLifecycleStatus:status}:{};
-  }
-  return readOnlyLabel(status)?{readOnlyStatus:status}:{};
-}
+export {projectTaskStatusFields} from '../../security/staged-status-settings-contract.mjs';
 export function taskTransitionOptions(row,settings){
   const current=currentTaskStatus(row);
   if(current===null)return [];

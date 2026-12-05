@@ -95,3 +95,7 @@ The internal shared-status transaction is proven in the prior isolated candidate
 ## Next required decision
 
 The next implementation step depends on whether the user approves a production backend that may require a Firebase billing-plan change. Until that is decided, continue only with isolated candidate improvements and documentation; do not introduce a paid runtime or production credentials.
+
+## Authenticated board-read candidate (2026-12-05)
+
+The shared server projection and scoped read gateway now prepare authenticated access, board snapshot and own status-settings routes in the same draft branch. Routes require explicit opt-in by a trusted host; no host or public UI is connected. The next no-cost engineering work is the browser read transport and expansion of authenticated write contracts. The full integration gate and cutover remain NO_GO. See the Admin adapter checkpoint for verification limits.
