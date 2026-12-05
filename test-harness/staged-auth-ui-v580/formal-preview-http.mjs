@@ -43,6 +43,7 @@ const assets=new Map([
   ['/formal/formal-schedule-editor.mjs','formal-schedule-editor.mjs'],
   ['/formal/formal-task-detail-editor-v1.mjs','formal-task-detail-editor-v1.mjs'],
   ['/security/task-detail-fields-v1.mjs','../../security/task-detail-fields-v1.mjs'],
+  ['/security/task-creation-fields-v1.mjs','../../security/task-creation-fields-v1.mjs'],
   ['/note-text-format-v671.js','../../note-text-format-v671.js'],
   ['/origin-note-editor-v671.js','../../origin-note-editor-v671.js'],
   ['/origin-personal-sticky-v659.js','../../origin-personal-sticky-v659.js'],

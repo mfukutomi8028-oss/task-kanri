@@ -69,6 +69,7 @@ const collections=Object.freeze([
 ]);
 import {createTaskDetailFields,prepareTaskDetailEdit} from './formal-task-detail-editor-v1.mjs';
 import {validTaskDetailFieldsV1} from '../../security/task-detail-fields-v1.mjs';
+import {prepareDetailedTaskCreationV1} from '../../security/task-creation-fields-v1.mjs';
 
 export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,reviewSharedStatusRetirement,writeSharedStatusRetirement,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
   const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalStatusSettingsPanel','formalStatusSettingsNotice','formalStatusSettingsList','formalStatusSettingsReload','formalStatusSettingsEditor','formalStatusSettingsControls','formalStatusSettingsName','formalStatusSettingsAdd','formalStatusSettingsSelect','formalStatusSettingsUp','formalStatusSettingsDown','formalStatusSettingsRenameName','formalStatusSettingsRename','formalStatusSettingsDelete','formalStatusSettingsReplacement','formalStatusSettingsWriteNotice','formalSharedStatusNotice','formalSharedStatusRetry','formalSharedStatusDiscard','formalStatusSettingsRetry','formalStatusSettingsDiscard','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalKnowledgeOpen','formalKnowledgeFields','formalScheduleActions','formalScheduleSelect','formalScheduleEdit','formalScheduleAdd','formalScheduleTaskAdd','formalScheduleTaskFields','formalTaskDetailFields','formalScheduleFields','formalScheduleStart','formalScheduleEnd','formalScheduleLocation','formalScheduleAssignee','formalScheduleCategory','formalScheduleSummary','formalScheduleAssigneeLabel','formalScheduleAssigneeChoice','formalScheduleCategoryLabel','formalScheduleCategoryChoice','formalScheduleRelationLabel','formalScheduleRelation','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
@@ -207,7 +208,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   function clearPrivate(){ui.draft.value='';clearPassword();statusSettingsEditor.clear();statusSettingsReader.clear();sharedStatusRetirement.clear();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
   const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy&&!canvasSession;
-  const validBoardProjection=(data,scope)=>sameScope(data,scope)&&collections.every(({key,valid,limit=500})=>
+  const validBoardProjection=(data,scope)=>sameScope(data,scope)&&(!Object.hasOwn(data,'taskCreationDetailsAvailable')||scope.canWriteShared&&data.taskCreationDetailsAvailable===true)&&collections.every(({key,valid,limit=500})=>
     Array.isArray(data[key])&&data[key].length<=limit&&data[key].every(row=>typeof row?.id==='string'&&valid(row)&&
       (key!=='tasks'||!Object.hasOwn(row,'details')||scope.canWriteShared&&statusTransitionReady(row)&&validTaskDetailFieldsV1(row.details))));
   function canvasReady(rows){
@@ -309,6 +310,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       const uncertain=['saving','uncertain'].includes(editor.state);
       clearEditor();ui.formalEditStatus.textContent=uncertain?'削除結果は未確認です。最新の一覧をご確認ください。':'ナレッジ削除の確認機能を利用できません。削除していません。';return;
     }
+    if(ready&&editor?.type==='task-create-detailed'&&rows.taskCreationDetailsAvailable!==true){
+      const uncertain=['saving','uncertain'].includes(editor.state);
+      clearEditor();ui.formalEditStatus.textContent=uncertain?'作成結果は未確認です。最新のタスクをご確認ください。':'詳細作成を利用できなくなりました。最新の一覧をご確認ください。';return;
+    }
     if(ready&&editor?.detailRow){
       const latest=rows.tasks.find(row=>row.id===editor.id);
       if(!latest?.details){
@@ -356,7 +361,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     if(ready&&rows.todos.some(row=>row.id===todoSelection))ui.formalTodoSelect.value=todoSelection;
     ui.formalTaskSelect.disabled=!ready||!!editor||!snapshot.canWriteShared||!rows?.tasks.length;
     ui.formalTaskEdit.disabled=ui.formalTaskSelect.disabled;
-    ui.formalTaskAdd.disabled=!ready||!!editor||!snapshot.canWriteShared;
+    ui.formalTaskAdd.disabled=!ready||!!editor||!snapshot.canWriteShared||rows?.taskCreationDetailsAvailable===true&&rows.tasks.length>=500;
     ui.formalTaskStatus.disabled=ui.formalTaskSelect.disabled||!statusTransitionReady(rows?.tasks.find(row=>row.id===ui.formalTaskSelect.value));
     ui.formalKnowledgeOpen.hidden=!knowledgeAvailable;
     ui.formalKnowledgeOpen.disabled=!knowledgeAvailable||ui.formalTaskSelect.disabled||!mayRequestTaskDelete(rows?.tasks.find(row=>row.id===ui.formalTaskSelect.value));
@@ -376,7 +381,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const reorderEdit=open&&editor.type==='todo-reorder';
     const scheduleEdit=Boolean(open&&editor.route==='schedule-write');
     scheduleFields.render(scheduleEdit,Boolean(editing&&ready),Boolean(ready));
-    const scheduleTaskEdit=Boolean(open&&editor.type==='schedule-task-create');
+    const scheduleTaskEdit=Boolean(open&&['schedule-task-create','task-create-detailed'].includes(editor.type));
     taskFields.render(scheduleTaskEdit,Boolean(editing&&ready),Boolean(ready));
     const taskDetailEdit=Boolean(open&&editor.detailRow);
     taskDetailFields.render(taskDetailEdit,Boolean(editing&&ready),Boolean(ready));
@@ -434,6 +439,12 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditDetail.value=statusEdit?'':row?(shared?row.description:row.memo):'';
     ui.formalEditTaskState.value='';
     ui.formalEditCompleted.checked=Boolean(row?.completed);ui.formalEditStatus.textContent='';
+    if(type==='task'&&!row&&rows.taskCreationDetailsAvailable===true){
+      if(rows.tasks.length>=500){clearEditor();return;}
+      editor.type='task-create-detailed';editor.state='loading-options';
+      taskFields.fill({title:'',description:'',assignee:snapshot.displayName,category:'その他',status:'未着手',priority:'中',dueDate:'',dueTime:'',requester:'',tags:[],checklist:[],pinned:false,recurrence:'none'},{standalone:true});
+      return loadTaskCreationOptions(editor);
+    }
     if(type==='task'&&row&&validTaskDetailFieldsV1(row.details)){
       const entry=editor,generation=snapshot;
       entry.detailRow=Object.freeze({...row,details:Object.freeze({...row.details})});
@@ -548,9 +559,12 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     ui.formalEditHeading.textContent='予定から共有タスクを作成';
     ui.formalEditTextLabel.textContent='件名';ui.formalEditDetailLabel.textContent='本文';
     taskFields.fill(seed.draft);
-    const entry=editor,generation=snapshot;
+    return loadTaskCreationOptions(editor);
+  }
+  async function loadTaskCreationOptions(entry){
+    const generation=snapshot;
     ui.formalEditStatus.textContent='担当者・分類を確認しています…';renderEditor();
-    const current=()=>!disposed&&editor===entry&&entry.state==='loading-options'&&snapshot===generation&&sameScope(boardState?.data,snapshot);
+    const current=()=>!disposed&&editor===entry&&entry.state==='loading-options'&&snapshot===generation&&sameScope(boardState?.data,snapshot)&&(entry.type!=='task-create-detailed'||boardState.data.taskCreationDetailsAvailable===true);
     let result;
     try{result=typeof readScheduleOptions==='function'?await readScheduleOptions(generation,current):null;}catch{result=null;}
     if(disposed||editor!==entry)return;
@@ -558,7 +572,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     entry.state='editing';
     ui.formalEditStatus.textContent=loaded?'':'担当者・分類を確認できません。閉じて再度開いてください。';
     renderEditor();
-    if(loaded&&snapshot.status==='bound')ui.formalEditText.focus();
+    if(loaded&&editor===entry&&snapshot.status==='bound')ui.formalEditText.focus();
     if(result?.status==='forbidden'||result?.status==='unauthenticated')void session.refresh({force:true});
   }
   function openSticky(type,id=null,direction=null){
@@ -627,6 +641,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const entry=editor;
     if(!entry||!writableScope()||!sameScope(entry.scope,snapshot)||!sameScope(boardState?.data,snapshot)||!['editing','uncertain'].includes(entry.state))return;
     if(entry.type==='knowledge')return saveKnowledgeEditor(entry,remove);
+    const detailedCreate=entry.type==='task-create-detailed';
+    if(detailedCreate&&boardState.data.taskCreationDetailsAvailable!==true)return;
     const retrying=entry.state==='uncertain';let layoutChanges,stickyContent,scheduleValues,compositeValues;
     if(!retrying){
       if(remove){
@@ -635,8 +651,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         else if(entry.type==='task-status'&&entry.mayRequestDelete&&snapshot.canWriteShared){/* Consent follows the read-only task impact review. */}
         else if(entry.route==='schedule-write'&&entry.mayRequestDelete&&snapshot.canWriteShared){/* Consent follows the read-only server review. */}
         else return;
-      }else if(entry.type==='schedule-task-create'){
+      }else if(entry.type==='schedule-task-create'||detailedCreate){
         if(!snapshot.canWriteShared||!ui.formalEditForm.reportValidity())return;
+        if(detailedCreate&&boardState.data.tasks.length>=500){ui.formalEditStatus.textContent='タスク件数の上限に達しています。';return;}
         compositeValues=taskFields.read();if(!compositeValues)return;
       }else if(entry.route==='schedule-write'){
         if(!snapshot.canWriteShared||!ui.formalEditForm.reportValidity())return;
@@ -677,6 +694,11 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         const prepared=prepareTaskDetailEdit({row:entry.detailRow,options:taskDetailFields.options(),title:text,description:body,details:taskDetailFields.read(),requestId});
         if(prepared.status!=='ready'){ui.formalEditStatus.textContent='担当者・分類・期限などの入力内容をご確認ください。';return;}
         detailIntent=prepared.intent;
+      }
+      if(detailedCreate){
+        const prepared=prepareDetailedTaskCreationV1({scope:snapshot,options:taskFields.options(),values:compositeValues,requestId});
+        if(prepared.status!=='ready'){ui.formalEditStatus.textContent='担当者・分類・期限・タグ・チェックリストなど、入力内容をご確認ください。';return;}
+        compositeIntent=prepared.intent;
       }
       if(entry.type==='schedule-task-create'){
         const prepared=prepareScheduleTaskCreation({scope:snapshot,source:entry.source,row:boardState.data.schedules.find(row=>row.id===entry.source.scheduleId),options:taskFields.options(),values:compositeValues,requestId});
@@ -768,11 +790,11 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     entry.state='saving';ui.formalEditStatus.textContent=deleting?'削除しています…':'保存しています…';renderEditor();
     const attemptScope=snapshot;
     const current=()=>!disposed&&editor===entry&&snapshot.status==='bound'&&sameScope(entry.scope,snapshot)&&
-      (entry.route!=='schedule-write'&&!composite&&!deletingTask&&!entry.detailRow||snapshot===attemptScope)&&(!entry.mixedReview||mixedDeleteAvailable(entry));
+      (entry.route!=='schedule-write'&&!composite&&!detailedCreate&&!deletingTask&&!entry.detailRow||snapshot===attemptScope)&&(!detailedCreate||sameScope(boardState?.data,snapshot)&&boardState.data.taskCreationDetailsAvailable===true)&&(!entry.mixedReview||mixedDeleteAvailable(entry));
     let result;
     // V2 uses only the exact renewed transport handle; never fall back to V1
     // after consent, denial, or an uncertain response.
-    try{result=entry.mixedReview?await writeReviewedTaskDeletionV2(attemptScope,entry.mixedReview,current):await writeBoard(entry.route==='schedule-write'||composite||deletingTask||entry.detailRow?attemptScope:entry.scope,entry.route,entry.pending,current);}
+    try{result=entry.mixedReview?await writeReviewedTaskDeletionV2(attemptScope,entry.mixedReview,current):await writeBoard(entry.route==='schedule-write'||composite||detailedCreate||deletingTask||entry.detailRow?attemptScope:entry.scope,entry.route,entry.pending,current);}
     catch{result=null;}
     if(disposed||editor!==entry)return;
     // A same-account permission recheck can temporarily hide the view. Keep
@@ -783,7 +805,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const success=result&&[entry.route==='task-edit'?'updated':'applied','already-applied'].includes(result.status)&&(sticky?
       Object.keys(result).length===2&&typeof result.noteId==='string'&&(entry.id?result.noteId===entry.id:/^formalNote_[0-9a-f]{64}$/.test(result.noteId)):
       composite?exact(result,['status','taskKey','revision','scheduleId','scheduleRevision'])&&result.revision===1&&typeof result.taskKey==='string'&&createdKey.test(result.taskKey)&&result.scheduleId===entry.source.scheduleId&&result.scheduleRevision===entry.source.expectedRevision+1:
-      (!deletingTask||exact(result,['status','taskKey','revision']))&&(!schedule||Object.keys(result).length===3)&&result.revision===expectedRevision&&(entry.id?result[key]===entry.id:typeof result[key]==='string'&&createdKey.test(result[key])));
+      (!(deletingTask||detailedCreate)||exact(result,['status','taskKey','revision']))&&(!schedule||Object.keys(result).length===3)&&result.revision===expectedRevision&&(entry.id?result[key]===entry.id:typeof result[key]==='string'&&createdKey.test(result[key])));
     if(success){clearEditor();ui.formalEditStatus.textContent=deleting?'削除を確認しました。':composite?'タスクの作成と関連付けを確認しました。':'保存を確認しました。';void loadBoard();return;}
     if(!retrying&&(result?.status==='conflict'||((entry.type==='todo-reorder'||deleting)&&result?.status==='invalid-request'))){
       entry.state='conflict';entry.pending=null;entry.mixedReview=null;entry.mixedReviewLease=null;ui.formalEditStatus.textContent=deletingTask?'タスクまたは関連データが競合しているか、安全に削除できません。閉じて最新の内容をご確認ください。':deletingSchedule?'この予定は削除できません。閉じて最新の内容をご確認ください。':entry.type==='todo-reorder'?'並べ替えが競合または拒否されました。閉じて最新の一覧をご確認ください。':'更新が競合しました。入力を確認し、閉じて最新の内容から編集してください。';
@@ -1012,7 +1034,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   on(ui.formalScheduleTaskAdd,'click',()=>openScheduleTask(ui.formalScheduleSelect.value));
   on(ui.formalTaskSelect,'change',renderEditor);
   on(ui.formalTaskEdit,'click',()=>void openEditor('task',ui.formalTaskSelect.value));
-  on(ui.formalTaskAdd,'click',()=>openEditor('task'));
+  on(ui.formalTaskAdd,'click',()=>void openEditor('task'));
   on(ui.formalTaskStatus,'click',()=>openEditor('task-status',ui.formalTaskSelect.value));
   on(ui.formalKnowledgeOpen,'click',()=>void openKnowledge());
   on(ui.formalKnowledgeFields,'input',()=>{if(editor?.type==='knowledge'&&editor.state==='editing'&&!ui.formalKnowledgeFields.hidden)editor.draft=knowledgeFields.read();});
