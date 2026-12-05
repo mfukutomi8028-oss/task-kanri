@@ -4,7 +4,7 @@
 import {
   handleProductionRoomSharedStatusReviewV1,
   handleProductionRoomSharedStatusRetirementV1,
-  handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleRoomTaskLifecycle,handleProductionRoomDetailedTaskCreationV1,handleRoomScheduleWrite,
+  handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleProductionRoomTaskActivityV1,handleRoomTaskLifecycle,handleProductionRoomDetailedTaskCreationV1,handleRoomScheduleWrite,
   handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,
   handleProductionRoomTaskDeletionV2,handleProductionRoomKnowledgeWriteV1
 } from './room-promotion-request-v572.mjs';
@@ -14,6 +14,7 @@ import {createProductionBoardWriteGatewayV1} from './production-board-write-gate
 import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
 import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
 import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
+import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2} from './staged-task-lifecycle.mjs';
 import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
@@ -94,8 +95,8 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails){
   return createProductionBoardWriteGatewayV1({
     inspect:request=>inspectApprovedAccount(request,service),
     contracts:{
-      'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&(validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent))),
-        (request,adapter)=>Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
+      'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&(validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent)||validTaskActivityCommandV1(intent))),
+        (request,adapter)=>Object.hasOwn(request.intent,'activity')?handleProductionRoomTaskActivityV1(request,adapter):Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
       'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&validDetailedTaskCreationV1(intent)),
         (request,adapter)=>request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
       'schedule-write':bind(validStagedScheduleIntent,handleRoomScheduleWrite),

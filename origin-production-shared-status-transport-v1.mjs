@@ -8,6 +8,7 @@ import {
 import {boardReviewOperations,projectBoardReviewResponse} from './security/board-review-contract-v1.mjs';
 import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './security/task-detail-fields-v1.mjs';
 import {validTaskCollectionsV1} from './security/task-collection-fields-v1.mjs';
+import {validTaskActivityCommandV1,validTaskCommentPreviewV1} from './security/task-activity-v1.mjs';
 import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
@@ -79,9 +80,9 @@ function validStickyEditor(value,noteText){
 function validBoardRow(key,row,scope){
   if(!recordBody(row)||!id(row.id))return false;
   switch(key){
-    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus','details','collections'])&&
+    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus','details','collections','commentPreview'])&&
       titled(row)&&text(row.description,2000)&&revision(row.revision)&&validStatusFields(row)&&
-      (!Object.hasOwn(row,'details')||scope.canWriteShared&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskDetailFieldsV1(row.details))&&(!Object.hasOwn(row,'collections')||Object.hasOwn(row,'details')&&validTaskCollectionsV1(row.collections));
+      (!Object.hasOwn(row,'details')||scope.canWriteShared&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskDetailFieldsV1(row.details))&&(!Object.hasOwn(row,'collections')||Object.hasOwn(row,'details')&&validTaskCollectionsV1(row.collections))&&(!Object.hasOwn(row,'commentPreview')||(!Object.hasOwn(row,'readOnlyStatus')&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskCommentPreviewV1(row.commentPreview)&&(scope.canWriteShared||!row.commentPreview.canAppend)));
     case 'schedules':return shape(row,['id','title','startAt','endAt'],['editor'])&&titled(row)&&instant(row.startAt)&&instant(row.endAt)&&
       (!Object.hasOwn(row,'editor')||scope.canWriteShared&&validScheduleEditor(row.editor));
     case 'knowledge':case 'businessMemos':return exact(row,['id','title'])&&titled(row);
@@ -177,7 +178,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   const spec=boardWrites[route],kind=intent.kind;
-  if(route==='task-edit')return Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+  if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
     if(kind==='create')return exact(intent,[...commandBase,'page'])&&integer(intent.page,1,5);
