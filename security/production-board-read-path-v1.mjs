@@ -1,7 +1,7 @@
 // Server-only path fence for a verified board-read session. No client path,
 // room-root read, other user's data, or unmigrated legacy path is accepted.
 const shared=new Set(['tasks','schedules','knowledge','businessMemos','taskStarts']);
-const personal=new Set(['todos','stickyNotes','inbox','reminders','statusSettings']);
+const personal=new Set(['todos','stickyNotes','inbox','inboxArchive','reminders','statusSettings']);
 const key=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)&&
   !['constructor','prototype','__proto__'].includes(value);
 export function validProductionBoardReadPath(path,scope){

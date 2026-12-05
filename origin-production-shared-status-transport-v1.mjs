@@ -9,6 +9,7 @@ import {boardReviewOperations,projectBoardReviewResponse} from './security/board
 import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './security/task-detail-fields-v1.mjs';
 import {validTaskCollectionsV1} from './security/task-collection-fields-v1.mjs';
 import {validTaskActivityCommandV1,validTaskCommentPreviewV1,validTaskCommentThreadQueryV1} from './security/task-activity-v1.mjs';
+import {validInboxStateIntentV1,validInboxStateRowV1} from './security/inbox-state-v1.mjs';
 import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
@@ -92,16 +93,18 @@ function validBoardRow(key,row,scope){
     case 'stickyNotes':return shape(row,['id','text'],['editor','mobileMoves'])&&text(row.text,2000)&&
       (!Object.hasOwn(row,'editor')||validStickyEditor(row.editor,row.text))&&
       (!Object.hasOwn(row,'mobileMoves')||Object.hasOwn(row,'editor')&&list(row.mobileMoves,2,v=>v==='up'||v==='down')&&new Set(row.mobileMoves).size===row.mobileMoves.length);
-    case 'inbox':return exact(row,['id','taskId','title','read'])&&id(row.taskId)&&text(row.title,120)&&!!row.title.trim()&&typeof row.read==='boolean';
+    case 'inbox':return validInboxStateRowV1(row)||exact(row,['id','taskId','title','read'])&&id(row.taskId)&&text(row.title,120)&&!!row.title.trim()&&typeof row.read==='boolean';
     case 'reminders':return exact(row,['id','at','note'])&&integer(row.at,1,8640000000000000)&&text(row.note,240);
     default:return false;
   }
 }
 function validBoard(board,scope){
-  const hints=['knowledgePreviewAvailable','taskCreationDetailsAvailable','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['inboxArchive','knowledgePreviewAvailable','taskCreationDetailsAvailable','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
+  if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
+  if(!Object.hasOwn(board,'inboxArchive')&&board.inbox.some(row=>Object.hasOwn(row,'revision')))return false;
   if(Object.hasOwn(board,'taskCreationDetailsAvailable')&&(board.taskCreationDetailsAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'knowledgePreviewAvailable')&&(board.knowledgePreviewAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'stickyCanvasOrder')&&(!list(board.stickyCanvasOrder,200,id)||
@@ -166,6 +169,7 @@ const boardWrites=Object.freeze({
   'task-lifecycle':{key:'taskKey',shared:true,prefix:'formalTask_',scoped:true},
   'schedule-write':{key:'scheduleId',shared:true,prefix:'formalSchedule_',scoped:true},
   'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
+  'inbox-write':{key:'inboxId',shared:false},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true}
@@ -176,6 +180,7 @@ const existingFields=key=>[key,'expectedRevision'];
 function validBoardWriteIntent(route,intent){
   if(!Object.hasOwn(boardWrites,route)||!recordBody(intent)||!requestId(intent.requestId))return false;
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
+  if(route==='inbox-write')return validInboxStateIntentV1(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);

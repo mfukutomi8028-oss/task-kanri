@@ -5,7 +5,7 @@ import {
   handleProductionRoomSharedStatusReviewV1,
   handleProductionRoomSharedStatusRetirementV1,
   handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleProductionRoomTaskActivityV1,handleRoomTaskLifecycle,handleProductionRoomDetailedTaskCreationV1,handleRoomScheduleWrite,
-  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,
+  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,handleProductionPersonalInboxWriteV1,
   handleProductionRoomTaskDeletionV2,handleProductionRoomKnowledgeWriteV1
 } from './room-promotion-request-v572.mjs';
 
@@ -24,6 +24,7 @@ import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from './s
 import {validKnowledgeCommand,validMixedReviewCommand} from './board-knowledge-wire-v1.mjs';
 import {validStagedScheduleIntent,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {validPersonalTodoIntent} from './staged-personal-todo-write.mjs';
+import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import {validPersonalStickyIntent} from './staged-personal-sticky-write.mjs';
 import {validPersonalStatusSettingsIntent} from './staged-status-settings-contract.mjs';
 
@@ -96,6 +97,7 @@ const boardWritePaths=new Map([
   ['/api/v1/board/task-lifecycle','task-lifecycle'],
   ['/api/v1/board/schedule-write','schedule-write'],
   ['/api/v1/board/todo-write','todo-write'],
+  ['/api/v1/board/inbox-write','inbox-write'],
   ['/api/v1/board/sticky-write','sticky-write'],
   ['/api/v1/board/status-settings-write','status-settings-write'],
   ['/api/v1/board/knowledge-write','knowledge-write'],
@@ -115,6 +117,7 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails){
         (request,adapter)=>request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
       'schedule-write':bind(validStagedScheduleIntent,handleRoomScheduleWrite),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
+      ...(enableTaskDetails?{'inbox-write':bind(validInboxStateIntentV1,handleProductionPersonalInboxWriteV1)}:{}),
       'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),
       'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite),
       ...(enableKnowledge?{
@@ -261,7 +264,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
     const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
-    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options'].includes(operation));
+    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;

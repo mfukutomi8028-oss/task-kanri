@@ -8,6 +8,7 @@ const operations=Object.freeze({
   'task-lifecycle':{key:'taskKey',shared:true,createPrefix:'formalTask_',scoped:true},
   'schedule-write':{key:'scheduleId',shared:true,createPrefix:'formalSchedule_',scoped:true},
   'todo-write':{key:'todoId',shared:false,createPrefix:'formalTodo_'},
+  'inbox-write':{key:'inboxId',shared:false},
   'sticky-write':{key:'noteId',shared:false,createPrefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true},

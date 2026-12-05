@@ -3,6 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
 import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
 import {projectTaskCommentPreviewV1} from './task-activity-v1.mjs';
+import {projectInboxStateV1} from './inbox-state-v1.mjs';
 import {projectTaskStatusFields} from './staged-status-settings-contract.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
@@ -73,11 +74,12 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   if(!scope)return deniedAuthority(first);
   const base='roomsV2/'+scope.roomId;
   const personal=base+'/personal/'+scope.uid;
-  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts,rawSticky,rawInbox,rawReminders]=await Promise.all([
+  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts,rawSticky,rawInbox,rawReminders,rawInboxArchive]=await Promise.all([
     readCollection(base+'/shared/tasks',scope),readCollection(personal+'/todos',scope),
     readCollection(base+'/shared/schedules',scope),readCollection(base+'/shared/knowledge',scope),
     readCollection(base+'/shared/businessMemos',scope),readCollection(base+'/shared/taskStarts',scope),
-    readCollection(personal+'/stickyNotes',scope),readCollection(personal+'/inbox',scope),readCollection(personal+'/reminders',scope)
+    readCollection(personal+'/stickyNotes',scope),readCollection(personal+'/inbox',scope),readCollection(personal+'/reminders',scope),
+    taskDetailsAvailable===true?readCollection(personal+'/inboxArchive',scope):null
   ]);
   const titled=(id,item)=>{
     if(!validText(item.title,512))throw Error('Invalid shared title');
@@ -184,8 +186,13 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   const inbox=projectRows(rawInbox,(id,item)=>{
     checkPrivate(item);
     if(!recordKey(item.taskId)||!validText(item.title,120)||!Number.isSafeInteger(item.readAt)||item.readAt<0)throw Error('Invalid notification');
-    return {id,taskId:item.taskId,title:item.title,read:item.readAt>0};
+    const basic={id,taskId:item.taskId,title:item.title,read:item.readAt>0};
+    return taskDetailsAvailable===true?projectInboxStateV1(id,item,scope,false)??basic:basic;
   });
+  const inboxArchive=taskDetailsAvailable===true?projectRows(rawInboxArchive,(id,item)=>{
+    const row=projectInboxStateV1(id,item,scope,true);if(!row)throw Error('Invalid archived notification');return row;
+  }):null;
+  if(inboxArchive&&inboxArchive.some(row=>inbox.some(active=>active.id===row.id)))throw Error('Inconsistent notification locations');
   const reminders=projectRows(rawReminders,(id,item)=>{
     checkPrivate(item);
     if(!Number.isSafeInteger(item.at)||item.at<=0||!Number.isFinite(new Date(item.at).getTime())||
@@ -197,5 +204,5 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }

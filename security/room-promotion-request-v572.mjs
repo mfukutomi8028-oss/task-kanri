@@ -8,6 +8,8 @@ import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
 import {planRoomTaskActivityV1} from './staged-task-activity-write-v1.mjs';
 import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import {planPersonalInboxWriteV1} from './staged-inbox-write-v1.mjs';
+import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
@@ -301,6 +303,11 @@ export async function handleProductionRoomTaskActivityV1(request,service){
 export function handlePersonalStatusSettingsWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStatusSettingsIntent,plan:planPersonalStatusSettingsWrite,
     ack:(status,finalState,intent)=>({status,requestId:intent.requestId})});
+}
+export async function handleProductionPersonalInboxWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validInboxStateIntentV1,plan:planPersonalInboxWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,inboxId:result.inboxId,revision:result.revision})});
 }
 export function handlePersonalTodoWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,terminalIntent:deletionIntent,
