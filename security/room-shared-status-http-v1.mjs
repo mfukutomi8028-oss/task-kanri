@@ -21,8 +21,14 @@ const reviewCodes={ 'invalid-request':400, unauthenticated:401, forbidden:403, c
 const noStore={'cache-control':'no-store','content-type':'application/json; charset=utf-8','x-content-type-options':'nosniff','vary':'Origin'};
 const isAllowedOrigin=value=>{
   if(typeof value!=='string')return false;
-  try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password&&url.pathname==='/';}
-  catch{return false;}
+  try{
+    const url=new URL(value),hostname=url.hostname.toLowerCase().replace(/^\\[|\\]$/g,'');
+    const ipAddress=/^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
+    const localHost=hostname==='localhost'||hostname.endsWith('.localhost')||hostname.endsWith('.local')||
+      hostname.startsWith('127.')||hostname==='0.0.0.0';
+    return url.protocol==='https:'&&url.origin===value&&hostname.includes('.')&&!ipAddress&&!localHost&&
+      !url.username&&!url.password&&url.pathname==='/';
+  }catch{return false;}
 };
 class BodyTooLarge extends Error{}
 class InvalidBody extends Error{}
