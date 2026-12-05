@@ -6,6 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
+import {survivorProof,reviewStatusHistory} from './task-recurring-survivor-history-v1.mjs';
 const key=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=1&&v<Number.MAX_SAFE_INTEGER;
 const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000;
@@ -61,15 +62,17 @@ export function buildRecurringStoppedSuffixV1(room,series,selected,actor){
     if(!Array.isArray(tail.history)||tail.history.some(e=>e?.id===auditId)||!revision(tail.revision+1))return null;
     const nextTasks={...tasks,[stopAfterId]:{...tail,nextRecurringTaskId:'',revision:tail.revision+1,updatedBy:actor.displayName,updatedAt:Math.max(actor.now,tail.updatedAt??0),history:[...tail.history,{id:auditId,author:actor.displayName,text:message,createdAt:actor.now}]}};
     const nextTombstones={...tombstones};for(const s of removed){delete nextTasks[s.id];nextTombstones[s.id]=s.revision;}
-    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,stopAfterId,consumedCount,removed,edges,survivors:survivorIds.map(id=>({id,rowDigest:hash(nextTasks[id])}))};
+    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,stopAfterId,consumedCount,removed,edges,survivors:survivorIds.map(id=>survivorProof(nextTasks[id]))};
     const proof={...body,proofDigest:hash(['recurring-stopped-suffix-v1',body])};
     const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:nextTombstones,recurringStoppedSuffixV1:{[actor.uid]:{[actor.requestId]:proof}}}};
     return reviewRecurringStoppedSuffixV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
-// Immediate-state consistency only. Later edits need an authoritative
-// stopped-series reviewer; the ordinary generation path remains closed.
-export function reviewRecurringStoppedSuffixV1(room,roomId,uid,requestId){
+// Historical review supports status-only transitions and never generation.
+// The ordinary writer remains closed until an authoritative stop receipt exists.
+export function reviewRecurringStoppedSuffixV1(room,roomId,uid,requestId){return reviewStopped(room,roomId,uid,requestId,false);}
+export function reviewRecurringStoppedSuffixHistoryV1(room,roomId,uid,requestId){return reviewStopped(room,roomId,uid,requestId,true);}
+function reviewStopped(room,roomId,uid,requestId,historical){
   try{
     if(!safeKey(roomId)||!safeKey(uid)||!safeKey(requestId)||scanStagedRoom(room).status!=='ok')return false;
     const ops=room?.operations,tasks=room?.shared?.tasks,ledger=ops?.recurringStoppedSuffixV1,tombstones=ops?.taskLifecycleTombstones;
@@ -83,7 +86,7 @@ export function reviewRecurringStoppedSuffixV1(room,roomId,uid,requestId){
     let priorDate='';
     for(const [i,s] of survivors.entries()){
       const row=own(tasks,s.id)?tasks[s.id]:null,r=row?.recurrenceRule;
-      if(!exact(s,['id','rowDigest'])||!digest(s.rowDigest)||!record(row)||row.id!==s.id||!revision(row.revision)||own(tombstones,s.id)||r?.seriesId!==root||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(survivors[i+1]?.id??'')||r.generatedCount!==i+1||hash(row)!==s.rowDigest)return false;
+      if(!exact(s,['id','rowDigest','revision','historyLength','historyDigest','staticDigest','status','updatedAt'])||!digest(s.rowDigest)||!record(row)||row.id!==s.id||!revision(row.revision)||own(tombstones,s.id)||r?.seriesId!==root||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(survivors[i+1]?.id??'')||r.generatedCount!==i+1||!(historical?reviewStatusHistory(row,s,ops.taskLifecycleWrites,roomId,committedAt):isDeepStrictEqual(s,survivorProof(row))))return false;
       if(i===0?r.occurrenceDate!=='':!day(r.occurrenceDate)||r.occurrenceDate<=priorDate||s.id!=='rec-'+root+'-'+r.occurrenceDate)return false;
       priorDate=r.occurrenceDate;
     }
@@ -95,11 +98,11 @@ export function reviewRecurringStoppedSuffixV1(room,roomId,uid,requestId){
     const verified=suffixEdges(ops.taskLifecycleWrites,removed,stopAfterId,committedAt);
     if(!verified||!isDeepStrictEqual(edges,verified))return false;
     const tail=tasks[stopAfterId],first=verified[0],receipt=ops.taskLifecycleWrites[first.uid][first.op];
-    if(receipt.revision>=tail.revision||!event(tail,first.uid,first.op,receipt.committedAt)||event(tail,uid,requestId,committedAt)?.text!==message||tail.history.at(-1)?.id!==historyId(uid,requestId))return false;
+    if(receipt.revision>=survivors.at(-1).revision||!event(tail,first.uid,first.op,receipt.committedAt)||event(tail,uid,requestId,committedAt)?.text!==message||tail.history[survivors.at(-1).historyLength-1]?.id!==historyId(uid,requestId))return false;
     let prior=receipt.committedAt;
     for(let j=1;j<verified.length;j++){const e=verified[j],r=ops.taskLifecycleWrites[e.uid][e.op];if(r.revision>=removed[j-1].revision||r.committedAt<prior)return false;prior=r.committedAt;}
-    const live=new Set(survivors.map(s=>s.id)),historical=new Set(ids);
-    for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||historical.has(row.recurringParentId)||historical.has(row.nextRecurringTaskId)))return false;
+    const live=new Set(survivors.map(s=>s.id)),historicalIds=new Set(ids);
+    for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||historicalIds.has(row.recurringParentId)||historicalIds.has(row.nextRecurringTaskId)))return false;
     return !hasRemovedReference(room,removed);
   }catch{return false;}
 }
