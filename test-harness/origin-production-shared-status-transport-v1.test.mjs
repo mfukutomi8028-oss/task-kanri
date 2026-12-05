@@ -35,6 +35,13 @@ test('review sends immutable bearer JSON and accepts only the minimal aggregate 
  assert.deepEqual(JSON.parse(f.calls[0].options.body),{roomId,intent:rename});
 });
 
+test('transport accepts the verified session projection without an outer bound-status wrapper',async()=>{
+ const f=fixture(),session={...scope};delete session.status;
+ const result=await f.transport.review(session,rename,current);
+ assert.equal(result.status,'ready');
+ assert.equal(f.calls.length,1);
+});
+
 test('write accepts exact ACK and preserves the original request ID',async()=>{
  const f=fixture({fetcher:async(url,options)=>{fetched.push({url,options});return {status:200,async json(){return {status:'applied',requestId:rename.requestId,count:2};}};}});
  const fetched=[];
