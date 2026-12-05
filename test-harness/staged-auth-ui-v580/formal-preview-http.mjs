@@ -40,6 +40,7 @@ const assets=new Map([
   ['/formal/formal-task-status-label.mjs','formal-task-status-label.mjs'],
   ['/formal/formal-status-settings-reader.mjs','formal-status-settings-reader.mjs'],
   ['/formal/formal-status-settings-editor.mjs','formal-status-settings-editor.mjs'],
+  ['/formal/formal-shared-status-retirement.mjs','formal-shared-status-retirement.mjs'],
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/formal/formal-knowledge-editor.mjs','formal-knowledge-editor.mjs'],
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
