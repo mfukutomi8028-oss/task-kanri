@@ -9,7 +9,7 @@ import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 
-const maxAffected=50;
+export const maxSharedStatusAffected=50;
 const completed='\u5b8c\u4e86';
 const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(key=>own(value,key));
 const map=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
@@ -17,7 +17,7 @@ const blocked=status=>({status});
 const canonical=value=>Array.isArray(value)?value.map(canonical):record(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const actorLabel=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value===value.trim()&&!/[\u0000-\u001f\u007f]/.test(value);
-function command(intent){
+export function parseStagedSharedStatusRetirement(intent){
   if(!record(intent))return null;
   const rename=intent.kind==='rename-shared';
   if(!rename&&intent.kind!=='delete-shared')return null;
@@ -28,7 +28,7 @@ function command(intent){
   if(!desired)return null;
   const targetStatus=rename?intent.nextStatus:intent.replacementStatus;
   if(!validStagedTaskTransitionStatus(targetStatus)||targetStatus===completed||!(desired.includes(targetStatus)||stagedTaskDefaultStatuses.includes(targetStatus)))return null;
-  return {privateIntent,targetStatus};
+  return {privateIntent,targetStatus,desired};
 }
 // Knowledge effects require a distinct, reviewed migration. Never infer that
 // an absent link field is sufficient; look at known current and archive maps.
@@ -40,20 +40,27 @@ function knowledgeClear(room,ids){
   const scanned=scanStagedRoom(references,value=>typeof value==='string'&&ids.has(value));
   return scanned.status==='ok'&&!scanned.found;
 }
+// The writer and the reviewer use the same current shared authority check.
+export function resolveStagedSharedStatusActor(room,trusted){
+  if(!record(room)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId))return null;
+  const {uid}=trusted,members=room.access?.members,identities=room.internal?.identities;
+  if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!actorLabel(identities[uid].displayName))return null;
+  return identities[uid].displayName;
+}
 export function reviewStagedSharedStatusRetirement(room,intent,trusted){
   try{
-    const parsed=command(intent);
+    const parsed=parseStagedSharedStatusRetirement(intent);
     if(!parsed||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId))return blocked('invalid-request');
     if(!record(room))return blocked('unreviewed');
-    const {uid,roomId}=trusted,members=room.access?.members,identities=room.internal?.identities;
-    if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!actorLabel(identities[uid].displayName))return blocked('forbidden');
+    const {uid,roomId}=trusted;
+    if(!resolveStagedSharedStatusActor(room,trusted))return blocked('forbidden');
     // The existing private review validates the bounded room, current own
     // baseline and complete shared scan. Do not duplicate its label policy.
     const impact=reviewPersonalStatusSettingsRetirement(room,parsed.privateIntent,trusted);
     if(impact.status==='eligible')return blocked('not-in-use');
     if(impact.status!=='shared-review-required')return blocked(['conflict','forbidden','invalid-request'].includes(impact.status)?impact.status:'unreviewed');
     if(impact.aliasTasks||impact.otherSharedReference||!impact.exactTasks)return blocked('unreviewed');
-    if(impact.exactTasks>maxAffected)return blocked('over-limit');
+    if(impact.exactTasks>maxSharedStatusAffected)return blocked('over-limit');
     const tasks=room.shared.tasks;
     const entries=Object.entries(tasks).filter(([,row])=>row.status===intent.status).sort(([a],[b])=>a<b?-1:a>b?1:0);
     if(entries.length!==impact.exactTasks||!knowledgeClear(room,new Set(entries.map(([key])=>key))))return blocked('unreviewed');

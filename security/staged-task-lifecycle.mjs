@@ -9,6 +9,7 @@ import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 import {reviewStagedTaskStatusTransition} from './staged-task-status-transition.mjs';
+import {buildStagedTaskStatusRow,stagedTaskHistoryEntry as taskHistoryEntry,stagedTaskStatusReceiptDigest} from './staged-task-status-change.mjs';
 import {planStagedScheduleWrite,projectStagedScheduleEditor,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verifyStagedTaskKnowledgeArchive} from './staged-knowledge-lifecycle.mjs';
 
@@ -208,7 +209,6 @@ export function reviewStagedTaskDeletion(room,intent,scope){
     return {status:'eligible',task:result.task,schedules:result.schedules,confirmation:result.confirmation};
   }catch{return {status:'unreviewed'};}
 }
-const taskHistoryEntry=(uid,requestId,author,now,message)=>({id:'taskAction_'+hash([uid,requestId]),author,text:message,createdAt:now});
 // Both create paths use the same canonical actor, revision and activity fields.
 // Only the explicit composite command supplies the additional reviewed fields.
 function createdTask(id,uid,requestId,author,now,values){
@@ -272,7 +272,7 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
     const payload=kind==='create'?[intent.title.trim(),intent.description.trim()]:kind==='status'?[intent.status,intent.completedMemo.trim()]:[];
     const approvedDelete=kind==='delete'&&own(intent,'scheduleUnlinkApproval');
     if(approvedDelete&&!safeKey(trusted.roomId))return deny('invalid-intent');
-    const digest=approvedDelete?hash(['task-lifecycle-delete-review-v1',trusted.roomId,id,rev,intent.scheduleUnlinkApproval]):hash(['task-lifecycle-v1',kind,id,rev,...payload]);
+    const digest=approvedDelete?hash(['task-lifecycle-delete-review-v1',trusted.roomId,id,rev,intent.scheduleUnlinkApproval]):kind==='status'?stagedTaskStatusReceiptDigest(id,rev,...payload):hash(['task-lifecycle-v1',kind,id,rev,...payload]);
     if(own(writes,requestId)){
       const previous=writes[requestId];
       if(!record(previous)||previous.digest!==digest||previous.kind!==kind||previous.taskKey!==id||previous.revision!==rev||previous.authorUid!==uid||!receiptState(tasks,tombstones,id,kind,rev))return deny('request-id-reused');
@@ -300,7 +300,6 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
       return {action:'commit',taskKey:id,revision:rev,room:candidate};
     }
     const nextTasks={...tasks},nextTombstones={...tombstones};
-    const historyEntry=message=>taskHistoryEntry(uid,requestId,author,now,message);
     if(kind==='create'){
       if(own(tasks,id))return deny('record-conflict');
       nextTasks[id]=createdTask(id,uid,requestId,author,now,{title:payload[0],description:payload[1]});
@@ -317,10 +316,8 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
         if(hasDependency(room,tasks,id,allowedPaths))return deny('dependent-task');
         delete nextTasks[id];nextTombstones[id]=rev;
       }else{
-        if(own(before,'history')&&!Array.isArray(before.history))return deny('unreviewed-task');
-        const message='状態を「'+before.status+'」から「'+intent.status+'」へ変更しました。'+(payload[1]?' 完了メモ：'+payload[1]:'');
-        const after={...before,status:intent.status,revision:rev,updatedBy:author,updatedAt:Math.max(now,Number.isSafeInteger(before.updatedAt)?before.updatedAt:0),completedAt:intent.status===completed?now:0,completedMemo:payload[1],history:[...(before.history??[]),historyEntry(message)],lastChange:{label:'状態変更',summary:before.status+' → '+intent.status,details:['状態: '+before.status+' → '+intent.status],historyText:message}};
-        if(!inspectTaskEditContractV577(before,after,{taskKey:id,expectedRevision:intent.expectedRevision}).candidateCompatible)return deny('unreviewed-task');
+        const after=buildStagedTaskStatusRow(before,{taskKey:id,expectedRevision:intent.expectedRevision,status:intent.status,completedMemo:payload[1],uid,requestId,author,now});
+        if(!after)return deny('unreviewed-task');
         nextTasks[id]=after;
       }
     }

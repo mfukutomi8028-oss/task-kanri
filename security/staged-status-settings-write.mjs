@@ -14,7 +14,7 @@ const sameList=(a,b)=>a.length===b.length&&a.every((value,i)=>value===b[i]);
 const ledger='personalStatusSettingsWrites';
 
 const retirement=intent=>intent?.kind==='rename'||intent?.kind==='delete';
-function settingsScope(room,uid){
+export function resolveStagedStatusSettingsScope(room,uid){
   const scope=resolvePersonalWriteScope(room,uid,'statusSettings',ledger,'personalStatusSettingsTombstones');
   if(scope.action==='deny')return scope;
   if(scanStagedRoom(room).status!=='ok')return deny('unreviewed-room');
@@ -47,7 +47,7 @@ function inspectSharedStatusImpact(room,status){
 export function reviewPersonalStatusSettingsRetirement(room,intent,trusted){
   try{
     if(!retirement(intent)||!derivePersonalStatusSettingsList(intent)||!record(trusted)||!safeKey(trusted.uid))return {status:'invalid-request'};
-    const scope=settingsScope(room,trusted.uid);
+    const scope=resolveStagedStatusSettingsScope(room,trusted.uid);
     if(scope.action==='deny')return {status:scope.reason==='not-authorized'?'forbidden':scope.reason==='unreviewed-settings'?'conflict':'unreviewed'};
     if(!sameList(scope.current.statuses,intent.baseline))return {status:'conflict'};
     return inspectSharedStatusImpact(room,intent.status);
@@ -59,7 +59,7 @@ export function planPersonalStatusSettingsWrite(room,intent,trusted){
     const desired=derivePersonalStatusSettingsList(intent);
     if(!desired||!record(trusted)||!safeKey(trusted.uid)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
     const {uid,now}=trusted,{kind,requestId,baseline}=intent;
-    const scope=settingsScope(room,uid);
+    const scope=resolveStagedStatusSettingsScope(room,uid);
     if(scope.action==='deny')return scope;
     const {current}=scope;
     const digest=createHash('sha256').update(JSON.stringify(['personal-status-settings-v1',uid,kind,baseline,desired])).digest('hex');
