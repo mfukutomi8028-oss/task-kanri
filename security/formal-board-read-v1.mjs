@@ -5,6 +5,7 @@ import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
 import {projectTaskCommentPreviewV1} from './task-activity-v1.mjs';
 import {projectInboxStateV1,projectInboxFeedV1} from './inbox-state-v1.mjs';
 import {projectTaskStatusFields} from './staged-status-settings-contract.mjs';
+import {appendRecurringTaskStartsV1} from './staged-recurring-task-generation-v1.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
@@ -122,13 +123,15 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
     const editor=scope.canWriteShared?projectStagedScheduleEditor(item,id,rawTasks):null;
     return editor?{...row,editor}:row;
   });
-  const taskStarts=projectRows(rawStarts,(id,item)=>{
+  const explicitTaskStarts=projectRows(rawStarts,(id,item)=>{
     const date=item.date;
     // A stored empty string explicitly overrides a recurrence-derived date.
     // Keep that value, and reject impossible dates rather than normalizing them.
     if(typeof date!=='string'||(date!==''&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)))throw Error('Invalid task start date');
     return {id,date};
   });
+  const taskStarts=taskDetailsAvailable===true?appendRecurringTaskStartsV1(explicitTaskStarts,Object.values(rawTasks??{})):explicitTaskStarts;
+  if(!taskStarts)throw Error('Task start projection exceeds capacity');
   let todos=projectRows(rawTodos,(id,item)=>{
     if(item.id!==id||item.ownerUid!==scope.uid||!validText(item.text,100)||typeof item.completed!=='boolean')throw Error('Invalid private record');
     return {id,text:item.text,completed:item.completed,memo:optionalText(item,'memo',1000),revision:editableRevision(item)};
