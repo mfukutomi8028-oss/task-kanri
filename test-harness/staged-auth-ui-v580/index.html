@@ -90,11 +90,18 @@
               <div class="actions editor-actions">
                 <button id="formalStatusSettingsAdd" class="secondary" type="button" disabled>追加して保存</button>
               </div>
-              <label for="formalStatusSettingsSelect">並べ替えるステータス</label>
+              <label for="formalStatusSettingsSelect">操作するステータス</label>
               <select id="formalStatusSettingsSelect" disabled></select>
               <div class="actions editor-actions">
                 <button id="formalStatusSettingsUp" type="button" disabled>上へ移動</button>
                 <button id="formalStatusSettingsDown" type="button" disabled>下へ移動</button>
+              </div>
+              <label for="formalStatusSettingsRenameName">変更後の名称</label>
+              <input id="formalStatusSettingsRenameName" type="text" maxlength="20" autocomplete="off" aria-describedby="formalStatusSettingsRetireHint" disabled>
+              <p id="formalStatusSettingsRetireHint" class="hint">既定のステータスは変更・削除できません。共有タスク等で使用中の場合や影響を確認できない場合、名称変更・削除は保存されません。</p>
+              <div class="actions editor-actions">
+                <button id="formalStatusSettingsRename" type="button" class="secondary" disabled>名称を変更</button>
+                <button id="formalStatusSettingsDelete" type="button" class="text-button" aria-describedby="formalStatusSettingsRetireHint" disabled>選択した名称を削除</button>
               </div>
             </div>
             <p id="formalStatusSettingsWriteNotice" class="hint" role="status"></p>

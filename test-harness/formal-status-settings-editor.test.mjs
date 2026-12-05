@@ -49,3 +49,44 @@ test('account switch and private purge discard late response and pending command
   assert.equal(f.last().draft,'');assert.deepEqual(f.last().options,['Current',done]);assert.equal(f.last().canRetry,false);assert.equal(f.reloads(),0);await e.retry();assert.equal(f.commands.length,1);
  }
 });
+
+test('rename sends the exact selected custom source and new label; no optimistic list change',async()=>{
+ const f=fixture(),e=f.editor;e.select('Review A');e.setRenameDraft('New review');
+ assert.equal(f.last().canRename,true);const release=f.pause(),operation=e.rename();
+ assert.deepEqual(f.commands,[{uid:'alice',command:{kind:'rename',requestId:'op-1',baseline:base,status:'Review A',nextStatus:'New review'}}]);
+ assert.deepEqual(f.last().options,base);assert.equal(f.last().canDelete,false);assert.equal(f.last().canRename,false);
+ release();await operation;assert.deepEqual(f.last().options,[]);assert.equal(f.last().renameDraft,'');
+ e.setRead({status:'ready',statuses:['Waiting A','New review',done]});assert.equal(f.last().selected,'New review');
+});
+test('delete requires confirmed exact selection and keeps mandatory completion',async()=>{
+ const f=fixture(),e=f.editor;e.select('Review A');assert.equal(f.last().canDelete,true);
+ await e.deleteSelected();await e.deleteSelected('Waiting A');assert.equal(f.commands.length,0);
+ await e.deleteSelected('Review A');assert.deepEqual(f.commands,[{uid:'alice',command:{kind:'delete',requestId:'op-1',baseline:base,status:'Review A'}}]);
+ e.setRead({status:'ready',statuses:['Waiting A',done]});assert.deepEqual(f.last().options,['Waiting A',done]);assert.equal(f.last().selected,'Waiting A');
+ e.select(done);assert.equal(f.last().canDelete,false);await e.deleteSelected(done);assert.equal(f.commands.length,1);
+});
+test('protected names and invalid destinations never start retirement',async()=>{
+ const f=fixture(),e=f.editor;const open='\u672a\u7740\u624b';e.setRead({status:'ready',statuses:[open,...base]});
+ for(const name of [open,done]){e.select(name);e.setRenameDraft('Fresh');assert.equal(f.last().canRetire,false);assert.equal(f.last().canRename,false);assert.equal(f.last().canDelete,false);await e.rename();await e.deleteSelected(name);}
+ e.select('Review A');for(const name of ['', 'Waiting A','review a',done,'\u5b8c \u4e86','x'.repeat(21)]){e.setRenameDraft(name);assert.equal(f.last().canRename,false);await e.rename();}
+ assert.deepEqual(f.commands,[]);
+});
+test('rename draft follows only its exact selection and disappears on account change',()=>{
+ const f=fixture(),e=f.editor;e.select('Review A');e.setRenameDraft('Private new');assert.equal(e.hasChanges(),true);
+ e.setScope({status:'locked',reason:'checking'});assert.equal(f.last().renameDraft,'');assert.equal(f.last().canRetire,false);
+ e.setScope({...alice});e.setRead({status:'ready',statuses:base});assert.equal(f.last().renameDraft,'Private new');
+ e.select('Waiting A');assert.equal(f.last().renameDraft,'');e.setRenameDraft('Another');e.setRead({status:'ready',statuses:['Review A',done]});assert.equal(f.last().renameDraft,'');
+ e.setRenameDraft('New secret');e.setScope(bob);e.setRead({status:'ready',statuses:['Review A',done]});assert.equal(f.last().renameDraft,'');assert.equal(e.hasChanges(),false);
+});
+test('server refusal of used status reloads without changing or automatically retrying',async()=>{
+ const f=fixture(),e=f.editor;e.select('Review A');e.setRenameDraft('New review');f.reply({status:'conflict'});await e.rename();
+ assert.equal(f.last().phase,'retirement-conflict');assert.equal(f.reloads(),1);assert.equal(f.commands.length,1);assert.equal(f.last().canRename,false);
+ e.setRead({status:'ready',statuses:base});assert.deepEqual(f.last().options,base);assert.equal(f.last().renameDraft,'New review');
+ await e.deleteSelected('Review A');assert.equal(f.last().phase,'retirement-conflict');assert.equal(f.commands.length,2);assert.equal(f.reloads(),2);
+});
+test('late retirement ACK after same-scope recheck requires exact manual historical replay',async()=>{
+ const f=fixture(),e=f.editor;e.select('Review A');const release=f.pause(),first=e.deleteSelected('Review A');
+ e.setScope({status:'locked',reason:'checking'});release();await first;assert.equal(f.last().canRetry,false);assert.deepEqual(f.last().options,[]);
+ e.setScope({...alice});e.setRead({status:'ready',statuses:['Waiting A',done]});assert.equal(f.last().phase,'uncertain');assert.equal(f.last().canRetry,true);assert.equal(f.last().canDelete,false);
+ f.reply({status:'already-applied',requestId:'op-1'});await e.retry();assert.deepEqual(f.commands,[f.commands[0],f.commands[0]]);assert.equal(f.last().phase,'confirmed');
+});

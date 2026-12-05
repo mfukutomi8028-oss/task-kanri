@@ -1043,3 +1043,52 @@ test('account changes destroy unsaved settings and late ACK cannot affect new ow
  await expect(el(page,'authPanel')).toBeVisible();await expect(el(page,'formalStatusSettingsName')).toHaveValue('');
  await expect(el(page,'formalStatusSettingsSelect').locator('option')).toHaveCount(0);
 });
+
+test('unused custom rename and confirmed removal refresh the exact ordered list and task choices',async({page})=>{
+ const done='\u5b8c\u4e86',open='\u672a\u7740\u624b',base=[open,'Waiting A',done],renamed='<b>Review A</b>';
+ await page.evaluate(({base,open})=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}});fixture.setTaskStatusFields({lifecycleStatus:open});},{base,open});
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ const rows=el(page,'formalStatusSettingsList').locator('li'),select=el(page,'formalStatusSettingsSelect'),name=el(page,'formalStatusSettingsRenameName'),rename=el(page,'formalStatusSettingsRename'),remove=el(page,'formalStatusSettingsDelete');
+ await expect(rows).toHaveText(base);await expect(rename).toBeDisabled();await expect(remove).toBeDisabled();
+ await select.selectOption(done);await expect(name).toBeDisabled();await expect(remove).toBeDisabled();
+ await select.selectOption('Waiting A');await name.fill('waiting a');await expect(rename).toBeDisabled();await name.fill(renamed);
+ await rename.click();await expect(rows).toHaveText([open,renamed,done]);await expect(select).toHaveValue(renamed);
+ await expect(name).toHaveValue('');await expect(rows.locator('b')).toHaveCount(0);
+ await openLifecycleState(page,'task-a');await expect(el(page,'formalEditTaskState').locator('option')).toHaveText([open,'\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done,renamed]);
+ page.once('dialog',dialog=>dialog.dismiss());await remove.click();await expect(rows).toHaveText([open,renamed,done]);
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(1);
+ let confirmation='';page.once('dialog',async dialog=>{confirmation=dialog.message();await dialog.accept();});await remove.click();
+ await expect(rows).toHaveText([open,done]);expect(confirmation).toContain(renamed);
+ await expect(el(page,'formalEditTaskState').locator('option')).toHaveText([open,'\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done]);
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites)).toEqual([
+  {uid:'alice',intent:{kind:'rename',requestId:'fixture-1',baseline:base,status:'Waiting A',nextStatus:renamed}},
+  {uid:'alice',intent:{kind:'delete',requestId:'fixture-2',baseline:[open,renamed,done],status:renamed}}
+ ]);
+ expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('retirement conflict leaves the verified list unchanged and does not auto-retry',async({page})=>{
+ const done='\u5b8c\u4e86',base=['In use A',done];
+ await page.evaluate(base=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}});fixture.setTaskStatusFields({customLifecycleStatus:'In use A'});fixture.setStatusWriteResult({status:'conflict'});},base);
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ const rows=el(page,'formalStatusSettingsList').locator('li'),name=el(page,'formalStatusSettingsRenameName');
+ await expect(rows).toHaveText(base);await name.fill('New name');await el(page,'formalStatusSettingsRename').click();
+ await expect(el(page,'formalStatusSettingsWriteNotice')).toContainText('\u4f7f\u7528\u4e2d');await expect(rows).toHaveText(base);
+ await expect(name).toHaveValue('New name');await expect(el(page,'formalStatusSettingsRetry')).toBeHidden();
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(1);
+ page.once('dialog',dialog=>dialog.accept());await el(page,'formalStatusSettingsDelete').click();
+ await expect(el(page,'formalStatusSettingsWriteNotice')).toContainText('\u4f7f\u7528\u4e2d');await expect(rows).toHaveText(base);
+ await expect(el(page,'formalTasks')).toHaveText('Shared task / In use A');
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(2);expect(await page.evaluate(()=>fixture.writes)).toEqual([]);
+});
+test('rename drafts are cleared on selection change and hidden during account recheck',async({page})=>{
+ const done='\u5b8c\u4e86',base=['Waiting A','Review A',done];
+ await page.evaluate(({base,done})=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:base}});fixture.setStatusSettings('bob',{status:'ok',settings:{statuses:['Waiting A',done]}});},{base,done});
+ await login(page);await bound(page);await el(page,'formalStatusSettingsPanel').locator('summary').click();
+ const name=el(page,'formalStatusSettingsRenameName'),select=el(page,'formalStatusSettingsSelect');
+ await expect(select.locator('option')).toHaveText(base);await name.fill('Draft A');await select.selectOption('Review A');await expect(name).toHaveValue('');
+ await select.selectOption('Waiting A');await name.fill('Private draft');
+ await page.evaluate(()=>{fixture.pauseRead();void fixture.refresh();});await expect(el(page,'privatePanel')).toBeHidden();await expect(name).toHaveValue('');
+ await page.evaluate(()=>fixture.resumeRead());await bound(page);await expect(name).toHaveValue('Private draft');
+ await page.evaluate(()=>fixture.changeUser('bob'));await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');await expect(select.locator('option')).toHaveText(['Waiting A',done]);await expect(name).toHaveValue('');
+ expect(await page.evaluate(()=>fixture.statusSettingsWrites.length)).toBe(0);
+});

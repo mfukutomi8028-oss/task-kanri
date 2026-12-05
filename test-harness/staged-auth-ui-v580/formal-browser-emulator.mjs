@@ -59,7 +59,7 @@ try{
   // rest of the authentication and shared board scenarios.
   async function exerciseSettingsEdit(uid,baseline,label){
     const root=getDatabase(settingsApp).ref('roomsV2/room-a');
-    const original=(await root.get()).val();
+    const original=(await root.get()).val();let comparison=original;
     const panel=el('formalStatusSettingsPanel');
     if(await panel.getAttribute('open')===null)await panel.locator('summary').click();
     const rows=el('formalStatusSettingsList').locator('li'),name=el('formalStatusSettingsName'),select=el('formalStatusSettingsSelect');
@@ -76,7 +76,7 @@ try{
       assert.deepEqual(saved.personal[uid].statusSettings,{ownerUid:uid,statuses:expected});
       assert.equal(saved.operations.personalStatusSettingsWrites[uid][first.command.requestId].kind,first.command.kind);
       const strip=value=>{const copy=structuredClone(value);delete copy.personal[uid].statusSettings;if(copy.operations){delete copy.operations.personalStatusSettingsWrites;if(!Object.keys(copy.operations).length)delete copy.operations;}return copy;};
-      assert.deepEqual(strip(saved),strip(original));
+      assert.deepEqual(strip(saved),strip(comparison));
       const waitPhase=async()=>{
         let phase;
         await expect.poll(async()=>{
@@ -104,7 +104,22 @@ try{
       const ordered=[...baseline.slice(0,-1),label,baseline.at(-1)];
       await save('formalStatusSettingsUp',ordered,{kind:'reorder',requestId:'synthetic',baseline:added,statuses:ordered});
       await expect(select).toHaveValue(label);
+      // The original demo sample has no status. Retirement must fail closed
+      // on that legacy shape. Supply an explicit ordinary status only in
+      // this synthetic scenario, then restore the complete original room.
+      await root.child('shared/tasks/sample/status').set('\u672a\u7740\u624b');
+      comparison=(await root.get()).val();
+      const renamed=uid==='alice'?'<b>A renamed</b>':'B renamed';
+      await el('formalStatusSettingsRenameName').fill(renamed);
+      const afterRename=ordered.map(value=>value===label?renamed:value);
+      await save('formalStatusSettingsRename',afterRename,{kind:'rename',requestId:'synthetic',baseline:ordered,status:label,nextStatus:renamed});
+      await expect(select).toHaveValue(renamed);
+      await expect(el('formalStatusSettingsRenameName')).toHaveValue('');
+      page.once('dialog',dialog=>dialog.accept());
+      await save('formalStatusSettingsDelete',baseline,{kind:'delete',requestId:'synthetic',baseline:afterRename,status:renamed});
+      await expect(select.locator('option')).toHaveText(baseline);
     }finally{await root.set(original);}
+    assert.deepEqual((await root.get()).val(),original);
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await expect(rows).toHaveText(baseline,{timeout:15000});
   }
@@ -122,6 +137,7 @@ try{
   await preview.setDemoApprovalForTest('alice',false);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(el('offlinePanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();await expect(el('displayName')).toHaveText('-');
   for(const id of ['formalTasks','formalTodos','formalSchedules','formalKnowledge','formalBusinessMemos','formalTaskStarts','formalStickyNotes','formalInbox','formalReminders','formalStatusSettingsList','formalStatusSettingsNotice','formalStatusSettingsWriteNotice','formalStatusSettingsSelect'])await expect(el(id)).toBeEmpty();
   await expect(el('formalStatusSettingsName')).toHaveValue('');
+  await expect(el('formalStatusSettingsRenameName')).toHaveValue('');
   await el('lockedSignOut').click();await authPanel();await preview.setDemoApprovalForTest('alice',true);
   await el('formalEmail').fill('alice@example.invalid');await el('requestReset').click();await expect(el('status')).toContainText('登録されている場合',{timeout:15000});
   await preview.setDemoEmailVerifiedForTest('bob',false);await login('bob@example.invalid','Demo-Only-B!580');await expect(el('verificationPanel')).toBeVisible({timeout:15000});await expect(el('privatePanel')).toBeHidden();
@@ -136,6 +152,7 @@ try{
   await exerciseSettingsEdit('bob',['B waiting','\u5b8c\u4e86'],'B extra');
   await expect(el('formalTaskStatus')).toBeHidden();
   console.log('FORMAL_ORIGIN_STATUS_SETTINGS_EDIT_BROWSER_EMULATOR_PASSED: demo only');
+  console.log('FORMAL_ORIGIN_STATUS_SETTINGS_RETIREMENT_BROWSER_EMULATOR_PASSED: demo only');
   await restoreStatusSettings();
   console.log('FORMAL_ORIGIN_STATUS_SETTINGS_BROWSER_EMULATOR_PASSED: demo only');
   await el('switchAccount').click();await authPanel();await login('alice@example.invalid','Demo-Only-A!580',true);await bound();

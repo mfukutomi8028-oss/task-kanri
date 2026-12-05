@@ -1,5 +1,5 @@
 import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/formal-ui.mjs';
-import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus,validPersonalStatusSettingsIntent} from '../../security/staged-status-settings-contract.mjs';
+import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus,validPersonalStatusSettingsIntent,derivePersonalStatusSettingsList} from '../../security/staged-status-settings-contract.mjs';
 
 export function installFormalUiFixture(win=window){
   const auth={currentUser:null};
@@ -75,7 +75,9 @@ export function installFormalUiFixture(win=window){
       if(statusWriteResult)return structuredClone(statusWriteResult);
       const list=statusSettings[uid]?.settings?.statuses;
       if(!validStatusSettingsList(list)||JSON.stringify(list)!==JSON.stringify(command.baseline))return {status:'conflict'};
-      const next=command.kind==='add'?[...list,command.status]:[...command.statuses];
+      const next=derivePersonalStatusSettingsList(command);
+      // The fixture exercises the browser contract, not the full server scan.
+      // Used/unreviewed server outcomes are injected separately by tests.
       statusSettings[uid]={status:'ok',settings:{statuses:next}};statusSettingsReceipts.set(key,command);
       const held=statusWriteHeld;if(held)await held.promise;
       return {status:'applied',requestId:command.requestId};
