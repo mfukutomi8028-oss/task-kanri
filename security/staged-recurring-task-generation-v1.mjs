@@ -4,10 +4,10 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
-import {reviewedTaskRecurrenceV1,nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
+import {reviewedTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
 import {reviewRecurringRuleProofChainV1} from './task-recurring-scope-v1.mjs';
-import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
+import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
 import {validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -102,20 +102,12 @@ export function prepareRecurringTaskGenerationV1(room,taskKey,after,actor){
     const tasks=room.shared.tasks,before=tasks[taskKey];
     if(after.id!==taskKey||after.revision!==before.revision+1||!validStagedTaskTransitionStatus(after.status)||after.status===before.status||after.nextRecurringTaskId!==before.nextRecurringTaskId||after.recurringParentId!==before.recurringParentId||!isDeepStrictEqual(after.recurrenceRule,before.recurrenceRule)||after.recurrence!==before.recurrence)return null;
     if(after.status!==completed||before.nextRecurringTaskId)return {parent:after,child:null};
-    const next=nextTaskRecurrenceV1(before,now);if(!next)return null;
-    if(!next.date)return {parent:after,child:null};
-    const id=childKey(series.root,next.date),tombstones=map(room.operations,'taskLifecycleTombstones');
-    if(!key(id)||own(tasks,id)||!tombstones||own(tombstones,id)||Object.keys(tasks).length>=500)return null;
+    const result=buildRecurringTaskSuccessorV1(before,{uid,requestId,author,now});if(!result)return null;
+    const {child}=result;if(!child)return {parent:after,child:null};
+    const id=child.id,tombstones=map(room.operations,'taskLifecycleTombstones');
+    if(own(tasks,id)||!tombstones||own(tombstones,id)||Object.keys(tasks).length>=500)return null;
     if(Object.values(tasks).some(row=>row?.recurringParentId===id||row?.nextRecurringTaskId===id||row?.recurrenceRule?.seriesId===id))return null;
-    const tags=own(before,'tags')?before.tags:[],checklist=own(before,'checklist')?before.checklist:[];
-    if(!Array.isArray(checklist)||checklist.some(item=>!exact(item,['id','text','done'])||!key(item.id)||typeof item.done!=='boolean')||new Set(checklist.map(item=>item.id)).size!==checklist.length)return null;
-    const values={title:before.title,description:before.description,assignee:before.assignee,category:before.category,status:'未着手',priority:before.priority,dueDate:next.dueDate,dueTime:next.dueTime,requester:before.requester,tags,checklist:checklist.map(item=>({text:item.text,done:false})),pinned:false,recurrence:'none'};
-    if(!validDetailedTaskCreationV1({kind:'create',requestId,values}))return null;
-    const rule={...before.recurrenceRule,occurrenceDate:next.date,generatedCount:next.generatedCount};
-    const child={...values,id,recurrence:before.recurrence,recurrenceRule:rule,recurringParentId:taskKey,nextRecurringTaskId:'',operationId:id,revision:1,createdBy:author,createdAt:now,updatedBy:author,updatedAt:now,completedAt:0,completedMemo:'',knowledgeId:'',history:[{id:historyId(uid,requestId),author,text:'定期タスクとして作成されました（繰り返し予定日：'+next.date+'）。',createdAt:now}]};
-    if(tags.length)child.tags=[...tags];else delete child.tags;
-    if(checklist.length)child.checklist=values.checklist.map((item,index)=>({id:'taskChecklist_'+hash([id,index]),...item}));else delete child.checklist;
-    const parent={...after,recurrenceRule:{...before.recurrenceRule,generatedCount:next.generatedCount},nextRecurringTaskId:id};
+    const parent={...after,recurrenceRule:{...before.recurrenceRule,generatedCount:child.recurrenceRule.generatedCount},nextRecurringTaskId:id};
     return {parent,child};
   }catch{return null;}
 }
