@@ -17,6 +17,49 @@ const auditText='Recurring occurrence removed; existing successor retained.';
 const history=(row,uid,op,at)=>Array.isArray(row?.history)&&row.history.filter(e=>e?.id===historyId(uid,op)).length===1&&row.history.some(e=>e?.id===historyId(uid,op)&&e.createdAt===at&&typeof e.author==='string'&&e.author&&typeof e.text==='string');
 const validReceipt=(r,uid)=>exact(r,['kind','taskKey','revision','digest','authorUid','committedAt','successorId','successorDate'])&&r.kind==='recurring-status'&&r.authorUid===uid&&key(r.taskKey)&&key(r.successorId)&&revision(r.revision)&&digest(r.digest)&&stamp(r.committedAt)&&typeof r.successorDate==='string';
 const receiptRef=(uid,op,r)=>({uid,op,receiptDigest:hash(r)});
+const statusFields=new Set(['status','revision','updatedBy','updatedAt','completedAt','completedMemo','history','lastChange']);
+const staticDigest=row=>hash(Object.fromEntries(Object.entries(row).filter(([k])=>!statusFields.has(k))));
+const survivorProof=row=>({id:row.id,rowDigest:hash(row),revision:row.revision,historyLength:row.history.length,historyDigest:hash(row.history),staticDigest:staticDigest(row),status:row.status??'',updatedAt:row.updatedAt??0});
+const statusLabel=v=>typeof v==='string'&&v.length>0&&v.length<=20&&v===v.normalize('NFKC')&&v===v.trim()&&!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u.test(v);
+const completed='\u5b8c\u4e86', statusKey=v=>v.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+// Verify only status-only changes. New successor edges, rule changes, general
+// edits and additional removals require separate reviewed historical contracts.
+function reviewStatusHistory(row,s,writes,roomId,committedAt){
+  if(!revision(s.revision)||!Number.isSafeInteger(s.historyLength)||s.historyLength<0||!stamp(s.updatedAt)||!statusLabel(s.status)||!digest(s.historyDigest)||!digest(s.staticDigest)||!revision(row.revision)||row.revision<s.revision||!Array.isArray(row.history)||row.history.length!==s.historyLength+row.revision-s.revision||row.history.length>2000||hash(row.history.slice(0,s.historyLength))!==s.historyDigest||staticDigest(row)!==s.staticDigest)return false;
+  const receipts=new Map();
+  for(const [uid,entries] of Object.entries(writes)){
+    if(!key(uid)||!record(entries))return false;
+    for(const [op,r] of Object.entries(entries)){
+      if(!record(r))return false;
+      if(r.taskKey!==row.id||r.kind!=='recurring-status'||r.revision<=s.revision)continue;
+      if(!key(op)||!exact(r,['kind','taskKey','revision','digest','authorUid','committedAt','successorId','successorDate'])||r.authorUid!==uid||!revision(r.revision)||r.revision>row.revision||!digest(r.digest)||!stamp(r.committedAt)||r.committedAt<committedAt||r.successorId!==''||r.successorDate!==''||receipts.has(r.revision))return false;
+      receipts.set(r.revision,{uid,op,r});
+    }
+  }
+  if(receipts.size!==row.revision-s.revision)return false;
+  if(!receipts.size)return hash(row)===s.rowDigest;
+  let previous=s.status,updatedAt=s.updatedAt,latest=null;
+  const ids=new Set(row.history.map(e=>e?.id));if(ids.size!==row.history.length)return false;
+  for(let rev=s.revision+1;rev<=row.revision;rev++){
+    const evidence=receipts.get(rev),event=row.history[s.historyLength+rev-s.revision-1];
+    if(!evidence||!exact(event,['id','author','text','createdAt']))return false;
+    const {uid,op,r}=evidence;
+    if(event.id!==historyId(uid,op)||event.createdAt!==r.committedAt||typeof event.author!=='string'||!event.author||event.author.length>64||typeof event.text!=='string')return false;
+    const prefix='\u72b6\u614b\u3092\u300c'+previous+'\u300d\u304b\u3089\u300c',suffix='\u300d\u3078\u5909\u66f4\u3057\u307e\u3057\u305f\u3002',memoPrefix=' \u5b8c\u4e86\u30e1\u30e2\uff1a';
+    if(!event.text.startsWith(prefix)||event.text.length>2200)return false;
+    const rest=event.text.slice(prefix.length),choices=[];
+    for(let n=rest.indexOf(suffix);n>=0&&n<=20;n=rest.indexOf(suffix,n+1)){
+      const status=rest.slice(0,n),tail=rest.slice(n+suffix.length),memo=tail.startsWith(memoPrefix)?tail.slice(memoPrefix.length):'';
+      if(!statusLabel(status)||statusKey(status)===statusKey(previous)||tail!==''&&(!memo||status!==completed)||memo.length>2000||memo!==memo.trim()||/[\u0000-\u0008\u000b-\u001f\u007f\uD800-\uDFFF]/u.test(memo)||hash(['task-recurring-status-v1',roomId,uid,row.id,rev-1,status,memo])!==r.digest)continue;
+      if(tail!==''&&!tail.startsWith(memoPrefix))continue;
+      choices.push({status,memo});
+    }
+    if(choices.length!==1)return false;
+    const {status,memo}=choices[0];updatedAt=Math.max(updatedAt,r.committedAt);
+    latest={status,completedMemo:memo,completedAt:status===completed?r.committedAt:0,updatedAt,updatedBy:event.author,lastChange:{label:'\u72b6\u614b\u5909\u66f4',summary:previous+' \u2192 '+status,details:['\u72b6\u614b: '+previous+' \u2192 '+status],historyText:event.text}};previous=status;
+  }
+  return Object.entries(latest).every(([k,v])=>isDeepStrictEqual(row[k],v));
+}
 function collectEdges(writes,ids,removed,tasks){
   const edges=[];
   for(const [uid,entries] of Object.entries(writes)){
@@ -61,15 +104,17 @@ export function buildRecurringMiddleRemovalV1(room,series,topology,actor){
     }
     delete nextTasks[removed.id];
     // Keep only structural evidence and digests, not deleted task text.
-    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,removed:{...removed},consumedCount:topology.consumedCount,edges,survivors:topology.survivorIds.map(id=>({id,rowDigest:hash(nextTasks[id])}))};
+    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,removed:{...removed},consumedCount:topology.consumedCount,edges,survivors:topology.survivorIds.map(id=>survivorProof(nextTasks[id]))};
     const proof={...body,proofDigest:hash(['recurring-middle-removal-v1',body])};
     const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:{...tombstones,[removed.id]:removed.revision},recurringMiddleRemovalsV1:{[actor.uid]:{[actor.requestId]:proof}}}};
     return reviewRecurringMiddleRemovalV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
-// Immediate-state proof only: subsequent edits need a historical verifier
-// which can follow additional receipts. A digest is not an authentication tag.
-export function reviewRecurringMiddleRemovalV1(room,roomId,uid,requestId){
+// Immediate and historical views share the structural and tombstone checks.
+// A digest is a consistency check, never an authentication tag.
+export function reviewRecurringMiddleRemovalV1(room,roomId,uid,requestId){return reviewRemoval(room,roomId,uid,requestId,false);}
+export function reviewRecurringMiddleRemovalHistoryV1(room,roomId,uid,requestId){return reviewRemoval(room,roomId,uid,requestId,true);}
+function reviewRemoval(room,roomId,uid,requestId,allowStatusHistory){
   try{
     if(!key(roomId)||!key(uid)||!key(requestId))return false;
     const ops=room?.operations,tasks=room?.shared?.tasks,proof=ops?.recurringMiddleRemovalsV1?.[uid]?.[requestId],writes=ops?.taskLifecycleWrites,tombstones=ops?.taskLifecycleTombstones;
@@ -80,10 +125,10 @@ export function reviewRecurringMiddleRemovalV1(room,roomId,uid,requestId){
     const ids=survivors.map(s=>s?.id);if(!ids.every(key)||new Set(ids).size!==ids.length)return false;
     const left=ids.indexOf(removed.parentId);if(left<0||ids[left+1]!==removed.nextId||removed.generatedCount!==left+2)return false;
     for(const [i,s] of survivors.entries()){
-      if(!exact(s,['id','rowDigest'])||!digest(s.rowDigest)||!own(tasks,s.id)||own(tombstones,s.id))return false;
+      if(!exact(s,['id','rowDigest','revision','historyLength','historyDigest','staticDigest','status','updatedAt'])||!digest(s.rowDigest)||!own(tasks,s.id)||own(tombstones,s.id))return false;
       const row=tasks[s.id],r=row?.recurrenceRule;
-      if(!record(row)||row.id!==s.id||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(ids[i+1]??'')||r?.seriesId!==root||hash(row)!==s.rowDigest)return false;
-      if((s.id===removed.parentId||s.id===removed.nextId)&&(!history(row,uid,requestId,proof.committedAt)||row.history.at(-1)?.text!==auditText||row.history.at(-1)?.id!==historyId(uid,requestId)))return false;
+      if(!record(row)||row.id!==s.id||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(ids[i+1]??'')||r?.seriesId!==root||!(allowStatusHistory?reviewStatusHistory(row,s,writes,roomId,proof.committedAt):isDeepStrictEqual(s,survivorProof(row))))return false;
+      if((s.id===removed.parentId||s.id===removed.nextId)&&(!history(row,uid,requestId,proof.committedAt)||row.history[s.historyLength-1]?.text!==auditText||row.history[s.historyLength-1]?.id!==historyId(uid,requestId)))return false;
     }
     if(tasks[ids.at(-1)].recurrenceRule.generatedCount!==consumedCount)return false;
     for(const [i,e] of edges.entries()){
