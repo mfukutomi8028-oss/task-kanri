@@ -12,6 +12,7 @@ const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const validKey=value=>typeof value==='string'&&keyPattern.test(value)&&!reserved.has(value);
 
 function validDatabaseUrl(value){
+  if(typeof value!=='string')return false;
   try{
     const url=new URL(value);
     return url.protocol==='https:'&&Boolean(url.hostname)&&!url.username&&!url.password&&
@@ -37,7 +38,7 @@ export function createFirebaseAdminRoomServiceV1({
   app,auth,database,expectedProjectId,databaseURL,
   environment=process.env,now=Date.now,makeId=()=>randomUUID()
 }={}){
-  if(!projectPattern.test(expectedProjectId??'')||expectedProjectId.startsWith('demo-')||
+  if(typeof expectedProjectId!=='string'||!projectPattern.test(expectedProjectId)||expectedProjectId.startsWith('demo-')||
     !validDatabaseUrl(databaseURL)||app?.options?.projectId!==expectedProjectId||
     app?.options?.databaseURL!==databaseURL||auth?.app!==app||database?.app!==app||
     typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||
