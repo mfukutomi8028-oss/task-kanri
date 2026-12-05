@@ -111,7 +111,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
   }
   // Keep the committed list and form drafts separate. The existing scoped
   // reader alone supplies choices; a mutation ACK triggers a fresh read.
+  let statusSettingsView=null;
   const statusSettingsEditor=createFormalStatusSettingsEditor({writeStatusSettings,makeRequestId,reload:()=>void loadStatusSettings(),refreshAuthority:()=>void session.refresh({force:true}),publish(view){
+    statusSettingsView=view;
     const {formalStatusSettingsEditor:panel,formalStatusSettingsControls:controls,formalStatusSettingsName:name,formalStatusSettingsSelect:select,formalStatusSettingsAdd:add,formalStatusSettingsUp:up,formalStatusSettingsDown:down,formalStatusSettingsRenameName:renameName,formalStatusSettingsRename:rename,formalStatusSettingsDelete:remove,formalStatusSettingsWriteNotice:notice,formalStatusSettingsRetry:retry,formalStatusSettingsDiscard:discard}=ui;
     panel.hidden=!view.visible;
     controls.hidden=!view.ready;
@@ -123,9 +125,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       for(const value of view.options){const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option);}
     }
     if(select.value!==view.selected)select.value=view.selected;
-    name.disabled=select.disabled=!view.canEdit;
-    add.disabled=!view.canAdd;up.disabled=!view.canUp;down.disabled=!view.canDown;
-    renameName.disabled=!view.canRetire;rename.disabled=!view.canRename;remove.disabled=!view.canDelete||!ui.formalStatusSettingsReplacement.value;
+    const sharedBusy=sharedStatusRetirement.isBusy();
+    name.disabled=select.disabled=!view.canEdit||sharedBusy;
+    add.disabled=!view.canAdd||sharedBusy;up.disabled=!view.canUp||sharedBusy;down.disabled=!view.canDown||sharedBusy;
+    renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||!ui.formalStatusSettingsReplacement.value||sharedBusy;
     sharedStatusRetirement.select(view.selected);
     retry.hidden=retry.disabled=!view.canRetry;discard.hidden=discard.disabled=!view.canDiscard;
     notice.textContent=({idle:'',saving:'設定を保存しています…',confirmed:'保存を確認しました。',conflict:'設定が変更されたか、入力が拒否されました。最新の一覧を確認してから操作してください。','retirement-conflict':'名称変更・削除は保存されませんでした。共有タスク等で使用中、影響を確認できない、または設定が変更された可能性があります。最新の一覧を確認してください。',uncertain:'保存結果は未確認です。同じ操作IDで再試行するか、操作を破棄して一覧をご確認ください。',discarded:'操作を破棄しました。保存済みの可能性があるため最新の一覧をご確認ください。'})[view.phase];
@@ -141,7 +144,18 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         for(const value of options){const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option);}
       }
       if(select.value!==view.replacement)select.value=view.replacement;
-      select.disabled=!view.ready||!view.canDelete;
+      const busy=Boolean(view.busy),settings=statusSettingsView;
+      select.disabled=!view.ready||!view.canDelete||busy;
+      if(settings){
+        ui.formalStatusSettingsName.disabled=busy||!settings.canEdit;
+        ui.formalStatusSettingsSelect.disabled=busy||!settings.canEdit;
+        ui.formalStatusSettingsAdd.disabled=busy||!settings.canAdd;
+        ui.formalStatusSettingsUp.disabled=busy||!settings.canUp;
+        ui.formalStatusSettingsDown.disabled=busy||!settings.canDown;
+        ui.formalStatusSettingsRenameName.disabled=busy||!settings.canRetire;
+        ui.formalStatusSettingsRename.disabled=busy||!settings.canRename;
+        ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||!select.value;
+      }
       ui.formalSharedStatusRetry.hidden=ui.formalSharedStatusRetry.disabled=!view.canRetry;
       ui.formalSharedStatusDiscard.hidden=ui.formalSharedStatusDiscard.disabled=!view.canDiscard;
       ui.formalSharedStatusNotice.textContent=({
