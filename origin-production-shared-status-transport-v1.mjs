@@ -5,6 +5,7 @@ import {
   validStagedTaskTransitionStatus,sameStagedTaskStatus,projectTaskStatusFields,
   validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck
 } from './security/staged-status-settings-contract.mjs';
+import {boardReviewOperations,projectBoardReviewResponse} from './security/board-review-contract-v1.mjs';
 
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
 const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
@@ -357,7 +358,30 @@ export function createProductionSharedStatusTransportV1({
       return checkedBoardWrite(route,intent,expectedId,result.status,result.body);
     }catch{return dispatched?uncertain():unavailable();}
   }
+  async function readBoardReview(scope,operation,intent,isCurrent){
+    try{
+      if(!boardReviewOperations.includes(operation)||typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      if(operation!=='schedule-options'){
+        const route=operation==='task-delete-review'?'task-lifecycle':'schedule-write';
+        intent=snapshotBoardWrite(route,intent,roomId);if(!intent)return unavailable();
+        if(operation==='schedule-review'){
+          if(!['create','update'].includes(intent.kind)||Object.hasOwn(intent,'overlapApproval'))return unavailable();
+        }else if(intent.kind!=='delete'||Object.hasOwn(intent,'scheduleUnlinkApproval'))return unavailable();
+      }else if(intent!==undefined)return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const token=await credentialFor(user,scope);
+      if(!token||!isCurrent()||userFor(scope)!==user)return unavailable();
+      const result=await post('/api/v1/board/'+operation,token,intent);
+      if(!isCurrent()||userFor(scope)!==user)return unavailable();
+      return projectBoardReviewResponse(operation,result.status,result.body,intent,scope)??unavailable();
+    }catch{return unavailable();}
+  }
   return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,writeBoard,
+    readScheduleOptions:(scope,current)=>readBoardReview(scope,'schedule-options',undefined,current),
+    reviewSchedule:(scope,intent,current)=>readBoardReview(scope,'schedule-review',intent,current),
+    reviewScheduleDeletion:(scope,intent,current)=>readBoardReview(scope,'schedule-delete-review',intent,current),
+    reviewTaskDeletion:(scope,intent,current)=>readBoardReview(scope,'task-delete-review',intent,current),
     writeStatusSettings:(scope,intent,isCurrent)=>writeBoard(scope,'status-settings-write',intent,isCurrent),
     reviewSharedStatusRetirement:review,writeSharedStatusRetirement:write});
 }

@@ -12,11 +12,55 @@ import {handleProductionBoardReadV1,supportsProductionBoardReadsV1} from './prod
 import {createProductionBoardWriteGatewayV1} from './production-board-write-gateway-v1.mjs';
 import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
 import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
-import {validStagedTaskLifecycleIntent} from './staged-task-lifecycle.mjs';
-import {validStagedScheduleIntent} from './staged-schedule-write.mjs';
+import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion} from './staged-task-lifecycle.mjs';
+import {validStagedScheduleIntent,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {validPersonalTodoIntent} from './staged-personal-todo-write.mjs';
 import {validPersonalStickyIntent} from './staged-personal-sticky-write.mjs';
 import {validPersonalStatusSettingsIntent} from './staged-status-settings-contract.mjs';
+
+import {boardReviewOperations} from './board-review-contract-v1.mjs';
+import {createProductionBoardReviewGatewayV1} from './production-board-review-gateway-v1.mjs';
+import {scanStagedRoom} from './staged-room-capacity.mjs';
+
+const boardReviewPaths=new Map(boardReviewOperations.map(operation=>['/api/v1/board/'+operation,operation]));
+// The exact existing planner functions own review semantics. Options and
+// overlaps only read reviewed metadata/shared leaves; deletion checks alone
+// receive a bounded server-side room snapshot.
+function createBoardReviewer(service){
+  const validScheduleDelete=intent=>validStagedScheduleIntent(intent)&&intent.kind==='delete';
+  const validTaskDelete=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&!Object.hasOwn(intent,'scheduleUnlinkApproval');
+  const checkedRoom=async scope=>{
+    const room=await service.readRoom(scope.roomId);
+    if(!record(room)||scanStagedRoom(room).status!=='ok')throw Error('Review snapshot outside bounds');
+    return room;
+  };
+  const checkedCollection=async(scope,leaf)=>{
+    const value=await service.readBoardCollection('roomsV2/'+scope.roomId+'/shared/'+leaf,scope);
+    if(value!==null&&(!record(value)||Object.keys(value).length>500||scanStagedRoom(value).status!=='ok'))
+      throw Error('Review collection outside bounds');
+    return value;
+  };
+  const checkedSettings=async scope=>{
+    const meta=await service.readScheduleSettings(scope);
+    if(!record(meta)||scanStagedRoom(meta).status!=='ok')throw Error('Review metadata outside bounds');
+    return meta;
+  };
+  return createProductionBoardReviewGatewayV1({
+    inspect:request=>inspectApprovedAccount(request,service),
+    contracts:{
+      'schedule-options':{validate:intent=>intent===undefined,review:async(_,scope)=>projectStagedScheduleOptions(await checkedSettings(scope))},
+      'schedule-review':{validate:validStagedScheduleReviewIntent,review:async(intent,scope)=>{
+        const meta=await checkedSettings(scope),raw=await checkedCollection(scope,'schedules');
+        const needsTasks=Object.hasOwn(intent,'relation')||intent.kind==='update'&&record(raw)&&
+          Object.hasOwn(raw,intent.scheduleId)&&typeof raw[intent.scheduleId]?.relatedTaskId==='string'&&raw[intent.scheduleId].relatedTaskId!=='';
+        const tasks=needsTasks?await checkedCollection(scope,'tasks'):undefined;
+        return reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope,tasks);
+      }},
+      'schedule-delete-review':{validate:validScheduleDelete,review:async(intent,scope)=>reviewStagedScheduleDeletion(await checkedRoom(scope),intent,scope)},
+      'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)}
+    }
+  });
+}
 
 const boardWritePaths=new Map([
   ['/api/v1/board/task-edit','task-edit'],
@@ -153,7 +197,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -162,6 +206,9 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
   if(typeof enableBoardWrites!=='boolean'||(enableBoardWrites&&!enableBoardReads))
     throw new TypeError('Board writes require explicitly enabled board reads');
   const boardWriter=enableBoardWrites?createBoardWriter(service):null;
+  if(typeof enableBoardReviews!=='boolean'||(enableBoardReviews&&(!enableBoardReads||typeof service.readScheduleSettings!=='function')))
+    throw new TypeError('Board reviews require explicitly enabled board reads and trusted schedule metadata');
+  const boardReviewer=enableBoardReviews?createBoardReviewer(service):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -174,8 +221,10 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const path=url.pathname;
     const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
     const mutationOperation=boardWriter?boardWritePaths.get(path):undefined;
+    const reviewOperation=boardReviewer?boardReviewPaths.get(path):undefined;
+    const noIntent=Boolean(boardOperation)||reviewOperation==='schedule-options';
     if(request.url!==path){send(response,400,{status:'invalid-request'});return true;}
-    if(path!==reviewPath&&path!==writePath&&!boardOperation&&!mutationOperation){send(response,404,{status:'not-found'});return true;}
+    if(path!==reviewPath&&path!==writePath&&!boardOperation&&!mutationOperation&&!reviewOperation){send(response,404,{status:'not-found'});return true;}
     const origin=request.headers?.origin;
     if(typeof origin!=='string'||!origins.has(origin)){send(response,403,{status:'forbidden'});return true;}
 
@@ -214,8 +263,8 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
       const text=bytes.toString('utf8');
       if(!Buffer.from(text,'utf8').equals(bytes))throw new InvalidBody();
       body=JSON.parse(text);
-      if(!exact(body,boardOperation?['roomId']:['roomId','intent'])||!roomKey(body.roomId)||
-        (!boardOperation&&!record(body.intent)))throw new InvalidBody();
+      if(!exact(body,noIntent?['roomId']:['roomId','intent'])||!roomKey(body.roomId)||
+        (!noIntent&&!record(body.intent)))throw new InvalidBody();
     }catch(error){
       send(response,error instanceof BodyTooLarge?413:400,
         {status:error instanceof BodyTooLarge?'request-too-large':'invalid-request'},origin);
@@ -224,6 +273,11 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
 
     if(boardOperation){
       const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service);
+      send(response,result.code,result.body,origin);
+      return true;
+    }
+    if(reviewOperation){
+      const result=await boardReviewer(reviewOperation,{authorizationHeader,roomId:body.roomId,...(noIntent?{}:{intent:body.intent})});
       send(response,result.code,result.body,origin);
       return true;
     }

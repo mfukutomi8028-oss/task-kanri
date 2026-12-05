@@ -80,6 +80,20 @@ export function createFirebaseAdminRoomServiceV1({
       if(!validProductionBoardReadPath(path,scope))throw new TypeError('Board read path outside verified scope');
       return (await database.ref(path).get()).val();
     },
+    // Schedule choices are read from fixed metadata leaves only. Never return
+    // internal/meta, the identity map, or a browser-specified path.
+    async readScheduleSettings(scope){
+      if(!validKey(scope?.roomId)||!validKey(scope?.uid)||scope.canWriteShared!==true||!['editor','admin'].includes(scope.role))
+        throw new TypeError('Schedule review outside verified editor scope');
+      const base='roomsV2/'+scope.roomId+'/internal/meta/';
+      const [users,categories,roomName]=await Promise.all([
+        database.ref(base+'users').orderByKey().limitToFirst(501).get(),
+        database.ref(base+'categories').orderByKey().limitToFirst(501).get(),
+        database.ref(base+'roomName').get()
+      ]);
+      const name=roomName.val();
+      return {users:users.val(),categories:categories.val(),...(name===null?{}:{roomName:name})};
+    },
     async readRoom(roomId){
       return (await roomReference(database,roomId).get()).val();
     },

@@ -111,3 +111,7 @@ The first six reviewed mutation families now have a host-neutral trusted gateway
 ## Browser mutation transport checkpoint (2026-12-05)
 
 The six existing candidate write routes now have a compatible authenticated browser transport. New isolated synthetic transport checks: 10/10 passed; syntax checked. Full board integration, schedule/task impact reviews, knowledge/mixed deletion, production hosting and migration remain pending. No regression or production changes; the rollout stays NO_GO.
+
+## Schedule and task review candidate (2026-12-05)
+
+Added four opt-in read-only review routes with matching browser callbacks and shared strict response validation. New focused synthetic tests passed 12/12. Actual HTTP/planner integration and Firebase Admin verification remain unexecuted. Next: knowledge and mixed task/knowledge deletion contracts, then complete the authenticated Origin host integration and release gates. No deployment or production access; NO_GO.
