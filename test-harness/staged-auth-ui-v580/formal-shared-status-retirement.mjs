@@ -1,6 +1,7 @@
 // Generation-fenced UI coordinator for reviewed shared-status retirement.
 // The server owns the complete impact scan and atomic transaction. This module
 // only retains a minimal review handle and never accepts caller-supplied task IDs.
+import {validStatusSettingsList,stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,sameStagedTaskStatus} from '../../security/staged-status-settings-contract.mjs';
 const scopeKeys = ['uid','roomId','displayName','role','canWriteShared'];
 const exact = (value, keys) => value !== null && typeof value === 'object' &&
   !Array.isArray(value) && Reflect.ownKeys(value).length === keys.length &&
@@ -17,19 +18,20 @@ const requestId = value => typeof value === 'string' &&
   !['constructor','prototype','__proto__'].includes(value);
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const unknown = () => ({status:'indeterminate', retrySameRequestId:true});
-const terminal = new Set(['conflict','forbidden','unauthenticated','invalid-request','unavailable','unreviewed','over-limit']);
+const terminal = new Set(['not-in-use','conflict','forbidden','unauthenticated','invalid-request','unavailable','unreviewed','over-limit']);
+const customStatus = value => validStagedTaskTransitionStatus(value) && !stagedTaskDefaultStatuses.includes(value);
 function commandValid(command, statuses) {
-  if (!Array.isArray(statuses) || !exact(command, command.kind === 'rename-shared'
+  if (!validStatusSettingsList(statuses) || !exact(command, command.kind === 'rename-shared'
     ? ['kind','requestId','baseline','status','nextStatus']
     : ['kind','requestId','baseline','status','replacementStatus'])) return false;
   if (!['rename-shared','delete-shared'].includes(command.kind) || !requestId(command.requestId) ||
-      !Array.isArray(command.baseline) || command.baseline.length < 1 || command.baseline.length > 500 ||
-      !command.baseline.every(label) || !command.baseline.includes(command.status) || !label(command.status)) return false;
+      !validStatusSettingsList(command.baseline) || !customStatus(command.status) ||
+      !command.baseline.includes(command.status)) return false;
   const target = command.kind === 'rename-shared' ? command.nextStatus : command.replacementStatus;
-  return label(target) && target !== '完了' && target !== command.status &&
-    (command.kind === 'rename-shared'
-      ? !statuses.some(value => value.normalize('NFKC').toLowerCase().replace(/\\s+/g,'') === target.normalize('NFKC').toLowerCase().replace(/\\s+/g,''))
-      : statuses.includes(target));
+  if (!validStagedTaskTransitionStatus(target) || target === '完了' || target === command.status) return false;
+  return command.kind === 'rename-shared'
+    ? customStatus(target) && !command.baseline.some(value => sameStagedTaskStatus(value,target))
+    : command.baseline.includes(target);
 }
 export function createFormalSharedStatusRetirement({review, write, makeRequestId, publish, reload, refreshAuthority} = {}) {
   const enabled = typeof review === 'function' && typeof write === 'function' &&
@@ -42,7 +44,8 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   function render() {
     publish({visible:visible(),ready:ready(),phase:visible()?phase:'idle',
       statuses:ready()?[...statuses]:[],selected:ready()?selected:'',
-      replacement:ready()?replacement:'',canReview:ready()&&!pending&&label(selected),
+      replacement:ready()?replacement:'',replacementOptions:ready()?statuses.filter(value=>value!==selected&&value!=='完了'):[],
+      canReview:ready()&&!pending&&customStatus(selected),
       canConfirm:ready()&&!pending&&activeReview!==null,
       canRetry:ready()&&phase==='uncertain'&&pending!==null,
       canDiscard:ready()&&phase==='uncertain'&&pending!==null});
@@ -57,12 +60,20 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   }
   function setStatuses(values) {
     invalidate();pending=null;phase='idle';
-    statuses=visible()&&Array.isArray(values)&&values.length<=500&&values.every(label)&&
-      values.includes('完了')?Object.freeze([...values]):null;
-    if (statuses && !statuses.includes(selected)) selected=statuses.find(v=>v!=='完了')??'';
+    statuses=visible()&&validStatusSettingsList(values)?Object.freeze([...values]):null;
+    if (statuses) {
+      if (!customStatus(selected)||!statuses.includes(selected)) selected=statuses.find(customStatus)??'';
+      if (!statuses.includes(replacement)||replacement===selected||replacement==='完了') replacement=statuses.find(value=>value!==selected&&value!=='完了')??'';
+    } else { selected='';replacement=''; }
     render();
   }
-  function select(value) { if(ready()&&!pending&&statuses.includes(value)&&value!=='完了'){invalidate();selected=value;render();} }
+  function select(value) {
+    if(ready()&&!pending&&statuses.includes(value)&&customStatus(value)){
+      invalidate();selected=value;
+      if(replacement===selected||!statuses.includes(replacement)||replacement==='完了')replacement=statuses.find(item=>item!==selected&&item!=='完了')??'';
+      render();
+    }
+  }
   function setReplacement(value) { if(ready()&&!pending&&typeof value==='string'){invalidate();replacement=value;render();} }
   async function begin(kind) {
     if(!ready()||pending||!label(selected))return {status:'invalid-request'};
@@ -89,7 +100,8 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   }
   async function confirm(accepted) {
     const entry=activeReview;
-    if(accepted!==true||!entry||!ready()||scope!==entry.scope)return {status:'cancelled'};
+    if(!entry||!ready()||scope!==entry.scope)return {status:'cancelled'};
+    if(accepted!==true){activeReview=null;phase='cancelled';render();return {status:'cancelled'};}
     const ticket=++generation;entry.ticket=ticket;pending=entry;activeReview=null;phase='saving';render();
     const intent=Object.freeze({...entry.command,confirmation:entry.confirmation});
     const isCurrent=()=>current(ticket)&&pending===entry&&scope===entry.scope;
@@ -125,5 +137,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   }
   function discard() { if(pending&&phase==='uncertain'){invalidate();pending=null;phase='discarded';statuses=null;render();reload?.();} }
   return Object.freeze({setScope,setStatuses,select,setReplacement,beginRename:()=>begin('rename-shared'),
-    beginDelete:()=>begin('delete-shared'),confirm,retry,discard,clear});
+    beginDelete:()=>begin('delete-shared'),confirm,retry,discard,clear,
+    hasPending:()=>Boolean(pending||activeReview),canRetry:()=>phase==='uncertain'&&pending!==null,
+    canDiscard:()=>phase==='uncertain'&&pending!==null});
 }
