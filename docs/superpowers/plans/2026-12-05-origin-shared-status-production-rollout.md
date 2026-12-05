@@ -82,6 +82,12 @@ Added `origin-production-shared-status-transport-v1.mjs` on the same stacked dra
 
 The module is not imported by main `app.js`, the emulator preview or any deployed page. The production API origin and runtime remain unconfigured. Its focused tests are added but not executed.
 
+## Legacy data inventory checkpoint (2026-12-05)
+
+A source-grounded inventory of the current main Ver.683 RTDB collections, Ver.574 relationship auditor, Ver.576 lossless projection and Ver.582 synthetic Emulator proof is recorded in `docs/superpowers/plans/2026-12-05-origin-production-data-inventory.md`.
+
+The inventory confirms that RTDB tasks, schedules, knowledge, business memos, task starts, ToDos, inbox, reminders, meta, workflow extensions and personal sticky notes have candidate paths. It also makes explicit that Supabase Postgres/Storage, messaging roster/personId/device bindings and device-local preferences are outside that RTDB projection. Their backup/restore and owner mapping remain separate blockers. Ver.576 is in-memory only; Ver.582 is synthetic Emulator only.
+
 ## Current decision
 
 The internal shared-status transaction is proven in the prior isolated candidate CI. The current PR #1065 is still useful as a demo-only integration checkpoint, but merging it to main would not release the feature and could create a misleading impression of production readiness. Keep PR #1064 and #1065 in Draft; do not merge, deploy or change production Rules/data yet.
