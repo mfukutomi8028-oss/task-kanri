@@ -46,6 +46,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
       statuses:ready()?[...statuses]:[],selected:ready()?selected:'',
       replacement:ready()?replacement:'',replacementOptions:ready()?statuses.filter(value=>value!==selected&&value!=='完了'):[],
       canReview:ready()&&!pending&&customStatus(selected),
+      canDelete:ready()&&!pending&&customStatus(selected)&&statuses.some(value=>value===replacement&&value!==selected&&value!=='完了'),
       canConfirm:ready()&&!pending&&activeReview!==null,
       canRetry:ready()&&phase==='uncertain'&&pending!==null,
       canDiscard:ready()&&phase==='uncertain'&&pending!==null});
