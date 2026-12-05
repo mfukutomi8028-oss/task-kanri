@@ -43,7 +43,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   const current = ticket => ticket === generation;
   function render() {
     publish({visible:visible(),ready:ready(),phase:visible()?phase:'idle',
-      statuses:ready()?[...statuses]:[],selected:ready()?selected:'',
+      statuses:ready()?[...statuses]:[],selected:ready()?selected:'',busy:Boolean(pending||activeReview),
       replacement:ready()?replacement:'',replacementOptions:ready()?statuses.filter(value=>value!==selected&&value!=='完了'):[],
       canReview:ready()&&!pending&&customStatus(selected),
       canDelete:ready()&&!pending&&customStatus(selected)&&statuses.some(value=>value===replacement&&value!==selected&&value!=='完了'),
@@ -75,7 +75,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
       render();
     }
   }
-  function setReplacement(value) { if(ready()&&!pending&&typeof value==='string'){invalidate();replacement=value;render();} }
+  function setReplacement(value) { if(ready()&&!pending&&typeof value==='string'){invalidate();replacement=value;phase='idle';render();} }
   async function begin(kind) {
     if(!ready()||pending||!label(selected))return {status:'invalid-request'};
     const target=kind==='rename-shared'?replacement:replacement;
@@ -134,11 +134,16 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
        result.requestId===entry.command.requestId&&result.count>=1&&result.count<=50) {
       pending=null;phase='confirmed';statuses=null;render();reload?.();return {status:'confirmed'};
     }
+    if(exact(result,['status'])&&terminal.has(result.status)&&result.status!=='unavailable'){
+      pending=null;phase=result.status;render();reload?.();
+      if(result.status==='forbidden'||result.status==='unauthenticated')refreshAuthority?.();
+      return {status:phase};
+    }
     phase='uncertain';render();return {status:'uncertain',retrySameRequestId:true};
   }
   function discard() { if(pending&&phase==='uncertain'){invalidate();pending=null;phase='discarded';statuses=null;render();reload?.();} }
   return Object.freeze({setScope,setStatuses,select,setReplacement,beginRename:()=>begin('rename-shared'),
     beginDelete:()=>begin('delete-shared'),confirm,retry,discard,clear,
-    hasPending:()=>Boolean(pending||activeReview),canRetry:()=>phase==='uncertain'&&pending!==null,
-    canDiscard:()=>phase==='uncertain'&&pending!==null});
+    hasPending:()=>Boolean(pending||activeReview),isBusy:()=>Boolean(pending||activeReview),
+    canRetry:()=>phase==='uncertain'&&pending!==null,canDiscard:()=>phase==='uncertain'&&pending!==null});
 }
