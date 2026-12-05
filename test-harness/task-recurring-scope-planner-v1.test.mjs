@@ -136,3 +136,12 @@ test('isolated status continuation requires both valid committed deletion proof 
   assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(second.room,intent,later).action,'deny');
   assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(saved.room,{...intent,taskKey:first.successorId},later).action,'deny');
 });
+
+test('following deletion previews a stopped suffix but does not grant write authority',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},cmd=deletion(first.successorId,2,'stop-a','following'),before=structuredClone(second.room);
+  const review=reviewRecurringDeletionV1(second.room,cmd,actor);assert.equal(review.status,'ready');assert.equal(review.stopProofReady,true);assert.equal(review.canApply,false);assert.equal(Object.hasOwn(review,'confirmation'),false);assert.deepEqual(second.room,before);
+  assert.equal(planRoomRecurringDeletionV1(second.room,{...cmd,confirmation:'a'.repeat(64)},actor).action,'deny');
+  const linked=structuredClone(second.room);linked.personal={bob:{inbox:{n:{taskId:second.successorId}}}};
+  assert.equal(reviewRecurringDeletionV1(linked,cmd,actor).stopProofReady,false);
+});
