@@ -81,8 +81,8 @@ export function createProductionSharedStatusTransportV1({
   let base;
   try{
     const url=new URL(apiBaseUrl);
-    const hostname=url.hostname.toLowerCase().replace(/^\\[|\\]$/g,'');
-    const ipAddress=/^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
+    const hostname=url.hostname.toLowerCase().replace(/^\[|\]$/g,'');
+    const ipAddress=/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(hostname)||hostname.includes(':');
     const localHost=hostname==='localhost'||hostname.endsWith('.localhost')||hostname.endsWith('.local')||
       hostname.startsWith('127.')||hostname==='0.0.0.0';
     if(url.protocol!=='https:'||!hostname.includes('.')||ipAddress||localHost||url.username||url.password||
