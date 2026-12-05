@@ -1,0 +1,65 @@
+# Origin shared status retirement production rollout
+
+> **Status: BLOCKED / Production NO_GO.** This plan records the path from the isolated authenticated candidate to a real Origin release. It does not authorize production data access, billing changes, Firebase Rules changes, deployment or cutover.
+
+## Goal
+
+Release used custom-status rename/removal through the real Origin UI while preserving the current task data, user identity boundaries, atomic task updates and recoverability.
+
+## Verified current state
+
+- Main is Origin Ver.683 at `1704edb0c577dec1f777d4c9830b6f1ff9649424`.
+- The current public `app.js` uses `rooms/{roomId}` and the browser-selected `systemTaskUser`; that value is a legacy display/user key, not a verified Firebase Auth UID.
+- The current public UI already implements custom status rename/removal. `renameStatus` and `deleteStatus` update the current user's `meta.statusesByUser` preference and affected shared tasks together through `commitMetaAndTaskUpdates`, which uses one RTDB root transaction with meta/task revision checks. This is existing legacy behavior; do not add a duplicate status manager.
+- The repository's `firebase-rules.json` still contains room-level `.read: true` and `.write: true`. The actual rules currently applied in Firebase Console have not been inspected and must not be inferred from this file.
+- Main's `firebase.json` configures the database emulator only. Main's `package.json` has no Firebase Functions dependency or production API/deploy script. `security/room-promotion-api-v574.mjs` explicitly describes a pure contract, not a running HTTP server/router.
+- The public app is a static Pages application. The production app does not currently call the new `roomsV2` authenticated API.
+- PR #1064 is the account-auth / `roomsV2` foundation candidate. Its latest recorded candidate workflow run completed with all 10 jobs successful, including the shared-status transaction emulator marker. It remains a Draft and the production rollout gate remains NO_GO.
+- PR #1065 adds an opt-in loopback-only emulator preview: review/write HTTP routes, strict browser transport, a local confirmation UI and focused test cases. It does not register a production endpoint, alter the public `app.js`, change Firebase Rules or deploy a server. Its new route/UI tests have not been executed.
+- The existing authenticated candidate deliberately uses the demo Firebase project and Admin SDK adapter that rejects non-emulator configuration. It must not be pointed at production as a shortcut.
+
+## Key architectural decision
+
+Do not publish a hybrid in which the public app still writes `/rooms` directly while a new authenticated status endpoint writes `/roomsV2`. Do not expose Firebase Admin credentials or allow the browser to perform the bulk mutation.
+
+A real authenticated release needs a trusted production server boundary (recommended: Firebase Cloud Functions v2 HTTPS with the Admin SDK, subject to explicit billing approval) and a coordinated migration of the public board to the authenticated `roomsV2` model. The server must verify the Firebase ID token, current UID, email verification, room membership, approval and editor/admin authority; it must recompute the impact review and execute the existing atomic planner in one RTDB transaction.
+
+A status-only endpoint is insufficient while other board operations continue to use the legacy unauthenticated `/rooms` path. The authenticated release therefore belongs to the broader account-auth rollout, not a standalone patch to the status dialog.
+
+## Release gates
+
+### Gate 1 — backend and cost decision
+
+- [ ] Select the production server runtime and hosting target.
+- [ ] Confirm whether Firebase Cloud Functions v2 / the required billing plan is acceptable. Do not enable billing or deploy without explicit approval.
+- [ ] Confirm the production Firebase project and expected RTDB region/URL through an authorized read-only check.
+
+### Gate 2 — production identity and data protection
+
+- [ ] Read-only inspect the actual Firebase Console Rules and connected project. Do not change them during discovery.
+- [ ] Define the verified mapping from each legacy room/user key to a Firebase Auth UID and approved identity. Never infer identity from a display name.
+- [ ] Inventory every data family and unknown extension: tasks, comments/history, schedules, recurrence, knowledge, business memos, notifications, inbox, personal ToDo, sticky notes, attachments and external Supabase dependencies.
+- [ ] Create an independent recoverable backup covering RTDB, Auth identity mappings and attachment/Supabase data; perform and record a restore rehearsal before any production migration.
+
+### Gate 3 — production implementation
+
+- [ ] Implement a production Admin adapter and HTTPS routes by reusing the reviewed trusted planners; keep the loopback preview adapter isolated.
+- [ ] Integrate the real Origin UI with verified Auth sessions and the production API. Do not create a second status editor; adapt the existing settings panel.
+- [ ] Migrate all board reads/writes and authorization to the new model as a coordinated release. No partial `rooms` / `roomsV2` hybrid.
+- [ ] Prepare and verify restrictive production Rules, legacy-client write shutdown, cache/version handling, cutover and rollback procedures.
+
+### Gate 4 — release verification and cutover
+
+- [ ] Run the minimum safety-critical production-candidate checks: actual Auth/RTDB Emulator HTTP integration, atomic status rename/delete, conflict and exact replay, permission revocation, data preservation, restore rehearsal and browser smoke tests.
+- [ ] Schedule the broader regression suite at the next permitted regression window. Regression freeze does not waive tests essential to data safety or formal deployment.
+- [ ] Obtain independent review of the production authorization and migration boundary.
+- [ ] Confirm the operator, cutover window, success criteria and rollback trigger before changing production settings or data.
+- [ ] Deploy the backend and public UI only after all preceding gates pass; verify the deployed commit, endpoint and Pages release.
+
+## Current decision
+
+The internal shared-status transaction is proven in the prior isolated candidate CI. The current PR #1065 is still useful as a demo-only integration checkpoint, but merging it to main would not release the feature and could create a misleading impression of production readiness. Keep PR #1064 and #1065 in Draft; do not merge, deploy or change production Rules/data yet.
+
+## Next required decision
+
+The next implementation step depends on whether the user approves a production backend that may require a Firebase billing-plan change. Until that is decided, continue only with isolated candidate improvements and documentation; do not introduce a paid runtime or production credentials.
