@@ -2,6 +2,9 @@
 // Do not use this as an authorization decision or a database writer.
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
+import {validTaskDetailEditCommandV1,projectTaskDetailFieldsV1,taskDetailAssignmentAllowedV1} from './task-detail-fields-v1.mjs';
+import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
+import {projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 
 const fields=new Set([
   'title','description','status','priority','assignee','category','requester',
@@ -85,10 +88,12 @@ export function validTaskEditCommandV578(intent){
   }catch{return false;}
 }
 const denyEditV578=reason=>({action:'deny',reason});
-export function planRoomTaskEditV578(room,intent,trusted){
+export function planRoomTaskEditV578(room,intent,trusted){return planTaskEdit(room,intent,trusted,false);}
+export function planRoomTaskDetailEditV1(room,intent,trusted){return planTaskEdit(room,intent,trusted,true);}
+function planTaskEdit(room,intent,trusted,detailMode){
   try{
     if(!plain(room))return denyEditV578('room-unavailable');
-    if(!validTaskEditCommandV578(intent)||!plain(trusted)
+    if(!(detailMode?validTaskDetailEditCommandV1(intent):validTaskEditCommandV578(intent))||!plain(trusted)
       ||!requestIdV578(trusted.uid)
       ||!Number.isSafeInteger(trusted.now)||trusted.now<=0)
       return denyEditV578('invalid-intent');
@@ -97,9 +102,11 @@ export function planRoomTaskEditV578(room,intent,trusted){
     // Re-evaluate membership inside the CURRENT room transaction, even on replay.
     if(role!=='editor'&&role!=='admin')return denyEditV578('not-authorized');
     const title=intent.title.trim(),description=intent.description.trim();
-    const digest=createHash('sha256').update(JSON.stringify([
-      'task-edit-v578',intent.taskKey,intent.expectedRevision,title,description
-    ])).digest('hex');
+    const details=detailMode?projectTaskDetailFieldsV1(intent.details):null;
+    // Preserve the existing receipt digest for V578 clients.
+    const digest=createHash('sha256').update(JSON.stringify(detailMode?[
+      'task-detail-edit-v1',intent.taskKey,intent.expectedRevision,title,description,details
+    ]:['task-edit-v578',intent.taskKey,intent.expectedRevision,title,description])).digest('hex');
     const previous=room.operations?.taskEdits?.[uid]?.[intent.requestId];
     if(previous!==undefined){
       const saved=room.shared?.tasks?.[intent.taskKey];
@@ -110,15 +117,21 @@ export function planRoomTaskEditV578(room,intent,trusted){
         ||!plain(saved)||!Number.isSafeInteger(saved.revision)
         ||saved.revision<previous.revision)
         return denyEditV578('request-id-reused-or-state-inconsistent');
+      if(detailMode&&(!Number.isSafeInteger(previous.committedAt)||previous.committedAt<=0||
+        (saved.revision===previous.revision&&(saved.title!==title||saved.description!==description||saved.updatedAt!==previous.committedAt||
+          !isDeepStrictEqual(projectTaskDetailFieldsV1(saved),details)))))return denyEditV578('request-id-reused-or-state-inconsistent');
       return {action:'replayed',taskKey:intent.taskKey,
         revision:previous.revision,room};
     }
     const before=room.shared?.tasks?.[intent.taskKey];
     if(!plain(before)||before.revision!==intent.expectedRevision)
       return denyEditV578('stale-or-missing-task');
-    if(before.title===title&&(before.description??'')===description)
+    const oldDetails=detailMode?projectTaskDetailFieldsV1(before):null;
+    if(detailMode&&(!isExplicitNonrecurringTask(before,intent.taskKey,room.shared.tasks)||
+      !taskDetailAssignmentAllowedV1(details,oldDetails,projectStagedScheduleOptions(room.internal?.meta))))return denyEditV578('unreviewed-task-details');
+    if(before.title===title&&(before.description??'')===description&&(!detailMode||isDeepStrictEqual(oldDetails,details)))
       return denyEditV578('no-change');
-    const after={...before,title,description,revision:intent.expectedRevision+1,
+    const after={...before,...(detailMode?details:{}),title,description,revision:intent.expectedRevision+1,
       updatedAt:now};
     // Unchanged unknown fields/activity history are kept byte-for-byte at
     // the JSON value level. Server-only operation metadata records the actor.
