@@ -157,7 +157,7 @@ test('factory rejects demo Admin services and non-exact or non-HTTPS Origin allo
   assert.throws(()=>createProductionSharedStatusHttpHandlerV1({
     service:{...service,expectedProjectId:'demo-task-kanri-v568'},allowedOrigins:[origin]
   }),/Production trusted service required/);
-  for(const allowedOrigins of [[],['*'],['http://board.example'],['https://board.example/path'],[origin,origin]]){
+  for(const allowedOrigins of [[],['*'],['http://board.example'],['https://board.example/path'],['https://127.0.0.2'],['https://[::1]'],['https://board.local'],[origin,origin]]){
     assert.throws(()=>createProductionSharedStatusHttpHandlerV1({service,allowedOrigins}),/Origin allowlist required/);
   }
 });
