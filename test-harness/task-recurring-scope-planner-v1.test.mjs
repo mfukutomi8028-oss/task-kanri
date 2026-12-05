@@ -62,3 +62,13 @@ test('full-series deletion is atomic, confirmation-bound, receipt-backed and blo
   assert.equal(planRoomRecurringDeletionV1(saved.room,{...write,scope:'following'},trusted).action,'deny');
   const damaged=structuredClone(saved.room);delete damaged.operations.taskLifecycleTombstones[first.successorId];assert.equal(planRoomRecurringDeletionV1(damaged,write,trusted).action,'deny');
 });
+
+test('isolated middle removal proof preview does not authorize persistence',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},cmd=deletion(first.successorId,2,'middle-proof','one'),before=structuredClone(second.room);
+  const review=reviewRecurringDeletionV1(second.room,cmd,actor);
+  assert.equal(review.status,'ready');assert.equal(review.survivorProofReady,true);assert.equal(review.canApply,false);assert.equal(Object.hasOwn(review,'confirmation'),false);assert.deepEqual(second.room,before);
+  assert.equal(planRoomRecurringDeletionV1(second.room,{...cmd,confirmation:'a'.repeat(64)},actor).action,'deny');
+  const linked=structuredClone(second.room);linked.personal={bob:{inbox:{n:{taskId:first.successorId,title:'Private'}}}};
+  assert.equal(reviewRecurringDeletionV1(linked,cmd,actor).survivorProofReady,false);
+});
