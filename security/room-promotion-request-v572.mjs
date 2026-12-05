@@ -335,11 +335,12 @@ export async function handleRoomKnowledgeWrite(request,service){
 }
 
 
-// Trusted DEMO-only shared-status operations. No HTTP or browser registration.
-// The full snapshot and internal confirmation remain inside the service.
-export async function handleRoomSharedStatusReview(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
-  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')throw new TypeError('Trusted service adapter is not configured');
+// Shared-status request cores are runtime-neutral trusted server handlers.
+// The loopback demo and a future production HTTPS adapter expose separate
+// entry points so a demo Admin service can never be pointed at live data.
+async function handleSharedStatusReviewCore(request,service){
+  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')
+    throw new TypeError('Trusted service adapter is not configured');
   let roomId,intent,authorizationHeader;
   try{
     if(!isRecord(request)||!hasOnly(request,requestFields)||!validKey(request.roomId)||!parseStagedSharedStatusRetirement(request.intent))return {status:'invalid-request'};
@@ -356,8 +357,37 @@ export async function handleRoomSharedStatusReview(request,service){
     return reviewStagedSharedStatusRetirement(room,intent,{uid,roomId});
   }catch{return {status:'unavailable'};}
 }
+function handleSharedStatusRetirementCore(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,
+    plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
+    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
+}
+function productionSharedStatusService(service,operation){
+  return isRecord(service)&&typeof service.expectedProjectId==='string'&&
+    projectPattern.test(service.expectedProjectId)&&!service.expectedProjectId.startsWith('demo-')&&
+    typeof service.verifyIdToken==='function'&&
+    (operation==='review'?typeof service.readRoom==='function':
+      typeof service.transactRoom==='function'&&typeof service.now==='function');
+}
+
+// Existing loopback-only entry points. Preserve their explicit demo-project gate.
+export async function handleRoomSharedStatusReview(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleSharedStatusReviewCore(request,service);
+}
 export async function handleRoomSharedStatusRetirement(request,service){
   if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
-  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
-    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
+  return handleSharedStatusRetirementCore(request,service);
+}
+
+// Production-only trusted entry points for a future HTTPS runtime. They do not
+// start a server, initialize credentials, deploy or expose a browser route.
+// The supplied adapter must independently reject emulator configuration.
+export async function handleProductionRoomSharedStatusReviewV1(request,service){
+  if(!productionSharedStatusService(service,'review'))return {status:'unavailable'};
+  return handleSharedStatusReviewCore(request,service);
+}
+export async function handleProductionRoomSharedStatusRetirementV1(request,service){
+  if(!productionSharedStatusService(service,'write'))return {status:'unavailable'};
+  return handleSharedStatusRetirementCore(request,service);
 }
