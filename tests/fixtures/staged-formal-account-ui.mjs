@@ -1,3 +1,4 @@
+import {validInboxStateIntentV1} from '../../security/inbox-state-v1.mjs';
 import {mountFormalAccountUi} from '../../test-harness/staged-auth-ui-v580/formal-ui.mjs';
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus,validPersonalStatusSettingsIntent,derivePersonalStatusSettingsList} from '../../security/staged-status-settings-contract.mjs';
 
@@ -13,7 +14,8 @@ export function installFormalUiFixture(win=window){
   const statusSettings={alice:{status:'ok',settings:null},bob:{status:'ok',settings:null}},statusSettingsHeld=new Map();
   const statusSettingsWrites=[],statusSettingsReceipts=new Map();let statusWriteHeld=null,statusWriteResult=null;
   const tasks=[{id:'task-a',title:'Shared task',description:'Existing task body',revision:1}];
-  let taskCreationDetailsAvailable=false;
+  let taskCreationDetailsAvailable=false,inboxStateAvailable=false;
+  const inboxes=Object.fromEntries(['alice','bob'].map(uid=>[uid,[{id:'event-'+uid,taskId:'task-a',title:uid==='alice'?'Alice notice':'Bob notice',read:false,revision:0,archived:false}]]));
   const commentThreads=new Map(),commentEvents=new Map();
   const todos={alice:[{id:'todo-alice',text:'Alice only',memo:'Alice memo',completed:false,revision:1}],bob:[{id:'todo-bob',text:'Bob only',memo:'Bob memo',completed:false,revision:1}]};
   const notes={alice:[{id:'note-alice',text:'<b>Alice note</b>'}],bob:[{id:'note-bob',text:'Bob note'}]};
@@ -66,7 +68,8 @@ export function installFormalUiFixture(win=window){
         taskStarts:[{id:'task-a',date:'2026-12-03'},{id:'orphan',date:''}],
         stickyNotes:malformedPrivate?null:structuredClone(notes[scope.uid]).sort((a,b)=>(a.editor?.layout.page??99)-(b.editor?.layout.page??99)||(a.editor?.mobileOrder??0)-(b.editor?.mobileOrder??0)),
         ...(!malformedPrivate&&notes[scope.uid].every(row=>row.editor)?{stickyCanvasOrder:notes[scope.uid].map(row=>row.id)}:{}),
-        inbox:[{id:'event-'+scope.uid,taskId:'task-a',title:scope.uid==='alice'?'Alice notice':'Bob notice',read:false}],
+        inbox:inboxes[scope.uid].filter(row=>!row.archived).map(({archived,revision,...row})=>inboxStateAvailable?{...row,revision}:row),
+        ...(inboxStateAvailable?{inboxArchive:inboxes[scope.uid].filter(row=>row.archived).map(({archived,...row})=>({...row}))}:{}),
         reminders:[{id:'task-a',at:1796263200000,note:scope.uid==='alice'?'Alice reminder':'Bob reminder'}]};
     },
     // A delayed fixture intentionally returns its captured reply even if the
@@ -127,7 +130,11 @@ export function installFormalUiFixture(win=window){
       const key=scope.uid+':'+command.requestId;
       if(receipts.has(key))return {...receipts.get(key),status:'already-applied'};
       let result;
-      if(route==='task-edit'){
+      if(route==='inbox-write'){
+        if(!inboxStateAvailable||!validInboxStateIntentV1(command))return {status:'invalid-request'};
+        const row=inboxes[scope.uid].find(row=>row.id===command.inboxId);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
+        Object.assign(row,{read:command.read,archived:command.archived,revision:row.revision+1});result={status:'applied',inboxId:row.id,revision:row.revision};
+      }else if(route==='task-edit'){
         if(scope.role==='viewer')return {status:'forbidden'};
         const row=tasks.find(r=>r.id===command.taskKey);if(!row||row.revision!==command.expectedRevision)return {status:'conflict'};
         if(Object.hasOwn(command,'activity')){
@@ -300,6 +307,7 @@ export function installFormalUiFixture(win=window){
   changeTaskDeletionTarget(taskId){const row=tasks.find(item=>item.id===taskId);row.revision++;row.title='Changed target task';},
   changeTaskDeletionLink(){const row=schedules.find(item=>item.id==='dependent-b');row.editor.revision++;row.title='Changed inspection';},
   taskDeletionLinks(){return structuredClone(schedules.filter(item=>item.id.startsWith('dependent-')));},setScheduleDeletionReview(v){scheduleDeletionReview=v;},seedDeletableSchedule(){schedules.push({id:'formalSchedule_'+'a'.repeat(64),title:'Deletable schedule',startAt:'2026-12-31T15:00:12.345Z',endAt:'2026-12-31T16:00:12.345Z',editor:{revision:4,assignee:'Assigned colleague',category:'Meeting',location:'Room A',memo:'Original memo'}});},setScheduleOptions(v){scheduleOptions=v;},setScheduleReview(v){scheduleReview=v;},
+  setInboxStateAvailable(value){inboxStateAvailable=value===true;},
   setTaskCreationDetailsAvailable(value){taskCreationDetailsAvailable=value===true;},
   setTaskCommentThread(value){const row=tasks.find(item=>item.id==='task-a');commentThreads.set(row.id,structuredClone(value));commentEvents.delete(row.id);row.commentPreview=projectTaskCommentPreviewV1({comments:value},true);},
   setTaskCommentPreview(value){const row=tasks.find(item=>item.id==='task-a');if(value===null)delete row.commentPreview;else row.commentPreview=structuredClone(value);},
