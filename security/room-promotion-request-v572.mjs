@@ -303,9 +303,8 @@ export function handleRoomScheduleWrite(request,service){
     ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
 }
 
-// Internal DEMO-only adapters. Neither operation is registered as an HTTP
-// route; the existing V1 handler does not accept a V2 command. The actual
-// demo SDK adapter also enforces loopback hosts and the demo project/DB URL.
+// Trusted planners shared by the separate demo and production entry points.
+// The existing V1 lifecycle handler still does not accept a V2 command.
 function planMixedDeleteInRoom(room,intent,trusted){
   if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
   const members=room.access?.members,identities=room.internal?.identities,{uid,roomId,now}=trusted;
@@ -323,15 +322,32 @@ function planKnowledgeInRoom(room,intent,trusted){
     &&!verifyStagedTaskDeletionV2Evidence(room,intent.taskKey,trusted.roomId))return {action:'deny',reason:'request-id-reused'};
   return result;
 }
-export async function handleRoomTaskDeletionV2(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+function handleTaskDeletionV2Core(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskDeletionV2Intent,plan:planMixedDeleteInRoom,terminalIntent:deletionIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
-export async function handleRoomKnowledgeWrite(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+function handleKnowledgeWriteCore(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedKnowledgeIntent,plan:planKnowledgeInRoom,terminalIntent:unlinkIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,taskRevision:result.taskRevision,knowledgeId:result.knowledgeId,knowledgeRevision:result.knowledgeRevision})});
+}
+// Existing demo-only entry points remain fenced to the demo project.
+export async function handleRoomTaskDeletionV2(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleTaskDeletionV2Core(request,service);
+}
+export async function handleRoomKnowledgeWrite(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleKnowledgeWriteCore(request,service);
+}
+// Production entry points reuse the exact durable replay checks, not the
+// demo service or a browser-controlled project selection.
+export async function handleProductionRoomTaskDeletionV2(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleTaskDeletionV2Core(request,service);
+}
+export async function handleProductionRoomKnowledgeWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleKnowledgeWriteCore(request,service);
 }
 
 
@@ -362,7 +378,7 @@ function handleSharedStatusRetirementCore(request,service){
     plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
     ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
 }
-function productionSharedStatusService(service,operation){
+function productionTrustedRoomService(service,operation){
   return isRecord(service)&&typeof service.expectedProjectId==='string'&&
     projectPattern.test(service.expectedProjectId)&&!service.expectedProjectId.startsWith('demo-')&&
     typeof service.verifyIdToken==='function'&&
@@ -384,10 +400,10 @@ export async function handleRoomSharedStatusRetirement(request,service){
 // start a server, initialize credentials, deploy or expose a browser route.
 // The supplied adapter must independently reject emulator configuration.
 export async function handleProductionRoomSharedStatusReviewV1(request,service){
-  if(!productionSharedStatusService(service,'review'))return {status:'unavailable'};
+  if(!productionTrustedRoomService(service,'review'))return {status:'unavailable'};
   return handleSharedStatusReviewCore(request,service);
 }
 export async function handleProductionRoomSharedStatusRetirementV1(request,service){
-  if(!productionSharedStatusService(service,'write'))return {status:'unavailable'};
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleSharedStatusRetirementCore(request,service);
 }

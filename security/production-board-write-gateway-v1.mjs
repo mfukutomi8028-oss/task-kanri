@@ -2,13 +2,16 @@
 // Identity is derived from the server session; existing planners remain the
 // authority for every transaction attempt, ownership, revision and replay.
 import {createHash} from 'node:crypto';
+import {knowledgeAck,mixedDeleteAck} from './board-knowledge-wire-v1.mjs';
 const operations=Object.freeze({
   'task-edit':{key:'taskKey',shared:true},
   'task-lifecycle':{key:'taskKey',shared:true,createPrefix:'formalTask_',scoped:true},
   'schedule-write':{key:'scheduleId',shared:true,createPrefix:'formalSchedule_',scoped:true},
   'todo-write':{key:'todoId',shared:false,createPrefix:'formalTodo_'},
   'sticky-write':{key:'noteId',shared:false,createPrefix:'formalNote_'},
-  'status-settings-write':{key:'requestId',shared:false}
+  'status-settings-write':{key:'requestId',shared:false},
+  'knowledge-write':{key:'knowledgeId',shared:true},
+  'task-delete-v2':{key:'taskKey',shared:true}
 });
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
@@ -42,6 +45,12 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   const spec=operations[operation],status=result.status;
   if(![operation==='task-edit'?'updated':'applied','already-applied'].includes(status))return null;
   if(operation==='status-settings-write')return exact(result,['status','requestId'])&&result.requestId===intent.requestId?{status,requestId:intent.requestId}:null;
+  if(operation==='knowledge-write'){
+    if(!safeKey(scope.roomId))return null;
+    const id=intent.kind==='create'?'formalKnowledge_'+digest(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
+    return knowledgeAck(intent,result,id);
+  }
+  if(operation==='task-delete-v2')return mixedDeleteAck(intent,result);
   const composite=operation==='task-lifecycle'&&intent.kind==='create-from-schedule';
   const creating=operation!=='task-edit'&&(intent.kind==='create'||composite);
   const id=creating&&spec.createPrefix?expectedRecordId(spec,intent,scope):intent[spec.key];
@@ -74,7 +83,7 @@ export function createProductionBoardWriteGatewayV1({inspect,contracts}={}){
     try{
       const json=JSON.stringify(request.intent);
       if(typeof json!=='string')return reply(400,'invalid-request');
-      const large=operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&request.intent.kind==='create-from-schedule';
+      const large=operation==='knowledge-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&request.intent.kind==='create-from-schedule';
       if(Buffer.byteLength(json,'utf8')>(large?131072:16384))return reply(400,'invalid-request');
       intent=JSON.parse(json);
       if(!record(intent)||!safeKey(intent.requestId)||!contract.validate(intent))return reply(400,'invalid-request');

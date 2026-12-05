@@ -1,5 +1,6 @@
 // Shared wire projection for authenticated read-only review routes. No authority.
-export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review']);
+import {validKnowledgeDetail,validMixedKnowledgeEffects} from './board-knowledge-wire-v1.mjs';
+export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review','knowledge-detail','task-delete-review-v2']);
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Reflect.ownKeys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const key=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
@@ -14,6 +15,11 @@ export const boardReviewScopeKeys=Object.freeze(['uid','roomId','displayName','r
 export function validBoardReviewProjection(operation,value,intent,scope){
   if(operation==='schedule-options')return value===null||exact(value,['assignees','categories'])&&choices(value.assignees,501)&&choices(value.categories,500);
   if(operation==='schedule-delete-review')return exact(value,['status'])&&value.status==='eligible';
+  if(operation==='knowledge-detail')return validKnowledgeDetail(value,intent);
+  if(operation==='task-delete-review-v2'){
+    if(!exact(value,['status','task','schedules','knowledge','confirmation'])||!validMixedKnowledgeEffects(value.knowledge,intent))return false;
+    const {knowledge,...base}=value;return validBoardReviewProjection('task-delete-review',base,intent,scope);
+  }
   if(operation==='task-delete-review')return exact(value,['status','task','schedules','confirmation'])&&value.status==='eligible'&&digest(value.confirmation)&&
     exact(value.task,['id','title','revision'])&&key(value.task.id)&&value.task.id===intent?.taskKey&&revision(value.task.revision)&&value.task.revision===intent.expectedRevision&&label(value.task.title,120)&&
     orderedRows(value.schedules,50,row=>exact(row,['id','title','startAt','endAt','revision'])&&key(row.id)&&label(row.title,80)&&revision(row.revision)&&instant(row.startAt)&&instant(row.endAt)&&row.startAt<row.endAt);
@@ -26,6 +32,6 @@ export function validBoardReviewProjection(operation,value,intent,scope){
 export function projectBoardReviewResponse(operation,code,body,intent,scope){
   const failure={400:['invalid-request'],401:['unauthenticated'],403:['forbidden'],409:['conflict','unreviewed'],503:['unavailable']};
   if(code!==200)return exact(body,['status'])&&failure[code]?.includes(body.status)?body:null;
-  const field=operation==='schedule-options'?'options':'review';
+  const field=operation==='schedule-options'?'options':operation==='knowledge-detail'?'detail':'review';
   return exact(body,['status','scope',field])&&body.status==='ok'&&exact(body.scope,boardReviewScopeKeys)&&boardReviewScopeKeys.every(k=>body.scope[k]===scope?.[k])&&validBoardReviewProjection(operation,body[field],intent,scope)?{status:'ok',[field]:body[field]}:null;
 }

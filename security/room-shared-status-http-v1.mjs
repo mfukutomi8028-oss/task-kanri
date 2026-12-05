@@ -5,14 +5,18 @@ import {
   handleProductionRoomSharedStatusReviewV1,
   handleProductionRoomSharedStatusRetirementV1,
   handleRoomTaskEditV578,handleRoomTaskLifecycle,handleRoomScheduleWrite,
-  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite
+  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,
+  handleProductionRoomTaskDeletionV2,handleProductionRoomKnowledgeWriteV1
 } from './room-promotion-request-v572.mjs';
 
 import {handleProductionBoardReadV1,supportsProductionBoardReadsV1} from './production-board-read-v1.mjs';
 import {createProductionBoardWriteGatewayV1} from './production-board-write-gateway-v1.mjs';
 import {inspectApprovedAccount} from './staged-identity-session-v579.mjs';
 import {validTaskEditCommandV578} from './staged-task-edit-contract-v577.mjs';
-import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion} from './staged-task-lifecycle.mjs';
+import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2} from './staged-task-lifecycle.mjs';
+import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
+import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from './staged-knowledge-lifecycle.mjs';
+import {validKnowledgeCommand,validMixedReviewCommand} from './board-knowledge-wire-v1.mjs';
 import {validStagedScheduleIntent,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {validPersonalTodoIntent} from './staged-personal-todo-write.mjs';
 import {validPersonalStickyIntent} from './staged-personal-sticky-write.mjs';
@@ -23,10 +27,11 @@ import {createProductionBoardReviewGatewayV1} from './production-board-review-ga
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 
 const boardReviewPaths=new Map(boardReviewOperations.map(operation=>['/api/v1/board/'+operation,operation]));
+const knowledgeOperations=new Set(['knowledge-detail','knowledge-write','task-delete-review-v2','task-delete-v2']);
 // The exact existing planner functions own review semantics. Options and
 // overlaps only read reviewed metadata/shared leaves; deletion checks alone
 // receive a bounded server-side room snapshot.
-function createBoardReviewer(service){
+function createBoardReviewer(service,enableKnowledge){
   const validScheduleDelete=intent=>validStagedScheduleIntent(intent)&&intent.kind==='delete';
   const validTaskDelete=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&!Object.hasOwn(intent,'scheduleUnlinkApproval');
   const checkedRoom=async scope=>{
@@ -57,7 +62,14 @@ function createBoardReviewer(service){
         return reviewStagedScheduleIntent(raw===null?{}:raw,meta,intent,scope,tasks);
       }},
       'schedule-delete-review':{validate:validScheduleDelete,review:async(intent,scope)=>reviewStagedScheduleDeletion(await checkedRoom(scope),intent,scope)},
-      'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)}
+      'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)},
+      ...(enableKnowledge?{
+        'knowledge-detail':{validate:validStagedKnowledgeDetailIntent,review:async(intent,scope)=>{
+          const result=projectStagedKnowledgeEditor(await checkedRoom(scope),intent,scope);
+          return result.status==='ok'?result.detail:result;
+        }},
+        'task-delete-review-v2':{validate:intent=>validMixedReviewCommand(intent)&&validTaskDelete(intent),review:async(intent,scope)=>reviewStagedTaskDeletionV2(await checkedRoom(scope),intent,scope,service.now())}
+      }:{})
     }
   });
 }
@@ -68,12 +80,14 @@ const boardWritePaths=new Map([
   ['/api/v1/board/schedule-write','schedule-write'],
   ['/api/v1/board/todo-write','todo-write'],
   ['/api/v1/board/sticky-write','sticky-write'],
-  ['/api/v1/board/status-settings-write','status-settings-write']
+  ['/api/v1/board/status-settings-write','status-settings-write'],
+  ['/api/v1/board/knowledge-write','knowledge-write'],
+  ['/api/v1/board/task-delete-v2','task-delete-v2']
 ]);
 // Bind the already reviewed validators and transaction handlers at the trusted
 // host boundary. No generic planner, UID, role or database path is selectable
 // from a browser request.
-function createBoardWriter(service){
+function createBoardWriter(service,enableKnowledge){
   const bind=(validate,writer)=>({validate,write:request=>writer(request,service)});
   return createProductionBoardWriteGatewayV1({
     inspect:request=>inspectApprovedAccount(request,service),
@@ -83,7 +97,11 @@ function createBoardWriter(service){
       'schedule-write':bind(validStagedScheduleIntent,handleRoomScheduleWrite),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
       'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),
-      'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite)
+      'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite),
+      ...(enableKnowledge?{
+        'knowledge-write':bind(intent=>validKnowledgeCommand(intent)&&validStagedKnowledgeIntent(intent),handleProductionRoomKnowledgeWriteV1),
+        'task-delete-v2':bind(validStagedTaskDeletionV2Intent,handleProductionRoomTaskDeletionV2)
+      }:{})
     }
   });
 }
@@ -197,7 +215,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -205,10 +223,12 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     throw new TypeError('Explicit trusted board-read configuration required');
   if(typeof enableBoardWrites!=='boolean'||(enableBoardWrites&&!enableBoardReads))
     throw new TypeError('Board writes require explicitly enabled board reads');
-  const boardWriter=enableBoardWrites?createBoardWriter(service):null;
   if(typeof enableBoardReviews!=='boolean'||(enableBoardReviews&&(!enableBoardReads||typeof service.readScheduleSettings!=='function')))
     throw new TypeError('Board reviews require explicitly enabled board reads and trusted schedule metadata');
-  const boardReviewer=enableBoardReviews?createBoardReviewer(service):null;
+  if(typeof enableBoardKnowledge!=='boolean'||(enableBoardKnowledge&&(!enableBoardReads||!enableBoardWrites||!enableBoardReviews)))
+    throw new TypeError('Knowledge requires explicitly enabled board reads, writes and reviews');
+  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge):null;
+  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -220,8 +240,10 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     if(!url||url.search||url.hash){send(response,400,{status:'invalid-request'});return true;}
     const path=url.pathname;
     const boardOperation=enableBoardReads?boardReadPaths.get(path):undefined;
-    const mutationOperation=boardWriter?boardWritePaths.get(path):undefined;
-    const reviewOperation=boardReviewer?boardReviewPaths.get(path):undefined;
+    const operationEnabled=operation=>enableBoardKnowledge||!knowledgeOperations.has(operation);
+    const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
+    const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
+    const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;
     const noIntent=Boolean(boardOperation)||reviewOperation==='schedule-options';
     if(request.url!==path){send(response,400,{status:'invalid-request'});return true;}
     if(path!==reviewPath&&path!==writePath&&!boardOperation&&!mutationOperation&&!reviewOperation){send(response,404,{status:'not-found'});return true;}
@@ -272,7 +294,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     }
 
     if(boardOperation){
-      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service);
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge});
       send(response,result.code,result.body,origin);
       return true;
     }

@@ -6,6 +6,7 @@ import {
   validPersonalStatusSettingsIntent,projectPersonalStatusSettingsWriteAck
 } from './security/staged-status-settings-contract.mjs';
 import {boardReviewOperations,projectBoardReviewResponse} from './security/board-review-contract-v1.mjs';
+import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
 const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
@@ -92,10 +93,11 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['knowledgePreviewAvailable','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
+  if(Object.hasOwn(board,'knowledgePreviewAvailable')&&(board.knowledgePreviewAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'stickyCanvasOrder')&&(!list(board.stickyCanvasOrder,200,id)||
     board.stickyCanvasOrder.length!==board.stickyNotes.length||new Set(board.stickyCanvasOrder).size!==board.stickyNotes.length||
     !board.stickyNotes.every(row=>row.editor&&board.stickyCanvasOrder.includes(row.id))))return false;
@@ -159,7 +161,8 @@ const boardWrites=Object.freeze({
   'schedule-write':{key:'scheduleId',shared:true,prefix:'formalSchedule_',scoped:true},
   'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
-  'status-settings-write':{key:'requestId',shared:false}
+  'status-settings-write':{key:'requestId',shared:false},
+  'knowledge-write':{key:'knowledgeId',shared:true}
 });
 const commandBase=['kind','requestId'];
 const scheduleFields=['title','startAt','endAt','location','memo'];
@@ -167,6 +170,7 @@ const existingFields=key=>[key,'expectedRevision'];
 function validBoardWriteIntent(route,intent){
   if(!Object.hasOwn(boardWrites,route)||!recordBody(intent)||!requestId(intent.requestId))return false;
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
+  if(route==='knowledge-write')return validKnowledgeCommand(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
@@ -203,7 +207,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&intent.kind==='create-from-schedule';
+    const large=route==='knowledge-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&intent.kind==='create-from-schedule';
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;
@@ -211,6 +215,7 @@ function snapshotBoardWrite(route,intent,roomId){
 }
 const digestHex=async value=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),byte=>byte.toString(16).padStart(2,'0')).join('');
 async function expectedBoardWriteId(route,intent,scope){
+  if(route==='knowledge-write')return intent.kind==='create'?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
   const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule');
   return creating?spec.prefix+await digestHex(spec.scoped?JSON.stringify([scope.uid,intent.requestId]):intent.requestId):intent[spec.key];
 }
@@ -219,6 +224,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(errors?.has(body?.status)&&exact(body,['status']))return body;
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
+  if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
   const spec=boardWrites[route];
   if(body[spec.key]!==expectedId||!id(expectedId))return uncertain();
   if(route==='sticky-write')return exact(body,['status','noteId'])?body:uncertain();
@@ -362,7 +368,11 @@ export function createProductionSharedStatusTransportV1({
     try{
       if(!boardReviewOperations.includes(operation)||typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
-      if(operation!=='schedule-options'){
+      if(operation==='knowledge-detail'||operation==='task-delete-review-v2'){
+        const validate=operation==='knowledge-detail'?validKnowledgeQuery:validMixedReviewCommand;
+        if(!validate(intent))return unavailable();
+        intent=JSON.parse(JSON.stringify(intent));if(!validate(intent))return unavailable();
+      }else if(operation!=='schedule-options'){
         const route=operation==='task-delete-review'?'task-lifecycle':'schedule-write';
         intent=snapshotBoardWrite(route,intent,roomId);if(!intent)return unavailable();
         if(operation==='schedule-review'){
@@ -377,7 +387,44 @@ export function createProductionSharedStatusTransportV1({
       return projectBoardReviewResponse(operation,result.status,result.body,intent,scope)??unavailable();
     }catch{return unavailable();}
   }
+  // Only the original frozen review object carries a deletion confirmation.
+  // Retain it in memory for an explicit retry with the same request ID.
+  const mixedReviews=new WeakMap();
+  async function reviewTaskDeletionV2(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId)||!validMixedReviewCommand(intent))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));intent=JSON.parse(JSON.stringify(intent));
+      if(!validMixedReviewCommand(intent))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const checked=await readBoardReview(scope,'task-delete-review-v2',intent,isCurrent);
+      if(!isCurrent()||userFor(scope)!==user)return unavailable();
+      if(checked.status!=='ok')return checked;
+      const v=checked.review,review=Object.freeze({...v,task:Object.freeze({...v.task}),schedules:Object.freeze(v.schedules.map(row=>Object.freeze({...row}))),knowledge:Object.freeze(v.knowledge.map(row=>Object.freeze({...row})))});
+      mixedReviews.set(review,{scope,user,isCurrent,intent:Object.freeze({...intent,effectsApproval:review.confirmation}),expectedRevision:intent.expectedRevision+1+review.knowledge.length,pending:false});
+      return {status:'ok',review};
+    }catch{return unavailable();}
+  }
+  async function writeReviewedTaskDeletionV2(scope,review,isCurrent){
+    let entry,locked=false,dispatched=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));entry=mixedReviews.get(review);
+      if(!entry||entry.pending||!sameScope(scope,entry.scope)||!entry.isCurrent()||userFor(scope)!==entry.user)return unavailable();
+      entry.pending=true;locked=true;
+      const current=()=>isCurrent()&&entry.isCurrent()&&userFor(scope)===entry.user;
+      const token=await credentialFor(entry.user,scope);if(!token||!current())return unavailable();
+      dispatched=true;
+      const result=await post('/api/v1/board/task-delete-v2',token,entry.intent);
+      if(!current())return uncertain();
+      if(writeCodes.get(result.status)?.has(result.body?.status)&&exact(result.body,['status']))return result.body;
+      return result.status===200?mixedDeleteAck(entry.intent,result.body,entry.expectedRevision)??uncertain():uncertain();
+    }catch{return dispatched?uncertain():unavailable();}
+    finally{if(locked)entry.pending=false;}
+  }
   return Object.freeze({review,write,readAccess,readBoard,readStatusSettings,writeBoard,
+    readKnowledgeDetail:(scope,intent,current)=>readBoardReview(scope,'knowledge-detail',intent,current),
+    writeKnowledge:(scope,intent,current)=>writeBoard(scope,'knowledge-write',intent,current),
+    reviewTaskDeletionV2,writeReviewedTaskDeletionV2,
     readScheduleOptions:(scope,current)=>readBoardReview(scope,'schedule-options',undefined,current),
     reviewSchedule:(scope,intent,current)=>readBoardReview(scope,'schedule-review',intent,current),
     reviewScheduleDeletion:(scope,intent,current)=>readBoardReview(scope,'schedule-delete-review',intent,current),

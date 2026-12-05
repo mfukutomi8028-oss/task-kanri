@@ -40,7 +40,7 @@ export function createProductionBoardReviewGatewayV1({inspect,contracts}={}){
         if(['conflict','unreviewed'].includes(result.status))return reply(409,result.status);
       }
       if(!validBoardReviewProjection(operation,result,intent,scope))return reply(503,'unavailable');
-      return {code:200,body:{status:'ok',scope,[options?'options':'review']:result}};
+      return {code:200,body:{status:'ok',scope,[options?'options':operation==='knowledge-detail'?'detail':'review']:result}};
     }catch{return reply(503,'unavailable');}
   };
 }

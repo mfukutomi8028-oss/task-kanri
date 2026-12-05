@@ -115,3 +115,7 @@ The six existing candidate write routes now have a compatible authenticated brow
 ## Schedule and task review candidate (2026-12-05)
 
 Added four opt-in read-only review routes with matching browser callbacks and shared strict response validation. New focused synthetic tests passed 12/12. Actual HTTP/planner integration and Firebase Admin verification remain unexecuted. Next: knowledge and mixed task/knowledge deletion contracts, then complete the authenticated Origin host integration and release gates. No deployment or production access; NO_GO.
+
+## Knowledge and mixed deletion checkpoint (2026-12-05)
+
+Added the four opt-in authenticated knowledge/mixed deletion contracts with corresponding browser methods, exact ACK and immutable review binding. New synthetic gateway/transport tests: 11/11 passed. Actual HTTP/planner/Emulator integration and independent review remain pending. Next engineering step: audit the remaining public Origin app feature inventory against the authenticated candidate, then build the complete host/session integration without legacy/direct-write fallback. No production migration, deployment or billing authorization; rollout remains NO_GO.
