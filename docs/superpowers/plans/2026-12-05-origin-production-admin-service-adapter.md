@@ -36,6 +36,8 @@ Added `test:admin:room-service:v1` to run:
 - `test-harness/firebase-admin-room-service-v1.test.mjs`
 - `test-harness/staged-shared-status-service.test.mjs`
 - `test-harness/room-shared-status-http-v1.test.mjs`
+- `test-harness/origin-production-shared-status-transport-v1.test.mjs`
+- `test-harness/room-shared-status-http-v1.test.mjs`
 
 The tests cover project/emulator guards, same-app binding, identity approval and duplicate-name rejection, `roomsV2` path confinement, atomic transaction behavior, and separation between demo and production handler entry points.
 
@@ -50,6 +52,19 @@ Added `security/room-shared-status-http-v1.mjs` with two exact POST routes:
 The handler accepts a Node request/response pair so a future host can wrap it without moving authorization or transaction logic. It requires an explicit HTTPS Origin allowlist, validates CORS preflight, accepts only bearer-authenticated JSON POST requests, enforces a 128 KiB streaming body limit, rejects extra envelope fields, and returns no-store responses. The review projection omits all task IDs and revisions; write ACKs require the exact request ID and affected count. Exceptions after a write are returned as indeterminate with same-request-ID retry guidance.
 
 Added `test-harness/room-shared-status-http-v1.test.mjs` for the route contract, CORS, minimal projection, invalid envelopes, body limits and uncertain write ACKs. The focused test command now includes the HTTP boundary.
+
+### Browser transport contract
+
+Added `origin-production-shared-status-transport-v1.mjs`, a browser-safe client transport that:
+- Requires an injected HTTPS API origin and the exact room ID.
+- Uses the current Firebase Auth user and `getIdTokenResult`; requires non-anonymous password sign-in with `email_verified === true`.
+- Checks the verified UID against the active editor/admin scope before and after each asynchronous step.
+- Snapshots and bounds the command before token retrieval, sends bearer-only JSON with `credentials: omit`, `cache: no-store` and redirects disabled.
+- Accepts only minimal review projections and exact write acknowledgements. A response lost after dispatch or a changed account is treated as indeterminate and retains the same request ID for an explicit retry.
+
+Added `test-harness/origin-production-shared-status-transport-v1.test.mjs` for command snapshotting, claims, scope fencing, exact response projection and uncertain writes. The focused command now includes this file.
+
+The browser transport is not imported by `app.js` or the emulator UI. The production API origin is not configured, and no public UI or live Auth flow was changed.
 
 ## Deliberately not implemented
 
