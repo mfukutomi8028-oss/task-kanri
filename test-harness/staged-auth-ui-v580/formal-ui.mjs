@@ -878,7 +878,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     if(busy||snapshot.status!=='bound'||!selected||taskStates.includes(selected)||!ownStatusOptions)return;
     const privateFallback=async()=>{
       if(kind==='rename'){await statusSettingsEditor.rename();return;}
-      if(window.confirm('未使用のステータス「'+selected+'」を自分の設定から削除しますか？'))
+      if(window.confirm('ステータス「'+selected+'」を自分の設定から削除しますか？共有タスクで使用中の場合は削除できません。'))
         await statusSettingsEditor.deleteSelected(selected);
     };
     if(typeof reviewSharedStatusRetirement!=='function'||typeof writeSharedStatusRetirement!=='function'||
