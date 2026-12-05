@@ -14,7 +14,7 @@ Added `security/firebase-admin-room-service-v1.mjs`.
 
 - Accepts an already initialized Admin SDK app, Auth instance and Realtime Database instance. It does not initialize credentials or read a service-account file.
 - Requires an exact non-demo project ID and HTTPS database URL matching the same Admin app.
-- Rejects `demo-*` project IDs, localhost URLs, mismatched app instances and either Firebase Emulator environment variable.
+- Rejects `demo-*` project IDs, localhost/.local and IP-literal URLs (including IPv4/IPv6 loopback), mismatched app instances and either Firebase Emulator environment variable.
 - Exposes the existing trusted service contract: revoked-token verification, task ID generation, trusted time, approved identity binding lookup, server-side room read and atomic room-root transaction.
 - Restricts all room paths to validated `roomsV2/{roomId}` keys. It does not read or write the legacy `rooms/{roomId}` path.
 - Duplicate display names, unapproved identities and suspended identity records fail closed.
@@ -56,7 +56,7 @@ Added `test-harness/room-shared-status-http-v1.test.mjs` for the route contract,
 ### Browser transport contract
 
 Added `origin-production-shared-status-transport-v1.mjs`, a browser-safe client transport that:
-- Requires an injected HTTPS API origin and the exact room ID.
+- Requires an injected HTTPS API origin and the exact room ID; rejects localhost/.local and IP-literal endpoints. It accepts either the bound session object or its explicit `status:'bound'` wrapper.
 - Uses the current Firebase Auth user and `getIdTokenResult`; requires non-anonymous password sign-in with `email_verified === true`.
 - Checks the verified UID against the active editor/admin scope before and after each asynchronous step.
 - Snapshots and bounds the command before token retrieval, sends bearer-only JSON with `credentials: omit`, `cache: no-store` and redirects disabled.
