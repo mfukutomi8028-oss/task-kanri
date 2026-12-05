@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1} from '../security/staged-task-lifecycle.mjs';
+import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1} from '../security/staged-task-lifecycle.mjs';
 import {reviewRecurringTaskSeriesV1} from '../security/staged-recurring-task-generation-v1.mjs';
 import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
 const trusted={uid:'alice',roomId:'room-a',now:Date.parse('2026-12-05T12:00:00Z')};
@@ -104,4 +104,35 @@ test('explicit middle deletion denies stale data, dependencies and unsupported s
   assert.notEqual(reviewRecurringMiddleDeletionV1(source,{...cmd,taskKey:root.taskKey,expectedRevision:2},actor).canApply,true);
   assert.notEqual(reviewRecurringMiddleDeletionV1(source,{...cmd,taskKey:second.successorId,expectedRevision:1},actor).canApply,true);
   assert.notEqual(reviewRecurringMiddleDeletionV1(source,{...cmd,scope:'following'},actor).canApply,true);
+});
+
+test('committed middle-removal series continues status changes and later generation through the isolated planner',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},cmd={kind:'recurring-middle-delete',taskKey:first.successorId,expectedRevision:2,requestId:'middle-commit',scope:'one'};
+  const review=reviewRecurringMiddleDeletionV1(second.room,cmd,actor);assert.equal(review.canApply,true);
+  const write={...cmd,confirmation:review.confirmation},saved=planRoomRecurringMiddleDeletionV1(second.room,write,actor);assert.equal(saved.action,'commit');
+  const later={...actor,now:Date.parse('2027-02-26T12:00:00Z')},intent={kind:'recurring-status',taskKey:second.successorId,expectedRevision:2,requestId:'finish-c',status:'完了',completedMemo:''},before=structuredClone(saved.room);
+  assert.equal(planRoomRecurringTaskStatusV1(saved.room,intent,later).action,'deny');
+  const next=planRoomRecurringTaskStatusAfterMiddleRemovalV1(saved.room,intent,later);assert.equal(next.action,'commit');assert.deepEqual(saved.room,before);
+  assert.equal(next.successorDate,'2027-03-25');assert.equal(next.room.shared.tasks[next.successorId].recurrenceRule.generatedCount,3);assert.equal(Object.hasOwn(next.room.shared.tasks,first.successorId),false);
+  assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(next.room,intent,later).action,'replayed');
+  const reopened={...intent,expectedRevision:3,requestId:'reopen-c',status:'未着手'},reopen=planRoomRecurringTaskStatusAfterMiddleRemovalV1(next.room,reopened,{...later,now:later.now+1});assert.equal(reopen.action,'commit');assert.equal(reopen.successorId,'');
+  const old={kind:'recurring-status',taskKey:root.taskKey,expectedRevision:1,requestId:'finish-a',status:'完了',completedMemo:'Done'};
+  const oldReplay=planRoomRecurringTaskStatusAfterMiddleRemovalV1(reopen.room,old,later);assert.equal(oldReplay.action,'replayed');assert.equal(oldReplay.successorId,first.successorId);assert.equal(Object.hasOwn(reopen.room.shared.tasks,oldReplay.successorId),false);
+  assert.equal(planRoomRecurringTaskCreationAfterMiddleRemovalV1(reopen.room,create,later).action,'replayed');
+  assert.equal(planRoomRecurringTaskCreationAfterMiddleRemovalV1(reopen.room,{...create,requestId:'new-root'},later).action,'deny');
+  assert.equal(planRoomRecurringMiddleDeletionV1(reopen.room,write,later).action,'replayed');
+});
+test('isolated status continuation requires both valid committed deletion proof and current editor authority',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},cmd={kind:'recurring-middle-delete',taskKey:first.successorId,expectedRevision:2,requestId:'middle-commit',scope:'one'};
+  const review=reviewRecurringMiddleDeletionV1(second.room,cmd,actor);assert.equal(review.canApply,true);
+  const saved=planRoomRecurringMiddleDeletionV1(second.room,{...cmd,confirmation:review.confirmation},actor);assert.equal(saved.action,'commit');
+  const later={...actor,now:Date.parse('2027-02-26T12:00:00Z')},intent={kind:'recurring-status',taskKey:second.successorId,expectedRevision:2,requestId:'finish-c',status:'完了',completedMemo:''};
+  for(const change of [r=>delete r.operations.taskLifecycleWrites.alice['middle-commit'],r=>r.operations.taskLifecycleWrites.alice['middle-commit'].confirmation='b'.repeat(64),r=>delete r.operations.taskLifecycleTombstones[first.successorId],r=>r.personal={bob:{inbox:{n:{taskId:first.successorId}}}},r=>r.internal.identities.alice.suspendedAt=later.now]){
+    const damaged=structuredClone(saved.room);change(damaged);assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(damaged,intent,later).action,'deny');
+  }
+  assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(saved.room,intent,{...later,uid:'bob'}).action,'deny');
+  assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(second.room,intent,later).action,'deny');
+  assert.equal(planRoomRecurringTaskStatusAfterMiddleRemovalV1(saved.room,{...intent,taskKey:first.successorId},later).action,'deny');
 });

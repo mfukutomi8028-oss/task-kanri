@@ -9,6 +9,7 @@ import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
 import {reviewRecurringRuleProofChainV1} from './task-recurring-scope-v1.mjs';
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
 import {reviewRecurringMiddleRemovalHistoryV1} from './task-recurring-middle-removal-v1.mjs';
+import {locateCommittedRecurringMiddleRemovalV1} from './task-recurring-middle-receipt-v1.mjs';
 import {validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -39,6 +40,22 @@ export function reviewRecurringTaskSeriesV1(room,selected,roomId){return reviewS
 // use the original entry point until removal persistence and replay are ready.
 export function reviewRecurringTaskSeriesAfterMiddleRemovalV1(room,selected,roomId,uid,requestId){
   return safeKey(uid)&&safeKey(requestId)?reviewSeries(room,selected,roomId,{uid,requestId}):null;
+}
+// Internal committed-proof review. Never treat an uncommitted preview as a
+// writable series, and do not use the historical actor as current authority.
+export function reviewCommittedRecurringTaskSeriesV1(room,selected,roomId){
+  try{
+    if(!key(selected)||scanStagedRoom(room).status!=='ok')return null;
+    const tasks=room.shared?.tasks;
+    if(!record(tasks)||!own(tasks,selected))return null;
+    const root=reviewedTaskRecurrenceV1(tasks[selected])?.seriesId;
+    const locator=locateCommittedRecurringMiddleRemovalV1(room,roomId,root);
+    if(!locator)return null;
+    const series=reviewRecurringTaskSeriesAfterMiddleRemovalV1(room,selected,roomId,locator.uid,locator.requestId);
+    if(!series||series.removedId!==locator.removedId)return null;
+    const removed=room.operations.recurringMiddleRemovalsV1[locator.uid][locator.requestId].removed;
+    return {...series,removal:{id:removed.id,parentId:removed.parentId,occurrenceDate:removed.occurrenceDate,committedAt:locator.committedAt}};
+  }catch{return null;}
 }
 function reviewSeries(room,selected,roomId,locator){
   try{
@@ -117,11 +134,13 @@ function reviewSeries(room,selected,roomId,locator){
     return {root,ids,repeat,...(removed?{removedId:removed.id,consumedCount:tasks[ids.at(-1)].recurrenceRule.generatedCount}:{})};
   }catch{return null;}
 }
-export function prepareRecurringTaskGenerationV1(room,taskKey,after,actor){
+export function prepareRecurringTaskGenerationV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewRecurringTaskSeriesV1);}
+export function prepareRecurringTaskGenerationAfterMiddleRemovalV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringTaskSeriesV1);}
+function prepareGeneration(room,taskKey,after,actor,review){
   try{
     const {uid,roomId,requestId,author,now}=actor;
     if(!safeKey(uid)||!safeKey(requestId)||!stamp(now)||typeof author!=='string'||!author||!record(after))return null;
-    const series=reviewRecurringTaskSeriesV1(room,taskKey,roomId);if(!series)return null;
+    const series=review(room,taskKey,roomId);if(!series)return null;
     const tasks=room.shared.tasks,before=tasks[taskKey];
     if(after.id!==taskKey||after.revision!==before.revision+1||!validStagedTaskTransitionStatus(after.status)||after.status===before.status||after.nextRecurringTaskId!==before.nextRecurringTaskId||after.recurringParentId!==before.recurringParentId||!isDeepStrictEqual(after.recurrenceRule,before.recurrenceRule)||after.recurrence!==before.recurrence)return null;
     if(after.status!==completed||before.nextRecurringTaskId)return {parent:after,child:null};
