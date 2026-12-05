@@ -12,7 +12,7 @@ const bound = scope => scope?.status === 'bound' &&
 const sameScope = (a,b) => Boolean(a && b && scopeKeys.every(key => a[key] === b[key]));
 const label = value => typeof value === 'string' && value.length > 0 &&
   value.length <= 20 && value === value.normalize('NFKC') && value === value.trim() &&
-  !/[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ud800-\\udfff]/u.test(value);
+  !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u.test(value);
 const requestId = value => typeof value === 'string' &&
   /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value) &&
   !['constructor','prototype','__proto__'].includes(value);
