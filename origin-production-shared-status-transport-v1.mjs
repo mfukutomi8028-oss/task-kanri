@@ -10,18 +10,11 @@ const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(
   Reflect.ownKeys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const requestId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value)&&
   !['constructor','prototype','__proto__'].includes(value);
-const label=value=>typeof value==='string'&&value.length>0&&value.length<=20&&
-  value===value.normalize('NFKC')&&value===value.trim()&&!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u.test(value);
 const custom=value=>validStagedTaskTransitionStatus(value)&&!stagedTaskDefaultStatuses.includes(value);
 const unavailable=()=>({status:'unavailable'});
 const uncertain=()=>({status:'indeterminate',retrySameRequestId:true});
 const readCodes=new Map([[200,new Set(['ready','not-in-use'])],[400,new Set(['invalid-request'])],[401,new Set(['unauthenticated'])],[403,new Set(['forbidden'])],[409,new Set(['conflict','unreviewed','over-limit'])],[503,new Set(['unavailable'])]]);
 const writeCodes=new Map([[400,new Set(['invalid-request'])],[401,new Set(['unauthenticated'])],[403,new Set(['forbidden'])],[409,new Set(['conflict'])]]);
-function validOrigin(value){
-  if(typeof value!=='string')return false;
-  try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password&&url.pathname==='/';}
-  catch{return false;}
-}
 function validScope(scope,roomId){
   return (scope?.status===undefined||scope.status==='bound')&&typeof scope.uid==='string'&&requestId(scope.uid)&&
     scope.roomId===roomId&&requestId(scope.roomId)&&typeof scope.displayName==='string'&&
