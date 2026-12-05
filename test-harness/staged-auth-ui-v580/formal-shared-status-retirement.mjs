@@ -56,7 +56,7 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
     render();
   }
   function setStatuses(values) {
-    invalidate();
+    invalidate();pending=null;phase='idle';
     statuses=visible()&&Array.isArray(values)&&values.length<=500&&values.every(label)&&
       values.includes('完了')?Object.freeze([...values]):null;
     if (statuses && !statuses.includes(selected)) selected=statuses.find(v=>v!=='完了')??'';
