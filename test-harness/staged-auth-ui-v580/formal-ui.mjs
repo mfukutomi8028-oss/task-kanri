@@ -148,7 +148,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       }
       if(select.value!==view.replacement)select.value=view.replacement;
       const busy=Boolean(view.busy),settings=statusSettingsView;
-      select.disabled=!view.ready||!options.length||busy;
+      select.disabled=!view.ready||!options.length||busy||!settings?.canRetire;
       if(settings){
         ui.formalStatusSettingsName.disabled=busy||!settings.canEdit;
         ui.formalStatusSettingsSelect.disabled=busy||!settings.canEdit;
