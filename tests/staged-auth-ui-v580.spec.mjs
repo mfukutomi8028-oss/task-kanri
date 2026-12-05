@@ -177,3 +177,127 @@ test('Ver.581: same-user validation preserves drafts; role change and revocation
   await expect(page.locator('#authPanel')).toBeVisible();
   await expect(page.locator('#status')).toContainText('権限の変更または認証の失効');
 });
+
+test('Ver.581: a delayed session response cannot restore private UI after logout in another tab',async ({context,page})=>{
+  let account={status:'signed-in',displayName:'職員A',role:'editor',canWriteShared:true};
+  await context.route('**/api/session',route=>json(route,200,account));
+  await context.route('**/api/logout',route=>{
+    account={status:'signed-out'};
+    return json(route,200,account);
+  });
+  let holdNext=false, entered, release;
+  const captured=new Promise(resolve=>{entered=resolve;});
+  const wait=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/session',async route=>{
+    if(!holdNext)return json(route,200,account);
+    holdNext=false;
+    const old={...account};
+    entered();
+    await wait;
+    return json(route,200,old);
+  });
+  await page.goto(path);
+  await expect(page.locator('#privatePanel')).toBeVisible();
+  const other=await context.newPage();
+  try{
+    await other.goto(path);
+    await expect(other.locator('#privatePanel')).toBeVisible();
+    await page.locator('#draft').fill('古い本人の未保存メモ');
+    await expect(page.locator('#signOut')).toBeEnabled();
+    holdNext=true;
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await captured;
+    await other.locator('#signOut').click();
+    await expect(other.locator('#authPanel')).toBeVisible();
+    await expect(page.locator('#privatePanel')).toBeHidden();
+    await expect(page.locator('#draft')).toHaveValue('');
+    await page.evaluate(()=>{
+      window.__stalePrivateVisible=false;
+      const panel=document.getElementById('privatePanel');
+      new MutationObserver(records=>{
+        if(records.some(record=>record.oldValue===null)||!panel.hidden)
+          window.__stalePrivateVisible=true;
+      }).observe(panel,{attributes:true,attributeFilter:['hidden'],attributeOldValue:true});
+    });
+    release();
+    await expect(page.locator('#authPanel')).toBeVisible();
+    await expect(page.locator('#displayName')).toHaveText('-');
+    await expect(page.locator('#draft')).toHaveValue('');
+    expect(await page.evaluate(()=>window.__stalePrivateVisible)).toBe(false);
+  }finally{release();await other.close();}
+});
+
+test('Origin auth preview: keyboard password visibility resets after rejected login',async ({page})=>{
+  const submitted=[];
+  await page.route('**/api/session',route=>json(route,200,{status:'signed-out'}));
+  await page.route('**/api/login',route=>{
+    submitted.push(route.request().postDataJSON());
+    return json(route,401,{status:'invalid-credentials'});
+  });
+  await page.goto(path);
+  const password=page.locator('#password'),toggle=page.locator('#togglePassword');
+  await expect(password).toHaveAttribute('type','password');
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
+  await password.fill('invalid-synthetic');
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(password).toHaveAttribute('type','text');
+  await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await expect(password).toHaveValue('invalid-synthetic');
+  await page.locator('#signIn').click();
+  await expect(page.locator('#status')).toContainText('認証に失敗');
+  await expect(password).toHaveAttribute('type','password');
+  await expect(password).toHaveValue('');
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
+  expect(submitted).toEqual([{email:'alice@example.invalid',password:'invalid-synthetic'}]);
+});
+
+test('Origin auth preview: concealment and account changes mask credentials',async ({page})=>{
+  await page.route('**/api/session',route=>json(route,200,{status:'signed-out'}));
+  await page.goto(path);
+  const password=page.locator('#password'),toggle=page.locator('#togglePassword');
+  await password.fill('synthetic');
+  await toggle.click();
+  await expect(password).toHaveAttribute('type','text');
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(password).toHaveAttribute('type','password');
+  await expect(password).toHaveValue('synthetic');
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
+  await toggle.click();
+  await page.locator('#account').selectOption('bob@example.invalid');
+  await expect(password).toHaveValue('');
+  await expect(password).toHaveAttribute('type','password');
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
+});
+
+test('Origin auth preview: cancelling a switch preserves identity and restores focus',async ({page})=>{
+  const account={status:'signed-in',displayName:'職員A',role:'editor',canWriteShared:true};
+  await page.route('**/api/session',route=>json(route,200,account));
+  await page.goto(path);
+  await expect(page.locator('#privatePanel')).toBeVisible();
+  await page.locator('#switchAccount').click();
+  await expect(page.locator('#switchHint')).toBeVisible();
+  await expect(page.locator('#displayName')).toHaveText('職員A');
+  await page.locator('#password').fill('synthetic');
+  await page.locator('#togglePassword').click();
+  await page.locator('#cancelSwitch').click();
+  await expect(page.locator('#authPanel')).toBeHidden();
+  await expect(page.locator('#switchHint')).toBeHidden();
+  await expect(page.locator('#password')).toHaveValue('');
+  await expect(page.locator('#password')).toHaveAttribute('type','password');
+  await expect(page.locator('#switchAccount')).toBeFocused();
+});
+
+test('Origin auth preview: narrow phone and desktop retain accessible controls without horizontal overflow',async ({page})=>{
+  await page.route('**/api/session',route=>json(route,200,{status:'signed-out'}));
+  await page.goto(path);
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:844});
+    for(const selector of ['#account','#password','#togglePassword','#signIn']){
+      const control=page.locator(selector);
+      await expect(control).toBeVisible();
+      expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+});
