@@ -3,33 +3,18 @@
 // recompute the confirmation against its current snapshot before any change.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
-import {derivePersonalStatusSettingsList,stagedTaskDefaultStatuses,validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
+import {parseStagedSharedStatusRetirement,maxSharedStatusAffected} from './staged-status-settings-contract.mjs';
+export {parseStagedSharedStatusRetirement,maxSharedStatusAffected} from './staged-status-settings-contract.mjs';
 import {reviewPersonalStatusSettingsRetirement} from './staged-status-settings-write.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 
-export const maxSharedStatusAffected=50;
-const completed='\u5b8c\u4e86';
-const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(key=>own(value,key));
 const map=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
 const blocked=status=>({status});
 const canonical=value=>Array.isArray(value)?value.map(canonical):record(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const actorLabel=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value===value.trim()&&!/[\u0000-\u001f\u007f]/.test(value);
-export function parseStagedSharedStatusRetirement(intent){
-  if(!record(intent))return null;
-  const rename=intent.kind==='rename-shared';
-  if(!rename&&intent.kind!=='delete-shared')return null;
-  if(!exact(intent,['kind','requestId','baseline','status',rename?'nextStatus':'replacementStatus']))return null;
-  const {requestId,baseline,status}=intent;
-  const privateIntent={kind:rename?'rename':'delete',requestId,baseline,status,...(rename?{nextStatus:intent.nextStatus}:{})};
-  const desired=derivePersonalStatusSettingsList(privateIntent);
-  if(!desired)return null;
-  const targetStatus=rename?intent.nextStatus:intent.replacementStatus;
-  if(!validStagedTaskTransitionStatus(targetStatus)||targetStatus===completed||!(desired.includes(targetStatus)||stagedTaskDefaultStatuses.includes(targetStatus)))return null;
-  return {privateIntent,targetStatus,desired};
-}
 // Knowledge effects require a distinct, reviewed migration. Never infer that
 // an absent link field is sufficient; look at known current and archive maps.
 function knowledgeClear(room,ids){

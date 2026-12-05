@@ -52,3 +52,32 @@ export function projectPersonalStatusSettingsWriteAck(intent,result){
   if(!validPersonalStatusSettingsIntent(intent)||!exactCommand(result,['status','requestId'])||!['applied','already-applied'].includes(result.status)||result.requestId!==intent.requestId)return null;
   return {status:result.status,requestId:result.requestId};
 }
+
+// Shared review syntax is identical on browser and trusted server; a valid
+// command or projected ticket never grants authority or proves persistence.
+export const maxSharedStatusAffected=50;
+export const sharedStatusReviewLifetimeMs=300000;
+export function parseStagedSharedStatusRetirement(intent){
+  try{
+    if(!commandRecord(intent))return null;
+    const rename=intent.kind==='rename-shared';
+    if(!rename&&intent.kind!=='delete-shared')return null;
+    if(!exactCommand(intent,['kind','requestId','baseline','status',rename?'nextStatus':'replacementStatus']))return null;
+    const {requestId,baseline,status}=intent;
+    const privateIntent={kind:rename?'rename':'delete',requestId,baseline,status,...(rename?{nextStatus:intent.nextStatus}:{})};
+    const desired=derivePersonalStatusSettingsList(privateIntent);
+    if(!desired)return null;
+    const targetStatus=rename?intent.nextStatus:intent.replacementStatus;
+    if(!validStagedTaskTransitionStatus(targetStatus)||targetStatus===completed||!(desired.includes(targetStatus)||stagedTaskDefaultStatuses.includes(targetStatus)))return null;
+    return {privateIntent,targetStatus,desired};
+  }catch{return null;}
+}
+export const validSharedStatusReviewId=value=>typeof value==='string'&&/^statusReview_[0-9a-f]{64}$/.test(value);
+export const validSharedStatusCount=value=>Number.isSafeInteger(value)&&value>=1&&value<=maxSharedStatusAffected;
+export function projectSharedStatusReview(intent,value){
+  try{
+    const parsed=parseStagedSharedStatusRetirement(intent);
+    if(!parsed||!exactCommand(value,['status','requestId','count','sourceStatus','targetStatus','reviewId','expiresAt'])||value.status!=='ready'||value.requestId!==intent.requestId||!validSharedStatusCount(value.count)||value.sourceStatus!==intent.status||value.targetStatus!==parsed.targetStatus||!validSharedStatusReviewId(value.reviewId)||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=0)return null;
+    return Object.freeze({status:value.status,requestId:value.requestId,count:value.count,sourceStatus:value.sourceStatus,targetStatus:value.targetStatus,reviewId:value.reviewId,expiresAt:value.expiresAt});
+  }catch{return null;}
+}

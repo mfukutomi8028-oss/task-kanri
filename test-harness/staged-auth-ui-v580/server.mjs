@@ -12,7 +12,8 @@ import {
 } from '../../security/firebase-admin-staging-v573.mjs';
 import { inspectApprovedAccount } from '../../security/staged-identity-session-v579.mjs';
 import { dispatchFormalPreviewRequest } from './formal-preview-http.mjs';
-import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2, handlePersonalStatusSettingsWrite } from '../../security/room-promotion-request-v572.mjs';
+import {createFormalSharedStatusReviewStore} from './formal-shared-status-review-store.mjs';
+import { handleRoomTaskEditV578, handlePersonalTodoWrite, handleRoomTaskLifecycle, handlePersonalStickyWrite, handleRoomScheduleWrite, handleRoomKnowledgeWrite, handleRoomTaskDeletionV2, handlePersonalStatusSettingsWrite, handleRoomSharedStatusReview } from '../../security/room-promotion-request-v572.mjs';
 
 const AUTH_HOST = '127.0.0.1:9099';
 const DATABASE_HOST = '127.0.0.1:9001';
@@ -127,16 +128,18 @@ async function seedDemo(app,formalMode) {
  * tokens remain server-side; the browser only receives a SameSite HttpOnly
  * cookie and the approved display name / role.
  */
-export async function startStagedAuthPreviewV580({formalMode=false,knowledgePreview=false}={}) {
+export async function startStagedAuthPreviewV580({formalMode=false,knowledgePreview=false,sharedStatusPreview=false}={}) {
   requireDemoEmulators();
   if(typeof formalMode!=='boolean')throw new TypeError('Explicit formal preview mode required');
   if(typeof knowledgePreview!=='boolean'||(knowledgePreview&&!formalMode))throw new TypeError('Explicit formal knowledge preview mode required');
+  if(typeof sharedStatusPreview!=='boolean'||(sharedStatusPreview&&!formalMode))throw new TypeError('Explicit formal shared status preview mode required');
   const app = initializeApp({
     projectId:DEMO_PROJECT_V573,databaseURL:DEMO_DB_URL_V573
   }, 'v580-auth-preview-' + (++instanceNumber));
   let server;
   try {
     const service = createDemoAdminServiceV573(app);
+    const sharedStatusReviews=sharedStatusPreview?createFormalSharedStatusReviewStore():null;
     await seedDemo(app,formalMode);
     const sessions = new Map();
     let simulateOffline = false, sessionPause = null;
@@ -268,6 +271,8 @@ export async function startStagedAuthPreviewV580({formalMode=false,knowledgePrev
             writeTask:request=>handleRoomTaskEditV578(request,service),
             writeTodo:request=>handlePersonalTodoWrite(request,service),
             writeStatusSettings:request=>handlePersonalStatusSettingsWrite(request,service),
+            sharedStatusPreview,sharedStatusReviews,
+            reviewSharedStatus:request=>simulateOffline?{status:'unavailable'}:handleRoomSharedStatusReview(request,service),
             writeSticky:request=>handlePersonalStickyWrite(request,service),
             writeLifecycle:request=>handleRoomTaskLifecycle(request,service),
             writeSchedule:request=>handleRoomScheduleWrite(request,service),
@@ -406,7 +411,7 @@ export async function startStagedAuthPreviewV580({formalMode=false,knowledgePrev
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  startStagedAuthPreviewV580({formalMode:process.argv.includes('--formal')}).then(preview => {
+  startStagedAuthPreviewV580({formalMode:process.argv.includes('--formal'),sharedStatusPreview:process.argv.includes('--shared-status')}).then(preview => {
     // Never print credentials, cookies, tokens or Firebase real project IDs.
     process.stdout.write('Auth Emulator preview: ' + (preview.formalUrl||preview.url) + '\n');
     for (const signal of ['SIGINT','SIGTERM'])
