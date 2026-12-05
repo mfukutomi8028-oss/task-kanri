@@ -930,7 +930,7 @@ test('own custom choices support ordinary lifecycle changes without granting cus
  await page.evaluate(()=>fixture.changeUser('bob'));
  await expect(el(page,'role')).toHaveText('\u95b2\u89a7\u8005');
  await expect(el(page,'formalTaskStatus')).toBeHidden();
- await expect(options).not.toContainText(custom);
+ await expect(options).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done]);
 });
 test('settings refresh and authority recheck remove private options; a removed choice cannot submit a new write',async({page})=>{
  const done='\u5b8c\u4e86',custom='Waiting A';
@@ -940,7 +940,7 @@ test('settings refresh and authority recheck remove private options; a removed c
  await expect(el(page,'formalEditSave')).toBeEnabled();
  await page.evaluate(done=>{fixture.setStatusSettings('alice',{status:'ok',settings:{statuses:[done]}});fixture.pauseRead();void fixture.refresh();},done);
  await expect(el(page,'privatePanel')).toBeHidden();
- await expect(el(page,'formalEditTaskState').locator('option')).not.toContainText(custom);
+ await expect(el(page,'formalEditTaskState').locator('option')).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done]);
  await page.evaluate(()=>fixture.resumeRead());await bound(page);
  await expect(el(page,'formalStatusSettingsList').locator('li')).toHaveText([done]);
  await expect(el(page,'formalEditTaskState')).toHaveValue('');
@@ -957,5 +957,5 @@ test('canonical peer source may be completed without adding its name to private 
  await expect(el(page,'formalEditDelete')).toBeHidden();
  await el(page,'formalEditTaskState').selectOption(done);await el(page,'formalEditSave').click();
  await expect(el(page,'formalTasks')).toContainText('Shared task / '+done);
- await openLifecycleState(page,'task-a');await expect(el(page,'formalEditTaskState').locator('option')).not.toContainText(peer);
+ await openLifecycleState(page,'task-a');await expect(el(page,'formalEditTaskState').locator('option')).toHaveText(['\u672a\u7740\u624b','\u5bfe\u5fdc\u4e2d','\u78ba\u8a8d\u5f85\u3061','\u4fdd\u7559',done]);
 });
