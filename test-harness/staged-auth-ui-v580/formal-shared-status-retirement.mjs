@@ -54,9 +54,12 @@ export function createFormalSharedStatusRetirement({review, write, makeRequestId
   function invalidate() { generation++; activeReview=null; }
   function clear() { invalidate(); scope=null; statuses=null; selected=''; replacement=''; pending=null; phase='idle'; render(); }
   function setScope(next) {
-    if (!sameScope(scope,next) || !bound(next)) invalidate();
-    scope=bound(next)?Object.freeze(Object.fromEntries(scopeKeys.map(k=>[k,next[k]]))):null;
-    if (!scope) { statuses=null; selected=''; replacement=''; pending=null; phase='idle'; }
+    if (!bound(next)) {
+      invalidate();scope=null;statuses=null;selected='';replacement='';pending=null;phase='idle';
+    } else if (!sameScope(scope,next)) {
+      invalidate();scope=Object.freeze(Object.fromEntries(scopeKeys.map(k=>[k,next[k]])));
+      statuses=null;selected='';replacement='';pending=null;phase='idle';
+    }
     render();
   }
   function setStatuses(values) {
