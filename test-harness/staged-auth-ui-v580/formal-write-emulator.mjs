@@ -750,7 +750,7 @@ try{
  // loopback HTTP boundary. The complete room and affected task IDs stay server-side.
  {
   const original=(await room.get()).val(),done='\u5b8c\u4e86',open='\u672a\u7740\u624b';
-  const source='Shared HTTP A',renamed='Shared HTTP B',replacement='Other HTTP';
+  const source='Shared HTTP A',renamed='Shared HTTP B',replacement='HTTP Replace 1205';
   const baseline=[open,source,replacement,done];
   const row=title=>({title,description:'Preserve task body',status:source,revision:1,recurrence:'none',completedAt:0,completedMemo:'',history:[{text:'Preserve prior history',createdAt:1}]});
   const rename={kind:'rename-shared',requestId:'sharedHttpRenameA',baseline,status:source,nextStatus:renamed};
