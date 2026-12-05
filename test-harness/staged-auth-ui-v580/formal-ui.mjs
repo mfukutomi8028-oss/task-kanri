@@ -129,7 +129,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
     const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function'&&snapshot.status==='bound'&&snapshot.canWriteShared===true&&['editor','admin'].includes(snapshot.role);
     name.disabled=select.disabled=!view.canEdit||sharedBusy;
     add.disabled=!view.canAdd||sharedBusy;up.disabled=!view.canUp||sharedBusy;down.disabled=!view.canDown||sharedBusy;
-    renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||(sharedAvailable&&!ui.formalStatusSettingsReplacement.value)||sharedBusy;
+    const replacement=ui.formalStatusSettingsReplacement.value;
+    const replacementValid=Array.isArray(ownStatusOptions)&&ownStatusOptions.includes(replacement)&&replacement!==view.selected&&replacement!=='完了';
+    renameName.disabled=!view.canRetire||sharedBusy;rename.disabled=!view.canRename||sharedBusy;remove.disabled=!view.canDelete||(sharedAvailable&&!replacementValid)||sharedBusy;
     sharedStatusRetirement.select(view.selected);
     retry.hidden=retry.disabled=!view.canRetry;discard.hidden=discard.disabled=!view.canDiscard;
     notice.textContent=({idle:'',saving:'設定を保存しています…',confirmed:'保存を確認しました。',conflict:'設定が変更されたか、入力が拒否されました。最新の一覧を確認してから操作してください。','retirement-conflict':'名称変更・削除は保存されませんでした。共有タスク等で使用中、影響を確認できない、または設定が変更された可能性があります。最新の一覧を確認してください。',uncertain:'保存結果は未確認です。同じ操作IDで再試行するか、操作を破棄して一覧をご確認ください。',discarded:'操作を破棄しました。保存済みの可能性があるため最新の一覧をご確認ください。'})[view.phase];
@@ -146,7 +148,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
       }
       if(select.value!==view.replacement)select.value=view.replacement;
       const busy=Boolean(view.busy),settings=statusSettingsView;
-      select.disabled=!view.ready||!view.canDelete||busy;
+      select.disabled=!view.ready||!options.length||busy;
       if(settings){
         ui.formalStatusSettingsName.disabled=busy||!settings.canEdit;
         ui.formalStatusSettingsSelect.disabled=busy||!settings.canEdit;
@@ -156,7 +158,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,writeBoar
         ui.formalStatusSettingsRenameName.disabled=busy||!settings.canRetire;
         ui.formalStatusSettingsRename.disabled=busy||!settings.canRename;
         const sharedAvailable=typeof reviewSharedStatusRetirement==='function'&&typeof writeSharedStatusRetirement==='function'&&snapshot.status==='bound'&&snapshot.canWriteShared===true&&['editor','admin'].includes(snapshot.role);
-        ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||(sharedAvailable&&!select.value);
+        ui.formalStatusSettingsDelete.disabled=busy||!settings.canDelete||(sharedAvailable&&!view.canDelete);
       }
       ui.formalSharedStatusRetry.hidden=ui.formalSharedStatusRetry.disabled=!view.canRetry;
       ui.formalSharedStatusDiscard.hidden=ui.formalSharedStatusDiscard.disabled=!view.canDiscard;
