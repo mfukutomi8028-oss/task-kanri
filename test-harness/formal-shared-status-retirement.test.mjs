@@ -13,8 +13,8 @@ function fixture(){
 }
 test('review is read-only, returns only count and target, then exact confirmation is written',async()=>{
  const f=fixture(),review=await f.editor.beginRename();assert.deepEqual(review,{status:'reviewed',count:2,targetStatus:'Review'});
- assert.equal(f.writes.length,0);assert.equal(f.editor.confirm(true).then!==undefined,true);
- await Promise.resolve();await Promise.resolve();
+ assert.equal(f.writes.length,0);assert.deepEqual(await f.editor.confirm(true),{status:'confirmed'});
+ assert.equal(f.writes.length,1);assert.equal(f.writes[0].c.kind,'rename-shared');
 });
 test('scope change invalidates a delayed review and prevents stale confirmation',async()=>{
  const f=fixture(),release=f.pause(),pending=f.editor.beginRename();f.editor.setScope({...scope,uid:'bob'});release();
