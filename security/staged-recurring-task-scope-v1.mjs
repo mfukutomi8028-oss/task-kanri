@@ -8,6 +8,7 @@ import {nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
 import {buildRecurringMiddleRemovalV1} from './task-recurring-middle-removal-v1.mjs';
 import {buildRecurringStoppedSuffixV1} from './task-recurring-stopped-suffix-v1.mjs';
+import {buildRecurringTailSkipV1} from './task-recurring-tail-skip-v1.mjs';
 import {prepareRecurringStoppedReceiptV1,verifyRecurringStoppedReceiptV1} from './task-recurring-stopped-receipt-v1.mjs';
 import {prepareRecurringMiddleDeletionReceiptV1,verifyRecurringMiddleDeletionReceiptV1} from './task-recurring-middle-receipt-v1.mjs';
 import {reviewRecurringTaskSeriesV1,reviewRecurringTaskSeriesAfterMiddleRemovalV1,reviewRecurringTaskSeriesAfterStopV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
@@ -103,12 +104,14 @@ function prepareDeletion(room,intent,actor){
   const stopped=intent.scope==='following'&&topology.stopAfterId&&!references.startIds.length&&!references.scheduleCount&&!references.otherReferenceCount?buildRecurringStoppedSuffixV1(room,series,intent.taskKey,{...actor.scope,now:actor.now,requestId:intent.requestId}):null;
   const reviewedStop=stopped?reviewRecurringTaskSeriesAfterStopV1(stopped.candidate,series.root,actor.scope.roomId,actor.scope.uid,intent.requestId):null;
   const stopProofReady=Boolean(reviewedStop&&reviewedStop.stopAfterId===topology.stopAfterId&&reviewedStop.consumedCount===topology.consumedCount&&reviewedStop.ids.length===topology.survivorIds.length&&reviewedStop.ids.every((id,index)=>id===topology.survivorIds[index])&&inspectTaskEditContractV577(tasks[topology.stopAfterId],stopped.candidate.shared.tasks[topology.stopAfterId],{taskKey:topology.stopAfterId,expectedRevision:tasks[topology.stopAfterId].revision}).candidateCompatible);
+  const tailSkip=intent.scope==='one'&&['replace-tail','exhausted'].includes(topology.mode)&&!topology.requiresRootProof&&topology.survivorIds.length&&!references.startIds.length&&!references.scheduleCount&&!references.otherReferenceCount?buildRecurringTailSkipV1(room,series,intent.taskKey,{...actor.scope,now:actor.now,requestId:intent.requestId}):null;
+  const tailProofReady=Boolean(tailSkip&&inspectTaskEditContractV577(tasks[tailSkip.proof.removed.parentId],tailSkip.candidate.shared.tasks[tailSkip.proof.removed.parentId],{taskKey:tailSkip.proof.removed.parentId,expectedRevision:tasks[tailSkip.proof.removed.parentId].revision}).candidateCompatible);
   // Only whole-series deletion without unresolved dependencies is writable
   // in this checkpoint. Never truncate a series or silently lose successors.
   const candidate=continuationDate?null:buildFullRecurringDeleteV1(room,series,ids);
   const effect={ids,continuationDate,references,starts:references.startIds.map(id=>[id,room.shared.taskStarts[id]])};
   const confirmation=candidate?recurringScopeConfirmationV1(series,tasks,plainIntent(intent),actor.scope,effect):null;
-  const review={status:'ready',scope:intent.scope,targets:ids.map(id=>({id,title:tasks[id].title,revision:tasks[id].revision})),startCount:references.startIds.length,scheduleCount:references.scheduleCount,otherReferenceCount:references.otherReferenceCount,continuationDate,continuationMode:topology.mode,survivorCount:topology.survivorIds.length,survivorProofReady,stopProofReady,canApply:Boolean(confirmation),...(confirmation?{confirmation}:{})};
+  const review={status:'ready',scope:intent.scope,targets:ids.map(id=>({id,title:tasks[id].title,revision:tasks[id].revision})),startCount:references.startIds.length,scheduleCount:references.scheduleCount,otherReferenceCount:references.otherReferenceCount,continuationDate,continuationMode:topology.mode,survivorCount:topology.survivorIds.length,survivorProofReady,stopProofReady,tailProofReady,canApply:Boolean(confirmation),...(confirmation?{confirmation}:{})};
   return {series,ids,candidate,confirmation,review,middle:survivorProofReady?middle:null,stopped:stopProofReady?stopped:null};
 }
 export function reviewRecurringDeletionV1(room,intent,trusted){

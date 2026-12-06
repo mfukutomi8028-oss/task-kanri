@@ -183,3 +183,14 @@ test('isolated stop requires current authority, exact confirmation and intact de
   assert.equal(planRoomRecurringTaskStatusV1(saved.room,reopen,actor).action,'deny');
   assert.equal(planRoomRecurringTaskStatusAfterStopV1(saved.room,reopen,{...actor,uid:'bob'}).action,'deny');
 });
+
+test('last occurrence preview supports replacement and exhaustion without enabling persistence',()=>{
+  for(const count of [1,4]){
+    const root=planRoomRecurringTaskCreationV1(fixture(),{...create,repeat:{...repeat,rule:{...repeat.rule,count}}},trusted);assert.equal(root.action,'commit');
+    const first=complete(root.room,root.taskKey,1,'finish-a'),actor={...trusted,now:Date.parse('2027-01-26T12:00:00Z')};
+    const cmd=deletion(first.successorId,1,'skip-tail','one'),before=structuredClone(first.room);
+    const review=reviewRecurringDeletionV1(first.room,cmd,actor);
+    assert.equal(review.status,'ready');assert.equal(review.continuationMode,count===1?'exhausted':'replace-tail');assert.equal(review.continuationDate,count===1?'':'2027-02-25');assert.equal(review.tailProofReady,true);assert.equal(review.canApply,false);assert.equal(Object.hasOwn(review,'confirmation'),false);
+    assert.deepEqual(first.room,before);assert.equal(planRoomRecurringDeletionV1(first.room,{...cmd,confirmation:'a'.repeat(64)},actor).action,'deny');
+  }
+});
