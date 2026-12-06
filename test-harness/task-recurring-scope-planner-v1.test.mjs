@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterStopV1,planRoomRecurringTaskCreationAfterStopV1,planRoomRecurringTaskStatusAfterTailSkipV1,planRoomRecurringTaskCreationAfterTailSkipV1} from '../security/staged-task-lifecycle.mjs';
+import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterStopV1,planRoomRecurringTaskCreationAfterStopV1,planRoomRecurringTaskStatusAfterTailSkipV1,planRoomRecurringTaskCreationAfterTailSkipV1,planRoomRecurringTaskStatusAfterRootRemovalV1} from '../security/staged-task-lifecycle.mjs';
 import {reviewRecurringTaskSeriesV1} from '../security/staged-recurring-task-generation-v1.mjs';
-import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1,reviewRecurringStoppedDeletionV1,planRoomRecurringStoppedDeletionV1,reviewRecurringTailDeletionV1,planRoomRecurringTailDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
+import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1,reviewRecurringStoppedDeletionV1,planRoomRecurringStoppedDeletionV1,reviewRecurringTailDeletionV1,planRoomRecurringTailDeletionV1,reviewRecurringRootDeletionV1,planRoomRecurringRootDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
 const trusted={uid:'alice',roomId:'room-a',now:Date.parse('2026-12-05T12:00:00Z')};
 const fixture=()=>({access:{members:{alice:'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice'],categories:['IT']}},shared:{schedules:{keep:{title:'Keep'}}}});
 const repeat={method:'monthlyDay',rule:{anchorDate:'2027-01-01',interval:1,weekdays:[5],nth:'1',weekday:5,monthDay:25,endMode:'count',count:4,endDate:'',selectedDates:[]}};
@@ -239,4 +239,31 @@ test('original root single deletion previews preserved identity without granting
   assert.deepEqual(source,before);assert.equal(planRoomRecurringDeletionV1(source,{...cmd,confirmation:'a'.repeat(64)},actor).action,'deny');
   const linked=structuredClone(source);linked.personal={bob:{note:root.taskKey}};
   assert.equal(reviewRecurringDeletionV1(linked,cmd,actor).rootProofReady,false);
+});
+
+test('isolated root removal retains the reviewed series and continues subsequent status generation',()=>{
+  for(const existing of [true,false]){
+    const root=setup(),first=existing?complete(root.room,root.taskKey,1,'finish-a'):null,source=first?.room??root.room;
+    const actor={...trusted,now:Date.parse('2027-01-10T12:00:00Z')},cmd={kind:'recurring-root-delete',taskKey:root.taskKey,expectedRevision:existing?2:1,requestId:'root-commit',scope:'one'},before=structuredClone(source);
+    const review=reviewRecurringRootDeletionV1(source,cmd,actor);assert.equal(review.canApply,true);
+    const write={...cmd,confirmation:review.confirmation};
+    assert.equal(planRoomRecurringDeletionV1(source,write,actor).action,'deny');
+    const saved=planRoomRecurringRootDeletionV1(source,write,{...actor,now:actor.now+1});assert.equal(saved.action,'commit');assert.deepEqual(source,before);
+    const head=existing?first.successorId:saved.successorId;
+    assert.equal(Object.hasOwn(saved.room.shared.tasks,root.taskKey),false);
+    assert.equal(saved.room.shared.tasks[head].recurringParentId,'');
+    assert.equal(saved.room.shared.tasks[head].recurrenceRule.seriesId,root.taskKey);
+    const done={kind:'recurring-status',taskKey:head,expectedRevision:saved.room.shared.tasks[head].revision,requestId:'finish-root-head',status:'完了',completedMemo:''};
+    const later={...actor,now:Date.parse('2027-01-26T12:00:00Z')};
+    assert.equal(planRoomRecurringTaskStatusV1(saved.room,done,later).action,'deny');
+    assert.equal(planRoomRecurringTaskStatusAfterRootRemovalV1(saved.room,done,{...later,uid:'bob'}).action,'deny');
+    const generated=planRoomRecurringTaskStatusAfterRootRemovalV1(saved.room,done,later);assert.equal(generated.action,'commit');assert.equal(generated.successorDate,'2027-02-25');assert.equal(generated.room.shared.tasks[generated.successorId].recurrenceRule.generatedCount,2);
+    assert.equal(planRoomRecurringTaskStatusAfterRootRemovalV1(generated.room,done,later).action,'replayed');
+    assert.equal(planRoomRecurringRootDeletionV1(generated.room,write,later).action,'replayed');
+    assert.equal(planRoomRecurringRootDeletionV1(generated.room,{...write,confirmation:'b'.repeat(64)},later).action,'deny');
+    assert.equal(planRoomRecurringTaskStatusAfterRootRemovalV1(generated.room,{...done,taskKey:root.taskKey},later).action,'deny');
+    for(const change of [r=>delete r.operations.taskLifecycleWrites.alice['root-commit'],r=>r.operations.taskLifecycleWrites.alice['create-a'].recurrenceDigest='b'.repeat(64),r=>r.shared.tasks[root.taskKey]={id:root.taskKey}]){
+      const damaged=structuredClone(generated.room);change(damaged);assert.equal(planRoomRecurringRootDeletionV1(damaged,write,later).action,'deny');
+    }
+  }
 });

@@ -9,11 +9,11 @@ import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs
 import {buildRecurringMiddleRemovalV1} from './task-recurring-middle-removal-v1.mjs';
 import {buildRecurringStoppedSuffixV1} from './task-recurring-stopped-suffix-v1.mjs';
 import {buildRecurringTailSkipV1} from './task-recurring-tail-skip-v1.mjs';
-import {buildRecurringRootRemovalV1} from './task-recurring-root-removal-v1.mjs';
+import {buildRecurringRootRemovalV1,prepareRecurringRootRemovalReceiptV1,verifyRecurringRootRemovalReceiptV1} from './task-recurring-root-removal-v1.mjs';
 import {prepareRecurringTailReceiptV1,verifyRecurringTailReceiptV1} from './task-recurring-tail-receipt-v1.mjs';
 import {prepareRecurringStoppedReceiptV1,verifyRecurringStoppedReceiptV1} from './task-recurring-stopped-receipt-v1.mjs';
 import {prepareRecurringMiddleDeletionReceiptV1,verifyRecurringMiddleDeletionReceiptV1} from './task-recurring-middle-receipt-v1.mjs';
-import {reviewRecurringTaskSeriesV1,reviewRecurringTaskSeriesAfterMiddleRemovalV1,reviewRecurringTaskSeriesAfterStopV1,reviewRecurringTaskSeriesAfterTailSkipV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
+import {reviewRecurringTaskSeriesV1,reviewRecurringTaskSeriesAfterMiddleRemovalV1,reviewRecurringTaskSeriesAfterStopV1,reviewRecurringTaskSeriesAfterTailSkipV1,reviewRecurringTaskSeriesAfterRootRemovalV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {recurringScopeTargetsV1,recurringRuleChangeKindV1,recurringScopeConfirmationV1,reviewRecurringDeleteReferencesV1,buildRecurringRuleRowsV1,buildFullRecurringDeleteV1} from './task-recurring-scope-v1.mjs';
 
@@ -111,14 +111,15 @@ function prepareDeletion(room,intent,actor){
   const tailProofReady=Boolean(reviewedTail&&reviewedTail.removedId===intent.taskKey&&reviewedTail.consumedCount===(tailSkip.proof.replacement?.generatedCount??topology.consumedCount)&&inspectTaskEditContractV577(tasks[tailSkip.proof.removed.parentId],tailSkip.candidate.shared.tasks[tailSkip.proof.removed.parentId],{taskKey:tailSkip.proof.removed.parentId,expectedRevision:tasks[tailSkip.proof.removed.parentId].revision}).candidateCompatible);
   const rootRemoval=intent.scope==='one'&&['keep-existing','replace-tail'].includes(topology.mode)&&topology.requiresRootProof&&!references.startIds.length&&!references.scheduleCount&&!references.otherReferenceCount?buildRecurringRootRemovalV1(room,series,intent.taskKey,{...actor.scope,now:actor.now,requestId:intent.requestId}):null;
   const firstSurvivor=topology.survivorIds[0];
-  const rootProofReady=Boolean(rootRemoval&&(rootRemoval.proof.replacement?rootRemoval.proof.replacement.id===topology.replacement?.id&&rootRemoval.proof.replacement.generatedCount===topology.replacement?.generatedCount:inspectTaskEditContractV577(tasks[firstSurvivor],rootRemoval.candidate.shared.tasks[firstSurvivor],{taskKey:firstSurvivor,expectedRevision:tasks[firstSurvivor].revision}).candidateCompatible));
+  const reviewedRoot=rootRemoval?reviewRecurringTaskSeriesAfterRootRemovalV1(rootRemoval.candidate,rootRemoval.proof.replacement?.id??firstSurvivor,actor.scope.roomId,actor.scope.uid,intent.requestId):null;
+  const rootProofReady=Boolean(reviewedRoot&&reviewedRoot.removedId===intent.taskKey&&(rootRemoval.proof.replacement?rootRemoval.proof.replacement.id===topology.replacement?.id&&rootRemoval.proof.replacement.generatedCount===topology.replacement?.generatedCount:inspectTaskEditContractV577(tasks[firstSurvivor],rootRemoval.candidate.shared.tasks[firstSurvivor],{taskKey:firstSurvivor,expectedRevision:tasks[firstSurvivor].revision}).candidateCompatible));
   // Only whole-series deletion without unresolved dependencies is writable
   // in this checkpoint. Never truncate a series or silently lose successors.
   const candidate=continuationDate?null:buildFullRecurringDeleteV1(room,series,ids);
   const effect={ids,continuationDate,references,starts:references.startIds.map(id=>[id,room.shared.taskStarts[id]])};
   const confirmation=candidate?recurringScopeConfirmationV1(series,tasks,plainIntent(intent),actor.scope,effect):null;
   const review={status:'ready',scope:intent.scope,targets:ids.map(id=>({id,title:tasks[id].title,revision:tasks[id].revision})),startCount:references.startIds.length,scheduleCount:references.scheduleCount,otherReferenceCount:references.otherReferenceCount,continuationDate,continuationMode:topology.mode,survivorCount:topology.survivorIds.length,survivorProofReady,stopProofReady,tailProofReady,rootProofReady,canApply:Boolean(confirmation),...(confirmation?{confirmation}:{})};
-  return {series,ids,candidate,confirmation,review,middle:survivorProofReady?middle:null,stopped:stopProofReady?stopped:null,tailSkip:tailProofReady?tailSkip:null};
+  return {series,ids,candidate,confirmation,review,middle:survivorProofReady?middle:null,stopped:stopProofReady?stopped:null,tailSkip:tailProofReady?tailSkip:null,rootRemoval:rootProofReady?rootRemoval:null};
 }
 export function reviewRecurringDeletionV1(room,intent,trusted){
   try{
@@ -289,6 +290,49 @@ export function planRoomRecurringTailDeletionV1(room,intent,trusted){
     const {candidate,receipt}=prepared;
     const next={...candidate,operations:{...candidate.operations,taskLifecycleWrites:{...allWrites,[scope.uid]:{...writes,[requestId]:receipt}}}};
     if(!verifiedTailReceipt(next,intent,scope)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
+    return {action:'commit',taskKey,revision:receipt.revision,successorId:receipt.successorId,successorDate:receipt.successorDate,room:next};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// Internal-only deletion of the original root. A generated replacement's
+// date/deadline is confirmed, but write-time audit fields are not client input.
+function prepareRootDeletion(room,intent,actor){
+  const prepared=prepareDeletion(room,intent,actor);if(!prepared?.rootRemoval)return null;
+  const {series,rootRemoval,review}=prepared,{proof,candidate}=rootRemoval;
+  const replacement=proof.replacement?{id:proof.replacement.id,date:proof.replacement.date,dueDate:proof.replacement.dueDate,dueTime:proof.replacement.dueTime,generatedCount:proof.replacement.generatedCount}:null;
+  const effect={mode:replacement?'replace-root':'keep-existing',removed:proof.removed,creation:proof.creation,edges:proof.edges,ruleDigest:proof.ruleDigest,consumedCount:proof.consumedCount,replacement};
+  const confirmation=recurringScopeConfirmationV1(series,room.shared.tasks,plainIntent(intent),actor.scope,effect);if(!confirmation)return null;
+  const receipt=prepareRecurringRootRemovalReceiptV1(candidate,{...plainIntent(intent),confirmation},actor.scope);
+  return receipt?{candidate,confirmation,receipt,review:{...review,canApply:true,confirmation}}:null;
+}
+function verifiedRootReceipt(room,intent,scope){
+  const receipt=verifyRecurringRootRemovalReceiptV1(room,intent,scope);if(!receipt)return null;
+  const proof=room.operations.recurringRootRemovalsV1[scope.uid][intent.requestId],head=proof.replacement?.id??proof.survivors[0]?.id;
+  const series=reviewRecurringTaskSeriesAfterRootRemovalV1(room,head,scope.roomId,scope.uid,intent.requestId);
+  return series&&series.removedId===intent.taskKey?receipt:null;
+}
+export function reviewRecurringRootDeletionV1(room,intent,trusted){
+  try{
+    if(!validIntent(intent,'recurring-root-delete',false)||intent.scope!=='one')return unavailable();
+    const actor=authorized(room,trusted);if(!actor)return {status:'forbidden'};
+    if(own(actor.writes,intent.requestId))return {status:'conflict'};
+    return prepareRootDeletion(room,intent,actor)?.review??unavailable();
+  }catch{return unavailable();}
+}
+export function planRoomRecurringRootDeletionV1(room,intent,trusted){
+  try{
+    if(!validIntent(intent,'recurring-root-delete',true)||intent.scope!=='one')return deny('invalid-intent');
+    const actor=authorized(room,trusted);if(!actor)return deny('not-authorized');
+    const {scope,allWrites,writes}=actor,{requestId,taskKey,expectedRevision}=intent;
+    if(own(writes,requestId)){
+      const receipt=verifiedRootReceipt(room,intent,scope);
+      return receipt?{action:'replayed',taskKey,revision:receipt.revision,successorId:receipt.successorId,successorDate:receipt.successorDate}:deny('request-id-reused');
+    }
+    const prepared=prepareRootDeletion(room,intent,actor);
+    if(!prepared||prepared.confirmation!==intent.confirmation)return deny('stale-or-unreviewed-deletion');
+    const {candidate,receipt}=prepared;
+    const next={...candidate,operations:{...candidate.operations,taskLifecycleWrites:{...allWrites,[scope.uid]:{...writes,[requestId]:receipt}}}};
+    if(!verifiedRootReceipt(next,intent,scope)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
     return {action:'commit',taskKey,revision:receipt.revision,successorId:receipt.successorId,successorDate:receipt.successorDate,room:next};
   }catch{return deny('invalid-room-or-intent');}
 }

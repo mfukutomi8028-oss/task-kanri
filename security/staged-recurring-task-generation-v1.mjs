@@ -14,6 +14,7 @@ import {reviewRecurringStoppedSuffixHistoryV1} from './task-recurring-stopped-su
 import {locateCommittedRecurringStopV1} from './task-recurring-stopped-receipt-v1.mjs';
 import {reviewRecurringTailSkipHistoryV1} from './task-recurring-tail-skip-v1.mjs';
 import {locateCommittedRecurringTailSkipV1} from './task-recurring-tail-receipt-v1.mjs';
+import {reviewRecurringRootRemovalHistoryV1,locateCommittedRecurringRootRemovalV1} from './task-recurring-root-removal-v1.mjs';
 import {validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -88,6 +89,29 @@ export function reviewCommittedRecurringTailSkipSeriesV1(room,selected,roomId){
     const locator=locateCommittedRecurringTailSkipV1(room,roomId,root);if(!locator)return null;
     const series=reviewRecurringTaskSeriesAfterTailSkipV1(room,selected,roomId,locator.uid,locator.requestId);
     return series&&series.removedId===locator.removedId?series:null;
+  }catch{return null;}
+}
+// A rootless series retains the original creation rule digest. Only reviewed
+// surviving tasks may be selected; the deleted root can never be a write target.
+function authoritativeRootlessSeries(room,selected,roomId,uid,requestId,series){
+  if(!series||!series.ids.includes(selected)||Object.keys(room.shared.tasks).length>500)return null;
+  const proof=room.operations.recurringRootRemovalsV1[uid][requestId],creation=room.operations.taskLifecycleWrites[proof.creation.uid][proof.creation.op];
+  const tasks=room.shared.tasks,head=reviewedTaskRecurrenceV1(tasks[series.headId]);
+  if(!head||head.seriesId!==series.root)return null;
+  const repeat=canonicalTaskRecurrenceV1({method:head.method,rule:head.rule});
+  if(!repeat||creation.recurrenceDigest!==recurringRuleProofV1(roomId,series.root,repeat))return null;
+  if(series.ids.some(id=>{const row=tasks[id],r=reviewedTaskRecurrenceV1(row);return !r||r.seriesId!==series.root||!validStagedTaskTransitionStatus(row.status)||!isDeepStrictEqual(canonicalTaskRecurrenceV1({method:r.method,rule:r.rule}),repeat);}))return null;
+  return {...series,repeat};
+}
+export function reviewRecurringTaskSeriesAfterRootRemovalV1(room,selected,roomId,uid,requestId){
+  try{return authoritativeRootlessSeries(room,selected,roomId,uid,requestId,reviewRecurringRootRemovalHistoryV1(room,roomId,uid,requestId));}catch{return null;}
+}
+export function reviewCommittedRecurringRootRemovedSeriesV1(room,selected,roomId){
+  try{
+    if(!key(selected)||scanStagedRoom(room).status!=='ok'||!record(room.shared?.tasks)||!own(room.shared.tasks,selected))return null;
+    const root=reviewedTaskRecurrenceV1(room.shared.tasks[selected])?.seriesId;
+    const located=locateCommittedRecurringRootRemovalV1(room,roomId,root);
+    return located?authoritativeRootlessSeries(room,selected,roomId,located.uid,located.requestId,located.series):null;
   }catch{return null;}
 }
 function reviewSeries(room,selected,roomId,locator){
@@ -190,6 +214,7 @@ export function prepareRecurringTaskGenerationV1(room,taskKey,after,actor){retur
 export function prepareRecurringTaskGenerationAfterMiddleRemovalV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringTaskSeriesV1);}
 export function prepareRecurringTaskGenerationAfterStopV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringStoppedSeriesV1);}
 export function prepareRecurringTaskGenerationAfterTailSkipV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringTailSkipSeriesV1);}
+export function prepareRecurringTaskGenerationAfterRootRemovalV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringRootRemovedSeriesV1);}
 function prepareGeneration(room,taskKey,after,actor,review){
   try{
     const {uid,roomId,requestId,author,now}=actor;

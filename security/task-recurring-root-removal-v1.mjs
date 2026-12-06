@@ -6,8 +6,9 @@ import {isDeepStrictEqual} from 'node:util';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
-import {nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
+import {nextTaskRecurrenceV1,reviewedTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
+import {survivorProof,reviewStatusHistory} from './task-recurring-survivor-history-v1.mjs';
 const key=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=1&&v<Number.MAX_SAFE_INTEGER;
 const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000;
@@ -45,28 +46,37 @@ function noExternalRootReference(room,root,ids){
 }
 // One creation receipt and every original generation edge are bound to the
 // proof. Root rule updates require a separate archival contract; fail closed.
-function originalEvidence(room,root,ids,rootRevision,rootCreatedAt,at,source=null,replacementId=null){
+function originalEvidence(room,root,ids,rootRevision,rootCreatedAt,at,source=null,replacementId=null,continuations=new Map(),newIds=new Set()){
   const tasks=room.shared.tasks,writes=room.operations.taskLifecycleWrites,positions=new Map([root,...ids].map((id,i)=>[id,i]));
   if(!record(writes))return null;
-  let creation=null;const edges=new Map();
+  let creation=null;const edges=new Map(),seenLater=new Set();
   for(const [uid,entries] of Object.entries(writes)){
     if(!safeKey(uid)||!record(entries))return null;
     for(const [op,r] of Object.entries(entries)){
       if(!safeKey(op)||!record(r))return null;
-      if(r.kind==='recurring-rule-update'&&(r.taskKey===root||positions.has(r.selectedId)||r.selectedId===replacementId))return null;
+      if(r.kind==='recurring-rule-update'&&(r.taskKey===root||positions.has(r.selectedId)||r.selectedId===replacementId||newIds.has(r.selectedId)))return null;
       if(r.kind==='create-recurring'&&r.taskKey===root){
         if(creation||!validReceipt(r,uid,['recurrenceDigest'])||!digest(r.recurrenceDigest)||r.revision!==1||root!=='formalTask_'+hash([uid,op])||r.committedAt!==rootCreatedAt||r.committedAt>at)return null;
         if(source&&event(source,uid,op,r.committedAt)?.text!=='\u30bf\u30b9\u30af\u3092\u4f5c\u6210\u3057\u307e\u3057\u305f\u3002')return null;
         creation={uid,op,receiptDigest:hash(r)};
       }
-      if(replacementId&&(r.taskKey===replacementId||r.successorId===replacementId))return null;
-      if(r.kind!=='recurring-status'||!r.successorId||!positions.has(r.taskKey)&&!positions.has(r.successorId))continue;
+      if(r.kind!=='recurring-status')continue;
+      if(replacementId&&r.successorId===replacementId)return null;
+      if(newIds.has(r.taskKey)&&(r.revision<=1||r.committedAt<tasks[r.taskKey]?.createdAt))return null;
+      if(!r.successorId)continue;
+      const later=continuations.get(r.taskKey);
+      if(later){
+        if(seenLater.has(r.taskKey)||r.revision<=later.baseRevision||r.committedAt<at||r.successorId!==later.id||!validReceipt(r,uid,['successorId','successorDate'])||r.successorDate!==tasks[later.id]?.recurrenceRule?.occurrenceDate||r.committedAt!==tasks[later.id]?.createdAt)return null;
+        seenLater.add(r.taskKey);continue;
+      }
+      if(newIds.has(r.taskKey)||newIds.has(r.successorId))return null;
+      if(!positions.has(r.taskKey)&&!positions.has(r.successorId))continue;
       const i=positions.get(r.taskKey),to=tasks[r.successorId],from=i===0?source:tasks[r.taskKey];
       if(i===undefined||i>=ids.length||r.successorId!==ids[i]||edges.has(i)||!validReceipt(r,uid,['successorId','successorDate'])||!record(to)||r.revision>(i===0?rootRevision:from?.revision)||r.successorDate!==to.recurrenceRule?.occurrenceDate||r.committedAt>at||r.committedAt!==to.createdAt||to.operationId!==to.id||event(to,uid,op,r.committedAt)?.author!==to.createdBy||from&&!event(from,uid,op,r.committedAt))return null;
       edges.set(i,{from:r.taskKey,to:r.successorId,uid,op,receiptDigest:hash(r)});
     }
   }
-  if(!creation||edges.size!==ids.length)return null;
+  if(!creation||edges.size!==ids.length||seenLater.size!==continuations.size)return null;
   const ordered=ids.map((_,i)=>edges.get(i));let prior=rootCreatedAt;
   for(const e of ordered){const r=writes[e.uid][e.op];if(r.committedAt<prior)return null;prior=r.committedAt;}
   return {creation,edges:ordered};
@@ -88,22 +98,25 @@ export function buildRecurringRootRemovalV1(room,series,selected,actor){
       if(!child||child.id!==topology.replacement.id||child.recurrenceRule.generatedCount!==1||child.recurrenceRule.occurrenceDate!==topology.replacement.date||child.dueDate!==topology.replacement.dueDate||child.dueTime!==topology.replacement.dueTime)return null;
       // The original series identity survives, but the deleted root is not a live parent.
       nextTasks[child.id]={...child,recurringParentId:''};
-      replacement={...topology.replacement,rowDigest:hash(nextTasks[child.id])};
+      replacement={...topology.replacement,snapshot:survivorProof(nextTasks[child.id])};
     }else{
       const auditId=historyId(actor.uid,actor.requestId);
       if(!Array.isArray(first.history)||first.history.some(e=>e?.id===auditId)||!revision(first.revision+1))return null;
       nextTasks[first.id]={...first,recurringParentId:'',revision:first.revision+1,updatedBy:actor.displayName,updatedAt:Math.max(actor.now,first.updatedAt??0),history:[...first.history,{id:auditId,author:actor.displayName,text:message,createdAt:actor.now}]};
     }
     delete nextTasks[root];
-    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,removed,rootCreatedAt:source.createdAt,ruleDigest:config,consumedCount,...evidence,survivors:survivorIds.map(id=>({id,rowDigest:hash(nextTasks[id])})),replacement};
+    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,removed,rootCreatedAt:source.createdAt,ruleDigest:config,consumedCount,...evidence,survivors:survivorIds.map(id=>survivorProof(nextTasks[id])),replacement};
     const proof={...body,proofDigest:hash(['recurring-root-removal-v1',body])};
     const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:{...(ops.taskLifecycleTombstones??{}),[root]:removed.revision},[proofKey]:{[actor.uid]:{[actor.requestId]:proof}}}};
     return reviewRecurringRootRemovalV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
-// Immediate-state candidate review. Later status transitions and a durable
-// receipt must be reviewed before any live persistence can be enabled.
-export function reviewRecurringRootRemovalV1(room,roomId,uid,requestId){
+// Both views preserve the original root identity without storing its row.
+// Only the historical view accepts later receipt-backed status transitions.
+const snapshotKeys=['id','rowDigest','revision','historyLength','historyDigest','staticDigest','status','updatedAt'];
+export function reviewRecurringRootRemovalV1(room,roomId,uid,requestId){return Boolean(reviewRoot(room,roomId,uid,requestId,false));}
+export function reviewRecurringRootRemovalHistoryV1(room,roomId,uid,requestId){return reviewRoot(room,roomId,uid,requestId,true)||null;}
+function reviewRoot(room,roomId,uid,requestId,historical){
   try{
     if(!safeKey(roomId)||!safeKey(uid)||!safeKey(requestId)||scanStagedRoom(room).status!=='ok')return false;
     const ops=room.operations,tasks=room.shared?.tasks,ledger=ops?.[proofKey],tombstones=ops?.taskLifecycleTombstones;
@@ -113,26 +126,72 @@ export function reviewRecurringRootRemovalV1(room,roomId,uid,requestId){
     const {proofDigest,...body}=proof;if(hash(['recurring-root-removal-v1',body])!==proofDigest)return false;
     const {root,removed,survivors,consumedCount,rootCreatedAt,committedAt,replacement}=proof;
     if(!exact(removed,['id','revision','parentId','nextId','occurrenceDate','generatedCount'])||removed.id!==root||removed.parentId!==''||removed.occurrenceDate!==''||removed.generatedCount!==(replacement===null?1:0)||!revision(removed.revision-1)||own(tasks,root)||!own(tombstones,root)||tombstones[root]!==removed.revision||own(room.shared.taskStarts??{},root)||!Array.isArray(survivors)||survivors.length>=500||consumedCount!==survivors.length)return false;
+    const writes=ops.taskLifecycleWrites;if(!record(writes))return false;
     let snapshots=survivors;
     if(replacement!==null){
-      if(survivors.length||removed.nextId!==''||!exact(replacement,['id','date','dueDate','dueTime','generatedCount','rowDigest'])||!key(replacement.id)||!day(replacement.date)||replacement.id!=='rec-'+root+'-'+replacement.date||replacement.generatedCount!==1)return false;
+      if(survivors.length||removed.nextId!==''||!exact(replacement,['id','date','dueDate','dueTime','generatedCount','snapshot'])||!exact(replacement.snapshot,snapshotKeys)||replacement.snapshot.id!==replacement.id||replacement.snapshot.revision!==1||replacement.snapshot.historyLength!==1||!key(replacement.id)||!day(replacement.date)||replacement.id!=='rec-'+root+'-'+replacement.date||replacement.generatedCount!==1)return false;
       const child=own(tasks,replacement.id)?tasks[replacement.id]:null,created=event(child,uid,requestId,committedAt);
-      if(!record(child)||child.revision!==1||child.createdAt!==committedAt||child.history.length!==1||!created||created.author!==child.createdBy||child.dueDate!==replacement.dueDate||child.dueTime!==replacement.dueTime||child.recurrenceRule?.occurrenceDate!==replacement.date)return false;
-      snapshots=[{id:replacement.id,rowDigest:replacement.rowDigest}];
+      if(!record(child)||child.createdAt!==committedAt||!created||created.author!==child.createdBy||child.dueDate!==replacement.dueDate||child.dueTime!==replacement.dueTime||child.recurrenceRule?.occurrenceDate!==replacement.date)return false;
+      snapshots=[replacement.snapshot];
     }else if(!survivors.length||survivors[0]?.id!==removed.nextId)return false;
     const ids=snapshots.map(s=>s?.id);if(!ids.every(key)||new Set(ids).size!==ids.length||ids.includes(root))return false;
-    let prior='';
+    let prior='',following=null;
+    const continuations=new Map(),newIds=new Set(replacement?[replacement.id]:[]);
     for(const [i,s] of snapshots.entries()){
       const row=own(tasks,s.id)?tasks[s.id]:null,r=row?.recurrenceRule;
-      if(!exact(s,['id','rowDigest'])||!digest(s.rowDigest)||!record(row)||row.id!==s.id||row.operationId!==s.id||!revision(row.revision)||own(tombstones,s.id)||!record(r)||r.seriesId!==root||!day(r.occurrenceDate)||r.occurrenceDate<=prior||s.id!=='rec-'+root+'-'+r.occurrenceDate||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(ids[i+1]??'')||r.generatedCount!==i+1+Number(i<ids.length-1)||ruleDigest(row)!==proof.ruleDigest||hash(row)!==s.rowDigest)return false;
+      const tail=i===snapshots.length-1;
+      if(!exact(s,snapshotKeys)||!record(row)||row.id!==s.id||row.operationId!==s.id||!revision(row.revision)||own(tombstones,s.id)||!record(r)||r.seriesId!==root||!day(r.occurrenceDate)||r.occurrenceDate<=prior||s.id!=='rec-'+root+'-'+r.occurrenceDate||row.recurringParentId!==(ids[i-1]??'')||ruleDigest(row)!==proof.ruleDigest)return false;
+      if(!historical||!tail){if(row.nextRecurringTaskId!==(ids[i+1]??'')||r.generatedCount!==i+1+Number(!tail))return false;}
+      if(historical){
+        if(!reviewedTaskRecurrenceV1(row))return false;
+        const reviewed=reviewStatusHistory(row,s,writes,roomId,committedAt,tail?i+1:null,buildRecurringTaskSuccessorV1);if(!reviewed)return false;
+        if(tail){following=reviewed.child;if(following)continuations.set(row.id,{id:following.id,baseRevision:s.revision});}
+      }else if(!isDeepStrictEqual(s,survivorProof(row)))return false;
       prior=r.occurrenceDate;
     }
     if(replacement===null){
       const first=tasks[ids[0]],audit=event(first,uid,requestId,committedAt);
-      if(!audit||audit.text!==message||first.history.at(-1)?.id!==historyId(uid,requestId))return false;
+      if(!audit||audit.text!==message||first.history[snapshots[0].historyLength-1]?.id!==historyId(uid,requestId))return false;
     }
-    const evidence=originalEvidence(room,root,survivors.map(s=>s.id),removed.revision-1,rootCreatedAt,committedAt,null,replacement?.id??null);
-    if(!evidence||!isDeepStrictEqual(evidence.creation,proof.creation)||!isDeepStrictEqual(evidence.edges,proof.edges))return false;
-    return noExternalRootReference(room,root,ids);
+    while(following){
+      if(ids.length>=499||ids.includes(following.id)||following.id===root||!own(tasks,following.id)||own(tombstones,following.id))return false;
+      const row=tasks[following.id];if(!record(row)||row.id!==following.id||row.recurringParentId!==ids.at(-1)||!reviewedTaskRecurrenceV1(row)||ruleDigest(row)!==proof.ruleDigest)return false;
+      const initial=survivorProof(following),reviewed=reviewStatusHistory(row,initial,writes,roomId,following.createdAt,following.recurrenceRule.generatedCount,buildRecurringTaskSuccessorV1);if(!reviewed)return false;
+      ids.push(row.id);newIds.add(row.id);following=reviewed.child;
+      if(following)continuations.set(row.id,{id:following.id,baseRevision:initial.revision});
+    }
+    const evidence=originalEvidence(room,root,survivors.map(s=>s.id),removed.revision-1,rootCreatedAt,committedAt,null,replacement?.id??null,continuations,newIds);
+    if(!evidence||!isDeepStrictEqual(evidence.creation,proof.creation)||!isDeepStrictEqual(evidence.edges,proof.edges)||!noExternalRootReference(room,root,ids))return false;
+    return {root,ids,consumedCount:tasks[ids.at(-1)].recurrenceRule.generatedCount,headId:ids[0],removedId:root};
   }catch{return false;}
+}
+
+// Exact receipt and replay for an already reviewed root-removal candidate.
+// The scope planner is responsible for current authority and rule proof.
+function expectedRootReceipt(room,intent,scope,historical){
+  if(!record(scope)||!safeKey(scope.uid)||!safeKey(scope.roomId)||!exact(intent,['kind','taskKey','expectedRevision','requestId','scope','confirmation'])||intent.kind!=='recurring-root-delete'||intent.scope!=='one'||!key(intent.taskKey)||!revision(intent.expectedRevision)||!revision(intent.expectedRevision+1)||!safeKey(intent.requestId)||!digest(intent.confirmation))return null;
+  const {uid,roomId}=scope,{requestId,taskKey,expectedRevision}=intent;
+  const series=reviewRoot(room,roomId,uid,requestId,historical);if(!series||series.root!==taskKey)return null;
+  const ops=room.operations,proof=ops[proofKey][uid][requestId],writes=ops.taskLifecycleWrites[uid]??{};
+  if(!record(writes)||proof.removed.revision!==expectedRevision+1)return null;
+  const receipt={kind:intent.kind,taskKey,revision:expectedRevision+1,digest:hash(['recurring-root-delete-receipt-v1',roomId,uid,intent,proof.proofDigest]),authorUid:uid,committedAt:proof.committedAt,rootId:taskKey,proofDigest:proof.proofDigest,confirmation:intent.confirmation,successorId:proof.replacement?.id??'',successorDate:proof.replacement?.date??''};
+  return {writes,receipt,series};
+}
+export function prepareRecurringRootRemovalReceiptV1(room,intent,scope){
+  try{const expected=expectedRootReceipt(room,intent,scope,false);return expected&&!own(expected.writes,intent.requestId)?expected.receipt:null;}catch{return null;}
+}
+export function verifyRecurringRootRemovalReceiptV1(room,intent,scope){
+  try{const expected=expectedRootReceipt(room,intent,scope,true);return expected&&own(expected.writes,intent.requestId)&&isDeepStrictEqual(expected.writes[intent.requestId],expected.receipt)?expected.receipt:null;}catch{return null;}
+}
+export function locateCommittedRecurringRootRemovalV1(room,roomId,root){
+  try{
+    if(!safeKey(roomId)||!key(root)||scanStagedRoom(room).status!=='ok')return null;
+    const ops=room.operations,ledger=ops?.[proofKey];if(!record(ledger)||Reflect.ownKeys(ledger).length!==1)return null;
+    const [uid]=Object.keys(ledger);if(!safeKey(uid)||!record(ledger[uid])||Reflect.ownKeys(ledger[uid]).length!==1)return null;
+    const [requestId]=Object.keys(ledger[uid]);if(!safeKey(requestId))return null;
+    const proof=ledger[uid][requestId],receipt=ops.taskLifecycleWrites?.[uid]?.[requestId];if(!record(proof)||proof.root!==root||!record(proof.removed)||!record(receipt))return null;
+    const intent={kind:'recurring-root-delete',taskKey:root,expectedRevision:proof.removed.revision-1,requestId,scope:'one',confirmation:receipt.confirmation};
+    const expected=expectedRootReceipt(room,intent,{uid,roomId},true);
+    return expected&&isDeepStrictEqual(expected.receipt,receipt)?{uid,requestId,series:expected.series}:null;
+  }catch{return null;}
 }

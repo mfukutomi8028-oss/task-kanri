@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {taskCreationFieldsV1 as compositeFields,validTaskCreationValuesV1 as validCompositeValues,normalizedTaskCreationValuesV1 as normalizedCompositeValues,validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import {validRecurringTaskCreationV1,canonicalTaskRecurrenceV1,buildRecurringTaskRootV1} from './task-recurrence-create-v1.mjs';
-import {validRecurringTaskStatusIntentV1,recurringRuleProofV1,recurringStatusDigestV1,reviewRecurringTaskSeriesV1,prepareRecurringTaskGenerationV1,reviewCommittedRecurringTaskSeriesV1,prepareRecurringTaskGenerationAfterMiddleRemovalV1,reviewCommittedRecurringStoppedSeriesV1,prepareRecurringTaskGenerationAfterStopV1,reviewCommittedRecurringTailSkipSeriesV1,prepareRecurringTaskGenerationAfterTailSkipV1} from './staged-recurring-task-generation-v1.mjs';
+import {validRecurringTaskStatusIntentV1,recurringRuleProofV1,recurringStatusDigestV1,reviewRecurringTaskSeriesV1,prepareRecurringTaskGenerationV1,reviewCommittedRecurringTaskSeriesV1,prepareRecurringTaskGenerationAfterMiddleRemovalV1,reviewCommittedRecurringStoppedSeriesV1,prepareRecurringTaskGenerationAfterStopV1,reviewCommittedRecurringTailSkipSeriesV1,prepareRecurringTaskGenerationAfterTailSkipV1,reviewCommittedRecurringRootRemovedSeriesV1,prepareRecurringTaskGenerationAfterRootRemovalV1} from './staged-recurring-task-generation-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
@@ -373,6 +373,7 @@ export function planRoomRecurringTaskStatusV1(room,intent,trusted){return planRe
 export function planRoomRecurringTaskStatusAfterMiddleRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,true);}
 export function planRoomRecurringTaskStatusAfterStopV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'stopped');}
 export function planRoomRecurringTaskStatusAfterTailSkipV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'tail');}
+export function planRoomRecurringTaskStatusAfterRootRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'root');}
 function planRecurringStatus(room,intent,trusted,afterRemoval){
   try{
     if(!record(room)||!validRecurringTaskStatusIntentV1(intent)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!Number.isSafeInteger(trusted.now)||trusted.now<=0||trusted.now>8640000000000000)return deny('invalid-intent');
@@ -380,7 +381,7 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
     const members=room.access?.members,identities=room.internal?.identities;
     if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
     const author=identities[uid].displayName,completedMemo=intent.completedMemo.trim(),rev=expectedRevision+1;
-    const reviewSeries=afterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
+    const reviewSeries=afterRemoval==='root'?reviewCommittedRecurringRootRemovedSeriesV1:afterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
     const series=reviewSeries(room,id,roomId);
     if(!series)return deny('unreviewed-series');
     const shared=room.shared,tasks=shared.tasks,before=tasks[id],operations=room.operations,allWrites=operations.taskLifecycleWrites,writes=map(allWrites,uid);
@@ -403,7 +404,7 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
     if(issue)return deny(issue);
     const after=buildStagedTaskStatusRow(before,{taskKey:id,expectedRevision,status,completedMemo,uid,requestId,author,now});
     if(!after)return deny('unreviewed-task');
-    const generation=(afterRemoval==='tail'?prepareRecurringTaskGenerationAfterTailSkipV1:afterRemoval==='stopped'?prepareRecurringTaskGenerationAfterStopV1:afterRemoval?prepareRecurringTaskGenerationAfterMiddleRemovalV1:prepareRecurringTaskGenerationV1)(room,id,after,{uid,roomId,requestId,author,now});
+    const generation=(afterRemoval==='root'?prepareRecurringTaskGenerationAfterRootRemovalV1:afterRemoval==='tail'?prepareRecurringTaskGenerationAfterTailSkipV1:afterRemoval==='stopped'?prepareRecurringTaskGenerationAfterStopV1:afterRemoval?prepareRecurringTaskGenerationAfterMiddleRemovalV1:prepareRecurringTaskGenerationV1)(room,id,after,{uid,roomId,requestId,author,now});
     if(!generation||!inspectTaskEditContractV577(before,generation.parent,{taskKey:id,expectedRevision}).candidateCompatible)return deny('unreviewed-series');
     const {parent,child}=generation,successorId=child?.id??'',successorDate=child?.recurrenceRule.occurrenceDate??'';
     const nextTasks={...tasks,[id]:parent,...(child?{[child.id]:child}:{})};
