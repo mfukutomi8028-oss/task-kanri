@@ -8,8 +8,9 @@ import {nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
 import {buildRecurringMiddleRemovalV1} from './task-recurring-middle-removal-v1.mjs';
 import {buildRecurringStoppedSuffixV1} from './task-recurring-stopped-suffix-v1.mjs';
+import {prepareRecurringStoppedReceiptV1,verifyRecurringStoppedReceiptV1} from './task-recurring-stopped-receipt-v1.mjs';
 import {prepareRecurringMiddleDeletionReceiptV1,verifyRecurringMiddleDeletionReceiptV1} from './task-recurring-middle-receipt-v1.mjs';
-import {reviewRecurringTaskSeriesV1,reviewRecurringTaskSeriesAfterMiddleRemovalV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
+import {reviewRecurringTaskSeriesV1,reviewRecurringTaskSeriesAfterMiddleRemovalV1,reviewRecurringTaskSeriesAfterStopV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {recurringScopeTargetsV1,recurringRuleChangeKindV1,recurringScopeConfirmationV1,reviewRecurringDeleteReferencesV1,buildRecurringRuleRowsV1,buildFullRecurringDeleteV1} from './task-recurring-scope-v1.mjs';
 
@@ -100,14 +101,15 @@ function prepareDeletion(room,intent,actor){
   const reviewedMiddle=middle?reviewRecurringTaskSeriesAfterMiddleRemovalV1(middle.candidate,series.root,actor.scope.roomId,actor.scope.uid,intent.requestId):null;
   const survivorProofReady=Boolean(reviewedMiddle&&reviewedMiddle.removedId===intent.taskKey&&reviewedMiddle.consumedCount===topology.consumedCount&&reviewedMiddle.ids.length===topology.survivorIds.length&&reviewedMiddle.ids.every((id,index)=>id===topology.survivorIds[index])&&[topology.removed[0].parentId,topology.removed[0].nextId].every(id=>inspectTaskEditContractV577(tasks[id],middle.candidate.shared.tasks[id],{taskKey:id,expectedRevision:tasks[id].revision}).candidateCompatible));
   const stopped=intent.scope==='following'&&topology.stopAfterId&&!references.startIds.length&&!references.scheduleCount&&!references.otherReferenceCount?buildRecurringStoppedSuffixV1(room,series,intent.taskKey,{...actor.scope,now:actor.now,requestId:intent.requestId}):null;
-  const stopProofReady=Boolean(stopped&&inspectTaskEditContractV577(tasks[topology.stopAfterId],stopped.candidate.shared.tasks[topology.stopAfterId],{taskKey:topology.stopAfterId,expectedRevision:tasks[topology.stopAfterId].revision}).candidateCompatible);
+  const reviewedStop=stopped?reviewRecurringTaskSeriesAfterStopV1(stopped.candidate,series.root,actor.scope.roomId,actor.scope.uid,intent.requestId):null;
+  const stopProofReady=Boolean(reviewedStop&&reviewedStop.stopAfterId===topology.stopAfterId&&reviewedStop.consumedCount===topology.consumedCount&&reviewedStop.ids.length===topology.survivorIds.length&&reviewedStop.ids.every((id,index)=>id===topology.survivorIds[index])&&inspectTaskEditContractV577(tasks[topology.stopAfterId],stopped.candidate.shared.tasks[topology.stopAfterId],{taskKey:topology.stopAfterId,expectedRevision:tasks[topology.stopAfterId].revision}).candidateCompatible);
   // Only whole-series deletion without unresolved dependencies is writable
   // in this checkpoint. Never truncate a series or silently lose successors.
   const candidate=continuationDate?null:buildFullRecurringDeleteV1(room,series,ids);
   const effect={ids,continuationDate,references,starts:references.startIds.map(id=>[id,room.shared.taskStarts[id]])};
   const confirmation=candidate?recurringScopeConfirmationV1(series,tasks,plainIntent(intent),actor.scope,effect):null;
   const review={status:'ready',scope:intent.scope,targets:ids.map(id=>({id,title:tasks[id].title,revision:tasks[id].revision})),startCount:references.startIds.length,scheduleCount:references.scheduleCount,otherReferenceCount:references.otherReferenceCount,continuationDate,continuationMode:topology.mode,survivorCount:topology.survivorIds.length,survivorProofReady,stopProofReady,canApply:Boolean(confirmation),...(confirmation?{confirmation}:{})};
-  return {series,ids,candidate,confirmation,review,middle:survivorProofReady?middle:null};
+  return {series,ids,candidate,confirmation,review,middle:survivorProofReady?middle:null,stopped:stopProofReady?stopped:null};
 }
 export function reviewRecurringDeletionV1(room,intent,trusted){
   try{
@@ -192,6 +194,50 @@ export function planRoomRecurringMiddleDeletionV1(room,intent,trusted){
     const {candidate,receipt}=prepared;
     const next={...candidate,operations:{...candidate.operations,taskLifecycleWrites:{...allWrites,[scope.uid]:{...writes,[requestId]:receipt}}}};
     if(!verifiedMiddleReceipt(next,intent,scope)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
+    return {action:'commit',taskKey,revision:receipt.revision,room:next};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// Internal-only "following" deletion with a surviving root. The original
+// recurring-delete entry point remains unchanged; no public dispatch here.
+function prepareStoppedDeletion(room,intent,actor){
+  const prepared=prepareDeletion(room,intent,actor);
+  if(!prepared?.stopped)return null;
+  const {series,stopped,review}=prepared,{proof,candidate}=stopped;
+  const effect={mode:'stop-suffix',removed:proof.removed,edges:proof.edges,stopAfterId:proof.stopAfterId,consumedCount:proof.consumedCount,survivorIds:proof.survivors.map(s=>s.id)};
+  const confirmation=recurringScopeConfirmationV1(series,room.shared.tasks,plainIntent(intent),actor.scope,effect);
+  if(!confirmation)return null;
+  const receipt=prepareRecurringStoppedReceiptV1(candidate,{...plainIntent(intent),confirmation},actor.scope);
+  return receipt?{candidate,confirmation,receipt,review:{...review,canApply:true,confirmation}}:null;
+}
+function verifiedStoppedReceipt(room,intent,scope){
+  const receipt=verifyRecurringStoppedReceiptV1(room,intent,scope);
+  if(!receipt)return null;
+  const series=reviewRecurringTaskSeriesAfterStopV1(room,receipt.rootId,scope.roomId,scope.uid,intent.requestId);
+  return series&&series.stopAfterId===receipt.stopAfterId&&series.removedIds.length===receipt.deleted.length&&series.removedIds.every((id,i)=>id===receipt.deleted[i].id)?receipt:null;
+}
+export function reviewRecurringStoppedDeletionV1(room,intent,trusted){
+  try{
+    if(!validIntent(intent,'recurring-stop-delete',false)||intent.scope!=='following')return unavailable();
+    const actor=authorized(room,trusted);if(!actor)return {status:'forbidden'};
+    if(own(actor.writes,intent.requestId))return {status:'conflict'};
+    return prepareStoppedDeletion(room,intent,actor)?.review??unavailable();
+  }catch{return unavailable();}
+}
+export function planRoomRecurringStoppedDeletionV1(room,intent,trusted){
+  try{
+    if(!validIntent(intent,'recurring-stop-delete',true)||intent.scope!=='following')return deny('invalid-intent');
+    const actor=authorized(room,trusted);if(!actor)return deny('not-authorized');
+    const {scope,allWrites,writes}=actor,{requestId,taskKey,expectedRevision}=intent;
+    if(own(writes,requestId)){
+      const receipt=verifiedStoppedReceipt(room,intent,scope);
+      return receipt?{action:'replayed',taskKey,revision:receipt.revision}:deny('request-id-reused');
+    }
+    const prepared=prepareStoppedDeletion(room,intent,actor);
+    if(!prepared||prepared.confirmation!==intent.confirmation)return deny('stale-or-unreviewed-deletion');
+    const {candidate,receipt}=prepared;
+    const next={...candidate,operations:{...candidate.operations,taskLifecycleWrites:{...allWrites,[scope.uid]:{...writes,[requestId]:receipt}}}};
+    if(!verifiedStoppedReceipt(next,intent,scope)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
     return {action:'commit',taskKey,revision:receipt.revision,room:next};
   }catch{return deny('invalid-room-or-intent');}
 }

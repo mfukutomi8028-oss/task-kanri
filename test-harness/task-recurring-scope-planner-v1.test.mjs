@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1} from '../security/staged-task-lifecycle.mjs';
+import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterStopV1,planRoomRecurringTaskCreationAfterStopV1} from '../security/staged-task-lifecycle.mjs';
 import {reviewRecurringTaskSeriesV1} from '../security/staged-recurring-task-generation-v1.mjs';
-import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
+import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1,reviewRecurringStoppedDeletionV1,planRoomRecurringStoppedDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
 const trusted={uid:'alice',roomId:'room-a',now:Date.parse('2026-12-05T12:00:00Z')};
 const fixture=()=>({access:{members:{alice:'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice'],categories:['IT']}},shared:{schedules:{keep:{title:'Keep'}}}});
 const repeat={method:'monthlyDay',rule:{anchorDate:'2027-01-01',interval:1,weekdays:[5],nth:'1',weekday:5,monthDay:25,endMode:'count',count:4,endDate:'',selectedDates:[]}};
@@ -144,4 +144,42 @@ test('following deletion previews a stopped suffix but does not grant write auth
   assert.equal(planRoomRecurringDeletionV1(second.room,{...cmd,confirmation:'a'.repeat(64)},actor).action,'deny');
   const linked=structuredClone(second.room);linked.personal={bob:{inbox:{n:{taskId:second.successorId}}}};
   assert.equal(reviewRecurringDeletionV1(linked,cmd,actor).stopProofReady,false);
+});
+
+test('isolated following deletion binds the entire suffix and permits exact replay without generation',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const source=second.room,actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},cmd={kind:'recurring-stop-delete',taskKey:first.successorId,expectedRevision:2,requestId:'stop-commit',scope:'following'},before=structuredClone(source);
+  const review=reviewRecurringStoppedDeletionV1(source,cmd,actor);assert.equal(review.canApply,true);
+  const write={...cmd,confirmation:review.confirmation},later={...actor,now:actor.now+60000};
+  assert.equal(planRoomRecurringDeletionV1(source,write,later).action,'deny');
+  const stopped=planRoomRecurringStoppedDeletionV1(source,write,later);assert.equal(stopped.action,'commit');assert.deepEqual(source,before);
+  assert.equal(stopped.room.shared.tasks[root.taskKey].nextRecurringTaskId,'');assert.equal(Object.hasOwn(stopped.room.shared.tasks,first.successorId),false);assert.equal(Object.hasOwn(stopped.room.shared.tasks,second.successorId),false);
+  assert.equal(stopped.room.operations.recurringStoppedSuffixV1.alice['stop-commit'].consumedCount,2);
+  assert.equal(planRoomRecurringStoppedDeletionV1(stopped.room,write,later).action,'replayed');
+  const parent=stopped.room.shared.tasks[root.taskKey],reopen={kind:'recurring-status',taskKey:root.taskKey,expectedRevision:parent.revision,requestId:'reopen-stop',status:'未着手',completedMemo:''};
+  const reopened=planRoomRecurringTaskStatusAfterStopV1(stopped.room,reopen,{...later,now:later.now+1});assert.equal(reopened.action,'commit');assert.equal(reopened.successorId,'');
+  const done={...reopen,expectedRevision:reopened.revision,requestId:'finish-stop',status:'完了'};
+  const completed=planRoomRecurringTaskStatusAfterStopV1(reopened.room,done,{...later,now:later.now+2});assert.equal(completed.action,'commit');assert.equal(completed.successorId,'');assert.equal(completed.room.shared.tasks[root.taskKey].recurrenceRule.generatedCount,1);
+  assert.equal(planRoomRecurringStoppedDeletionV1(completed.room,write,later).action,'replayed');
+  assert.equal(planRoomRecurringTaskCreationAfterStopV1(completed.room,create,later).action,'replayed');
+  assert.equal(planRoomRecurringTaskStatusAfterStopV1(completed.room,done,later).action,'replayed');
+  const original={kind:'recurring-status',taskKey:root.taskKey,expectedRevision:1,requestId:'finish-a',status:'完了',completedMemo:'Done'};
+  assert.equal(planRoomRecurringTaskStatusAfterStopV1(completed.room,original,later).successorId,first.successorId);
+  assert.equal(Object.hasOwn(completed.room.shared.tasks,first.successorId),false);
+});
+test('isolated stop requires current authority, exact confirmation and intact dependency evidence',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),source=first.room,actor={...trusted,now:trusted.now+100},cmd={kind:'recurring-stop-delete',taskKey:first.successorId,expectedRevision:1,requestId:'stop-commit',scope:'following'};
+  const review=reviewRecurringStoppedDeletionV1(source,cmd,actor);assert.equal(review.canApply,true);
+  const write={...cmd,confirmation:review.confirmation};
+  for(const change of [r=>r.shared.tasks[root.taskKey].title='Changed',r=>r.shared.taskStarts={[first.successorId]:{date:''}},r=>r.personal={bob:{note:first.successorId}}]){
+    const changed=structuredClone(source);change(changed);assert.equal(planRoomRecurringStoppedDeletionV1(changed,write,actor).action,'deny');
+  }
+  assert.equal(planRoomRecurringStoppedDeletionV1(source,write,{...actor,uid:'bob'}).action,'deny');
+  const saved=planRoomRecurringStoppedDeletionV1(source,write,actor);assert.equal(saved.action,'commit');
+  assert.equal(planRoomRecurringStoppedDeletionV1(saved.room,{...write,confirmation:'b'.repeat(64)},actor).action,'deny');
+  const reopen={kind:'recurring-status',taskKey:root.taskKey,expectedRevision:saved.room.shared.tasks[root.taskKey].revision,requestId:'reopen-stop',status:'未着手',completedMemo:''};
+  const damaged=structuredClone(saved.room);delete damaged.operations.taskLifecycleWrites.alice['stop-commit'];
+  assert.equal(planRoomRecurringTaskStatusAfterStopV1(damaged,reopen,actor).action,'deny');
+  assert.equal(planRoomRecurringTaskStatusV1(saved.room,reopen,actor).action,'deny');
+  assert.equal(planRoomRecurringTaskStatusAfterStopV1(saved.room,reopen,{...actor,uid:'bob'}).action,'deny');
 });

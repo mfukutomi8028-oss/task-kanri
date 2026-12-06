@@ -10,6 +10,8 @@ import {reviewRecurringRuleProofChainV1} from './task-recurring-scope-v1.mjs';
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
 import {reviewRecurringMiddleRemovalHistoryV1} from './task-recurring-middle-removal-v1.mjs';
 import {locateCommittedRecurringMiddleRemovalV1} from './task-recurring-middle-receipt-v1.mjs';
+import {reviewRecurringStoppedSuffixHistoryV1} from './task-recurring-stopped-suffix-v1.mjs';
+import {locateCommittedRecurringStopV1} from './task-recurring-stopped-receipt-v1.mjs';
 import {validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -57,6 +59,22 @@ export function reviewCommittedRecurringTaskSeriesV1(room,selected,roomId){
     return {...series,removal:{id:removed.id,parentId:removed.parentId,occurrenceDate:removed.occurrenceDate,committedAt:locator.committedAt}};
   }catch{return null;}
 }
+// Candidate-only and committed review entry points are intentionally separate.
+export function reviewRecurringTaskSeriesAfterStopV1(room,selected,roomId,uid,requestId){
+  return safeKey(uid)&&safeKey(requestId)?reviewSeries(room,selected,roomId,{uid,requestId,stopped:true}):null;
+}
+export function reviewCommittedRecurringStoppedSeriesV1(room,selected,roomId){
+  try{
+    if(!key(selected)||scanStagedRoom(room).status!=='ok')return null;
+    const tasks=room.shared?.tasks;
+    if(!record(tasks)||!own(tasks,selected))return null;
+    const root=reviewedTaskRecurrenceV1(tasks[selected])?.seriesId;
+    const locator=locateCommittedRecurringStopV1(room,roomId,root);
+    if(!locator)return null;
+    const series=reviewRecurringTaskSeriesAfterStopV1(room,selected,roomId,locator.uid,locator.requestId);
+    return series&&series.stopAfterId===locator.stopAfterId?series:null;
+  }catch{return null;}
+}
 function reviewSeries(room,selected,roomId,locator){
   try{
     if(!record(room)||!safeKey(roomId)||!key(selected)||scanStagedRoom(room).status!=='ok')return null;
@@ -67,8 +85,13 @@ function reviewSeries(room,selected,roomId,locator){
     const selectedRule=reviewedTaskRecurrenceV1(tasks[selected]);if(!selectedRule)return null;
     const root=selectedRule.seriesId,source=own(tasks,root)?tasks[root]:null,rootRule=reviewedTaskRecurrenceV1(source);
     if(!rootRule||rootRule.seriesId!==root||rootRule.occurrenceDate!==''||source.recurringParentId!=='')return null;
-    let removal=null,removed=null;
-    if(locator){
+    let removal=null,removed=null,stopped=null;
+    if(locator?.stopped){
+      const {uid,requestId}=locator;
+      if(!reviewRecurringStoppedSuffixHistoryV1(room,roomId,uid,requestId))return null;
+      stopped=ops.recurringStoppedSuffixV1[uid][requestId];
+      if(stopped.root!==root||!stopped.removed.every(slot=>reviewedTaskRecurrenceV1({...source,id:slot.id,recurrenceRule:{...source.recurrenceRule,occurrenceDate:slot.occurrenceDate,generatedCount:slot.generatedCount}})))return null;
+    }else if(locator){
       const {uid,requestId}=locator,ledger=ops.recurringMiddleRemovalsV1;
       // The current unpersisted proof format supports exactly one removal.
       if(!exact(ledger,[uid])||!exact(ledger[uid],[requestId])||!reviewRecurringMiddleRemovalHistoryV1(room,roomId,uid,requestId))return null;
@@ -105,10 +128,15 @@ function reviewSeries(room,selected,roomId,locator){
       if(!r||row.id!==id||r.seriesId!==root||!revision(row.revision)||!validStagedTaskTransitionStatus(row.status)||row.recurringParentId!==parent||typeof row.nextRecurringTaskId!=='string'||!Array.isArray(row.history)||!isDeepStrictEqual(canonicalTaskRecurrenceV1({method:r.method,rule:r.rule}),repeat))return null;
       const index=ids.length+Number(removedSeen),next=row.nextRecurringTaskId;
       if(index===0?r.occurrenceDate!=='':!r.occurrenceDate||r.occurrenceDate<=priorDate||id!==childKey(root,r.occurrenceDate))return null;
-      if(r.generatedCount!==index+(next?1:0))return null;
+      const stoppedTail=stopped?.stopAfterId===id;
+      if(r.generatedCount!==index+(next||stoppedTail?1:0))return null;
       const evidence=edges.get(id)??[];
       const bridge=removed?.parentId===id;
-      if(bridge){
+      if(stoppedTail){
+        // The suffix reviewer proves the historical edge, tombstones and stop audit.
+        if(next||evidence.length!==1||evidence[0].r.successorId!==stopped.removed[0].id)return null;
+        for(const slot of stopped.removed){if(seen.has(slot.id))return null;seen.add(slot.id);}
+      }else if(bridge){
         if(removedSeen||!next||next!==removed.nextId||!own(tasks,next)||removed.generatedCount!==index+2||removed.occurrenceDate<=r.occurrenceDate||evidence.length!==1)return null;
         const {uid,op,r:incoming}=evidence[0],outgoingEdges=edges.get(removed.id)??[];
         if(!safeKey(op)||!validReceipt(incoming,uid,[...commonReceipt,'successorId','successorDate'])||incoming.revision>=removal.survivors.find(s=>s.id===id).revision||incoming.successorId!==removed.id||incoming.successorDate!==removed.occurrenceDate||incoming.committedAt>removal.committedAt||!historyEvidence(row,uid,op,incoming)||outgoingEdges.length!==1)return null;
@@ -124,18 +152,19 @@ function reviewSeries(room,selected,roomId,locator){
       }else if(evidence.length)return null;
       ids.push(id);seen.add(id);parent=id;priorDate=bridge?removed.occurrenceDate:r.occurrenceDate;id=next;
     }
-    if(!seen.has(selected)||removed&&!removedSeen)return null;
+    if(!ids.includes(selected)||removed&&!removedSeen||stopped&&(!isDeepStrictEqual(ids,stopped.survivors.map(s=>s.id))||ids.at(-1)!==stopped.stopAfterId))return null;
     for(const {uid,op,r} of ruleUpdates){
       if(!seen.has(r.selectedId)||!own(tasks,r.selectedId)||tasks[r.selectedId].revision<r.selectedRevision||historyEvidence(tasks[r.selectedId],uid,op,r)?.text!=='繰り返し条件を変更しました。')return null;
     }
     // Reject external incoming/outgoing edges and disconnected same-series rows.
     for(const [other,row] of Object.entries(tasks))if(!seen.has(other)&&record(row)&&(seen.has(row.recurringParentId)||seen.has(row.nextRecurringTaskId)||seen.has(row.recurrenceRule?.seriesId)))return null;
     for(const [parent,evidence] of edges)if(!seen.has(parent)&&evidence.some(({r})=>seen.has(r.successorId)))return null;
-    return {root,ids,repeat,...(removed?{removedId:removed.id,consumedCount:tasks[ids.at(-1)].recurrenceRule.generatedCount}:{})};
+    return {root,ids,repeat,...(removed?{removedId:removed.id,consumedCount:tasks[ids.at(-1)].recurrenceRule.generatedCount}:{}),...(stopped?{stopped:true,stopAfterId:stopped.stopAfterId,consumedCount:stopped.consumedCount,removedIds:stopped.removed.map(s=>s.id),removal:{id:stopped.removed[0].id,parentId:stopped.stopAfterId,occurrenceDate:stopped.removed[0].occurrenceDate,committedAt:stopped.committedAt}}:{})};
   }catch{return null;}
 }
 export function prepareRecurringTaskGenerationV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewRecurringTaskSeriesV1);}
 export function prepareRecurringTaskGenerationAfterMiddleRemovalV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringTaskSeriesV1);}
+export function prepareRecurringTaskGenerationAfterStopV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringStoppedSeriesV1);}
 function prepareGeneration(room,taskKey,after,actor,review){
   try{
     const {uid,roomId,requestId,author,now}=actor;
@@ -143,7 +172,7 @@ function prepareGeneration(room,taskKey,after,actor,review){
     const series=review(room,taskKey,roomId);if(!series)return null;
     const tasks=room.shared.tasks,before=tasks[taskKey];
     if(after.id!==taskKey||after.revision!==before.revision+1||!validStagedTaskTransitionStatus(after.status)||after.status===before.status||after.nextRecurringTaskId!==before.nextRecurringTaskId||after.recurringParentId!==before.recurringParentId||!isDeepStrictEqual(after.recurrenceRule,before.recurrenceRule)||after.recurrence!==before.recurrence)return null;
-    if(after.status!==completed||before.nextRecurringTaskId)return {parent:after,child:null};
+    if(series.stopped||after.status!==completed||before.nextRecurringTaskId)return {parent:after,child:null};
     const result=buildRecurringTaskSuccessorV1(before,{uid,requestId,author,now});if(!result)return null;
     const {child}=result;if(!child)return {parent:after,child:null};
     const id=child.id,tombstones=map(room.operations,'taskLifecycleTombstones');

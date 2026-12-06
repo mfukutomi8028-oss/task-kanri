@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {taskCreationFieldsV1 as compositeFields,validTaskCreationValuesV1 as validCompositeValues,normalizedTaskCreationValuesV1 as normalizedCompositeValues,validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import {validRecurringTaskCreationV1,canonicalTaskRecurrenceV1,buildRecurringTaskRootV1} from './task-recurrence-create-v1.mjs';
-import {validRecurringTaskStatusIntentV1,recurringRuleProofV1,recurringStatusDigestV1,reviewRecurringTaskSeriesV1,prepareRecurringTaskGenerationV1,reviewCommittedRecurringTaskSeriesV1,prepareRecurringTaskGenerationAfterMiddleRemovalV1} from './staged-recurring-task-generation-v1.mjs';
+import {validRecurringTaskStatusIntentV1,recurringRuleProofV1,recurringStatusDigestV1,reviewRecurringTaskSeriesV1,prepareRecurringTaskGenerationV1,reviewCommittedRecurringTaskSeriesV1,prepareRecurringTaskGenerationAfterMiddleRemovalV1,reviewCommittedRecurringStoppedSeriesV1,prepareRecurringTaskGenerationAfterStopV1} from './staged-recurring-task-generation-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
@@ -254,6 +254,9 @@ export function planRoomRecurringTaskCreationV1(room,intent,trusted){
 export function planRoomRecurringTaskCreationAfterMiddleRemovalV1(room,intent,trusted){
   return planTaskLifecycle(room,intent,trusted,null,true,true,true);
 }
+export function planRoomRecurringTaskCreationAfterStopV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,'stopped');
+}
 function detailedCreatedTask(id,uid,requestId,author,now,values,repeat=null){
   const row=createdTask(id,uid,requestId,author,now,values);
   // Firebase RTDB elides empty arrays. Store absence, not a promise that an
@@ -295,7 +298,7 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null,detailedCreate=
       if(!record(previous)||previous.digest!==digest||previous.kind!==receiptKind||previous.taskKey!==id||previous.revision!==rev||previous.authorUid!==uid||!receiptState(tasks,tombstones,id,kind,rev))return deny('request-id-reused');
       if(detailedCreate){
         if(!exact(previous,['kind','taskKey','revision','digest','authorUid','committedAt',...(recurringCreate?['recurrenceDigest']:[])])||!Number.isSafeInteger(previous.committedAt)||previous.committedAt<=0||recurringCreate&&previous.recurrenceDigest!==recurrenceDigest)return deny('request-id-reused');
-        if(recurringCreate&&!(recurringReplayAfterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1)(room,id,trusted.roomId))return deny('unreviewed-series');
+        if(recurringCreate&&!(recurringReplayAfterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:recurringReplayAfterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1)(room,id,trusted.roomId))return deny('unreviewed-series');
         const saved=tasks[id];
         // A current revision-one row must contain the exact created fields.
         // A later revision or tombstone is a legitimate historical replay.
@@ -365,6 +368,7 @@ export function planRoomRecurringTaskStatusV1(room,intent,trusted){return planRe
 // Internal candidate only. The public dispatcher must not select this path
 // until the completed recurrence lifecycle and deployment gates are approved.
 export function planRoomRecurringTaskStatusAfterMiddleRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,true);}
+export function planRoomRecurringTaskStatusAfterStopV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'stopped');}
 function planRecurringStatus(room,intent,trusted,afterRemoval){
   try{
     if(!record(room)||!validRecurringTaskStatusIntentV1(intent)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!Number.isSafeInteger(trusted.now)||trusted.now<=0||trusted.now>8640000000000000)return deny('invalid-intent');
@@ -372,7 +376,7 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
     const members=room.access?.members,identities=room.internal?.identities;
     if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
     const author=identities[uid].displayName,completedMemo=intent.completedMemo.trim(),rev=expectedRevision+1;
-    const reviewSeries=afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
+    const reviewSeries=afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
     const series=reviewSeries(room,id,roomId);
     if(!series)return deny('unreviewed-series');
     const shared=room.shared,tasks=shared.tasks,before=tasks[id],operations=room.operations,allWrites=operations.taskLifecycleWrites,writes=map(allWrites,uid);
@@ -395,7 +399,7 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
     if(issue)return deny(issue);
     const after=buildStagedTaskStatusRow(before,{taskKey:id,expectedRevision,status,completedMemo,uid,requestId,author,now});
     if(!after)return deny('unreviewed-task');
-    const generation=(afterRemoval?prepareRecurringTaskGenerationAfterMiddleRemovalV1:prepareRecurringTaskGenerationV1)(room,id,after,{uid,roomId,requestId,author,now});
+    const generation=(afterRemoval==='stopped'?prepareRecurringTaskGenerationAfterStopV1:afterRemoval?prepareRecurringTaskGenerationAfterMiddleRemovalV1:prepareRecurringTaskGenerationV1)(room,id,after,{uid,roomId,requestId,author,now});
     if(!generation||!inspectTaskEditContractV577(before,generation.parent,{taskKey:id,expectedRevision}).candidateCompatible)return deny('unreviewed-series');
     const {parent,child}=generation,successorId=child?.id??'',successorDate=child?.recurrenceRule.occurrenceDate??'';
     const nextTasks={...tasks,[id]:parent,...(child?{[child.id]:child}:{})};
