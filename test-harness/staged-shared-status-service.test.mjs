@@ -95,3 +95,47 @@ test('lost acknowledgement of actual committed state can only replay exact histo
  const f=fixture(),command=await confirmed(f);f.lose();assert.deepEqual(await f.write(command),unknown);const saved=f.state();assert.equal(saved.shared.tasks.a.status,target);
  assert.deepEqual(await f.write(command),historical(command.requestId));assert.deepEqual(await f.write({...command,nextStatus:'Other target'}),{status:'conflict'});assert.deepEqual(f.state(),saved);assert.equal(f.counts().commits,1);
 });
+
+test('production shared-status handlers reuse the trusted transaction core without enabling the demo entry points',async()=>{
+ const f=fixture(),expectedProjectId='production-example',base=f.service;
+ const production={
+  ...base,expectedProjectId,
+  async verifyIdToken(token,revoked){
+   const decoded=await base.verifyIdToken(token,revoked);
+   return {...decoded,aud:expectedProjectId,iss:'https://securetoken.google.com/'+expectedProjectId};
+  }
+ };
+ const intent=rename();
+ assert.deepEqual(await f.review(intent,'alice',production),{status:'unavailable'});
+ const review=await api.handleProductionRoomSharedStatusReviewV1({
+  authorizationHeader:auth('alice'),roomId,intent
+ },production);
+ assert.equal(review.status,'ready');assert.equal(review.count,2);assert.equal(review.targetStatus,target);
+ const command={...intent,confirmation:review.confirmation};
+ assert.deepEqual(await api.handleProductionRoomSharedStatusRetirementV1({
+  authorizationHeader:auth('alice'),roomId,intent:command
+ },production),applied(command.requestId));
+ assert.equal(f.state().shared.tasks.a.status,target);
+ assert.deepEqual(await api.handleProductionRoomSharedStatusRetirementV1({
+  authorizationHeader:auth('alice'),roomId,intent:command
+ },production),historical(command.requestId));
+ assert.equal(f.counts().commits,1);
+});
+
+test('production shared-status handlers reject demo, malformed and incomplete trusted adapters before room access',async()=>{
+ const f=fixture(),before=f.counts();
+ assert.deepEqual(await api.handleProductionRoomSharedStatusReviewV1({
+  authorizationHeader:auth('alice'),roomId,intent:rename()
+ },f.service),{status:'unavailable'});
+ assert.deepEqual(await api.handleProductionRoomSharedStatusRetirementV1({
+  authorizationHeader:auth('alice'),roomId,intent:{...rename(),confirmation:'a'.repeat(64)}
+ },f.service),{status:'unavailable'});
+ const incomplete={...f.service,expectedProjectId:'production-example',readRoom:undefined,transactRoom:undefined};
+ assert.deepEqual(await api.handleProductionRoomSharedStatusReviewV1({
+  authorizationHeader:auth('alice'),roomId,intent:rename()
+ },incomplete),{status:'unavailable'});
+ assert.deepEqual(await api.handleProductionRoomSharedStatusRetirementV1({
+  authorizationHeader:auth('alice'),roomId,intent:{...rename(),confirmation:'a'.repeat(64)}
+ },incomplete),{status:'unavailable'});
+ assert.deepEqual(f.counts(),before);
+});

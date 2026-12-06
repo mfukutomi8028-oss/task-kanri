@@ -92,7 +92,7 @@ export function prepareScheduleTaskCreation({scope,source,row,options,values,req
 // Bind the extra task fields inside the existing editor form. Only the
 // captured composite command can write; this binding owns transient DOM.
 export function createScheduleTaskFields({group,title,description}){
-  let draft=null,choices=null,controls=null,shown=false,editable=false,ready=false;
+  let draft=null,choices=null,controls=null,shown=false,editable=false,ready=false,standalone=false;
   const doc=group.ownerDocument;
   const prefix='formalTaskFromSchedule';
   const make=(tag,text)=>{const node=doc.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
@@ -138,7 +138,7 @@ export function createScheduleTaskFields({group,title,description}){
     parent.append(make('p',heading),rows,add);refresh();return rows;
   }
   function mount(){
-    const legend=make('legend','関連タスクの詳細');group.append(legend);
+    const legend=make('legend',standalone?'タスクの詳細':'関連タスクの詳細');group.append(legend);
     const assignee=select('Assignee',choices.assignees,draft.assignee),category=select('Category',choices.categories,draft.category),
       status=select('Status',['未着手','対応中','確認待ち','保留'],draft.status),priority=select('Priority',['緊急','高','中','低'],draft.priority),
       dueDate=input('DueDate','date',draft.dueDate),dueTime=input('DueTime','time',draft.dueTime),requester=input('Requester','text',draft.requester,120),pinned=input('Pinned','checkbox',draft.pinned);
@@ -153,14 +153,14 @@ export function createScheduleTaskFields({group,title,description}){
     if(!shown||!ready||!draft||!choices){unmount(true);return;}
     if(!controls)mount();group.hidden=false;group.disabled=!editable;
   }
-  function fill(value){unmount(false);draft=structuredClone(value);choices=null;}
+  function fill(value,{standalone:ordinary=false}={}){unmount(false);draft=structuredClone(value);choices=null;standalone=ordinary;}
   function setOptions(value){
     unmount(true);
     const valid=(items,max)=>Array.isArray(items)&&items.length>0&&items.length<=max&&Object.keys(items).length===items.length&&items.every(label)&&new Set(items).size===items.length;
     choices=exact(value,['assignees','categories'])&&valid(value.assignees,501)&&valid(value.categories,500)?{assignees:[...value.assignees],categories:[...value.categories]}:null;
     render(shown,editable,ready);return Boolean(choices);
   }
-  function clear(){unmount(false);draft=null;choices=null;shown=false;editable=false;ready=false;}
+  function clear(){unmount(false);draft=null;choices=null;shown=false;editable=false;ready=false;standalone=false;}
   return Object.freeze({fill,setOptions,render,read,clear,hasOptions:()=>Boolean(choices),options:()=>choices?{assignees:[...choices.assignees],categories:[...choices.categories]}:null});
 }
 

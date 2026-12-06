@@ -19,6 +19,16 @@ export function validStagedTaskTransitionStatus(value){
 }
 export const sameStagedTaskStatus=(a,b)=>statusKey(a)===statusKey(b);
 
+// Read projection shared by server and preview display helpers; not write authority.
+export function projectTaskStatusFields(status,lifecycleStatus){
+  if(lifecycleStatus!==null){
+    if(lifecycleStatus!==status)return {};
+    if(stagedTaskDefaultStatuses.includes(status))return {lifecycleStatus:status};
+    return validStagedTaskTransitionStatus(status)?{customLifecycleStatus:status}:{};
+  }
+  return label(status)&&!stagedTaskDefaultStatuses.includes(status)?{readOnlyStatus:status}:{};
+}
+
 // Browser-safe command/ACK contract. The server still owns identity, scope,
 // the current list, receipt checks and the transaction. No client UID fields.
 const commandRecord=value=>value!==null&&typeof value==='object'&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);

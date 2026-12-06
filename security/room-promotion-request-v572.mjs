@@ -2,12 +2,18 @@
 // A real backend must supply Firebase Admin Auth.verifyIdToken and a privileged,
 // hydrated room transaction adapter. Do not expose the injected service to clients.
 import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
-import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-edit-contract-v577.mjs';
+import { planRoomTaskEditV578, validTaskEditCommandV578, planRoomTaskDetailEditV1, planRoomTaskCollectionEditV1 } from './staged-task-edit-contract-v577.mjs';
+import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
+import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
+import {planRoomTaskActivityV1} from './staged-task-activity-write-v1.mjs';
+import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import {planPersonalInboxWriteV1} from './staged-inbox-write-v1.mjs';
+import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
-import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
+import { planStagedTaskLifecycle, planRoomDetailedTaskCreationV1, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
 import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
 import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
 import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
@@ -277,11 +283,31 @@ async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomL
   if(finalState.action==='commit'||['room-unavailable','invalid-room-or-intent'].includes(finalState.reason))return indeterminate();
   return {status:'conflict'};
 }
+// Production-only extended task edit; reuses the same task-edit ledger and
+// exact committed-room evidence. The demo V578 handler retains its old shape.
+export async function handleProductionRoomTaskDetailEditV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:intent=>validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent),
+    plan:(room,intent,trusted)=>planApprovedWrite(Object.hasOwn(intent,'collections')?planRoomTaskCollectionEditV1:planRoomTaskDetailEditV1,room,intent,trusted),exactCommitEvidence:true,
+    ack:(status,result)=>({status:status==='applied'?'updated':status,taskKey:result.taskKey,revision:result.revision})});
+}
+// Production-only narrow activity edit. Same historical ACK and ledger as
+// task edits, without allowing the client to replace unrelated task fields.
+export async function handleProductionRoomTaskActivityV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskActivityCommandV1,plan:planRoomTaskActivityV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status:status==='applied'?'updated':status,taskKey:result.taskKey,revision:result.revision})});
+}
 // Private preference change; shared edit permissions are intentionally not
 // a prerequisite. The planner rechecks membership and approval every attempt.
 export function handlePersonalStatusSettingsWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStatusSettingsIntent,plan:planPersonalStatusSettingsWrite,
     ack:(status,finalState,intent)=>({status,requestId:intent.requestId})});
+}
+export async function handleProductionPersonalInboxWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validInboxStateIntentV1,plan:planPersonalInboxWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,inboxId:result.inboxId,revision:result.revision})});
 }
 export function handlePersonalTodoWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,terminalIntent:deletionIntent,
@@ -290,6 +316,12 @@ export function handlePersonalTodoWrite(request,service){
 export function handlePersonalStickyWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,terminalIntent:deletionIntent,roomLimit:60,
     ack:(status,finalState)=>({status,noteId:finalState.noteId})});
+}
+
+export async function handleProductionRoomDetailedTaskCreationV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validDetailedTaskCreationV1,plan:planRoomDetailedTaskCreationV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
 
 export function handleRoomTaskLifecycle(request,service){
@@ -303,9 +335,8 @@ export function handleRoomScheduleWrite(request,service){
     ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
 }
 
-// Internal DEMO-only adapters. Neither operation is registered as an HTTP
-// route; the existing V1 handler does not accept a V2 command. The actual
-// demo SDK adapter also enforces loopback hosts and the demo project/DB URL.
+// Trusted planners shared by the separate demo and production entry points.
+// The existing V1 lifecycle handler still does not accept a V2 command.
 function planMixedDeleteInRoom(room,intent,trusted){
   if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
   const members=room.access?.members,identities=room.internal?.identities,{uid,roomId,now}=trusted;
@@ -323,23 +354,41 @@ function planKnowledgeInRoom(room,intent,trusted){
     &&!verifyStagedTaskDeletionV2Evidence(room,intent.taskKey,trusted.roomId))return {action:'deny',reason:'request-id-reused'};
   return result;
 }
-export async function handleRoomTaskDeletionV2(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+function handleTaskDeletionV2Core(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskDeletionV2Intent,plan:planMixedDeleteInRoom,terminalIntent:deletionIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
-export async function handleRoomKnowledgeWrite(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+function handleKnowledgeWriteCore(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedKnowledgeIntent,plan:planKnowledgeInRoom,terminalIntent:unlinkIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,taskRevision:result.taskRevision,knowledgeId:result.knowledgeId,knowledgeRevision:result.knowledgeRevision})});
 }
-
-
-// Trusted DEMO-only shared-status operations. No HTTP or browser registration.
-// The full snapshot and internal confirmation remain inside the service.
-export async function handleRoomSharedStatusReview(request,service){
+// Existing demo-only entry points remain fenced to the demo project.
+export async function handleRoomTaskDeletionV2(request,service){
   if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
-  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')throw new TypeError('Trusted service adapter is not configured');
+  return handleTaskDeletionV2Core(request,service);
+}
+export async function handleRoomKnowledgeWrite(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleKnowledgeWriteCore(request,service);
+}
+// Production entry points reuse the exact durable replay checks, not the
+// demo service or a browser-controlled project selection.
+export async function handleProductionRoomTaskDeletionV2(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleTaskDeletionV2Core(request,service);
+}
+export async function handleProductionRoomKnowledgeWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleKnowledgeWriteCore(request,service);
+}
+
+
+// Shared-status request cores are runtime-neutral trusted server handlers.
+// The loopback demo and a future production HTTPS adapter expose separate
+// entry points so a demo Admin service can never be pointed at live data.
+async function handleSharedStatusReviewCore(request,service){
+  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')
+    throw new TypeError('Trusted service adapter is not configured');
   let roomId,intent,authorizationHeader;
   try{
     if(!isRecord(request)||!hasOnly(request,requestFields)||!validKey(request.roomId)||!parseStagedSharedStatusRetirement(request.intent))return {status:'invalid-request'};
@@ -356,8 +405,37 @@ export async function handleRoomSharedStatusReview(request,service){
     return reviewStagedSharedStatusRetirement(room,intent,{uid,roomId});
   }catch{return {status:'unavailable'};}
 }
+function handleSharedStatusRetirementCore(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,
+    plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
+    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
+}
+function productionTrustedRoomService(service,operation){
+  return isRecord(service)&&typeof service.expectedProjectId==='string'&&
+    projectPattern.test(service.expectedProjectId)&&!service.expectedProjectId.startsWith('demo-')&&
+    typeof service.verifyIdToken==='function'&&
+    (operation==='review'?typeof service.readRoom==='function':
+      typeof service.transactRoom==='function'&&typeof service.now==='function');
+}
+
+// Existing loopback-only entry points. Preserve their explicit demo-project gate.
+export async function handleRoomSharedStatusReview(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleSharedStatusReviewCore(request,service);
+}
 export async function handleRoomSharedStatusRetirement(request,service){
   if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
-  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
-    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
+  return handleSharedStatusRetirementCore(request,service);
+}
+
+// Production-only trusted entry points for a future HTTPS runtime. They do not
+// start a server, initialize credentials, deploy or expose a browser route.
+// The supplied adapter must independently reject emulator configuration.
+export async function handleProductionRoomSharedStatusReviewV1(request,service){
+  if(!productionTrustedRoomService(service,'review'))return {status:'unavailable'};
+  return handleSharedStatusReviewCore(request,service);
+}
+export async function handleProductionRoomSharedStatusRetirementV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleSharedStatusRetirementCore(request,service);
 }
