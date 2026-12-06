@@ -7,6 +7,7 @@ import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
 import {nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
+import {survivorProof,reviewStatusHistory} from './task-recurring-survivor-history-v1.mjs';
 const key=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=1&&v<Number.MAX_SAFE_INTEGER;
 const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000;
@@ -59,16 +60,19 @@ export function buildRecurringTailSkipV1(room,series,selected,actor){
     const nextTasks={...tasks,[parent.id]:{...parent,nextRecurringTaskId:child?.id??'',revision:parent.revision+1,updatedBy:actor.displayName,updatedAt:Math.max(actor.now,parent.updatedAt??0),history:[...parent.history,{id:auditId,author:actor.displayName,text:message,createdAt:actor.now}]}};
     delete nextTasks[selected];
     if(child)nextTasks[child.id]={...child,recurringParentId:parent.id};
-    const replacement=child?{...topology.replacement,rowDigest:hash(nextTasks[child.id])}:null;
-    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,mode,removed,consumedCount,edge,survivors:survivorIds.map(id=>({id,rowDigest:hash(nextTasks[id])})),replacement};
+    const replacement=child?{...topology.replacement,snapshot:survivorProof(nextTasks[child.id])}:null;
+    const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,mode,removed,consumedCount,edge,survivors:survivorIds.map(id=>survivorProof(nextTasks[id])),replacement};
     const proof={...body,proofDigest:hash(['recurring-tail-skip-v1',body])};
     const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:{...tombstones,[selected]:removed.revision},[proofKey]:{[actor.uid]:{[actor.requestId]:proof}}}};
     return reviewRecurringTailSkipV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
-// Immediate-state proof only: historical continuation/replay and a committed
-// receipt still need an authoritative composition. No database writes here.
-export function reviewRecurringTailSkipV1(room,roomId,uid,requestId){
+// Share one topology check between immediate and historical candidate views.
+// Neither view authorizes storage.
+export function reviewRecurringTailSkipV1(room,roomId,uid,requestId){return reviewTailSkip(room,roomId,uid,requestId,false);}
+export function reviewRecurringTailSkipHistoryV1(room,roomId,uid,requestId){return reviewTailSkip(room,roomId,uid,requestId,true);}
+const snapshotKeys=['id','rowDigest','revision','historyLength','historyDigest','staticDigest','status','updatedAt'];
+function reviewTailSkip(room,roomId,uid,requestId,historical){
   try{
     if(!safeKey(roomId)||!safeKey(uid)||!safeKey(requestId)||scanStagedRoom(room).status!=='ok')return false;
     const ops=room.operations,tasks=room.shared?.tasks,ledger=ops?.[proofKey],tombstones=ops?.taskLifecycleTombstones;
@@ -78,21 +82,37 @@ export function reviewRecurringTailSkipV1(room,roomId,uid,requestId){
     const {proofDigest,...body}=proof;if(hash(['recurring-tail-skip-v1',body])!==proofDigest)return false;
     const {root,mode,removed,consumedCount,edge,survivors,replacement,committedAt}=proof;
     if(!exact(removed,['id','revision','parentId','nextId','occurrenceDate','generatedCount'])||!key(removed.id)||removed.id===root||removed.nextId!==''||!revision(removed.revision-1)||removed.id!=='rec-'+root+'-'+removed.occurrenceDate||own(tasks,removed.id)||!own(tombstones,removed.id)||tombstones[removed.id]!==removed.revision||!Array.isArray(survivors)||!survivors.length||survivors.length>=500||survivors[0]?.id!==root||survivors.at(-1)?.id!==removed.parentId||consumedCount!==survivors.length||removed.generatedCount!==consumedCount)return false;
+    let following=null;
     if(mode==='replace-tail'){
-      if(!exact(replacement,['id','date','dueDate','dueTime','generatedCount','rowDigest'])||!key(replacement.id)||replacement.id!=='rec-'+root+'-'+replacement.date||replacement.date<=removed.occurrenceDate||replacement.generatedCount!==consumedCount+1||!digest(replacement.rowDigest)||!own(tasks,replacement.id)||own(tombstones,replacement.id))return false;
+      if(!exact(replacement,['id','date','dueDate','dueTime','generatedCount','snapshot'])||!key(replacement.id)||replacement.id!=='rec-'+root+'-'+replacement.date||replacement.date<=removed.occurrenceDate||replacement.generatedCount!==consumedCount+1||!exact(replacement.snapshot,snapshotKeys)||replacement.snapshot.id!==replacement.id||replacement.snapshot.revision!==1||!own(tasks,replacement.id)||own(tombstones,replacement.id))return false;
       const child=tasks[replacement.id],r=child?.recurrenceRule;
-      if(!record(child)||child.id!==replacement.id||child.recurringParentId!==removed.parentId||child.nextRecurringTaskId!==''||child.revision!==1||child.operationId!==child.id||child.createdAt!==committedAt||event(child,uid,requestId,committedAt)?.author!==child.createdBy||r?.seriesId!==root||r.occurrenceDate!==replacement.date||r.generatedCount!==replacement.generatedCount||child.dueDate!==replacement.dueDate||child.dueTime!==replacement.dueTime||hash(child)!==replacement.rowDigest)return false;
+      if(!record(child)||child.id!==replacement.id||child.recurringParentId!==removed.parentId||child.operationId!==child.id||child.createdAt!==committedAt||event(child,uid,requestId,committedAt)?.author!==child.createdBy||r?.seriesId!==root||r.occurrenceDate!==replacement.date||child.dueDate!==replacement.dueDate||child.dueTime!==replacement.dueTime)return false;
+      if(historical){
+        const reviewed=reviewStatusHistory(child,replacement.snapshot,ops.taskLifecycleWrites,roomId,committedAt,replacement.generatedCount,buildRecurringTaskSuccessorV1);if(!reviewed)return false;
+        following=reviewed.child;
+      }else if(child.nextRecurringTaskId!==''||child.revision!==1||r.generatedCount!==replacement.generatedCount||!isDeepStrictEqual(replacement.snapshot,survivorProof(child)))return false;
     }else if(mode!=='exhausted'||replacement!==null)return false;
     const ids=survivors.map(s=>s?.id),live=new Set([...ids,...(replacement?[replacement.id]:[])]);
     if(!ids.every(key)||live.size!==ids.length+Number(Boolean(replacement)))return false;
     for(const [i,s] of survivors.entries()){
       const row=own(tasks,s.id)?tasks[s.id]:null;
-      if(!exact(s,['id','rowDigest'])||!digest(s.rowDigest)||!record(row)||row.id!==s.id||own(tombstones,s.id)||row.recurrenceRule?.seriesId!==root||row.recurrenceRule.generatedCount!==i+1||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(ids[i+1]??replacement?.id??'')||hash(row)!==s.rowDigest)return false;
+      if(!exact(s,snapshotKeys)||!digest(s.rowDigest)||!record(row)||row.id!==s.id||own(tombstones,s.id)||row.recurrenceRule?.seriesId!==root||row.recurrenceRule.generatedCount!==i+1||row.recurringParentId!==(ids[i-1]??'')||row.nextRecurringTaskId!==(ids[i+1]??replacement?.id??'')||!(historical?reviewStatusHistory(row,s,ops.taskLifecycleWrites,roomId,committedAt):isDeepStrictEqual(s,survivorProof(row))))return false;
     }
     const parent=tasks[removed.parentId],incoming=originalEdge(ops.taskLifecycleWrites,removed,parent,committedAt);
-    if(!incoming||!isDeepStrictEqual(edge,incoming)||ops.taskLifecycleWrites[edge.uid][edge.op].revision>=parent.revision||event(parent,uid,requestId,committedAt)?.text!==message||parent.history.at(-1)?.id!==historyId(uid,requestId))return false;
-    const historical=new Set([...live,removed.id]);
-    for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||historical.has(row.recurringParentId)||historical.has(row.nextRecurringTaskId)))return false;
+    if(!incoming||!isDeepStrictEqual(edge,incoming)||ops.taskLifecycleWrites[edge.uid][edge.op].revision>=survivors.at(-1).revision||event(parent,uid,requestId,committedAt)?.text!==message||parent.history[survivors.at(-1).historyLength-1]?.id!==historyId(uid,requestId))return false;
+    let last=replacement?.id??removed.parentId;
+    // Later children are rederived from the shared status receipt history,
+    // never from a client-supplied next date or the deleted row.
+    while(following){
+      if(live.size>=499||live.has(following.id)||following.id===removed.id||!own(tasks,following.id)||own(tombstones,following.id))return false;
+      const row=tasks[following.id];
+      if(!record(row)||row.id!==following.id||row.recurringParentId!==last)return false;
+      const reviewed=reviewStatusHistory(row,survivorProof(following),ops.taskLifecycleWrites,roomId,following.createdAt,following.recurrenceRule.generatedCount,buildRecurringTaskSuccessorV1);
+      if(!reviewed)return false;
+      live.add(following.id);last=following.id;following=reviewed.child;
+    }
+    const historicalIds=new Set([...live,removed.id]);
+    for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||historicalIds.has(row.recurringParentId)||historicalIds.has(row.nextRecurringTaskId)))return false;
     return absentReference(room,removed.id);
   }catch{return false;}
 }
