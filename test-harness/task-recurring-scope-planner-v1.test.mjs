@@ -230,3 +230,13 @@ test('exhausted tail skip permits only later status changes, never regeneration'
   const completed=planRoomRecurringTaskStatusAfterTailSkipV1(opened.room,done,actor);assert.equal(completed.action,'commit');assert.equal(completed.successorId,'');assert.equal(completed.room.shared.tasks[root.taskKey].recurrenceRule.generatedCount,1);
   assert.equal(planRoomRecurringTailDeletionV1(completed.room,write,actor).action,'replayed');
 });
+
+test('original root single deletion previews preserved identity without granting write permission',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const source=second.room,actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},cmd=deletion(root.taskKey,2,'root-remove','one'),before=structuredClone(source);
+  const review=reviewRecurringDeletionV1(source,cmd,actor);
+  assert.equal(review.status,'ready');assert.equal(review.continuationMode,'keep-existing');assert.equal(review.survivorCount,2);assert.equal(review.rootProofReady,true);assert.equal(review.canApply,false);assert.equal(Object.hasOwn(review,'confirmation'),false);
+  assert.deepEqual(source,before);assert.equal(planRoomRecurringDeletionV1(source,{...cmd,confirmation:'a'.repeat(64)},actor).action,'deny');
+  const linked=structuredClone(source);linked.personal={bob:{note:root.taskKey}};
+  assert.equal(reviewRecurringDeletionV1(linked,cmd,actor).rootProofReady,false);
+});
