@@ -2,6 +2,7 @@
 import {validKnowledgeDetail,validMixedKnowledgeEffects} from './board-knowledge-wire-v1.mjs';
 import {validTaskCommentThreadV1} from './task-activity-v1.mjs';
 import {validTaskMentionOptionsV1} from './task-mention-wire-v1.mjs';
+import {isScheduleBatchV1,validScheduleBatchReviewV1} from './schedule-batch-wire-v1.mjs';
 export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review','knowledge-detail','task-delete-review-v2','task-comment-thread','task-mention-options']);
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Reflect.ownKeys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const key=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(v)&&!['constructor','prototype','__proto__'].includes(v);
@@ -28,6 +29,7 @@ export function validBoardReviewProjection(operation,value,intent,scope){
     exact(value.task,['id','title','revision'])&&key(value.task.id)&&value.task.id===intent?.taskKey&&revision(value.task.revision)&&value.task.revision===intent.expectedRevision&&label(value.task.title,120)&&
     orderedRows(value.schedules,50,row=>exact(row,['id','title','startAt','endAt','revision'])&&key(row.id)&&label(row.title,80)&&revision(row.revision)&&instant(row.startAt)&&instant(row.endAt)&&row.startAt<row.endAt);
   if(operation!=='schedule-review'||!intent)return false;
+  if(isScheduleBatchV1(intent))return validScheduleBatchReviewV1(value,intent);
   if(exact(value,['status','conflicts'])&&value.status==='clear')return dense(value.conflicts,0);
   if(!exact(value,['status','conflicts','confirmation'])||value.status!=='overlap'||!digest(value.confirmation)||!dense(value.conflicts,500)||!value.conflicts.length)return false;
   const assignee=intent.assignment?.assignee??(intent.kind==='create'?scope?.displayName:value.conflicts[0]?.assignee);

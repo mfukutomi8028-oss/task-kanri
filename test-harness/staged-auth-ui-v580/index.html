@@ -178,6 +178,7 @@
               <div class="actions editor-actions">
                 <button id="formalScheduleEdit" type="button" class="secondary" disabled>予定を編集</button>
                 <button id="formalScheduleAdd" type="button" class="text-button" disabled>予定を作成</button>
+                <button id="formalScheduleCopy" type="button" class="secondary" hidden disabled>予定を複製</button>
                 <button id="formalScheduleTaskAdd" type="button" class="secondary" disabled>予定からタスクを作成</button>
               </div>
               <p class="hint">独立した予定と確認済みの関連予定を編集できます。関連付け済み・繰り返し予定の削除は対象外です。</p>
@@ -215,6 +216,11 @@
                 <label for="formalScheduleStart">開始日時（日本時間）</label><input id="formalScheduleStart" type="datetime-local" step="0.001" required disabled>
                 <label for="formalScheduleEnd">終了日時（日本時間）</label><input id="formalScheduleEnd" type="datetime-local" step="0.001" required disabled>
                 <label for="formalScheduleLocation">場所</label><input id="formalScheduleLocation" maxlength="60" disabled>
+              </div>
+              <div id="formalScheduleBatchFields" hidden>
+                <label for="formalScheduleBatchDates">一括登録する日付（任意）</label>
+                <textarea id="formalScheduleBatchDates" rows="4" maxlength="6000" placeholder="2027-01-02&#10;2027-01-05" disabled></textarea>
+                <p class="hint">YYYY-MM-DD形式で改行して入力（最大200日）。新規予定で空欄の場合は通常登録です。指定日の開始時刻・所要時間を引き継ぎます。</p>
               </div>
               <fieldset id="formalScheduleTaskFields" hidden disabled></fieldset>
               <fieldset id="formalTaskDetailFields" hidden disabled></fieldset>

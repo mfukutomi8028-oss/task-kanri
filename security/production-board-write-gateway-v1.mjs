@@ -2,6 +2,7 @@
 // Identity is derived from the server session; existing planners remain the
 // authority for every transaction attempt, ownership, revision and replay.
 import {createHash} from 'node:crypto';
+import {isScheduleBatchV1,scheduleBatchAckV1} from './schedule-batch-wire-v1.mjs';
 import {knowledgeAck,mixedDeleteAck} from './board-knowledge-wire-v1.mjs';
 const operations=Object.freeze({
   'task-edit':{key:'taskKey',shared:true},
@@ -52,6 +53,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
     return knowledgeAck(intent,result,id);
   }
   if(operation==='task-delete-v2')return mixedDeleteAck(intent,result);
+  if(operation==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,result);
   const composite=operation==='task-lifecycle'&&intent.kind==='create-from-schedule';
   const creating=operation!=='task-edit'&&(intent.kind==='create'||composite);
   const id=creating&&spec.createPrefix?expectedRecordId(spec,intent,scope):intent[spec.key];

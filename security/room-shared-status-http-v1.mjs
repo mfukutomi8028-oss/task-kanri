@@ -4,7 +4,7 @@
 import {
   handleProductionRoomSharedStatusReviewV1,
   handleProductionRoomSharedStatusRetirementV1,
-  handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleProductionRoomTaskActivityV1,handleRoomTaskLifecycle,handleProductionRoomDetailedTaskCreationV1,handleRoomScheduleWrite,
+  handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleProductionRoomTaskActivityV1,handleRoomTaskLifecycle,handleProductionRoomDetailedTaskCreationV1,handleRoomScheduleWrite,handleProductionRoomScheduleBatchV1,
   handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,handleProductionPersonalInboxWriteV1,
   handleProductionRoomTaskDeletionV2,handleProductionRoomKnowledgeWriteV1
 } from './room-promotion-request-v572.mjs';
@@ -23,6 +23,8 @@ import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
 import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from './staged-knowledge-lifecycle.mjs';
 import {validKnowledgeCommand,validMixedReviewCommand} from './board-knowledge-wire-v1.mjs';
 import {validStagedScheduleIntent,validStagedScheduleReviewIntent,reviewStagedScheduleIntent,reviewStagedScheduleDeletion,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
+import {isScheduleBatchV1,validScheduleBatchIntentV1} from './schedule-batch-wire-v1.mjs';
+import {reviewStagedScheduleBatchV1} from './staged-schedule-batch-v1.mjs';
 import {validPersonalTodoIntent} from './staged-personal-todo-write.mjs';
 import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import {validPersonalStickyIntent} from './staged-personal-sticky-write.mjs';
@@ -60,7 +62,8 @@ function createBoardReviewer(service,enableKnowledge,enableTaskDetails){
     inspect:request=>inspectApprovedAccount(request,service),
     contracts:{
       'schedule-options':{validate:intent=>intent===undefined,review:async(_,scope)=>projectStagedScheduleOptions(await checkedSettings(scope))},
-      'schedule-review':{validate:validStagedScheduleReviewIntent,review:async(intent,scope)=>{
+      'schedule-review':{validate:intent=>validStagedScheduleReviewIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:false}),review:async(intent,scope)=>{
+        if(isScheduleBatchV1(intent))return reviewStagedScheduleBatchV1(await checkedRoom(scope),intent,scope);
         const meta=await checkedSettings(scope),raw=await checkedCollection(scope,'schedules');
         const needsTasks=Object.hasOwn(intent,'relation')||intent.kind==='update'&&record(raw)&&
           Object.hasOwn(raw,intent.scheduleId)&&typeof raw[intent.scheduleId]?.relatedTaskId==='string'&&raw[intent.scheduleId].relatedTaskId!=='';
@@ -115,7 +118,8 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails){
         (request,adapter)=>Object.hasOwn(request.intent,'activity')?handleProductionRoomTaskActivityV1(request,adapter):Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
       'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&validDetailedTaskCreationV1(intent)),
         (request,adapter)=>request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
-      'schedule-write':bind(validStagedScheduleIntent,handleRoomScheduleWrite),
+      'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
+        (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
       ...(enableTaskDetails?{'inbox-write':bind(validInboxStateIntentV1,handleProductionPersonalInboxWriteV1)}:{}),
       'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),

@@ -1,3 +1,4 @@
+import {isScheduleBatchV1,validScheduleBatchIntentV1,scheduleBatchAckV1} from './security/schedule-batch-wire-v1.mjs';
 // Browser-safe production transport for authenticated board reads and mutations.
 // No storage, cookies, automatic retry or client-side shared-task authority.
 import {
@@ -182,6 +183,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
   if(route==='inbox-write')return validInboxStateIntentV1(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
+  if(route==='schedule-write'&&isScheduleBatchV1(intent))return validScheduleBatchIntentV1(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
@@ -226,6 +228,7 @@ function snapshotBoardWrite(route,intent,roomId){
 }
 const digestHex=async value=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),byte=>byte.toString(16).padStart(2,'0')).join('');
 async function expectedBoardWriteId(route,intent,scope){
+  if(route==='schedule-write'&&isScheduleBatchV1(intent))return intent.requestId;
   if(route==='knowledge-write')return intent.kind==='create'?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
   const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule');
   return creating?spec.prefix+await digestHex(spec.scoped?JSON.stringify([scope.uid,intent.requestId]):intent.requestId):intent[spec.key];
@@ -236,6 +239,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
+  if(route==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,body)??uncertain();
   const spec=boardWrites[route];
   if(body[spec.key]!==expectedId||!id(expectedId))return uncertain();
   if(route==='sticky-write')return exact(body,['status','noteId'])?body:uncertain();
@@ -375,7 +379,7 @@ export function createProductionSharedStatusTransportV1({
       if(!Object.hasOwn(boardWrites,route)||typeof isCurrent!=='function'||!isCurrent()||!validScope(scope,roomId)||
         (boardWrites[route].shared&&!writableScope(scope,roomId)))return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
-      intent=snapshotBoardWrite(route,intent,roomId);if(!intent)return unavailable();
+      intent=snapshotBoardWrite(route,intent,roomId);if(!intent||route==='schedule-write'&&isScheduleBatchV1(intent)&&!validScheduleBatchIntentV1(intent,{confirmed:true}))return unavailable();
       const user=userFor(scope);if(!user)return unavailable();
       const expectedId=route==='status-settings-write'?intent.requestId:await expectedBoardWriteId(route,intent,scope);
       if(!isCurrent()||userFor(scope)!==user)return unavailable();
@@ -404,7 +408,7 @@ export function createProductionSharedStatusTransportV1({
         const route=operation==='task-delete-review'?'task-lifecycle':'schedule-write';
         intent=snapshotBoardWrite(route,intent,roomId);if(!intent)return unavailable();
         if(operation==='schedule-review'){
-          if(!['create','update'].includes(intent.kind)||Object.hasOwn(intent,'overlapApproval'))return unavailable();
+          if(isScheduleBatchV1(intent)?!validScheduleBatchIntentV1(intent,{confirmed:false}):!['create','update'].includes(intent.kind)||Object.hasOwn(intent,'overlapApproval'))return unavailable();
         }else if(intent.kind!=='delete'||Object.hasOwn(intent,'scheduleUnlinkApproval'))return unavailable();
       }else if(intent!==undefined)return unavailable();
       const user=userFor(scope);if(!user)return unavailable();

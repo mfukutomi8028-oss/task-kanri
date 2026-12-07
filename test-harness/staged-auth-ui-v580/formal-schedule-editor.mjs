@@ -1,5 +1,6 @@
 // Field binding for the existing isolated board editor, not a second writer.
 import {scheduleUtcToJapanInput,scheduleJapanInputToUtc} from './formal-schedule-time.mjs';
+import {isScheduleBatchV1,validScheduleBatchIntentV1,validScheduleBatchReviewV1} from '../../security/schedule-batch-wire-v1.mjs';
 const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const text=(value,max)=>typeof value==='string'&&value.length<=max;
 const label=value=>text(value,64)&&value.trim()===value&&value.length>0&&!/[\u0000-\u001f\u007f]/.test(value);
@@ -250,17 +251,25 @@ export function createScheduleFields({group,title,start,end,location,memo,assign
 // mistaken for an uncertain write. Keep the exact command and request ID.
 export async function prepareScheduleSubmission({scope,intent,isCurrent,reviewSchedule,confirmOverlap}){
   try{
-    if(!intent||!['create','update'].includes(intent.kind)||Object.hasOwn(intent,'overlapApproval'))return {status:'invalid-request'};
+    const batch=isScheduleBatchV1(intent);
+    if(batch?!validScheduleBatchIntentV1(intent,{confirmed:false}):!intent||!['create','update'].includes(intent.kind)||Object.hasOwn(intent,'overlapApproval'))return {status:'invalid-request'};
     if(typeof isCurrent!=='function'||!isCurrent())return {status:'stale'};
     if(typeof reviewSchedule!=='function')return {status:'unavailable'};
     const command=JSON.parse(JSON.stringify(intent));
     if(command.assignment)Object.freeze(command.assignment);
     if(command.relation)Object.freeze(command.relation);
+    if(batch){Object.freeze(command.dates);if(command.values){Object.freeze(command.values.assignment);if(command.values.relation)Object.freeze(command.values.relation);Object.freeze(command.values);}}
     Object.freeze(command);
     const response=await reviewSchedule(scope,command,isCurrent);
     if(!isCurrent())return {status:'stale'};
     if(response?.status!=='ok')return {status:['conflict','unreviewed','forbidden','unauthenticated','unavailable','invalid-request'].includes(response?.status)?response.status:'unavailable'};
     const review=response.review;
+    if(batch){
+      if(!validScheduleBatchReviewV1(review,command)||typeof confirmOverlap!=='function')return {status:'unreviewed'};
+      const message=review.count+'件の予定を指定日に登録します。コピー元は変更しません。\n\n対象日：'+command.dates.join('、')+(review.conflictDates.length?'\n\n重複のある日（同じ担当者）：'+review.conflictDates.join('、')+'\n重複を含めて登録しますか？':'\n\n登録しますか？');
+      const accepted=confirmOverlap(message);if(!isCurrent())return {status:'stale'};
+      return accepted===true?{status:'ready',intent:Object.freeze({...command,confirmation:review.confirmation})}:{status:'cancelled'};
+    }
     if(exact(review,['status','conflicts'])&&review.status==='clear'&&Array.isArray(review.conflicts)&&review.conflicts.length===0)return {status:'ready',intent:command};
     // Native confirmation has limited space. Never show a truncated list and
     // accept all conflicts: exceptionally large sets require a revised draft.

@@ -17,6 +17,8 @@ import { planStagedTaskLifecycle, planRoomDetailedTaskCreationV1, validStagedTas
 import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
 import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
 import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
+import {planStagedScheduleBatchV1} from './staged-schedule-batch-v1.mjs';
+import {validScheduleBatchIntentV1} from './schedule-batch-wire-v1.mjs';
 import { admitStagedRoomWrite } from './staged-room-capacity.mjs';
 import { createStagedSharedStatusCommitEvidence, parseStagedSharedStatusRetirement, reviewStagedSharedStatusRetirement } from './staged-shared-status-review.mjs';
 import { planStagedSharedStatusRetirement, validStagedSharedStatusWriteIntent } from './staged-shared-status-write.mjs';
@@ -333,6 +335,13 @@ export function handleRoomTaskLifecycle(request,service){
 export function handleRoomScheduleWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedScheduleIntent,plan:planStagedScheduleWrite,terminalIntent:deletionIntent,
     ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
+}
+
+// Batch creates use the same trusted transaction and final snapshot gate.
+export async function handleProductionRoomScheduleBatchV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:intent=>validScheduleBatchIntentV1(intent,{confirmed:true}),plan:planStagedScheduleBatchV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,count:result.count})});
 }
 
 // Trusted planners shared by the separate demo and production entry points.

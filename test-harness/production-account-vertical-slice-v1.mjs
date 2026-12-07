@@ -117,3 +117,20 @@ test('production detailed task edit saves and clears start dates with the task r
   assert.equal((await f.send('alice','task-delete-review',remove)).code,200);assert.equal((await f.send('alice','task-lifecycle',remove)).code,200);assert.equal(Object.hasOwn(f.state().shared.taskStarts??{},id),false);assert.equal(Object.hasOwn(f.state().shared.tasks??{},id),false);
   assert.equal((await f.send('alice','task-lifecycle',remove)).body.status,'already-applied');
 });
+
+test('authenticated HTTP schedule copy and multiple-date creation share the existing write and review routes',async()=>{
+  const f=fixture(),values={title:'Night meeting',startAt:'2026-12-07T14:30:00.000Z',endAt:'2026-12-07T16:30:00.000Z',location:'Room',memo:'Keep',assignment:{assignee:'Alice',category:'IT'}};
+  const source=await f.send('alice','schedule-write',{kind:'create',requestId:'batch-source',...values});assert.equal(source.code,200);
+  const intent={kind:'copy',requestId:'batch-copy',scheduleId:source.body.scheduleId,expectedRevision:1,dates:['2027-01-02','2027-01-05']};
+  const preview=await f.send('alice','schedule-review',intent);assert.equal(preview.code,200);assert.equal(preview.body.review.count,2);assert.deepEqual(preview.body.review.conflictDates,[]);
+  const command={...intent,confirmation:preview.body.review.confirmation},before=f.state();
+  assert.equal((await f.send('bob','schedule-write',command)).code,403);assert.deepEqual(f.state(),before);
+  assert.equal((await f.send('alice','schedule-write',intent)).code,400);
+  assert.deepEqual(await f.send('alice','schedule-write',command),{code:200,body:{status:'applied',requestId:'batch-copy',count:2}});
+  const saved=f.state();assert.equal(Object.keys(saved.shared.schedules).length,3);assert.deepEqual(saved.shared.schedules[source.body.scheduleId],before.shared.schedules[source.body.scheduleId]);
+  assert.deepEqual(await f.send('alice','schedule-write',command),{code:200,body:{status:'already-applied',requestId:'batch-copy',count:2}});assert.deepEqual(f.state(),saved);
+  const draft={kind:'create-many',requestId:'draft-batch',dates:['2027-02-03','2027-02-04'],values};
+  const draftReview=await f.send('alice','schedule-review',draft);assert.equal(draftReview.code,200);
+  assert.equal((await f.send('alice','schedule-write',{...draft,confirmation:draftReview.body.review.confirmation})).body.count,2);
+  const board=await f.send('alice','read');assert.equal(board.code,200);assert.equal(board.body.board.schedules.length,5);
+});
