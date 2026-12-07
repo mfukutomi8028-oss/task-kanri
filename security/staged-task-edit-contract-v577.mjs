@@ -7,6 +7,7 @@ import {projectTaskCollectionsV1,snapshotTaskCollectionDraftV1,resolveTaskCollec
 import {isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 import {projectStagedScheduleOptions} from './staged-schedule-write.mjs';
+import {prepareTaskStartV1,reviewTaskStartV1} from './task-start-date-v1.mjs';
 
 const fields=new Set([
   'title','description','status','priority','assignee','category','requester',
@@ -107,16 +108,18 @@ function planTaskEdit(room,intent,trusted,detailMode,collectionMode=false){
     if(role!=='editor'&&role!=='admin')return denyEditV578('not-authorized');
     const title=intent.title.trim(),description=intent.description.trim();
     const details=detailMode?projectTaskDetailFieldsV1(intent.details):null;
-    const actor=collectionMode?room.internal?.identities?.[uid]:null;
-    if(collectionMode&&(!isActiveApprovedIdentity(actor)||typeof actor.displayName!=='string'||!actor.displayName||actor.displayName.length>64||actor.displayName!==actor.displayName.trim()||/[\u0000-\u001f\u007f]/.test(actor.displayName)))return denyEditV578('not-authorized');
+    const startEdit=detailMode&&has(intent,'startDate');
+    const actor=collectionMode||startEdit?room.internal?.identities?.[uid]:null;
+    if((collectionMode||startEdit)&&(!isActiveApprovedIdentity(actor)||typeof actor.displayName!=='string'||!actor.displayName||actor.displayName.length>64||actor.displayName!==actor.displayName.trim()||/[\u0000-\u001f\u007f]/.test(actor.displayName)))return denyEditV578('not-authorized');
     const draft=collectionMode?snapshotTaskCollectionDraftV1(intent.collections):null;
     const itemId=index=>'taskChecklist_'+collectionHash(['task-collection-item-v1',uid,intent.taskKey,intent.requestId,index]);
     const collections=collectionMode?resolveTaskCollectionDraftV1(draft,itemId):null;
     if(collectionMode&&!collections)return denyEditV578('invalid-intent');
     // Preserve both existing scalar receipt digest formats.
-    const digest=createHash('sha256').update(JSON.stringify(collectionMode?['task-collection-edit-v1',intent.taskKey,intent.expectedRevision,title,description,details,draft]:detailMode?[
+    const digestFields=collectionMode?['task-collection-edit-v1',intent.taskKey,intent.expectedRevision,title,description,details,draft]:detailMode?[
       'task-detail-edit-v1',intent.taskKey,intent.expectedRevision,title,description,details
-    ]:['task-edit-v578',intent.taskKey,intent.expectedRevision,title,description])).digest('hex');
+    ]:['task-edit-v578',intent.taskKey,intent.expectedRevision,title,description];
+    const digest=collectionHash(startEdit?[...digestFields,'task-start-date-v1',intent.startDate]:digestFields);
     const previous=room.operations?.taskEdits?.[uid]?.[intent.requestId];
     if(previous!==undefined){
       const saved=room.shared?.tasks?.[intent.taskKey];
@@ -131,6 +134,7 @@ function planTaskEdit(room,intent,trusted,detailMode,collectionMode=false){
         (saved.revision===previous.revision&&(saved.title!==title||saved.description!==description||saved.updatedAt!==previous.committedAt||
           !isDeepStrictEqual(projectTaskDetailFieldsV1(saved),details)))))return denyEditV578('request-id-reused-or-state-inconsistent');
       if(collectionMode&&saved.revision===previous.revision&&!isDeepStrictEqual(projectTaskCollectionsV1(saved),collections))return denyEditV578('request-id-reused-or-state-inconsistent');
+      if(startEdit&&saved.revision===previous.revision&&reviewTaskStartV1(room.shared,intent.taskKey)?.date!==intent.startDate)return denyEditV578('request-id-reused-or-state-inconsistent');
       return {action:'replayed',taskKey:intent.taskKey,
         revision:previous.revision,room};
     }
@@ -142,8 +146,10 @@ function planTaskEdit(room,intent,trusted,detailMode,collectionMode=false){
       !taskDetailAssignmentAllowedV1(details,oldDetails,projectStagedScheduleOptions(room.internal?.meta))))return denyEditV578('unreviewed-task-details');
     const oldCollections=collectionMode?projectTaskCollectionsV1(before):null;
     if(collectionMode&&(!taskCollectionChangeAllowedV1(draft,oldCollections)||draft.checklist.some((item,index)=>item.id===''&&oldCollections.checklist.some(old=>old.id===itemId(index)))))return denyEditV578('unreviewed-task-collections');
+    const start=detailMode?prepareTaskStartV1(room.shared,intent.taskKey,startEdit?intent.startDate:undefined,details.dueDate,{displayName:actor?.displayName,now}):null;
+    if(detailMode&&!start)return denyEditV578('unreviewed-task-start-or-deadline');
     const listsChanged=collectionMode&&!isDeepStrictEqual(oldCollections,collections);
-    if(before.title===title&&(before.description??'')===description&&(!detailMode||isDeepStrictEqual(oldDetails,details))&&!listsChanged)
+    if(before.title===title&&(before.description??'')===description&&(!detailMode||isDeepStrictEqual(oldDetails,details))&&!listsChanged&&!start?.changed)
       return denyEditV578('no-change');
     const after={...before,...(detailMode?details:{}),title,description,revision:intent.expectedRevision+1,
       updatedAt:now};
@@ -153,6 +159,12 @@ function planTaskEdit(room,intent,trusted,detailMode,collectionMode=false){
       const message='タグ・チェックリストを更新しました。';
       Object.assign(after,{tags:collections.tags,checklist:collections.checklist,updatedBy:actor.displayName,
         history:[...(before.history??[]),{id,author:actor.displayName,text:message,createdAt:now}]});
+    }
+    if(start?.changed){
+      const id='taskStartEdit_'+collectionHash([uid,intent.taskKey,intent.requestId]);
+      if(has(before,'history')&&!Array.isArray(before.history)||(after.history??[]).some(entry=>entry?.id===id))return denyEditV578('unreviewed-history');
+      const message=intent.startDate?'開始日を '+intent.startDate+' に変更しました。':'開始日を解除しました。';
+      Object.assign(after,{updatedBy:actor.displayName,history:[...(after.history??[]),{id,author:actor.displayName,text:message,createdAt:now}]});
     }
     // Unchanged unknown fields/activity history are kept byte-for-byte at
     // the JSON value level. Server-only operation metadata records the actor.
@@ -170,7 +182,7 @@ function planTaskEdit(room,intent,trusted,detailMode,collectionMode=false){
       return denyEditV578('room-unavailable');
     const nextRoom={
       ...room,
-      shared:{...room.shared,tasks:{...room.shared.tasks,[intent.taskKey]:after}},
+      shared:{...(start?.shared??room.shared),tasks:{...room.shared.tasks,[intent.taskKey]:after}},
       operations:{...operations,taskEdits:{...taskEdits,[uid]:{
         ...authorOps,[intent.requestId]:{
           taskKey:intent.taskKey,revision:after.revision,digest,

@@ -90,10 +90,30 @@ test('existing authenticated UI uses production transport for task lifecycle and
     await login('alice');await expect(el('formalTodos')).toContainText('Alice only');
     await el('formalTaskAdd').click();await el('formalTaskFromScheduleAssignee').selectOption('Alice');await el('formalTaskFromScheduleCategory').selectOption('IT');await el('formalTaskFromScheduleStatus').selectOption('\u672a\u7740\u624b');await el('formalTaskFromSchedulePriority').selectOption('\u4e2d');await el('formalEditText').fill(title);await el('formalEditDetail').fill('Keep body');await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(title);
     const row=Object.values(f.state().shared.tasks).find(r=>r.title===title);assert.ok(row);assert.equal(row.revision,1);
-    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskEdit').click();await expect(el('formalEditSave')).toBeEnabled();await el('formalEditText').fill(edited);await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(edited);assert.equal(f.state().shared.tasks[row.id].revision,2);
+    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskEdit').click();await expect(el('formalEditSave')).toBeEnabled();await el('formalEditText').fill(edited);await el('formalTaskDetail_startDate').fill('2027-01-02');await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(edited);assert.equal(f.state().shared.tasks[row.id].revision,2);assert.equal(f.state().shared.taskStarts[row.id].date,'2027-01-02');
     await el('formalTaskSelect').selectOption(row.id);await el('formalTaskStatus').click();await el('formalEditTaskState').selectOption('\u5b8c\u4e86');await el('formalEditDetail').fill('Done');await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(edited+' / \u5b8c\u4e86');assert.equal(f.state().shared.tasks[row.id].revision,3);
-    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskStatus').click();await el('formalEditDelete').click();await el('formalTaskDeleteAccept').click();await expect(el('formalEditForm')).toBeHidden();await expect(el('formalTaskAdd')).toBeEnabled();await expect(el('formalTasks')).not.toContainText(edited);assert.equal(Object.hasOwn(f.state().shared.tasks??{},row.id),false);
+    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskStatus').click();await el('formalEditDelete').click();await el('formalTaskDeleteAccept').click();await expect(el('formalEditForm')).toBeHidden();await expect(el('formalTaskAdd')).toBeEnabled();await expect(el('formalTasks')).not.toContainText(edited);assert.equal(Object.hasOwn(f.state().shared.tasks??{},row.id),false);assert.equal(Object.hasOwn(f.state().shared.taskStarts??{},row.id),false);
     await el('draft').fill('Alice unsaved draft');page.once('dialog',d=>d.accept());await el('switchAccount').click();await login('bob');await expect(el('formalTodos')).toContainText('Bob only');await expect(el('formalTodos')).not.toContainText('Alice only');await expect(el('draft')).toHaveValue('');await expect(el('formalTaskAdd')).toBeHidden();
     await page.evaluate(()=>window.syntheticSlice.dispose());await expect(el('privatePanel')).toBeHidden();assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
   }finally{await browser.close();}
+});
+
+test('production detailed task edit saves and clears start dates with the task revision and deletes the reviewed sidecar',async()=>{
+  const f=fixture(),details={assignee:'Alice',category:'IT',priority:'\u4e2d',requester:'',dueDate:'2027-02-01',dueTime:'',pinned:false};
+  const created=await f.send('alice','task-lifecycle',{kind:'create',requestId:'start-create',values:{title:'Scheduled task',description:'Keep',...details,status:'\u672a\u7740\u624b',tags:[],checklist:[],recurrence:'none'}});
+  assert.equal(created.code,200);const id=created.body.taskKey;
+  const command={taskKey:id,expectedRevision:1,requestId:'start-set',title:'Scheduled task',description:'Keep',details,startDate:'2027-01-02',collections:{tags:['IT'],checklist:[]}};
+  const before=f.state();assert.equal((await f.send('bob','task-edit',command)).code,403);assert.deepEqual(f.state(),before);
+  assert.equal((await f.send('alice','task-edit',{...command,startDate:'2027-02-02'})).code,400);
+  assert.deepEqual(await f.send('alice','task-edit',command),{code:200,body:{status:'updated',taskKey:id,revision:2}});
+  const saved=f.state();assert.equal(saved.shared.taskStarts[id].date,'2027-01-02');assert.equal(saved.shared.taskStarts[id].revision,1);
+  assert.deepEqual(saved.shared.tasks[id].tags,['IT']);
+  assert.deepEqual(await f.send('alice','task-edit',command),{code:200,body:{status:'already-applied',taskKey:id,revision:2}});assert.deepEqual(f.state(),saved);
+  assert.equal((await f.send('alice','task-edit',{...command,requestId:'stale-start'})).code,409);
+  const board=await f.send('alice','read');assert.equal(board.code,200);assert.deepEqual(board.body.board.taskStarts.find(row=>row.id===id),{id,date:'2027-01-02'});
+  const {startDate,collections,...scalar}=command;assert.equal((await f.send('alice','task-edit',{...scalar,requestId:'invalid-due',expectedRevision:2,details:{...details,dueDate:'2027-01-01'}})).code,409);
+  const clear={...command,requestId:'start-clear',expectedRevision:2,startDate:''};assert.equal((await f.send('alice','task-edit',clear)).code,200);assert.equal(f.state().shared.taskStarts[id].date,'');
+  const remove={kind:'delete',requestId:'start-delete',taskKey:id,expectedRevision:3};
+  assert.equal((await f.send('alice','task-delete-review',remove)).code,200);assert.equal((await f.send('alice','task-lifecycle',remove)).code,200);assert.equal(Object.hasOwn(f.state().shared.taskStarts??{},id),false);assert.equal(Object.hasOwn(f.state().shared.tasks??{},id),false);
+  assert.equal((await f.send('alice','task-lifecycle',remove)).body.status,'already-applied');
 });

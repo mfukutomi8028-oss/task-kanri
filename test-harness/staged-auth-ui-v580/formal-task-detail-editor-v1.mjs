@@ -1,5 +1,6 @@
 import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1,taskDetailAssignmentAllowedV1} from '../../security/task-detail-fields-v1.mjs';
 import {validTaskCollectionsV1,snapshotTaskCollectionDraftV1,taskCollectionChangeAllowedV1} from '../../security/task-collection-fields-v1.mjs';
+import {validTaskStartDateV1} from '../../security/task-start-date-v1.mjs';
 
 const label=v=>typeof v==='string'&&v.length>0&&v.length<=64&&v.trim()===v&&!/[\u0000-\u001f\u007f\u2028\u2029\uD800-\uDFFF]/u.test(v);
 const normalized=v=>v.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
@@ -15,9 +16,9 @@ export function taskDetailEditorChoices(before,options){
   if(!categories.includes(before.category))categories.push(before.category);
   return {assignees,categories};
 }
-export function prepareTaskDetailEdit({row,options,title,description,details,collections,requestId}={}){
+export function prepareTaskDetailEdit({row,options,title,description,details,collections,startDate,requestId}={}){
   if(!taskDetailEditorChoices(row?.details,options)||!taskDetailAssignmentAllowedV1(details,row.details,options))return {status:'invalid'};
-  const intent={taskKey:row.id,expectedRevision:row.revision,requestId,title,description,details:Object.freeze({...details})};
+  const intent={taskKey:row.id,expectedRevision:row.revision,requestId,title,description,details:Object.freeze({...details}),...(startDate===undefined?{}:{startDate})};
   if(Object.hasOwn(row,'collections')){
     if(!taskCollectionChangeAllowedV1(collections,row.collections))return {status:'invalid'};
     const extended={...intent,collections:snapshotTaskCollectionDraftV1(collections)};
@@ -31,7 +32,7 @@ export function prepareTaskDetailEdit({row,options,title,description,details,col
 // The session owner must call clear on logout, role change or editor disposal.
 export function createTaskDetailFields({group}){
   const document=group.ownerDocument;
-  let original=null,draft=null,options=null,choices=null,controls=null,collectionDraft=null,listControls=null;
+  let original=null,draft=null,options=null,choices=null,controls=null,collectionDraft=null,listControls=null,startDraft=undefined,startControl=null;
   const make=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
   function input(key,type,value){const node=make('input');node.type=type;node.id='formalTaskDetail_'+key;if(type==='checkbox')node.checked=value;else node.value=value;return node;}
   function select(key,items,value){const node=make('select');node.id='formalTaskDetail_'+key;node.required=true;
@@ -43,8 +44,8 @@ export function createTaskDetailFields({group}){
       checklist:Array.from(listControls.checklist.children,row=>({id:row.dataset.checklistId,text:row.querySelector('[data-task-collection-text]').value,done:row.querySelector('[data-task-collection-done]').checked}))};
   }
   function unmount(capture){
-    if(controls&&capture){draft=read();if(listControls)collectionDraft=readCollections();}
-    controls=null;listControls=null;group.replaceChildren();group.hidden=true;group.disabled=true;
+    if(controls&&capture){draft=read();if(listControls)collectionDraft=readCollections();if(startControl)startDraft=startControl.value;}
+    controls=null;listControls=null;startControl=null;group.replaceChildren();group.hidden=true;group.disabled=true;
   }
   function list(kind,items,limit){
     const checklist=kind==='checklist',name=checklist?'チェックリスト':'タグ';
@@ -88,6 +89,7 @@ export function createTaskDetailFields({group}){
     for(const [key,name] of Object.entries({assignee:'担当者',category:'分類',priority:'優先度',requester:'依頼者',dueDate:'期限日（日本時間）',dueTime:'期限時刻（日本時間）'})){
       const label=make('label',name);label.htmlFor=controls[key].id;group.append(label,controls[key]);
     }
+    if(startDraft!==undefined){startControl=input('startDate','date',startDraft);const label=make('label','開始日（日本時間）');label.htmlFor=startControl.id;group.append(label,startControl);}
     const pin=make('label',' 固定表示');pin.className='editor-check';pin.prepend(controls.pinned);group.append(pin);
     if(collectionDraft)listControls={tags:list('tags',collectionDraft.tags,20),checklist:list('checklist',collectionDraft.checklist,40)};
     else group.append(make('p','このタスクのタグ・チェックリストは、この編集画面では変更できません。'));
@@ -96,8 +98,8 @@ export function createTaskDetailFields({group}){
     if(!show||!ready||!draft||!choices){unmount(true);return;}
     if(!controls)mount();group.hidden=false;group.disabled=!editable;
   }
-  function clear(){unmount(false);original=null;draft=null;options=null;choices=null;collectionDraft=null;}
-  function fill(value,collections=null){clear();if(validTaskDetailFieldsV1(value)){original={...value};draft={...value};collectionDraft=validTaskCollectionsV1(collections)?structuredClone(collections):null;}}
+  function clear(){unmount(false);original=null;draft=null;options=null;choices=null;collectionDraft=null;startDraft=undefined;}
+  function fill(value,collections=null,startDate=undefined){clear();if(validTaskDetailFieldsV1(value)){startDraft=validTaskStartDateV1(startDate)?startDate:undefined;original={...value};draft={...value};collectionDraft=validTaskCollectionsV1(collections)?structuredClone(collections):null;}}
   function setOptions(value){unmount(true);choices=taskDetailEditorChoices(original,value);options=choices?{assignees:[...value.assignees],categories:[...value.categories]}:null;return Boolean(choices);}
-  return Object.freeze({fill,setOptions,render,read,readCollections,clear,hasOptions:()=>Boolean(choices),options:()=>options?{assignees:[...options.assignees],categories:[...options.categories]}:null});
+  return Object.freeze({fill,setOptions,render,read,readCollections,readStartDate:()=>startControl?startControl.value:startDraft,clear,hasOptions:()=>Boolean(choices),options:()=>options?{assignees:[...options.assignees],categories:[...options.categories]}:null});
 }
