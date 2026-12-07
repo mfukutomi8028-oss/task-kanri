@@ -1,5 +1,6 @@
 // Shared envelope index for the four existing partial-removal ledgers.
-// Keep one operation per series until repeated-removal history is supported.
+// Legacy callers retain a single-removal view; chained middle-removal evidence
+// is staged separately until the composed topology and lifecycle can consume it.
 // This is consistency checking, not authorization or a topology reviewer.
 import {createHash} from 'node:crypto';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
@@ -27,50 +28,98 @@ function boundReceipt(writes,entry){
   const intent={kind,taskKey:slot.id,expectedRevision:slot.revision-1,requestId,scope,confirmation:r.confirmation};
   return r.digest===hash([kind+'-receipt-v1',p.roomId,uid,intent,p.proofDigest]);
 }
+// Resolve order by the explicit predecessor digest, not by UID, request ID
+// or clock order. A chain is not proof that the removed topology was valid.
+function orderSeries(entries){
+  if(entries.length===1)return own(entries[0].proof,'previousProofDigest')?null:entries;
+  if(entries.some(e=>e.ledger!=='recurringMiddleRemovalsV1'))return null;
+  let first=null;const next=new Map(),digests=new Set(),removed=new Set();
+  for(const entry of entries){
+    const p=entry.proof,slot=p.removed;
+    if(digests.has(p.proofDigest)||removed.has(slot.id)||!Number.isSafeInteger(p.consumedCount)||p.consumedCount<2||p.consumedCount>499||!Number.isSafeInteger(slot.generatedCount)||slot.generatedCount<2||slot.generatedCount>p.consumedCount)return null;
+    digests.add(p.proofDigest);removed.add(slot.id);
+    if(!own(p,'previousProofDigest')){if(first)return null;first=entry;}
+    else{if(!digest(p.previousProofDigest)||next.has(p.previousProofDigest))return null;next.set(p.previousProofDigest,entry);}
+  }
+  if(!first)return null;
+  const ordered=[],visited=new Set();let current=first,priorAt=0,priorCount=0;
+  while(current){
+    const p=current.proof;
+    if(visited.has(p.proofDigest)||p.committedAt<priorAt||p.consumedCount<priorCount||p.consumedCount<ordered.length+2)return null;
+    ordered.push(current);visited.add(p.proofDigest);priorAt=p.committedAt;priorCount=p.consumedCount;current=next.get(p.proofDigest);
+  }
+  return ordered.length===entries.length?ordered:null;
+}
 // Permit precisely the selected pending candidate during pre-commit review.
 // Every other operation must already have its own bound lifecycle receipt.
 function index(ops,roomId,pending=null){
   if(!record(ops)||!safeKey(roomId)||scanStagedRoom(ops).status!=='ok')return null;
   const writes=map(ops,'taskLifecycleWrites');if(!writes)return null;
-  const roots=new Map(),locators=new Set();
+  const roots=new Map(),locators=new Map();let uncommitted=null;
   for(const ledger of Object.keys(types)){
     if(!own(ops,ledger))continue;
     const entries=ops[ledger];if(!record(entries)||!Object.keys(entries).length)return null;
     for(const [uid,requests] of Object.entries(entries)){
       if(!safeKey(uid)||!record(requests)||!Object.keys(requests).length)return null;
       for(const [requestId,proof] of Object.entries(requests)){
-        if(roots.size>=500||!safeKey(requestId)||!validEnvelope(proof,ledger,roomId,uid,requestId)||roots.has(proof.root)||locators.has(uid+'/'+requestId))return null;
-        const entry={ledger,uid,requestId,proof};
-        if(!sameLocator(pending,entry)&&!boundReceipt(writes,entry))return null;
-        roots.set(proof.root,entry);locators.add(uid+'/'+requestId);
+        if(locators.size>=500||!safeKey(requestId)||!validEnvelope(proof,ledger,roomId,uid,requestId)||locators.has(uid+'/'+requestId))return null;
+        const entry={ledger,uid,requestId,proof},receipts=map(writes,uid);
+        if(!receipts)return null;
+        if(!own(receipts,requestId)&&sameLocator(pending,entry))uncommitted=entry;
+        else if(!boundReceipt(writes,entry))return null;
+        const group=roots.get(proof.root)??[];group.push(entry);roots.set(proof.root,group);locators.set(uid+'/'+requestId,entry);
       }
     }
   }
+  // A committed partial-deletion receipt without its proof is not an empty
+  // history. In particular, dropping the last proof must not truncate a chain.
+  const kinds=new Set(Object.values(types).map(([,kind])=>kind));
+  for(const [uid,receipts] of Object.entries(writes)){
+    if(!safeKey(uid)||!record(receipts))return null;
+    for(const [op,r] of Object.entries(receipts))if(kinds.has(r?.kind)&&(!locators.has(uid+'/'+op)||!boundReceipt(writes,locators.get(uid+'/'+op))))return null;
+  }
+  for(const [root,entries] of roots){
+    const ordered=orderSeries(entries);if(!ordered||uncommitted?.proof.root===root&&!sameLocator(uncommitted,ordered.at(-1)))return null;
+    roots.set(root,ordered);
+  }
   return roots;
 }
+function appendProof(ops,ledger,proof,chained){
+  if(!own(types,ledger)||!record(proof)||!safeKey(proof.uid)||!safeKey(proof.requestId))return null;
+  const {roomId,uid,requestId}=proof,roots=index(ops,roomId);
+  if(!roots||!validEnvelope(proof,ledger,roomId,uid,requestId))return null;
+  const prior=roots.get(proof.root);
+  if(chained){
+    if(!prior||ledger!=='recurringMiddleRemovalsV1'||prior.some(e=>e.ledger!==ledger)||proof.previousProofDigest!==prior.at(-1).proof.proofDigest)return null;
+  }else if(prior||own(proof,'previousProofDigest'))return null;
+  const writes=map(map(ops,'taskLifecycleWrites'),uid);if(!writes||own(writes,requestId))return null;
+  const entries=map(ops,ledger),requests=map(entries,uid);if(!requests||own(requests,requestId))return null;
+  const candidate={...ops,[ledger]:{...entries,[uid]:{...requests,[requestId]:proof}}};
+  return index(candidate,roomId,{ledger,uid,requestId})?candidate:null;
+}
 export function appendRecurringRemovalProofV1(ops,ledger,proof){
-  try{
-    if(!own(types,ledger)||!record(proof)||!safeKey(proof.uid)||!safeKey(proof.requestId))return null;
-    const {roomId,uid,requestId}=proof,roots=index(ops,roomId);
-    if(!roots||roots.size>=500||roots.has(proof.root)||!validEnvelope(proof,ledger,roomId,uid,requestId))return null;
-    const writes=map(map(ops,'taskLifecycleWrites'),uid);if(!writes||own(writes,requestId))return null;
-    const entries=map(ops,ledger),requests=map(entries,uid);if(!requests||own(requests,requestId))return null;
-    const candidate={...ops,[ledger]:{...entries,[uid]:{...requests,[requestId]:proof}}};
-    return index(candidate,roomId,{ledger,uid,requestId})?candidate:null;
-  }catch{return null;}
+  try{return appendProof(ops,ledger,proof,false);}catch{return null;}
+}
+// Explicit draft-only append. The old builders cannot create or authorize
+// a chained removal until their historical topology reviewers are extended.
+export function appendRecurringMiddleHistoryProofV1(ops,proof){
+  try{return appendProof(ops,'recurringMiddleRemovalsV1',proof,true);}catch{return null;}
+}
+export function readRecurringRemovalHistoryV1(ops,roomId,root){
+  try{return key(root)?index(ops,roomId)?.get(root)??null:null;}catch{return null;}
 }
 export function readRecurringRemovalProofV1(ops,roomId,ledger,uid,requestId){
   try{
     if(!own(types,ledger)||!safeKey(uid)||!safeKey(requestId))return null;
     const roots=index(ops,roomId,{ledger,uid,requestId});if(!roots)return null;
-    for(const entry of roots.values())if(sameLocator({ledger,uid,requestId},entry))return entry.proof;
+    for(const group of roots.values())if(group.length===1&&sameLocator({ledger,uid,requestId},group[0]))return group[0].proof;
     return null;
   }catch{return null;}
 }
 export function locateRecurringRemovalProofV1(ops,roomId,ledger,root){
   try{
     if(!own(types,ledger)||!key(root))return null;
-    const entry=index(ops,roomId)?.get(root);
+    const group=index(ops,roomId)?.get(root),entry=group?.length===1?group[0]:null;
     return entry?.ledger===ledger?{uid:entry.uid,requestId:entry.requestId,proof:entry.proof}:null;
   }catch{return null;}
 }
