@@ -17,10 +17,16 @@ function context(snapshot){
   const user=snapshot?.currentUser;
   return snapshot?.connectionMode==='remote-online'&&isMessagingRoomId(snapshot.roomId)&&typeof user==='string'&&user.length>=1&&user.length<=64&&user.trim()===user&&!/[\u0000-\u001f\u007f]/.test(user)?JSON.stringify([snapshot.roomId,user]):null;
 }
-export function createOriginMessagingLauncher({readConfig,readBoard,connect,mount}={}){
-  if([readConfig,readBoard,connect,mount].some(fn=>typeof fn!=='function'))throw new TypeError('Messaging launch adapters required');
+export function createOriginMessagingLauncher({readConfig,readBoard,connect,mount,readIdentityKey}={}){
+  if([readConfig,readBoard,connect,mount].some(fn=>typeof fn!=='function')||(readIdentityKey!==undefined&&typeof readIdentityKey!=='function'))throw new TypeError('Messaging launch adapters required');
   let generation=0,pending=null,pendingRestoreOnly=false,handle=null,activeKey=null;
-  const key=()=>context(readBoard());
+  // Formal account mode uses a verified owner-generation key, not a name.
+  // The legacy host leaves this adapter absent and retains its current key.
+  const key=()=>{
+    const boardKey=context(readBoard());if(!boardKey)return null;
+    if(readIdentityKey===undefined)return boardKey;
+    const identity=readIdentityKey();return typeof identity==='string'&&identity?JSON.stringify([boardKey,identity]):null;
+  };
   function close(){generation++;pending=null;pendingRestoreOnly=false;const previous=handle;handle=null;activeKey=null;safeDispose(previous);}
   function open({restoreOnly=false}={}){
     const config=resolveMessagingLaunchConfig(readConfig());
