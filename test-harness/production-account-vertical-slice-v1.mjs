@@ -1,0 +1,99 @@
+// Synthetic integration only: actual browser UI, host, transport, HTTP routes
+// and trusted planners. Auth SDK and database are the two external doubles.
+// Every browser request is intercepted; no Firebase or other network access.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile,realpath} from 'node:fs/promises';
+import {resolve,relative,sep,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {Readable} from 'node:stream';
+import {createProductionSharedStatusHttpHandlerV1} from '../security/room-shared-status-http-v1.mjs';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const origin='https://board.example.invalid',api='https://api.example.invalid';
+const project='example-board',roomId='room-a';
+const prefix='/test-harness/staged-auth-ui-v580/';
+const token=uid=>'synthetic-token-'+uid+'-123456789';
+function fixture(){
+  let room={access:{members:{alice:'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
+  const copy=v=>structuredClone(v);
+  let transactions=0;
+  const service={expectedProjectId:project,now:()=>1796428800000,
+    async verifyIdToken(value,revoked){assert.equal(revoked,true);const uid=['alice','bob'].find(id=>token(id)===value);if(!uid)throw Error('Synthetic token denied');return {uid,aud:project,iss:'https://securetoken.google.com/'+project,email_verified:true,firebase:{sign_in_provider:'password'}};},
+    async readIdentityBinding(id,uid){assert.equal(id,roomId);return room.internal.identities[uid]?{role:room.access.members[uid],...copy(room.internal.identities[uid])}:null;},
+    async readBoardCollection(path,scope){const parts=path.split('/');assert.equal(parts[0],'roomsV2');assert.equal(parts[1],roomId);assert.equal(scope.roomId,roomId);assert.ok(parts[2]==='shared'&&parts.length===4||parts[2]==='personal'&&parts[3]===scope.uid&&parts.length===5);return copy(parts.slice(2).reduce((v,k)=>v?.[k],room)??null);},
+    async readScheduleSettings(scope){assert.equal(scope.roomId,roomId);return copy(room.internal.meta);},
+    async readOwnInboxSnapshot(scope){assert.equal(scope.roomId,roomId);return copy({inbox:room.personal[scope.uid]?.inbox??null,inboxArchive:room.personal[scope.uid]?.inboxArchive??null});},
+    async readRoom(id){assert.equal(id,roomId);return copy(room);},
+    async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
+  };
+  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true});
+  async function dispatch(method,path,headers,body){const request=Readable.from(body?[Buffer.from(body)]:[]);Object.assign(request,{method,url:path,headers});let response;await handler(request,{writeHead(status,headers){response={status,headers};},end(body){response.body=body??'';}});assert.ok(response);return response;}
+  async function send(uid,path,intent){const body=JSON.stringify({roomId,...(intent===undefined?{}:{intent})});const res=await dispatch('POST','/api/v1/board/'+path,{origin,authorization:'Bearer '+token(uid),'content-type':'application/json'},body);return {code:res.status,body:JSON.parse(res.body)};}
+  return {dispatch,send,state:()=>copy(room),transactions:()=>transactions};
+}
+// Explicit fake SDK: no real Auth initialization or credentials. Real browser
+// session/guard, UI and transport consume this exact SDK interface.
+const boot=`import {mountProductionFormalAccountUiV1} from './formal-production-entry-v1.mjs';
+const auth={app:{options:{projectId:'example-board'}},emulatorConfig:null,currentUser:null};
+const listeners=new Set();const emit=()=>{for(const fn of listeners)queueMicrotask(()=>{if(listeners.has(fn))fn(auth.currentUser);});};
+const sdk={browserSessionPersistence:{},browserLocalPersistence:{},onIdTokenChanged(_auth,fn){listeners.add(fn);queueMicrotask(()=>{if(listeners.has(fn))fn(auth.currentUser);});return()=>listeners.delete(fn);},async getIdTokenResult(user){if(auth.currentUser!==user)throw Error('Stale synthetic user');return {token:'synthetic-token-'+user.uid+'-123456789',signInProvider:'password',claims:{sub:user.uid,email_verified:true}};},async setPersistence(){},async signInWithEmailAndPassword(_auth,email,password){const uid=['alice','bob'].find(id=>email===id+'@example.invalid');if(!uid||password!=='Synthetic-Only!')throw Error('Synthetic credentials only');auth.currentUser={uid,isAnonymous:false};emit();return {user:auth.currentUser};},async signOut(){auth.currentUser=null;emit();}};
+const config={window,document,auth,sdk,projectId:'example-board',roomId:'room-a',apiBaseUrl:'https://api.example.invalid'};
+const mounted=mountProductionFormalAccountUiV1(config);
+let duplicateRejected=false;try{mountProductionFormalAccountUiV1(config);}catch{duplicateRejected=true;}
+window.syntheticSlice={duplicateRejected,dispose:()=>mounted.dispose()};`;
+const title='Synthetic vertical slice',edited='Synthetic edited slice';
+const create={kind:'create',requestId:'create-slice',title,description:'Keep body'};
+test('production API routes share one verified room through create, read, edit, status, delete and replay',async()=>{
+  const f=fixture(),access=await f.send('alice','access');assert.equal(access.code,200);assert.equal(access.body.session.role,'editor');
+  const made=await f.send('alice','task-lifecycle',create);assert.equal(made.code,200);const id=made.body.taskKey;assert.match(id,/^formalTask_[a-f0-9]{64}$/);assert.equal(made.body.revision,1);
+  const first=f.state();assert.deepEqual(await f.send('alice','task-lifecycle',create),{code:200,body:{status:'already-applied',taskKey:id,revision:1}});assert.deepEqual(f.state(),first);
+  const initial=await f.send('alice','read');assert.equal(initial.code,200);assert.equal(initial.body.board.tasks.find(row=>row.id===id)?.title,title);assert.deepEqual(initial.body.board.todos.map(row=>row.text),['Alice only']);
+  const edit={taskKey:id,expectedRevision:1,requestId:'edit-slice',title:edited,description:'Keep body'};
+  assert.equal((await f.send('bob','task-edit',edit)).code,403);assert.deepEqual(f.state(),first);
+  assert.deepEqual(await f.send('alice','task-edit',edit),{code:200,body:{status:'updated',taskKey:id,revision:2}});
+  assert.equal((await f.send('alice','task-edit',{...edit,requestId:'stale-slice',title:'Wrong'})).code,409);
+  assert.equal(f.state().shared.tasks[id].title,edited);
+  assert.equal((await f.send('alice','task-lifecycle',{kind:'status',requestId:'status-slice',taskKey:id,expectedRevision:2,status:'\u5b8c\u4e86',completedMemo:'Done'})).code,200);
+  assert.equal(f.state().shared.tasks[id].revision,3);assert.equal(f.state().shared.tasks[id].completedMemo,'Done');
+  const deletion={kind:'delete',requestId:'delete-slice',taskKey:id,expectedRevision:3};
+  const reviewed=await f.send('alice','task-delete-review',deletion);assert.equal(reviewed.code,200);assert.equal(reviewed.body.review.task.id,id);
+  assert.equal((await f.send('alice','task-lifecycle',deletion)).code,200);assert.equal(Object.hasOwn(f.state().shared.tasks??{},id),false);
+  const final=await f.send('bob','read');assert.equal(final.code,200);assert.equal(final.body.board.canWriteShared,false);assert.deepEqual(final.body.board.todos.map(row=>row.text),['Bob only']);assert.equal(final.body.board.tasks.some(row=>row.id===id),false);
+});
+// The sole HTML document comes from the existing preview, with only its boot
+// module swapped. Serve repository source inside the intercepted browser, not
+// via a listening server or arbitrary filesystem/network proxy.
+async function browserAsset(path){
+  if(path===prefix+'slice-boot.mjs')return {body:boot,contentType:'text/javascript'};
+  if(path===prefix+'index.html'){
+    const html=await readFile(resolve(root,path.slice(1)),'utf8');const old='<script type="module" src="./client.js"></script>';assert.equal(html.split(old).length,2);return {body:html.replace(old,'<script type="module" src="./slice-boot.mjs"></script>'),contentType:'text/html'};
+  }
+  if(!/^\/(?:security\/|test-harness\/staged-auth-ui-v580\/)[A-Za-z0-9_.-]+\.(?:mjs|js|css)$/.test(path)&&!/^\/(?:origin-[A-Za-z0-9_-]+|note-text-format-v671)\.(?:mjs|js)$/.test(path))return null;
+  const file=await realpath(resolve(root,path.slice(1))),base=await realpath(root);const rel=relative(base,file);if(rel.startsWith('..'+sep)||rel==='..'||resolve(base,rel)!==file)throw Error('Asset outside repository');
+  return {body:await readFile(file),contentType:extname(file)==='.css'?'text/css':'text/javascript'};
+}
+test('existing authenticated UI uses production transport for task lifecycle and purges private state on switch',async()=>{
+  const {chromium,expect}=await import('@playwright/test');const f=fixture(),browser=await chromium.launch({headless:true});
+  try{
+    const context=await browser.newContext({serviceWorkers:'block'}),blocked=[],errors=[];
+    await context.route('**/*',async route=>{
+      try{const req=route.request(),url=new URL(req.url());
+        if(url.origin===api&&url.pathname.startsWith('/api/v1/')&&!url.search){const res=await f.dispatch(req.method(),url.pathname,await req.allHeaders(),req.postDataBuffer());return await route.fulfill(res);}
+        if(url.origin===origin&&req.method()==='GET'&&!url.search){const asset=await browserAsset(url.pathname);if(asset)return await route.fulfill({status:200,...asset});if(url.pathname==='/favicon.ico')return await route.fulfill({status:204});}
+        blocked.push(url.origin+url.pathname);await route.abort();
+      }catch(e){errors.push(e.message);await route.abort();}
+    });
+    const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));const el=id=>page.locator('#'+id);
+    const login=async uid=>{await expect(el('authPanel')).toBeVisible();await el('formalEmail').fill(uid+'@example.invalid');await el('password').fill('Synthetic-Only!');await el('signIn').click();await expect(el('privatePanel')).toBeVisible();};
+    await page.goto(origin+prefix+'index.html');await expect.poll(()=>page.evaluate(()=>window.syntheticSlice?.duplicateRejected)).toBe(true);
+    await login('alice');await expect(el('formalTodos')).toContainText('Alice only');
+    await el('formalTaskAdd').click();await el('formalTaskFromScheduleAssignee').selectOption('Alice');await el('formalTaskFromScheduleCategory').selectOption('IT');await el('formalTaskFromScheduleStatus').selectOption('\u672a\u7740\u624b');await el('formalTaskFromSchedulePriority').selectOption('\u4e2d');await el('formalEditText').fill(title);await el('formalEditDetail').fill('Keep body');await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(title);
+    const row=Object.values(f.state().shared.tasks).find(r=>r.title===title);assert.ok(row);assert.equal(row.revision,1);
+    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskEdit').click();await expect(el('formalEditSave')).toBeEnabled();await el('formalEditText').fill(edited);await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(edited);assert.equal(f.state().shared.tasks[row.id].revision,2);
+    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskStatus').click();await el('formalEditTaskState').selectOption('\u5b8c\u4e86');await el('formalEditDetail').fill('Done');await el('formalEditSave').click();await expect(el('formalTasks')).toContainText(edited+' / \u5b8c\u4e86');assert.equal(f.state().shared.tasks[row.id].revision,3);
+    await el('formalTaskSelect').selectOption(row.id);await el('formalTaskStatus').click();await el('formalEditDelete').click();await el('formalTaskDeleteAccept').click();await expect(el('formalEditForm')).toBeHidden();await expect(el('formalTaskAdd')).toBeEnabled();await expect(el('formalTasks')).not.toContainText(edited);assert.equal(Object.hasOwn(f.state().shared.tasks??{},row.id),false);
+    await el('draft').fill('Alice unsaved draft');page.once('dialog',d=>d.accept());await el('switchAccount').click();await login('bob');await expect(el('formalTodos')).toContainText('Bob only');await expect(el('formalTodos')).not.toContainText('Alice only');await expect(el('draft')).toHaveValue('');await expect(el('formalTaskAdd')).toBeHidden();
+    await page.evaluate(()=>window.syntheticSlice.dispose());await expect(el('privatePanel')).toBeHidden();assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
+  }finally{await browser.close();}
+});

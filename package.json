@@ -21,6 +21,7 @@
     "test:production:board-read-transport:v1": "node --test test-harness/origin-production-board-read-transport-v1.test.mjs",
     "test:production:board-write-gateway:v1": "node --test test-harness/production-board-write-gateway-v1.test.mjs",
     "test:production:board-write-http:v1": "node --test test-harness/production-board-write-http-v1.test.mjs",
+    "test:production:account-slice:v1": "node --test test-harness/production-account-vertical-slice-v1.mjs",
     "test:production:board-write-transport:v1": "node --test test-harness/origin-production-board-write-transport-v1.test.mjs",
     "test:production:board-review:v1": "node --test test-harness/production-board-review-gateway-v1.test.mjs test-harness/origin-production-board-review-transport-v1.test.mjs",
     "test:production:knowledge:v1": "node --test test-harness/production-knowledge-v1.test.mjs"

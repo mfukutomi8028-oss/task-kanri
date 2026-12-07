@@ -1,0 +1,29 @@
+// Explicit candidate entry for the existing isolated formal UI. No automatic
+// SDK initialization, public registration, deployment or legacy fallback.
+import {createProductionAccountHostV1} from '../../origin-production-account-host-v1.mjs';
+import {mountFormalAccountUi} from './formal-ui.mjs';
+const documents=new WeakSet(),authInstances=new WeakSet();
+
+export function mountProductionFormalAccountUiV1(config){
+  const {window,document,auth}=config??{};
+  if(!window||!document||document.defaultView!==window||!auth)throw new TypeError('Dedicated formal UI host required');
+  if(documents.has(document)||authInstances.has(auth))throw new Error('Formal account UI already owned');
+  const host=createProductionAccountHostV1(config);
+  // The existing UI creates DOM controls and owns a session. A document is
+  // single-use even after disposal; replace it rather than stacking controls.
+  documents.add(document);authInstances.add(auth);
+  let mounted;
+  try{mounted=mountFormalAccountUi({...host,document,window});}
+  catch(error){
+    // A partially mounted UI must never be reused. Detach interactive/private
+    // panels; keep this document and Auth instance reserved until reload.
+    for(const id of ['privatePanel','authPanel','offlinePanel','verificationPanel'])document.getElementById(id)?.remove();
+    const status=document.getElementById('status');if(status){status.textContent='認証画面を開始できませんでした。画面を再読み込みしてください。';status.dataset.level='error';}
+    throw error;
+  }
+  let disposal;
+  return Object.freeze({refresh:()=>mounted.refresh(),dispose(){
+    if(!disposal)disposal=Promise.resolve().then(()=>mounted.dispose()).then(()=>{authInstances.delete(auth);});
+    return disposal;
+  }});
+}
