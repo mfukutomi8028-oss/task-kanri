@@ -183,6 +183,14 @@
               </div>
               <p class="hint">独立した予定と確認済みの関連予定を編集できます。関連付け済み・繰り返し予定の削除は対象外です。</p>
             </div>
+            <div id="formalMemoActions" hidden>
+              <label for="formalMemoSelect">共有業務メモ</label>
+              <select id="formalMemoSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalMemoEdit" type="button" class="secondary" disabled>メモを編集</button>
+                <button id="formalMemoAdd" type="button" class="text-button" disabled>メモを作成</button>
+              </div>
+            </div>
             <label for="formalTodoSelect">本人のToDo</label>
             <select id="formalTodoSelect" disabled></select>
             <div class="actions editor-actions">
@@ -222,6 +230,13 @@
                 <textarea id="formalScheduleBatchDates" rows="4" maxlength="6000" placeholder="2027-01-02&#10;2027-01-05" disabled></textarea>
                 <p class="hint">YYYY-MM-DD形式で改行して入力（最大200日）。新規予定で空欄の場合は通常登録です。指定日の開始時刻・所要時間を引き継ぎます。</p>
               </div>
+              <fieldset id="formalMemoFields" hidden disabled>
+                <legend>業務メモの設定</legend>
+                <label for="formalMemoCategory">分類</label><select id="formalMemoCategory" required></select>
+                <label for="formalMemoTags">タグ（12件以内、読点またはカンマ区切り）</label><input id="formalMemoTags" maxlength="1600">
+                <label for="formalMemoColor">用紙色</label><select id="formalMemoColor" required></select>
+                <label for="formalMemoPinned"><input id="formalMemoPinned" type="checkbox">固定表示</label>
+              </fieldset>
               <fieldset id="formalScheduleTaskFields" hidden disabled></fieldset>
               <fieldset id="formalTaskDetailFields" hidden disabled></fieldset>
               <fieldset id="formalKnowledgeFields" hidden disabled aria-label="ナレッジの入力項目"></fieldset>

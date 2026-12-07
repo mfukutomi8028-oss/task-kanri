@@ -134,3 +134,19 @@ test('authenticated HTTP schedule copy and multiple-date creation share the exis
   assert.equal((await f.send('alice','schedule-write',{...draft,confirmation:draftReview.body.review.confirmation})).body.count,2);
   const board=await f.send('alice','read');assert.equal(board.code,200);assert.equal(board.body.board.schedules.length,5);
 });
+
+test('authenticated business memo route saves rich content and permits viewer read but not write',async()=>{
+  const f=fixture(),values={title:'Procedure',body:'Check equipment',category:'\u624b\u9806',tags:['IT'],pinned:true,paperColor:'mint',bodyFormat:{text:'Check equipment',runs:[{start:0,end:5,flags:3,color:'blue'}]}};
+  const create={kind:'create',requestId:'memo-create',values};
+  const created=await f.send('alice','memo-write',create);assert.equal(created.code,200);const id=created.body.memoId;
+  const board=await f.send('alice','read');assert.equal(board.code,200);assert.equal(board.body.board.businessMemoWriteAvailable,true);assert.deepEqual(board.body.board.businessMemos[0],{id,title:values.title,revision:1,values});
+  const viewer=await f.send('bob','read');assert.equal(viewer.code,200);assert.equal(Object.hasOwn(viewer.body.board,'businessMemoWriteAvailable'),false);assert.deepEqual(viewer.body.board.businessMemos[0],{id,title:values.title,revision:1,values});
+  const edit={kind:'update',requestId:'memo-edit',memoId:id,expectedRevision:1,values:{...values,paperColor:'sky'}},before=f.state();
+  assert.equal((await f.send('bob','memo-write',edit)).code,403);assert.deepEqual(f.state(),before);
+  assert.equal((await f.send('alice','memo-write',edit)).code,200);const saved=f.state();assert.equal(saved.shared.businessMemos[id].updatedAt,before.shared.businessMemos[id].updatedAt);assert.deepEqual(saved.shared.businessMemos[id].bodyFormat,values.bodyFormat);
+  assert.equal((await f.send('alice','memo-write',edit)).body.status,'already-applied');assert.deepEqual(f.state(),saved);
+  assert.equal((await f.send('alice','memo-write',{...edit,requestId:'stale'})).code,409);
+  const remove={kind:'delete',requestId:'memo-delete',memoId:id,expectedRevision:2};
+  assert.equal((await f.send('alice','memo-write',remove)).code,200);assert.equal(Object.hasOwn(f.state().shared.businessMemos??{},id),false);
+  assert.equal((await f.send('alice','memo-write',remove)).body.status,'already-applied');
+});

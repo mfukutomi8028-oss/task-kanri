@@ -10,6 +10,7 @@ import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
 import {projectStagedScheduleEditor} from './staged-schedule-write.mjs';
+import {projectBusinessMemoV1} from './business-memo-wire-v1.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from './staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
 const json=(code,body)=>({code,body});
@@ -115,7 +116,7 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
     return {...row,...projectTaskStatusFields(item.status,lifecycleStatus),...(details?{details}:{}),...(collections?{collections}:{}),...(commentPreview?{commentPreview}:{})};
   });
   const knowledge=projectRows(rawKnowledge,titled);
-  const businessMemos=projectRows(rawMemos,titled);
+  const businessMemos=projectRows(rawMemos,(id,item)=>taskDetailsAvailable===true?projectBusinessMemoV1(item,id)??titled(id,item):titled(id,item));
   const validDateTime=value=>validText(value,64)&&Number.isFinite(Date.parse(value));
   const schedules=projectRows(rawSchedules,(id,item)=>{
     if(!validDateTime(item.startAt)||!validDateTime(item.endAt))throw Error('Invalid schedule time');
@@ -218,5 +219,5 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }
