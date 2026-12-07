@@ -35,11 +35,56 @@ Cross-cutting: current server projections have bounded collection/field limits a
 - Existing loopback preview entry is intentionally left unchanged until integrated verification. It remains a distinct isolated harness, not an alternative production login. The eventual production host must own one session controller per Auth instance, and dispose and purge on replacement; it must not load legacy app.js alongside protected board content.
 - The environment unit tests failed 0/4 before implementation and passed 4/4 after implementation (synthetic browser EventTarget, storage handles and timers). Node syntax checks passed for the two new modules and test. Run `node --test test-harness/browser-account-host-environment-v1.test.mjs`. Full repository checkout was unavailable (GitHub DNS resolution failure); actual Auth SDK, guard/transport composition, UI and integrated runtime were not executed. Independent review remains pending. No regression or Actions execution.
 
-## Ordered next engineering work
+## Release-first engineering sequence (approved 2026-12-07 JST)
 
-1. Expand reviewed task field detail and ordinary task editor/create contracts while preserving immutable history, revision, UID permissions, recurrence restrictions and strict ACK. Reuse the current trusted planners; do not accept arbitrary field paths. Add new focused contract tests, then integrate transport.
-2. Add recurrence, bulk/duplicate/templates, schedule copy and activity as separately reviewed command families, with atomic impact/revision checks where needed. Address memo/start, inbox/reminder/archive and metadata management. Link existing messaging identity and personal-device behaviors without leaking data across accounts.
-3. Connect the existing Origin presentation to the production host using an explicit trusted configuration and reviewed server projections. Maintain the legacy public entry until the replacement has feature parity and authenticated data coverage. No parallel direct-RTDB writes or automatic fallback. Validate all event handlers and lifecycle cleanup, draft handling and scoped layout preferences.
-4. At the approved release gate, run targeted integration, then required regression/security review, real Rules and UID verification, independent backup/restore, migration dry run, legacy-write shutdown, rollback and PC/iPhone smoke. Follow the separate data inventory and production rollout documents; no billing change, deployment or live data access in this checkpoint.
+The owner approved prioritizing the coordinated authenticated release over completing every isolated feature expansion first. This section supersedes the earlier engineering order, not the feature-parity requirement or production gates. Baseline: Draft #1066 at `290af9b193b4222fd27b1518480ffa0ff0f9e5ad`. Do not infer overall release readiness from the number of draft modules or locally passing helper tests.
 
-**Release decision:** NO_GO; public entry, main and production remain unchanged. This matrix is a release checklist, not permission to remove functionality or approve migration.
+### Current evidence and priorities
+
+The table above is a baseline inventory, not a live progress meter. Since that baseline, the draft contains detailed creation/detail/collection editors, custom status, task activity/thread replies, mentions/notification/inbox candidates, and ordinary and recurring lifecycle candidates. Their respective checkpoint documents distinguish focused execution from unexecuted gateway/UI integrations. In particular:
+
+- Auth/session, role guards, runtime-neutral Admin adapter, HTTP gateways and browser transport exist as candidates; they are not a running production service or connected public app.
+- The single-removal and repeated-interior recurrence drafts preserve original identifiers, counts and receipts. Mixed deletion scopes, rule changes after a partial deletion, dependency treatment, persistence and end-to-end authorization remain unresolved. The scope checkpoint records the exact constraints. Do not expose isolated helpers as a public write capability.
+- Migration is source inventory and synthetic projection evidence, not an actual production audit or restore rehearsal.
+
+Use the following states for each feature family: absent, isolated candidate, integrated in non-production, verified for migration/cutover, released. A source-only connection is not an integrated pass. Record the exact files, commit, evidence and outstanding blocker when advancing a state. Report overall milestone movement at meaningful boundaries, rather than treating each helper as a release increment.
+
+### M1 — One complete authenticated vertical slice (highest engineering priority)
+
+- [ ] Inventory the actual route/contract registrations and opt-in flags in `security/room-shared-status-http-v1.mjs`, `security/firebase-admin-room-service-v1.mjs`, `security/production-board-read-v1.mjs`, `security/production-board-write-gateway-v1.mjs`, `origin-production-shared-status-transport-v1.mjs`, `origin-production-account-host-v1.mjs` and the existing `test-harness/staged-auth-ui-v580/formal-preview-http.mjs`. Compare against existing formal UI callbacks; identify which implemented ordinary-task routes are unreachable.
+- [ ] Compose login/session, scoped board read and ordinary task create/detail/edit/status/delete using the existing contracts, host adapters and UI in a single isolated, synthetic-data integration path. Use the existing verified Auth and current editor/admin checks; preserve existing same-request-ID retry and account-generation fencing. No legacy display-name or direct-RTDB fallback. Do not duplicate the existing editors, transport or trusted planners.
+- [ ] Prepare and perform only new-slice minimum functional checks: approved editor can create/read/update/delete a synthetic task; viewer cannot write; stale revision cannot overwrite; same-ID retry does not duplicate; account switch purges old data/drafts and fences obsolete responses. Use the existing HTTP harness and targeted test files, including `test-harness/production-board-write-http-v1.test.mjs` and `test-harness/formal-preview-http.test.mjs`, adding narrowly scoped new cases rather than running the old suite. Full repository retrieval and actual Emulator/host availability must be recorded. If integration cannot be executed in the current environment, mark it unverified and proceed with other safe implementation; do not claim it passed.
+
+Exit: one end-to-end non-production path with the existing authentication, board view and actual ordinary task persistence connected and evidence recorded, or an explicit environment blocker with the precise missing execution steps. Unverified integration is not permission to release.
+
+### M2 — Broad existing-feature parity through integrated feature slices
+
+- [ ] Connect already-built task detail, tags/checklist, activity/comment/reply, mentions, inbox/read/archive and custom status candidates to the same host and actual UI. Fill missing edit/delete/reaction and notification behavior using approved ownership and retained audit evidence. Do not repeatedly build isolated variants while the common host path remains disconnected.
+- [ ] Cover existing high-frequency actions: task duplication/templates/bulk and schedule copy/multiple dates. Audit existing `app.js` and `origin-modern-v372.js` handlers first; reuse validated creation/mutation planners, reviewed selection/impact, idempotency, atomic revisions, and existing UI. Verify the newly implemented path using synthetic records and exact action-specific cases.
+- [ ] Cover business memo/start, knowledge links, personal ToDo/sticky, inbox/reminders/archive, categories/users/admin metadata, and preference/search/layout flows. Preserve own-private versus shared boundaries and all current functionality. Record each family as an integrated slice or explicit unresolved blocker.
+- [ ] Integrate existing messaging through verified UID-to-approved-person/device mapping without duplicate person IDs, preserving existing threads, attachments, drafts and interactions. Existing Supabase and device identity data remain separate from the RTDB projector.
+- [ ] Close the recurrence parity blockers in one consolidated slice: existing three deletion scopes, mixed/repeated operations, rule editing, generation counts, start/reservation behavior and dependencies. Use the already staged modules as source evidence; prefer one authoritative recurrence lifecycle/dispatch and coherent history rather than extending four unrelated routes indefinitely. Review the old public recurrence semantics and safely consolidate before enabling capability. The current recurring-scope plan remains the detailed blocker list.
+
+Ordering within M2: choose the most valuable reachable existing workflows and smallest safe end-to-end slice; avoid speculative extra features, cosmetic polish, exhaustive helper variants or repeated refactors while whole feature families remain disconnected. Existing user-visible semantics, data integrity, security and correctness are mandatory, not discretionary polish.
+
+Exit: every existing feature family in the inventory has a compatible authenticated path; unresolved actual behavior blocks cutover rather than silently disabling or removing it.
+
+### M3 — Deployment and migration preparation (parallel safe preparation)
+
+- [ ] Reconcile actual backend/runtime options, cost and owner/operator decision against `2026-12-05-origin-shared-status-production-rollout.md`. Prefer no new paid service if feasible; no billing-plan change or paid deployment without explicit owner authorization.
+- [ ] Prepare the production inventory, identity mapping, actual Rules read-only inspection plan, backup/restore and cutover/rollback scripts/procedures following `2026-12-05-origin-production-data-inventory.md`. Perform synthetic round-trip/restore work where safe and permitted; distinguish unknown real data from synthetic examples. No live access, data mutation or production settings change is authorized by this engineering plan.
+- [ ] Complete real Origin presentation/host wiring against scoped server projections; isolate the legacy public app until all mandatory functionality is covered. No mixed legacy `rooms` and authenticated `roomsV2` writes, public Admin credentials or automatic fallback.
+
+Exit: production runtime/cost accepted, actual identity/data inventory and independent recoverability proven, and coordinated rollout plan ready. Production connection and migration authorization are separate from code preparation.
+
+### M4 — Release gate and coordinated cutover
+
+- [ ] Apply all mandatory gates in the production rollout and data-inventory plans: actual Auth/Rules/server integration, authorization boundary review, data preservation, approved identity mapping, verified backup/restore, legacy-write shutdown, cache/version handling, PC/iPhone smoke, rollback and operator/cutover approval.
+- [ ] Until 2026-12-31 JST inclusive, omit old-suite/partial regression runs and automatic Actions regression dispatch per owner policy; run only indispensable new-feature/safety-critical checks. If an indispensable deployment check cannot be executed, keep NO_GO. From 2027-01-01 JST, run required regression at the appropriate major release gate. Never mark a skipped or unavailable check passed.
+- [ ] Only when all release blockers are resolved and required approvals/checks are recorded, deploy the coordinated release and confirm actual endpoint, served UI version, commit, scoped writes and rollback readiness. The draft branch or PR alone is not a public release.
+
+### Execution and reporting rule
+
+Proceed autonomously across approved safe work in dependency order, prioritizing vertical slices and meaningful release milestones. Record current SHA, implemented versus verified work, actual failed commands and remaining blockers at each checkpoint; no artificial approval stop between ordinary development steps. Ask the owner only for material changes, cost, production actions or otherwise unavoidable blockers. If the environment prevents integrated execution, keep the candidate closed, record the blocker and continue safe source/implementation work rather than accumulating increasingly narrow recurrence extensions.
+
+**Release decision:** NO_GO; public entry, main and production remain unchanged. The new ordering does not waive any release gate.

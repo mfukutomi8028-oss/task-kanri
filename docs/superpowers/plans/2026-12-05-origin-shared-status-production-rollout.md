@@ -119,3 +119,7 @@ Added four opt-in read-only review routes with matching browser callbacks and sh
 ## Knowledge and mixed deletion checkpoint (2026-12-05)
 
 Added the four opt-in authenticated knowledge/mixed deletion contracts with corresponding browser methods, exact ACK and immutable review binding. New synthetic gateway/transport tests: 11/11 passed. Actual HTTP/planner/Emulator integration and independent review remain pending. Next engineering step: audit the remaining public Origin app feature inventory against the authenticated candidate, then build the complete host/session integration without legacy/direct-write fallback. No production migration, deployment or billing authorization; rollout remains NO_GO.
+
+## Release-first engineering order (2026-12-07 JST)
+
+Use the revised [authenticated feature parity sequence](2026-12-05-origin-authenticated-feature-parity.md#release-first-engineering-sequence-approved-2026-12-07-jst): first connect an isolated authenticated ordinary-task vertical slice; then integrate existing feature families, prepare migration and runtime decisions, and complete the release gates. Avoid isolated implementation churn; no existing behavior may be dropped to expedite release. The four production gates above remain authoritative. No hosting/billing change, live access, migration, Rules deployment, main merge or production deployment is authorized by this priority decision.
