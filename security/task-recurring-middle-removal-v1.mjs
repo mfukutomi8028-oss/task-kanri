@@ -2,6 +2,7 @@
 // Caller MUST verify the original series, authorization and dependencies first.
 // This is not a persisted receipt format or a general post-removal series reviewer.
 import {createHash} from 'node:crypto';
+import {appendRecurringRemovalProofV1,readRecurringRemovalProofV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {survivorProof,reviewStatusHistory} from './task-recurring-survivor-history-v1.mjs';
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
@@ -42,7 +43,7 @@ function collectEdges(writes,ids,removed,tasks){
 export function buildRecurringMiddleRemovalV1(room,series,topology,actor){
   try{
     const tasks=room?.shared?.tasks,ops=room?.operations,writes=ops?.taskLifecycleWrites,ids=series?.ids,root=series?.root;
-    if(!record(tasks)||!record(ops)||!record(writes)||own(ops,'recurringMiddleRemovalsV1')||!Array.isArray(ids)||ids.length<3||ids.length>500||ids[0]!==root||!ids.every(key)||new Set(ids).size!==ids.length||!record(topology)||topology.root!==root||topology.mode!=='keep-existing'||topology.replacement!==null||topology.requiresRootProof!==false||!Array.isArray(topology.removed)||topology.removed.length!==1)return null;
+    if(!record(tasks)||!record(ops)||!record(writes)||!Array.isArray(ids)||ids.length<3||ids.length>500||ids[0]!==root||!ids.every(key)||new Set(ids).size!==ids.length||!record(topology)||topology.root!==root||topology.mode!=='keep-existing'||topology.replacement!==null||topology.requiresRootProof!==false||!Array.isArray(topology.removed)||topology.removed.length!==1)return null;
     if(!record(actor)||!key(actor.uid)||!key(actor.roomId)||!key(actor.requestId)||!['editor','admin'].includes(actor.role)||!stamp(actor.now)||typeof actor.displayName!=='string'||!actor.displayName||actor.displayName.length>64||own(writes[actor.uid]??{},actor.requestId))return null;
     const removed=topology.removed[0],index=ids.indexOf(removed?.id);
     if(index<=0||index>=ids.length-1||!exact(removed,['id','revision','parentId','nextId','occurrenceDate','generatedCount'])||removed.parentId!==ids[index-1]||removed.nextId!==ids[index+1]||topology.consumedCount!==ids.length-1||!isDeepStrictEqual(topology.survivorIds,ids.filter(id=>id!==removed.id)))return null;
@@ -65,7 +66,8 @@ export function buildRecurringMiddleRemovalV1(room,series,topology,actor){
     // Keep only structural evidence and digests, not deleted task text.
     const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,removed:{...removed},consumedCount:topology.consumedCount,edges,survivors:topology.survivorIds.map(id=>survivorProof(nextTasks[id]))};
     const proof={...body,proofDigest:hash(['recurring-middle-removal-v1',body])};
-    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:{...tombstones,[removed.id]:removed.revision},recurringMiddleRemovalsV1:{[actor.uid]:{[actor.requestId]:proof}}}};
+    const nextOps=appendRecurringRemovalProofV1(ops,'recurringMiddleRemovalsV1',proof);if(!nextOps)return null;
+    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...nextOps,taskLifecycleTombstones:{...tombstones,[removed.id]:removed.revision}}};
     return reviewRecurringMiddleRemovalV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
@@ -76,7 +78,7 @@ export function reviewRecurringMiddleRemovalHistoryV1(room,roomId,uid,requestId)
 function reviewRemoval(room,roomId,uid,requestId,allowStatusHistory){
   try{
     if(!key(roomId)||!key(uid)||!key(requestId))return false;
-    const ops=room?.operations,tasks=room?.shared?.tasks,proof=ops?.recurringMiddleRemovalsV1?.[uid]?.[requestId],writes=ops?.taskLifecycleWrites,tombstones=ops?.taskLifecycleTombstones;
+    const ops=room?.operations,tasks=room?.shared?.tasks,proof=readRecurringRemovalProofV1(ops,roomId,'recurringMiddleRemovalsV1',uid,requestId),writes=ops?.taskLifecycleWrites,tombstones=ops?.taskLifecycleTombstones;
     if(!record(tasks)||!record(writes)||!record(tombstones)||!exact(proof,['version','roomId','uid','requestId','committedAt','root','removed','consumedCount','edges','survivors','proofDigest'])||proof.version!==1||proof.roomId!==roomId||proof.uid!==uid||proof.requestId!==requestId||!stamp(proof.committedAt)||!key(proof.root))return false;
     const {proofDigest,...body}=proof;if(!digest(proofDigest)||proofDigest!==hash(['recurring-middle-removal-v1',body]))return false;
     const {removed,edges,survivors,root,consumedCount}=proof;

@@ -135,8 +135,8 @@ function reviewSeries(room,selected,roomId,locator){
       if(stopped.root!==root||!stopped.removed.every(slot=>reviewedTaskRecurrenceV1({...source,id:slot.id,recurrenceRule:{...source.recurrenceRule,occurrenceDate:slot.occurrenceDate,generatedCount:slot.generatedCount}})))return null;
     }else if(locator){
       const {uid,requestId}=locator,ledger=ops.recurringMiddleRemovalsV1;
-      // The current unpersisted proof format supports exactly one removal.
-      if(!exact(ledger,[uid])||!exact(ledger[uid],[requestId])||!reviewRecurringMiddleRemovalHistoryV1(room,roomId,uid,requestId))return null;
+      // The history reviewer permits one removal per series, not per room.
+      if(!reviewRecurringMiddleRemovalHistoryV1(room,roomId,uid,requestId))return null;
       removal=ledger[uid][requestId];removed=removal.removed;
       if(removal.root!==root||!removed.occurrenceDate||removed.id!==childKey(root,removed.occurrenceDate)||!reviewedTaskRecurrenceV1({...source,id:removed.id,recurrenceRule:{...source.recurrenceRule,occurrenceDate:removed.occurrenceDate,generatedCount:removed.generatedCount}}))return null;
     }

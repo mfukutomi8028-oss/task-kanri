@@ -2,6 +2,7 @@
 // series. The caller establishes current authority and verifies the source.
 // A stop proof preserves history; it is not itself a write authorization.
 import {createHash} from 'node:crypto';
+import {appendRecurringRemovalProofV1,readRecurringRemovalProofV1,isRecurringRemovalProofPathV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
@@ -19,7 +20,7 @@ const historyId=(uid,op)=>'taskAction_'+hash([uid,op]);
 const event=(row,uid,op,at)=>Array.isArray(row?.history)&&row.history.filter(e=>e?.id===historyId(uid,op)).length===1?row.history.find(e=>e.id===historyId(uid,op)&&e.createdAt===at&&typeof e.author==='string'&&e.author&&typeof e.text==='string'):null;
 const message='Recurring series stopped; subsequent occurrences removed.';
 const receiptKeys=['kind','taskKey','revision','digest','authorUid','committedAt','successorId','successorDate'];
-const ledgers=new Set(['taskLifecycleWrites','taskLifecycleTombstones','taskEdits','recurringStoppedSuffixV1']);
+const ledgers=new Set(['taskLifecycleWrites','taskLifecycleTombstones','taskEdits']);
 function suffixEdges(writes,removed,stopAfterId,at){
   if(!record(writes))return null;
   const targets=new Set(removed.map(s=>s.id)),parents=new Map(removed.map(s=>[s.parentId,s])),found=new Map();
@@ -37,9 +38,9 @@ function suffixEdges(writes,removed,stopAfterId,at){
   if(found.size!==removed.length)return null;
   return removed.map(s=>found.get(s.parentId));
 }
-const hasRemovedReference=(room,removed)=>{
+const hasRemovedReference=(room,removed,uid,requestId)=>{
   const ids=new Set(removed.map(s=>s.id)),long=[...ids].filter(id=>id.length>=32);
-  const scan=scanStagedRoom(room,(value,path)=>!(path[0]==='operations'&&ledgers.has(path[1]))&&typeof value==='string'&&(ids.has(value)||long.some(id=>value.includes(id))));
+  const scan=scanStagedRoom(room,(value,path)=>!(path[0]==='operations'&&ledgers.has(path[1]))&&!isRecurringRemovalProofPathV1(path,'recurringStoppedSuffixV1',uid,requestId)&&typeof value==='string'&&(ids.has(value)||long.some(id=>value.includes(id))));
   return scan.status!=='ok'||scan.found;
 };
 export function buildRecurringStoppedSuffixV1(room,series,selected,actor){
@@ -48,7 +49,7 @@ export function buildRecurringStoppedSuffixV1(room,series,selected,actor){
     const topology=planRecurringRemovalProofV1(room,series,selected,'following');
     if(!topology||!topology.stopAfterId||topology.requiresRootProof)return null;
     const {root,removed,survivorIds,consumedCount,stopAfterId}=topology,tasks=room.shared.tasks,ops=room.operations,writes=ops.taskLifecycleWrites;
-    if(!record(writes)||own(ops,'recurringStoppedSuffixV1')||own(ops,'recurringMiddleRemovalsV1')||own(writes[actor.uid]??{},actor.requestId))return null;
+    if(!record(writes)||own(writes[actor.uid]??{},actor.requestId))return null;
     const starts=room.shared.taskStarts??{},tombstones=ops.taskLifecycleTombstones??{};
     if(!record(starts)||!record(tombstones)||removed.some(s=>own(starts,s.id)||tasks[s.id].knowledgeId))return null;
     const edges=suffixEdges(writes,removed,stopAfterId,actor.now);if(!edges)return null;
@@ -64,7 +65,8 @@ export function buildRecurringStoppedSuffixV1(room,series,selected,actor){
     const nextTombstones={...tombstones};for(const s of removed){delete nextTasks[s.id];nextTombstones[s.id]=s.revision;}
     const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,stopAfterId,consumedCount,removed,edges,survivors:survivorIds.map(id=>survivorProof(nextTasks[id]))};
     const proof={...body,proofDigest:hash(['recurring-stopped-suffix-v1',body])};
-    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:nextTombstones,recurringStoppedSuffixV1:{[actor.uid]:{[actor.requestId]:proof}}}};
+    const nextOps=appendRecurringRemovalProofV1(ops,'recurringStoppedSuffixV1',proof);if(!nextOps)return null;
+    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...nextOps,taskLifecycleTombstones:nextTombstones}};
     return reviewRecurringStoppedSuffixV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
@@ -75,9 +77,9 @@ export function reviewRecurringStoppedSuffixHistoryV1(room,roomId,uid,requestId)
 function reviewStopped(room,roomId,uid,requestId,historical){
   try{
     if(!safeKey(roomId)||!safeKey(uid)||!safeKey(requestId)||scanStagedRoom(room).status!=='ok')return false;
-    const ops=room?.operations,tasks=room?.shared?.tasks,ledger=ops?.recurringStoppedSuffixV1,tombstones=ops?.taskLifecycleTombstones;
-    if(!record(ops)||!record(tasks)||!record(tombstones)||own(ops,'recurringMiddleRemovalsV1')||!exact(ledger,[uid])||!exact(ledger[uid],[requestId]))return false;
-    const proof=ledger[uid][requestId];
+    const ops=room?.operations,tasks=room?.shared?.tasks,tombstones=ops?.taskLifecycleTombstones;
+    if(!record(ops)||!record(tasks)||!record(tombstones))return false;
+    const proof=readRecurringRemovalProofV1(ops,roomId,'recurringStoppedSuffixV1',uid,requestId);
     if(!exact(proof,['version','roomId','uid','requestId','committedAt','root','stopAfterId','consumedCount','removed','edges','survivors','proofDigest'])||proof.version!==1||proof.roomId!==roomId||proof.uid!==uid||proof.requestId!==requestId||!stamp(proof.committedAt)||!key(proof.root)||!digest(proof.proofDigest))return false;
     const {proofDigest,...body}=proof;if(hash(['recurring-stopped-suffix-v1',body])!==proofDigest)return false;
     const {root,stopAfterId,consumedCount,removed,survivors,edges,committedAt}=proof;
@@ -103,6 +105,6 @@ function reviewStopped(room,roomId,uid,requestId,historical){
     for(let j=1;j<verified.length;j++){const e=verified[j],r=ops.taskLifecycleWrites[e.uid][e.op];if(r.revision>=removed[j-1].revision||r.committedAt<prior)return false;prior=r.committedAt;}
     const live=new Set(survivors.map(s=>s.id)),historicalIds=new Set(ids);
     for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||historicalIds.has(row.recurringParentId)||historicalIds.has(row.nextRecurringTaskId)))return false;
-    return !hasRemovedReference(room,removed);
+    return !hasRemovedReference(room,removed,uid,requestId);
   }catch{return false;}
 }

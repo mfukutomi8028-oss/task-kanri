@@ -2,6 +2,7 @@
 // The caller must establish current authority and review the original series.
 // Digests preserve consistency, not authorization. No persisted writes here.
 import {createHash} from 'node:crypto';
+import {appendRecurringRemovalProofV1,readRecurringRemovalProofV1,locateRecurringRemovalProofV1,isRecurringRemovalProofPathV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
@@ -22,19 +23,18 @@ const historyId=(uid,op)=>'taskAction_'+hash([uid,op]);
 const event=(row,uid,op,at)=>Array.isArray(row?.history)&&row.history.filter(e=>e?.id===historyId(uid,op)).length===1?row.history.find(e=>e.id===historyId(uid,op)&&e.createdAt===at&&typeof e.author==='string'&&e.author&&typeof e.text==='string'):null;
 const message='Original recurring task removed; existing series identity retained.';
 const proofKey='recurringRootRemovalsV1';
-const historicalLedgers=new Set(['taskLifecycleWrites','taskLifecycleTombstones','taskEdits',proofKey]);
-const competing=ops=>['recurringMiddleRemovalsV1','recurringStoppedSuffixV1','recurringTailSkipsV1'].some(k=>own(ops,k));
+const historicalLedgers=new Set(['taskLifecycleWrites','taskLifecycleTombstones','taskEdits']);
 const receiptKeys=['kind','taskKey','revision','digest','authorUid','committedAt'];
 const validReceipt=(r,uid,extra)=>exact(r,[...receiptKeys,...extra])&&r.authorUid===uid&&revision(r.revision)&&digest(r.digest)&&stamp(r.committedAt);
 const ruleDigest=row=>{const {seriesId,occurrenceDate,generatedCount,...rule}=row.recurrenceRule;return hash([row.recurrence,rule]);};
 // The original root identity is still embedded in descendant IDs. Exempt
 // only the already reviewed live series' exact structural values and keys.
-function noExternalRootReference(room,root,ids){
+function noExternalRootReference(room,root,ids,uid,requestId){
   const live=new Set(ids),tasks=room.shared.tasks;
   const scan=scanStagedRoom(room,(value,path)=>{
     if(typeof value!=='string'||!(value===root||value.includes(root)))return false;
     const [a,b,c,d,e]=path;
-    if(a==='operations'&&historicalLedgers.has(b))return false;
+    if(a==='operations'&&historicalLedgers.has(b)||isRecurringRemovalProofPathV1(path,proofKey,uid,requestId))return false;
     if(a==='shared'&&b==='tasks'&&live.has(c)){
       const row=tasks[c];
       if(path.length===3&&value===c)return false;
@@ -101,7 +101,7 @@ export function buildRecurringRootRemovalV1(room,series,selected,actor){
     // Exhaustion remains the existing full-series deletion path.
     if(!topology||!['keep-existing','replace-tail'].includes(topology.mode)||!topology.requiresRootProof)return null;
     const {root,survivorIds,consumedCount}=topology,removed=topology.removed[0],tasks=room.shared.tasks,ops=room.operations,source=tasks[root],first=tasks[survivorIds[0]];
-    if(competing(ops)||own(ops,proofKey)||!record(ops.taskLifecycleWrites)||own(ops.taskLifecycleWrites[actor.uid]??{},actor.requestId)||!stamp(source.createdAt)||source.createdAt>actor.now||source.knowledgeId||own(room.shared.taskStarts??{},root))return null;
+    if(!record(ops.taskLifecycleWrites)||own(ops.taskLifecycleWrites[actor.uid]??{},actor.requestId)||!stamp(source.createdAt)||source.createdAt>actor.now||source.knowledgeId||own(room.shared.taskStarts??{},root))return null;
     const config=ruleDigest(source);if(!survivorIds.every(id=>ruleDigest(tasks[id])===config))return null;
     const evidence=originalEvidence(room,root,survivorIds,source.revision,source.createdAt,actor.now,{roomId:actor.roomId,source});if(!evidence)return null;
     const nextTasks={...tasks};let replacement=null;
@@ -119,7 +119,8 @@ export function buildRecurringRootRemovalV1(room,series,selected,actor){
     delete nextTasks[root];
     const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,removed,rootCreatedAt:source.createdAt,ruleDigest:config,consumedCount,...evidence,survivors:survivorIds.map(id=>survivorProof(nextTasks[id])),replacement};
     const proof={...body,proofDigest:hash(['recurring-root-removal-v1',body])};
-    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:{...(ops.taskLifecycleTombstones??{}),[root]:removed.revision},[proofKey]:{[actor.uid]:{[actor.requestId]:proof}}}};
+    const nextOps=appendRecurringRemovalProofV1(ops,proofKey,proof);if(!nextOps)return null;
+    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...nextOps,taskLifecycleTombstones:{...(ops.taskLifecycleTombstones??{}),[root]:removed.revision}}};
     return reviewRecurringRootRemovalV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
@@ -131,9 +132,9 @@ export function reviewRecurringRootRemovalHistoryV1(room,roomId,uid,requestId){r
 function reviewRoot(room,roomId,uid,requestId,historical){
   try{
     if(!safeKey(roomId)||!safeKey(uid)||!safeKey(requestId)||scanStagedRoom(room).status!=='ok')return false;
-    const ops=room.operations,tasks=room.shared?.tasks,ledger=ops?.[proofKey],tombstones=ops?.taskLifecycleTombstones;
-    if(!record(ops)||!record(tasks)||!record(tombstones)||competing(ops)||!exact(ledger,[uid])||!exact(ledger[uid],[requestId]))return false;
-    const proof=ledger[uid][requestId];
+    const ops=room.operations,tasks=room.shared?.tasks,tombstones=ops?.taskLifecycleTombstones;
+    if(!record(ops)||!record(tasks)||!record(tombstones))return false;
+    const proof=readRecurringRemovalProofV1(ops,roomId,proofKey,uid,requestId);
     if(!exact(proof,['version','roomId','uid','requestId','committedAt','root','removed','rootCreatedAt','ruleDigest','consumedCount','creation','edges','ruleUpdates','survivors','replacement','proofDigest'])||proof.version!==1||proof.roomId!==roomId||proof.uid!==uid||proof.requestId!==requestId||!stamp(proof.committedAt)||!stamp(proof.rootCreatedAt)||proof.rootCreatedAt>proof.committedAt||!key(proof.root)||!digest(proof.ruleDigest)||!digest(proof.proofDigest))return false;
     const {proofDigest,...body}=proof;if(hash(['recurring-root-removal-v1',body])!==proofDigest)return false;
     const {root,removed,survivors,consumedCount,rootCreatedAt,committedAt,replacement}=proof;
@@ -176,7 +177,7 @@ function reviewRoot(room,roomId,uid,requestId,historical){
     // rule updates must have occurred before that revision was added.
     const baselineRevisions=Object.fromEntries(survivors.map((s,i)=>[s.id,s.revision-Number(i===0)]));
     const evidence=originalEvidence(room,root,survivors.map(s=>s.id),removed.revision-1,rootCreatedAt,committedAt,{roomId,replacementId:replacement?.id??null,continuations,newIds,baselineRevisions});
-    if(!evidence||!isDeepStrictEqual(evidence.creation,proof.creation)||!isDeepStrictEqual(evidence.edges,proof.edges)||!isDeepStrictEqual(evidence.ruleUpdates,proof.ruleUpdates)||!noExternalRootReference(room,root,ids))return false;
+    if(!evidence||!isDeepStrictEqual(evidence.creation,proof.creation)||!isDeepStrictEqual(evidence.edges,proof.edges)||!isDeepStrictEqual(evidence.ruleUpdates,proof.ruleUpdates)||!noExternalRootReference(room,root,ids,uid,requestId))return false;
     return {root,ids,consumedCount:tasks[ids.at(-1)].recurrenceRule.generatedCount,headId:ids[0],removedId:root};
   }catch{return false;}
 }
@@ -201,10 +202,9 @@ export function verifyRecurringRootRemovalReceiptV1(room,intent,scope){
 export function locateCommittedRecurringRootRemovalV1(room,roomId,root){
   try{
     if(!safeKey(roomId)||!key(root)||scanStagedRoom(room).status!=='ok')return null;
-    const ops=room.operations,ledger=ops?.[proofKey];if(!record(ledger)||Reflect.ownKeys(ledger).length!==1)return null;
-    const [uid]=Object.keys(ledger);if(!safeKey(uid)||!record(ledger[uid])||Reflect.ownKeys(ledger[uid]).length!==1)return null;
-    const [requestId]=Object.keys(ledger[uid]);if(!safeKey(requestId))return null;
-    const proof=ledger[uid][requestId],receipt=ops.taskLifecycleWrites?.[uid]?.[requestId];if(!record(proof)||proof.root!==root||!record(proof.removed)||!record(receipt))return null;
+    const ops=room.operations,located=locateRecurringRemovalProofV1(ops,roomId,proofKey,root);
+    if(!located)return null;
+    const {uid,requestId,proof}=located,receipt=ops.taskLifecycleWrites?.[uid]?.[requestId];if(!record(proof)||proof.root!==root||!record(proof.removed)||!record(receipt))return null;
     const intent={kind:'recurring-root-delete',taskKey:root,expectedRevision:proof.removed.revision-1,requestId,scope:'one',confirmation:receipt.confirmation};
     const expected=expectedRootReceipt(room,intent,{uid,roomId},true);
     return expected&&isDeepStrictEqual(expected.receipt,receipt)?{uid,requestId,series:expected.series}:null;

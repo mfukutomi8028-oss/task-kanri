@@ -297,3 +297,20 @@ test('sole root deletion derives replacement from a previously changed cadence',
   const later={...actor,now:actor.now+1000},review=reviewRecurringRootDeletionV1(edited.room,cmd,later);assert.equal(review.canApply,true);
   const saved=planRoomRecurringRootDeletionV1(edited.room,{...cmd,confirmation:review.confirmation},later);assert.equal(saved.action,'commit');assert.equal(saved.successorDate,'2027-01-20');assert.equal(saved.room.shared.tasks[saved.successorId].recurrenceRule.monthDay,20);
 });
+
+test('independent series keep their committed partial-removal proofs and replay across removal types',()=>{
+  const first=setup(),second=planRoomRecurringTaskCreationV1(first.room,{...create,requestId:'create-other'},trusted);assert.equal(second.action,'commit');
+  const a=complete(second.room,first.taskKey,1,'finish-series-a'),b=complete(a.room,second.taskKey,1,'finish-series-b');
+  const actor={...trusted,now:Date.parse('2027-01-10T12:00:00Z')};
+  const rootDelete={kind:'recurring-root-delete',taskKey:first.taskKey,expectedRevision:2,requestId:'delete-root-a',scope:'one'};
+  const ar=reviewRecurringRootDeletionV1(b.room,rootDelete,actor);assert.equal(ar.canApply,true);
+  const aw={...rootDelete,confirmation:ar.confirmation},savedA=planRoomRecurringRootDeletionV1(b.room,aw,actor);assert.equal(savedA.action,'commit');
+  const stopDelete={kind:'recurring-stop-delete',taskKey:b.successorId,expectedRevision:1,requestId:'stop-series-b',scope:'following'};
+  const br=reviewRecurringStoppedDeletionV1(savedA.room,stopDelete,actor);assert.equal(br.canApply,true);
+  const bw={...stopDelete,confirmation:br.confirmation},savedB=planRoomRecurringStoppedDeletionV1(savedA.room,bw,actor);assert.equal(savedB.action,'commit');
+  assert.deepEqual(savedB.room.operations.recurringRootRemovalsV1,savedA.room.operations.recurringRootRemovalsV1);
+  assert.equal(planRoomRecurringRootDeletionV1(savedB.room,aw,actor).action,'replayed');
+  assert.equal(planRoomRecurringStoppedDeletionV1(savedB.room,bw,actor).action,'replayed');
+  assert.equal(Object.hasOwn(savedB.room.shared.tasks,first.taskKey),false);
+  assert.equal(Object.hasOwn(savedB.room.shared.tasks,b.successorId),false);
+});

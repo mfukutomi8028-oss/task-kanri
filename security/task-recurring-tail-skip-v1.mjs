@@ -1,6 +1,7 @@
 // Internal candidate only, for a single tail occurrence with a surviving root.
 // The caller MUST review the original series and current authorization first.
 import {createHash} from 'node:crypto';
+import {appendRecurringRemovalProofV1,readRecurringRemovalProofV1,isRecurringRemovalProofPathV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
@@ -19,9 +20,8 @@ const historyId=(uid,op)=>'taskAction_'+hash([uid,op]);
 const event=(row,uid,op,at)=>Array.isArray(row?.history)&&row.history.filter(e=>e?.id===historyId(uid,op)).length===1?row.history.find(e=>e.id===historyId(uid,op)&&e.createdAt===at&&typeof e.author==='string'&&e.author&&typeof e.text==='string'):null;
 const message='Recurring tail skipped; historical generation count retained.';
 const proofKey='recurringTailSkipsV1';
-const ledgers=new Set(['taskLifecycleWrites','taskLifecycleTombstones','taskEdits',proofKey]);
-const competing=ops=>own(ops,'recurringMiddleRemovalsV1')||own(ops,'recurringStoppedSuffixV1');
-const absentReference=(room,id)=>{const scan=scanStagedRoom(room,(v,path)=>!(path[0]==='operations'&&ledgers.has(path[1]))&&typeof v==='string'&&(v===id||id.length>=32&&v.includes(id)));return scan.status==='ok'&&!scan.found;};
+const ledgers=new Set(['taskLifecycleWrites','taskLifecycleTombstones','taskEdits']);
+const absentReference=(room,id,uid,requestId)=>{const scan=scanStagedRoom(room,(v,path)=>!(path[0]==='operations'&&ledgers.has(path[1]))&&!isRecurringRemovalProofPathV1(path,proofKey,uid,requestId)&&typeof v==='string'&&(v===id||id.length>=32&&v.includes(id)));return scan.status==='ok'&&!scan.found;};
 function originalEdge(writes,removed,parent,at){
   if(!record(writes))return null;
   let found=null;
@@ -42,7 +42,7 @@ export function buildRecurringTailSkipV1(room,series,selected,actor){
     if(scanStagedRoom(room).status!=='ok'||!record(actor)||!safeKey(actor.uid)||!safeKey(actor.roomId)||!safeKey(actor.requestId)||!['editor','admin'].includes(actor.role)||!stamp(actor.now)||typeof actor.displayName!=='string'||!actor.displayName||actor.displayName.length>64)return null;
     if(!Array.isArray(series?.ids)||series.ids.length<2||series.ids.at(-1)!==selected)return null;
     const tasks=room.shared?.tasks,ops=room.operations,old=tasks?.[selected];
-    if(!record(tasks)||!record(ops)||!record(old)||!record(ops.taskLifecycleWrites)||competing(ops)||own(ops,proofKey)||own(ops.taskLifecycleWrites[actor.uid]??{},actor.requestId))return null;
+    if(!record(tasks)||!record(ops)||!record(old)||!record(ops.taskLifecycleWrites)||own(ops.taskLifecycleWrites[actor.uid]??{},actor.requestId))return null;
     const starts=room.shared.taskStarts??{},tombstones=ops.taskLifecycleTombstones??{};
     if(!record(starts)||!record(tombstones)||own(starts,selected)||old.knowledgeId)return null;
     const next=nextTaskRecurrenceV1(old,actor.now);if(!next)return null;
@@ -63,7 +63,8 @@ export function buildRecurringTailSkipV1(room,series,selected,actor){
     const replacement=child?{...topology.replacement,snapshot:survivorProof(nextTasks[child.id])}:null;
     const body={version:1,roomId:actor.roomId,uid:actor.uid,requestId:actor.requestId,committedAt:actor.now,root,mode,removed,consumedCount,edge,survivors:survivorIds.map(id=>survivorProof(nextTasks[id])),replacement};
     const proof={...body,proofDigest:hash(['recurring-tail-skip-v1',body])};
-    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...ops,taskLifecycleTombstones:{...tombstones,[selected]:removed.revision},[proofKey]:{[actor.uid]:{[actor.requestId]:proof}}}};
+    const nextOps=appendRecurringRemovalProofV1(ops,proofKey,proof);if(!nextOps)return null;
+    const candidate={...room,shared:{...room.shared,tasks:nextTasks},operations:{...nextOps,taskLifecycleTombstones:{...tombstones,[selected]:removed.revision}}};
     return reviewRecurringTailSkipV1(candidate,actor.roomId,actor.uid,actor.requestId)?{candidate,proof}:null;
   }catch{return null;}
 }
@@ -75,9 +76,9 @@ const snapshotKeys=['id','rowDigest','revision','historyLength','historyDigest',
 function reviewTailSkip(room,roomId,uid,requestId,historical){
   try{
     if(!safeKey(roomId)||!safeKey(uid)||!safeKey(requestId)||scanStagedRoom(room).status!=='ok')return false;
-    const ops=room.operations,tasks=room.shared?.tasks,ledger=ops?.[proofKey],tombstones=ops?.taskLifecycleTombstones;
-    if(!record(ops)||!record(tasks)||!record(tombstones)||competing(ops)||!exact(ledger,[uid])||!exact(ledger[uid],[requestId]))return false;
-    const proof=ledger[uid][requestId];
+    const ops=room.operations,tasks=room.shared?.tasks,tombstones=ops?.taskLifecycleTombstones;
+    if(!record(ops)||!record(tasks)||!record(tombstones))return false;
+    const proof=readRecurringRemovalProofV1(ops,roomId,proofKey,uid,requestId);
     if(!exact(proof,['version','roomId','uid','requestId','committedAt','root','mode','removed','consumedCount','edge','survivors','replacement','proofDigest'])||proof.version!==1||proof.roomId!==roomId||proof.uid!==uid||proof.requestId!==requestId||!stamp(proof.committedAt)||!key(proof.root)||!digest(proof.proofDigest))return false;
     const {proofDigest,...body}=proof;if(hash(['recurring-tail-skip-v1',body])!==proofDigest)return false;
     const {root,mode,removed,consumedCount,edge,survivors,replacement,committedAt}=proof;
@@ -113,6 +114,6 @@ function reviewTailSkip(room,roomId,uid,requestId,historical){
     }
     const historicalIds=new Set([...live,removed.id]);
     for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||historicalIds.has(row.recurringParentId)||historicalIds.has(row.nextRecurringTaskId)))return false;
-    return absentReference(room,removed.id);
+    return absentReference(room,removed.id,uid,requestId);
   }catch{return false;}
 }
