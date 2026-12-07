@@ -31,7 +31,7 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     try{onUnreadSummary(valid?Object.freeze({...summary}):null);}catch(_){/* Inbox rendering cannot change message authorization. */}
   }
   const dialog=make('dialog','origin-message-host');dialog.setAttribute('aria-label','\u696d\u52d9\u30e1\u30c3\u30bb\u30fc\u30b8');
-  const header=make('header','origin-message-host-head'),notice=make('p','origin-message-host-notice'),dismiss=make('button','origin-message-dismiss','\u9589\u3058\u308b');dismiss.type='button';dismiss.setAttribute('aria-label','\u30e1\u30c3\u30bb\u30fc\u30b8\u3092\u9589\u3058\u308b');notice.setAttribute('role','status');const statusBox=make('div','origin-message-host-status'),approval=make('details','origin-message-approval'),approvalTitle=make('summary','','端末承認情報'),approvalText=make('textarea','');approvalText.readOnly=true;approvalText.rows=3;approvalText.setAttribute('aria-label','管理者へ伝える端末承認情報');approval.append(approvalTitle,make('p','','本人確認のため、管理者だけに以下を伝えてください。'),approvalText);approval.hidden=true;statusBox.append(notice,approval);header.append(statusBox,dismiss);const target=make('div','origin-message-host-content');dialog.append(header,target);
+  const header=make('header','origin-message-host-head'),notice=make('p','origin-message-host-notice'),dismiss=make('button','origin-message-dismiss','\u9589\u3058\u308b');dismiss.type='button';dismiss.setAttribute('aria-label','\u30e1\u30c3\u30bb\u30fc\u30b8\u3092\u9589\u3058\u308b');notice.setAttribute('role','status');const statusBox=make('div','origin-message-host-status'),approval=make('details','origin-message-approval'),approvalTitle=make('summary','',formal?'アカウント承認情報':'端末承認情報'),approvalText=make('textarea','');approvalText.readOnly=true;approvalText.rows=3;approvalText.setAttribute('aria-label',formal?'管理者へ伝えるアカウント承認情報':'管理者へ伝える端末承認情報');approval.append(approvalTitle,make('p','','本人確認のため、管理者だけに以下を伝えてください。'),approvalText);approval.hidden=true;statusBox.append(notice,approval);header.append(statusBox,dismiss);const target=make('div','origin-message-host-content');dialog.append(header,target);
   const style=make('style','');style.textContent='.origin-message-trigger{position:relative}.origin-message-trigger[hidden],.origin-message-badge[hidden]{display:none!important}.origin-message-badge{position:absolute;inset-block-start:-4px;inset-inline-end:-5px;min-inline-size:17px;block-size:17px;box-sizing:border-box;padding:0 4px;border:1px solid var(--paper,#fff);border-radius:999px;background:#b52b43;color:white;font:700 10px/15px system-ui,sans-serif;text-align:center;white-space:nowrap;pointer-events:none}.origin-message-host{box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(1480px,calc(100% - 32px));height:min(900px,calc(100dvh - 32px));max-width:none;max-height:none;border:1px solid var(--line,#ddd);border-radius:16px;background:var(--paper,#fff);color:var(--ink,#222);padding:0;overflow:hidden}.origin-message-host[open]{display:flex;flex-direction:column}.origin-message-host::backdrop{background:rgba(20,25,40,.42)}.origin-message-host-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 12px;min-height:48px;border-bottom:1px solid var(--line,#ddd)}.origin-message-host-head[hidden]{display:none!important}.origin-message-host-head:not([hidden])+.origin-message-host-content .om-close{display:none!important}.origin-message-host-status{flex:1;min-width:0}.origin-message-approval{font-size:12px;max-width:480px}.origin-message-approval[hidden]{display:none!important}.origin-message-approval textarea{box-sizing:border-box;width:100%;max-width:100%;font:inherit;color:inherit;background:var(--bg,#f5f5f5);border:1px solid var(--line,#ccc);border-radius:6px;padding:6px}.origin-message-host-notice{margin:0;font-size:12px;color:var(--muted,#666);overflow-wrap:anywhere}.origin-message-dismiss{min-height:44px;min-width:64px;border:1px solid var(--line,#ddd);border-radius:8px;background:var(--paper,#fff);color:inherit;font:inherit;cursor:pointer}.origin-message-dismiss:focus-visible{outline:2px solid var(--accent,#535fd0);outline-offset:2px}.origin-message-host-content{min-height:0;flex:1;overflow:hidden}.origin-message-host-content .om-shell{height:100%;min-height:0;max-width:none;border:0;border-radius:0}@media(max-width:760px){.origin-message-host{width:100%;height:100dvh;border:0;border-radius:0}.origin-message-host-head{padding:2px 8px}}';
   const link=make('link','');link.rel='stylesheet';link.href=cssUrl;
   anchor.after(trigger);root.append(link,style,dialog);
@@ -73,7 +73,7 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     if(result.status!=='opened'){notice.textContent='\u30e1\u30c3\u30bb\u30fc\u30b8\u306b\u63a5\u7d9a\u3067\u304d\u307e\u305b\u3093\u3002\u5171\u540c\u7de8\u96c6\u306e\u63a5\u7d9a\u3092\u78ba\u8a8d\u3057\u3001\u9589\u3058\u3066\u304b\u3089\u3082\u3046\u4e00\u5ea6\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002';return false;}
     const handle=launcher.getHandle();try{if(handle?.showWorkspace?.()===false)throw Error('Workspace unavailable');}catch(_){close(false,true);return false;}
     const render=value=>{
-      if(token!==epoch||!current())return;
+      if(token!==epoch||!current()||formal&&!formalAuth.getScope())return;
       const connected=value?.status==='bound';
       // The outer close is the fallback while the workspace has no close
       // controls (including initialization) or authorization is unavailable.
@@ -119,12 +119,28 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
       if(result.status!=='opened'){openingKey=null;renderBadge(null);}
     });
   }
-  function sync(){if(disposed)return;const enabled=usable(),key=scopeKey();if(draftKey!==null&&draftKey!==key){draftKey=null;draftOwner.clear();}trigger.hidden=!enabled;if(formal)trigger.disabled=!formalAuth.getScope();if(!enabled||openingKey!==null&&openingKey!==key){if(suspended)board.closeMessagingDraft?.();close(false,true);}if(!enabled||board.readSnapshot()?.connectionMode!=='remote-online'){warmAttemptKey=null;return;}warm();}
+  function sync(){
+    if(disposed)return;
+    const enabled=usable(),key=scopeKey(),formalReady=!formal||!!formalAuth.getScope()&&board.readSnapshot()?.connectionMode==='remote-online';
+    if(draftKey!==null&&draftKey!==key){draftKey=null;draftOwner.clear();}
+    trigger.hidden=!enabled;if(formal)trigger.disabled=!formalReady;
+    if(!enabled||openingKey!==null&&openingKey!==key){if(suspended)board.closeMessagingDraft?.();close(false,true);}
+    if(formal){
+      // A top-layer dialog can remain visible even when its parent panel is
+      // hidden. Explicitly mask its private content during account checks.
+      target.hidden=!formalReady;target.inert=!formalReady;
+      if(!formalReady&&dialog.open){header.hidden=false;approval.hidden=true;approval.open=false;approvalText.value='';notice.textContent='認証状態を確認しています。';}
+    }
+    if(!enabled||!formalReady||board.readSnapshot()?.connectionMode!=='remote-online'){warmAttemptKey=null;return;}
+    warm();
+  }
   trigger.addEventListener('click',()=>void open());dismiss.addEventListener('click',()=>close());dialog.addEventListener('cancel',event=>{if(event.target===dialog){event.preventDefault();close();}});dialog.addEventListener('close',()=>{if(!dialog.open&&!suspended&&workspaceOpen)close();});
   let stop;
   try{stop=board.subscribe(sync);if(formal&&typeof stop!=='function')throw new TypeError('Disposable messaging board required');sync();}
   catch(error){try{close(false,true);stop?.();}finally{if(formal)formalConnection.dispose();window.removeEventListener('beforeunload',beforeUnload);trigger.remove();dialog.remove();link.remove();style.remove();}throw error;}
   return Object.freeze({open,close,resume,sync,
+    hasDrafts:()=>draftOwner.hasDrafts(),
+    purge(){if(disposed)return;close(false,true);draftOwner.clear();draftKey=null;warmAttemptKey=null;},
     // Server-issued ids for a create-from-message draft (links already attached).
     reserveRecordIds:request=>launcher.getHandle()?.reserveRecordIds?.(request)??Promise.resolve({status:'none'}),
     finishRecordDraft:()=>launcher.getHandle()?.finishRecordDraft?.(),

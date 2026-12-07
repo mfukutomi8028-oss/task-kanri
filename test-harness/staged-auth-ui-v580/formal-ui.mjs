@@ -81,7 +81,7 @@ import {validTaskMentionOptionsV1,parseTaskMentionNamesV1} from '../../security/
 import {validInboxStateIntentV1,validInboxStateRowV1,validInboxFeedV1,reconcileInboxFeedV1} from '../../security/inbox-state-v1.mjs';
 import {prepareDetailedTaskCreationV1} from '../../security/task-creation-fields-v1.mjs';
 
-export function mountFormalAccountUi({document,window,roomId,readBoard,readInboxFeed,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,readTaskCommentThread,readTaskMentionOptions,reviewSharedStatusRetirement,writeSharedStatusRetirement,enableTaskStartEdit=false,enableScheduleBatch=false,enableBusinessMemo=false,enableBoardConfig=false,enableTaskTemplates=false,enableTaskDuplicate=false,enableTaskBulk=false,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
+export function mountFormalAccountUi({document,window,roomId,readBoard,readInboxFeed,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,readTaskCommentThread,readTaskMentionOptions,reviewSharedStatusRetirement,writeSharedStatusRetirement,enableTaskStartEdit=false,enableScheduleBatch=false,enableBusinessMemo=false,enableBoardConfig=false,enableTaskTemplates=false,enableTaskDuplicate=false,enableTaskBulk=false,mountMessaging,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
   const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalInboxSummary','formalInboxRefresh','formalInboxRefreshStatus','formalInboxArchiveSection','formalInboxArchiveSummary','formalInboxArchive','formalStatusSettingsPanel','formalStatusSettingsNotice','formalStatusSettingsList','formalStatusSettingsReload','formalStatusSettingsEditor','formalStatusSettingsControls','formalStatusSettingsName','formalStatusSettingsAdd','formalStatusSettingsSelect','formalStatusSettingsUp','formalStatusSettingsDown','formalStatusSettingsRenameName','formalStatusSettingsRename','formalStatusSettingsDelete','formalStatusSettingsReplacement','formalStatusSettingsWriteNotice','formalSharedStatusNotice','formalSharedStatusRetry','formalSharedStatusDiscard','formalStatusSettingsRetry','formalStatusSettingsDiscard','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalKnowledgeOpen','formalKnowledgeFields','formalScheduleActions','formalScheduleSelect','formalScheduleEdit','formalScheduleAdd','formalScheduleTaskAdd','formalScheduleTaskFields','formalTaskDetailFields','formalScheduleFields','formalScheduleStart','formalScheduleEnd','formalScheduleLocation','formalScheduleAssignee','formalScheduleCategory','formalScheduleSummary','formalScheduleAssigneeLabel','formalScheduleAssigneeChoice','formalScheduleCategoryLabel','formalScheduleCategoryChoice','formalScheduleRelationLabel','formalScheduleRelation','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalTaskCommentTypeLabel','formalTaskCommentType','formalTaskMentionFields','formalTaskMentionLoad','formalTaskMentionSelect','formalTaskMentionAdd','formalTaskMentionStatus','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   if(enableScheduleBatch===true)ids.push('formalScheduleCopy','formalScheduleBatchFields','formalScheduleBatchDates');
   if(enableBusinessMemo===true)ids.push('formalMemoActions','formalMemoSelect','formalMemoAdd','formalMemoEdit','formalMemoFields','formalMemoCategory','formalMemoTags','formalMemoColor','formalMemoPinned');
@@ -105,7 +105,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   const knowledgeFields=createKnowledgeFields({group:ui.formalKnowledgeFields,document});
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
   let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='',scheduleSelection='',richEditor=null,canvasSession=null,selectionScope=null;
-  let ownStatusOptions=null,inboxFlight=null;
+  let ownStatusOptions=null,inboxFlight=null,messagingHost=null;
   const abort=new AbortController();
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:abort.signal});
   function status(message,level='neutral'){ui.status.textContent=message;ui.status.dataset.level=level;}
@@ -227,7 +227,12 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     const scope=snapshot;
     return statusSettingsReader.load(scope,()=>!disposed&&snapshot===scope);
   }
-  function clearPrivate(){ui.draft.value='';clearPassword();statusSettingsEditor.clear();statusSettingsReader.clear();sharedStatusRetirement.clear();clearBoard();clearEditor();}
+  function disposeMessaging(){
+    const host=messagingHost;messagingHost=null;
+    try{host?.dispose();}catch{/* Other protected state must still be cleared. */}
+  }
+  function purgeMessaging(){try{messagingHost?.purge();}catch{disposeMessaging();}}
+  function clearPrivate(){purgeMessaging();ui.draft.value='';clearPassword();statusSettingsEditor.clear();statusSettingsReader.clear();sharedStatusRetirement.clear();clearBoard();clearEditor();}
   const sameScope=(board,scope)=>board&&['uid','roomId','role','displayName','canWriteShared'].every(key=>board[key]===scope[key]);
   const writableScope=()=>snapshot.status==='bound'&&typeof writeBoard==='function'&&!busy&&!canvasSession;
   const validInboxProjection=data=>Array.isArray(data.inbox)&&(!Object.hasOwn(data,'inboxArchive')?data.inbox.every(row=>!Object.hasOwn(row,'revision')):Array.isArray(data.inboxArchive)&&data.inboxArchive.length<=500&&data.inboxArchive.every(validInboxStateRowV1)&&data.inbox.every(row=>!Object.hasOwn(row,'revision')||validInboxStateRowV1(row))&&new Set([...data.inbox,...data.inboxArchive].map(row=>row.id)).size===data.inbox.length+data.inboxArchive.length);
@@ -1387,7 +1392,20 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
       if(inboxFlight===ticket){inboxFlight=null;ui.formalInboxRefresh.disabled=!inboxRefreshReady();}
     }
   }
+  function focusMessagingRecord(ref){
+    if(disposed||snapshot.status!=='bound'||ref.roomId!==snapshot.roomId||!sameScope(boardState?.data,snapshot)||editor||canvasSession)return false;
+    const list={task:ui.formalTasks,schedule:ui.formalSchedules,memo:ui.formalBusinessMemos}[ref.type];
+    if(!list)return false;
+    const card=Array.from(list.children).find(node=>node.dataset.formalMessagingRecordId===ref.recordId);
+    if(!card?.isConnected)return false;
+    if(ref.type==='memo'){const details=card.querySelector('details');if(details)details.open=true;}
+    card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});
+    return true;
+  }
   function renderBoard(){
+    // The connector always reads the current verified scope and current board
+    // projection; it never owns a second copy of the protected collections.
+    try{messagingHost?.publish();}catch{disposeMessaging();}
     const visible=typeof readBoard==='function'&&snapshot.status==='bound';
     ui.formalBoardPanel.hidden=!visible;
     clearBoardLists();
@@ -1405,7 +1423,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     for(const list of collections){
       if(list.key==='inbox')continue;
       const items=rows[list.key];
-      for(const row of items){const card=append(ui[list.id],list.label(row,taskTitles),list.key==='todos'?row.id:undefined);if(list.key==='tasks'){card.dataset.formalTaskId=row.id;card.tabIndex=-1;appendTaskActivity(card,row);}else if(list.key==='businessMemos'&&enableBusinessMemo===true&&validBusinessMemoProjectionV1(row)){
+      for(const row of items){const card=append(ui[list.id],list.label(row,taskTitles),list.key==='todos'?row.id:undefined);if(messagingHost&&['tasks','schedules','businessMemos'].includes(list.key)){card.dataset.formalMessagingRecordId=row.id;card.tabIndex=-1;}if(list.key==='tasks'){card.dataset.formalTaskId=row.id;card.tabIndex=-1;appendTaskActivity(card,row);}else if(list.key==='businessMemos'&&enableBusinessMemo===true&&validBusinessMemoProjectionV1(row)){
           const details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');
           summary.textContent=(row.values.pinned?'固定 / ':'')+row.values.category+(row.values.tags.length?' / '+row.values.tags.join('、'):'')+' / 本文を表示';
           body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';if(stickyRich)stickyRich.renderInto(body,row.values.body,row.values.bodyFormat);else body.textContent=row.values.body;
@@ -1490,7 +1508,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   function focusLogin(){if(!ui.authPanel.hidden)ui.formalEmail.focus();}
   function leave(switching=false){
     if(busy||disposed)return;
-    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor||statusSettingsEditor.hasChanges()||sharedStatusRetirement.hasPending()||canvasSession?.view?.hasPending())&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
+    if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor||statusSettingsEditor.hasChanges()||sharedStatusRetirement.hasPending()||canvasSession?.view?.hasPending()||messagingHost?.hasDrafts())&&!window.confirm('未保存の入力や未確認の保存操作を破棄して続けますか？ 保存済みの可能性がある場合は一覧をご確認ください。'))return;
     clearPrivate();ui.formalEmail.value='';ui.rememberAccount.checked=false;
     void run(()=>session.signOut(),result=>{
       if(result.status==='signed-out'&&snapshot.reason==='signed-out'){
@@ -1695,6 +1713,19 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   on(ui.formalEditCancel,'click',closeEditor);
   on(ui.retry,'click',()=>void run(()=>session.refresh({force:true})));
   on(window,'beforeunload',event=>{if(snapshot.status==='bound'&&(ui.draft.value.trim()||editor))event.preventDefault();});
+  if(typeof mountMessaging==='function'){
+    try{
+      messagingHost=mountMessaging({document,session,readScope:()=>disposed?null:snapshot,
+        readProjection:()=>!disposed&&snapshot.status==='bound'&&boardState?.status==='ready'&&sameScope(boardState.data,snapshot)?boardState.data:null,
+        focusRecord:focusMessagingRecord});
+      if(['publish','purge','hasDrafts','dispose'].some(key=>typeof messagingHost?.[key]!=='function'))throw new Error('Disposable formal messaging host required');
+      messagingHost.publish();
+    }catch{
+      disposeMessaging();
+      const host=document.getElementById('formalMessagingHost'),notice=document.getElementById('formalMessagingNotice');
+      if(host&&notice){host.hidden=false;notice.textContent='メッセージ機能を開始できませんでした。管理者にご確認ください。';}
+    }
+  }
   void session.setRoom(roomId);
-  return Object.freeze({refresh:()=>session.refresh({force:true}),async dispose(){disposed=true;abort.abort();unsubscribe();clearPrivate();ui.privatePanel.hidden=true;ui.displayName.textContent='-';ui.role.textContent='-';ui.writeAccess.textContent='-';await session.dispose();}});
+  return Object.freeze({refresh:()=>session.refresh({force:true}),async dispose(){disposed=true;abort.abort();unsubscribe();disposeMessaging();clearPrivate();ui.privatePanel.hidden=true;ui.displayName.textContent='-';ui.role.textContent='-';ui.writeAccess.textContent='-';await session.dispose();}});
 }

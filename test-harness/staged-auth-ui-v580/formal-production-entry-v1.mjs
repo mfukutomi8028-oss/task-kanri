@@ -2,6 +2,7 @@
 // SDK initialization, public registration, deployment or legacy fallback.
 import {createProductionAccountHostV1} from '../../origin-production-account-host-v1.mjs';
 import {mountFormalAccountUi} from './formal-ui.mjs';
+import {mountFormalMessagingHostV1} from './formal-messaging-host-v1.mjs';
 const documents=new WeakSet(),authInstances=new WeakSet();
 
 export function mountProductionFormalAccountUiV1(config){
@@ -9,11 +10,15 @@ export function mountProductionFormalAccountUiV1(config){
   if(!window||!document||document.defaultView!==window||!auth)throw new TypeError('Dedicated formal UI host required');
   if(documents.has(document)||authInstances.has(auth))throw new Error('Formal account UI already owned');
   const host=createProductionAccountHostV1(config);
+  // No endpoint is inferred from legacy configuration. Only an explicitly
+  // supplied candidate connection can opt in; the default remains disabled.
+  const messaging=config.messaging;
+  const mountMessaging=messaging?.enabled===true&&messaging.candidateOnly===true?options=>mountFormalMessagingHostV1({...options,auth,sdk:host.sdk,roomId:host.roomId,projectId:config.projectId,logoutGuard:host.logoutGuard,messaging}):undefined;
   // The existing UI creates DOM controls and owns a session. A document is
   // single-use even after disposal; replace it rather than stacking controls.
   documents.add(document);authInstances.add(auth);
   let mounted;
-  try{mounted=mountFormalAccountUi({...host,document,window,enableTaskStartEdit:true,enableScheduleBatch:true,enableBusinessMemo:true,enableBoardConfig:true,enableTaskTemplates:true,enableTaskDuplicate:true,enableTaskBulk:true});}
+  try{mounted=mountFormalAccountUi({...host,document,window,mountMessaging,enableTaskStartEdit:true,enableScheduleBatch:true,enableBusinessMemo:true,enableBoardConfig:true,enableTaskTemplates:true,enableTaskDuplicate:true,enableTaskBulk:true});}
   catch(error){
     // A partially mounted UI must never be reused. Detach interactive/private
     // panels; keep this document and Auth instance reserved until reload.
