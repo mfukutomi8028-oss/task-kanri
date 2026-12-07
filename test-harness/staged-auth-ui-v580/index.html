@@ -169,6 +169,7 @@
                 <button id="formalTaskEdit" type="button" class="secondary" disabled>タスクを編集</button>
                 <button id="formalTaskAdd" type="button" class="text-button" disabled>タスクを作成</button>
                 <button id="formalTaskDuplicate" type="button" class="text-button" hidden disabled>複製</button>
+                <button id="formalTaskBulkOpen" type="button" class="text-button" hidden disabled>一括変更</button>
                 <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
                 <button id="formalKnowledgeOpen" type="button" class="secondary" hidden disabled>ナレッジを開く</button>
               </div>
@@ -284,7 +285,14 @@
                 <label for="formalMemoPinned"><input id="formalMemoPinned" type="checkbox">固定表示</label>
               </fieldset>
               <fieldset id="formalScheduleTaskFields" hidden disabled></fieldset>
-              <fieldset id="formalTaskDetailFields" hidden disabled></fieldset>
+              <fieldset id="formalTaskBulkFields" hidden disabled>
+                  <legend>通常タスクの一括状態変更</legend>
+                  <label for="formalTaskBulkStatus">変更先</label>
+                  <select id="formalTaskBulkStatus"></select>
+                  <p id="formalTaskBulkSummary" role="status"></p>
+                  <div id="formalTaskBulkRows" class="formal-task-bulk-rows"></div>
+                </fieldset>
+                <fieldset id="formalTaskDetailFields" hidden disabled></fieldset>
               <fieldset id="formalKnowledgeFields" hidden disabled aria-label="ナレッジの入力項目"></fieldset>
               <div id="formalStickyLayoutFields" hidden>
                 <label for="formalStickyX">横位置（X）</label><input id="formalStickyX" type="number" min="0" max="1400" step="1" disabled>

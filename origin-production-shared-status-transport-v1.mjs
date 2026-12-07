@@ -1,3 +1,4 @@
+import {validTaskBulkIntentV1,taskBulkAckV1} from './security/task-bulk-wire-v1.mjs';
 import {validTaskDuplicateIntentV1} from './security/task-duplicate-wire-v1.mjs';
 import {validBusinessMemoIntentV1,validBusinessMemoProjectionV1} from './security/business-memo-wire-v1.mjs';
 import {validBoardConfigIntentV1,validBoardConfigV1} from './security/board-config-wire-v1.mjs';
@@ -200,6 +201,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return validScheduleBatchIntentV1(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+  if(route==='task-lifecycle'&&kind==='bulk-status')return validTaskBulkIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='duplicate')return validTaskDuplicateIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
@@ -235,7 +237,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
+    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='bulk-status'||intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;
@@ -243,6 +245,7 @@ function snapshotBoardWrite(route,intent,roomId){
 }
 const digestHex=async value=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),byte=>byte.toString(16).padStart(2,'0')).join('');
 async function expectedBoardWriteId(route,intent,scope){
+  if(route==='task-lifecycle'&&intent.kind==='bulk-status')return intent.requestId;
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return intent.requestId;
   if(route==='knowledge-write')return intent.kind==='create'?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
   const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule'||route==='task-lifecycle'&&intent.kind==='duplicate');
@@ -254,6 +257,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
+  if(route==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,body)??uncertain();
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,body)??uncertain();
   const spec=boardWrites[route];
   if(body[spec.key]!==expectedId||!id(expectedId))return uncertain();

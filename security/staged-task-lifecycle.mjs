@@ -1,3 +1,4 @@
+import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
 import {validTaskDuplicateIntentV1,taskDuplicateValuesV1} from './task-duplicate-wire-v1.mjs';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
 import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
@@ -406,6 +407,71 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null,detailedCreate=
     const candidate={...room,shared:{...nextShared,tasks:nextTasks},operations:{...operations,taskLifecycleWrites:{...allWrites,[uid]:{...writes,[requestId]:{kind:receiptKind,taskKey:id,revision:rev,digest,authorUid:uid,committedAt:now,...(recurringCreate?{recurrenceDigest}:{}),...(duplicateCreate?{copyDigest:duplicateRowDigest(nextTasks[id])}:{})}}},...(kind==='delete'?{taskLifecycleTombstones:nextTombstones}:{})}};
     if(recurringCreate&&!reviewRecurringTaskSeriesV1(candidate,id,trusted.roomId))return deny('unreviewed-room');
     return {action:'commit',taskKey:id,revision:rev,room:candidate};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// One room transaction: existing ordinary status planner remains the only
+// status/history writer. The parent ledger contains digests, not task links.
+const bulkChildId=(roomId,uid,requestId,taskKey)=>'taskBulk_'+hash([roomId,uid,requestId,taskKey]);
+// Sort record keys without collapsing the distinction between arrays and records.
+const bulkRowDigest=row=>hash(['task-bulk-row-v1',JSON.stringify(row,(_,value)=>record(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value)]);
+export function planRoomTaskBulkStatusV1(room,intent,trusted){
+  try{
+    if(!record(room)||scanStagedRoom(room).status!=='ok')return deny('room-unavailable');
+    if(!validTaskBulkIntentV1(intent)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
+    const {uid,roomId,now}=trusted,{requestId,status,items}=intent;
+    const members=room.access?.members,identities=room.internal?.identities;
+    if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
+    const shared=map(room,'shared'),ops=map(room,'operations');
+    if(!shared||!ops)return deny('room-unavailable');
+    const tasks=map(shared,'tasks'),tombstones=map(ops,'taskLifecycleTombstones'),allBulk=map(ops,'taskBulkWrites'),allWrites=map(ops,'taskLifecycleWrites');
+    if(!tasks||!tombstones||!allBulk||!allWrites)return deny('room-unavailable');
+    const bulk=map(allBulk,uid),writes=map(allWrites,uid);if(!bulk||!writes)return deny('room-unavailable');
+    const changed=items.filter(item=>item.expectedStatus!==status),count=changed.length;
+    const digest=hash(['task-bulk-status-v1',roomId,uid,requestId,status,items.map(item=>[item.taskKey,item.expectedRevision,item.expectedStatus])]);
+    const child=item=>({kind:'status',requestId:bulkChildId(roomId,uid,requestId,item.taskKey),taskKey:item.taskKey,expectedRevision:item.expectedRevision,status,completedMemo:''});
+    const prior=own(bulk,requestId)?bulk[requestId]:null;
+    function childEvidence(state,item,committedAt,rowDigest){
+      const command=child(item),marker=state.operations?.taskLifecycleWrites?.[uid]?.[command.requestId],rev=item.expectedRevision+1;
+      if(!exact(marker,['kind','taskKey','revision','digest','authorUid','committedAt'])||marker.kind!=='status'||marker.taskKey!==item.taskKey||marker.revision!==rev||marker.digest!==stagedTaskStatusReceiptDigest(item.taskKey,rev,status,'')||marker.authorUid!==uid||marker.committedAt!==committedAt||!digestHex(rowDigest))return null;
+      if(planStagedTaskLifecycle(state,command,trusted).action!=='replayed')return null;
+      const saved=state.shared?.tasks?.[item.taskKey];
+      if(saved?.revision===rev&&bulkRowDigest(saved)!==rowDigest)return null;
+      return [command.requestId,marker.digest,marker.revision,marker.committedAt,rowDigest];
+    }
+    if(own(bulk,requestId)){
+      if(!exact(prior,['kind','digest','authorUid','committedAt','count','proof','rowDigests'])||prior.kind!=='bulk-status'||prior.digest!==digest||prior.authorUid!==uid||prior.count!==count||!Number.isSafeInteger(prior.committedAt)||prior.committedAt<=0||!digestHex(prior.proof)||!Array.isArray(prior.rowDigests)||prior.rowDigests.length!==count||Reflect.ownKeys(prior.rowDigests).length!==count+1)return deny('request-id-reused');
+      const evidence=changed.map((item,i)=>childEvidence(room,item,prior.committedAt,prior.rowDigests[i]));
+      if(evidence.some(x=>!x)||hash([digest,evidence])!==prior.proof)return deny('request-id-reused');
+      // Unchanged selected tasks were reviewed but deliberately not written.
+      // A later edit or tombstone does not undo that historical review.
+      for(const item of items.filter(item=>item.expectedStatus===status)){
+        if(!receiptState(tasks,tombstones,item.taskKey,'status',item.expectedRevision)||tasks[item.taskKey]?.revision===item.expectedRevision&&tasks[item.taskKey].status!==status)return deny('request-id-reused');
+      }
+      return {action:'replayed',requestId,count};
+    }
+    // Validate every selected row before producing any candidate. Ineligible
+    // recurrence, missing rows and stale/no-op selection revisions all fail.
+    for(const item of items){
+      const row=own(tasks,item.taskKey)?tasks[item.taskKey]:null;
+      if(!row||own(tombstones,item.taskKey)||row.revision!==item.expectedRevision||projectStagedTaskLifecycleStatus(row,item.taskKey,tasks,{includeCustom:true})!==item.expectedStatus)return deny('stale-or-unreviewed-task');
+    }
+    let next=room;
+    const evidence=[],rowDigests=[];
+    for(const item of changed){
+      const command=child(item);
+      if(own(writes,command.requestId))return deny('request-id-reused');
+      const planned=planStagedTaskLifecycle(next,command,trusted);
+      if(planned.action!=='commit')return planned.action==='deny'?planned:deny('request-id-reused');
+      next=planned.room;
+      const rowDigest=bulkRowDigest(next.shared.tasks[item.taskKey]),proof=childEvidence(next,item,now,rowDigest);
+      if(!proof)return deny('room-unavailable');
+      evidence.push(proof);rowDigests.push(rowDigest);
+    }
+    const marker={kind:'bulk-status',digest,authorUid:uid,committedAt:now,count,proof:hash([digest,evidence]),rowDigests};
+    const candidate={...next,operations:{...next.operations,taskBulkWrites:{...allBulk,[uid]:{...bulk,[requestId]:marker}}}};
+    if(scanStagedRoom(candidate).status!=='ok')return deny('room-capacity-headroom');
+    return {action:'commit',requestId,count,room:candidate};
   }catch{return deny('invalid-room-or-intent');}
 }
 

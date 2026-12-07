@@ -1,3 +1,5 @@
+import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
+import {planRoomTaskBulkStatusV1} from './staged-task-lifecycle.mjs';
 import {validTaskDuplicateIntentV1} from './task-duplicate-wire-v1.mjs';
 import {planRoomTaskDuplicateV1} from './staged-task-lifecycle.mjs';
 // Ver.572: future-only trusted-service request boundary. NOT an HTTP route or browser writer.
@@ -338,6 +340,12 @@ export async function handleProductionRoomTaskDuplicateV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validTaskDuplicateIntentV1,plan:planRoomTaskDuplicateV1,exactCommitEvidence:true,
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
+}
+
+export async function handleProductionRoomTaskBulkStatusV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskBulkIntentV1,plan:planRoomTaskBulkStatusV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,count:result.count})});
 }
 
 export function handleRoomTaskLifecycle(request,service){

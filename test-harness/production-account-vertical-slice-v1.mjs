@@ -201,3 +201,38 @@ test('authenticated ordinary duplication binds source revision, preserves conten
   assert.equal((await f.send('alice','task-lifecycle',{kind:'delete',requestId:'delete-copy',taskKey:id,expectedRevision:1})).code,200);
   const afterDelete=f.state();assert.deepEqual(await f.send('alice','task-lifecycle',intent),{code:200,body:{status:'already-applied',taskKey:id,revision:1}});assert.deepEqual(f.state(),afterDelete);
 });
+
+test('authenticated bulk completion/status is atomic, revision-bound and historically idempotent',async()=>{
+  const f=fixture(),createTask=async(requestId,title)=>{
+    const result=await f.send('alice','task-lifecycle',{kind:'create',requestId,title,description:'Keep content'});
+    assert.equal(result.code,200);return result.body.taskKey;
+  };
+  const a=await createTask('bulk-a','Bulk A'),b=await createTask('bulk-b','Bulk B'),c=await createTask('bulk-c','Already completed');
+  assert.equal((await f.send('alice','task-lifecycle',{kind:'status',requestId:'bulk-c-complete',taskKey:c,expectedRevision:1,status:'完了',completedMemo:'Retain original memo'})).code,200);
+  const before=f.state(),items=[{taskKey:a,expectedRevision:1,expectedStatus:'未着手'},{taskKey:b,expectedRevision:1,expectedStatus:'未着手'},{taskKey:c,expectedRevision:2,expectedStatus:'完了'}];
+  const command={kind:'bulk-status',requestId:'bulk-complete',status:'完了',items};
+  assert.equal((await f.send('bob','task-lifecycle',command)).code,403);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,items:[items[0],{...items[1],expectedRevision:0},items[2]]})).code,409);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,items:[items[0],{...items[1],expectedStatus:'対応中'},items[2]]})).code,409);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,items:[items[2]]})).code,400);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,status:'Unapproved custom'})).code,409);
+  assert.deepEqual(f.state(),before);
+  assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'applied',requestId:'bulk-complete',count:2}});
+  const saved=f.state();
+  for(const id of [a,b]){
+    assert.equal(saved.shared.tasks[id].status,'完了');assert.equal(saved.shared.tasks[id].revision,2);assert.equal(saved.shared.tasks[id].description,'Keep content');
+    assert.ok(saved.shared.tasks[id].completedAt>0);assert.equal(saved.shared.tasks[id].history.length,2);
+    assert.deepEqual(saved.shared.tasks[id].history[0],before.shared.tasks[id].history[0]);
+  }
+  assert.deepEqual(saved.shared.tasks[c],before.shared.tasks[c]);assert.deepEqual(saved.personal,before.personal);assert.deepEqual(saved.internal,before.internal);
+  assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',requestId:'bulk-complete',count:2}});assert.deepEqual(f.state(),saved);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,items:[items[1],items[0],items[2]]})).code,409);
+  const reopen={kind:'bulk-status',requestId:'bulk-reopen',status:'対応中',items:[{taskKey:a,expectedRevision:2,expectedStatus:'完了'},{taskKey:b,expectedRevision:2,expectedStatus:'完了'}]};
+  assert.deepEqual(await f.send('alice','task-lifecycle',reopen),{code:200,body:{status:'applied',requestId:'bulk-reopen',count:2}});
+  const reopened=f.state();for(const id of [a,b]){assert.equal(reopened.shared.tasks[id].revision,3);assert.equal(reopened.shared.tasks[id].status,'対応中');assert.equal(reopened.shared.tasks[id].completedAt,0);assert.equal(reopened.shared.tasks[id].completedMemo,'');}
+  assert.equal((await f.send('alice','task-lifecycle',{kind:'delete',requestId:'bulk-delete-a',taskKey:a,expectedRevision:3})).code,200);
+  const later=f.state();
+  assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',requestId:'bulk-complete',count:2}});
+  assert.deepEqual(await f.send('alice','task-lifecycle',reopen),{code:200,body:{status:'already-applied',requestId:'bulk-reopen',count:2}});
+  assert.equal((await f.send('bob','task-lifecycle',command)).code,403);assert.deepEqual(f.state(),later);
+});

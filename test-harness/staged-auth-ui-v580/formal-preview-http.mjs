@@ -49,6 +49,7 @@ const assets=new Map([
   ['/security/inbox-state-v1.mjs','../../security/inbox-state-v1.mjs'],
   ['/security/task-creation-fields-v1.mjs','../../security/task-creation-fields-v1.mjs'],
   ['/security/task-duplicate-wire-v1.mjs','../../security/task-duplicate-wire-v1.mjs'],
+  ['/security/task-bulk-wire-v1.mjs','../../security/task-bulk-wire-v1.mjs'],
   ['/note-text-format-v671.js','../../note-text-format-v671.js'],
   ['/origin-note-editor-v671.js','../../origin-note-editor-v671.js'],
   ['/origin-personal-sticky-v659.js','../../origin-personal-sticky-v659.js'],

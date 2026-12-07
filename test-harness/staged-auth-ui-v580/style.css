@@ -154,3 +154,12 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 
 .task-comment-reaction[aria-pressed="true"] { background: #e3f0fa; color: #174b75; border-color: #6b9cc7; font-weight: 600; }
 .task-comment-reaction { min-width: 44px; }
+
+/* The isolated bulk review is a scrollable list, not a multi-select requiring
+   keyboard modifiers; labels remain tappable on mobile. */
+.formal-task-bulk-rows {
+  display: grid;
+  gap: 0.4rem;
+  max-height: 20rem;
+  overflow: auto;
+}
