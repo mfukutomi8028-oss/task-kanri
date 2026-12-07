@@ -183,3 +183,21 @@ test('shared task templates are read by editors, managed by admins, and seed the
   const task=await f.send('alice','task-lifecycle',{kind:'create',requestId:'from-template',values:draft});assert.equal(task.code,200);assert.equal(f.state().shared.tasks[task.body.taskKey].title,'PC check');
   assert.equal((await f.send('alice','template-write',{...intent,requestId:'stale'})).code,409);
 });
+
+test('authenticated ordinary duplication binds source revision, preserves content and replays independently',async()=>{
+  const f=fixture(),values={title:'Printer',description:'Inspect',assignee:'Alice',category:'IT',status:'未着手',priority:'高',dueDate:'2027-01-02',dueTime:'10:30',requester:'Bob',tags:['IT'],checklist:[{text:'Inspect',done:true}],pinned:true,recurrence:'none'};
+  const made=await f.send('alice','task-lifecycle',{kind:'create',requestId:'copy-source',values});assert.equal(made.code,200);const source=made.body.taskKey;
+  assert.equal((await f.send('alice','task-lifecycle',{kind:'status',requestId:'copy-complete',taskKey:source,expectedRevision:1,status:'完了',completedMemo:'Done'})).code,200);
+  const before=f.state(),intent={kind:'duplicate',requestId:'duplicate-source',taskKey:source,expectedRevision:2};
+  assert.equal((await f.send('bob','task-lifecycle',intent)).code,403);
+  assert.equal((await f.send('alice','task-lifecycle',{...intent,expectedRevision:1})).code,409);assert.deepEqual(f.state(),before);
+  const result=await f.send('alice','task-lifecycle',intent);assert.equal(result.code,200);assert.equal(result.body.revision,1);assert.notEqual(result.body.taskKey,source);
+  const id=result.body.taskKey,saved=f.state(),copy=saved.shared.tasks[id],original=before.shared.tasks[source];
+  assert.deepEqual(saved.shared.tasks[source],original);assert.equal(copy.title,'コピー：Printer');assert.equal(copy.description,'Inspect');assert.equal(copy.assignee,'Alice');assert.equal(copy.category,'IT');assert.equal(copy.dueDate,'2027-01-02');assert.equal(copy.dueTime,'10:30');assert.equal(copy.status,'未着手');assert.equal(copy.completedAt,0);assert.equal(copy.completedMemo,'');assert.equal(copy.pinned,false);assert.equal(copy.recurrence,'none');
+  assert.deepEqual(copy.tags,['IT']);assert.equal(copy.checklist[0].done,true);assert.notEqual(copy.checklist[0].id,original.checklist[0].id);assert.equal(copy.history.length,1);assert.equal(Object.hasOwn(copy,'comments'),false);
+  assert.equal((await f.send('alice','task-edit',{taskKey:source,expectedRevision:2,requestId:'edit-copy-source',title:'Updated source',description:'Inspect'})).code,200);
+  const afterEdit=f.state();assert.deepEqual(await f.send('alice','task-lifecycle',intent),{code:200,body:{status:'already-applied',taskKey:id,revision:1}});assert.deepEqual(f.state(),afterEdit);
+  assert.equal((await f.send('alice','task-lifecycle',{...intent,expectedRevision:3})).code,409);
+  assert.equal((await f.send('alice','task-lifecycle',{kind:'delete',requestId:'delete-copy',taskKey:id,expectedRevision:1})).code,200);
+  const afterDelete=f.state();assert.deepEqual(await f.send('alice','task-lifecycle',intent),{code:200,body:{status:'already-applied',taskKey:id,revision:1}});assert.deepEqual(f.state(),afterDelete);
+});

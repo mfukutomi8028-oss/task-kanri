@@ -1,3 +1,4 @@
+import {validTaskDuplicateIntentV1} from './security/task-duplicate-wire-v1.mjs';
 import {validBusinessMemoIntentV1,validBusinessMemoProjectionV1} from './security/business-memo-wire-v1.mjs';
 import {validBoardConfigIntentV1,validBoardConfigV1} from './security/board-config-wire-v1.mjs';
 import {validTaskTemplateIntentV1,validTaskTemplatesV1} from './security/task-template-wire-v1.mjs';
@@ -199,6 +200,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return validScheduleBatchIntentV1(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+  if(route==='task-lifecycle'&&kind==='duplicate')return validTaskDuplicateIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
     if(kind==='create')return exact(intent,[...commandBase,'page'])&&integer(intent.page,1,5);
@@ -243,7 +245,7 @@ const digestHex=async value=>Array.from(new Uint8Array(await globalThis.crypto.s
 async function expectedBoardWriteId(route,intent,scope){
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return intent.requestId;
   if(route==='knowledge-write')return intent.kind==='create'?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
-  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule');
+  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule'||route==='task-lifecycle'&&intent.kind==='duplicate');
   return creating?spec.prefix+await digestHex(spec.scoped?JSON.stringify([scope.uid,intent.requestId]):intent.requestId):intent[spec.key];
 }
 function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
@@ -257,7 +259,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(body[spec.key]!==expectedId||!id(expectedId))return uncertain();
   if(route==='sticky-write')return exact(body,['status','noteId'])?body:uncertain();
   const composite=route==='task-lifecycle'&&intent.kind==='create-from-schedule';
-  const expectedRevision=route!=='task-edit'&&(intent.kind==='create'||composite)?1:intent.expectedRevision+1;
+  const expectedRevision=route!=='task-edit'&&(intent.kind==='create'||composite||route==='task-lifecycle'&&intent.kind==='duplicate')?1:intent.expectedRevision+1;
   if(!Number.isSafeInteger(expectedRevision)||body.revision!==expectedRevision)return uncertain();
   if(composite)return exact(body,['status','taskKey','revision','scheduleId','scheduleRevision'])&&body.scheduleId===intent.scheduleId&&body.scheduleRevision===intent.expectedScheduleRevision+1?body:uncertain();
   return exact(body,['status',spec.key,'revision'])?body:uncertain();

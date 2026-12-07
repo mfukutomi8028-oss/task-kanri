@@ -58,7 +58,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   if(operation==='task-delete-v2')return mixedDeleteAck(intent,result);
   if(operation==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,result);
   const composite=operation==='task-lifecycle'&&intent.kind==='create-from-schedule';
-  const creating=operation!=='task-edit'&&(intent.kind==='create'||composite);
+  const creating=operation!=='task-edit'&&(intent.kind==='create'||composite||operation==='task-lifecycle'&&intent.kind==='duplicate');
   const id=creating&&spec.createPrefix?expectedRecordId(spec,intent,scope):intent[spec.key];
   if(!recordKey(id)||result[spec.key]!==id)return null;
   if(operation==='sticky-write')return exact(result,['status','noteId'])?{status,noteId:id}:null;

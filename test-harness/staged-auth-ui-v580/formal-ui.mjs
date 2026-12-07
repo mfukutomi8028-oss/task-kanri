@@ -1,3 +1,4 @@
+import {validTaskDuplicateIntentV1,taskDuplicateValuesV1} from '../../security/task-duplicate-wire-v1.mjs';
 import {validTaskTemplatesV1,validTaskTemplateIntentV1,taskTemplateDraftV1} from '../../security/task-template-wire-v1.mjs';
 import {memoCategoriesV1,memoColorsV1,validBusinessMemoProjectionV1,validBusinessMemoIntentV1,prepareMemoEditorValuesV1,equalMemoV1} from '../../security/business-memo-wire-v1.mjs';
 import {validBoardConfigV1,validBoardConfigIntentV1} from '../../security/board-config-wire-v1.mjs';
@@ -79,11 +80,12 @@ import {validTaskMentionOptionsV1,parseTaskMentionNamesV1} from '../../security/
 import {validInboxStateIntentV1,validInboxStateRowV1,validInboxFeedV1,reconcileInboxFeedV1} from '../../security/inbox-state-v1.mjs';
 import {prepareDetailedTaskCreationV1} from '../../security/task-creation-fields-v1.mjs';
 
-export function mountFormalAccountUi({document,window,roomId,readBoard,readInboxFeed,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,readTaskCommentThread,readTaskMentionOptions,reviewSharedStatusRetirement,writeSharedStatusRetirement,enableTaskStartEdit=false,enableScheduleBatch=false,enableBusinessMemo=false,enableBoardConfig=false,enableTaskTemplates=false,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
+export function mountFormalAccountUi({document,window,roomId,readBoard,readInboxFeed,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,readTaskCommentThread,readTaskMentionOptions,reviewSharedStatusRetirement,writeSharedStatusRetirement,enableTaskStartEdit=false,enableScheduleBatch=false,enableBusinessMemo=false,enableBoardConfig=false,enableTaskTemplates=false,enableTaskDuplicate=false,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
   const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalInboxSummary','formalInboxRefresh','formalInboxRefreshStatus','formalInboxArchiveSection','formalInboxArchiveSummary','formalInboxArchive','formalStatusSettingsPanel','formalStatusSettingsNotice','formalStatusSettingsList','formalStatusSettingsReload','formalStatusSettingsEditor','formalStatusSettingsControls','formalStatusSettingsName','formalStatusSettingsAdd','formalStatusSettingsSelect','formalStatusSettingsUp','formalStatusSettingsDown','formalStatusSettingsRenameName','formalStatusSettingsRename','formalStatusSettingsDelete','formalStatusSettingsReplacement','formalStatusSettingsWriteNotice','formalSharedStatusNotice','formalSharedStatusRetry','formalSharedStatusDiscard','formalStatusSettingsRetry','formalStatusSettingsDiscard','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalKnowledgeOpen','formalKnowledgeFields','formalScheduleActions','formalScheduleSelect','formalScheduleEdit','formalScheduleAdd','formalScheduleTaskAdd','formalScheduleTaskFields','formalTaskDetailFields','formalScheduleFields','formalScheduleStart','formalScheduleEnd','formalScheduleLocation','formalScheduleAssignee','formalScheduleCategory','formalScheduleSummary','formalScheduleAssigneeLabel','formalScheduleAssigneeChoice','formalScheduleCategoryLabel','formalScheduleCategoryChoice','formalScheduleRelationLabel','formalScheduleRelation','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalTaskCommentTypeLabel','formalTaskCommentType','formalTaskMentionFields','formalTaskMentionLoad','formalTaskMentionSelect','formalTaskMentionAdd','formalTaskMentionStatus','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   if(enableScheduleBatch===true)ids.push('formalScheduleCopy','formalScheduleBatchFields','formalScheduleBatchDates');
   if(enableBusinessMemo===true)ids.push('formalMemoActions','formalMemoSelect','formalMemoAdd','formalMemoEdit','formalMemoFields','formalMemoCategory','formalMemoTags','formalMemoColor','formalMemoPinned');
   if(enableBoardConfig===true)ids.push('formalConfigActions','formalConfigOpen','formalConfigFields','formalConfigSummary','formalConfigAction','formalConfigName','formalConfigChoices','formalConfigNewNameLabel','formalConfigNewName','formalConfigColorLabel','formalConfigColor','formalConfigDirectionLabel','formalConfigDirection');
+  if(enableTaskDuplicate===true)ids.push('formalTaskDuplicate');
   if(enableTaskTemplates===true)ids.push('formalTemplateActions','formalTemplateSelect','formalTemplateApply','formalTemplateAdd','formalTemplateEdit','formalTemplateFields','formalTemplateName','formalTemplatePriority','formalTemplateCategory','formalTemplateCategoryChoices','formalTemplateTags','formalTemplateChecklist');
   const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
   if(ids.some(id=>!ui[id]))throw Error('Formal preview markup unavailable');
@@ -417,6 +419,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
       const uncertain=['saving','uncertain'].includes(editor.state);
       clearEditor();ui.formalEditStatus.textContent=uncertain?'削除結果は未確認です。最新の一覧をご確認ください。':'ナレッジ削除の確認機能を利用できません。削除していません。';return;
     }
+    if(ready&&editor?.type==='task-duplicate'){
+      if(!snapshot.canWriteShared||rows.taskCreationDetailsAvailable!==true){clearEditor();ui.formalEditStatus.textContent='複製結果を確認できません。最新の一覧をご確認ください。';return;}
+      if(editor.state==='editing'&&!rows.tasks.some(row=>row.id===editor.source.taskKey&&row.revision===editor.source.expectedRevision&&taskDuplicateValuesV1(row))){editor.state='conflict';ui.formalEditStatus.textContent='元タスクが更新されました。閉じて選び直してください。';}
+    }
     if(ready&&editor?.type==='task-create-detailed'&&rows.taskCreationDetailsAvailable!==true){
       const uncertain=['saving','uncertain'].includes(editor.state);
       clearEditor();ui.formalEditStatus.textContent=uncertain?'作成結果は未確認です。最新のタスクをご確認ください。':'詳細作成を利用できなくなりました。最新の一覧をご確認ください。';return;
@@ -500,6 +506,10 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     if(ready&&rows.todos.some(row=>row.id===todoSelection))ui.formalTodoSelect.value=todoSelection;
     ui.formalTaskSelect.disabled=!ready||!!editor||!snapshot.canWriteShared||!rows?.tasks.length;
     ui.formalTaskEdit.disabled=ui.formalTaskSelect.disabled;
+    if(enableTaskDuplicate===true){
+      ui.formalTaskDuplicate.hidden=!ready||!snapshot.canWriteShared||rows.taskCreationDetailsAvailable!==true;
+      ui.formalTaskDuplicate.disabled=ui.formalTaskDuplicate.hidden||ui.formalTaskSelect.disabled||rows.tasks.length>=500||!taskDuplicateValuesV1(rows.tasks.find(row=>row.id===ui.formalTaskSelect.value));
+    }
     ui.formalTaskAdd.disabled=!ready||!!editor||!snapshot.canWriteShared||rows?.taskCreationDetailsAvailable===true&&rows.tasks.length>=500;
     ui.formalTaskStatus.disabled=ui.formalTaskSelect.disabled||!statusTransitionReady(rows?.tasks.find(row=>row.id===ui.formalTaskSelect.value));
     ui.formalKnowledgeOpen.hidden=!knowledgeAvailable;
@@ -549,12 +559,13 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     const sticky=open&&editor.route==='sticky-write',stickyCreate=sticky&&editor.type==='sticky-create',stickyAppearance=sticky&&editor.type==='sticky-appearance',stickyLayout=sticky&&editor.type==='sticky-layout',stickyMove=sticky&&editor.type==='sticky-move';
     const activityEdit=Boolean(open&&editor.type==='task-activity'),commentEdit=activityEdit&&['comment-add','comment-reply','comment-edit'].includes(editor.activityKind);
     const inboxEdit=Boolean(open&&editor.type==='inbox-state');
-    const showDetail=!configEdit&&!inboxEdit&&!knowledgeEdit&&!reorderEdit&&!stickyCreate&&!stickyAppearance&&!stickyLayout&&!stickyMove&&(!activityEdit||commentEdit)&&(!statusEdit||ui.formalEditTaskState.value==='完了');
+    const duplicateEdit=Boolean(open&&editor.type==='task-duplicate');
+    const showDetail=!duplicateEdit&&!configEdit&&!inboxEdit&&!knowledgeEdit&&!reorderEdit&&!stickyCreate&&!stickyAppearance&&!stickyLayout&&!stickyMove&&(!activityEdit||commentEdit)&&(!statusEdit||ui.formalEditTaskState.value==='完了');
     ui.formalTaskCommentTypeLabel.hidden=!commentEdit;ui.formalTaskCommentType.hidden=!commentEdit;ui.formalTaskCommentType.disabled=!editing||!commentEdit||!ready;
     const mentionPicker=Boolean(commentEdit&&['comment-add','comment-reply'].includes(editor.activityKind)&&typeof readTaskMentionOptions==='function');
     renderTaskMentionPicker(mentionPicker,Boolean(mentionPicker&&editing&&ready&&snapshot.canWriteShared));
     ui.formalEditTextLabel.hidden=Boolean(sticky||knowledgeEdit||configEdit);ui.formalEditText.hidden=Boolean(sticky||knowledgeEdit||configEdit);
-    ui.formalEditText.disabled=!editing||configEdit||batchCopy||inboxEdit||activityEdit||knowledgeEdit||statusEdit||reorderEdit||Boolean(sticky)||scheduleEdit&&!ready||scheduleTaskEdit&&(!ready||!taskFields.hasOptions())||taskDetailEdit&&(!ready||!taskDetailFields.hasOptions());
+    ui.formalEditText.disabled=!editing||duplicateEdit||configEdit||batchCopy||inboxEdit||activityEdit||knowledgeEdit||statusEdit||reorderEdit||Boolean(sticky)||scheduleEdit&&!ready||scheduleTaskEdit&&(!ready||!taskFields.hasOptions())||taskDetailEdit&&(!ready||!taskDetailFields.hasOptions());
     ui.formalStickyPageLabel.hidden=!(stickyCreate||stickyLayout);ui.formalStickyPage.hidden=!(stickyCreate||stickyLayout);ui.formalStickyPage.disabled=!editing||!(stickyCreate||stickyLayout);
     ui.formalStickyPageLabel.textContent=stickyLayout?'移動先ページ':'作成するページ';
     ui.formalStickyLayoutFields.hidden=!stickyLayout;
@@ -575,7 +586,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     ui.formalEditDelete.textContent=knowledgeEdit?'ナレッジ化を解除':scheduleEdit||statusEdit?'削除の確認':'削除';
     ui.formalEditDelete.disabled=!editing||!ready;
     ui.formalEditSave.disabled=!open||!ready||!['editing','uncertain'].includes(editor.state)||Boolean(editing&&statusEdit&&!validStatusSelection(editor))||Boolean(editing&&scheduleTaskEdit&&!taskFields.hasOptions())||Boolean(editing&&taskDetailEdit&&!taskDetailFields.hasOptions())||Boolean(knowledgeEdit&&editing&&!knowledgeCanSave);
-    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':(reorderEdit||stickyMove)?'並べ替え':activityEdit&&editor.activityKind==='comment-delete'?'削除する':'保存';
+    ui.formalEditSave.textContent=open&&editor.state==='uncertain'?'同じ操作を再試行':(reorderEdit||stickyMove)?'並べ替え':activityEdit&&editor.activityKind==='comment-delete'?'削除する':duplicateEdit?'複製する':'保存';
     ui.formalEditCancel.disabled=!open||editor.state==='saving';
     ui.formalEditForm.setAttribute('aria-busy',String(Boolean(open&&['saving','reviewing','loading-options'].includes(editor.state))));
     renderTaskActivityControls(Boolean(ready&&snapshot.canWriteShared&&!editor));renderInboxControls(Boolean(ready&&!editor));renderTodoDrag();renderCanvasControls();
@@ -613,6 +624,15 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     ui.formalEditDetail.maxLength=2000;ui.formalEditDetail.value=edit?parent.text:'';ui.formalTaskCommentType.value=reply||edit?parent.type:taskCommentTypesV1[0];
     ui.formalEditTaskState.value='';ui.formalEditCompleted.checked=false;ui.formalEditStatus.textContent=remove?'対象：'+parent.text.slice(0,120)+'。返信関係と監査記録は保持されます。':'';
     renderEditor();if(checklist||react)void saveEditor();else if(remove)ui.formalEditCancel.focus();else ui.formalEditDetail.focus();
+  }
+  function openTaskDuplicate(){
+    const rows=boardState?.data,row=rows?.tasks.find(item=>item.id===ui.formalTaskSelect.value);
+    if(enableTaskDuplicate!==true||!writableScope()||editor||!snapshot.canWriteShared||!sameScope(rows,snapshot)||rows.taskCreationDetailsAvailable!==true||rows.tasks.length>=500||!taskDuplicateValuesV1(row))return;
+    editor={scope:snapshot,type:'task-duplicate',route:'task-lifecycle',id:null,source:Object.freeze({taskKey:row.id,expectedRevision:row.revision}),state:'editing',pending:null};
+    ui.formalEditHeading.textContent='通常タスクを複製';
+    ui.formalEditTextLabel.textContent='元のタスク';ui.formalEditText.value=row.title;ui.formalEditDetail.value='';
+    ui.formalEditStatus.textContent='担当者・期限・タグなどをコピーします。完了状態、コメント、履歴、関連付けは引き継ぎません。';
+    renderEditor();ui.formalEditSave.focus();
   }
   async function openEditor(type,id=null,templateId=null){
     const rows=boardState?.data;
@@ -876,13 +896,13 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     const entry=editor;
     if(!entry||!writableScope()||!sameScope(entry.scope,snapshot)||!sameScope(boardState?.data,snapshot)||!['editing','uncertain'].includes(entry.state))return;
     if(entry.type==='knowledge')return saveKnowledgeEditor(entry,remove);
-    const detailedCreate=entry.type==='task-create-detailed',activityEdit=entry.type==='task-activity',inboxEdit=entry.type==='inbox-state',memoEdit=entry.type==='business-memo',configEdit=entry.type==='board-config',templateEdit=entry.type==='task-template';
+    const duplicateEdit=entry.type==='task-duplicate',detailedCreate=entry.type==='task-create-detailed',activityEdit=entry.type==='task-activity',inboxEdit=entry.type==='inbox-state',memoEdit=entry.type==='business-memo',configEdit=entry.type==='board-config',templateEdit=entry.type==='task-template';
     if(templateEdit&&(snapshot.role!=='admin'||!snapshot.canWriteShared||!validTaskTemplatesV1(boardState.data.taskTemplates)))return;
     if(configEdit&&(snapshot.role!=='admin'||!snapshot.canWriteShared||!validBoardConfigV1(boardState.data.boardConfig)))return;
     if(memoEdit&&(!snapshot.canWriteShared||boardState.data.businessMemoWriteAvailable!==true))return;
     if(inboxEdit&&!inboxTarget(entry,boardState.data))return;
     if(activityEdit&&(!snapshot.canWriteShared||!activityTarget(entry,boardState.data)))return;
-    if(detailedCreate&&boardState.data.taskCreationDetailsAvailable!==true)return;
+    if((detailedCreate||duplicateEdit)&&(!snapshot.canWriteShared||boardState.data.taskCreationDetailsAvailable!==true))return;
     const retrying=entry.state==='uncertain';let layoutChanges,stickyContent,scheduleValues,compositeValues,batchDates,memoValues,configChange,templateChange;
     if(!retrying){
       if(remove){
@@ -1017,7 +1037,9 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
       if(configEdit&&!validBoardConfigIntentV1(configIntent))return;
       const templateIntent=templateEdit?{kind:'update',requestId,expectedRevision:entry.revision,change:templateChange}:null;
       if(templateEdit&&!validTaskTemplateIntentV1(templateIntent))return;
-      const intent=templateIntent??configIntent??memoIntent??batchIntent??inboxIntent??activityIntent??compositeIntent??detailIntent??(entry.route==='schedule-write'?(remove?{kind:'delete',requestId,scheduleId:entry.id,expectedRevision:entry.revision}:{kind:entry.id?'update':'create',requestId,...(entry.id?{scheduleId:entry.id,expectedRevision:entry.revision}:{}),...scheduleValues}):
+      const duplicateIntent=duplicateEdit?{kind:'duplicate',requestId,...entry.source}:null;
+      if(duplicateEdit&&(remove||!validTaskDuplicateIntentV1(duplicateIntent)||!boardState.data.tasks.some(row=>row.id===entry.source.taskKey&&row.revision===entry.source.expectedRevision&&taskDuplicateValuesV1(row))))return;
+      const intent=duplicateIntent??templateIntent??configIntent??memoIntent??batchIntent??inboxIntent??activityIntent??compositeIntent??detailIntent??(entry.route==='schedule-write'?(remove?{kind:'delete',requestId,scheduleId:entry.id,expectedRevision:entry.revision}:{kind:entry.id?'update':'create',requestId,...(entry.id?{scheduleId:entry.id,expectedRevision:entry.revision}:{}),...scheduleValues}):
         entry.route==='sticky-write'?(remove?{kind:'delete',requestId,noteId:entry.id,expectedRevisions:entry.revisions}:
         entry.type==='sticky-create'?{kind:'create',requestId,page:Number(ui.formalStickyPage.value)}:
         entry.type==='sticky-content'?{kind:'update',requestId,noteId:entry.id,field:'content',expectedRevision:entry.revisions.content,values:stickyContent}:
@@ -1097,11 +1119,11 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     entry.state='saving';ui.formalEditStatus.textContent=deleting?'削除しています…':'保存しています…';renderEditor();
     const attemptScope=snapshot;
     const current=()=>!disposed&&editor===entry&&snapshot.status==='bound'&&sameScope(entry.scope,snapshot)&&
-      (entry.route!=='schedule-write'&&!composite&&!detailedCreate&&!deletingTask&&!entry.detailRow&&!activityEdit&&!inboxEdit&&!memoEdit&&!configEdit&&!templateEdit||snapshot===attemptScope)&&(!templateEdit||snapshot.role==='admin'&&snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&validTaskTemplatesV1(boardState.data.taskTemplates))&&(!configEdit||snapshot.role==='admin'&&snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&validBoardConfigV1(boardState.data.boardConfig))&&(!memoEdit||snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&boardState.data.businessMemoWriteAvailable===true)&&(!inboxEdit||sameScope(boardState?.data,snapshot)&&Boolean(inboxTarget(entry,boardState.data)))&&(!activityEdit||snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&Boolean(activityTarget(entry,boardState.data)))&&(!detailedCreate||sameScope(boardState?.data,snapshot)&&boardState.data.taskCreationDetailsAvailable===true)&&(!entry.mixedReview||mixedDeleteAvailable(entry));
+      (entry.route!=='schedule-write'&&!composite&&!detailedCreate&&!deletingTask&&!entry.detailRow&&!activityEdit&&!inboxEdit&&!memoEdit&&!configEdit&&!templateEdit&&!duplicateEdit||snapshot===attemptScope)&&(!templateEdit||snapshot.role==='admin'&&snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&validTaskTemplatesV1(boardState.data.taskTemplates))&&(!configEdit||snapshot.role==='admin'&&snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&validBoardConfigV1(boardState.data.boardConfig))&&(!memoEdit||snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&boardState.data.businessMemoWriteAvailable===true)&&(!inboxEdit||sameScope(boardState?.data,snapshot)&&Boolean(inboxTarget(entry,boardState.data)))&&(!activityEdit||snapshot.canWriteShared&&sameScope(boardState?.data,snapshot)&&Boolean(activityTarget(entry,boardState.data)))&&(!(detailedCreate||duplicateEdit)||sameScope(boardState?.data,snapshot)&&snapshot.canWriteShared&&boardState.data.taskCreationDetailsAvailable===true)&&(!entry.mixedReview||mixedDeleteAvailable(entry));
     let result;
     // V2 uses only the exact renewed transport handle; never fall back to V1
     // after consent, denial, or an uncertain response.
-    try{result=entry.mixedReview?await writeReviewedTaskDeletionV2(attemptScope,entry.mixedReview,current):await writeBoard(entry.route==='schedule-write'||composite||detailedCreate||deletingTask||entry.detailRow||activityEdit||inboxEdit||memoEdit||configEdit||templateEdit?attemptScope:entry.scope,entry.route,entry.pending,current);}
+    try{result=entry.mixedReview?await writeReviewedTaskDeletionV2(attemptScope,entry.mixedReview,current):await writeBoard(entry.route==='schedule-write'||composite||detailedCreate||deletingTask||entry.detailRow||activityEdit||inboxEdit||memoEdit||configEdit||templateEdit||duplicateEdit?attemptScope:entry.scope,entry.route,entry.pending,current);}
     catch{result=null;}
     if(disposed||editor!==entry)return;
     // A same-account permission recheck can temporarily hide the view. Keep
@@ -1112,7 +1134,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     const success=result&&[entry.route==='task-edit'?'updated':'applied','already-applied'].includes(result.status)&&((configEdit||templateEdit)?exact(result,['status','requestId','revision'])&&result.requestId===entry.pending.requestId&&result.revision===entry.revision+1:memoEdit?exact(result,['status','memoId','revision'])&&result.revision===expectedRevision&&(entry.id?result.memoId===entry.id:typeof result.memoId==='string'&&/^formalMemo_[0-9a-f]{64}$/.test(result.memoId)):isScheduleBatchV1(entry.pending)?Boolean(scheduleBatchAckV1(entry.pending,result)):inboxEdit?exact(result,['status','inboxId','revision'])&&result.inboxId===entry.id&&result.revision===entry.revision+1:sticky?
       Object.keys(result).length===2&&typeof result.noteId==='string'&&(entry.id?result.noteId===entry.id:/^formalNote_[0-9a-f]{64}$/.test(result.noteId)):
       composite?exact(result,['status','taskKey','revision','scheduleId','scheduleRevision'])&&result.revision===1&&typeof result.taskKey==='string'&&createdKey.test(result.taskKey)&&result.scheduleId===entry.source.scheduleId&&result.scheduleRevision===entry.source.expectedRevision+1:
-      (!(deletingTask||detailedCreate||entry.detailRow||activityEdit)||exact(result,['status','taskKey','revision']))&&(!schedule||Object.keys(result).length===3)&&result.revision===expectedRevision&&(entry.id?result[key]===entry.id:typeof result[key]==='string'&&createdKey.test(result[key])));
+      (!(deletingTask||detailedCreate||entry.detailRow||activityEdit||duplicateEdit)||exact(result,['status','taskKey','revision']))&&(!schedule||Object.keys(result).length===3)&&result.revision===expectedRevision&&(entry.id?result[key]===entry.id:typeof result[key]==='string'&&createdKey.test(result[key])));
     if(success){const batchCount=isScheduleBatchV1(entry.pending)?result.count:null;clearEditor();ui.formalEditStatus.textContent=batchCount?batchCount+'件の予定の登録を確認しました。':deleting?'削除を確認しました。':composite?'タスクの作成と関連付けを確認しました。':'保存を確認しました。';void loadBoard();return;}
     if(!retrying&&(result?.status==='conflict'||((entry.type==='todo-reorder'||deleting)&&result?.status==='invalid-request'))){
       entry.state='conflict';entry.pending=null;entry.mixedReview=null;entry.mixedReviewLease=null;ui.formalEditStatus.textContent=templateEdit?'テンプレートが競合したか、分類や入力内容が正しくありません。閉じて最新の内容をご確認ください。':configEdit?'設定が競合したか、使用中の分類など変更できない内容です。閉じて最新の設定をご確認ください。':deletingTask?'タスクまたは関連データが競合しているか、安全に削除できません。閉じて最新の内容をご確認ください。':deletingSchedule?'この予定は削除できません。閉じて最新の内容をご確認ください。':entry.type==='todo-reorder'?'並べ替えが競合または拒否されました。閉じて最新の一覧をご確認ください。':'更新が競合しました。入力を確認し、閉じて最新の内容から編集してください。';
@@ -1529,6 +1551,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   });
   on(ui.formalTaskEdit,'click',()=>void openEditor('task',ui.formalTaskSelect.value));
   on(ui.formalTaskAdd,'click',()=>void openEditor('task'));
+  if(enableTaskDuplicate===true)on(ui.formalTaskDuplicate,'click',openTaskDuplicate);
   if(enableTaskTemplates===true){on(ui.formalTemplateApply,'click',()=>void openEditor('task',null,ui.formalTemplateSelect.value));on(ui.formalTemplateAdd,'click',()=>openTaskTemplate());on(ui.formalTemplateEdit,'click',()=>openTaskTemplate(ui.formalTemplateSelect.value));}
   on(ui.formalTaskStatus,'click',()=>openEditor('task-status',ui.formalTaskSelect.value));
   on(ui.formalKnowledgeOpen,'click',()=>void openKnowledge());

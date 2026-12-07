@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const mod=await import('../security/task-duplicate-wire-v1.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||!error.message.includes('task-duplicate-wire-v1.mjs'))throw error;return {};});
+const intent={kind:'duplicate',requestId:'copy-a',taskKey:'legacy-1',expectedRevision:4};
+const row={title:'Printer',description:'Inspect',details:{assignee:'Alice',category:'IT',priority:'\u9ad8',requester:'Bob',dueDate:'2027-01-02',dueTime:'10:30',pinned:true},collections:{tags:['IT'],checklist:[{id:'old',text:'Inspect',done:true}]}};
+test('bind exact source and revision',()=>assert.equal(mod.validTaskDuplicateIntentV1?.(intent),true));
+test('reject extra authority and invalid source or revision',()=>{for(const value of [{...intent,uid:'Alice'},{...intent,taskKey:'../bad'},{...intent,expectedRevision:-1},{...intent,requestId:'__proto__'}])assert.equal(mod.validTaskDuplicateIntentV1?.(value),false);});
+test('preserve reviewed content without identity, pin or old checklist ID',()=>assert.deepEqual(mod.taskDuplicateValuesV1?.(row),{title:'\u30b3\u30d4\u30fc\uff1aPrinter',description:'Inspect',assignee:'Alice',category:'IT',priority:'\u9ad8',requester:'Bob',dueDate:'2027-01-02',dueTime:'10:30',status:'\u672a\u7740\u624b',pinned:false,recurrence:'none',tags:['IT'],checklist:[{text:'Inspect',done:true}]}));
+test('reject overlong copy title instead of losing content',()=>assert.equal(mod.taskDuplicateValuesV1?.({...row,title:'a'.repeat(120)}),null));
+test('reject malformed content and incomplete projections',()=>{for(const value of [{...row,collections:null},{...row,details:{...row.details,dueTime:'99:99'}},{...row,collections:{tags:['IT'],checklist:[{id:'old',text:'',done:true}]}}])assert.equal(mod.taskDuplicateValuesV1?.(value),null);});
+test('copy arrays without aliasing source',()=>{const source=structuredClone(row),copy=mod.taskDuplicateValuesV1?.(source);assert.ok(copy);copy.tags.push('new');copy.checklist[0].done=false;assert.deepEqual(source,row);});

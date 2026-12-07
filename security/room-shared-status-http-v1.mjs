@@ -1,3 +1,5 @@
+import {validTaskDuplicateIntentV1} from './task-duplicate-wire-v1.mjs';
+import {handleProductionRoomTaskDuplicateV1} from './room-promotion-request-v572.mjs';
 // Runtime-neutral HTTPS boundary for production shared-status and opt-in board reads/writes.
 // The hosting runtime supplies a Node IncomingMessage/ServerResponse pair.
 // No Functions import, credential initialization, deployment or live access.
@@ -122,8 +124,8 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails){
     contracts:{
       'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&(validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent)||validTaskActivityCommandV1(intent))),
         (request,adapter)=>Object.hasOwn(request.intent,'activity')?handleProductionRoomTaskActivityV1(request,adapter):Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
-      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&validDetailedTaskCreationV1(intent)),
-        (request,adapter)=>request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
+      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTaskDuplicateIntentV1(intent))),
+        (request,adapter)=>request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
       'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
         (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),

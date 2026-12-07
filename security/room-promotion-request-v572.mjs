@@ -1,3 +1,5 @@
+import {validTaskDuplicateIntentV1} from './task-duplicate-wire-v1.mjs';
+import {planRoomTaskDuplicateV1} from './staged-task-lifecycle.mjs';
 // Ver.572: future-only trusted-service request boundary. NOT an HTTP route or browser writer.
 // A real backend must supply Firebase Admin Auth.verifyIdToken and a privileged,
 // hydrated room transaction adapter. Do not expose the injected service to clients.
@@ -329,6 +331,12 @@ export function handlePersonalStickyWrite(request,service){
 export async function handleProductionRoomDetailedTaskCreationV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validDetailedTaskCreationV1,plan:planRoomDetailedTaskCreationV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
+}
+
+export async function handleProductionRoomTaskDuplicateV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskDuplicateIntentV1,plan:planRoomTaskDuplicateV1,exactCommitEvidence:true,
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
 
