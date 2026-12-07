@@ -9,6 +9,7 @@ const operations=Object.freeze({
   'task-lifecycle':{key:'taskKey',shared:true,createPrefix:'formalTask_',scoped:true},
   'schedule-write':{key:'scheduleId',shared:true,createPrefix:'formalSchedule_',scoped:true},
   'memo-write':{key:'memoId',shared:true,createPrefix:'formalMemo_',scoped:true},
+  'config-write':{key:'requestId',shared:true,admin:true},
   'todo-write':{key:'todoId',shared:false,createPrefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
   'sticky-write':{key:'noteId',shared:false,createPrefix:'formalNote_'},
@@ -95,7 +96,7 @@ export function createProductionBoardWriteGatewayV1({inspect,contracts}={}){
     let first,scope;
     try{first=await inspect({authorizationHeader,roomId});scope=scopeFrom(first,roomId);}catch{return reply(503,'unavailable');}
     if(!scope)return denial(first);
-    if(operations[operation].shared&&!scope.canWriteShared)return reply(403,'forbidden');
+    if(operations[operation].shared&&!scope.canWriteShared||operations[operation].admin&&scope.role!=='admin')return reply(403,'forbidden');
     try{
       const result=await contract.write({authorizationHeader,roomId,intent});
       // An explicit planner denial means no accepted write. Disclose only its status.

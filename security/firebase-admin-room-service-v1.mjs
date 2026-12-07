@@ -4,6 +4,8 @@
 // pass the exact production project/database URL. Emulator targets are rejected.
 import {randomUUID} from 'node:crypto';
 import {validProductionBoardReadPath} from './production-board-read-path-v1.mjs';
+import {projectBoardConfigV1} from './board-config-wire-v1.mjs';
+import {scanStagedRoom} from './staged-room-capacity.mjs';
 
 const projectPattern=/^[a-z0-9][a-z0-9-]{3,99}$/;
 const keyPattern=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
@@ -104,6 +106,14 @@ export function createFirebaseAdminRoomServiceV1({
       ]);
       const name=roomName.val();
       return {users:users.val(),categories:categories.val(),...(name===null?{}:{roomName:name})};
+    },
+    // Read one metadata snapshot to keep revision and choices consistent.
+    // Return only the reviewed projection, never the internal metadata object.
+    async readBoardConfig(scope){
+      if(!validKey(scope?.roomId)||!validKey(scope?.uid)||scope.role!=='admin'||scope.canWriteShared!==true)
+        throw new TypeError('Configuration read outside verified admin scope');
+      const meta=(await database.ref('roomsV2/'+scope.roomId+'/internal/meta').get()).val();
+      return scanStagedRoom(meta).status==='ok'?projectBoardConfigV1(meta):null;
     },
     async readRoom(roomId){
       return (await roomReference(database,roomId).get()).val();

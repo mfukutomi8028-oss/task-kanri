@@ -1,4 +1,5 @@
 import {validBusinessMemoIntentV1,validBusinessMemoProjectionV1} from './security/business-memo-wire-v1.mjs';
+import {validBoardConfigIntentV1,validBoardConfigV1} from './security/board-config-wire-v1.mjs';
 import {isScheduleBatchV1,validScheduleBatchIntentV1,scheduleBatchAckV1} from './security/schedule-batch-wire-v1.mjs';
 // Browser-safe production transport for authenticated board reads and mutations.
 // No storage, cookies, automatic retry or client-side shared-task authority.
@@ -102,12 +103,13 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','knowledgePreviewAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['inboxArchive','knowledgePreviewAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
   if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
   if(!Object.hasOwn(board,'inboxArchive')&&board.inbox.some(row=>Object.hasOwn(row,'revision')))return false;
+  if(Object.hasOwn(board,'boardConfig')&&(scope.role!=='admin'||!scope.canWriteShared||!validBoardConfigV1(board.boardConfig)))return false;
   if(Object.hasOwn(board,'businessMemoWriteAvailable')&&(board.businessMemoWriteAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'taskCreationDetailsAvailable')&&(board.taskCreationDetailsAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'knowledgePreviewAvailable')&&(board.knowledgePreviewAvailable!==true||!scope.canWriteShared))return false;
@@ -173,6 +175,7 @@ const boardWrites=Object.freeze({
   'task-lifecycle':{key:'taskKey',shared:true,prefix:'formalTask_',scoped:true},
   'schedule-write':{key:'scheduleId',shared:true,prefix:'formalSchedule_',scoped:true},
   'memo-write':{key:'memoId',shared:true,prefix:'formalMemo_',scoped:true},
+  'config-write':{key:'requestId',shared:true,admin:true},
   'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
@@ -188,6 +191,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='inbox-write')return validInboxStateIntentV1(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   if(route==='memo-write')return validBusinessMemoIntentV1(intent);
+  if(route==='config-write')return validBoardConfigIntentV1(intent);
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return validScheduleBatchIntentV1(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
@@ -382,7 +386,7 @@ export function createProductionSharedStatusTransportV1({
     let dispatched=false;
     try{
       if(!Object.hasOwn(boardWrites,route)||typeof isCurrent!=='function'||!isCurrent()||!validScope(scope,roomId)||
-        (boardWrites[route].shared&&!writableScope(scope,roomId)))return unavailable();
+        (boardWrites[route].shared&&!writableScope(scope,roomId))||boardWrites[route].admin&&scope.role!=='admin')return unavailable();
       scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
       intent=snapshotBoardWrite(route,intent,roomId);if(!intent||route==='schedule-write'&&isScheduleBatchV1(intent)&&!validScheduleBatchIntentV1(intent,{confirmed:true}))return unavailable();
       const user=userFor(scope);if(!user)return unavailable();

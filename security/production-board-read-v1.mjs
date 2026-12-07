@@ -22,6 +22,7 @@ export async function handleProductionBoardReadV1(operation,request,service,{kno
     return service.readBoardCollection(path,scope);
   };
   const readOwnInboxSnapshot=typeof service.readOwnInboxSnapshot==='function'?scope=>service.readOwnInboxSnapshot(scope):undefined;
+  const readBoardConfig=taskDetailsAvailable===true&&typeof service.readBoardConfig==='function'?scope=>service.readBoardConfig(scope):undefined;
   try{
     if(operation==='inbox-feed')return await readFormalInboxFeed(authorizationHeader,inspect,readOwnInboxSnapshot);
     if(operation==='access'){
@@ -29,7 +30,7 @@ export async function handleProductionBoardReadV1(operation,request,service,{kno
       return scope?{code:200,body:{status:'bound',session:{...scope,approved:true}}}:deniedAuthority(result);
     }
     return operation==='board'
-      ?await readFormalBoard(authorizationHeader,inspect,readCollection,()=>service.now(),knowledgeAvailable===true,taskDetailsAvailable===true,readOwnInboxSnapshot)
+      ?await readFormalBoard(authorizationHeader,inspect,readCollection,()=>service.now(),knowledgeAvailable===true,taskDetailsAvailable===true,readOwnInboxSnapshot,readBoardConfig)
       :await readFormalStatusSettings(authorizationHeader,inspect,readCollection);
   }catch{return reply(503,'unavailable');}
 }

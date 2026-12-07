@@ -183,6 +183,11 @@
               </div>
               <p class="hint">独立した予定と確認済みの関連予定を編集できます。関連付け済み・繰り返し予定の削除は対象外です。</p>
             </div>
+            <div id="formalConfigActions" hidden>
+              <h4>管理者設定</h4>
+              <button id="formalConfigOpen" type="button" class="secondary" disabled>担当者・分類を管理</button>
+              <p class="hint">ログインアカウントや権限の設定とは別です。</p>
+            </div>
             <div id="formalMemoActions" hidden>
               <label for="formalMemoSelect">共有業務メモ</label>
               <select id="formalMemoSelect" disabled></select>
@@ -230,6 +235,28 @@
                 <textarea id="formalScheduleBatchDates" rows="4" maxlength="6000" placeholder="2027-01-02&#10;2027-01-05" disabled></textarea>
                 <p class="hint">YYYY-MM-DD形式で改行して入力（最大200日）。新規予定で空欄の場合は通常登録です。指定日の開始時刻・所要時間を引き継ぎます。</p>
               </div>
+              <fieldset id="formalConfigFields" hidden disabled>
+                <legend>担当者・分類の設定</legend>
+                <p id="formalConfigSummary" class="hint"></p>
+                <label for="formalConfigAction">操作</label>
+                <select id="formalConfigAction" required>
+                  <option value="add-user">担当者を追加</option>
+                  <option value="remove-user">担当者を一覧から削除</option>
+                  <option value="user-color">担当者の色を変更</option>
+                  <option value="move-user">担当者の表示順を変更</option>
+                  <option value="add-category">分類を追加</option>
+                  <option value="rename-category">未使用の分類名を変更</option>
+                  <option value="remove-category">未使用の分類を削除</option>
+                  <option value="move-category">分類の表示順を変更</option>
+                </select>
+                <label for="formalConfigName">名称</label>
+                <input id="formalConfigName" list="formalConfigChoices" maxlength="20" required>
+                <datalist id="formalConfigChoices"></datalist>
+                <label id="formalConfigNewNameLabel" for="formalConfigNewName" hidden>変更後の分類名<input id="formalConfigNewName" maxlength="20" required disabled></label>
+                <label id="formalConfigColorLabel" for="formalConfigColor" hidden>色（例：#7c5cff）<input id="formalConfigColor" maxlength="80" required disabled></label>
+                <label id="formalConfigDirectionLabel" for="formalConfigDirection" hidden>移動先<select id="formalConfigDirection" disabled><option value="up">上へ</option><option value="down">下へ</option></select></label>
+                <p class="hint">使用中の分類は変更・削除できません。担当者を一覧から削除しても、既存の担当者名や認証権限は維持します。</p>
+              </fieldset>
               <fieldset id="formalMemoFields" hidden disabled>
                 <legend>業務メモの設定</legend>
                 <label for="formalMemoCategory">分類</label><select id="formalMemoCategory" required></select>

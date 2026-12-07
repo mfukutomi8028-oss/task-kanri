@@ -21,6 +21,8 @@ import {planStagedScheduleBatchV1} from './staged-schedule-batch-v1.mjs';
 import {validScheduleBatchIntentV1} from './schedule-batch-wire-v1.mjs';
 import {validBusinessMemoIntentV1} from './business-memo-wire-v1.mjs';
 import {planStagedBusinessMemoWriteV1} from './staged-business-memo-write-v1.mjs';
+import {validBoardConfigIntentV1} from './board-config-wire-v1.mjs';
+import {planStagedBoardConfigWriteV1} from './staged-board-config-write-v1.mjs';
 import { admitStagedRoomWrite } from './staged-room-capacity.mjs';
 import { createStagedSharedStatusCommitEvidence, parseStagedSharedStatusRetirement, reviewStagedSharedStatusRetirement } from './staged-shared-status-review.mjs';
 import { planStagedSharedStatusRetirement, validStagedSharedStatusWriteIntent } from './staged-shared-status-write.mjs';
@@ -351,6 +353,13 @@ export async function handleProductionRoomBusinessMemoWriteV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validBusinessMemoIntentV1,plan:planStagedBusinessMemoWriteV1,terminalIntent:deletionIntent,exactCommitEvidence:true,
     ack:(status,result)=>({status,memoId:result.memoId,revision:result.revision})});
+}
+
+// Admin-only assignment labels; not authentication or membership management.
+export async function handleProductionRoomBoardConfigWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validBoardConfigIntentV1,plan:planStagedBoardConfigWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,revision:result.revision})});
 }
 
 // Trusted planners shared by the separate demo and production entry points.

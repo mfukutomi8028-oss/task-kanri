@@ -8,14 +8,15 @@ import {resolve,relative,sep,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Readable} from 'node:stream';
 import {createProductionSharedStatusHttpHandlerV1} from '../security/room-shared-status-http-v1.mjs';
+import {projectBoardConfigV1} from '../security/board-config-wire-v1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture(){
-  let room={access:{members:{alice:'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
+function fixture({admin=false}={}){
+  let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
   const service={expectedProjectId:project,now:()=>1796428800000,
@@ -23,6 +24,7 @@ function fixture(){
     async readIdentityBinding(id,uid){assert.equal(id,roomId);return room.internal.identities[uid]?{role:room.access.members[uid],...copy(room.internal.identities[uid])}:null;},
     async readBoardCollection(path,scope){const parts=path.split('/');assert.equal(parts[0],'roomsV2');assert.equal(parts[1],roomId);assert.equal(scope.roomId,roomId);assert.ok(parts[2]==='shared'&&parts.length===4||parts[2]==='personal'&&parts[3]===scope.uid&&parts.length===5);return copy(parts.slice(2).reduce((v,k)=>v?.[k],room)??null);},
     async readScheduleSettings(scope){assert.equal(scope.roomId,roomId);return copy(room.internal.meta);},
+    async readBoardConfig(scope){assert.equal(scope.roomId,roomId);assert.equal(scope.role,'admin');return projectBoardConfigV1(copy(room.internal.meta));},
     async readOwnInboxSnapshot(scope){assert.equal(scope.roomId,roomId);return copy({inbox:room.personal[scope.uid]?.inbox??null,inboxArchive:room.personal[scope.uid]?.inboxArchive??null});},
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
@@ -149,4 +151,18 @@ test('authenticated business memo route saves rich content and permits viewer re
   const remove={kind:'delete',requestId:'memo-delete',memoId:id,expectedRevision:2};
   assert.equal((await f.send('alice','memo-write',remove)).code,200);assert.equal(Object.hasOwn(f.state().shared.businessMemos??{},id),false);
   assert.equal((await f.send('alice','memo-write',remove)).body.status,'already-applied');
+});
+
+test('admin-only configuration uses scoped read, same-request receipt and existing assignment choices',async()=>{
+  const f=fixture({admin:true}),before=f.state();
+  const board=await f.send('alice','read');assert.equal(board.code,200);assert.deepEqual(board.body.board.boardConfig,{revision:0,users:['Alice','Bob'],categories:['IT'],userColors:{}});
+  const viewer=await f.send('bob','read');assert.equal(viewer.code,200);assert.equal(Object.hasOwn(viewer.body.board,'boardConfig'),false);
+  const intent={kind:'update',requestId:'add-user',expectedRevision:0,change:{action:'add-user',name:'Dave',color:'#334455'}};
+  assert.equal((await f.send('bob','config-write',intent)).code,403);assert.deepEqual(f.state(),before);
+  const ordinary=fixture();assert.equal((await ordinary.send('alice','config-write',intent)).code,403);
+  const result=await f.send('alice','config-write',intent);assert.deepEqual(result,{code:200,body:{status:'applied',requestId:'add-user',revision:1}});
+  const saved=f.state();assert.deepEqual(saved.access,before.access);assert.deepEqual(saved.internal.identities,before.internal.identities);assert.deepEqual(saved.shared,before.shared);assert.deepEqual(saved.personal,before.personal);
+  assert.deepEqual((await f.send('alice','read')).body.board.boardConfig,{revision:1,users:['Alice','Bob','Dave'],categories:['IT'],userColors:{Dave:'#334455'}});
+  assert.deepEqual(await f.send('alice','config-write',intent),{code:200,body:{status:'already-applied',requestId:'add-user',revision:1}});assert.deepEqual(f.state(),saved);
+  assert.equal((await f.send('alice','config-write',{...intent,requestId:'stale',change:{action:'add-category',name:'Other'}})).code,409);
 });
