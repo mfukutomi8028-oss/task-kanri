@@ -1,7 +1,7 @@
 // Read-only topology plan for an already authenticated and verified linear
 // series. This is NOT a removal receipt, authorization, or database mutation.
 // Existing generation evidence must remain valid before any partial write.
-import {readRecurringRemovalHistoryV1} from './task-recurring-removal-ledgers-v1.mjs';
+import {readRecurringRemovalHistoryV1,readRecurringRemovalCandidateHistoryV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 const record=v=>v!==null&&typeof v==='object'&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 const own=(v,k)=>Object.hasOwn(v,k);
@@ -64,13 +64,12 @@ export function planRecurringRemovalProofV1(room,series,selected,scope,next=null
 // historical positions from committed proofs without restoring deleted rows.
 // The caller must separately validate authority, row history, generation
 // receipts and external dependencies before any candidate can be written.
-export function planRecurringMiddleHistoryRemovalV1(room,series,selected,roomId){
+export function reviewRecurringMiddleHistoryTopologyV1(room,series,roomId,pending=null){
   try{
     if(scanStagedRoom(room).status!=='ok')return null;
     const tasks=room?.shared?.tasks,ops=room?.operations,ids=series?.ids,root=series?.root;
-    if(!record(tasks)||Object.keys(tasks).length>500||!record(ops)||!record(series)||!Array.isArray(ids)||ids.length<3||ids.length>500||ids[0]!==root||!ids.every(key)||new Set(ids).size!==ids.length)return null;
-    const index=ids.indexOf(selected);if(index<=0||index>=ids.length-1)return null;
-    const history=readRecurringRemovalHistoryV1(ops,roomId,root),tombstones=ops.taskLifecycleTombstones,starts=room.shared.taskStarts??{};
+    if(!record(tasks)||Object.keys(tasks).length>500||!record(ops)||!record(series)||!Array.isArray(ids)||ids.length<2||ids.length>500||ids[0]!==root||!ids.every(key)||new Set(ids).size!==ids.length)return null;
+    const history=pending?readRecurringRemovalCandidateHistoryV1(ops,roomId,root,pending.uid,pending.requestId):readRecurringRemovalHistoryV1(ops,roomId,root),tombstones=ops.taskLifecycleTombstones,starts=room.shared.taskStarts??{};
     if(!history?.length||history.some(e=>e.ledger!=='recurringMiddleRemovalsV1')||ids.length+history.length>500||!record(tombstones)||!record(starts))return null;
     const dates=new Map(),removedIds=new Set();
     for(const id of ids){
@@ -101,6 +100,14 @@ export function planRecurringMiddleHistoryRemovalV1(room,series,selected,roomId)
     }
     const live=new Set(ids);
     for(const [id,row] of Object.entries(tasks))if(!live.has(id)&&record(row)&&(row.recurrenceRule?.seriesId===root||positions.has(row.recurringParentId)||positions.has(row.nextRecurringTaskId)))return null;
-    return {root,mode:'keep-existing',removed:[slots[index]],survivorIds:ids.filter(id=>id!==selected),consumedCount,stopAfterId:'',replacement:null,requiresRootProof:false,previousProofDigest:history.at(-1).proof.proofDigest,historicalIds};
+    return {root,ids,slots,consumedCount,historicalIds,history};
   }catch{return null;}
+}
+
+// Plan only after the complete structural history has been reconstructed.
+export function planRecurringMiddleHistoryRemovalV1(room,series,selected,roomId){
+  const state=reviewRecurringMiddleHistoryTopologyV1(room,series,roomId);if(!state)return null;
+  const {root,ids,slots,consumedCount,history,historicalIds}=state,index=ids.indexOf(selected);
+  if(index<=0||index>=ids.length-1)return null;
+  return {root,mode:'keep-existing',removed:[slots[index]],survivorIds:ids.filter(id=>id!==selected),consumedCount,stopAfterId:'',replacement:null,requiresRootProof:false,previousProofDigest:history.at(-1).proof.proofDigest,historicalIds};
 }

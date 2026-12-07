@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterStopV1,planRoomRecurringTaskCreationAfterStopV1,planRoomRecurringTaskStatusAfterTailSkipV1,planRoomRecurringTaskCreationAfterTailSkipV1,planRoomRecurringTaskStatusAfterRootRemovalV1} from '../security/staged-task-lifecycle.mjs';
+import {planRoomRecurringTaskCreationV1,planRoomRecurringTaskStatusV1,planRoomRecurringTaskCreationAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterMiddleRemovalV1,planRoomRecurringTaskStatusAfterStopV1,planRoomRecurringTaskCreationAfterStopV1,planRoomRecurringTaskStatusAfterTailSkipV1,planRoomRecurringTaskCreationAfterTailSkipV1,planRoomRecurringTaskStatusAfterRootRemovalV1,planRoomRecurringTaskStatusAfterRepeatedMiddleRemovalV1,planRoomRecurringTaskCreationAfterRepeatedMiddleRemovalV1} from '../security/staged-task-lifecycle.mjs';
 import {reviewRecurringTaskSeriesV1} from '../security/staged-recurring-task-generation-v1.mjs';
-import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1,reviewRecurringStoppedDeletionV1,planRoomRecurringStoppedDeletionV1,reviewRecurringTailDeletionV1,planRoomRecurringTailDeletionV1,reviewRecurringRootDeletionV1,planRoomRecurringRootDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
+import {reviewRecurringRuleUpdateV1,planRoomRecurringRuleUpdateV1,reviewRecurringDeletionV1,planRoomRecurringDeletionV1,reviewRecurringMiddleDeletionV1,planRoomRecurringMiddleDeletionV1,reviewRecurringStoppedDeletionV1,planRoomRecurringStoppedDeletionV1,reviewRecurringTailDeletionV1,planRoomRecurringTailDeletionV1,reviewRecurringRootDeletionV1,planRoomRecurringRootDeletionV1,reviewRecurringRepeatedMiddleDeletionV1,planRoomRecurringRepeatedMiddleDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
 const trusted={uid:'alice',roomId:'room-a',now:Date.parse('2026-12-05T12:00:00Z')};
 const fixture=()=>({access:{members:{alice:'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice'],categories:['IT']}},shared:{schedules:{keep:{title:'Keep'}}}});
 const repeat={method:'monthlyDay',rule:{anchorDate:'2027-01-01',interval:1,weekdays:[5],nth:'1',weekday:5,monthDay:25,endMode:'count',count:4,endDate:'',selectedDates:[]}};
@@ -313,4 +313,27 @@ test('independent series keep their committed partial-removal proofs and replay 
   assert.equal(planRoomRecurringStoppedDeletionV1(savedB.room,bw,actor).action,'replayed');
   assert.equal(Object.hasOwn(savedB.room.shared.tasks,first.taskKey),false);
   assert.equal(Object.hasOwn(savedB.room.shared.tasks,b.successorId),false);
+});
+
+test('isolated authenticated repeated interior deletion binds confirmation and preserves status and creation replay',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')}),third=complete(second.room,second.successorId,1,'finish-c',{...trusted,now:Date.parse('2027-02-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-02-27T12:00:00Z')};
+  const a={kind:'recurring-middle-delete',taskKey:first.successorId,expectedRevision:2,requestId:'remove-a',scope:'one'};
+  const preview=reviewRecurringMiddleDeletionV1(third.room,a,actor);assert.equal(preview.canApply,true);
+  const aw={...a,confirmation:preview.confirmation},saved=planRoomRecurringMiddleDeletionV1(third.room,aw,actor);assert.equal(saved.action,'commit');
+  const b={kind:'recurring-middle-delete',taskKey:second.successorId,expectedRevision:saved.room.shared.tasks[second.successorId].revision,requestId:'remove-b',scope:'one'},before=structuredClone(saved.room);
+  const reviewed=reviewRecurringRepeatedMiddleDeletionV1(saved.room,b,actor);assert.equal(reviewed.canApply,true);
+  const bw={...b,confirmation:reviewed.confirmation};assert.equal(planRoomRecurringMiddleDeletionV1(saved.room,bw,actor).action,'deny');
+  assert.equal(planRoomRecurringRepeatedMiddleDeletionV1(saved.room,bw,{...actor,uid:'bob'}).action,'deny');
+  assert.equal(planRoomRecurringRepeatedMiddleDeletionV1(saved.room,{...bw,confirmation:'b'.repeat(64)},actor).action,'deny');
+  const removed=planRoomRecurringRepeatedMiddleDeletionV1(saved.room,bw,{...actor,now:actor.now+1});assert.equal(removed.action,'commit');assert.deepEqual(saved.room,before);
+  assert.equal(removed.room.shared.tasks[root.taskKey].nextRecurringTaskId,third.successorId);
+  const status={kind:'recurring-status',taskKey:third.successorId,expectedRevision:removed.room.shared.tasks[third.successorId].revision,requestId:'finish-d',status:'完了',completedMemo:''};
+  const later={...actor,now:Date.parse('2027-03-26T12:00:00Z')};
+  const generated=planRoomRecurringTaskStatusAfterRepeatedMiddleRemovalV1(removed.room,status,later);assert.equal(generated.action,'commit');assert.equal(generated.successorDate,'2027-04-25');assert.equal(generated.room.shared.tasks[generated.successorId].recurrenceRule.generatedCount,4);
+  assert.equal(planRoomRecurringRepeatedMiddleDeletionV1(generated.room,aw,later).action,'replayed');assert.equal(planRoomRecurringRepeatedMiddleDeletionV1(generated.room,bw,later).action,'replayed');
+  assert.equal(planRoomRecurringTaskCreationAfterRepeatedMiddleRemovalV1(generated.room,create,later).action,'replayed');
+  const original={kind:'recurring-status',taskKey:root.taskKey,expectedRevision:1,requestId:'finish-a',status:'完了',completedMemo:'Done'};
+  assert.equal(planRoomRecurringTaskStatusAfterRepeatedMiddleRemovalV1(generated.room,original,later).successorId,first.successorId);
+  assert.equal(Object.hasOwn(generated.room.shared.tasks,first.successorId),false);assert.equal(Object.hasOwn(generated.room.shared.tasks,second.successorId),false);
 });

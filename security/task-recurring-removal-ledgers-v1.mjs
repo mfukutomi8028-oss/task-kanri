@@ -108,6 +108,15 @@ export function appendRecurringMiddleHistoryProofV1(ops,proof){
 export function readRecurringRemovalHistoryV1(ops,roomId,root){
   try{return key(root)?index(ops,roomId)?.get(root)??null:null;}catch{return null;}
 }
+// Candidate-only view: the selected pending operation must be the chain head.
+export function readRecurringRemovalCandidateHistoryV1(ops,roomId,root,uid,requestId){
+  try{
+    if(!key(root)||!safeKey(uid)||!safeKey(requestId))return null;
+    const pending={ledger:'recurringMiddleRemovalsV1',uid,requestId};
+    const group=index(ops,roomId,pending)?.get(root);
+    return group&&sameLocator(pending,group.at(-1))?group:null;
+  }catch{return null;}
+}
 export function readRecurringRemovalProofV1(ops,roomId,ledger,uid,requestId){
   try{
     if(!own(types,ledger)||!safeKey(uid)||!safeKey(requestId))return null;

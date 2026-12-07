@@ -7,12 +7,13 @@ import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
 import {nextTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {planRecurringRemovalProofV1} from './task-recurring-removal-proof-v1.mjs';
 import {buildRecurringMiddleRemovalV1} from './task-recurring-middle-removal-v1.mjs';
+import {buildRecurringMiddleHistoryRemovalV1,reviewRecurringMiddleHistoryStateV1} from './task-recurring-middle-history-v1.mjs';
 import {buildRecurringStoppedSuffixV1} from './task-recurring-stopped-suffix-v1.mjs';
 import {buildRecurringTailSkipV1} from './task-recurring-tail-skip-v1.mjs';
 import {buildRecurringRootRemovalV1,prepareRecurringRootRemovalReceiptV1,verifyRecurringRootRemovalReceiptV1} from './task-recurring-root-removal-v1.mjs';
 import {prepareRecurringTailReceiptV1,verifyRecurringTailReceiptV1} from './task-recurring-tail-receipt-v1.mjs';
 import {prepareRecurringStoppedReceiptV1,verifyRecurringStoppedReceiptV1} from './task-recurring-stopped-receipt-v1.mjs';
-import {prepareRecurringMiddleDeletionReceiptV1,verifyRecurringMiddleDeletionReceiptV1} from './task-recurring-middle-receipt-v1.mjs';
+import {prepareRecurringMiddleDeletionReceiptV1,verifyRecurringMiddleDeletionReceiptV1,prepareRecurringMiddleHistoryDeletionReceiptV1,verifyRecurringMiddleHistoryDeletionReceiptV1} from './task-recurring-middle-receipt-v1.mjs';
 import {reviewRecurringTaskSeriesV1,reviewRecurringTaskSeriesAfterMiddleRemovalV1,reviewRecurringTaskSeriesAfterStopV1,reviewRecurringTaskSeriesAfterTailSkipV1,reviewRecurringTaskSeriesAfterRootRemovalV1,recurringRuleProofV1} from './staged-recurring-task-generation-v1.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {recurringScopeTargetsV1,recurringRuleChangeKindV1,recurringScopeConfirmationV1,reviewRecurringDeleteReferencesV1,buildRecurringRuleRowsV1,buildFullRecurringDeleteV1} from './task-recurring-scope-v1.mjs';
@@ -164,7 +165,18 @@ export function planRoomRecurringDeletionV1(room,intent,trusted){
 
 // Explicit internal-only first-interior removal. Never dispatch it through
 // the existing recurring-delete contract or the public board transport.
-function prepareMiddleDeletion(room,intent,actor){
+function prepareMiddleDeletion(room,intent,actor,repeated=false){
+  if(repeated){
+    const tasks=room.shared?.tasks;
+    if(tasks?.[intent.taskKey]?.revision!==intent.expectedRevision)return null;
+    const built=buildRecurringMiddleHistoryRemovalV1(room,intent.taskKey,{...actor.scope,now:actor.now,requestId:intent.requestId});if(!built)return null;
+    const {series,candidate,proof}=built;
+    if(![proof.removed.parentId,proof.removed.nextId].every(id=>inspectTaskEditContractV577(tasks[id],candidate.shared.tasks[id],{taskKey:id,expectedRevision:tasks[id].revision}).candidateCompatible))return null;
+    const effect={mode:'repeated-interior-removal',removed:proof.removed,edges:proof.edges,consumedCount:proof.consumedCount,survivorIds:proof.survivors.map(s=>s.id),previousProofDigest:proof.previousProofDigest,priorReceiptDigest:proof.priorReceiptDigest};
+    const confirmation=recurringScopeConfirmationV1(series,tasks,plainIntent(intent),actor.scope,effect);if(!confirmation)return null;
+    const receipt=prepareRecurringMiddleHistoryDeletionReceiptV1(candidate,{...plainIntent(intent),confirmation},actor.scope);
+    return receipt?{candidate,confirmation,receipt,review:{status:'ready',canApply:true,continuationMode:'keep-existing',survivorCount:proof.survivors.length,confirmation}}:null;
+  }
   const prepared=prepareDeletion(room,intent,actor);
   if(!prepared?.middle)return null;
   const {series,middle,review}=prepared,{proof,candidate}=middle;
@@ -176,34 +188,42 @@ function prepareMiddleDeletion(room,intent,actor){
   const receipt=prepareRecurringMiddleDeletionReceiptV1(candidate,{...plainIntent(intent),confirmation},actor.scope);
   return receipt?{candidate,confirmation,receipt,review:{...review,canApply:true,confirmation}}:null;
 }
-function verifiedMiddleReceipt(room,intent,scope){
+function verifiedMiddleReceipt(room,intent,scope,repeated=false){
+  if(repeated){
+    const receipt=verifyRecurringMiddleHistoryDeletionReceiptV1(room,intent,scope);
+    return receipt&&reviewRecurringMiddleHistoryStateV1(room,receipt.rootId,scope.roomId)?receipt:null;
+  }
   const receipt=verifyRecurringMiddleDeletionReceiptV1(room,intent,scope);
   if(!receipt)return null;
   const series=reviewRecurringTaskSeriesAfterMiddleRemovalV1(room,receipt.rootId,scope.roomId,scope.uid,intent.requestId);
   return series&&series.removedId===intent.taskKey?receipt:null;
 }
-export function reviewRecurringMiddleDeletionV1(room,intent,trusted){
+export function reviewRecurringMiddleDeletionV1(room,intent,trusted){return reviewMiddleDeletion(room,intent,trusted,false);}
+export function reviewRecurringRepeatedMiddleDeletionV1(room,intent,trusted){return reviewMiddleDeletion(room,intent,trusted,true);}
+function reviewMiddleDeletion(room,intent,trusted,repeated){
   try{
     if(!validIntent(intent,'recurring-middle-delete',false)||intent.scope!=='one')return unavailable();
     const actor=authorized(room,trusted);if(!actor)return {status:'forbidden'};
     if(own(actor.writes,intent.requestId))return {status:'conflict'};
-    return prepareMiddleDeletion(room,intent,actor)?.review??unavailable();
+    return prepareMiddleDeletion(room,intent,actor,repeated)?.review??unavailable();
   }catch{return unavailable();}
 }
-export function planRoomRecurringMiddleDeletionV1(room,intent,trusted){
+export function planRoomRecurringMiddleDeletionV1(room,intent,trusted){return planMiddleDeletion(room,intent,trusted,false);}
+export function planRoomRecurringRepeatedMiddleDeletionV1(room,intent,trusted){return planMiddleDeletion(room,intent,trusted,true);}
+function planMiddleDeletion(room,intent,trusted,repeated){
   try{
     if(!validIntent(intent,'recurring-middle-delete',true)||intent.scope!=='one')return deny('invalid-intent');
     const actor=authorized(room,trusted);if(!actor)return deny('not-authorized');
     const {scope,allWrites,writes}=actor,{requestId,taskKey,expectedRevision}=intent;
     if(own(writes,requestId)){
-      const receipt=verifiedMiddleReceipt(room,intent,scope);
+      const receipt=verifiedMiddleReceipt(room,intent,scope,repeated);
       return receipt?{action:'replayed',taskKey,revision:receipt.revision}:deny('request-id-reused');
     }
-    const prepared=prepareMiddleDeletion(room,intent,actor);
+    const prepared=prepareMiddleDeletion(room,intent,actor,repeated);
     if(!prepared||prepared.confirmation!==intent.confirmation)return deny('stale-or-unreviewed-deletion');
     const {candidate,receipt}=prepared;
     const next={...candidate,operations:{...candidate.operations,taskLifecycleWrites:{...allWrites,[scope.uid]:{...writes,[requestId]:receipt}}}};
-    if(!verifiedMiddleReceipt(next,intent,scope)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
+    if(!verifiedMiddleReceipt(next,intent,scope,repeated)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
     return {action:'commit',taskKey,revision:receipt.revision,room:next};
   }catch{return deny('invalid-room-or-intent');}
 }

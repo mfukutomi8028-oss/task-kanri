@@ -10,6 +10,7 @@ import {recurringRuleProofV1,reviewRecurringRuleProofChainV1} from './task-recur
 export {recurringRuleProofV1};
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
 import {reviewRecurringMiddleRemovalHistoryV1} from './task-recurring-middle-removal-v1.mjs';
+import {reviewRecurringMiddleHistoryStateV1} from './task-recurring-middle-history-v1.mjs';
 import {locateCommittedRecurringMiddleRemovalV1} from './task-recurring-middle-receipt-v1.mjs';
 import {reviewRecurringStoppedSuffixHistoryV1} from './task-recurring-stopped-suffix-v1.mjs';
 import {locateCommittedRecurringStopV1} from './task-recurring-stopped-receipt-v1.mjs';
@@ -110,6 +111,16 @@ export function reviewCommittedRecurringRootRemovedSeriesV1(room,selected,roomId
     const root=reviewedTaskRecurrenceV1(room.shared.tasks[selected])?.seriesId;
     const located=locateCommittedRecurringRootRemovalV1(room,roomId,root);
     return located?authoritativeRootlessSeries(room,selected,roomId,located.uid,located.requestId,located.series):null;
+  }catch{return null;}
+}
+// The explicit repeated-removal route has its own committed history proof.
+export function reviewCommittedRecurringRepeatedMiddleSeriesV1(room,selected,roomId){
+  try{
+    if(!key(selected)||scanStagedRoom(room).status!=='ok'||!record(room.shared?.tasks)||!own(room.shared.tasks,selected))return null;
+    const root=reviewedTaskRecurrenceV1(room.shared.tasks[selected])?.seriesId,state=reviewRecurringMiddleHistoryStateV1(room,root,roomId);
+    if(!state||!state.ids.includes(selected))return null;
+    const removals=state.history.map(({proof:p})=>({id:p.removed.id,parentId:state.historicalIds[state.historicalIds.indexOf(p.removed.id)-1],occurrenceDate:p.removed.occurrenceDate,committedAt:p.committedAt}));
+    return {root,ids:state.ids,repeat:state.repeat,consumedCount:state.consumedCount,removals};
   }catch{return null;}
 }
 function reviewSeries(room,selected,roomId,locator){
@@ -213,6 +224,7 @@ export function prepareRecurringTaskGenerationAfterMiddleRemovalV1(room,taskKey,
 export function prepareRecurringTaskGenerationAfterStopV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringStoppedSeriesV1);}
 export function prepareRecurringTaskGenerationAfterTailSkipV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringTailSkipSeriesV1);}
 export function prepareRecurringTaskGenerationAfterRootRemovalV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringRootRemovedSeriesV1);}
+export function prepareRecurringTaskGenerationAfterRepeatedMiddleRemovalV1(room,taskKey,after,actor){return prepareGeneration(room,taskKey,after,actor,reviewCommittedRecurringRepeatedMiddleSeriesV1);}
 function prepareGeneration(room,taskKey,after,actor,review){
   try{
     const {uid,roomId,requestId,author,now}=actor;
