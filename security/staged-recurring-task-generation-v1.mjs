@@ -232,14 +232,5 @@ function prepareGeneration(room,taskKey,after,actor,review){
     return {parent,child};
   }catch{return null;}
 }
-// Do not persist a duplicate start-date record. Explicit start entries,
-// including an intentionally cleared date, always override this inference.
-export function inferRecurringTaskStartV1(row){
-  const r=reviewedTaskRecurrenceV1(row);
-  return r&&key(row.recurringParentId)&&r.occurrenceDate?r.occurrenceDate:'';
-}
-export function appendRecurringTaskStartsV1(explicit,tasks){
-  const known=new Set(explicit.map(row=>row.id)),out=[...explicit];
-  for(const row of tasks){const date=inferRecurringTaskStartV1(row);if(date&&!known.has(row.id)){out.push({id:row.id,date});known.add(row.id);}}
-  return out.length<=500?out:null;
-}
+// Preserve the existing internal import contract without duplicating projection logic.
+export {inferRecurringTaskStartV1,appendRecurringTaskStartsV1} from './task-recurring-start-projection-v1.mjs';

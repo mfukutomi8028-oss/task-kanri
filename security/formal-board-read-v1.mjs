@@ -5,7 +5,7 @@ import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
 import {projectTaskCommentPreviewV1} from './task-activity-v1.mjs';
 import {projectInboxStateV1,projectInboxFeedV1} from './inbox-state-v1.mjs';
 import {projectTaskStatusFields} from './staged-status-settings-contract.mjs';
-import {appendRecurringTaskStartsV1} from './staged-recurring-task-generation-v1.mjs';
+import {appendRecurringTaskStartsV1} from './task-recurring-start-projection-v1.mjs';
 import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
 import {isStickyNote,stickyPage,planMobileMove} from '../personal-sticky-core-v659.js';
 import {projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
