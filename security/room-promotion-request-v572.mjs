@@ -23,6 +23,8 @@ import {validBusinessMemoIntentV1} from './business-memo-wire-v1.mjs';
 import {planStagedBusinessMemoWriteV1} from './staged-business-memo-write-v1.mjs';
 import {validBoardConfigIntentV1} from './board-config-wire-v1.mjs';
 import {planStagedBoardConfigWriteV1} from './staged-board-config-write-v1.mjs';
+import {validTaskTemplateIntentV1} from './task-template-wire-v1.mjs';
+import {planStagedTaskTemplateWriteV1} from './staged-task-template-write-v1.mjs';
 import { admitStagedRoomWrite } from './staged-room-capacity.mjs';
 import { createStagedSharedStatusCommitEvidence, parseStagedSharedStatusRetirement, reviewStagedSharedStatusRetirement } from './staged-shared-status-review.mjs';
 import { planStagedSharedStatusRetirement, validStagedSharedStatusWriteIntent } from './staged-shared-status-write.mjs';
@@ -359,6 +361,13 @@ export async function handleProductionRoomBusinessMemoWriteV1(request,service){
 export async function handleProductionRoomBoardConfigWriteV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validBoardConfigIntentV1,plan:planStagedBoardConfigWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,revision:result.revision})});
+}
+
+// Shared templates use the same approved-account transaction and receipt gate.
+export async function handleProductionRoomTaskTemplateWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskTemplateIntentV1,plan:planStagedTaskTemplateWriteV1,exactCommitEvidence:true,
     ack:(status,result)=>({status,requestId:result.requestId,revision:result.revision})});
 }
 

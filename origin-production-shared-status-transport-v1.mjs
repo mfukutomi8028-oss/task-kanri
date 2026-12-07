@@ -1,5 +1,6 @@
 import {validBusinessMemoIntentV1,validBusinessMemoProjectionV1} from './security/business-memo-wire-v1.mjs';
 import {validBoardConfigIntentV1,validBoardConfigV1} from './security/board-config-wire-v1.mjs';
+import {validTaskTemplateIntentV1,validTaskTemplatesV1} from './security/task-template-wire-v1.mjs';
 import {isScheduleBatchV1,validScheduleBatchIntentV1,scheduleBatchAckV1} from './security/schedule-batch-wire-v1.mjs';
 // Browser-safe production transport for authenticated board reads and mutations.
 // No storage, cookies, automatic retry or client-side shared-task authority.
@@ -103,12 +104,13 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','knowledgePreviewAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['inboxArchive','knowledgePreviewAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
   if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
   if(!Object.hasOwn(board,'inboxArchive')&&board.inbox.some(row=>Object.hasOwn(row,'revision')))return false;
+  if(Object.hasOwn(board,'taskTemplates')&&(!scope.canWriteShared||!validTaskTemplatesV1(board.taskTemplates)))return false;
   if(Object.hasOwn(board,'boardConfig')&&(scope.role!=='admin'||!scope.canWriteShared||!validBoardConfigV1(board.boardConfig)))return false;
   if(Object.hasOwn(board,'businessMemoWriteAvailable')&&(board.businessMemoWriteAvailable!==true||!scope.canWriteShared))return false;
   if(Object.hasOwn(board,'taskCreationDetailsAvailable')&&(board.taskCreationDetailsAvailable!==true||!scope.canWriteShared))return false;
@@ -176,6 +178,7 @@ const boardWrites=Object.freeze({
   'schedule-write':{key:'scheduleId',shared:true,prefix:'formalSchedule_',scoped:true},
   'memo-write':{key:'memoId',shared:true,prefix:'formalMemo_',scoped:true},
   'config-write':{key:'requestId',shared:true,admin:true},
+  'template-write':{key:'requestId',shared:true,admin:true},
   'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
@@ -192,6 +195,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   if(route==='memo-write')return validBusinessMemoIntentV1(intent);
   if(route==='config-write')return validBoardConfigIntentV1(intent);
+  if(route==='template-write')return validTaskTemplateIntentV1(intent);
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return validScheduleBatchIntentV1(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
@@ -229,7 +233,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
+    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;

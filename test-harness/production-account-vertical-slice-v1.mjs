@@ -9,13 +9,14 @@ import {fileURLToPath} from 'node:url';
 import {Readable} from 'node:stream';
 import {createProductionSharedStatusHttpHandlerV1} from '../security/room-shared-status-http-v1.mjs';
 import {projectBoardConfigV1} from '../security/board-config-wire-v1.mjs';
+import {projectTaskTemplatesV1,taskTemplateDraftV1} from '../security/task-template-wire-v1.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture({admin=false}={}){
+function fixture({admin=false,templates=false}={}){
   let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
@@ -25,6 +26,7 @@ function fixture({admin=false}={}){
     async readBoardCollection(path,scope){const parts=path.split('/');assert.equal(parts[0],'roomsV2');assert.equal(parts[1],roomId);assert.equal(scope.roomId,roomId);assert.ok(parts[2]==='shared'&&parts.length===4||parts[2]==='personal'&&parts[3]===scope.uid&&parts.length===5);return copy(parts.slice(2).reduce((v,k)=>v?.[k],room)??null);},
     async readScheduleSettings(scope){assert.equal(scope.roomId,roomId);return copy(room.internal.meta);},
     async readBoardConfig(scope){assert.equal(scope.roomId,roomId);assert.equal(scope.role,'admin');return projectBoardConfigV1(copy(room.internal.meta));},
+    ...(templates?{async readTaskTemplates(scope){assert.equal(scope.roomId,roomId);assert.ok(['admin','editor'].includes(scope.role));return projectTaskTemplatesV1(copy(room.internal.meta));}}:{}),
     async readOwnInboxSnapshot(scope){assert.equal(scope.roomId,roomId);return copy({inbox:room.personal[scope.uid]?.inbox??null,inboxArchive:room.personal[scope.uid]?.inboxArchive??null});},
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
@@ -165,4 +167,19 @@ test('admin-only configuration uses scoped read, same-request receipt and existi
   assert.deepEqual((await f.send('alice','read')).body.board.boardConfig,{revision:1,users:['Alice','Bob','Dave'],categories:['IT'],userColors:{Dave:'#334455'}});
   assert.deepEqual(await f.send('alice','config-write',intent),{code:200,body:{status:'already-applied',requestId:'add-user',revision:1}});assert.deepEqual(f.state(),saved);
   assert.equal((await f.send('alice','config-write',{...intent,requestId:'stale',change:{action:'add-category',name:'Other'}})).code,409);
+});
+
+test('shared task templates are read by editors, managed by admins, and seed the ordinary task creation route',async()=>{
+  const f=fixture({admin:true,templates:true}),initial=await f.send('alice','read');assert.equal(initial.code,200);assert.equal(initial.body.board.taskTemplates.templates.length,6);
+  const viewer=await f.send('bob','read');assert.equal(viewer.code,200);assert.equal(Object.hasOwn(viewer.body.board,'taskTemplates'),false);
+  const values={name:'Inspection',title:'PC check',priority:'中',category:'IT',tags:'PC, Check',description:'Details',checklist:'Inspect'};
+  const intent={kind:'update',requestId:'template-add',expectedRevision:0,change:{action:'template-add',values}},before=f.state();
+  assert.equal((await f.send('bob','template-write',intent)).code,403);assert.deepEqual(f.state(),before);
+  const ordinary=fixture({templates:true});assert.equal((await ordinary.send('alice','read')).body.board.taskTemplates.templates.length,6);assert.equal((await ordinary.send('alice','template-write',intent)).code,403);
+  assert.deepEqual(await f.send('alice','template-write',intent),{code:200,body:{status:'applied',requestId:'template-add',revision:1}});
+  const saved=f.state();assert.deepEqual(await f.send('alice','template-write',intent),{code:200,body:{status:'already-applied',requestId:'template-add',revision:1}});assert.deepEqual(f.state(),saved);
+  const projected=(await f.send('alice','read')).body.board.taskTemplates,selected=projected.templates.find(row=>row.name==='Inspection');
+  assert.equal(projected.revision,1);const draft=taskTemplateDraftV1(selected,'Alice');
+  const task=await f.send('alice','task-lifecycle',{kind:'create',requestId:'from-template',values:draft});assert.equal(task.code,200);assert.equal(f.state().shared.tasks[task.body.taskKey].title,'PC check');
+  assert.equal((await f.send('alice','template-write',{...intent,requestId:'stale'})).code,409);
 });

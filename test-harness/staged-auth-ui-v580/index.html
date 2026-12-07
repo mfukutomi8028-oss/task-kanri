@@ -183,6 +183,15 @@
               </div>
               <p class="hint">独立した予定と確認済みの関連予定を編集できます。関連付け済み・繰り返し予定の削除は対象外です。</p>
             </div>
+            <div id="formalTemplateActions" hidden>
+              <label for="formalTemplateSelect">共有タスクテンプレート</label>
+              <select id="formalTemplateSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalTemplateApply" type="button" class="secondary" disabled>テンプレートから作成</button>
+                <button id="formalTemplateAdd" type="button" class="text-button" hidden disabled>テンプレートを追加</button>
+                <button id="formalTemplateEdit" type="button" class="secondary" hidden disabled>テンプレートを編集</button>
+              </div>
+            </div>
             <div id="formalConfigActions" hidden>
               <h4>管理者設定</h4>
               <button id="formalConfigOpen" type="button" class="secondary" disabled>担当者・分類を管理</button>
@@ -235,6 +244,15 @@
                 <textarea id="formalScheduleBatchDates" rows="4" maxlength="6000" placeholder="2027-01-02&#10;2027-01-05" disabled></textarea>
                 <p class="hint">YYYY-MM-DD形式で改行して入力（最大200日）。新規予定で空欄の場合は通常登録です。指定日の開始時刻・所要時間を引き継ぎます。</p>
               </div>
+              <fieldset id="formalTemplateFields" hidden disabled>
+                <legend>テンプレートの設定</legend>
+                <label for="formalTemplateName">テンプレート名</label><input id="formalTemplateName" maxlength="30" required>
+                <label for="formalTemplateCategory">分類</label><input id="formalTemplateCategory" list="formalTemplateCategoryChoices" maxlength="20" required><datalist id="formalTemplateCategoryChoices"></datalist>
+                <label for="formalTemplatePriority">優先度</label><select id="formalTemplatePriority" required><option>緊急</option><option>高</option><option selected>中</option><option>低</option></select>
+                <label for="formalTemplateTags">タグ（カンマ・読点・改行区切り）</label><textarea id="formalTemplateTags" rows="2" maxlength="1500"></textarea>
+                <label for="formalTemplateChecklist">チェックリスト（1行1項目）</label><textarea id="formalTemplateChecklist" rows="5" maxlength="8300"></textarea>
+                <p class="hint">設定を保存しても既存タスクは変わりません。作成時に内容を調整できます。</p>
+              </fieldset>
               <fieldset id="formalConfigFields" hidden disabled>
                 <legend>担当者・分類の設定</legend>
                 <p id="formalConfigSummary" class="hint"></p>

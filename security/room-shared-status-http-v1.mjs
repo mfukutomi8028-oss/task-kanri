@@ -5,7 +5,7 @@ import {
   handleProductionRoomSharedStatusReviewV1,
   handleProductionRoomSharedStatusRetirementV1,
   handleRoomTaskEditV578,handleProductionRoomTaskDetailEditV1,handleProductionRoomTaskActivityV1,handleRoomTaskLifecycle,handleProductionRoomDetailedTaskCreationV1,handleRoomScheduleWrite,handleProductionRoomScheduleBatchV1,
-  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,handleProductionPersonalInboxWriteV1,handleProductionRoomBusinessMemoWriteV1,handleProductionRoomBoardConfigWriteV1,
+  handlePersonalTodoWrite,handlePersonalStickyWrite,handlePersonalStatusSettingsWrite,handleProductionPersonalInboxWriteV1,handleProductionRoomBusinessMemoWriteV1,handleProductionRoomBoardConfigWriteV1,handleProductionRoomTaskTemplateWriteV1,
   handleProductionRoomTaskDeletionV2,handleProductionRoomKnowledgeWriteV1
 } from './room-promotion-request-v572.mjs';
 
@@ -27,6 +27,7 @@ import {isScheduleBatchV1,validScheduleBatchIntentV1} from './schedule-batch-wir
 import {reviewStagedScheduleBatchV1} from './staged-schedule-batch-v1.mjs';
 import {validBusinessMemoIntentV1} from './business-memo-wire-v1.mjs';
 import {validBoardConfigIntentV1} from './board-config-wire-v1.mjs';
+import {validTaskTemplateIntentV1} from './task-template-wire-v1.mjs';
 import {validPersonalTodoIntent} from './staged-personal-todo-write.mjs';
 import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import {validPersonalStickyIntent} from './staged-personal-sticky-write.mjs';
@@ -103,6 +104,7 @@ const boardWritePaths=new Map([
   ['/api/v1/board/schedule-write','schedule-write'],
   ['/api/v1/board/memo-write','memo-write'],
   ['/api/v1/board/config-write','config-write'],
+  ['/api/v1/board/template-write','template-write'],
   ['/api/v1/board/todo-write','todo-write'],
   ['/api/v1/board/inbox-write','inbox-write'],
   ['/api/v1/board/sticky-write','sticky-write'],
@@ -125,7 +127,7 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails){
       'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
         (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
-      ...(enableTaskDetails?{'inbox-write':bind(validInboxStateIntentV1,handleProductionPersonalInboxWriteV1),'memo-write':bind(validBusinessMemoIntentV1,handleProductionRoomBusinessMemoWriteV1),...(typeof service.readBoardConfig==='function'?{'config-write':bind(validBoardConfigIntentV1,handleProductionRoomBoardConfigWriteV1)}:{})}:{}),
+      ...(enableTaskDetails?{'inbox-write':bind(validInboxStateIntentV1,handleProductionPersonalInboxWriteV1),'memo-write':bind(validBusinessMemoIntentV1,handleProductionRoomBusinessMemoWriteV1),...(typeof service.readBoardConfig==='function'?{'config-write':bind(validBoardConfigIntentV1,handleProductionRoomBoardConfigWriteV1)}:{}),...(typeof service.readTaskTemplates==='function'?{'template-write':bind(validTaskTemplateIntentV1,handleProductionRoomTaskTemplateWriteV1)}:{})}:{}),
       'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),
       'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite),
       ...(enableKnowledge?{
@@ -274,7 +276,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const path=url.pathname;
     const requestedRead=boardReadPaths.get(path);
     const boardOperation=enableBoardReads&&(requestedRead!=='inbox-feed'||enableBoardTaskDetails===true)?requestedRead:undefined;
-    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write'].includes(operation));
+    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;

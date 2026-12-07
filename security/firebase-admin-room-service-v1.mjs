@@ -5,6 +5,7 @@
 import {randomUUID} from 'node:crypto';
 import {validProductionBoardReadPath} from './production-board-read-path-v1.mjs';
 import {projectBoardConfigV1} from './board-config-wire-v1.mjs';
+import {projectTaskTemplatesV1} from './task-template-wire-v1.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 
 const projectPattern=/^[a-z0-9][a-z0-9-]{3,99}$/;
@@ -114,6 +115,13 @@ export function createFirebaseAdminRoomServiceV1({
         throw new TypeError('Configuration read outside verified admin scope');
       const meta=(await database.ref('roomsV2/'+scope.roomId+'/internal/meta').get()).val();
       return scanStagedRoom(meta).status==='ok'?projectBoardConfigV1(meta):null;
+    },
+    // A scoped metadata projection, not a raw metadata or identity read.
+    async readTaskTemplates(scope){
+      if(!validKey(scope?.roomId)||!validKey(scope?.uid)||!['admin','editor'].includes(scope.role)||scope.canWriteShared!==true)
+        throw new TypeError('Template read outside verified editor scope');
+      const meta=(await database.ref('roomsV2/'+scope.roomId+'/internal/meta').get()).val();
+      return scanStagedRoom(meta).status==='ok'?projectTaskTemplatesV1(meta):null;
     },
     async readRoom(roomId){
       return (await roomReference(database,roomId).get()).val();

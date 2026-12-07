@@ -10,6 +10,7 @@ const operations=Object.freeze({
   'schedule-write':{key:'scheduleId',shared:true,createPrefix:'formalSchedule_',scoped:true},
   'memo-write':{key:'memoId',shared:true,createPrefix:'formalMemo_',scoped:true},
   'config-write':{key:'requestId',shared:true,admin:true},
+  'template-write':{key:'requestId',shared:true,admin:true},
   'todo-write':{key:'todoId',shared:false,createPrefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
   'sticky-write':{key:'noteId',shared:false,createPrefix:'formalNote_'},
@@ -88,7 +89,7 @@ export function createProductionBoardWriteGatewayV1({inspect,contracts}={}){
     try{
       const json=JSON.stringify(request.intent);
       if(typeof json!=='string')return reply(400,'invalid-request');
-      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='memo-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
+      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='memo-write'||operation==='template-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
       if(Buffer.byteLength(json,'utf8')>(large?131072:16384))return reply(400,'invalid-request');
       intent=JSON.parse(json);
       if(!record(intent)||!safeKey(intent.requestId)||!contract.validate(intent))return reply(400,'invalid-request');

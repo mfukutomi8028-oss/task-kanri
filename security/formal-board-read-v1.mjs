@@ -12,6 +12,7 @@ import {projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
 import {projectStagedScheduleEditor} from './staged-schedule-write.mjs';
 import {projectBusinessMemoV1} from './business-memo-wire-v1.mjs';
 import {validBoardConfigV1} from './board-config-wire-v1.mjs';
+import {validTaskTemplatesV1} from './task-template-wire-v1.mjs';
 import {orderedActivePersonalTodos,orderedPersonalTodoSegment,personalTodoJapanDay} from './staged-personal-todo-write.mjs';
 const writeBodyLimit=16384;
 const json=(code,body)=>({code,body});
@@ -81,20 +82,21 @@ export async function readFormalInboxFeed(authorizationHeader,inspect,readOwnInb
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
   return feed?json(200,{status:'ok',scope,feed}):json(503,{status:'unavailable'});
 }
-export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot,readBoardConfig){
+export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
   const base='roomsV2/'+scope.roomId;
   const personal=base+'/personal/'+scope.uid;
   const ownInbox=taskDetailsAvailable===true&&typeof readOwnInboxSnapshot==='function'?Promise.resolve().then(()=>readOwnInboxSnapshot(scope)):null;
-  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts,rawSticky,rawInbox,rawReminders,rawInboxArchive,config]=await Promise.all([
+  const [rawTasks,rawTodos,rawSchedules,rawKnowledge,rawMemos,rawStarts,rawSticky,rawInbox,rawReminders,rawInboxArchive,config,taskTemplates]=await Promise.all([
     readCollection(base+'/shared/tasks',scope),readCollection(personal+'/todos',scope),
     readCollection(base+'/shared/schedules',scope),readCollection(base+'/shared/knowledge',scope),
     readCollection(base+'/shared/businessMemos',scope),readCollection(base+'/shared/taskStarts',scope),
     readCollection(personal+'/stickyNotes',scope),ownInbox?ownInbox.then(person=>person?.inbox??null):readCollection(personal+'/inbox',scope),readCollection(personal+'/reminders',scope),
     taskDetailsAvailable===true?(ownInbox?ownInbox.then(person=>person?.inboxArchive??null):readCollection(personal+'/inboxArchive',scope)):null,
-    taskDetailsAvailable===true&&scope.role==='admin'&&scope.canWriteShared&&typeof readBoardConfig==='function'?Promise.resolve().then(()=>readBoardConfig(scope)).catch(()=>null):null
+    taskDetailsAvailable===true&&scope.role==='admin'&&scope.canWriteShared&&typeof readBoardConfig==='function'?Promise.resolve().then(()=>readBoardConfig(scope)).catch(()=>null):null,
+    taskDetailsAvailable===true&&scope.canWriteShared&&typeof readTaskTemplates==='function'?Promise.resolve().then(()=>readTaskTemplates(scope)).catch(()=>null):null
   ]);
   const titled=(id,item)=>{
     if(!validText(item.title,512))throw Error('Invalid shared title');
@@ -221,5 +223,5 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(scope.role==='admin'&&scope.canWriteShared&&validBoardConfigV1(config)?{boardConfig:config}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(scope.role==='admin'&&scope.canWriteShared&&validBoardConfigV1(config)?{boardConfig:config}:{}),...(scope.canWriteShared&&validTaskTemplatesV1(taskTemplates)?{taskTemplates}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }
