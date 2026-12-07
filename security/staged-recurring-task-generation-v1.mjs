@@ -6,7 +6,8 @@ import {record,own,safeKey} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {reviewedTaskRecurrenceV1} from './task-recurrence-rule-v1.mjs';
 import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
-import {reviewRecurringRuleProofChainV1} from './task-recurring-scope-v1.mjs';
+import {recurringRuleProofV1,reviewRecurringRuleProofChainV1} from './task-recurring-rule-evidence-v1.mjs';
+export {recurringRuleProofV1};
 import {buildRecurringTaskSuccessorV1} from './task-recurring-successor-v1.mjs';
 import {reviewRecurringMiddleRemovalHistoryV1} from './task-recurring-middle-removal-v1.mjs';
 import {locateCommittedRecurringMiddleRemovalV1} from './task-recurring-middle-receipt-v1.mjs';
@@ -29,10 +30,6 @@ const completed='完了';
 const commonReceipt=['kind','taskKey','revision','digest','authorUid','committedAt'];
 export function validRecurringTaskStatusIntentV1(v){
   return exact(v,['kind','requestId','taskKey','expectedRevision','status','completedMemo'])&&v.kind==='recurring-status'&&safeKey(v.requestId)&&key(v.taskKey)&&revision(v.expectedRevision)&&v.expectedRevision<Number.MAX_SAFE_INTEGER-1&&validStagedTaskTransitionStatus(v.status)&&typeof v.completedMemo==='string'&&v.completedMemo.length<=2000&&!/[\u0000-\u0008\u000b-\u001f\u007f\uD800-\uDFFF]/u.test(v.completedMemo)&&(v.status===completed||v.completedMemo==='');
-}
-export function recurringRuleProofV1(roomId,root,repeat){
-  const canonical=canonicalTaskRecurrenceV1(repeat);
-  return safeKey(roomId)&&key(root)&&canonical?hash(['task-recurring-rule-v1',roomId,root,canonical]):null;
 }
 export const recurringStatusDigestV1=(roomId,uid,intent)=>hash(['task-recurring-status-v1',roomId,uid,intent.taskKey,intent.expectedRevision,intent.status,intent.completedMemo.trim()]);
 function historyEvidence(row,uid,op,receipt){
@@ -91,7 +88,7 @@ export function reviewCommittedRecurringTailSkipSeriesV1(room,selected,roomId){
     return series&&series.removedId===locator.removedId?series:null;
   }catch{return null;}
 }
-// A rootless series retains the original creation rule digest. Only reviewed
+// A rootless series retains the original creation and rule-change digests. Only reviewed
 // surviving tasks may be selected; the deleted root can never be a write target.
 function authoritativeRootlessSeries(room,selected,roomId,uid,requestId,series){
   if(!series||!series.ids.includes(selected)||Object.keys(room.shared.tasks).length>500)return null;
@@ -99,7 +96,8 @@ function authoritativeRootlessSeries(room,selected,roomId,uid,requestId,series){
   const tasks=room.shared.tasks,head=reviewedTaskRecurrenceV1(tasks[series.headId]);
   if(!head||head.seriesId!==series.root)return null;
   const repeat=canonicalTaskRecurrenceV1({method:head.method,rule:head.rule});
-  if(!repeat||creation.recurrenceDigest!==recurringRuleProofV1(roomId,series.root,repeat))return null;
+  const ruleUpdates=proof.ruleUpdates.map(({uid,op})=>room.operations.taskLifecycleWrites[uid][op]);
+  if(!repeat||!reviewRecurringRuleProofChainV1(creation.recurrenceDigest,recurringRuleProofV1(roomId,series.root,repeat),ruleUpdates))return null;
   if(series.ids.some(id=>{const row=tasks[id],r=reviewedTaskRecurrenceV1(row);return !r||r.seriesId!==series.root||!validStagedTaskTransitionStatus(row.status)||!isDeepStrictEqual(canonicalTaskRecurrenceV1({method:r.method,rule:r.rule}),repeat);}))return null;
   return {...series,repeat};
 }

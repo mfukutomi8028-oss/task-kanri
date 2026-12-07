@@ -267,3 +267,33 @@ test('isolated root removal retains the reviewed series and continues subsequent
     }
   }
 });
+
+test('root deletion preserves earlier rule changes and their exact receipts in the isolated planner',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a');
+  const actor={...trusted,now:Date.parse('2027-01-10T12:00:00Z')};
+  const changed=edit(first.successorId,1,'rule-before-root-delete',{...repeat,rule:{...repeat.rule,count:2}});
+  const ruleReview=reviewRecurringRuleUpdateV1(first.room,changed,actor);assert.equal(ruleReview.status,'ready');
+  const edited=planRoomRecurringRuleUpdateV1(first.room,{...changed,confirmation:ruleReview.confirmation},actor);assert.equal(edited.action,'commit');
+  const cmd={kind:'recurring-root-delete',taskKey:root.taskKey,expectedRevision:edited.room.shared.tasks[root.taskKey].revision,requestId:'root-after-rule',scope:'one'};
+  const later={...actor,now:actor.now+1000},review=reviewRecurringRootDeletionV1(edited.room,cmd,later);assert.equal(review.canApply,true);
+  const write={...cmd,confirmation:review.confirmation},saved=planRoomRecurringRootDeletionV1(edited.room,write,later);assert.equal(saved.action,'commit');
+  const proof=saved.room.operations.recurringRootRemovalsV1.alice['root-after-rule'];assert.equal(proof.ruleUpdates.length,1);assert.equal(proof.ruleUpdates[0].op,'rule-before-root-delete');
+  assert.equal(saved.room.shared.tasks[first.successorId].recurrenceRule.count,2);
+  const done={kind:'recurring-status',taskKey:first.successorId,expectedRevision:saved.room.shared.tasks[first.successorId].revision,requestId:'finish-head-after-rule',status:'完了',completedMemo:''};
+  const generated=planRoomRecurringTaskStatusAfterRootRemovalV1(saved.room,done,{...later,now:Date.parse('2027-01-26T12:00:00Z')});assert.equal(generated.action,'commit');assert.equal(generated.successorDate,'2027-02-25');
+  const last={...done,taskKey:generated.successorId,expectedRevision:1,requestId:'finish-last-after-rule'};
+  const finished=planRoomRecurringTaskStatusAfterRootRemovalV1(generated.room,last,{...later,now:Date.parse('2027-02-26T12:00:00Z')});assert.equal(finished.action,'commit');assert.equal(finished.successorId,'');
+  assert.equal(planRoomRecurringRootDeletionV1(finished.room,write,later).action,'replayed');
+  for(const change of [r=>delete r.operations.taskLifecycleWrites.alice['rule-before-root-delete'],r=>r.operations.taskLifecycleWrites.alice['rule-before-root-delete'].digest='d'.repeat(64),r=>r.operations.taskLifecycleWrites.alice['rule-before-root-delete'].previousRuleJson='{}']){
+    const damaged=structuredClone(finished.room);change(damaged);assert.equal(planRoomRecurringRootDeletionV1(damaged,write,later).action,'deny');
+  }
+});
+test('sole root deletion derives replacement from a previously changed cadence',()=>{
+  const root=setup(),actor={...trusted,now:Date.parse('2027-01-10T12:00:00Z')};
+  const changed=edit(root.taskKey,1,'change-cadence',{...repeat,rule:{...repeat.rule,monthDay:20}});
+  const ruleReview=reviewRecurringRuleUpdateV1(root.room,changed,actor);assert.equal(ruleReview.status,'ready');
+  const edited=planRoomRecurringRuleUpdateV1(root.room,{...changed,confirmation:ruleReview.confirmation},actor);assert.equal(edited.action,'commit');
+  const cmd={kind:'recurring-root-delete',taskKey:root.taskKey,expectedRevision:2,requestId:'root-after-cadence',scope:'one'};
+  const later={...actor,now:actor.now+1000},review=reviewRecurringRootDeletionV1(edited.room,cmd,later);assert.equal(review.canApply,true);
+  const saved=planRoomRecurringRootDeletionV1(edited.room,{...cmd,confirmation:review.confirmation},later);assert.equal(saved.action,'commit');assert.equal(saved.successorDate,'2027-01-20');assert.equal(saved.room.shared.tasks[saved.successorId].recurrenceRule.monthDay,20);
+});

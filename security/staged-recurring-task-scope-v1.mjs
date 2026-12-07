@@ -300,7 +300,7 @@ function prepareRootDeletion(room,intent,actor){
   const prepared=prepareDeletion(room,intent,actor);if(!prepared?.rootRemoval)return null;
   const {series,rootRemoval,review}=prepared,{proof,candidate}=rootRemoval;
   const replacement=proof.replacement?{id:proof.replacement.id,date:proof.replacement.date,dueDate:proof.replacement.dueDate,dueTime:proof.replacement.dueTime,generatedCount:proof.replacement.generatedCount}:null;
-  const effect={mode:replacement?'replace-root':'keep-existing',removed:proof.removed,creation:proof.creation,edges:proof.edges,ruleDigest:proof.ruleDigest,consumedCount:proof.consumedCount,replacement};
+  const effect={mode:replacement?'replace-root':'keep-existing',removed:proof.removed,creation:proof.creation,edges:proof.edges,ruleUpdates:proof.ruleUpdates,ruleDigest:proof.ruleDigest,consumedCount:proof.consumedCount,replacement};
   const confirmation=recurringScopeConfirmationV1(series,room.shared.tasks,plainIntent(intent),actor.scope,effect);if(!confirmation)return null;
   const receipt=prepareRecurringRootRemovalReceiptV1(candidate,{...plainIntent(intent),confirmation},actor.scope);
   return receipt?{candidate,confirmation,receipt,review:{...review,canApply:true,confirmation}}:null;

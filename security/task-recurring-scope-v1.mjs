@@ -6,7 +6,6 @@ const record=v=>v!==null&&typeof v==='object'&&(Object.getPrototypeOf(v)===Objec
 const own=(v,k)=>Object.hasOwn(v,k);
 const key=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=1&&v<Number.MAX_SAFE_INTEGER;
-const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const canonical=v=>Array.isArray(v)?v.map(canonical):record(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=v=>createHash('sha256').update(JSON.stringify(canonical(v))).digest('hex');
 const chain=series=>record(series)&&Array.isArray(series.ids)&&series.ids.length>0&&series.ids.length<=500&&series.ids[0]===series.root&&series.ids.every(key)&&new Set(series.ids).size===series.ids.length;
@@ -33,17 +32,8 @@ export function recurringScopeConfirmationV1(series,tasks,intent,scope,effect){
     return hash(['recurring-scope-review-v1',scope.roomId,scope.uid,scope.role,scope.displayName,intent,series.ids.map(id=>[id,tasks[id]]),effect]);
   }catch{return null;}
 }
-// The generation reviewer separately proves each receipt against its root
-// history event and author. This helper checks the immutable digest chain.
-export function reviewRecurringRuleProofChainV1(initial,current,receipts){
-  if(!digest(initial)||!digest(current)||!Array.isArray(receipts)||receipts.length>500||!receipts.every(r=>record(r)&&digest(r.previousRuleDigest)&&digest(r.recurrenceDigest)&&revision(r.revision)&&r.revision>1&&r.previousRuleDigest!==r.recurrenceDigest))return false;
-  let proof=initial,revisionBefore=1;
-  for(const receipt of [...receipts].sort((a,b)=>a.revision-b.revision)){
-    if(receipt.revision<=revisionBefore||receipt.previousRuleDigest!==proof)return false;
-    proof=receipt.recurrenceDigest;revisionBefore=receipt.revision;
-  }
-  return proof===current;
-}
+// Preserve existing internal callers of the shared rule proof chain.
+export {reviewRecurringRuleProofChainV1} from './task-recurring-rule-evidence-v1.mjs';
 // Count dependency occurrences, not private names or values. Only known
 // historical ledgers and verified recurrence links are excluded. This is
 // a preview, not authorization to delete or unlink anything.
