@@ -175,6 +175,15 @@
           </details>
           <h4>リマインダー</h4>
           <ul id="formalReminders" class="board-preview-list"></ul>
+          <div id="formalReminderControls" hidden>
+            <label for="formalReminderTaskSelect">自分の確認リマインダー</label>
+            <select id="formalReminderTaskSelect" disabled></select>
+            <div class="actions editor-actions">
+              <button id="formalReminderSet" type="button" class="secondary" disabled>設定・変更</button>
+              <button id="formalReminderClear" type="button" class="text-button" disabled>確認済み・解除</button>
+            </div>
+            <p class="hint">自分だけの設定です。共有タスクや他の利用者の設定は変更されません。</p>
+          </div>
           <section id="formalEditor" class="board-editor" hidden aria-labelledby="formalEditorTitle">
             <h4 id="formalEditorTitle">保存操作の検証</h4>
             <div id="formalTaskActions" hidden>
@@ -337,6 +346,18 @@
               <select id="formalTaskCommentType" hidden disabled></select>
               <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
               <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
+              <fieldset id="formalReminderFields" hidden disabled>
+                <legend>確認リマインダー</legend>
+                <div class="actions editor-actions">
+                  <button type="button" class="text-button" data-formal-reminder-preset="30m">30分後</button>
+                  <button type="button" class="text-button" data-formal-reminder-preset="1h">1時間後</button>
+                  <button type="button" class="text-button" data-formal-reminder-preset="tomorrow9">明日9:00</button>
+                </div>
+                <label for="formalReminderAt">再確認日時（日本時間）</label>
+                <input id="formalReminderAt" type="datetime-local" step="0.001" required>
+                <label for="formalReminderNote">メモ（任意）</label>
+                <input id="formalReminderNote" type="text" maxlength="120">
+              </fieldset>
               <fieldset id="formalTaskMentionFields" hidden disabled>
                 <legend>メンション・通知先</legend>
                 <p class="hint">新規コメント・返信時に、選択した利用者へ通知します。</p>

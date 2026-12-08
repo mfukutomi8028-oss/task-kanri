@@ -68,8 +68,8 @@ test('production API routes share one verified room through create, read, edit, 
 // The sole HTML document comes from the existing preview, with only its boot
 // module swapped. Serve repository source inside the intercepted browser, not
 // via a listening server or arbitrary filesystem/network proxy.
-async function browserAsset(path){
-  if(path===prefix+'slice-boot.mjs')return {body:boot,contentType:'text/javascript'};
+async function browserAsset(path,bootSource=boot){
+  if(path===prefix+'slice-boot.mjs')return {body:bootSource,contentType:'text/javascript'};
   if(path===prefix+'index.html'){
     const html=await readFile(resolve(root,path.slice(1)),'utf8');const old='<script type="module" src="./client.js"></script>';assert.equal(html.split(old).length,2);return {body:html.replace(old,'<script type="module" src="./slice-boot.mjs"></script>'),contentType:'text/html'};
   }
@@ -435,4 +435,43 @@ test('opt-in personal reminder API preserves private ownership, exact baseline a
   const after=f.state();
   assert.deepEqual(await f.send('bob','reminder-write',command),{code:200,body:{status:'already-applied',taskKey:id,requestId:'reminder-set',cleared:false}});
   assert.deepEqual(f.state(),after);assert.deepEqual((await f.send('bob','read')).body.board.reminders,[]);
+});
+
+test('formal viewer can set and acknowledge an own reminder without shared edit access',async()=>{
+  const {chromium,expect}=await import('@playwright/test'),f=fixture({reminders:true});
+  const made=await f.send('alice','task-lifecycle',{kind:'create',requestId:'reminder-browser-task',title:'Reminder task',description:''});
+  assert.equal(made.code,200);const id=made.body.taskKey;
+  const bootSource=boot.replace("apiBaseUrl:'https://api.example.invalid'","apiBaseUrl:'https://api.example.invalid',enablePersonalReminders:true");
+  assert.notEqual(bootSource,boot);
+  const browser=await chromium.launch({headless:true});
+  try{
+    const context=await browser.newContext({serviceWorkers:'block'}),errors=[],blocked=[];
+    await context.route('**/*',async route=>{
+      try{
+        const req=route.request(),url=new URL(req.url());
+        if(url.origin===api&&url.pathname.startsWith('/api/v1/')&&!url.search)return await route.fulfill(await f.dispatch(req.method(),url.pathname,await req.allHeaders(),req.postDataBuffer()));
+        if(url.origin===origin&&req.method()==='GET'&&!url.search){const asset=await browserAsset(url.pathname,bootSource);if(asset)return await route.fulfill({status:200,...asset});if(url.pathname==='/favicon.ico')return await route.fulfill({status:204});}
+        blocked.push(url.origin+url.pathname);await route.abort();
+      }catch(error){errors.push(error.message);await route.abort();}
+    });
+    const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));const el=id=>page.locator('#'+id);
+    await page.goto(origin+prefix+'index.html');
+    await el('formalEmail').fill('bob@example.invalid');await el('password').fill('Synthetic-Only!');await el('signIn').click();
+    await expect(el('formalReminderControls')).toBeVisible();await expect(el('formalTaskAdd')).toBeHidden();
+    await el('formalReminderTaskSelect').selectOption(id);await el('formalReminderSet').click();
+    await el('formalReminderAt').fill('2099-01-02T09:00');
+    await el('formalReminderNote').fill('Bob private reminder');await el('formalEditSave').click();
+    await expect(el('formalReminders')).toContainText('Bob private reminder');
+    assert.equal(f.state().personal.bob.reminders[id].at,Date.parse('2099-01-02T00:00:00.000Z'));
+    assert.equal(f.state().personal.alice.reminders,undefined);
+    await expect(el('formalReminderClear')).toBeEnabled();
+    const done=await f.send('alice','task-lifecycle',{kind:'status',requestId:'reminder-browser-done',taskKey:id,expectedRevision:1,status:'\u5b8c\u4e86',completedMemo:''});assert.equal(done.code,200);
+    await el('formalBoardReload').click();await expect(el('formalReminderSet')).toBeDisabled();await expect(el('formalReminderClear')).toBeEnabled();
+    await el('formalReminderClear').click();await el('formalEditSave').click();
+    await expect(el('formalReminders')).not.toContainText('Bob private reminder');
+    assert.equal(f.state().personal.bob.reminders,undefined);
+    await page.evaluate(()=>window.syntheticSlice.dispose());await expect(el('privatePanel')).toBeHidden();
+    await expect(el('formalReminderTaskSelect')).toHaveText('');await expect(el('formalReminderNote')).toHaveValue('');
+    assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
+  }finally{await browser.close();}
 });
