@@ -346,3 +346,34 @@ test('recurring editor hints are derived from the verified series, not an ordina
     assert.ok(row.recurrenceEditor);assert.deepEqual(row.recurrenceEditor.deleteScopes,[]);assert.equal(row.recurrenceEditor.canEditRule,false);assert.equal(row.recurrenceEditor.canEditCadence,false);
   }
 });
+
+
+test('authenticated ToDo promotion creates a detailed shared task and completes only the owned private source',async()=>{
+  const f=fixture();
+  const cmd={kind:'create-from-todo',requestId:'promote-own',todoId:'ownA',expectedTodoRevision:1,values:{title:'Shared approved text',description:'Shared approved memo',assignee:'Alice',category:'IT',status:'未着手',priority:'中',dueDate:'2026-12-09',dueTime:'09:00',requester:'Bob',tags:['IT'],checklist:[{text:'Check',done:false}],pinned:false,recurrence:'none'}};
+  const original=f.state();
+  assert.equal((await f.send('bob','task-lifecycle',{...cmd,todoId:'ownB'})).code,403);
+  assert.equal((await f.send('alice','task-lifecycle',{...cmd,todoId:'ownB'})).code,409);
+  assert.equal((await f.send('alice','task-lifecycle',{...cmd,expectedTodoRevision:0})).code,409);
+  assert.equal((await f.send('alice','task-lifecycle',{...cmd,values:{...cmd.values,category:'Invalid category'}})).code,409);
+  assert.deepEqual(f.state(),original);
+  const saved=await f.send('alice','task-lifecycle',cmd);assert.equal(saved.code,200);
+  const id=saved.body.taskKey;
+  assert.deepEqual(saved.body,{status:'applied',taskKey:id,revision:1,todoId:'ownA',todoRevision:2});
+  const state=f.state(),task=state.shared.tasks[id];
+  assert.equal(task.title,cmd.values.title);assert.equal(task.assignee,'Alice');assert.equal(task.category,'IT');assert.equal(task.dueDate,'2026-12-09');assert.equal(task.recurrence,'none');
+  assert.equal(state.personal.alice.todos.ownA.completed,true);assert.equal(state.personal.alice.todos.ownA.text,original.personal.alice.todos.ownA.text);
+  assert.equal(state.personal.alice.todos.ownA.memo,original.personal.alice.todos.ownA.memo);assert.equal(state.personal.alice.todos.ownA.revision,2);
+  assert.deepEqual(state.personal.bob,original.personal.bob);
+  assert.deepEqual(await f.send('alice','task-lifecycle',cmd),{code:200,body:{...saved.body,status:'already-applied'}});
+  assert.equal((await f.send('alice','task-lifecycle',{...cmd,values:{...cmd.values,title:'Changed'}})).code,409);
+  assert.equal((await f.send('alice','task-lifecycle',{...cmd,requestId:'promote-again',expectedTodoRevision:2})).code,409);
+  assert.deepEqual(f.state(),state);
+  const deletion={kind:'delete',requestId:'remove-promoted',taskKey:id,expectedRevision:1};
+  const reviewed=await f.send('alice','task-delete-review',deletion);assert.equal(reviewed.code,200);
+  assert.equal((await f.send('alice','task-lifecycle',deletion)).code,200);
+  assert.equal(Object.hasOwn(f.state().shared.tasks??{},id),false);
+  assert.equal(f.state().personal.alice.todos.ownA.completed,true);
+  assert.deepEqual(await f.send('alice','task-lifecycle',cmd),{code:200,body:{...saved.body,status:'already-applied'}});
+  assert.equal(Object.hasOwn(f.state().shared.tasks??{},id),false);
+});

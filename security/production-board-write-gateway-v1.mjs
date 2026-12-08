@@ -1,3 +1,4 @@
+import {todoPromotionAckV1} from './task-creation-fields-v1.mjs';
 import {taskBulkAckV1} from './task-bulk-wire-v1.mjs';
 // Trusted server-only gateway for the reviewed board mutation contracts.
 // Identity is derived from the server session; existing planners remain the
@@ -59,6 +60,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   if(operation==='task-delete-v2')return mixedDeleteAck(intent,result);
   if(operation==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,result);
   if(operation==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,result);
+  if(operation==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,result,expectedRecordId(spec,intent,scope));
   const composite=operation==='task-lifecycle'&&intent.kind==='create-from-schedule';
   const creating=operation!=='task-edit'&&(intent.kind==='create'||composite||operation==='task-lifecycle'&&intent.kind==='duplicate');
   const id=creating&&spec.createPrefix?expectedRecordId(spec,intent,scope):intent[spec.key];
@@ -91,7 +93,7 @@ export function createProductionBoardWriteGatewayV1({inspect,contracts}={}){
     try{
       const json=JSON.stringify(request.intent);
       if(typeof json!=='string')return reply(400,'invalid-request');
-      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='memo-write'||operation==='template-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='bulk-status'||request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
+      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='memo-write'||operation==='template-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='bulk-status'||request.intent.kind==='create-from-todo'||request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
       if(Buffer.byteLength(json,'utf8')>(large?131072:16384))return reply(400,'invalid-request');
       intent=JSON.parse(json);
       if(!record(intent)||!safeKey(intent.requestId)||!contract.validate(intent))return reply(400,'invalid-request');

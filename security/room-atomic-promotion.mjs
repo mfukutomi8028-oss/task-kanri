@@ -2,6 +2,11 @@
 // A verified Auth UID and server-generated task ID MUST be supplied by a trusted
 // backend. Execute this pure function inside ONE room-scoped RTDB transaction.
 import { createHash } from 'node:crypto';
+import {taskCreationFieldsV1,normalizedTaskCreationValuesV1,validTodoPromotionIntentV1,validTodoPromotionSourceV1} from './task-creation-fields-v1.mjs';
+import {planRoomDetailedTaskCreationV1,stagedTaskCreateKey} from './staged-task-lifecycle.mjs';
+import {planPersonalTodoWrite} from './staged-personal-todo-write.mjs';
+import {record,own,resolvePersonalWriteScope} from './staged-personal-write-scope.mjs';
+import {scanStagedRoom} from './staged-room-capacity.mjs';
 
 const isMap = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
@@ -70,4 +75,63 @@ export function planRoomTodoPromotionV570(room, intent, trusted) {
     } } }
   };
   return { action: 'commit', taskId: generatedTaskId, room: nextRoom };
+}
+
+// Detailed authenticated promotion shares the two existing planners and
+// their original receipts. The older V570 minimal-schema entry remains closed
+// to the production board route. This composition performs no I/O itself.
+const promotionHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const promotionExact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(key=>own(value,key));
+const promotionMap=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
+const promotionDigest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const promotionKind='detailed-todo-promotion-v1';
+export function planRoomDetailedTodoPromotionV1(room,intent,trusted){
+  try{
+    if(!record(room))return deny('room-unavailable');
+    if(!validTodoPromotionIntentV1(intent)||!record(trusted)||!validId(trusted.uid)||!validId(trusted.roomId)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
+    const {uid,roomId,now}=trusted,{todoId,expectedTodoRevision,requestId,values}=intent;
+    const scope=resolvePersonalWriteScope(room,uid,'todos','personalTodoWrites','personalTodoTombstones');
+    if(scope.action==='deny')return scope;
+    if(!['editor','admin'].includes(room.access.members[uid]))return deny('not-authorized');
+    if(scanStagedRoom(room).status!=='ok')return deny('unreviewed-room');
+    const promotions=promotionMap(scope.operations,'promotions'),markers=promotions&&promotionMap(promotions,uid);
+    if(!markers)return deny('room-unavailable');
+    const taskKey=stagedTaskCreateKey(uid,requestId),todoRevision=expectedTodoRevision+1;
+    const childId='todoPromotion_'+promotionHash([roomId,uid,requestId]);
+    const normalized=normalizedTaskCreationValuesV1(values);
+    const digest=promotionHash([promotionKind,roomId,uid,requestId,todoId,expectedTodoRevision,...taskCreationFieldsV1.map(key=>normalized[key])]);
+    const ack={taskKey,revision:1,todoId,todoRevision};
+    const create={kind:'create',requestId,values};
+    const source=own(scope.records,todoId)?scope.records[todoId]:null;
+    const task=planRoomDetailedTaskCreationV1(room,create,trusted);
+    if(own(markers,requestId)){
+      const marker=markers[requestId],taskReceipt=scope.operations.taskLifecycleWrites?.[uid]?.[requestId],child=scope.writes[childId];
+      if(!promotionExact(marker,['kind','digest','committedAt','taskReceiptDigest','todoReceiptDigest'])||marker.kind!==promotionKind||marker.digest!==digest||
+        !Number.isSafeInteger(marker.committedAt)||marker.committedAt<=0||!promotionDigest(marker.taskReceiptDigest)||!promotionDigest(marker.todoReceiptDigest)||
+        task.action!=='replayed'||task.taskKey!==taskKey||task.revision!==1||taskReceipt?.kind!=='create'||taskReceipt.digest!==marker.taskReceiptDigest||taskReceipt.committedAt!==marker.committedAt||
+        !promotionExact(child,['kind','todoId','revision','digest','committedAt'])||child.kind!=='update'||child.todoId!==todoId||child.revision!==todoRevision||child.committedAt!==marker.committedAt||child.digest!==marker.todoReceiptDigest)return deny('request-id-reused');
+      // A later edit or deletion is a legitimate historical ACK, not a
+      // reason to recreate a deleted task or complete the ToDo again.
+      if(own(scope.deleted,todoId)){
+        if(source||!Number.isSafeInteger(scope.deleted[todoId])||scope.deleted[todoId]<=todoRevision)return deny('replay-state-inconsistent');
+      }else{
+        if(!record(source)||source.id!==todoId||source.ownerUid!==uid||typeof source.completed!=='boolean'||!Number.isSafeInteger(source.revision)||source.revision<todoRevision)return deny('replay-state-inconsistent');
+        if(source.revision===todoRevision&&(source.completed!==true||source.completedAt!==marker.committedAt||typeof source.text!=='string'||typeof source.memo!=='string'||promotionHash(['personal-todo-v1','update',todoId,todoRevision,source.text,source.memo,true])!==child.digest))return deny('replay-state-inconsistent');
+      }
+      return {action:'replayed',...ack};
+    }
+    if(!validTodoPromotionSourceV1(source)||source.id!==todoId||source.ownerUid!==uid||source.revision!==expectedTodoRevision||own(scope.deleted,todoId))return deny('stale-or-foreign-todo');
+    // An independent create/ToDo write replay cannot be used as proof of an
+    // atomic promotion. Both children must be new in this transaction.
+    if(task.action!=='commit')return task.action==='deny'?task:deny('request-id-reused');
+    const completed=planPersonalTodoWrite(task.room,{kind:'update',requestId:childId,todoId,expectedRevision:expectedTodoRevision,text:source.text,memo:source.memo??'',completed:true},trusted);
+    if(completed.action!=='commit')return completed.action==='deny'?completed:deny('request-id-reused');
+    const taskReceipt=completed.room.operations.taskLifecycleWrites?.[uid]?.[requestId],child=completed.room.operations.personalTodoWrites?.[uid]?.[childId];
+    if(!promotionDigest(taskReceipt?.digest)||!promotionDigest(child?.digest)||taskReceipt.committedAt!==now||child.committedAt!==now)return deny('room-unavailable');
+    // No raw task/ToDo ID in the parent marker: historical evidence must not
+    // look like an extra live dependency or expose private content.
+    const marker={kind:promotionKind,digest,committedAt:now,taskReceiptDigest:taskReceipt.digest,todoReceiptDigest:child.digest};
+    const candidate={...completed.room,operations:{...completed.room.operations,promotions:{...promotions,[uid]:{...markers,[requestId]:marker}}}};
+    return scanStagedRoom(candidate).status==='ok'?{action:'commit',...ack,room:candidate}:deny('unreviewed-room');
+  }catch{return deny('invalid-room-or-intent');}
 }

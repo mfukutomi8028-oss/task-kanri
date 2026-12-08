@@ -33,3 +33,17 @@ export function prepareDetailedTaskCreationV1({scope,options,values,requestId}={
   const captured=Object.freeze({...Object.fromEntries(taskCreationFieldsV1.map(k=>[k,values[k]])),tags:Object.freeze([...values.tags]),checklist:Object.freeze(values.checklist.map(({text,done})=>Object.freeze({text,done})))});
   return {status:'ready',intent:Object.freeze({...intent,values:captured})};
 }
+
+// The promotion command uses the same full task form, but the source is an
+// owned private ToDo. Neither the client nor a receipt may choose its UID.
+const todoPromotionKey=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
+const todoPromotionRevision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER-1;
+export function validTodoPromotionIntentV1(v){
+  return exact(v,['kind','requestId','todoId','expectedTodoRevision','values'])&&v.kind==='create-from-todo'&&todoPromotionKey(v.todoId)&&todoPromotionRevision(v.expectedTodoRevision)&&validDetailedTaskCreationV1({kind:'create',requestId:v.requestId,values:v.values});
+}
+export function validTodoPromotionSourceV1(v){
+  return record(v)&&todoPromotionKey(v.id)&&todoPromotionRevision(v.revision)&&v.completed===false&&text(v.text,100,true)&&v.text===v.text.trim()&&bodyText(v.text)&&(v.memo===undefined||text(v.memo,1000)&&v.memo===v.memo.trim()&&bodyText(v.memo));
+}
+export function todoPromotionAckV1(intent,result,expectedTaskId){
+  return validTodoPromotionIntentV1(intent)&&typeof expectedTaskId==='string'&&/^formalTask_[0-9a-f]{64}$/.test(expectedTaskId)&&exact(result,['status','taskKey','revision','todoId','todoRevision'])&&['applied','already-applied'].includes(result.status)&&result.taskKey===expectedTaskId&&result.revision===1&&result.todoId===intent.todoId&&result.todoRevision===intent.expectedTodoRevision+1?{status:result.status,taskKey:expectedTaskId,revision:1,todoId:intent.todoId,todoRevision:result.todoRevision}:null;
+}

@@ -20,7 +20,7 @@ import {validTaskDetailFieldsV1,validTaskDetailEditCommandV1,validTaskCollection
 import {validTaskCollectionsV1} from './security/task-collection-fields-v1.mjs';
 import {validTaskActivityCommandV1,validTaskCommentPreviewV1,validTaskCommentThreadQueryV1} from './security/task-activity-v1.mjs';
 import {validInboxStateIntentV1,validInboxStateRowV1,validInboxFeedV1} from './security/inbox-state-v1.mjs';
-import {validDetailedTaskCreationV1} from './security/task-creation-fields-v1.mjs';
+import {validDetailedTaskCreationV1,validTodoPromotionIntentV1,todoPromotionAckV1} from './security/task-creation-fields-v1.mjs';
 import {validKnowledgeQuery,validKnowledgeCommand,validMixedReviewCommand,knowledgeAck,mixedDeleteAck} from './security/board-knowledge-wire-v1.mjs';
 
 const scopeKeys=['uid','roomId','displayName','role','canWriteShared'];
@@ -212,6 +212,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='task-lifecycle'&&kind==='create'&&Object.hasOwn(intent,'repeat'))return validRecurringTaskCreationV1(intent);
   if(route==='task-lifecycle'&&kind==='bulk-status')return validTaskBulkIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='duplicate')return validTaskDuplicateIntentV1(intent);
+  if(route==='task-lifecycle'&&kind==='create-from-todo')return validTodoPromotionIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
     if(kind==='create')return exact(intent,[...commandBase,'page'])&&integer(intent.page,1,5);
@@ -246,7 +247,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='bulk-status'||intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
+    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='bulk-status'||intent.kind==='create-from-todo'||intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;
@@ -257,7 +258,7 @@ async function expectedBoardWriteId(route,intent,scope){
   if(route==='task-lifecycle'&&intent.kind==='bulk-status')return intent.requestId;
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return intent.requestId;
   if(route==='knowledge-write')return intent.kind==='create'?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
-  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule'||route==='task-lifecycle'&&intent.kind==='duplicate');
+  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule'||route==='task-lifecycle'&&['duplicate','create-from-todo'].includes(intent.kind));
   return creating?spec.prefix+await digestHex(spec.scoped?JSON.stringify([scope.uid,intent.requestId]):intent.requestId):intent[spec.key];
 }
 function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
@@ -266,6 +267,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
+  if(route==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,body)??uncertain();
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,body)??uncertain();
   const spec=boardWrites[route];

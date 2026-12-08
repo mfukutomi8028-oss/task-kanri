@@ -26,7 +26,8 @@ import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './t
 import {validTaskActivityCommandV1,validTaskCommentThreadQueryV1,projectTaskCommentThreadV1} from './task-activity-v1.mjs';
 import {verifiedTaskCommentOwnerV1} from './task-comment-owner-v1.mjs';
 import {projectTaskMentionOptionsV1} from './task-comment-notifications-v1.mjs';
-import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
+import {validDetailedTaskCreationV1,validTodoPromotionIntentV1} from './task-creation-fields-v1.mjs';
+import {handleProductionRoomDetailedTodoPromotionV1} from './room-promotion-request-v572.mjs';
 import {validStagedTaskLifecycleIntent,reviewStagedTaskDeletion,validStagedTaskDeletionV2Intent,reviewStagedTaskDeletionV2,projectStagedTaskLifecycleStatus} from './staged-task-lifecycle.mjs';
 import {validStagedKnowledgeIntent} from './staged-knowledge-contract.mjs';
 import {validStagedKnowledgeDetailIntent,projectStagedKnowledgeEditor} from './staged-knowledge-lifecycle.mjs';
@@ -139,8 +140,8 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecur
     contracts:{
       'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&(validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent)||validTaskActivityCommandV1(intent))),
         (request,adapter)=>Object.hasOwn(request.intent,'activity')?handleProductionRoomTaskActivityV1(request,adapter):Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
-      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTaskDuplicateIntentV1(intent)||validTaskBulkIntentV1(intent)))||(enableRecurrence&&(validRecurringTaskCreationV1(intent)||validRecurringTaskStatusIntentV1(intent)||validRecurringScopeIntentV1(intent,true))),
-        (request,adapter)=>enableRecurrence&&(['recurring-status','recurring-delete','recurring-rule-update'].includes(request.intent.kind)||request.intent.kind==='create'&&Object.hasOwn(request.intent,'repeat'))?handleProductionRoomRecurringLifecycleV1(request,adapter):request.intent.kind==='bulk-status'?handleProductionRoomTaskBulkStatusV1(request,adapter):request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
+      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTodoPromotionIntentV1(intent)||validTaskDuplicateIntentV1(intent)||validTaskBulkIntentV1(intent)))||(enableRecurrence&&(validRecurringTaskCreationV1(intent)||validRecurringTaskStatusIntentV1(intent)||validRecurringScopeIntentV1(intent,true))),
+        (request,adapter)=>enableRecurrence&&(['recurring-status','recurring-delete','recurring-rule-update'].includes(request.intent.kind)||request.intent.kind==='create'&&Object.hasOwn(request.intent,'repeat'))?handleProductionRoomRecurringLifecycleV1(request,adapter):request.intent.kind==='bulk-status'?handleProductionRoomTaskBulkStatusV1(request,adapter):request.intent.kind==='create-from-todo'?handleProductionRoomDetailedTodoPromotionV1(request,adapter):request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
       'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
         (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),

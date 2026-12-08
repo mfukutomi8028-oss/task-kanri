@@ -10,12 +10,12 @@ import {planRoomTaskDuplicateV1} from './staged-task-lifecycle.mjs';
 // Ver.572: future-only trusted-service request boundary. NOT an HTTP route or browser writer.
 // A real backend must supply Firebase Admin Auth.verifyIdToken and a privileged,
 // hydrated room transaction adapter. Do not expose the injected service to clients.
-import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
+import { planRoomTodoPromotionV570,planRoomDetailedTodoPromotionV1 } from './room-atomic-promotion.mjs';
 import { planRoomTaskEditV578, validTaskEditCommandV578, planRoomTaskDetailEditV1, planRoomTaskCollectionEditV1 } from './staged-task-edit-contract-v577.mjs';
 import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
 import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
 import {planRoomTaskActivityV1} from './staged-task-activity-write-v1.mjs';
-import {validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
+import {validDetailedTaskCreationV1,validTodoPromotionIntentV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
 import {planPersonalInboxWriteV1} from './staged-inbox-write-v1.mjs';
 import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
@@ -341,6 +341,11 @@ export async function handleProductionRoomDetailedTaskCreationV1(request,service
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
 
+export async function handleProductionRoomDetailedTodoPromotionV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTodoPromotionIntentV1,plan:planRoomDetailedTodoPromotionV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision,todoId:result.todoId,todoRevision:result.todoRevision})});
+}
 export async function handleProductionRoomTaskDuplicateV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validTaskDuplicateIntentV1,plan:planRoomTaskDuplicateV1,exactCommitEvidence:true,

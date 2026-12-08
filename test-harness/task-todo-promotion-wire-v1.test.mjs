@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as wire from '../security/task-creation-fields-v1.mjs';
+const values={title:'Check network',description:'Private memo reviewed for sharing',assignee:'Alice',category:'IT',status:'\u672a\u7740\u624b',priority:'\u4e2d',dueDate:'2026-12-09',dueTime:'09:00',requester:'Bob',tags:['IT'],checklist:[{text:'Check logs',done:false}],pinned:false,recurrence:'none'};
+const intent={kind:'create-from-todo',requestId:'promote-a',todoId:'legacy todo-\u78ba\u8a8d',expectedTodoRevision:0,values};
+const taskKey='formalTask_'+'a'.repeat(64);
+const ack={status:'applied',taskKey,revision:1,todoId:intent.todoId,todoRevision:1};
+const valid=v=>wire.validTodoPromotionIntentV1?.(v);
+const source=v=>wire.validTodoPromotionSourceV1?.(v);
+const receipt=(v,expected=taskKey)=>wire.todoPromotionAckV1?.(intent,v,expected);
+test('promotion preserves the complete ordinary task creation form and accepts a reviewed legacy revision zero',()=>{assert.equal(valid(intent),true);assert.equal(valid({...intent,expectedTodoRevision:7}),true);});
+test('promotion cannot supply ownership, a generated task ID or an unrelated recurrence command',()=>{for(const v of [{...intent,uid:'alice'},{...intent,taskKey},{...intent,repeat:{}},{...intent,values:{...values,recurrence:'daily'}},{...intent,values:{...values,dueDate:'2026-02-30'}},{...intent,values:{...values,description:'\u0000'}}])assert.equal(valid(v),false);});
+test('invalid source keys and revisions are refused',()=>{for(const patch of [{todoId:'../bad'},{todoId:'constructor'},{todoId:'\u0000'},{todoId:'\ud800'},{todoId:'\u3042'.repeat(257)},{expectedTodoRevision:-1},{expectedTodoRevision:Number.MAX_SAFE_INTEGER-1},{requestId:'__proto__'}])assert.equal(valid({...intent,...patch}),false);});
+test('only an incomplete canonical private source with an incrementable revision can be promoted',()=>{const row={id:intent.todoId,text:'Check network',memo:'Details',completed:false,revision:0};assert.equal(source(row),true);assert.equal(source({...row,memo:undefined}),true);for(const patch of [{completed:true},{completed:0},{revision:-1},{revision:Number.MAX_SAFE_INTEGER-1},{id:'../bad'},{text:'  '},{text:' a '},{memo:' a '},{memo:'x'.repeat(1001)}])assert.equal(source({...row,...patch}),false);});
+test('the historical ACK must bind both exact records and revisions',()=>{assert.deepEqual(receipt(ack),ack);assert.deepEqual(receipt({...ack,status:'already-applied'}),{...ack,status:'already-applied'});for(const patch of [{taskKey:'formalTask_'+'b'.repeat(64)},{revision:2},{todoId:'another'},{todoRevision:2},{status:'updated'},{memo:'private'}])assert.equal(receipt({...ack,...patch}),null);assert.equal(receipt(ack,'formalTask_'+'b'.repeat(64)),null);});
