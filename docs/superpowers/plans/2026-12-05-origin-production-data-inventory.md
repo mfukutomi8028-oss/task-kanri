@@ -65,3 +65,7 @@ It does not semantically interpret every arbitrary encoded reference in unknown 
 6. Full authenticated client read/write migration, legacy-client write shutdown, cache/version coordination and rollback procedure.
 
 Until those conditions are met, no production database read/export, migration write, Rules deployment, Auth cutover or public release is authorized by this plan.
+
+## Attachment backup consistency preparation (2026-12-08 JST)
+
+Added the local read-only `security/attachment-backup-verification-v1.mjs` audit. Compare the independently collected full `workboard_attachments_v1` JSON export, the full `messagingV1` value and the separately backed up private bucket object bytes named by UUID. Require exact live message/person/room/conversation association and size/hash equality. Treat pending states, missing/unexpected files, deleted residuals and unlinked attached rows as blockers for operator review, never repair or delete them. Input/size limits and aggregate-only output are documented in the backup runbook. This is not a backup acquisition, provenance proof, restore command or migration transaction; Firebase Auth/Rules, whole RTDB, full Postgres schema/data and local-device inventory remain separate. Production NO_GO.
