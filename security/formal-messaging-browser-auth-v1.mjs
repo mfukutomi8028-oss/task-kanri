@@ -5,8 +5,11 @@ const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(v)&&!r
 const label=v=>typeof v==='string'&&v.length>=1&&v.length<=64&&v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v);
 const roles=new Set(['viewer','editor','admin']);
 const markers=['workboardFormalAccountV1','workboardConversationMutationV1','workboardMessageMutationV1'];
-export function createFormalMessagingAuthV1({auth,sdk,session,logoutGuard,projectId,roomId}={}){
-  if(!key(projectId)||!key(roomId)||!auth||auth.app?.options?.projectId!==projectId||auth.emulatorConfig!==null||
+export function createFormalMessagingAuthV1(options){
+  return createMessagingAuth(options,auth=>auth.emulatorConfig===null);
+}
+function createMessagingAuth({auth,sdk,session,logoutGuard,projectId,roomId}={},validHost){
+  if(!key(projectId)||!key(roomId)||!auth||auth.app?.options?.projectId!==projectId||!validHost(auth)||
     typeof sdk?.getIdTokenResult!=='function'||typeof session?.getSnapshot!=='function'||typeof session?.subscribe!=='function'||typeof logoutGuard?.isPending!=='function')throw new TypeError('Verified formal messaging host required');
   let owner=null,ownerUser=null,authorized=null,lastSnapshot,serial=0,generation=0,disposed=false;
   const listeners=new Set();
@@ -14,7 +17,7 @@ export function createFormalMessagingAuthV1({auth,sdk,session,logoutGuard,projec
   function sync(){
     if(disposed)return null;
     let snapshot,user,allowed=false;
-    try{snapshot=session.getSnapshot();user=auth.currentUser;allowed=logoutGuard.isPending()===false&&key(user?.uid)&&user.isAnonymous===false;}catch{retire();return null;}
+    try{snapshot=session.getSnapshot();user=auth.currentUser;allowed=validHost(auth)&&logoutGuard.isPending()===false&&key(user?.uid)&&user.isAnonymous===false;}catch{retire();return null;}
     const fresh=snapshot!==lastSnapshot;lastSnapshot=snapshot;
     if(fresh){authorized=null;generation++;}
     if(!allowed){retire();return null;}
@@ -57,9 +60,12 @@ export function createFormalMessagingAuthV1({auth,sdk,session,logoutGuard,projec
 
 // Explicit candidate connector. The legacy anonymous connector must not be
 // used if this host is selected. Only the exact existing Firebase app is used.
-export function createFormalMessagingConnectionV1({databaseSdk,board,...options}={}){
+export function createFormalMessagingConnectionV1(options){
+  return createConnection(options,createFormalMessagingAuthV1);
+}
+function createConnection({databaseSdk,board,...options}={},makeAuth){
   if(!options.auth?.app||databaseSdk?.db?.app!==options.auth.app||['ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof databaseSdk?.[k]!=='function')||['readSnapshot','readMemos','canReadRecord','openRecord','subscribe'].some(k=>typeof board?.[k]!=='function'))throw new TypeError('Same-app formal messaging host required');
-  const auth=createFormalMessagingAuthV1(options);
+  const auth=makeAuth(options);
   function authorized(){
     try{
       const scope=auth.getScope();if(!scope)return null;
@@ -103,4 +109,24 @@ export function createFormalMessagingConnectionV1({databaseSdk,board,...options}
       const scope=auth.getScope();if(!scope||!authorized())return null;
       return await auth.getToken()&&auth.getScope()===scope&&authorized()?Object.freeze({sdk:databaseSdk,auth}):null;
     },dispose:()=>auth.dispose()});
+}
+
+// Explicit isolated SDK smoke host. No generic emulator opt-in or caller
+// supplied endpoint. The normal formal host above still rejects emulators.
+// This host must be used only with a newly initialized synthetic demo app.
+const loopbackProject='demo-task-kanri-v568';
+const loopbackUrl='https://'+loopbackProject+'-default-rtdb.firebaseio.com';
+function loopbackAuth(auth){
+  const options=auth?.app?.options,emulator=auth?.emulatorConfig;
+  return options?.projectId===loopbackProject&&options.databaseURL===loopbackUrl&&options.apiKey==='demo'&&options.authDomain===loopbackProject+'.firebaseapp.com'&&
+    emulator?.protocol==='http'&&emulator.host==='127.0.0.1'&&emulator.port===9099;
+}
+export function createLoopbackFormalMessagingConnectionV1({databaseSdk,board,...options}={}){
+  if(options.projectId!==loopbackProject||!loopbackAuth(options.auth)||databaseSdk?.db!==undefined||
+    ['getDatabase','connectDatabaseEmulator','ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof databaseSdk?.[k]!=='function'))throw new TypeError('Dedicated loopback messaging SDK required');
+  const db=databaseSdk.getDatabase(options.auth.app);
+  if(db?.app!==options.auth.app)throw new TypeError('Same-app loopback database required');
+  // Bind the exact emulator before any references are constructed or read.
+  databaseSdk.connectDatabaseEmulator(db,'127.0.0.1',9001);
+  return createConnection({...options,board,databaseSdk:{...databaseSdk,db}},input=>createMessagingAuth(input,loopbackAuth));
 }
