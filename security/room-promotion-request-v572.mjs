@@ -328,7 +328,7 @@ export function handlePersonalStatusSettingsWrite(request,service){
 export async function handleProductionPersonalReminderWriteV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalReminderIntentV1,plan:planPersonalReminderWriteV1,exactCommitEvidence:true,
-    terminalIntent:intent=>intent.kind==='reminder-clear',
+    terminalIntent:intent=>['reminder-clear','reminder-completed-clear'].includes(intent.kind),
     ack:(status,result)=>({status,taskKey:result.taskKey,requestId:result.requestId,cleared:result.cleared})});
 }
 export async function handleProductionPersonalInboxWriteV1(request,service){

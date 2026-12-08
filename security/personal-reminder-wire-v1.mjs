@@ -9,9 +9,11 @@ const taskKey=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).le
 const stamp=v=>Number.isSafeInteger(v)&&v>=0&&v<=8640000000000000;
 const note=(v,max)=>typeof v==='string'&&v.length<=max&&!/[\uD800-\uDFFF]/u.test(v);
 const baseline=v=>exact(v,['at','note','updatedAt'])&&stamp(v.at)&&v.at>0&&note(v.note,240)&&(v.updatedAt===null||stamp(v.updatedAt));
+const revision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
 export function validPersonalReminderIntentV1(v){
   if(!record(v)||!scopeKey(v.requestId)||!taskKey(v.taskKey))return false;
   if(v.kind==='reminder-set')return exact(v,['kind','requestId','taskKey','expected','at','note'])&&(v.expected===null||baseline(v.expected))&&stamp(v.at)&&v.at>0&&note(v.note,120);
+  if(v.kind==='reminder-completed-clear')return exact(v,['kind','requestId','taskKey','expected','expectedTaskRevision'])&&baseline(v.expected)&&revision(v.expectedTaskRevision);
   return v.kind==='reminder-clear'&&exact(v,['kind','requestId','taskKey','expected'])&&baseline(v.expected);
 }
 // Unknown stored metadata is read-only, not normalized or discarded. Missing
@@ -22,13 +24,17 @@ export function projectPersonalReminderBaselineV1(item,id,scope){
   return baseline(result)?result:null;
 }
 export function personalReminderAckV1(intent,result){
-  return validPersonalReminderIntentV1(intent)&&exact(result,['status','taskKey','requestId','cleared'])&&['applied','already-applied'].includes(result.status)&&result.taskKey===intent.taskKey&&result.requestId===intent.requestId&&result.cleared===(intent.kind==='reminder-clear')?{...result}:null;
+  return validPersonalReminderIntentV1(intent)&&exact(result,['status','taskKey','requestId','cleared'])&&['applied','already-applied'].includes(result.status)&&result.taskKey===intent.taskKey&&result.requestId===intent.requestId&&result.cleared===(intent.kind!=='reminder-set')?{...result}:null;
 }
 
 // The same task predicate is used for the optional read capability and the
 // authoritative write planner. It is not an authorization decision.
 export function canSetPersonalReminderForTaskV1(item,id){
   return taskKey(id)&&record(item)&&(!own(item,'id')||item.id===id)&&typeof item.status==='string'&&!!item.status.trim()&&item.status.normalize('NFKC').replace(/\s+/g,'')!=='\u5b8c\u4e86';
+}
+// Automatic deletion requires a known, exact completion state and revision.
+export function isCompletedPersonalReminderTaskV1(item,id){
+  return taskKey(id)&&record(item)&&(!own(item,'id')||item.id===id)&&item.status==='\u5b8c\u4e86'&&revision(item.revision);
 }
 export function projectPersonalReminderRowV1(item,id,scope,editable=false){
   if(!record(item)||!taskKey(id)||!scopeKey(scope?.uid)||!scopeKey(scope?.roomId)||(own(item,'id')&&item.id!==id)||(own(item,'ownerUid')&&item.ownerUid!==scope.uid)||(own(item,'roomId')&&item.roomId!==scope.roomId)||!stamp(item.at)||item.at===0||typeof item.note!=='string'||item.note.length>240)return null;
@@ -43,9 +49,13 @@ export function validPersonalReminderBoardV1(board){
   if(!record(board)||!dense(board.tasks)||!dense(board.reminders))return false;
   const enabled=own(board,'personalReminderTaskIds');
   if(!board.reminders.every(row=>validRow(row,enabled))||new Set(board.reminders.map(row=>row.id)).size!==board.reminders.length)return false;
-  if(!enabled)return true;
-  const ids=board.personalReminderTaskIds,tasks=new Set(board.tasks.map(row=>row?.id));
-  return dense(ids)&&new Set(ids).size===ids.length&&ids.every(id=>taskKey(id)&&tasks.has(id));
+  const completed=own(board,'personalReminderCompletedTaskIds');
+  if(!enabled)return !completed;
+  const ids=board.personalReminderTaskIds,tasks=new Map(board.tasks.map(row=>[row?.id,row]));
+  if(!dense(ids)||new Set(ids).size!==ids.length||!ids.every(id=>taskKey(id)&&tasks.has(id)))return false;
+  if(!completed)return true;
+  const done=board.personalReminderCompletedTaskIds,active=new Set(ids);
+  return dense(done)&&new Set(done).size===done.length&&done.every(id=>taskKey(id)&&!active.has(id)&&tasks.has(id)&&revision(tasks.get(id).revision));
 }
 // null means unavailable, not an empty baseline. An editable existing reminder
 // can be acknowledged even if the related task no longer exists.

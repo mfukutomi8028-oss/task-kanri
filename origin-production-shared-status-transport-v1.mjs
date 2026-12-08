@@ -112,11 +112,11 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','taskArchives','personalReminderTaskIds','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['inboxArchive','taskArchives','personalReminderTaskIds','personalReminderCompletedTaskIds','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||!validTaskArchiveBoardV1(board)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
-  if((Object.hasOwn(board,'personalReminderTaskIds')||board.reminders.some(row=>Object.hasOwn(row,'updatedAt')))&&!validPersonalReminderBoardV1(board))return false;
+  if((Object.hasOwn(board,'personalReminderTaskIds')||Object.hasOwn(board,'personalReminderCompletedTaskIds')||board.reminders.some(row=>Object.hasOwn(row,'updatedAt')))&&!validPersonalReminderBoardV1(board))return false;
   if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
   if(!Object.hasOwn(board,'inboxArchive')&&board.inbox.some(row=>Object.hasOwn(row,'revision')))return false;
   if(Object.hasOwn(board,'taskTemplates')&&(!scope.canWriteShared||!validTaskTemplatesV1(board.taskTemplates)))return false;
