@@ -1,3 +1,5 @@
+import {validRecurringScopeIntentV1,projectRecurringScopeReviewV1} from './task-recurring-scope-wire-v1.mjs';
+import {reviewRecurringUnifiedDeletionV1,reviewRecurringRuleUpdateV1} from './staged-recurring-task-scope-v1.mjs';
 import {validRecurringTaskCreationV1} from './task-recurrence-create-v1.mjs';
 import {validRecurringTaskStatusIntentV1} from './task-recurring-status-wire-v1.mjs';
 import {handleProductionRoomRecurringLifecycleV1} from './room-promotion-request-v572.mjs';
@@ -49,7 +51,7 @@ const knowledgeOperations=new Set(['knowledge-detail','knowledge-write','task-de
 // The exact existing planner functions own review semantics. Options and
 // overlaps only read reviewed metadata/shared leaves; deletion checks alone
 // receive a bounded server-side room snapshot.
-function createBoardReviewer(service,enableKnowledge,enableTaskDetails){
+function createBoardReviewer(service,enableKnowledge,enableTaskDetails,enableRecurrence){
   const validScheduleDelete=intent=>validStagedScheduleIntent(intent)&&intent.kind==='delete';
   const validTaskDelete=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&!Object.hasOwn(intent,'scheduleUnlinkApproval');
   const checkedRoom=async scope=>{
@@ -82,6 +84,14 @@ function createBoardReviewer(service,enableKnowledge,enableTaskDetails){
       }},
       'schedule-delete-review':{validate:validScheduleDelete,review:async(intent,scope)=>reviewStagedScheduleDeletion(await checkedRoom(scope),intent,scope)},
       'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)},
+      ...(enableRecurrence?{'task-recurring-review':{
+        validate:intent=>validRecurringScopeIntentV1(intent),
+        review:async(intent,scope)=>{
+          const room=await checkedRoom(scope),trusted={...scope,now:service.now()};
+          const result=intent.kind==='recurring-delete'?reviewRecurringUnifiedDeletionV1(room,intent,trusted):reviewRecurringRuleUpdateV1(room,intent,trusted);
+          return projectRecurringScopeReviewV1(intent,result);
+        }
+      }}:{}),
       ...(enableTaskDetails?{
         'task-mention-options':{validate:intent=>record(intent)&&Reflect.ownKeys(intent).length===0,review:async(_,scope)=>projectTaskMentionOptionsV1(await checkedRoom(scope),scope.uid)??{status:'unreviewed'}},
         'task-comment-thread':{validate:validTaskCommentThreadQueryV1,review:async(intent,scope)=>{
@@ -129,8 +139,8 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecur
     contracts:{
       'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&(validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent)||validTaskActivityCommandV1(intent))),
         (request,adapter)=>Object.hasOwn(request.intent,'activity')?handleProductionRoomTaskActivityV1(request,adapter):Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
-      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTaskDuplicateIntentV1(intent)||validTaskBulkIntentV1(intent)))||(enableRecurrence&&(validRecurringTaskCreationV1(intent)||validRecurringTaskStatusIntentV1(intent))),
-        (request,adapter)=>enableRecurrence&&(request.intent.kind==='recurring-status'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'repeat'))?handleProductionRoomRecurringLifecycleV1(request,adapter):request.intent.kind==='bulk-status'?handleProductionRoomTaskBulkStatusV1(request,adapter):request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
+      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTaskDuplicateIntentV1(intent)||validTaskBulkIntentV1(intent)))||(enableRecurrence&&(validRecurringTaskCreationV1(intent)||validRecurringTaskStatusIntentV1(intent)||validRecurringScopeIntentV1(intent,true))),
+        (request,adapter)=>enableRecurrence&&(['recurring-status','recurring-delete','recurring-rule-update'].includes(request.intent.kind)||request.intent.kind==='create'&&Object.hasOwn(request.intent,'repeat'))?handleProductionRoomRecurringLifecycleV1(request,adapter):request.intent.kind==='bulk-status'?handleProductionRoomTaskBulkStatusV1(request,adapter):request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
       'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
         (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
@@ -272,7 +282,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
   if(typeof enableBoardRecurrence!=='boolean'||(enableBoardRecurrence&&!enableBoardTaskDetails))
     throw new TypeError('Recurrence requires explicitly enabled task details');
   const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence):null;
-  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails):null;
+  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -285,7 +295,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const path=url.pathname;
     const requestedRead=boardReadPaths.get(path);
     const boardOperation=enableBoardReads&&(requestedRead!=='inbox-feed'||enableBoardTaskDetails===true)?requestedRead:undefined;
-    const operationEnabled=operation=>(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
+    const operationEnabled=operation=>(enableBoardRecurrence||operation!=='task-recurring-review')&&(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;

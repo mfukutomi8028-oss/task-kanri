@@ -1,3 +1,4 @@
+import {validRecurringScopeIntentV1,prepareRecurringScopeWriteV1} from './security/task-recurring-scope-wire-v1.mjs';
 import {validRecurringTaskCreationV1} from './security/task-recurrence-create-v1.mjs';
 import {validRecurringTaskStatusIntentV1} from './security/task-recurring-status-wire-v1.mjs';
 import {validTaskBulkIntentV1,taskBulkAckV1} from './security/task-bulk-wire-v1.mjs';
@@ -205,6 +206,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
   // Recurring create/status reuse the existing task-lifecycle ACK and
   // generation fence. The trusted host must independently enable recurrence.
+  if(route==='task-lifecycle'&&['recurring-delete','recurring-rule-update'].includes(kind))return validRecurringScopeIntentV1(intent,true);
   if(route==='task-lifecycle'&&kind==='recurring-status')return validRecurringTaskStatusIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create'&&Object.hasOwn(intent,'repeat'))return validRecurringTaskCreationV1(intent);
   if(route==='task-lifecycle'&&kind==='bulk-status')return validTaskBulkIntentV1(intent);
@@ -425,6 +427,9 @@ export function createProductionSharedStatusTransportV1({
       }else if(operation==='task-comment-thread'){
         if(!validTaskCommentThreadQueryV1(intent))return unavailable();
         intent=JSON.parse(JSON.stringify(intent));if(!validTaskCommentThreadQueryV1(intent))return unavailable();
+      }else if(operation==='task-recurring-review'){
+        if(!validRecurringScopeIntentV1(intent))return unavailable();
+        intent=JSON.parse(JSON.stringify(intent));if(!validRecurringScopeIntentV1(intent))return unavailable();
       }else if(operation==='knowledge-detail'||operation==='task-delete-review-v2'){
         const validate=operation==='knowledge-detail'?validKnowledgeQuery:validMixedReviewCommand;
         if(!validate(intent))return unavailable();
@@ -478,7 +483,37 @@ export function createProductionSharedStatusTransportV1({
     }catch{return dispatched?uncertain():unavailable();}
     finally{if(locked)entry.pending=false;}
   }
-  return Object.freeze({review,write,readAccess,readBoard,readInboxFeed,readStatusSettings,writeBoard,
+  // Bind the exact reviewed command to the original account/scope generation.
+  // The server still recomputes the confirmation inside its transaction.
+  const recurringReviews=new WeakMap();
+  async function reviewRecurringScope(scope,intent,isCurrent){
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId)||!validRecurringScopeIntentV1(intent))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));
+      intent=JSON.parse(JSON.stringify(intent));if(!validRecurringScopeIntentV1(intent))return unavailable();
+      const user=userFor(scope);if(!user)return unavailable();
+      const checked=await readBoardReview(scope,'task-recurring-review',intent,isCurrent);
+      if(!isCurrent()||userFor(scope)!==user)return unavailable();
+      if(checked.status!=='ok')return checked;
+      const v=checked.review,field=intent.kind==='recurring-delete'?'targets':'affected';
+      const reviewed=Object.freeze({...v,[field]:Object.freeze(v[field].map(row=>Object.freeze({...row})))});
+      const command=prepareRecurringScopeWriteV1(intent,reviewed);if(!command)return unavailable();
+      recurringReviews.set(reviewed,{scope,user,isCurrent,command,pending:false});
+      return {status:'ok',review:reviewed};
+    }catch{return unavailable();}
+  }
+  async function writeReviewedRecurringScope(scope,reviewed,isCurrent){
+    let entry,locked=false;
+    try{
+      if(typeof isCurrent!=='function'||!isCurrent()||!writableScope(scope,roomId))return unavailable();
+      scope=Object.fromEntries(scopeKeys.map(key=>[key,scope[key]]));entry=recurringReviews.get(reviewed);
+      if(!entry||entry.pending||!sameScope(scope,entry.scope)||!entry.isCurrent()||userFor(scope)!==entry.user)return unavailable();
+      entry.pending=true;locked=true;
+      return await writeBoard(scope,'task-lifecycle',entry.command,()=>isCurrent()&&entry.isCurrent()&&userFor(scope)===entry.user);
+    }catch{return uncertain();}
+    finally{if(locked)entry.pending=false;}
+  }
+  return Object.freeze({review,write,readAccess,readBoard,readInboxFeed,readStatusSettings,writeBoard,reviewRecurringScope,writeReviewedRecurringScope,
     readTaskCommentThread:(scope,intent,current)=>readBoardReview(scope,'task-comment-thread',intent,current),
     readTaskMentionOptions:(scope,current)=>readBoardReview(scope,'task-mention-options',{},current),
     readKnowledgeDetail:(scope,intent,current)=>readBoardReview(scope,'knowledge-detail',intent,current),

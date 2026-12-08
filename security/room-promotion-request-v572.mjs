@@ -1,3 +1,5 @@
+import {validRecurringScopeIntentV1} from './task-recurring-scope-wire-v1.mjs';
+import {planRoomRecurringUnifiedDeletionV1,planRoomRecurringRuleUpdateV1} from './staged-recurring-task-scope-v1.mjs';
 import {validRecurringTaskCreationV1} from './task-recurrence-create-v1.mjs';
 import {validRecurringTaskStatusIntentV1} from './task-recurring-status-wire-v1.mjs';
 import {planRoomRecurringTaskCreationUnifiedV1,planRoomRecurringTaskStatusUnifiedV1} from './staged-task-lifecycle.mjs';
@@ -355,10 +357,10 @@ export async function handleProductionRoomTaskBulkStatusV1(request,service){
 // all authority and proof checks in the existing transaction boundary.
 export async function handleProductionRoomRecurringLifecycleV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
-  const create=request?.intent?.kind==='create';
+  const kind=request?.intent?.kind,create=kind==='create',deletion=kind==='recurring-delete',rule=kind==='recurring-rule-update';
   return handleStagedRoomWrite(request,service,{
-    validIntent:create?validRecurringTaskCreationV1:validRecurringTaskStatusIntentV1,
-    plan:create?planRoomRecurringTaskCreationUnifiedV1:planRoomRecurringTaskStatusUnifiedV1,
+    validIntent:create?validRecurringTaskCreationV1:deletion||rule?intent=>intent.kind===kind&&validRecurringScopeIntentV1(intent,true):validRecurringTaskStatusIntentV1,
+    plan:create?planRoomRecurringTaskCreationUnifiedV1:deletion?planRoomRecurringUnifiedDeletionV1:rule?planRoomRecurringRuleUpdateV1:planRoomRecurringTaskStatusUnifiedV1,
     exactCommitEvidence:true,
     // The ordinary historical ACK binds the exact selected record/revision.
     // Read the current scoped board again for successor and reservation data.

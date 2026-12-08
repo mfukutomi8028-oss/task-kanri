@@ -1,9 +1,10 @@
+import {validRecurringScopeReviewV1} from './task-recurring-scope-wire-v1.mjs';
 // Shared wire projection for authenticated read-only review routes. No authority.
 import {validKnowledgeDetail,validMixedKnowledgeEffects} from './board-knowledge-wire-v1.mjs';
 import {validTaskCommentThreadV1} from './task-activity-v1.mjs';
 import {validTaskMentionOptionsV1} from './task-mention-wire-v1.mjs';
 import {isScheduleBatchV1,validScheduleBatchReviewV1} from './schedule-batch-wire-v1.mjs';
-export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review','knowledge-detail','task-delete-review-v2','task-comment-thread','task-mention-options']);
+export const boardReviewOperations=Object.freeze(['schedule-options','schedule-review','schedule-delete-review','task-delete-review','knowledge-detail','task-delete-review-v2','task-comment-thread','task-mention-options','task-recurring-review']);
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Reflect.ownKeys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const key=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$\/\[\]\u0000-\u001f\u007f]/.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
@@ -16,6 +17,7 @@ const choices=(v,max)=>dense(v,max)&&v.length>0&&v.every(s=>label(s,64)&&s.trim(
 export const boardReviewScopeKeys=Object.freeze(['uid','roomId','displayName','role','canWriteShared']);
 // Reject malformed projections, rather than forwarding extra or private fields.
 export function validBoardReviewProjection(operation,value,intent,scope){
+  if(operation==='task-recurring-review')return scope?.canWriteShared===true&&validRecurringScopeReviewV1(intent,value);
   if(operation==='schedule-options')return value===null||exact(value,['assignees','categories'])&&choices(value.assignees,501)&&choices(value.categories,500);
   if(operation==='schedule-delete-review')return exact(value,['status'])&&value.status==='eligible';
   if(operation==='knowledge-detail')return validKnowledgeDetail(value,intent);

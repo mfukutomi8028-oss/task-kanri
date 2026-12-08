@@ -259,3 +259,63 @@ test('opt-in recurring lifecycle uses the existing verified room transaction and
   assert.deepEqual(await f.send('alice','task-lifecycle',{...done,requestId:'series-complete-again',expectedRevision:3}),{code:200,body:{status:'applied',taskKey:id,revision:4}});
   assert.deepEqual(Object.keys(f.state().shared.tasks).sort(),[id,child].sort());
 });
+
+
+import {prepareRecurringScopeWriteV1} from '../security/task-recurring-scope-wire-v1.mjs';
+const reviewedSeriesRepeat={method:'monthlyDay',rule:{anchorDate:'2027-01-01',interval:1,weekdays:[5],nth:'1',weekday:5,monthDay:25,endMode:'count',count:4,endDate:'',selectedDates:[]}};
+async function makeReviewedSeries(){
+  const f=fixture({recurrence:true});
+  const create={kind:'create',requestId:'scope-create',values:{title:'Inspection',description:'Memo',assignee:'Alice',category:'IT',status:'未着手',priority:'中',dueDate:'2027-01-03',dueTime:'09:00',requester:'Bob',tags:['IT'],checklist:[{text:'Check',done:false}],pinned:false,recurrence:'none'},repeat:reviewedSeriesRepeat};
+  const made=await f.send('alice','task-lifecycle',create);assert.equal(made.code,200);
+  const first=made.body.taskKey;
+  const complete=async(id,requestId)=>{const result=await f.send('alice','task-lifecycle',{kind:'recurring-status',requestId,taskKey:id,expectedRevision:1,status:'完了',completedMemo:''});assert.equal(result.code,200);return f.state().shared.tasks[id].nextRecurringTaskId;};
+  const second=await complete(first,'scope-complete-a'),third=await complete(second,'scope-complete-b');
+  assert.ok(second&&third);return {f,first,second,third};
+}
+test('opt-in recurring deletion reviews all three scopes and commits only the confirmed selection',async()=>{
+  const disabled=fixture(),unknown={kind:'recurring-delete',taskKey:'missing',expectedRevision:1,requestId:'scope-off',scope:'all'};
+  assert.equal((await disabled.send('alice','task-recurring-review',unknown)).code,404);
+  assert.equal((await disabled.send('alice','task-lifecycle',{...unknown,mode:'whole',confirmation:'a'.repeat(64)})).code,400);
+  assert.equal(disabled.transactions(),0);
+  for(const scope of ['one','following','all']){
+    const {f,first,second,third}=await makeReviewedSeries();
+    const query={kind:'recurring-delete',taskKey:second,expectedRevision:2,requestId:'scope-delete',scope};
+    const before=f.state(),transactions=f.transactions();
+    assert.equal((await f.send('bob','task-recurring-review',query)).code,403);
+    const response=await f.send('alice','task-recurring-review',query);
+    assert.equal(response.code,200);assert.equal(response.body.status,'ok');
+    const review=response.body.review;
+    const removed=scope==='one'?[second]:scope==='following'?[second,third]:[first,second,third];
+    assert.deepEqual(review.targets.map(row=>row.id),removed);
+    assert.equal(review.mode,scope==='one'?'middle':scope==='following'?'stop':'whole');
+    assert.equal(review.survivorCount,3-removed.length);
+    assert.deepEqual(f.state(),before);assert.equal(f.transactions(),transactions);
+    const command=prepareRecurringScopeWriteV1(query,review);assert.ok(command);
+    assert.equal((await f.send('alice','task-lifecycle',query)).code,400);
+    assert.equal((await f.send('bob','task-lifecycle',command)).code,403);
+    assert.equal((await f.send('alice','task-lifecycle',{...command,confirmation:'b'.repeat(64)})).code,409);
+    assert.deepEqual(f.state(),before);
+    assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'applied',taskKey:second,revision:3}});
+    const saved=f.state();assert.deepEqual(Object.keys(saved.shared.tasks??{}).sort(),[first,second,third].filter(id=>!removed.includes(id)).sort());
+    assert.deepEqual(saved.personal,before.personal);
+    assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',taskKey:second,revision:3}});
+    assert.deepEqual(f.state(),saved);
+  }
+});
+test('recurring rule review refuses unsupported cadence changes and binds the exact termination update',async()=>{
+  const {f,first,second,third}=await makeReviewedSeries();
+  const repeat={...reviewedSeriesRepeat,rule:{...reviewedSeriesRepeat.rule,count:1}};
+  const query={kind:'recurring-rule-update',taskKey:third,expectedRevision:1,requestId:'scope-rule',repeat};
+  const before=f.state(),transactions=f.transactions();
+  assert.equal((await f.send('bob','task-recurring-review',query)).code,403);
+  const blocked=await f.send('alice','task-recurring-review',{...query,repeat:{...repeat,rule:{...repeat.rule,monthDay:26}}});
+  assert.deepEqual(blocked,{code:409,body:{status:'unreviewed'}});
+  const response=await f.send('alice','task-recurring-review',query);assert.equal(response.code,200);
+  const review=response.body.review;assert.equal(review.changeKind,'termination');assert.equal(review.nextDate,'');
+  assert.deepEqual(review.affected.map(row=>row.id),[first,second,third]);assert.deepEqual(f.state(),before);assert.equal(f.transactions(),transactions);
+  const command=prepareRecurringScopeWriteV1(query,review);assert.ok(command);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,repeat:{...repeat,rule:{...repeat.rule,count:2}}})).code,409);assert.deepEqual(f.state(),before);
+  assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'applied',taskKey:third,revision:2}});
+  const saved=f.state();for(const id of [first,second,third]){assert.equal(saved.shared.tasks[id].recurrenceRule.count,1);assert.equal(saved.shared.tasks[id].recurrenceRule.generatedCount,before.shared.tasks[id].recurrenceRule.generatedCount);assert.equal(saved.shared.tasks[id].revision,before.shared.tasks[id].revision+1);}
+  assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',taskKey:third,revision:2}});assert.deepEqual(f.state(),saved);
+});
