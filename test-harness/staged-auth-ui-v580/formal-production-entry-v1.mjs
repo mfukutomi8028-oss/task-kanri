@@ -18,7 +18,7 @@ export function mountProductionFormalAccountUiV1(config){
   // single-use even after disposal; replace it rather than stacking controls.
   documents.add(document);authInstances.add(auth);
   let mounted;
-  try{mounted=mountFormalAccountUi({...host,document,window,mountMessaging,enableTaskStartEdit:true,enableScheduleBatch:true,enableBusinessMemo:true,enableBoardConfig:true,enableTaskTemplates:true,enableTaskDuplicate:true,enableTaskBulk:true});}
+  try{mounted=mountFormalAccountUi({...host,document,window,mountMessaging,enableTaskStartEdit:true,enableScheduleBatch:true,enableBusinessMemo:true,enableBoardConfig:true,enableTaskTemplates:true,enableTaskDuplicate:true,enableTaskBulk:true,enableTaskReservationView:config.enableTaskReservationView===true});}
   catch(error){
     // A partially mounted UI must never be reused. Detach interactive/private
     // panels; keep this document and Auth instance reserved until reload.

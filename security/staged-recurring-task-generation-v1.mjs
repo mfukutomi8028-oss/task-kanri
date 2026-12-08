@@ -29,9 +29,7 @@ const historyId=(uid,op)=>'taskAction_'+hash([uid,op]);
 const childKey=(series,date)=>'rec-'+series+'-'+date;
 const completed='完了';
 const commonReceipt=['kind','taskKey','revision','digest','authorUid','committedAt'];
-export function validRecurringTaskStatusIntentV1(v){
-  return exact(v,['kind','requestId','taskKey','expectedRevision','status','completedMemo'])&&v.kind==='recurring-status'&&safeKey(v.requestId)&&key(v.taskKey)&&revision(v.expectedRevision)&&v.expectedRevision<Number.MAX_SAFE_INTEGER-1&&validStagedTaskTransitionStatus(v.status)&&typeof v.completedMemo==='string'&&v.completedMemo.length<=2000&&!/[\u0000-\u0008\u000b-\u001f\u007f\uD800-\uDFFF]/u.test(v.completedMemo)&&(v.status===completed||v.completedMemo==='');
-}
+export {validRecurringTaskStatusIntentV1} from './task-recurring-status-wire-v1.mjs';
 export const recurringStatusDigestV1=(roomId,uid,intent)=>hash(['task-recurring-status-v1',roomId,uid,intent.taskKey,intent.expectedRevision,intent.status,intent.completedMemo.trim()]);
 function historyEvidence(row,uid,op,receipt){
   const events=Array.isArray(row.history)?row.history.filter(e=>e?.id===historyId(uid,op)):[];

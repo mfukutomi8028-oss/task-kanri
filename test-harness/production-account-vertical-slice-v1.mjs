@@ -16,7 +16,7 @@ const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture({admin=false,templates=false}={}){
+function fixture({admin=false,templates=false,recurrence=false}={}){
   let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
@@ -31,7 +31,7 @@ function fixture({admin=false,templates=false}={}){
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
   };
-  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true});
+  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence});
   async function dispatch(method,path,headers,body){const request=Readable.from(body?[Buffer.from(body)]:[]);Object.assign(request,{method,url:path,headers});let response;await handler(request,{writeHead(status,headers){response={status,headers};},end(body){response.body=body??'';}});assert.ok(response);return response;}
   async function send(uid,path,intent){const body=JSON.stringify({roomId,...(intent===undefined?{}:{intent})});const res=await dispatch('POST','/api/v1/board/'+path,{origin,authorization:'Bearer '+token(uid),'content-type':'application/json'},body);return {code:res.status,body:JSON.parse(res.body)};}
   return {dispatch,send,state:()=>copy(room),transactions:()=>transactions};
@@ -235,4 +235,27 @@ test('authenticated bulk completion/status is atomic, revision-bound and histori
   assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',requestId:'bulk-complete',count:2}});
   assert.deepEqual(await f.send('alice','task-lifecycle',reopen),{code:200,body:{status:'already-applied',requestId:'bulk-reopen',count:2}});
   assert.equal((await f.send('bob','task-lifecycle',command)).code,403);assert.deepEqual(f.state(),later);
+});
+
+import {partitionTaskReservationsV1} from '../security/task-reservation-view-v1.mjs';
+test('opt-in recurring lifecycle uses the existing verified room transaction and projects a reserved successor',async()=>{
+  const intent={kind:'create',requestId:'series-create',values:{title:'Inspection',description:'Memo',assignee:'Alice',category:'IT',status:'未着手',priority:'中',dueDate:'2027-01-03',dueTime:'09:00',requester:'Bob',tags:['IT'],checklist:[{text:'Check',done:true}],pinned:false,recurrence:'none'},repeat:{method:'monthlyDay',rule:{anchorDate:'2027-01-01',interval:1,weekdays:[5],nth:'1',weekday:5,monthDay:25,endMode:'count',count:4,endDate:'',selectedDates:[]}}};
+  const disabled=fixture();assert.equal((await disabled.send('alice','task-lifecycle',intent)).code,400);assert.equal(disabled.transactions(),0);
+  const f=fixture({recurrence:true});assert.equal((await f.send('bob','task-lifecycle',intent)).code,403);assert.equal(f.transactions(),0);
+  const made=await f.send('alice','task-lifecycle',intent);assert.equal(made.code,200);const id=made.body.taskKey;assert.equal(made.body.revision,1);
+  const created=f.state();assert.deepEqual(await f.send('alice','task-lifecycle',intent),{code:200,body:{status:'already-applied',taskKey:id,revision:1}});assert.deepEqual(f.state(),created);
+  const done={kind:'recurring-status',requestId:'series-complete',taskKey:id,expectedRevision:1,status:'完了',completedMemo:'Done'};
+  assert.equal((await f.send('alice','task-lifecycle',{...done,mode:'root'})).code,400);
+  assert.equal((await f.send('bob','task-lifecycle',done)).code,403);
+  assert.equal((await disabled.send('alice','task-lifecycle',done)).code,400);
+  assert.deepEqual(await f.send('alice','task-lifecycle',done),{code:200,body:{status:'applied',taskKey:id,revision:2}});
+  const completed=f.state(),child=completed.shared.tasks[id].nextRecurringTaskId;assert.ok(child);assert.equal(completed.shared.tasks[child].recurrenceRule.occurrenceDate,'2027-01-25');
+  assert.deepEqual(await f.send('alice','task-lifecycle',done),{code:200,body:{status:'already-applied',taskKey:id,revision:2}});assert.deepEqual(f.state(),completed);
+  const read=await f.send('alice','read');assert.equal(read.code,200);const board=read.body.board;
+  assert.equal(board.taskStarts.find(row=>row.id===child)?.date,'2027-01-25');
+  const lists=partitionTaskReservationsV1(board.tasks,board.taskStarts,Date.parse('2026-12-08T12:00:00Z'));assert.deepEqual(lists.active.map(row=>row.id),[id]);assert.deepEqual(lists.reserved.map(row=>row.id),[child]);
+  const reopen={...done,requestId:'series-reopen',expectedRevision:2,status:'未着手',completedMemo:''};
+  assert.deepEqual(await f.send('alice','task-lifecycle',reopen),{code:200,body:{status:'applied',taskKey:id,revision:3}});
+  assert.deepEqual(await f.send('alice','task-lifecycle',{...done,requestId:'series-complete-again',expectedRevision:3}),{code:200,body:{status:'applied',taskKey:id,revision:4}});
+  assert.deepEqual(Object.keys(f.state().shared.tasks).sort(),[id,child].sort());
 });

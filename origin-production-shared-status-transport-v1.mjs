@@ -1,3 +1,5 @@
+import {validRecurringTaskCreationV1} from './security/task-recurrence-create-v1.mjs';
+import {validRecurringTaskStatusIntentV1} from './security/task-recurring-status-wire-v1.mjs';
 import {validTaskBulkIntentV1,taskBulkAckV1} from './security/task-bulk-wire-v1.mjs';
 import {validTaskDuplicateIntentV1} from './security/task-duplicate-wire-v1.mjs';
 import {validBusinessMemoIntentV1,validBusinessMemoProjectionV1} from './security/business-memo-wire-v1.mjs';
@@ -201,6 +203,10 @@ function validBoardWriteIntent(route,intent){
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return validScheduleBatchIntentV1(intent);
   const spec=boardWrites[route],kind=intent.kind;
   if(route==='task-edit')return Object.hasOwn(intent,'activity')?validTaskActivityCommandV1(intent):Object.hasOwn(intent,'collections')?validTaskCollectionEditCommandV1(intent):Object.hasOwn(intent,'details')?validTaskDetailEditCommandV1(intent):exact(intent,['requestId',...existingFields(spec.key),'title','description'])&&id(intent.taskKey)&&revision(intent.expectedRevision)&&text(intent.title,120)&&!!intent.title.trim()&&text(intent.description,2000);
+  // Recurring create/status reuse the existing task-lifecycle ACK and
+  // generation fence. The trusted host must independently enable recurrence.
+  if(route==='task-lifecycle'&&kind==='recurring-status')return validRecurringTaskStatusIntentV1(intent);
+  if(route==='task-lifecycle'&&kind==='create'&&Object.hasOwn(intent,'repeat'))return validRecurringTaskCreationV1(intent);
   if(route==='task-lifecycle'&&kind==='bulk-status')return validTaskBulkIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='duplicate')return validTaskDuplicateIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);

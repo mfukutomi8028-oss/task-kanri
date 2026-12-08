@@ -1,3 +1,6 @@
+import {validRecurringTaskCreationV1} from './task-recurrence-create-v1.mjs';
+import {validRecurringTaskStatusIntentV1} from './task-recurring-status-wire-v1.mjs';
+import {planRoomRecurringTaskCreationUnifiedV1,planRoomRecurringTaskStatusUnifiedV1} from './staged-task-lifecycle.mjs';
 import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
 import {planRoomTaskBulkStatusV1} from './staged-task-lifecycle.mjs';
 import {validTaskDuplicateIntentV1} from './task-duplicate-wire-v1.mjs';
@@ -346,6 +349,21 @@ export async function handleProductionRoomTaskBulkStatusV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validTaskBulkIntentV1,plan:planRoomTaskBulkStatusV1,exactCommitEvidence:true,
     ack:(status,result)=>({status,requestId:result.requestId,count:result.count})});
+}
+
+// The explicit host-only recurrence gate lives in the HTTP dispatcher. Keep
+// all authority and proof checks in the existing transaction boundary.
+export async function handleProductionRoomRecurringLifecycleV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  const create=request?.intent?.kind==='create';
+  return handleStagedRoomWrite(request,service,{
+    validIntent:create?validRecurringTaskCreationV1:validRecurringTaskStatusIntentV1,
+    plan:create?planRoomRecurringTaskCreationUnifiedV1:planRoomRecurringTaskStatusUnifiedV1,
+    exactCommitEvidence:true,
+    // The ordinary historical ACK binds the exact selected record/revision.
+    // Read the current scoped board again for successor and reservation data.
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})
+  });
 }
 
 export function handleRoomTaskLifecycle(request,service){
