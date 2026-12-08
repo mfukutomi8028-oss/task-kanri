@@ -181,6 +181,7 @@
                 <button id="formalTaskDuplicate" type="button" class="text-button" hidden disabled>複製</button>
                 <button id="formalTaskBulkOpen" type="button" class="text-button" hidden disabled>一括変更</button>
                 <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
+                <button id="formalTaskRecurring" type="button" class="secondary" hidden disabled>繰り返し操作</button>
                 <button id="formalKnowledgeOpen" type="button" class="secondary" hidden disabled>ナレッジを開く</button>
               </div>
             </div>
@@ -295,6 +296,17 @@
                 <label for="formalMemoPinned"><input id="formalMemoPinned" type="checkbox">固定表示</label>
               </fieldset>
               <fieldset id="formalScheduleTaskFields" hidden disabled></fieldset>
+              <fieldset id="formalTaskRecurringActions" hidden disabled>
+                <legend>繰り返しタスクの操作</legend>
+                <label for="formalTaskRecurringMode">操作</label><select id="formalTaskRecurringMode"></select>
+                <label id="formalTaskRecurringScopeLabel" for="formalTaskRecurringScope" hidden>削除する範囲</label>
+                <select id="formalTaskRecurringScope" hidden disabled></select>
+                <section id="formalTaskRecurringReview" aria-label="変更対象の確認" hidden>
+                  <p id="formalTaskRecurringReviewSummary" role="status"></p>
+                  <ul id="formalTaskRecurringReviewRows" class="board-preview-list formal-task-bulk-rows"></ul>
+                </section>
+              </fieldset>
+              <fieldset id="formalTaskRecurrenceFields" hidden disabled></fieldset>
               <fieldset id="formalTaskBulkFields" hidden disabled>
                   <legend>通常タスクの一括状態変更</legend>
                   <label for="formalTaskBulkStatus">変更先</label>

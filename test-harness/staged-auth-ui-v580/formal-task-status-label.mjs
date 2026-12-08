@@ -1,3 +1,4 @@
+import {validRecurringTaskEditorHintV1} from '../../security/task-recurring-editor-model-v1.mjs';
 // Shared preview contract. Status hints and options never authorize writes.
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus} from '../../security/staged-status-settings-contract.mjs';
 export const taskStates=stagedTaskDefaultStatuses;
@@ -28,5 +29,5 @@ export function canSelectTaskTransition(row,target,settings){
   return current!==null&&validStagedTaskTransitionStatus(target)&&!sameStagedTaskStatus(current,target)&&taskTransitionOptions(row,settings).includes(target);
 }
 // The caller renders this with textContent, never as HTML.
-export const taskLabel=row=>row.title+(statusTransitionReady(row)?' / '+currentTaskStatus(row):
+export const taskLabel=row=>row.title+(validRecurringTaskEditorHintV1(row.recurrenceEditor)?' / '+row.recurrenceEditor.status+'（繰り返し）':statusTransitionReady(row)?' / '+currentTaskStatus(row):
   hasOnly(row,'readOnlyStatus')&&readOnlyLabel(row.readOnlyStatus)?' / '+row.readOnlyStatus+'\uff08\u53c2\u7167\u306e\u307f\uff09':'');

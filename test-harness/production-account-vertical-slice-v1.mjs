@@ -319,3 +319,30 @@ test('recurring rule review refuses unsupported cadence changes and binds the ex
   const saved=f.state();for(const id of [first,second,third]){assert.equal(saved.shared.tasks[id].recurrenceRule.count,1);assert.equal(saved.shared.tasks[id].recurrenceRule.generatedCount,before.shared.tasks[id].recurrenceRule.generatedCount);assert.equal(saved.shared.tasks[id].revision,before.shared.tasks[id].revision+1);}
   assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',taskKey:third,revision:2}});assert.deepEqual(f.state(),saved);
 });
+
+
+test('recurring editor hints are derived from the verified series, not an ordinary status or a viewer grant',async()=>{
+  const {f,first,second,third}=await makeReviewedSeries();
+  const before=f.state(),transactions=f.transactions();
+  const result=await f.send('alice','read');assert.equal(result.code,200);
+  const board=result.body.board;assert.equal(board.taskRecurrenceAvailable,true);
+  for(const id of [first,second,third]){
+    const row=board.tasks.find(task=>task.id===id);assert.ok(row);
+    assert.deepEqual(row.recurrenceEditor,{status:id===third?'未着手':'完了',repeat:reviewedSeriesRepeat,canEditRule:id===third,canEditCadence:false,deleteScopes:['one','following','all']});
+    assert.equal(Object.hasOwn(row,'lifecycleStatus'),false);assert.equal(Object.hasOwn(row,'customLifecycleStatus'),false);assert.equal(Object.hasOwn(row,'details'),false);
+  }
+  const viewer=await f.send('bob','read');assert.equal(viewer.code,200);
+  assert.equal(Object.hasOwn(viewer.body.board,'taskRecurrenceAvailable'),false);
+  assert.ok(viewer.body.board.tasks.every(row=>!Object.hasOwn(row,'recurrenceEditor')));
+  assert.deepEqual(f.state(),before);assert.equal(f.transactions(),transactions);
+  const disabled=await fixture().send('alice','read');assert.equal(disabled.code,200);
+  assert.equal(Object.hasOwn(disabled.body.board,'taskRecurrenceAvailable'),false);
+  const deletion={kind:'recurring-delete',taskKey:second,expectedRevision:2,requestId:'editor-middle',scope:'one'};
+  const review=await f.send('alice','task-recurring-review',deletion);assert.equal(review.code,200);
+  const applied=await f.send('alice','task-lifecycle',prepareRecurringScopeWriteV1(deletion,review.body.review));assert.equal(applied.code,200);
+  const updated=await f.send('alice','read');assert.equal(updated.code,200);
+  assert.deepEqual(updated.body.board.tasks.map(row=>row.id).sort(),[first,third].sort());
+  for(const row of updated.body.board.tasks){
+    assert.ok(row.recurrenceEditor);assert.deepEqual(row.recurrenceEditor.deleteScopes,[]);assert.equal(row.recurrenceEditor.canEditRule,false);assert.equal(row.recurrenceEditor.canEditCadence,false);
+  }
+});

@@ -1,4 +1,5 @@
 import {readRecurringLifecycleModeV1} from './task-recurring-removal-ledgers-v1.mjs';
+import {validRecurringTaskEditorHintV1} from './task-recurring-editor-model-v1.mjs';
 import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
 import {validTaskDuplicateIntentV1,taskDuplicateValuesV1} from './task-duplicate-wire-v1.mjs';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
@@ -277,6 +278,38 @@ function recurringPlannerMode(operations,roomId,root){
   const mode=readRecurringLifecycleModeV1(operations,roomId,root);
   return mode==='original'?false:mode==='middle'?true:mode;
 }
+const recurringSeriesReviewer=afterRemoval=>afterRemoval==='repeated'?reviewCommittedRecurringRepeatedMiddleSeriesV1:afterRemoval==='root'?reviewCommittedRecurringRootRemovedSeriesV1:afterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
+// Only a bounded authoritative snapshot matching the already scoped task
+// collection can supply editor hints. Do not return a full room or receipt.
+export function projectRoomRecurringEditorHintsV1(room,scope,rawTasks){
+  try{
+    if(!record(room)||scanStagedRoom(room).status!=='ok'||!scope?.canWriteShared||!safeKey(scope.uid)||!safeKey(scope.roomId)||!['editor','admin'].includes(scope.role))return null;
+    const member=room.access?.members?.[scope.uid],profile=room.internal?.identities?.[scope.uid];
+    if(member!==scope.role||!isActiveApprovedIdentity(profile)||profile.displayName!==scope.displayName)return null;
+    const tasks=room.shared?.tasks??{};
+    if(!record(tasks)||!record(rawTasks??{})||Object.keys(tasks).length>500||!isDeepStrictEqual(tasks,rawTasks??{}))return null;
+    const hints=new Map(),seriesByRoot=new Map();
+    for(const [id,row] of Object.entries(tasks)){
+      const root=row?.recurrenceRule?.seriesId;
+      if(!taskKey(root)||!validStagedTaskTransitionStatus(row.status)||!Number.isSafeInteger(row.revision)||row.revision<1||row.revision>=Number.MAX_SAFE_INTEGER-1||projectStagedTaskLifecycleStatus(row,id,tasks,{includeCustom:true})!==null)continue;
+      if(!seriesByRoot.has(root)){
+        const mode=recurringPlannerMode(room.operations,scope.roomId,root);
+        const series=mode===null?null:recurringSeriesReviewer(mode)(room,id,scope.roomId);
+        seriesByRoot.set(root,series?.root===root?{series,mode}:null);
+      }
+      const result=seriesByRoot.get(root);if(!result)continue;
+      const {series,mode}=result,index=series.ids.indexOf(id);
+      if(index<0||!inspectTaskEditContractV577(row,{...row,revision:row.revision+1},{taskKey:id,expectedRevision:row.revision}).candidateCompatible)continue;
+      const original=mode===false,tail=index===series.ids.length-1;
+      const canEditCadence=original&&tail&&series.ids.length===1;
+      const canEditRule=original&&tail&&(canEditCadence||series.repeat.method!=='dates');
+      const hint={status:row.status,repeat:series.repeat,canEditRule,canEditCadence,
+        deleteScopes:original?['one','following','all']:(mode===true||mode==='repeated')&&index>0&&!tail?['one']:[]};
+      if(validRecurringTaskEditorHintV1(hint))hints.set(id,hint);
+    }
+    return hints;
+  }catch{return null;}
+}
 export function planRoomRecurringTaskCreationUnifiedV1(room,intent,trusted){
   return planTaskLifecycle(room,intent,trusted,null,true,true,'unified');
 }
@@ -515,7 +548,7 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
       if(mode===null)return deny('unreviewed-series');
       afterRemoval=mode;
     }
-    const reviewSeries=afterRemoval==='repeated'?reviewCommittedRecurringRepeatedMiddleSeriesV1:afterRemoval==='root'?reviewCommittedRecurringRootRemovedSeriesV1:afterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
+    const reviewSeries=recurringSeriesReviewer(afterRemoval);
     const series=reviewSeries(room,id,roomId);
     if(!series)return deny('unreviewed-series');
     const shared=room.shared,tasks=shared.tasks,before=tasks[id],operations=room.operations,allWrites=operations.taskLifecycleWrites,writes=map(allWrites,uid);

@@ -1,3 +1,4 @@
+import {validRecurringBoardHintsV1} from './security/task-recurring-editor-model-v1.mjs';
 import {validRecurringScopeIntentV1,prepareRecurringScopeWriteV1} from './security/task-recurring-scope-wire-v1.mjs';
 import {validRecurringTaskCreationV1} from './security/task-recurrence-create-v1.mjs';
 import {validRecurringTaskStatusIntentV1} from './security/task-recurring-status-wire-v1.mjs';
@@ -90,7 +91,7 @@ function validStickyEditor(value,noteText){
 function validBoardRow(key,row,scope){
   if(!recordBody(row)||!id(row.id))return false;
   switch(key){
-    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus','details','collections','commentPreview'])&&
+    case 'tasks':return shape(row,['id','title','description','revision'],['lifecycleStatus','customLifecycleStatus','readOnlyStatus','details','collections','commentPreview','recurrenceEditor'])&&
       titled(row)&&text(row.description,2000)&&revision(row.revision)&&validStatusFields(row)&&
       (!Object.hasOwn(row,'details')||scope.canWriteShared&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskDetailFieldsV1(row.details))&&(!Object.hasOwn(row,'collections')||Object.hasOwn(row,'details')&&validTaskCollectionsV1(row.collections))&&(!Object.hasOwn(row,'commentPreview')||(!Object.hasOwn(row,'readOnlyStatus')&&(Object.hasOwn(row,'lifecycleStatus')||Object.hasOwn(row,'customLifecycleStatus'))&&validTaskCommentPreviewV1(row.commentPreview)&&(scope.canWriteShared||!row.commentPreview.canAppend)));
     case 'schedules':return shape(row,['id','title','startAt','endAt'],['editor'])&&titled(row)&&instant(row.startAt)&&instant(row.endAt)&&
@@ -109,8 +110,8 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','knowledgePreviewAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
-  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||
+  const hints=['inboxArchive','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
   if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
