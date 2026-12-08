@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const mod=await import('../security/messaging-edge-mode-v1.mjs').catch(e=>{if(e.code!=='ERR_MODULE_NOT_FOUND'||!e.message.includes('messaging-edge-mode-v1.mjs'))throw e;return {};});
+const request=new Request('https://example.invalid');
+function fixture(initial){let mode=initial,created=[],called=0;const adapters={getEnv:name=>name==='WORKBOARD_MESSAGING_AUTH_MODE'?mode:undefined};return {created,called:()=>called,mode:v=>{mode=v;},start:()=>{assert.equal(typeof mod.createMessagingEdgeHandlerV1,'function');return mod.createMessagingEdgeHandlerV1(adapters,options=>{created.push(options.formalAccounts);return async()=>{called++;return Response.json({formal:options.formalAccounts});};});}};}
+test('unset and explicit legacy mode retain existing runtime',async()=>{for(const mode of [undefined,'legacy']){const f=fixture(mode),handle=f.start();assert.deepEqual(f.created,[false]);assert.deepEqual(await (await handle(request)).json(),{formal:false});}});
+test('formal candidate explicitly selects formal runtime and cannot silently fall back',async()=>{const f=fixture('formal-candidate'),handle=f.start();assert.deepEqual(f.created,[true]);assert.deepEqual(await (await handle(request)).json(),{formal:true});f.mode('legacy');assert.equal((await handle(request)).status,503);assert.equal(f.called(),1);});
+test('unknown and empty configured modes do not initialize a runtime',async()=>{for(const mode of ['','formal','true','FORMAL-CANDIDATE',' legacy ']){const f=fixture(mode),handle=f.start();assert.deepEqual(f.created,[]);assert.equal((await handle(request)).status,503);f.mode('legacy');assert.equal((await handle(request)).status,503);assert.equal(f.called(),0);}});
