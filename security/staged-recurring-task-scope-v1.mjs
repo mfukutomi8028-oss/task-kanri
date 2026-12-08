@@ -1,6 +1,7 @@
 // Internal recurring-series mutation planners. These require an authoritative
 // room snapshot and verified actor; they are not registered as public routes.
 import {createHash} from 'node:crypto';
+import {recurringDeleteKindV1,selectRecurringDeleteModeV1} from './task-recurring-delete-dispatch-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {canonicalTaskRecurrenceV1} from './task-recurrence-create-v1.mjs';
@@ -354,5 +355,55 @@ export function planRoomRecurringRootDeletionV1(room,intent,trusted){
     const next={...candidate,operations:{...candidate.operations,taskLifecycleWrites:{...allWrites,[scope.uid]:{...writes,[requestId]:receipt}}}};
     if(!verifiedRootReceipt(next,intent,scope)||receipt.revision!==expectedRevision+1)return deny('unreviewed-room');
     return {action:'commit',taskKey,revision:receipt.revision,successorId:receipt.successorId,successorDate:receipt.successorDate,room:next};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// Common internal entry for the three user-facing scopes. Keep the exact
+// historical operation kinds and confirmation/receipt formats underneath.
+// A failed selected planner must never be retried as a different mutation.
+export function reviewRecurringUnifiedDeletionV1(room,intent,trusted){
+  try{
+    if(!validIntent(intent,'recurring-delete',false))return unavailable();
+    const actor=authorized(room,trusted);if(!actor)return {status:'forbidden'};
+    if(own(actor.writes,intent.requestId))return {status:'conflict'};
+    const base=prepareDeletion(room,intent,actor);
+    if(base){
+      const mode=selectRecurringDeleteModeV1(intent.scope,base.review);
+      const {confirmation:ignored,...preview}=base.review;
+      if(!mode)return {...preview,canApply:false};
+      const command={...plainIntent(intent),kind:recurringDeleteKindV1(intent.scope,mode)};
+      const prepared=mode==='whole'?base:mode==='middle'?prepareMiddleDeletion(room,command,actor):mode==='stop'?prepareStoppedDeletion(room,command,actor):mode==='tail'?prepareTailDeletion(room,command,actor):mode==='root'?prepareRootDeletion(room,command,actor):null;
+      const review=prepared?.review;
+      return review?.status==='ready'&&review.canApply===true&&digest(review.confirmation)?{...review,mode}:{...preview,canApply:false};
+    }
+    // The original series reviewer deliberately rejects a modified chain.
+    // Only the explicit repeated-interior reviewer may reopen that scope.
+    if(intent.scope!=='one')return unavailable();
+    const prepared=prepareMiddleDeletion(room,{...plainIntent(intent),kind:'recurring-middle-delete'},actor,true);
+    const review=prepared?.review,row=room.shared?.tasks?.[intent.taskKey];
+    return review?.status==='ready'&&review.canApply===true&&digest(review.confirmation)&&record(row)?{...review,scope:'one',targets:[{id:intent.taskKey,title:row.title,revision:row.revision}],mode:'repeated-middle'}:unavailable();
+  }catch{return unavailable();}
+}
+export function planRoomRecurringUnifiedDeletionV1(room,intent,trusted){
+  try{
+    if(!exact(intent,[...core,'scope','confirmation','mode'])||typeof intent.mode!=='string')return deny('invalid-intent');
+    const {mode,...base}=intent;
+    if(!validIntent(base,'recurring-delete',true))return deny('invalid-intent');
+    const kind=recurringDeleteKindV1(base.scope,mode);if(!kind)return deny('invalid-intent');
+    const command={...base,kind};
+    if(mode==='whole')return planRoomRecurringDeletionV1(room,command,trusted);
+    if(mode==='stop')return planRoomRecurringStoppedDeletionV1(room,command,trusted);
+    if(mode==='tail')return planRoomRecurringTailDeletionV1(room,command,trusted);
+    if(mode==='root')return planRoomRecurringRootDeletionV1(room,command,trusted);
+    if(mode==='repeated-middle')return planRoomRecurringRepeatedMiddleDeletionV1(room,command,trusted);
+    if(mode==='middle'){
+      const actor=authorized(room,trusted);if(!actor)return deny('not-authorized');
+      const receipt=own(actor.writes,base.requestId)?actor.writes[base.requestId]:null;
+      // A confirmed first middle removal can be retried after later interior
+      // removals, using the existing authoritative history replay only.
+      if(receipt?.kind==='recurring-middle-delete'&&reviewRecurringMiddleHistoryStateV1(room,receipt.rootId,actor.scope.roomId)?.history.length>1)return planRoomRecurringRepeatedMiddleDeletionV1(room,command,trusted);
+      return planRoomRecurringMiddleDeletionV1(room,command,trusted);
+    }
+    return deny('invalid-intent');
   }catch{return deny('invalid-room-or-intent');}
 }

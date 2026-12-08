@@ -337,3 +337,43 @@ test('isolated authenticated repeated interior deletion binds confirmation and p
   assert.equal(planRoomRecurringTaskStatusAfterRepeatedMiddleRemovalV1(generated.room,original,later).successorId,first.successorId);
   assert.equal(Object.hasOwn(generated.room.shared.tasks,first.successorId),false);assert.equal(Object.hasOwn(generated.room.shared.tasks,second.successorId),false);
 });
+
+import {reviewRecurringUnifiedDeletionV1,planRoomRecurringUnifiedDeletionV1} from '../security/staged-recurring-task-scope-v1.mjs';
+test('common deletion entry preserves all three scopes and exact existing receipts',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-01-27T12:00:00Z')},room=second.room,before=structuredClone(room),ids=[root.taskKey,first.successorId,second.successorId];
+  const cases=[
+    ['one',ids[0],2,'root',[ids[0]]],
+    ['one',ids[1],2,'middle',[ids[1]]],
+    ['one',ids[2],1,'tail',[ids[2]]],
+    ['following',ids[1],2,'stop',ids.slice(1)],
+    ['following',ids[0],2,'whole',ids],
+    ['all',ids[1],2,'whole',ids]
+  ];
+  for(const [index,[scope,id,rev,mode,removed]] of cases.entries()){
+    const cmd=deletion(id,rev,'unified-'+index,scope),review=reviewRecurringUnifiedDeletionV1(room,cmd,actor);
+    assert.equal(review.status,'ready');assert.equal(review.canApply,true);assert.equal(review.mode,mode);assert.deepEqual(review.targets.map(row=>row.id),removed);
+    const write={...cmd,mode:review.mode,confirmation:review.confirmation};
+    assert.equal(planRoomRecurringUnifiedDeletionV1(room,{...write,mode:mode==='whole'?'middle':'whole'},actor).action,'deny');
+    assert.equal(planRoomRecurringUnifiedDeletionV1(room,write,{...actor,uid:'bob'}).action,'deny');
+    assert.equal(planRoomRecurringUnifiedDeletionV1(room,{...write,confirmation:'a'.repeat(64)},actor).action,'deny');
+    const saved=planRoomRecurringUnifiedDeletionV1(room,write,actor);assert.equal(saved.action,'commit');
+    for(const removedId of removed){assert.equal(Object.hasOwn(saved.room.shared.tasks??{},removedId),false);assert.ok(saved.room.operations.taskLifecycleTombstones[removedId]>0);}
+    assert.deepEqual(room,before);assert.equal(planRoomRecurringUnifiedDeletionV1(saved.room,write,actor).action,'replayed');
+  }
+  const linked=structuredClone(room);linked.personal={bob:{inbox:{n:{taskId:ids[1],title:'Private'}}}};
+  const blocked=reviewRecurringUnifiedDeletionV1(linked,deletion(ids[1],2,'blocked','one'),actor);
+  assert.notEqual(blocked.canApply,true);assert.equal(Object.hasOwn(blocked,'confirmation'),false);assert.equal(Object.hasOwn(blocked,'mode'),false);
+});
+test('common deletion entry keeps the first interior receipt replayable after a second deletion',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a'),second=complete(first.room,first.successorId,1,'finish-b',{...trusted,now:Date.parse('2027-01-26T12:00:00Z')}),third=complete(second.room,second.successorId,1,'finish-c',{...trusted,now:Date.parse('2027-02-26T12:00:00Z')});
+  const actor={...trusted,now:Date.parse('2027-02-27T12:00:00Z')};
+  const a=deletion(first.successorId,2,'unified-remove-a','one'),ar=reviewRecurringUnifiedDeletionV1(third.room,a,actor);assert.equal(ar.mode,'middle');
+  const aw={...a,mode:ar.mode,confirmation:ar.confirmation},saved=planRoomRecurringUnifiedDeletionV1(third.room,aw,actor);assert.equal(saved.action,'commit');
+  const b=deletion(second.successorId,saved.room.shared.tasks[second.successorId].revision,'unified-remove-b','one'),br=reviewRecurringUnifiedDeletionV1(saved.room,b,actor);assert.equal(br.mode,'repeated-middle');assert.deepEqual(br.targets.map(row=>row.id),[second.successorId]);
+  const bw={...b,mode:br.mode,confirmation:br.confirmation},next=planRoomRecurringUnifiedDeletionV1(saved.room,bw,{...actor,now:actor.now+1});assert.equal(next.action,'commit');
+  assert.equal(planRoomRecurringUnifiedDeletionV1(next.room,aw,actor).action,'replayed');
+  assert.equal(planRoomRecurringUnifiedDeletionV1(next.room,bw,actor).action,'replayed');
+  assert.equal(planRoomRecurringUnifiedDeletionV1(next.room,{...aw,confirmation:'b'.repeat(64)},actor).action,'deny');
+  assert.equal(next.room.shared.tasks[root.taskKey].nextRecurringTaskId,third.successorId);
+});
