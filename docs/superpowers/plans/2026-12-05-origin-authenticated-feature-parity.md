@@ -196,3 +196,7 @@ Proceed autonomously across approved safe work in dependency order, prioritizing
 ## M2 consolidated recurring deletion entry (2026-12-08 JST)
 
 Confirmed prior attachment backup audit commit `69ebf169c7ce590286a1ef85610b6f8433a1c49d` on PR #1066. Resumed the release-first recurrence parity slice: unified internal review/write for the three original deletion scopes, reusing existing authorized planners and exact historical receipts. Focused new dispatch tests 6/6; integrated execution pending (DNS). See the current [recurring scope checkpoint](2026-12-05-origin-recurring-task-scope.md#consolidated-internal-deletion-entry-2026-12-08-jst). Next: unified recurring status/generation/replay and common authenticated Origin host integration. No new public route, migration, regression, deployment or production activation.
+
+## M2 recurring lifecycle consolidation (2026-12-08 JST)
+
+Unified internal recurring create/replay and status/generation through committed-ledger classification and existing authoritative planners, without changing the public route or storage contracts. Focused new classification tests 6/6; three new composed cases added, not executed (DNS); no existing regression/CI or production changes. See [recurring lifecycle checkpoint](2026-12-05-origin-recurring-task-scope.md#consolidated-internal-recurring-lifecycle-entry-2026-12-08-jst). Next: connect candidate authenticated routes and reserved-task UI using the existing start-date projection. Keep release blocked until indispensable migration/restore/runtime checks pass.

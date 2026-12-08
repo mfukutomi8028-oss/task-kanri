@@ -1,3 +1,4 @@
+import {readRecurringLifecycleModeV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
 import {validTaskDuplicateIntentV1,taskDuplicateValuesV1} from './task-duplicate-wire-v1.mjs';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
@@ -270,6 +271,15 @@ export function planRoomTaskDuplicateV1(room,intent,trusted){
 export function planRoomRecurringTaskCreationV1(room,intent,trusted){
   return planTaskLifecycle(room,intent,trusted,null,true,true);
 }
+// Internal common entry: choose the established planner inside its verified
+// transaction scope. The browser does not choose a history/replay mode.
+function recurringPlannerMode(operations,roomId,root){
+  const mode=readRecurringLifecycleModeV1(operations,roomId,root);
+  return mode==='original'?false:mode==='middle'?true:mode;
+}
+export function planRoomRecurringTaskCreationUnifiedV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,'unified');
+}
 // Replay only: do not introduce a second creation path for fresh requests.
 export function planRoomRecurringTaskCreationAfterMiddleRemovalV1(room,intent,trusted){
   return planTaskLifecycle(room,intent,trusted,null,true,true,true);
@@ -312,6 +322,12 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null,detailedCreate=
     const rev=creating?1:intent.expectedRevision+1;
     const repeat=recurringCreate?canonicalTaskRecurrenceV1(intent.repeat):null;
     if(recurringCreate&&(!repeat||!safeKey(trusted.roomId)||!boundedDeleteReviewRoom(room)))return deny('unreviewed-room-or-recurring-rule');
+    if(recurringReplayAfterRemoval==='unified'){
+      const mode=recurringPlannerMode(operations,trusted.roomId,id);
+      // Do not replay a deleted original root, or recreate it from a retry.
+      if(mode===null||mode==='root')return deny('unreviewed-series');
+      recurringReplayAfterRemoval=mode;
+    }
     const detailedValues=detailedCreate?normalizedCompositeValues(intent.values):null;
     const payload=detailedCreate?compositeFields.map(key=>detailedValues[key]):kind==='create'?[intent.title.trim(),intent.description.trim()]:kind==='status'?[intent.status,intent.completedMemo.trim()]:[];
     const approvedDelete=kind==='delete'&&own(intent,'scheduleUnlinkApproval');
@@ -478,6 +494,7 @@ export function planRoomTaskBulkStatusV1(room,intent,trusted){
 // Internal-only recurrence status mutation. Keep ordinary lifecycle, bulk and
 // task-edit guards closed. The caller must supply one trusted room transaction.
 export function planRoomRecurringTaskStatusV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,false);}
+export function planRoomRecurringTaskStatusUnifiedV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'unified');}
 // Internal candidate only. The public dispatcher must not select this path
 // until the completed recurrence lifecycle and deployment gates are approved.
 export function planRoomRecurringTaskStatusAfterMiddleRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,true);}
@@ -492,6 +509,12 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
     const members=room.access?.members,identities=room.internal?.identities;
     if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
     const author=identities[uid].displayName,completedMemo=intent.completedMemo.trim(),rev=expectedRevision+1;
+    if(afterRemoval==='unified'){
+      if(scanStagedRoom(room).status!=='ok'||!record(room.shared?.tasks)||!own(room.shared.tasks,id))return deny('unreviewed-series');
+      const mode=recurringPlannerMode(room.operations,roomId,room.shared.tasks[id]?.recurrenceRule?.seriesId);
+      if(mode===null)return deny('unreviewed-series');
+      afterRemoval=mode;
+    }
     const reviewSeries=afterRemoval==='repeated'?reviewCommittedRecurringRepeatedMiddleSeriesV1:afterRemoval==='root'?reviewCommittedRecurringRootRemovedSeriesV1:afterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
     const series=reviewSeries(room,id,roomId);
     if(!series)return deny('unreviewed-series');

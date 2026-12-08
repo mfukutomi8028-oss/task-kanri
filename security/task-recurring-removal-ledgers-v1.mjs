@@ -136,3 +136,23 @@ export function locateRecurringRemovalProofV1(ops,roomId,ledger,root){
 export function isRecurringRemovalProofPathV1(path,ledger,uid,requestId){
   return path.length>=4&&path[0]==='operations'&&path[1]===ledger&&path[2]===uid&&path[3]===requestId;
 }
+
+// Choose the internal lifecycle path from committed evidence only. A missing
+// history on a valid index is different from an invalid or incomplete index.
+// This classification never substitutes for the selected topology reviewer.
+export function readRecurringLifecycleModeV1(ops,roomId,root){
+  try{
+    if(!key(root))return null;
+    const roots=index(ops,roomId);if(!roots)return null;
+    const entries=roots.get(root);
+    if(!entries)return 'original';
+    if(entries.length>1)return entries.every(entry=>entry.ledger==='recurringMiddleRemovalsV1')?'repeated':null;
+    switch(entries[0]?.ledger){
+      case 'recurringMiddleRemovalsV1':return 'middle';
+      case 'recurringStoppedSuffixV1':return 'stopped';
+      case 'recurringTailSkipsV1':return 'tail';
+      case 'recurringRootRemovalsV1':return 'root';
+      default:return null;
+    }
+  }catch{return null;}
+}

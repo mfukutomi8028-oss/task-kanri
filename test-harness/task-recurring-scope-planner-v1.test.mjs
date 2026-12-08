@@ -377,3 +377,46 @@ test('common deletion entry keeps the first interior receipt replayable after a 
   assert.equal(planRoomRecurringUnifiedDeletionV1(next.room,{...aw,confirmation:'b'.repeat(64)},actor).action,'deny');
   assert.equal(next.room.shared.tasks[root.taskKey].nextRecurringTaskId,third.successorId);
 });
+
+import {planRoomRecurringTaskCreationUnifiedV1,planRoomRecurringTaskStatusUnifiedV1} from '../security/staged-task-lifecycle.mjs';
+
+test('common creation/status path creates one series and generates only one next task per completion',()=>{
+  const created=planRoomRecurringTaskCreationUnifiedV1(fixture(),create,trusted);assert.equal(created.action,'commit');
+  const root=created.taskKey,cmd={kind:'recurring-status',taskKey:root,expectedRevision:1,requestId:'unified-complete',status:'完了',completedMemo:'Done'};
+  const saved=planRoomRecurringTaskStatusUnifiedV1(created.room,cmd,trusted);assert.equal(saved.action,'commit');assert.equal(saved.successorDate,'2027-01-25');
+  const child=saved.successorId;assert.equal(saved.room.shared.tasks[child].recurrenceRule.occurrenceDate,'2027-01-25');assert.equal(saved.room.shared.tasks[child].dueDate,'2027-01-27');
+  assert.equal(planRoomRecurringTaskCreationUnifiedV1(saved.room,create,trusted).action,'replayed');
+  const replay=planRoomRecurringTaskStatusUnifiedV1(saved.room,cmd,trusted);assert.equal(replay.action,'replayed');assert.equal(replay.successorId,child);assert.equal(Object.hasOwn(replay,'room'),false);
+  const reopen={...cmd,requestId:'unified-reopen',expectedRevision:2,status:'未着手',completedMemo:''};
+  const reopened=planRoomRecurringTaskStatusUnifiedV1(saved.room,reopen,{...trusted,now:trusted.now+1});assert.equal(reopened.action,'commit');assert.equal(reopened.successorId,'');
+  const again=planRoomRecurringTaskStatusUnifiedV1(reopened.room,{...cmd,requestId:'unified-recomplete',expectedRevision:3},{...trusted,now:trusted.now+2});
+  assert.equal(again.action,'commit');assert.equal(again.successorId,'');assert.deepEqual(Object.keys(again.room.shared.tasks).sort(),[root,child].sort());
+  assert.equal(planRoomRecurringTaskStatusUnifiedV1(created.room,{...cmd,mode:'original'},trusted).action,'deny');
+  assert.equal(planRoomRecurringTaskStatusUnifiedV1(created.room,cmd,{...trusted,uid:'bob'}).action,'deny');
+});
+
+test('common status path continues a surviving rootless head without restoring the deleted root',()=>{
+  const root=setup(),actor={...trusted,now:Date.parse('2027-01-10T12:00:00Z')},cmd=deletion(root.taskKey,1,'unified-root-status','one');
+  const review=reviewRecurringUnifiedDeletionV1(root.room,cmd,actor);assert.equal(review.mode,'root');
+  const removed=planRoomRecurringUnifiedDeletionV1(root.room,{...cmd,mode:review.mode,confirmation:review.confirmation},actor);assert.equal(removed.action,'commit');
+  const head=removed.successorId,done={kind:'recurring-status',taskKey:head,expectedRevision:1,requestId:'unified-finish-head',status:'完了',completedMemo:''};
+  const later={...actor,now:Date.parse('2027-01-26T12:00:00Z')},saved=planRoomRecurringTaskStatusUnifiedV1(removed.room,done,later);
+  assert.equal(saved.action,'commit');assert.equal(saved.successorDate,'2027-02-25');
+  assert.equal(Object.hasOwn(saved.room.shared.tasks,root.taskKey),false);assert.equal(planRoomRecurringTaskCreationUnifiedV1(saved.room,create,later).action,'deny');
+  assert.equal(planRoomRecurringTaskStatusUnifiedV1(saved.room,done,later).action,'replayed');
+});
+
+test('common status path respects stopped suffix and does not revive removed successors',()=>{
+  const root=setup(),first=complete(root.room,root.taskKey,1,'finish-a');
+  const actor={...trusted,now:Date.parse('2027-01-26T12:00:00Z')},cmd=deletion(first.successorId,1,'unified-stop-status','following');
+  const preview=reviewRecurringUnifiedDeletionV1(first.room,cmd,actor);assert.equal(preview.mode,'stop');
+  const stopped=planRoomRecurringUnifiedDeletionV1(first.room,{...cmd,mode:preview.mode,confirmation:preview.confirmation},actor);assert.equal(stopped.action,'commit');
+  const row=stopped.room.shared.tasks[root.taskKey],reopen={kind:'recurring-status',taskKey:root.taskKey,expectedRevision:row.revision,requestId:'unified-reopen-stop',status:'未着手',completedMemo:''};
+  const opened=planRoomRecurringTaskStatusUnifiedV1(stopped.room,reopen,{...actor,now:actor.now+1});assert.equal(opened.action,'commit');
+  const done={...reopen,expectedRevision:opened.revision,requestId:'unified-finish-stop',status:'完了'};
+  const saved=planRoomRecurringTaskStatusUnifiedV1(opened.room,done,{...actor,now:actor.now+2});assert.equal(saved.action,'commit');assert.equal(saved.successorId,'');
+  assert.deepEqual(Object.keys(saved.room.shared.tasks),[root.taskKey]);assert.equal(planRoomRecurringTaskCreationUnifiedV1(saved.room,create,actor).action,'replayed');
+  const damaged=structuredClone(saved.room);delete damaged.operations.recurringStoppedSuffixV1;
+  assert.equal(planRoomRecurringTaskStatusUnifiedV1(damaged,done,actor).action,'deny');
+  assert.equal(planRoomRecurringTaskCreationUnifiedV1(damaged,create,actor).action,'deny');
+});
