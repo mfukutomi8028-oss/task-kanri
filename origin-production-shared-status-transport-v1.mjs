@@ -1,3 +1,4 @@
+import {validTaskArchiveIntentV1,validTaskArchiveBoardV1,taskArchiveAckV1} from './security/task-archive-wire-v1.mjs';
 import {validRecurringBoardHintsV1} from './security/task-recurring-editor-model-v1.mjs';
 import {validRecurringScopeIntentV1,prepareRecurringScopeWriteV1} from './security/task-recurring-scope-wire-v1.mjs';
 import {validRecurringTaskCreationV1} from './security/task-recurrence-create-v1.mjs';
@@ -110,8 +111,8 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
-  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||
+  const hints=['inboxArchive','taskArchives','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||!validTaskArchiveBoardV1(board)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
   if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
@@ -212,6 +213,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='task-lifecycle'&&kind==='create'&&Object.hasOwn(intent,'repeat'))return validRecurringTaskCreationV1(intent);
   if(route==='task-lifecycle'&&kind==='bulk-status')return validTaskBulkIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='duplicate')return validTaskDuplicateIntentV1(intent);
+  if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(kind))return validTaskArchiveIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-todo')return validTodoPromotionIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
@@ -267,6 +269,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
+  if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return body.taskKey===expectedId?taskArchiveAckV1(intent,body)??uncertain():uncertain();
   if(route==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,body)??uncertain();
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,body)??uncertain();

@@ -1,3 +1,5 @@
+import {validTaskArchiveIntentV1} from './task-archive-wire-v1.mjs';
+import {planRoomTaskArchiveV1} from './staged-task-archive-v1.mjs';
 import {validRecurringScopeIntentV1} from './task-recurring-scope-wire-v1.mjs';
 import {planRoomRecurringUnifiedDeletionV1,planRoomRecurringRuleUpdateV1} from './staged-recurring-task-scope-v1.mjs';
 import {validRecurringTaskCreationV1} from './task-recurrence-create-v1.mjs';
@@ -341,6 +343,11 @@ export async function handleProductionRoomDetailedTaskCreationV1(request,service
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
 
+export async function handleProductionRoomTaskArchiveV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskArchiveIntentV1,plan:planRoomTaskArchiveV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision,archived:result.archived})});
+}
 export async function handleProductionRoomDetailedTodoPromotionV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validTodoPromotionIntentV1,plan:planRoomDetailedTodoPromotionV1,exactCommitEvidence:true,

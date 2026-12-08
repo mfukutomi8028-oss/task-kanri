@@ -1,3 +1,4 @@
+import {taskArchiveAckV1} from './task-archive-wire-v1.mjs';
 import {todoPromotionAckV1} from './task-creation-fields-v1.mjs';
 import {taskBulkAckV1} from './task-bulk-wire-v1.mjs';
 // Trusted server-only gateway for the reviewed board mutation contracts.
@@ -61,6 +62,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   if(operation==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,result);
   if(operation==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,result);
   if(operation==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,result,expectedRecordId(spec,intent,scope));
+  if(operation==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return taskArchiveAckV1(intent,result);
   const composite=operation==='task-lifecycle'&&intent.kind==='create-from-schedule';
   const creating=operation!=='task-edit'&&(intent.kind==='create'||composite||operation==='task-lifecycle'&&intent.kind==='duplicate');
   const id=creating&&spec.createPrefix?expectedRecordId(spec,intent,scope):intent[spec.key];

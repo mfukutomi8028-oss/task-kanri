@@ -1,3 +1,5 @@
+import {validTaskArchiveIntentV1} from './task-archive-wire-v1.mjs';
+import {handleProductionRoomTaskArchiveV1} from './room-promotion-request-v572.mjs';
 import {validRecurringScopeIntentV1,projectRecurringScopeReviewV1} from './task-recurring-scope-wire-v1.mjs';
 import {reviewRecurringUnifiedDeletionV1,reviewRecurringRuleUpdateV1} from './staged-recurring-task-scope-v1.mjs';
 import {validRecurringTaskCreationV1} from './task-recurrence-create-v1.mjs';
@@ -133,15 +135,15 @@ const boardWritePaths=new Map([
 // Bind the already reviewed validators and transaction handlers at the trusted
 // host boundary. No generic planner, UID, role or database path is selectable
 // from a browser request.
-function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecurrence){
+function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecurrence,enableArchive){
   const bind=(validate,writer)=>({validate,write:request=>writer(request,service)});
   return createProductionBoardWriteGatewayV1({
     inspect:request=>inspectApprovedAccount(request,service),
     contracts:{
       'task-edit':bind(intent=>validTaskEditCommandV578(intent)||(enableTaskDetails&&(validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent)||validTaskActivityCommandV1(intent))),
         (request,adapter)=>Object.hasOwn(request.intent,'activity')?handleProductionRoomTaskActivityV1(request,adapter):Object.hasOwn(request.intent,'details')?handleProductionRoomTaskDetailEditV1(request,adapter):handleRoomTaskEditV578(request,adapter)),
-      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTodoPromotionIntentV1(intent)||validTaskDuplicateIntentV1(intent)||validTaskBulkIntentV1(intent)))||(enableRecurrence&&(validRecurringTaskCreationV1(intent)||validRecurringTaskStatusIntentV1(intent)||validRecurringScopeIntentV1(intent,true))),
-        (request,adapter)=>enableRecurrence&&(['recurring-status','recurring-delete','recurring-rule-update'].includes(request.intent.kind)||request.intent.kind==='create'&&Object.hasOwn(request.intent,'repeat'))?handleProductionRoomRecurringLifecycleV1(request,adapter):request.intent.kind==='bulk-status'?handleProductionRoomTaskBulkStatusV1(request,adapter):request.intent.kind==='create-from-todo'?handleProductionRoomDetailedTodoPromotionV1(request,adapter):request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
+      'task-lifecycle':bind(intent=>validStagedTaskLifecycleIntent(intent)||(enableArchive&&validTaskArchiveIntentV1(intent))||(enableTaskDetails&&(validDetailedTaskCreationV1(intent)||validTodoPromotionIntentV1(intent)||validTaskDuplicateIntentV1(intent)||validTaskBulkIntentV1(intent)))||(enableRecurrence&&(validRecurringTaskCreationV1(intent)||validRecurringTaskStatusIntentV1(intent)||validRecurringScopeIntentV1(intent,true))),
+        (request,adapter)=>enableRecurrence&&(['recurring-status','recurring-delete','recurring-rule-update'].includes(request.intent.kind)||request.intent.kind==='create'&&Object.hasOwn(request.intent,'repeat'))?handleProductionRoomRecurringLifecycleV1(request,adapter):enableArchive&&['task-archive','task-restore'].includes(request.intent.kind)?handleProductionRoomTaskArchiveV1(request,adapter):request.intent.kind==='bulk-status'?handleProductionRoomTaskBulkStatusV1(request,adapter):request.intent.kind==='create-from-todo'?handleProductionRoomDetailedTodoPromotionV1(request,adapter):request.intent.kind==='duplicate'?handleProductionRoomTaskDuplicateV1(request,adapter):request.intent.kind==='create'&&Object.hasOwn(request.intent,'values')?handleProductionRoomDetailedTaskCreationV1(request,adapter):handleRoomTaskLifecycle(request,adapter)),
       'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
         (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
@@ -266,7 +268,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -282,7 +284,8 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     throw new TypeError('Task details require explicitly enabled board reads, writes and reviews');
   if(typeof enableBoardRecurrence!=='boolean'||(enableBoardRecurrence&&!enableBoardTaskDetails))
     throw new TypeError('Recurrence requires explicitly enabled task details');
-  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence):null;
+  if(typeof enableBoardTaskArchive!=='boolean'||(enableBoardTaskArchive&&!enableBoardTaskDetails))throw new TypeError('Task archive requires explicitly enabled task details');
+  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskArchive):null;
   const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
@@ -350,7 +353,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     }
 
     if(boardOperation){
-      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence});
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive});
       send(response,result.code,result.body,origin);
       return true;
     }

@@ -1,3 +1,5 @@
+import {projectTaskArchivesV1} from './task-archive-wire-v1.mjs';
+import {scanStagedRoom} from './staged-room-capacity.mjs';
 // Shared authenticated board-read projection. No HTTP runtime or Firebase initialization.
 import {isDeepStrictEqual} from 'node:util';
 import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
@@ -82,7 +84,7 @@ export async function readFormalInboxFeed(authorizationHeader,inspect,readOwnInb
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
   return feed?json(200,{status:'ok',scope,feed}):json(503,{status:'unavailable'});
 }
-export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates,readRecurrenceSnapshot){
+export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates,readRecurrenceSnapshot,readArchiveSnapshot){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -114,9 +116,18 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   // Only an explicitly enabled writer may read the additional bounded
   // server-side proof snapshot. Stale/missing evidence hides controls, not
   // the ordinary board. The final authorization disclosure fence remains.
-  let recurrenceHints=null;
+  let recurrenceHints=null,taskArchives=null,archiveSnapshot=null;
+  // When archive support is explicitly enabled, read a bounded authoritative
+  // room snapshot once, compare the scoped tasks, and disclose only the
+  // reviewed shared sidecar rows. Never silently show archives as active.
+  if(typeof readArchiveSnapshot==='function'){
+    archiveSnapshot=await readArchiveSnapshot(scope);
+    if(!plain(archiveSnapshot)||scanStagedRoom(archiveSnapshot).status!=='ok'||!isDeepStrictEqual(archiveSnapshot.shared?.tasks??{},rawTasks??{}))return json(503,{status:'unavailable'});
+    taskArchives=projectTaskArchivesV1(rawTasks??{},archiveSnapshot.internal?.workflowV152Rest);
+    if(!taskArchives)return json(503,{status:'unavailable'});
+  }
   if(taskDetailsAvailable===true&&scope.canWriteShared&&typeof readRecurrenceSnapshot==='function'){
-    try{recurrenceHints=projectRoomRecurringEditorHintsV1(await readRecurrenceSnapshot(scope),scope,rawTasks);}catch{/* No editor capability without evidence. */}
+    try{recurrenceHints=projectRoomRecurringEditorHintsV1(archiveSnapshot??await readRecurrenceSnapshot(scope),scope,rawTasks);}catch{/* No editor capability without evidence. */}
   }
   const tasks=projectRows(rawTasks,(id,item)=>{
     const row={...titled(id,item),description:optionalText(item,'description',2000),revision:editableRevision(item)};
@@ -230,5 +241,5 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(recurrenceHints?{taskRecurrenceAvailable:true}:{}),...(scope.role==='admin'&&scope.canWriteShared&&validBoardConfigV1(config)?{boardConfig:config}:{}),...(scope.canWriteShared&&validTaskTemplatesV1(taskTemplates)?{taskTemplates}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(recurrenceHints?{taskRecurrenceAvailable:true}:{}),...(taskArchives?{taskArchives}:{}),...(scope.role==='admin'&&scope.canWriteShared&&validBoardConfigV1(config)?{boardConfig:config}:{}),...(scope.canWriteShared&&validTaskTemplatesV1(taskTemplates)?{taskTemplates}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }

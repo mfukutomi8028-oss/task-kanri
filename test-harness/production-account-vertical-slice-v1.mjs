@@ -16,7 +16,7 @@ const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture({admin=false,templates=false,recurrence=false}={}){
+function fixture({admin=false,templates=false,recurrence=false,archive=false}={}){
   let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
@@ -31,7 +31,7 @@ function fixture({admin=false,templates=false,recurrence=false}={}){
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
   };
-  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence});
+  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive});
   async function dispatch(method,path,headers,body){const request=Readable.from(body?[Buffer.from(body)]:[]);Object.assign(request,{method,url:path,headers});let response;await handler(request,{writeHead(status,headers){response={status,headers};},end(body){response.body=body??'';}});assert.ok(response);return response;}
   async function send(uid,path,intent){const body=JSON.stringify({roomId,...(intent===undefined?{}:{intent})});const res=await dispatch('POST','/api/v1/board/'+path,{origin,authorization:'Bearer '+token(uid),'content-type':'application/json'},body);return {code:res.status,body:JSON.parse(res.body)};}
   return {dispatch,send,state:()=>copy(room),transactions:()=>transactions};
@@ -376,4 +376,34 @@ test('authenticated ToDo promotion creates a detailed shared task and completes 
   assert.equal(f.state().personal.alice.todos.ownA.completed,true);
   assert.deepEqual(await f.send('alice','task-lifecycle',cmd),{code:200,body:{...saved.body,status:'already-applied'}});
   assert.equal(Object.hasOwn(f.state().shared.tasks??{},id),false);
+});
+
+test('opt-in shared task archive keeps the exact task and related data, projects history to viewers, and restores without revision change',async()=>{
+  const f=fixture({archive:true});
+  const made=await f.send('alice','task-lifecycle',{kind:'create',requestId:'archive-create',title:'Completed task',description:'Keep history'});
+  assert.equal(made.code,200);const id=made.body.taskKey;
+  assert.equal((await f.send('alice','task-lifecycle',{kind:'status',taskKey:id,expectedRevision:1,requestId:'archive-complete',status:'完了',completedMemo:'Keep memo'})).code,200);
+  const before=f.state(),command={kind:'task-archive',requestId:'archive-save',taskKey:id,expectedRevision:2,expectedArchive:null};
+  const disabled=fixture();assert.equal((await disabled.send('alice','task-lifecycle',command)).code,400);
+  assert.equal(Object.hasOwn((await disabled.send('alice','read')).body.board,'taskArchives'),false);
+  assert.equal((await f.send('bob','task-lifecycle',command)).code,403);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,expectedRevision:1})).code,409);
+  assert.deepEqual(f.state(),before);
+  const saved=await f.send('alice','task-lifecycle',command);
+  assert.deepEqual(saved,{code:200,body:{status:'applied',taskKey:id,revision:2,archived:true}});
+  const archived=f.state();assert.deepEqual(archived.shared,before.shared);assert.deepEqual(archived.personal,before.personal);
+  const marker=archived.internal.workflowV152Rest.archives[id];
+  for(const uid of ['alice','bob']){
+    const response=await f.send(uid,'read');assert.equal(response.code,200);
+    assert.deepEqual(response.body.board.taskArchives,[{id,archive:marker,duplicateTargetId:''}]);
+    assert.ok(response.body.board.tasks.some(row=>row.id===id&&row.revision===2));
+  }
+  const restore={kind:'task-restore',requestId:'archive-restore',taskKey:id,expectedRevision:2,expectedArchive:marker};
+  assert.equal((await f.send('alice','task-lifecycle',{...restore,expectedArchive:{...marker,archivedAt:marker.archivedAt-1}})).code,409);
+  assert.deepEqual(f.state(),archived);
+  assert.deepEqual(await f.send('alice','task-lifecycle',restore),{code:200,body:{status:'applied',taskKey:id,revision:2,archived:false}});
+  const restored=f.state();assert.deepEqual(restored.shared,before.shared);assert.deepEqual(restored.personal,before.personal);
+  assert.deepEqual((await f.send('alice','read')).body.board.taskArchives,[]);
+  assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',taskKey:id,revision:2,archived:true}});
+  assert.deepEqual(f.state(),restored);
 });

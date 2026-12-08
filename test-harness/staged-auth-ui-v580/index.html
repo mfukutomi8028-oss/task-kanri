@@ -137,6 +137,11 @@
             <p class="hint">開始日が未来のタスクです。開始日になると通常一覧に表示されます。</p>
             <ul id="formalReservedTasks" class="board-preview-list"></ul>
           </section>
+          <details id="formalTaskArchiveSection" hidden>
+            <summary id="formalTaskArchiveSummary">完了タスクのアーカイブ</summary>
+            <p class="hint">タスクや履歴を削除せずに保管しています。通常のアーカイブは復元できます。</p>
+            <ul id="formalArchivedTasks" class="board-preview-list"></ul>
+          </details>
           <h4>スケジュール</h4>
           <ul id="formalSchedules" class="board-preview-list"></ul>
           <h4>ナレッジ</h4>
@@ -181,6 +186,7 @@
                 <button id="formalTaskDuplicate" type="button" class="text-button" hidden disabled>複製</button>
                 <button id="formalTaskBulkOpen" type="button" class="text-button" hidden disabled>一括変更</button>
                 <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
+                <button id="formalTaskArchive" type="button" class="secondary" hidden disabled>アーカイブ</button>
                 <button id="formalTaskRecurring" type="button" class="secondary" hidden disabled>繰り返し操作</button>
                 <button id="formalKnowledgeOpen" type="button" class="secondary" hidden disabled>ナレッジを開く</button>
               </div>
