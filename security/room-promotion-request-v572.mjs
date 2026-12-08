@@ -19,6 +19,8 @@ import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
 import {planRoomTaskActivityV1} from './staged-task-activity-write-v1.mjs';
 import {validDetailedTaskCreationV1,validTodoPromotionIntentV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import {planPersonalReminderWriteV1} from './staged-personal-reminder-v1.mjs';
+import {validPersonalReminderIntentV1} from './personal-reminder-wire-v1.mjs';
 import {planPersonalInboxWriteV1} from './staged-inbox-write-v1.mjs';
 import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
@@ -322,6 +324,12 @@ export async function handleProductionRoomTaskActivityV1(request,service){
 export function handlePersonalStatusSettingsWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStatusSettingsIntent,plan:planPersonalStatusSettingsWrite,
     ack:(status,finalState,intent)=>({status,requestId:intent.requestId})});
+}
+export async function handleProductionPersonalReminderWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalReminderIntentV1,plan:planPersonalReminderWriteV1,exactCommitEvidence:true,
+    terminalIntent:intent=>intent.kind==='reminder-clear',
+    ack:(status,result)=>({status,taskKey:result.taskKey,requestId:result.requestId,cleared:result.cleared})});
 }
 export async function handleProductionPersonalInboxWriteV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};

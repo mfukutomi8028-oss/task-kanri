@@ -9,7 +9,7 @@ export function supportsProductionBoardReadsV1(service){
     !service.expectedProjectId.startsWith('demo-')&&
     ['verifyIdToken','readIdentityBinding','readBoardCollection','now'].every(name=>typeof service[name]==='function');
 }
-export async function handleProductionBoardReadV1(operation,request,service,{knowledgeAvailable=false,taskDetailsAvailable=false,recurrenceAvailable=false,archiveAvailable=false}={}){
+export async function handleProductionBoardReadV1(operation,request,service,{knowledgeAvailable=false,taskDetailsAvailable=false,recurrenceAvailable=false,archiveAvailable=false,reminderAvailable=false}={}){
   if(!['access','board','status-settings','inbox-feed'].includes(operation)||
     !plain(request)||Reflect.ownKeys(request).length!==2||!Object.hasOwn(request,'authorizationHeader')||
     !Object.hasOwn(request,'roomId')||!scopeKey(request.roomId))return reply(400,'invalid-request');
@@ -34,7 +34,7 @@ export async function handleProductionBoardReadV1(operation,request,service,{kno
       return scope?{code:200,body:{status:'bound',session:{...scope,approved:true}}}:deniedAuthority(result);
     }
     return operation==='board'
-      ?await readFormalBoard(authorizationHeader,inspect,readCollection,()=>service.now(),knowledgeAvailable===true,taskDetailsAvailable===true,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates,readRecurrenceSnapshot,readArchiveSnapshot)
+      ?await readFormalBoard(authorizationHeader,inspect,readCollection,()=>service.now(),knowledgeAvailable===true,taskDetailsAvailable===true,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates,readRecurrenceSnapshot,readArchiveSnapshot,reminderAvailable===true)
       :await readFormalStatusSettings(authorizationHeader,inspect,readCollection);
   }catch{return reply(503,'unavailable');}
 }

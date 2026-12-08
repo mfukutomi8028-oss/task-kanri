@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {record,own,safeKey,deny,resolvePersonalWriteScope} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
-import {validPersonalReminderIntentV1,projectPersonalReminderBaselineV1} from './personal-reminder-wire-v1.mjs';
+import {validPersonalReminderIntentV1,projectPersonalReminderBaselineV1,canSetPersonalReminderForTaskV1} from './personal-reminder-wire-v1.mjs';
 const maxStamp=8640000000000000;
 const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<=maxStamp;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -11,7 +11,7 @@ const tuple=v=>v===null?null:[v.at,v.note,v.updatedAt];
 const receipt=v=>record(v)&&Reflect.ownKeys(v).length===2&&own(v,'digest')&&own(v,'committedAt')&&typeof v.digest==='string'&&/^[0-9a-f]{64}$/.test(v.digest)&&stamp(v.committedAt);
 const activeTask=(room,id)=>{
   const tasks=room.shared?.tasks,task=record(tasks)&&own(tasks,id)?tasks[id]:null;
-  return record(task)&&(!own(task,'id')||task.id===id)&&typeof task.status==='string'&&!!task.status.trim()&&task.status.normalize('NFKC').replace(/\s+/g,'')!=='\u5b8c\u4e86';
+  return canSetPersonalReminderForTaskV1(task,id);
 };
 export function planPersonalReminderWriteV1(room,intent,trusted){
   try{

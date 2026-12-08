@@ -24,3 +24,34 @@ export function projectPersonalReminderBaselineV1(item,id,scope){
 export function personalReminderAckV1(intent,result){
   return validPersonalReminderIntentV1(intent)&&exact(result,['status','taskKey','requestId','cleared'])&&['applied','already-applied'].includes(result.status)&&result.taskKey===intent.taskKey&&result.requestId===intent.requestId&&result.cleared===(intent.kind==='reminder-clear')?{...result}:null;
 }
+
+// The same task predicate is used for the optional read capability and the
+// authoritative write planner. It is not an authorization decision.
+export function canSetPersonalReminderForTaskV1(item,id){
+  return taskKey(id)&&record(item)&&(!own(item,'id')||item.id===id)&&typeof item.status==='string'&&!!item.status.trim()&&item.status.normalize('NFKC').replace(/\s+/g,'')!=='\u5b8c\u4e86';
+}
+export function projectPersonalReminderRowV1(item,id,scope,editable=false){
+  if(!record(item)||!taskKey(id)||!scopeKey(scope?.uid)||!scopeKey(scope?.roomId)||(own(item,'id')&&item.id!==id)||(own(item,'ownerUid')&&item.ownerUid!==scope.uid)||(own(item,'roomId')&&item.roomId!==scope.roomId)||!stamp(item.at)||item.at===0||typeof item.note!=='string'||item.note.length>240)return null;
+  const row={id,at:item.at,note:item.note};
+  const expected=editable===true?projectPersonalReminderBaselineV1(item,id,scope):null;
+  return expected?{...row,updatedAt:expected.updatedAt}:row;
+}
+const dense=v=>Array.isArray(v)&&v.length<=500&&Reflect.ownKeys(v).length===v.length+1&&Array.from({length:v.length},(_,i)=>own(v,i)).every(Boolean);
+const rowBaseline=row=>own(row,'updatedAt')?{at:row.at,note:row.note,updatedAt:row.updatedAt}:null;
+const validRow=(row,enabled)=>record(row)&&taskKey(row.id)&&stamp(row.at)&&row.at>0&&typeof row.note==='string'&&row.note.length<=240&&(exact(row,['id','at','note'])||enabled&&exact(row,['id','at','note','updatedAt'])&&baseline(rowBaseline(row)));
+export function validPersonalReminderBoardV1(board){
+  if(!record(board)||!dense(board.tasks)||!dense(board.reminders))return false;
+  const enabled=own(board,'personalReminderTaskIds');
+  if(!board.reminders.every(row=>validRow(row,enabled))||new Set(board.reminders.map(row=>row.id)).size!==board.reminders.length)return false;
+  if(!enabled)return true;
+  const ids=board.personalReminderTaskIds,tasks=new Set(board.tasks.map(row=>row?.id));
+  return dense(ids)&&new Set(ids).size===ids.length&&ids.every(id=>taskKey(id)&&tasks.has(id));
+}
+// null means unavailable, not an empty baseline. An editable existing reminder
+// can be acknowledged even if the related task no longer exists.
+export function personalReminderTargetV1(board,id,clear){
+  if(!validPersonalReminderBoardV1(board)||!own(board,'personalReminderTaskIds')||!taskKey(id)||typeof clear!=='boolean')return null;
+  const row=board.reminders.find(item=>item.id===id),expected=row?rowBaseline(row):null;
+  if(row&&!expected||clear&&!row||!clear&&!board.personalReminderTaskIds.includes(id))return null;
+  return {expected};
+}

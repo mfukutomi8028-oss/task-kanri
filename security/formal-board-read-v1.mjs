@@ -1,3 +1,4 @@
+import {projectPersonalReminderRowV1,canSetPersonalReminderForTaskV1} from './personal-reminder-wire-v1.mjs';
 import {projectTaskArchivesV1} from './task-archive-wire-v1.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 // Shared authenticated board-read projection. No HTTP runtime or Firebase initialization.
@@ -84,7 +85,7 @@ export async function readFormalInboxFeed(authorizationHeader,inspect,readOwnInb
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
   return feed?json(200,{status:'ok',scope,feed}):json(503,{status:'unavailable'});
 }
-export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates,readRecurrenceSnapshot,readArchiveSnapshot){
+export async function readFormalBoard(authorizationHeader,inspect,readCollection,now,knowledgeAvailable=false,taskDetailsAvailable=false,readOwnInboxSnapshot,readBoardConfig,readTaskTemplates,readRecurrenceSnapshot,readArchiveSnapshot,reminderAvailable=false){
   if(typeof readCollection!=='function')return json(503,{status:'unavailable'});
   const first=await inspect(authorizationHeader),scope=boardScope(first);
   if(!scope)return deniedAuthority(first);
@@ -234,12 +235,16 @@ export async function readFormalBoard(authorizationHeader,inspect,readCollection
     checkPrivate(item);
     if(!Number.isSafeInteger(item.at)||item.at<=0||!Number.isFinite(new Date(item.at).getTime())||
       typeof item.note!=='string'||item.note.length>240)throw Error('Invalid reminder');
-    return {id,at:item.at,note:item.note};
+    if(reminderAvailable!==true)return {id,at:item.at,note:item.note};
+    const row=projectPersonalReminderRowV1(item,id,scope,true);
+    if(!row)throw Error('Invalid reminder projection');
+    return row;
   });
+  const personalReminderTaskIds=reminderAvailable===true?Object.entries(rawTasks??{}).filter(([id,item])=>canSetPersonalReminderForTaskV1(item,id)).map(([id])=>id):null;
   // Re-read authorization after protected reads. This is a disclosure fence,
   // not a transactional lock or an alternative to server-side Rules.
   const last=await inspect(authorizationHeader),current=boardScope(last);
   if(!current)return deniedAuthority(last);
   if(Object.keys(scope).some(key=>scope[key]!==current[key]))return json(403,{status:'forbidden'});
-  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(recurrenceHints?{taskRecurrenceAvailable:true}:{}),...(taskArchives?{taskArchives}:{}),...(scope.role==='admin'&&scope.canWriteShared&&validBoardConfigV1(config)?{boardConfig:config}:{}),...(scope.canWriteShared&&validTaskTemplatesV1(taskTemplates)?{taskTemplates}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
+  return json(200,{status:'ok',board:{...scope,tasks,todos,schedules,knowledge,businessMemos,taskStarts,stickyNotes,inbox,reminders,...(personalReminderTaskIds?{personalReminderTaskIds}:{}),...(inboxArchive?{inboxArchive}:{}),...(knowledgeAvailable&&scope.canWriteShared?{knowledgePreviewAvailable:true}:{}),...(taskDetailsAvailable===true&&scope.canWriteShared?{taskCreationDetailsAvailable:true,businessMemoWriteAvailable:true}:{}),...(recurrenceHints?{taskRecurrenceAvailable:true}:{}),...(taskArchives?{taskArchives}:{}),...(scope.role==='admin'&&scope.canWriteShared&&validBoardConfigV1(config)?{boardConfig:config}:{}),...(scope.canWriteShared&&validTaskTemplatesV1(taskTemplates)?{taskTemplates}:{}),...(stickyCanvasOrder?{stickyCanvasOrder}:{}),...(todoReorderAvailable?{todoReorderAvailable:true}:{}),...(todoDropAvailable?{todoDropAvailable:true}:{}),...(completedHints.move?{todoCompletedReorderDay:day}:{}),...(completedHints.drop?{todoCompletedDropAvailable:true}:{})}});
 }

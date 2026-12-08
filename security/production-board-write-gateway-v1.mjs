@@ -1,3 +1,4 @@
+import {personalReminderAckV1} from './personal-reminder-wire-v1.mjs';
 import {taskArchiveAckV1} from './task-archive-wire-v1.mjs';
 import {todoPromotionAckV1} from './task-creation-fields-v1.mjs';
 import {taskBulkAckV1} from './task-bulk-wire-v1.mjs';
@@ -16,6 +17,7 @@ const operations=Object.freeze({
   'template-write':{key:'requestId',shared:true,admin:true},
   'todo-write':{key:'todoId',shared:false,createPrefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
+  'reminder-write':{key:'taskKey',shared:false},
   'sticky-write':{key:'noteId',shared:false,createPrefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true},
@@ -52,6 +54,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   if(!Object.hasOwn(operations,operation)||!record(intent)||!safeKey(intent.requestId)||!record(result)||!safeKey(scope?.uid))return null;
   const spec=operations[operation],status=result.status;
   if(![operation==='task-edit'?'updated':'applied','already-applied'].includes(status))return null;
+  if(operation==='reminder-write')return personalReminderAckV1(intent,result);
   if(operation==='status-settings-write')return exact(result,['status','requestId'])&&result.requestId===intent.requestId?{status,requestId:intent.requestId}:null;
   if(operation==='knowledge-write'){
     if(!safeKey(scope.roomId))return null;

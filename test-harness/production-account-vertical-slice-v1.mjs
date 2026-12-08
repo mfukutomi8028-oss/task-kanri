@@ -16,7 +16,7 @@ const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture({admin=false,templates=false,recurrence=false,archive=false}={}){
+function fixture({admin=false,templates=false,recurrence=false,archive=false,reminders=false}={}){
   let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
@@ -31,7 +31,7 @@ function fixture({admin=false,templates=false,recurrence=false,archive=false}={}
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
   };
-  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive});
+  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive,enableBoardPersonalReminders:reminders});
   async function dispatch(method,path,headers,body){const request=Readable.from(body?[Buffer.from(body)]:[]);Object.assign(request,{method,url:path,headers});let response;await handler(request,{writeHead(status,headers){response={status,headers};},end(body){response.body=body??'';}});assert.ok(response);return response;}
   async function send(uid,path,intent){const body=JSON.stringify({roomId,...(intent===undefined?{}:{intent})});const res=await dispatch('POST','/api/v1/board/'+path,{origin,authorization:'Bearer '+token(uid),'content-type':'application/json'},body);return {code:res.status,body:JSON.parse(res.body)};}
   return {dispatch,send,state:()=>copy(room),transactions:()=>transactions};
@@ -406,4 +406,33 @@ test('opt-in shared task archive keeps the exact task and related data, projects
   assert.deepEqual((await f.send('alice','read')).body.board.taskArchives,[]);
   assert.deepEqual(await f.send('alice','task-lifecycle',command),{code:200,body:{status:'already-applied',taskKey:id,revision:2,archived:true}});
   assert.deepEqual(f.state(),restored);
+});
+
+test('opt-in personal reminder API preserves private ownership, exact baseline and historical retry',async()=>{
+  const off=fixture();
+  const made=await off.send('alice','task-lifecycle',{kind:'create',requestId:'reminder-off-task',title:'Task',description:''});
+  assert.equal(made.code,200);
+  const cmd={kind:'reminder-set',requestId:'reminder-off',taskKey:made.body.taskKey,expected:null,at:1796428860000,note:'check'};
+  assert.equal((await off.send('bob','reminder-write',cmd)).code,404);
+  assert.equal(Object.hasOwn((await off.send('bob','read')).body.board,'personalReminderTaskIds'),false);
+  const f=fixture({reminders:true});
+  const task=await f.send('alice','task-lifecycle',{kind:'create',requestId:'reminder-task',title:'Task',description:''});
+  assert.equal(task.code,200);
+  const id=task.body.taskKey,command={...cmd,taskKey:id,requestId:'reminder-set'};
+  const initial=await f.send('bob','read');
+  assert.equal(initial.code,200);assert.ok(initial.body.board.personalReminderTaskIds.includes(id));
+  assert.equal((await f.send('bob','reminder-write',{...command,uid:'alice'})).code,400);
+  assert.deepEqual(await f.send('bob','reminder-write',command),{code:200,body:{status:'applied',taskKey:id,requestId:'reminder-set',cleared:false}});
+  assert.deepEqual((await f.send('alice','read')).body.board.reminders,[]);
+  const saved=(await f.send('bob','read')).body.board.reminders;
+  assert.deepEqual(saved,[{id,at:command.at,note:'check',updatedAt:1796428800000}]);
+  assert.equal((await f.send('bob','reminder-write',{...command,requestId:'stale-reminder'})).code,409);
+  const done=await f.send('alice','task-lifecycle',{kind:'status',requestId:'reminder-complete',taskKey:id,expectedRevision:1,status:'\u5b8c\u4e86',completedMemo:''});
+  assert.equal(done.code,200);
+  assert.equal((await f.send('bob','read')).body.board.personalReminderTaskIds.includes(id),false);
+  const {id:_,...expected}=saved[0],clear={kind:'reminder-clear',requestId:'reminder-clear',taskKey:id,expected};
+  assert.deepEqual(await f.send('bob','reminder-write',clear),{code:200,body:{status:'applied',taskKey:id,requestId:'reminder-clear',cleared:true}});
+  const after=f.state();
+  assert.deepEqual(await f.send('bob','reminder-write',command),{code:200,body:{status:'already-applied',taskKey:id,requestId:'reminder-set',cleared:false}});
+  assert.deepEqual(f.state(),after);assert.deepEqual((await f.send('bob','read')).body.board.reminders,[]);
 });

@@ -1,3 +1,4 @@
+import {validPersonalReminderIntentV1,personalReminderAckV1,validPersonalReminderBoardV1} from './security/personal-reminder-wire-v1.mjs';
 import {validTaskArchiveIntentV1,validTaskArchiveBoardV1,taskArchiveAckV1} from './security/task-archive-wire-v1.mjs';
 import {validRecurringBoardHintsV1} from './security/task-recurring-editor-model-v1.mjs';
 import {validRecurringScopeIntentV1,prepareRecurringScopeWriteV1} from './security/task-recurring-scope-wire-v1.mjs';
@@ -106,15 +107,16 @@ function validBoardRow(key,row,scope){
       (!Object.hasOwn(row,'editor')||validStickyEditor(row.editor,row.text))&&
       (!Object.hasOwn(row,'mobileMoves')||Object.hasOwn(row,'editor')&&list(row.mobileMoves,2,v=>v==='up'||v==='down')&&new Set(row.mobileMoves).size===row.mobileMoves.length);
     case 'inbox':return validInboxStateRowV1(row)||exact(row,['id','taskId','title','read'])&&id(row.taskId)&&text(row.title,120)&&!!row.title.trim()&&typeof row.read==='boolean';
-    case 'reminders':return exact(row,['id','at','note'])&&integer(row.at,1,8640000000000000)&&text(row.note,240);
+    case 'reminders':return (exact(row,['id','at','note'])||exact(row,['id','at','note','updatedAt']))&&integer(row.at,1,8640000000000000)&&text(row.note,240);
     default:return false;
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','taskArchives','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  const hints=['inboxArchive','taskArchives','personalReminderTaskIds','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
   if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||!validTaskArchiveBoardV1(board)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
+  if((Object.hasOwn(board,'personalReminderTaskIds')||board.reminders.some(row=>Object.hasOwn(row,'updatedAt')))&&!validPersonalReminderBoardV1(board))return false;
   if(Object.hasOwn(board,'inboxArchive')&&(!list(board.inboxArchive,500,validInboxStateRowV1)||new Set([...board.inbox,...board.inboxArchive].map(row=>row.id)).size!==board.inbox.length+board.inboxArchive.length))return false;
   if(!Object.hasOwn(board,'inboxArchive')&&board.inbox.some(row=>Object.hasOwn(row,'revision')))return false;
   if(Object.hasOwn(board,'taskTemplates')&&(!scope.canWriteShared||!validTaskTemplatesV1(board.taskTemplates)))return false;
@@ -188,6 +190,7 @@ const boardWrites=Object.freeze({
   'template-write':{key:'requestId',shared:true,admin:true},
   'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
+  'reminder-write':{key:'taskKey',shared:false},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true}
@@ -199,6 +202,7 @@ function validBoardWriteIntent(route,intent){
   if(!Object.hasOwn(boardWrites,route)||!recordBody(intent)||!requestId(intent.requestId))return false;
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
   if(route==='inbox-write')return validInboxStateIntentV1(intent);
+  if(route==='reminder-write')return validPersonalReminderIntentV1(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   if(route==='memo-write')return validBusinessMemoIntentV1(intent);
   if(route==='config-write')return validBoardConfigIntentV1(intent);
@@ -268,6 +272,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(errors?.has(body?.status)&&exact(body,['status']))return body;
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
+  if(route==='reminder-write')return body.taskKey===expectedId?personalReminderAckV1(intent,body)??uncertain():uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return body.taskKey===expectedId?taskArchiveAckV1(intent,body)??uncertain():uncertain();
   if(route==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,body,expectedId)??uncertain();

@@ -1,3 +1,5 @@
+import {validPersonalReminderIntentV1} from './personal-reminder-wire-v1.mjs';
+import {handleProductionPersonalReminderWriteV1} from './room-promotion-request-v572.mjs';
 import {validTaskArchiveIntentV1} from './task-archive-wire-v1.mjs';
 import {handleProductionRoomTaskArchiveV1} from './room-promotion-request-v572.mjs';
 import {validRecurringScopeIntentV1,projectRecurringScopeReviewV1} from './task-recurring-scope-wire-v1.mjs';
@@ -127,6 +129,7 @@ const boardWritePaths=new Map([
   ['/api/v1/board/template-write','template-write'],
   ['/api/v1/board/todo-write','todo-write'],
   ['/api/v1/board/inbox-write','inbox-write'],
+  ['/api/v1/board/reminder-write','reminder-write'],
   ['/api/v1/board/sticky-write','sticky-write'],
   ['/api/v1/board/status-settings-write','status-settings-write'],
   ['/api/v1/board/knowledge-write','knowledge-write'],
@@ -135,7 +138,7 @@ const boardWritePaths=new Map([
 // Bind the already reviewed validators and transaction handlers at the trusted
 // host boundary. No generic planner, UID, role or database path is selectable
 // from a browser request.
-function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecurrence,enableArchive){
+function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecurrence,enableArchive,enableReminders){
   const bind=(validate,writer)=>({validate,write:request=>writer(request,service)});
   return createProductionBoardWriteGatewayV1({
     inspect:request=>inspectApprovedAccount(request,service),
@@ -147,6 +150,7 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecur
       'schedule-write':bind(intent=>validStagedScheduleIntent(intent)||enableTaskDetails&&validScheduleBatchIntentV1(intent,{confirmed:true}),
         (request,adapter)=>isScheduleBatchV1(request.intent)?handleProductionRoomScheduleBatchV1(request,adapter):handleRoomScheduleWrite(request,adapter)),
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
+      ...(enableReminders?{'reminder-write':bind(validPersonalReminderIntentV1,handleProductionPersonalReminderWriteV1)}:{}),
       ...(enableTaskDetails?{'inbox-write':bind(validInboxStateIntentV1,handleProductionPersonalInboxWriteV1),'memo-write':bind(validBusinessMemoIntentV1,handleProductionRoomBusinessMemoWriteV1),...(typeof service.readBoardConfig==='function'?{'config-write':bind(validBoardConfigIntentV1,handleProductionRoomBoardConfigWriteV1)}:{}),...(typeof service.readTaskTemplates==='function'?{'template-write':bind(validTaskTemplateIntentV1,handleProductionRoomTaskTemplateWriteV1)}:{})}:{}),
       'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),
       'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite),
@@ -268,7 +272,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,enableBoardPersonalReminders=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -285,7 +289,8 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
   if(typeof enableBoardRecurrence!=='boolean'||(enableBoardRecurrence&&!enableBoardTaskDetails))
     throw new TypeError('Recurrence requires explicitly enabled task details');
   if(typeof enableBoardTaskArchive!=='boolean'||(enableBoardTaskArchive&&!enableBoardTaskDetails))throw new TypeError('Task archive requires explicitly enabled task details');
-  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskArchive):null;
+  if(typeof enableBoardPersonalReminders!=='boolean'||(enableBoardPersonalReminders&&!enableBoardWrites))throw new TypeError('Personal reminders require explicitly enabled board reads and writes');
+  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskArchive,enableBoardPersonalReminders):null;
   const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
@@ -299,7 +304,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const path=url.pathname;
     const requestedRead=boardReadPaths.get(path);
     const boardOperation=enableBoardReads&&(requestedRead!=='inbox-feed'||enableBoardTaskDetails===true)?requestedRead:undefined;
-    const operationEnabled=operation=>(enableBoardRecurrence||operation!=='task-recurring-review')&&(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
+    const operationEnabled=operation=>(enableBoardPersonalReminders||operation!=='reminder-write')&&(enableBoardRecurrence||operation!=='task-recurring-review')&&(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;
@@ -353,7 +358,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     }
 
     if(boardOperation){
-      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive});
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive,reminderAvailable:enableBoardPersonalReminders});
       send(response,result.code,result.body,origin);
       return true;
     }
