@@ -81,3 +81,19 @@ test('shared status retirement write rejects viewers before invoking the trusted
  });
  assert.equal(response.code,403);assert.deepEqual(JSON.parse(response.body),{status:'forbidden'});assert.equal(writes,0);
 });
+
+test('newly connected task template, memo, config and batch schedule modules are served by the isolated preview',async()=>{
+  const paths=['task-template-wire-v1.mjs','business-memo-wire-v1.mjs','board-config-wire-v1.mjs','schedule-batch-wire-v1.mjs'];
+  const f=fixture();
+  for(const name of paths){
+    const response=await f.run(request('GET','/security/'+name));
+    assert.ok(response,'Expected reviewed browser module '+name);
+    assert.equal(response.code,200);
+    assert.equal(response.headers['content-type'],'text/javascript; charset=utf-8');
+    assert.equal(response.headers['cache-control'],'no-store');
+    assert.equal(response.body,'// ../../security/'+name);
+  }
+  assert.equal(await f.run(request('GET','/security/firebase-admin-room-service-v1.mjs')),null);
+  assert.equal(await f.run(request('GET','/security/staged-task-lifecycle.mjs')),null);
+  assert.deepEqual(f.calls,[]);
+});
