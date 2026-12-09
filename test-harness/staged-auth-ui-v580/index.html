@@ -78,6 +78,16 @@
           <div><dt>ルーム内の権限</dt><dd id="role">-</dd></div>
           <div><dt>共有データの書き込み</dt><dd id="writeAccess">-</dd></div>
         </dl>
+        <details id="formalThemeControls" class="board-preview" hidden>
+          <summary>画面の色</summary>
+          <label for="formalThemeSelect">テーマ</label>
+          <div class="formal-theme-picker">
+            <select id="formalThemeSelect" disabled></select>
+            <span class="formal-theme-swatch" aria-hidden="true"></span>
+          </div>
+          <p class="hint">この端末・利用者・ルームごとに保存します。旧版の配色は同じテーマを選び直してください。業務データと付箋の色は変更しません。</p>
+          <p id="formalThemeStatus" class="hint" role="status"></p>
+        </details>
         <section id="formalMessagingHost" class="actions" aria-label="業務メッセージ" hidden>
           <span id="formalMessagingAnchor"></span>
           <button id="formalMessagingReturn" type="button" class="text-button" hidden>メッセージに戻る</button>

@@ -60,6 +60,7 @@ const assets=new Map([
   ['/security/formal-task-favorites-v1.mjs','../../security/formal-task-favorites-v1.mjs'],
   ['/security/formal-task-sort-v1.mjs','../../security/formal-task-sort-v1.mjs'],
   ['/security/formal-task-filter-v1.mjs','../../security/formal-task-filter-v1.mjs'],
+  ['/security/formal-theme-v1.mjs','../../security/formal-theme-v1.mjs'],
   ['/security/task-template-wire-v1.mjs','../../security/task-template-wire-v1.mjs'],
   ['/security/business-memo-wire-v1.mjs','../../security/business-memo-wire-v1.mjs'],
   ['/security/board-config-wire-v1.mjs','../../security/board-config-wire-v1.mjs'],
