@@ -167,6 +167,17 @@
             <label><input id="formalTaskFavoriteOnly" type="checkbox" disabled> お気に入りのみ表示</label>
             <p id="formalTaskFavoriteStatus" class="hint" role="status"></p>
             <p class="hint">この端末の利用者・ルームごとの表示設定です。共有タスクは変更しません。</p>
+            <details id="formalFavoriteImport" hidden>
+              <summary>旧版のお気に入りを引き継ぐ</summary>
+              <p class="hint">管理者が所有者とタスクIDを確認して作成した、この利用者・ルーム向けの移行用JSONを選択してください。ファイルは端末内で読み込みます。選択したタスクを追加するだけで、現在のお気に入りや旧版のデータは削除しません。以前解除したタスクを選ぶと再登録されます。</p>
+              <label for="formalFavoriteImportFile">移行用JSON（UTF-8、最大512KiB）</label>
+              <input id="formalFavoriteImportFile" type="file" accept=".json,application/json">
+              <p id="formalFavoriteImportStatus" class="hint" role="status"></p>
+              <ul id="formalFavoriteImportCandidates" class="board-preview-list"></ul>
+              <button id="formalFavoriteImportAll" type="button" class="text-button" disabled>候補をすべて選択</button>
+              <button id="formalFavoriteImportConfirm" type="button" class="secondary" disabled>選択したタスクを追加</button>
+              <button id="formalFavoriteImportCancel" type="button" class="text-button" disabled>取り込みを中止</button>
+            </details>
           </div>
           <ul id="formalTasks" class="board-preview-list"></ul>
           <section id="formalReservedTaskSection" aria-labelledby="formalReservedTaskHeading" hidden>

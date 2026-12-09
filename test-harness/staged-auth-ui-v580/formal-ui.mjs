@@ -1,6 +1,6 @@
 import {emptyFormalTaskFilterV1,buildFormalTaskFilterV1,filterFormalTaskIdsV1} from '../../security/formal-task-filter-v1.mjs';
 import {formalTaskSortKeyV1,readFormalTaskSortV1,setFormalTaskSortV1,reviewLegacyTaskSortV1,importLegacyTaskSortV1,validTaskSortBoardV1,sortFormalTasksV1} from '../../security/formal-task-sort-v1.mjs';
-import {formalTaskFavoriteKeyV1,readFormalTaskFavoriteV1,setFormalTaskFavoriteV1} from '../../security/formal-task-favorites-v1.mjs';
+import {formalTaskFavoriteKeyV1,readFormalTaskFavoriteV1,setFormalTaskFavoriteV1,formalFavoriteImportMaxBytesV1,reviewFormalFavoriteImportV1,applyFormalFavoriteImportV1} from '../../security/formal-task-favorites-v1.mjs';
 import {taskMergeSelectionV1,taskMergeQueryV1,prepareReviewedTaskMergeV1} from '../../security/task-merge-board-v1.mjs';
 import {validTaskMergeReviewV1,taskMergeAckV1} from '../../security/task-merge-wire-v1.mjs';
 import {validTaskFollowupIntentV1,taskFollowupDraftV1,taskFollowupAckV1} from '../../security/task-followup-wire-v1.mjs';
@@ -98,13 +98,15 @@ import {validTaskMentionOptionsV1,parseTaskMentionNamesV1} from '../../security/
 import {validInboxStateIntentV1,validInboxStateRowV1,validInboxFeedV1,reconcileInboxFeedV1} from '../../security/inbox-state-v1.mjs';
 import {prepareDetailedTaskCreationV1,validTodoPromotionIntentV1,validTodoPromotionSourceV1,todoPromotionAckV1} from '../../security/task-creation-fields-v1.mjs';
 
-export function mountFormalAccountUi({document,window,roomId,readBoard,readInboxFeed,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskMerge,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,readTaskCommentThread,readTaskMentionOptions,reviewSharedStatusRetirement,writeSharedStatusRetirement,enableTaskStartEdit=false,enableScheduleBatch=false,enableBusinessMemo=false,enableBoardConfig=false,enableTaskTemplates=false,enableTaskDuplicate=false,enableTaskBulk=false,enableTaskReservationView=false,enableTaskRecurrence=false,enableTodoPromotion=false,enableTaskArchive=false,enablePersonalReminders=false,enableTaskLinks=false,enableTaskMerge=false,enableTaskFavorites=false,enableTaskSort=false,enableTaskFilters=false,reviewRecurringScope,writeReviewedRecurringScope,mountMessaging,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
+export function mountFormalAccountUi({document,window,roomId,readBoard,readInboxFeed,writeBoard,readStatusSettings,writeStatusSettings,readScheduleOptions,reviewSchedule,reviewScheduleDeletion,reviewTaskDeletion,reviewTaskMerge,reviewTaskDeletionV2,writeReviewedTaskDeletionV2,readKnowledgeDetail,writeKnowledge,readTaskCommentThread,readTaskMentionOptions,reviewSharedStatusRetirement,writeSharedStatusRetirement,enableTaskStartEdit=false,enableScheduleBatch=false,enableBusinessMemo=false,enableBoardConfig=false,enableTaskTemplates=false,enableTaskDuplicate=false,enableTaskBulk=false,enableTaskReservationView=false,enableTaskRecurrence=false,enableTodoPromotion=false,enableTaskArchive=false,enablePersonalReminders=false,enableTaskLinks=false,enableTaskMerge=false,enableTaskFavorites=false,enableLegacyFavoriteImport=false,enableTaskSort=false,enableTaskFilters=false,reviewRecurringScope,writeReviewedRecurringScope,mountMessaging,makeRequestId=()=>window.crypto.randomUUID(),...adapters}={}){
   const ids=['status','authPanel','privatePanel','offlinePanel','verificationPanel','authForm','authTitle','demoAccountFields','account','formalAccountFields','formalEmail','password','passwordLabel','passwordHint','togglePassword','formalOptions','rememberAccount','requestReset','signIn','cancelSwitch','switchHint','displayName','role','writeAccess','draft','switchAccount','signOut','retry','lockedTitle','lockedDescription','lockedSignOut','sendVerification','checkVerification','verificationSignOut','formalBoardPanel','formalBoardStatus','formalBoardReload','formalInboxSummary','formalInboxRefresh','formalInboxRefreshStatus','formalInboxArchiveSection','formalInboxArchiveSummary','formalInboxArchive','formalStatusSettingsPanel','formalStatusSettingsNotice','formalStatusSettingsList','formalStatusSettingsReload','formalStatusSettingsEditor','formalStatusSettingsControls','formalStatusSettingsName','formalStatusSettingsAdd','formalStatusSettingsSelect','formalStatusSettingsUp','formalStatusSettingsDown','formalStatusSettingsRenameName','formalStatusSettingsRename','formalStatusSettingsDelete','formalStatusSettingsReplacement','formalStatusSettingsWriteNotice','formalSharedStatusNotice','formalSharedStatusRetry','formalSharedStatusDiscard','formalStatusSettingsRetry','formalStatusSettingsDiscard','formalStickyCanvasOpen','formalStickyCanvasRegion','formalStickyCanvasHost','formalStickyCanvasClose','formalStickyCanvasRetry','formalStickyCanvasStatus','formalEditor','formalTaskActions','formalTaskSelect','formalTaskEdit','formalTaskAdd','formalTaskStatus','formalKnowledgeOpen','formalKnowledgeFields','formalScheduleActions','formalScheduleSelect','formalScheduleEdit','formalScheduleAdd','formalScheduleTaskAdd','formalScheduleTaskFields','formalTaskDetailFields','formalScheduleFields','formalScheduleStart','formalScheduleEnd','formalScheduleLocation','formalScheduleAssignee','formalScheduleCategory','formalScheduleSummary','formalScheduleAssigneeLabel','formalScheduleAssigneeChoice','formalScheduleCategoryLabel','formalScheduleCategoryChoice','formalScheduleRelationLabel','formalScheduleRelation','formalTodoSelect','formalTodoEdit','formalTodoAdd','formalTodoMoveUp','formalTodoMoveDown','formalTodoDragHint','formalStickySelect','formalStickyAdd','formalStickyEdit','formalStickyAppearance','formalStickyLayout','formalStickyMoveUp','formalStickyMoveDown','formalStickyLayoutFields','formalStickyX','formalStickyY','formalStickyWidth','formalStickyHeight','formalStickyPageLabel','formalStickyPage','formalStickyColorLabel','formalStickyColor','formalEditStatus','formalEditForm','formalEditHeading','formalEditTextLabel','formalEditText','formalEditDetailLabel','formalEditDetail','formalEditTaskStateLabel','formalEditTaskState','formalTaskCommentTypeLabel','formalTaskCommentType','formalTaskMentionFields','formalTaskMentionLoad','formalTaskMentionSelect','formalTaskMentionAdd','formalTaskMentionStatus','formalEditCompletedLabel','formalEditCompleted','formalEditSave','formalEditDelete','formalEditCancel',...collections.map(list=>list.id)];
   if(enableScheduleBatch===true)ids.push('formalScheduleCopy','formalScheduleBatchFields','formalScheduleBatchDates');
   if(enableBusinessMemo===true)ids.push('formalMemoActions','formalMemoSelect','formalMemoAdd','formalMemoEdit','formalMemoFields','formalMemoCategory','formalMemoTags','formalMemoColor','formalMemoPinned');
   if(enableBoardConfig===true)ids.push('formalConfigActions','formalConfigOpen','formalConfigFields','formalConfigSummary','formalConfigAction','formalConfigName','formalConfigChoices','formalConfigNewNameLabel','formalConfigNewName','formalConfigColorLabel','formalConfigColor','formalConfigDirectionLabel','formalConfigDirection');
   if(enableTaskDuplicate===true)ids.push('formalTaskDuplicate');
   if(enableTaskFavorites===true)ids.push('formalTaskFavoriteControls','formalTaskFavoriteOnly','formalTaskFavoriteStatus');
+  const favoriteImportEnabled=enableTaskFavorites===true&&enableLegacyFavoriteImport===true;
+  if(favoriteImportEnabled)ids.push('formalFavoriteImport','formalFavoriteImportFile','formalFavoriteImportStatus','formalFavoriteImportCandidates','formalFavoriteImportAll','formalFavoriteImportConfirm','formalFavoriteImportCancel');
   if(enableTaskSort===true)ids.push('formalTaskSortControls','formalTaskSort','formalTaskSortImport','formalTaskSortStatus');
   if(enableTaskFilters===true)ids.push('formalTaskFilterControls','formalTaskSearch','formalTaskFilterAdvanced','formalTaskFilterStatus','formalTaskFilterAssignee','formalTaskFilterCategory','formalTaskFilterPriority','formalTaskFilterDate','formalTaskFilterPinned','formalTaskFilterReset','formalTaskFilterSummary');
   if(enableTodoPromotion===true)ids.push('formalTodoPromote');
@@ -134,7 +136,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
   let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='',scheduleSelection='',richEditor=null,canvasSession=null,selectionScope=null;
   let ownStatusOptions=null,inboxFlight=null,messagingHost=null;
-  let favoriteOnly=false,sortObserved=null,taskFilter=emptyFormalTaskFilterV1(),taskFilterIndex=null;
+  let favoriteOnly=false,sortObserved=null,taskFilter=emptyFormalTaskFilterV1(),taskFilterIndex=null,favoriteImportReview=null;
   let taskLinkSelection='',mergeSelectionSource='';const taskLinkIndexes=new WeakMap();
   let reminderRuntime=null,reminderSyncQueued=false,reminderNotification=null,reminderPermissionPending=false;
   const abort=new AbortController();
@@ -255,7 +257,65 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     }
     ui.formalTaskSortStatus.textContent=(message?message+' ':'')+(sortObserved?'この端末・ルーム・利用者ごとの表示順です。':'設定を読み込めないためおすすめ順を表示しています。');
   }
+  // Import only an explicit, separately reconciled file. The current board
+  // generation owns the transient preview; nothing is sent to a server.
+  function resetFavoriteImport(message=''){
+    favoriteImportReview=null;
+    if(!favoriteImportEnabled)return;
+    ui.formalFavoriteImportFile.value='';
+    ui.formalFavoriteImportCandidates.replaceChildren();
+    ui.formalFavoriteImportAll.disabled=true;ui.formalFavoriteImportConfirm.disabled=true;
+    ui.formalFavoriteImportCancel.disabled=true;
+    ui.formalFavoriteImportStatus.textContent=message;
+  }
+  function favoriteImportCurrent(entry){
+    return favoriteImportEnabled&&favoriteScopeReady()&&favoriteImportReview===entry&&entry.scope===snapshot&&entry.board===boardState;
+  }
+  function favoriteImportTaskIds(){
+    const authorized=new Set(boardState.data.tasks.map(row=>row.id));
+    return displayTaskCards().map(card=>card.dataset.formalTaskId).filter(id=>authorized.has(id));
+  }
+  function favoriteImportBoxes(){
+    return [...ui.formalFavoriteImportCandidates.querySelectorAll('input[type="checkbox"]')];
+  }
+  function syncFavoriteImportConfirm(){
+    const entry=favoriteImportReview;
+    ui.formalFavoriteImportConfirm.disabled=!entry||!favoriteImportCurrent(entry)||!favoriteImportBoxes().some(box=>box.checked);
+  }
+  async function readFavoriteImportFile(){
+    const file=ui.formalFavoriteImportFile.files?.[0];
+    resetFavoriteImport();
+    if(!file||!favoriteScopeReady())return;
+    if(file.size>formalFavoriteImportMaxBytesV1||file.size===0){ui.formalFavoriteImportStatus.textContent='移行用JSONのサイズを確認してください（最大512KiB）。';return;}
+    const entry={scope:snapshot,board:boardState,raw:null,candidates:[]};
+    favoriteImportReview=entry;ui.formalFavoriteImportCancel.disabled=false;ui.formalFavoriteImportStatus.textContent='移行用JSONを確認しています…';
+    let raw;
+    try{raw=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
+    catch{if(favoriteImportCurrent(entry))resetFavoriteImport('UTF-8の移行用JSONを読み込めませんでした。');return;}
+    if(!favoriteImportCurrent(entry))return;
+    const review=reviewFormalFavoriteImportV1(devicePreferenceStorage(),entry.scope,favoriteImportTaskIds(),raw);
+    if(review.status!=='ready'){resetFavoriteImport('現在のアカウント・ルーム向けの正しい移行用JSONではありません。');return;}
+    entry.raw=raw;entry.candidates=Object.freeze(review.candidates);
+    const titles=new Map(boardState.data.tasks.map(row=>[row.id,row.title]));
+    for(const id of entry.candidates){
+      const li=document.createElement('li'),label=document.createElement('label'),box=document.createElement('input');
+      box.type='checkbox';box.value=id;label.append(box,document.createTextNode(' '+(titles.get(id)||'名称未設定')));li.append(label);ui.formalFavoriteImportCandidates.append(li);
+    }
+    ui.formalFavoriteImportStatus.textContent='追加候補 '+review.candidates.length+'件 / 登録済み '+review.existingCount+'件 / 設定確認不可 '+review.unavailableCount+'件 / 対象外 '+review.missingCount+'件。追加したいタスクを選択してください。';
+    ui.formalFavoriteImportAll.disabled=!entry.candidates.length;syncFavoriteImportConfirm();
+  }
+  function confirmFavoriteImport(){
+    const entry=favoriteImportReview;
+    if(!entry||!favoriteImportCurrent(entry)||typeof entry.raw!=='string')return;
+    const selected=favoriteImportBoxes().filter(box=>box.checked).map(box=>box.value);
+    if(!selected.length||selected.some(id=>!entry.candidates.includes(id)))return;
+    const result=applyFormalFavoriteImportV1(devicePreferenceStorage(),entry.scope,favoriteImportTaskIds(),entry.raw,selected);
+    const message=result.status==='applied'?'お気に入り '+result.addedCount+'件を追加しました。':result.status==='incomplete'?'追加を確認できたのは '+result.addedCount+'件です。途中で停止しました。現在の設定を確認してからファイルを再選択してください。':'設定または対象タスクが変わったため追加しませんでした。ファイルを再選択してください。';
+    resetFavoriteImport(message);renderTaskFavorites();
+  }
   function hideTaskFavorites(reset=false){
+    resetFavoriteImport();
+    if(favoriteImportEnabled){ui.formalFavoriteImport.hidden=true;ui.formalFavoriteImport.open=false;}
     if(enableTaskFavorites!==true)return;
     if(reset)favoriteOnly=false;
     ui.formalTaskFavoriteControls.hidden=true;
@@ -282,6 +342,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
         button.setAttribute('aria-label',state.favorite?'お気に入りを解除':'お気に入りに追加');
       }
     }
+    if(favoriteImportEnabled)ui.formalFavoriteImport.hidden=false;
     ui.formalTaskFavoriteControls.hidden=false;ui.formalTaskFavoriteOnly.disabled=unavailable||!cards.length;ui.formalTaskFavoriteOnly.checked=favoriteOnly;
     ui.formalTaskFavoriteStatus.textContent=(message?message+' ':'')+(unavailable?'一部の設定を読み込めないためお気に入りの絞り込みを解除しています。':favoriteOnly&&count===0?'お気に入りに登録したタスクはありません。':'お気に入り '+count+'件 / '+cards.length+'件');
     renderTaskVisibility();
@@ -2428,6 +2489,18 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     on(window,'storage',event=>{if(taskSortReady()&&(event.key===null||event.key===formalTaskSortKeyV1(snapshot)))renderTaskSort();});
     on(window,'focus',()=>{if(taskSortReady())renderTaskSort();});
     on(document,'visibilitychange',()=>{if(!document.hidden&&taskSortReady())renderTaskSort();});
+  }
+  if(favoriteImportEnabled){
+    on(ui.formalFavoriteImportFile,'change',()=>void readFavoriteImportFile());
+    on(ui.formalFavoriteImportCandidates,'change',syncFavoriteImportConfirm);
+    on(ui.formalFavoriteImportAll,'click',()=>{
+      if(!favoriteImportReview||!favoriteImportCurrent(favoriteImportReview))return;
+      for(const box of favoriteImportBoxes())box.checked=true;
+      syncFavoriteImportConfirm();
+    });
+    on(ui.formalFavoriteImportConfirm,'click',confirmFavoriteImport);
+    on(ui.formalFavoriteImportCancel,'click',()=>resetFavoriteImport('取り込みを中止しました。'));
+    on(ui.formalFavoriteImport,'toggle',()=>{if(!ui.formalFavoriteImport.open)resetFavoriteImport();});
   }
   if(enableTaskFavorites===true){
     on(ui.formalTaskFavoriteOnly,'change',()=>{
