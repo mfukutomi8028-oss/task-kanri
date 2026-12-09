@@ -50,6 +50,7 @@ const assets=new Map([
   ['/security/task-mention-wire-v1.mjs','../../security/task-mention-wire-v1.mjs'],
   ['/security/inbox-state-v1.mjs','../../security/inbox-state-v1.mjs'],
   ['/security/task-creation-fields-v1.mjs','../../security/task-creation-fields-v1.mjs'],
+  ['/security/task-followup-wire-v1.mjs','../../security/task-followup-wire-v1.mjs'],
   ['/security/task-archive-wire-v1.mjs','../../security/task-archive-wire-v1.mjs'],
   ['/security/personal-reminder-wire-v1.mjs','../../security/personal-reminder-wire-v1.mjs'],
   ['/security/task-link-wire-v1.mjs','../../security/task-link-wire-v1.mjs'],

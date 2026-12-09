@@ -1,3 +1,4 @@
+import {validTaskFollowupIntentV1,taskFollowupAckV1} from './security/task-followup-wire-v1.mjs';
 import {validTaskLinkBoardV1} from './security/task-link-board-v1.mjs';
 import {validTaskLinkIntentV1,taskLinkAckV1} from './security/task-link-wire-v1.mjs';
 import {validPersonalReminderIntentV1,personalReminderAckV1,validPersonalReminderBoardV1} from './security/personal-reminder-wire-v1.mjs';
@@ -222,6 +223,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='task-lifecycle'&&kind==='bulk-status')return validTaskBulkIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='duplicate')return validTaskDuplicateIntentV1(intent);
   if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(kind))return validTaskArchiveIntentV1(intent);
+  if(route==='task-lifecycle'&&kind==='create-followup')return validTaskFollowupIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-todo')return validTodoPromotionIntentV1(intent);
   if(route==='task-lifecycle'&&kind==='create-from-schedule')return exact(intent,[...commandBase,'scheduleId','expectedScheduleRevision','values'])&&id(intent.scheduleId)&&revision(intent.expectedScheduleRevision)&&recordBody(intent.values);
   if(route==='sticky-write'){
@@ -257,7 +259,7 @@ function snapshotBoardWrite(route,intent,roomId){
   try{
     if(!validBoardWriteIntent(route,intent))return null;
     const encoded=JSON.stringify(intent);
-    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='bulk-status'||intent.kind==='create-from-todo'||intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
+    const large=route==='task-edit'&&Object.hasOwn(intent,'collections')||route==='knowledge-write'||route==='memo-write'||route==='template-write'||route==='sticky-write'||route==='status-settings-write'||route==='task-lifecycle'&&(intent.kind==='bulk-status'||intent.kind==='create-followup'||intent.kind==='create-from-todo'||intent.kind==='create-from-schedule'||intent.kind==='create'&&Object.hasOwn(intent,'values'));
     const copy=JSON.parse(encoded),encoder=new TextEncoder();
     if(encoder.encode(encoded).length>(large?131072:16384)||encoder.encode(JSON.stringify({roomId,intent:copy})).length>131072)return null;
     return validBoardWriteIntent(route,copy)?copy:null;
@@ -268,7 +270,7 @@ async function expectedBoardWriteId(route,intent,scope){
   if(route==='task-lifecycle'&&intent.kind==='bulk-status')return intent.requestId;
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return intent.requestId;
   if(route==='knowledge-write')return intent.kind==='create'?'formalKnowledge_'+await digestHex(JSON.stringify(['knowledge-create-key-v1',scope.roomId,scope.uid,intent.requestId])):intent.knowledgeId;
-  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule'||route==='task-lifecycle'&&['duplicate','create-from-todo'].includes(intent.kind));
+  const spec=boardWrites[route],creating=route!=='task-edit'&&(intent.kind==='create'||intent.kind==='create-from-schedule'||route==='task-lifecycle'&&['duplicate','create-from-todo','create-followup'].includes(intent.kind));
   return creating?spec.prefix+await digestHex(spec.scoped?JSON.stringify([scope.uid,intent.requestId]):intent.requestId):intent[spec.key];
 }
 function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
@@ -280,6 +282,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(route==='task-link-write')return body.taskKey===expectedId?taskLinkAckV1(intent,body)??uncertain():uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return body.taskKey===expectedId?taskArchiveAckV1(intent,body)??uncertain():uncertain();
+  if(route==='task-lifecycle'&&intent.kind==='create-followup')return taskFollowupAckV1(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,body)??uncertain();
   if(route==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,body)??uncertain();

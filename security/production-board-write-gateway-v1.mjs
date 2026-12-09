@@ -1,3 +1,4 @@
+import {taskFollowupAckV1} from './task-followup-wire-v1.mjs';
 import {taskLinkAckV1} from './task-link-wire-v1.mjs';
 import {personalReminderAckV1} from './personal-reminder-wire-v1.mjs';
 import {taskArchiveAckV1} from './task-archive-wire-v1.mjs';
@@ -67,6 +68,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   if(operation==='task-delete-v2')return mixedDeleteAck(intent,result);
   if(operation==='task-lifecycle'&&intent.kind==='bulk-status')return taskBulkAckV1(intent,result);
   if(operation==='schedule-write'&&isScheduleBatchV1(intent))return scheduleBatchAckV1(intent,result);
+  if(operation==='task-lifecycle'&&intent.kind==='create-followup')return taskFollowupAckV1(intent,result,expectedRecordId(spec,intent,scope));
   if(operation==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,result,expectedRecordId(spec,intent,scope));
   if(operation==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return taskArchiveAckV1(intent,result);
   const composite=operation==='task-lifecycle'&&intent.kind==='create-from-schedule';
@@ -101,7 +103,7 @@ export function createProductionBoardWriteGatewayV1({inspect,contracts}={}){
     try{
       const json=JSON.stringify(request.intent);
       if(typeof json!=='string')return reply(400,'invalid-request');
-      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='memo-write'||operation==='template-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='bulk-status'||request.intent.kind==='create-from-todo'||request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
+      const large=operation==='task-edit'&&Object.hasOwn(request.intent,'collections')||operation==='knowledge-write'||operation==='memo-write'||operation==='template-write'||operation==='sticky-write'||operation==='status-settings-write'||operation==='task-lifecycle'&&(request.intent.kind==='bulk-status'||request.intent.kind==='create-followup'||request.intent.kind==='create-from-todo'||request.intent.kind==='create-from-schedule'||request.intent.kind==='create'&&Object.hasOwn(request.intent,'values'));
       if(Buffer.byteLength(json,'utf8')>(large?131072:16384))return reply(400,'invalid-request');
       intent=JSON.parse(json);
       if(!record(intent)||!safeKey(intent.requestId)||!contract.validate(intent))return reply(400,'invalid-request');

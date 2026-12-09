@@ -519,3 +519,26 @@ test('opt-in shared task links reject cycles, viewers, stale pairs and pending p
   const final=f.state();assert.equal(final.internal.workflowV148Rest.relations,undefined);
   assert.equal((await f.send('alice','task-link-write',related)).body.status,'already-applied');assert.deepEqual(f.state(),final);
 });
+
+test('opt-in follow-up creates the task and its symmetric relationship atomically with real planners',async()=>{
+  const off=fixture(),f=fixture({taskLinks:true});
+  const source=await f.send('alice','task-lifecycle',{kind:'create',requestId:'follow-source',title:'Original',description:''});assert.equal(source.code,200);
+  const id=source.body.taskKey;
+  const command={kind:'create-followup',requestId:'follow-new',sourceTaskKey:id,expectedSourceRevision:1,values:{title:'Follow-up',description:'Next',assignee:'Alice',category:'IT',status:'未着手',priority:'高',dueDate:'',dueTime:'',requester:'',tags:[],checklist:[],pinned:false,recurrence:'none'}};
+  const before=f.state();
+  assert.equal((await off.send('alice','task-lifecycle',command)).code,400);
+  assert.equal((await f.send('bob','task-lifecycle',command)).code,403);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,expectedSourceRevision:0})).code,409);
+  assert.deepEqual(f.state(),before);
+  const result=await f.send('alice','task-lifecycle',command);
+  assert.equal(result.code,200);const key=result.body.taskKey;
+  assert.deepEqual(result.body,{status:'applied',taskKey:key,revision:1,sourceTaskKey:id});
+  const saved=f.state();assert.equal(saved.shared.tasks[key].title,'Follow-up');assert.deepEqual(saved.shared.tasks[id],before.shared.tasks[id]);
+  assert.equal(saved.internal.workflowV148Rest.relations[id][key],true);assert.equal(saved.internal.workflowV148Rest.relations[key][id],true);assert.deepEqual(saved.personal,before.personal);
+  assert.deepEqual((await f.send('alice','task-lifecycle',command)).body,{...result.body,status:'already-applied'});assert.deepEqual(f.state(),saved);
+  assert.equal((await f.send('alice','task-lifecycle',{...command,values:{...command.values,title:'Changed'}})).code,409);assert.deepEqual(f.state(),saved);
+  const unlink={kind:'related',requestId:'follow-unlink',taskKey:id,peerKey:key,expectedRevision:1,expected:{forward:true,reverse:true},linked:false};
+  assert.equal((await f.send('alice','task-link-write',unlink)).code,200);
+  const after=f.state();assert.equal(after.internal.workflowV148Rest?.relations,undefined);
+  assert.equal((await f.send('alice','task-lifecycle',command)).body.status,'already-applied');assert.deepEqual(f.state(),after);
+});

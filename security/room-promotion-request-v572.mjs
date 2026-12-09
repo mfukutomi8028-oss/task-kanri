@@ -1,3 +1,5 @@
+import {planRoomTaskFollowupV1} from './staged-task-followup-v1.mjs';
+import {validTaskFollowupIntentV1} from './task-followup-wire-v1.mjs';
 import {planRoomTaskLinkV1} from './staged-task-link-v1.mjs';
 import {validTaskLinkIntentV1} from './task-link-wire-v1.mjs';
 import {validTaskArchiveIntentV1} from './task-archive-wire-v1.mjs';
@@ -353,6 +355,11 @@ export function handlePersonalStickyWrite(request,service){
     ack:(status,finalState)=>({status,noteId:finalState.noteId})});
 }
 
+export async function handleProductionRoomTaskFollowupV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskFollowupIntentV1,plan:(room,intent,trusted)=>planRoomTaskFollowupV1(room,intent,trusted,planRoomDetailedTaskCreationV1),exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision,sourceTaskKey:result.sourceTaskKey})});
+}
 export async function handleProductionRoomDetailedTaskCreationV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validDetailedTaskCreationV1,plan:planRoomDetailedTaskCreationV1,exactCommitEvidence:true,
