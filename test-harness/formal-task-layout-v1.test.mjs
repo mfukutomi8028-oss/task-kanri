@@ -26,8 +26,8 @@ test('new layout is isolated by bound account and room and never reads the old r
   assert.equal(s.data.get(key),'board');assert.equal(model.readFormalTaskLayoutV1(s,{...scope,uid:'bob'}).mode,'list');assert.equal(model.readFormalTaskLayoutV1(s,{...scope,roomId:'other'}).mode,'list');
   assert.equal(model.readFormalTaskLayoutV1(s,{...scope,status:'locked'}).status,'invalid');assert.equal(s.data.get(legacy),'board');
 });
-test('explicit legacy import never overwrites an existing value or imports an unsupported timeline',()=>{
-  const s=storage();s.data.set(legacy,'timeline');assert.deepEqual(model.reviewLegacyTaskLayoutV1(s,scope),{status:'unsupported'});assert.equal(model.importLegacyTaskLayoutV1(s,scope,'timeline').status,'invalid');assert.equal(s.data.has(key),false);
+test('explicit legacy import never overwrites an existing value',()=>{
+  const s=storage();
   s.data.set(legacy,'board');assert.deepEqual(model.reviewLegacyTaskLayoutV1(s,scope),{status:'available',mode:'board'});s.data.set(legacy,'list');assert.equal(model.importLegacyTaskLayoutV1(s,scope,'board').status,'conflict');
   assert.deepEqual(model.importLegacyTaskLayoutV1(s,scope,'list'),{status:'ok',mode:'list',stored:'list'});assert.equal(model.reviewLegacyTaskLayoutV1(s,scope).status,'existing');assert.equal(model.importLegacyTaskLayoutV1(s,scope,'board').status,'conflict');assert.equal(s.data.get(legacy),'list');
 });

@@ -168,10 +168,30 @@
               <select id="formalTaskLayoutSelect" disabled>
                 <option value="list">一覧</option>
                 <option value="board">状態別ボード</option>
+                <option value="timeline">タイムライン</option>
               </select>
               <button id="formalTaskLayoutImport" type="button" class="text-button" hidden disabled>旧版の表示形式を引き継ぐ</button>
             </div>
             <p id="formalTaskLayoutStatus" class="hint" role="status"></p>
+            <div id="formalTimelineControls" hidden>
+              <div class="formal-timeline-period-fields">
+                <div>
+                  <label for="formalTimelineRange">表示範囲</label>
+                  <select id="formalTimelineRange" disabled><option value="14">14日</option><option value="month">1か月</option></select>
+                </div>
+                <div>
+                  <label for="formalTimelineStart">表示開始日</label>
+                  <input id="formalTimelineStart" type="date" min="0001-01-01" max="9999-12-31" disabled>
+                </div>
+              </div>
+              <div class="formal-timeline-navigation">
+                <button id="formalTimelinePrevious" type="button" class="secondary" disabled>前へ</button>
+                <button id="formalTimelineToday" type="button" class="secondary" disabled>今日</button>
+                <button id="formalTimelineNext" type="button" class="secondary" disabled>次へ</button>
+                <span id="formalTimelinePeriod" aria-live="polite"></span>
+              </div>
+              <p id="formalTimelineStatus" class="hint" role="status"></p>
+            </div>
           </div>
           <div id="formalTaskSortControls" hidden>
             <label for="formalTaskSort">表示順</label>

@@ -1,4 +1,4 @@
-import {formalTaskLayoutKeyV1,readFormalTaskLayoutV1,setFormalTaskLayoutV1,reviewLegacyTaskLayoutV1,importLegacyTaskLayoutV1,groupFormalTaskLayoutV1} from '../../security/formal-task-layout-v1.mjs';
+import {formalTaskLayoutKeyV1,readFormalTaskLayoutV1,setFormalTaskLayoutV1,reviewLegacyTaskLayoutV1,importLegacyTaskLayoutV1,groupFormalTaskLayoutV1,formalTimelinePeriodV1,shiftFormalTimelineV1,groupFormalTaskTimelineV1,formalTimelineKeyV1,readFormalTimelineV1,setFormalTimelineV1} from '../../security/formal-task-layout-v1.mjs';
 import {formalThemeGroupsV1,formalThemeKeyV1,readFormalThemeV1,setFormalThemeV1,formalThemeAttributeV1} from '../../security/formal-theme-v1.mjs';
 import {emptyFormalTaskFilterV1,buildFormalTaskFilterV1,filterFormalTaskIdsV1} from '../../security/formal-task-filter-v1.mjs';
 import {formalTaskSortKeyV1,readFormalTaskSortV1,setFormalTaskSortV1,reviewLegacyTaskSortV1,importLegacyTaskSortV1,validTaskSortBoardV1,sortFormalTasksV1} from '../../security/formal-task-sort-v1.mjs';
@@ -107,7 +107,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   if(enableBoardConfig===true)ids.push('formalConfigActions','formalConfigOpen','formalConfigFields','formalConfigSummary','formalConfigAction','formalConfigName','formalConfigChoices','formalConfigNewNameLabel','formalConfigNewName','formalConfigColorLabel','formalConfigColor','formalConfigDirectionLabel','formalConfigDirection');
   if(enableTaskDuplicate===true)ids.push('formalTaskDuplicate');
   if(enableFormalTheme===true)ids.push('formalThemeControls','formalThemeSelect','formalThemeStatus');
-  if(enableTaskLayout===true)ids.push('formalTaskLayoutControls','formalTaskLayoutSelect','formalTaskLayoutImport','formalTaskLayoutStatus');
+  if(enableTaskLayout===true)ids.push('formalTaskLayoutControls','formalTaskLayoutSelect','formalTaskLayoutImport','formalTaskLayoutStatus','formalTimelineControls','formalTimelineRange','formalTimelineStart','formalTimelinePrevious','formalTimelineToday','formalTimelineNext','formalTimelinePeriod','formalTimelineStatus');
   if(enableTaskFavorites===true)ids.push('formalTaskFavoriteControls','formalTaskFavoriteOnly','formalTaskFavoriteStatus');
   const favoriteImportEnabled=enableTaskFavorites===true&&enableLegacyFavoriteImport===true;
   if(favoriteImportEnabled)ids.push('formalFavoriteImport','formalFavoriteImportFile','formalFavoriteImportStatus','formalFavoriteImportCandidates','formalFavoriteImportAll','formalFavoriteImportConfirm','formalFavoriteImportCancel');
@@ -149,7 +149,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   let session, busy=false, disposed=false, snapshot={status:'locked',reason:'initializing'}, revision=0;
   let boardState=null,boardGeneration=0,editor=null,todoSelection='',todoDrag=null,stickySelection='',scheduleSelection='',richEditor=null,canvasSession=null,selectionScope=null;
   let ownStatusOptions=null,inboxFlight=null,messagingHost=null;
-  let favoriteOnly=false,sortObserved=null,taskFilter=emptyFormalTaskFilterV1(),taskFilterIndex=null,favoriteImportReview=null,themeObserved=null,layoutObserved=null;
+  let favoriteOnly=false,sortObserved=null,taskFilter=emptyFormalTaskFilterV1(),taskFilterIndex=null,favoriteImportReview=null,themeObserved=null,layoutObserved=null,timelineObserved=null;
   let taskLinkSelection='',mergeSelectionSource='';const taskLinkIndexes=new WeakMap();
   let reminderRuntime=null,reminderSyncQueued=false,reminderNotification=null,reminderPermissionPending=false;
   const abort=new AbortController();
@@ -178,7 +178,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   const taskCardsInList=list=>Array.from(list.querySelectorAll('[data-formal-task-id]'));
   const displayTaskCards=()=>displayTaskLists().flatMap(taskCardsInList);
   // Sort the existing task-card owners, not the status-column wrappers.
-  const taskSortLists=()=>displayTaskLists().flatMap(list=>list===ui.formalTasks&&list.dataset.formalLayout==='board'?[...list.querySelectorAll('[data-formal-task-column]')]:[list]);
+  const taskSortLists=()=>displayTaskLists().flatMap(list=>list===ui.formalTasks&&['board','timeline'].includes(list.dataset.formalLayout)?[...list.querySelectorAll('[data-formal-task-column]')]:[list]);
   function taskDisplayReady(){
     return !disposed&&snapshot.status==='bound'&&boardState?.status==='ready'&&sameScope(boardState.data,snapshot);
   }
@@ -261,24 +261,35 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     ui.formalThemeControls.hidden=false;ui.formalThemeSelect.value=current.theme??'default';ui.formalThemeSelect.disabled=!themeObserved;
     ui.formalThemeStatus.textContent=(message?message+' ':'')+(themeObserved?'':'設定を読み込めないため標準の配色を表示しています。');
   }
+  const taskTimelineToday=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  const taskTimelineWeekday=new Intl.DateTimeFormat('ja-JP',{weekday:'short',timeZone:'UTC'});
   function hideTaskLayout(){
     if(enableTaskLayout!==true)return;
-    layoutObserved=null;delete ui.formalTasks.dataset.formalLayout;
+    layoutObserved=null;timelineObserved=null;delete ui.formalTasks.dataset.formalLayout;delete ui.formalTasks.dataset.formalTimelineWindow;
     document.documentElement.removeAttribute('data-formal-task-layout');
     ui.formalTaskLayoutControls.hidden=true;ui.formalTaskLayoutSelect.disabled=true;ui.formalTaskLayoutSelect.value='list';
     ui.formalTaskLayoutImport.hidden=true;ui.formalTaskLayoutImport.disabled=true;ui.formalTaskLayoutStatus.textContent='';
+    ui.formalTimelineControls.hidden=true;ui.formalTimelineRange.value='14';ui.formalTimelineStart.value='';
+    ui.formalTimelinePeriod.textContent='';ui.formalTimelineStatus.textContent='';
+    for(const control of [ui.formalTimelineRange,ui.formalTimelineStart,ui.formalTimelinePrevious,ui.formalTimelineToday,ui.formalTimelineNext])control.disabled=true;
   }
   function taskLayoutControlsReady(){
     return enableTaskLayout===true&&taskDisplayReady()&&!busy&&!editor&&!canvasSession&&layoutObserved?.scope===snapshot&&layoutObserved.board===boardState;
   }
+  function taskTimelineControlsReady(){
+    return taskLayoutControlsReady()&&ui.formalTaskLayoutSelect.value==='timeline'&&timelineObserved?.scope===snapshot&&timelineObserved.board===boardState;
+  }
   function syncTaskLayoutControls(){
     if(enableTaskLayout!==true)return;
-    const ready=taskLayoutControlsReady();
+    const ready=taskLayoutControlsReady(),timelineReady=taskTimelineControlsReady();
     ui.formalTaskLayoutSelect.disabled=!ready;
     ui.formalTaskLayoutImport.disabled=!ready||layoutObserved?.stored!==null;
+    ui.formalTimelineRange.disabled=!timelineReady;ui.formalTimelineStart.disabled=!timelineReady;ui.formalTimelineToday.disabled=!timelineReady;
+    ui.formalTimelinePrevious.disabled=!timelineReady||!shiftFormalTimelineV1(timelineObserved?.period,-1);
+    ui.formalTimelineNext.disabled=!timelineReady||!shiftFormalTimelineV1(timelineObserved?.period,1);
   }
   function syncTaskLayoutGroupCounts(){
-    if(enableTaskLayout!==true||ui.formalTasks.dataset.formalLayout!=='board')return;
+    if(enableTaskLayout!==true||!['board','timeline'].includes(ui.formalTasks.dataset.formalLayout))return;
     for(const group of ui.formalTasks.children){
       const column=group.querySelector('[data-formal-task-column]'),count=group.querySelector('[data-formal-task-column-count]');
       if(!column||!count)continue;
@@ -286,45 +297,72 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
       count.textContent=visible+' / '+cards.length+'件';group.hidden=visible===0;
     }
   }
-  function renderTaskLayout(message=''){
+  function renderTaskLayout(message='',periodMessage=''){
     if(enableTaskLayout!==true)return;
     if(!taskDisplayReady()){hideTaskLayout();return;}
-    const rows=boardState.data,current=readFormalTaskLayoutV1(devicePreferenceStorage(),snapshot);
-    const list=ui.formalTasks,cards=taskCardsInList(list),mode=current.mode??'list';
+    const rows=boardState.data,storage=devicePreferenceStorage(),current=readFormalTaskLayoutV1(storage,snapshot);
+    const list=ui.formalTasks,cards=taskCardsInList(list),mode=current.mode??'list',today=taskTimelineToday();
+    const timeline=mode==='timeline'?readFormalTimelineV1(storage,snapshot,today):null;
+    const period=mode==='timeline'?formalTimelinePeriodV1(timeline?.range??'14',timeline?.start??today):null;
+    const windowKey=period?period.range+':'+period.start:'';
     layoutObserved=current.status==='ok'?{scope:snapshot,board:boardState,stored:current.stored}:null;
+    timelineObserved=timeline?.status==='ok'&&period?{scope:snapshot,board:boardState,stored:timeline.stored,period}:null;
     ui.formalTaskLayoutControls.hidden=false;ui.formalTaskLayoutSelect.value=mode;
     ui.formalTaskLayoutImport.hidden=!layoutObserved||layoutObserved.stored!==null;
+    ui.formalTimelineControls.hidden=mode!=='timeline';
+    ui.formalTimelineRange.value=period?.range??'14';ui.formalTimelineStart.value=period?.start??'';
+    ui.formalTimelinePeriod.textContent=period?period.start+' ～ '+period.end:'';
+    ui.formalTimelineStatus.textContent=mode==='timeline'?(periodMessage?periodMessage+' ':'')+(!timelineObserved?'表示期間を保存できないため標準の14日間を表示しています。':'')+(!Array.isArray(rows.taskSortHints)?'期限情報を取得できないため期限未確認に表示しています。':'期限日ごとに表示し、期間外・期限なしも残します。'):'';
     let unavailable=false;
-    if(mode!==list.dataset.formalLayout){
-      const plan=mode==='board'?groupFormalTaskLayoutV1(rows.tasks,cards.map(card=>card.dataset.formalTaskId)):null;
+    const regroup=mode!==list.dataset.formalLayout||mode==='timeline'&&list.dataset.formalTimelineWindow!==windowKey;
+    if(regroup){
+      const ids=cards.map(card=>card.dataset.formalTaskId);
+      const plan=mode==='board'?groupFormalTaskLayoutV1(rows.tasks,ids):mode==='timeline'?groupFormalTaskTimelineV1(rows.tasks,ids,rows.taskSortHints,period):null;
       const top=list.scrollTop,left=list.scrollLeft,focused=document.activeElement,restore=list.contains(focused);
-      if(mode==='board'&&plan&&plan.length){
+      if(['board','timeline'].includes(mode)&&plan&&plan.length){
         const byId=new Map(cards.map(card=>[card.dataset.formalTaskId,card])),fragment=document.createDocumentFragment();
         for(const group of plan){
           const lane=document.createElement('li'),heading=document.createElement('div'),title=document.createElement('h5'),count=document.createElement('span'),column=document.createElement('ul');
-          lane.className='formal-task-lane';heading.className='formal-task-lane-heading';title.textContent=group.label;count.className='hint';count.dataset.formalTaskColumnCount='';
-          column.dataset.formalTaskColumn='';column.className='formal-task-column';column.setAttribute('aria-label',group.label);
+          lane.className='formal-task-lane';heading.className='formal-task-lane-heading';
+          title.textContent=group.date?group.date+'（'+taskTimelineWeekday.format(new Date(group.date+'T00:00:00Z'))+'）':group.label;
+          if(group.date){lane.dataset.formalTimelineDate=group.date;if(group.date===today){lane.dataset.formalTimelineToday='true';title.textContent+=' 今日';}}
+          count.className='hint';count.dataset.formalTaskColumnCount='';
+          column.dataset.formalTaskColumn='';column.className='formal-task-column';column.setAttribute('aria-label',title.textContent);
           heading.append(title,count);lane.append(heading,column);
           for(const id of group.ids)column.append(byId.get(id));
           fragment.append(lane);
         }
-        list.replaceChildren(fragment);list.dataset.formalLayout='board';
-        document.documentElement.setAttribute('data-formal-task-layout','board');
+        list.replaceChildren(fragment);list.dataset.formalLayout=mode;
+        if(mode==='timeline')list.dataset.formalTimelineWindow=windowKey;else delete list.dataset.formalTimelineWindow;
+        document.documentElement.setAttribute('data-formal-task-layout',mode);
       }else{
-        // Restore the original projection order before applying the current
-        // sort preference. Keep the empty-list placeholder if there are no cards.
-        if(cards.length&&list.dataset.formalLayout==='board'){
+        // Retain the same card nodes and restore projection order, including
+        // on an invalid grouping plan. Never lose out-of-window records.
+        if(cards.length&&['board','timeline'].includes(list.dataset.formalLayout)){
           const order=new Map(rows.tasks.map((row,i)=>[row.id,i]));
           list.replaceChildren(...cards.sort((a,b)=>(order.get(a.dataset.formalTaskId)??0)-(order.get(b.dataset.formalTaskId)??0)));
         }
-        list.dataset.formalLayout='list';document.documentElement.removeAttribute('data-formal-task-layout');
-        unavailable=mode==='board'&&plan===null;
+        list.dataset.formalLayout='list';delete list.dataset.formalTimelineWindow;document.documentElement.removeAttribute('data-formal-task-layout');
+        unavailable=['board','timeline'].includes(mode)&&plan===null;
       }
       if(restore&&focused.isConnected)focused.focus({preventScroll:true});
       list.scrollTop=top;list.scrollLeft=left;
     }
+    // Refresh today's marker after midnight even when a saved period is unchanged.
+    if(list.dataset.formalLayout==='timeline')for(const lane of list.children){
+      const date=lane.dataset.formalTimelineDate;if(!date)continue;
+      const title=lane.querySelector('h5'),column=lane.querySelector('[data-formal-task-column]');
+      if(date===today)lane.dataset.formalTimelineToday='true';else delete lane.dataset.formalTimelineToday;
+      const label=date+'（'+taskTimelineWeekday.format(new Date(date+'T00:00:00Z'))+'）'+(date===today?' 今日':'');
+      if(title&&title.textContent!==label){title.textContent=label;column?.setAttribute('aria-label',label);}
+    }
     syncTaskLayoutGroupCounts();syncTaskLayoutControls();
-    ui.formalTaskLayoutStatus.textContent=(message?message+' ':'')+(!layoutObserved?'設定を読み込めないため一覧を表示しています。':unavailable?'状態の情報を確認できないため一覧を表示しています。':mode==='board'?'状態別に表示します。状態変更は既存の編集操作から行います。':'一覧で表示します。');
+    ui.formalTaskLayoutStatus.textContent=(message?message+' ':'')+(!layoutObserved?'設定を読み込めないため一覧を表示しています。':unavailable?'表示情報を確認できないため一覧を表示しています。':mode==='board'?'状態別に表示します。状態変更は既存の編集操作から行います。':mode==='timeline'?'期限日順のタイムラインです。開始日・期限の変更は既存の編集操作から行います。':'一覧で表示します。');
+  }
+  function saveTaskTimelinePeriod(range,start){
+    if(!taskTimelineControlsReady())return;
+    const result=setFormalTimelineV1(devicePreferenceStorage(),snapshot,taskTimelineToday(),timelineObserved.stored,range,start);
+    renderTaskLayout('',result.status==='ok'?'':result.status==='conflict'?'別の画面で表示期間が変更されました。':result.status==='invalid'?'表示期間の日付を確認してください。':'表示期間の保存を確認できませんでした。');renderTaskSort();
   }
   function taskSortReady(){
     return enableTaskSort===true&&!disposed&&snapshot.status==='bound'&&boardState?.status==='ready'&&sameScope(boardState.data,snapshot)&&Array.isArray(boardState.data.taskSortHints)&&validTaskSortBoardV1(boardState.data);
@@ -2357,7 +2395,16 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     const taskTitles=new Map(rows.tasks.map(row=>[row.id,row.title])),links=linkIndex(rows);
     const partitions=enableTaskReservationView===true?partitionTaskReservationsV1(rows.tasks,rows.taskStarts,Date.now()):null;
     if(enableTaskReservationView===true&&!partitions){ui.formalBoardStatus.textContent='開始日情報を確認できません。再読み込みしてください。';renderEditor();return;}
-    function appendTask(list,row,label){const card=append(list,label);card.dataset.formalTaskId=row.id;card.tabIndex=-1;if(messagingHost)card.dataset.formalMessagingRecordId=row.id;appendTaskActivity(card,row);appendTaskLinkSummary(card,row,links);appendTaskFavorite(card,row);}
+    const timelineStarts=enableTaskLayout===true?new Map(rows.taskStarts.map(row=>[row.id,row.date])):null;
+    const timelineDues=enableTaskLayout===true&&Array.isArray(rows.taskSortHints)?new Map(rows.taskSortHints.map(row=>[row.id,row.due])):null;
+    function appendTask(list,row,label){
+      const card=append(list,label);card.dataset.formalTaskId=row.id;card.tabIndex=-1;if(messagingHost)card.dataset.formalMessagingRecordId=row.id;
+      if(enableTaskLayout===true&&list===ui.formalTasks){
+        const dates=document.createElement('p'),start=timelineStarts.get(row.id),due=timelineDues?.get(row.id);
+        dates.className='formal-timeline-card-dates hint';dates.textContent=(start?'開始日 '+start+' / ':'')+(due===''?'期限なし':typeof due==='string'?'期限 '+due.slice(0,10):'期限未確認');card.append(dates);
+      }
+      appendTaskActivity(card,row);appendTaskLinkSummary(card,row,links);appendTaskFavorite(card,row);
+    }
     for(const list of collections){
       if(list.key==='inbox')continue;
       const items=list.key==='tasks'?(partitions?partitions.active:rows.tasks).filter(row=>!archiveEntry(rows,row.id)):rows[list.key];
@@ -2569,16 +2616,23 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
       if(!taskLayoutControlsReady()||layoutObserved.stored!==null)return;
       const storage=devicePreferenceStorage(),scope=snapshot,owner=boardState,review=reviewLegacyTaskLayoutV1(storage,scope);
       if(review.status!=='available'){
-        renderTaskLayout(review.status==='unsupported'?'旧版のタイムライン設定は未対応です。元の設定は保持しています。':review.status==='missing'?'旧版の表示形式は保存されていません。':'旧版の設定を引き継げません。');return;
+        renderTaskLayout(review.status==='missing'?'旧版の表示形式は保存されていません。':'旧版の設定を引き継げません。');return;
       }
-      const name=review.mode==='board'?'状態別ボード':'一覧';
+      const name=review.mode==='board'?'状態別ボード':review.mode==='timeline'?'タイムライン':'一覧';
       if(!window.confirm('旧版のルーム共通設定「'+name+'」を個人設定に引き継ぎますか？ 元の設定は変更しません。'))return;
       if(snapshot!==scope||boardState!==owner||!taskLayoutControlsReady())return;
       const result=importLegacyTaskLayoutV1(storage,scope,review.mode);
       renderTaskLayout(result.status==='ok'?'旧版の表示形式を引き継ぎました。':'引き継ぎを確認できませんでした。');renderTaskSort();
     });
+    on(ui.formalTimelineRange,'change',()=>{if(taskTimelineControlsReady())saveTaskTimelinePeriod(ui.formalTimelineRange.value,timelineObserved.period.start);});
+    on(ui.formalTimelineStart,'change',()=>{if(taskTimelineControlsReady())saveTaskTimelinePeriod(timelineObserved.period.range,ui.formalTimelineStart.value);});
+    on(ui.formalTimelineToday,'click',()=>{if(taskTimelineControlsReady())saveTaskTimelinePeriod(timelineObserved.period.range,taskTimelineToday());});
+    for(const [button,direction] of [[ui.formalTimelinePrevious,-1],[ui.formalTimelineNext,1]])on(button,'click',()=>{
+      if(!taskTimelineControlsReady())return;
+      const period=shiftFormalTimelineV1(timelineObserved.period,direction);if(period)saveTaskTimelinePeriod(period.range,period.start);
+    });
     on(window,'storage',event=>{
-      if(taskDisplayReady()&&!busy&&!editor&&!canvasSession&&(event.key===null||event.key===formalTaskLayoutKeyV1(snapshot))){renderTaskLayout();renderTaskSort();}
+      if(taskDisplayReady()&&!busy&&!editor&&!canvasSession&&(event.key===null||event.key===formalTaskLayoutKeyV1(snapshot)||event.key===formalTimelineKeyV1(snapshot))){renderTaskLayout();renderTaskSort();}
     });
     on(window,'focus',()=>{if(taskDisplayReady()&&!busy&&!editor&&!canvasSession){renderTaskLayout();renderTaskSort();}});
   }
