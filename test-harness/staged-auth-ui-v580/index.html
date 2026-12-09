@@ -162,6 +162,17 @@
             <button id="formalTaskFilterReset" type="button" class="text-button" disabled>絞り込み解除</button>
             <p id="formalTaskFilterSummary" class="hint" role="status"></p>
           </section>
+          <div id="formalTaskLayoutControls" hidden>
+            <label for="formalTaskLayoutSelect">タスクの表示形式</label>
+            <div class="formal-task-layout-choice">
+              <select id="formalTaskLayoutSelect" disabled>
+                <option value="list">一覧</option>
+                <option value="board">状態別ボード</option>
+              </select>
+              <button id="formalTaskLayoutImport" type="button" class="text-button" hidden disabled>旧版の表示形式を引き継ぐ</button>
+            </div>
+            <p id="formalTaskLayoutStatus" class="hint" role="status"></p>
+          </div>
           <div id="formalTaskSortControls" hidden>
             <label for="formalTaskSort">表示順</label>
             <select id="formalTaskSort" disabled>
