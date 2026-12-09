@@ -50,6 +50,23 @@ function reviewedComments(row){
 const legacyReactionData=comment=>own(comment,'reactions')&&(!record(comment.reactions)||Reflect.ownKeys(comment.reactions).length>0);
 const eventId=v=>typeof v==='string'&&/^taskActivity_[a-f0-9]{64}$/.test(v);
 const mutationMessage=v=>v.kind==='comment-edit'?'コメントを編集しました。':v.kind==='comment-delete'?'コメントを削除しました。':'リアクションを更新しました。';
+// A merged comment is an immutable snapshot of the visible state, not a
+// new author-owned comment. Keep raw original text/events on the archived task.
+// Omit empty reaction maps/arrays so the snapshot survives RTDB serialization.
+function initialCommentState(comment){
+  const state={original:comment,text:comment.text,type:comment.type,edited:false,deleted:false,legacyReactions:legacyReactionData(comment),touched:false,reactions:new Map(taskCommentReactionsV1.map(reaction=>[reaction,new Set()]))};
+  if(!own(comment,'mergedCommentV1'))return state;
+  const snapshot=comment.mergedCommentV1,hasReactions=record(snapshot)&&own(snapshot,'reactions');
+  if(!exact(snapshot,['sourceTaskKey','edited','deleted',...(hasReactions?['reactions']:[])])||!key(snapshot.sourceTaskKey,768)||typeof snapshot.edited!=='boolean'||typeof snapshot.deleted!=='boolean'||own(comment,'authorUid')||own(comment,'reactions')||snapshot.deleted&&(comment.text!==deletedCommentText||hasReactions))return null;
+  if(hasReactions){
+    if(!record(snapshot.reactions)||!Object.keys(snapshot.reactions).length||Reflect.ownKeys(snapshot.reactions).length!==Object.keys(snapshot.reactions).length)return null;
+    for(const [reaction,users] of Object.entries(snapshot.reactions)){
+      if(!state.reactions.has(reaction)||!dense(users,1000)||!users.length||!users.every(requestId)||new Set(users).size!==users.length)return null;
+      state.reactions.set(reaction,new Set(users));
+    }
+  }
+  return {...state,edited:snapshot.edited,deleted:snapshot.deleted,touched:true};
+}
 function foldCommentMutation(state,activity,uid){
   if(!state||state.deleted)return false;
   if(activity.kind==='comment-reaction-set'){
@@ -58,18 +75,20 @@ function foldCommentMutation(state,activity,uid){
     if(users.has(uid)===activity.enabled)return false;
     if(activity.enabled)users.add(uid);else users.delete(uid);
   }else{
-    if(state.original.authorUid!==uid)return false;
+    if(own(state.original,'mergedCommentV1')||state.original.authorUid!==uid)return false;
     if(activity.kind==='comment-delete')state.deleted=true;
     else{
       if(state.text===activity.text&&state.type===activity.type)return false;
       state.text=activity.text;state.type=activity.type;state.edited=true;
     }
   }
+  state.touched=true;
   return true;
 }
 function commentStates(row,comments){
   if(!comments||(own(row,'history')&&!Array.isArray(row.history)))return null;
-  const states=new Map(comments.map(comment=>[comment.id,{original:comment,text:comment.text,type:comment.type,edited:false,deleted:false,legacyReactions:legacyReactionData(comment),reactions:new Map(taskCommentReactionsV1.map(reaction=>[reaction,new Set()]))}]));
+  const states=new Map();
+  for(const comment of comments){const state=initialCommentState(comment);if(!state||own(comment,'mergedCommentV1')&&comment.mergedCommentV1.sourceTaskKey===row.id)return null;states.set(comment.id,state);}
   const history=row.history??[],ids=new Set();let lastRevision=0;
   for(const entry of history){
     if(!record(entry)||!own(entry,'commentMutationV1'))continue;
@@ -83,7 +102,7 @@ function effectiveComment(state){
   return {...commentCopy(state.original),type:state.type,text:state.deleted?deletedCommentText:state.text};
 }
 function interactionProjection(state,writable,options){
-  const canEdit=writable===true&&!state.deleted&&state.original.authorUid===options.uid&&options.owns(state.original)===true;
+  const canEdit=writable===true&&!state.deleted&&!own(state.original,'mergedCommentV1')&&state.original.authorUid===options.uid&&options.owns(state.original)===true;
   return {edited:state.edited,deleted:state.deleted,canEdit,canDelete:canEdit,canReact:writable===true&&!state.deleted&&!state.legacyReactions,legacyReactions:state.legacyReactions,
     reactions:taskCommentReactionsV1.map(reaction=>({reaction,count:state.deleted?0:state.reactions.get(reaction).size,mine:!state.deleted&&state.reactions.get(reaction).has(options.uid)}))};
 }
@@ -117,6 +136,38 @@ function reviewedThread(row){
     seen.add(comment.id);
   }
   return comments;
+}
+// Use the exact same fold as normal comment display/write. Do not copy
+// task-specific mutation events or rewrite their original revisions/receipts.
+// Untouched legacy comments retain the previous merge representation.
+export function mergeTaskCommentThreadsV1(source,target,sourceKey,targetKey){
+  if(!key(sourceKey,768)||!key(targetKey,768)||sourceKey===targetKey)return null;
+  const sc=reviewedThread(source),tc=reviewedThread(target);
+  const strict=comment=>exact(comment,[...commentKeys,...(own(comment,'authorUid')?['authorUid']:[]),...(own(comment,'replyTo')?['replyTo']:[]),...(own(comment,'mergedCommentV1')?['mergedCommentV1']:[])])&&(!own(comment,'authorUid')||requestId(comment.authorUid));
+  if(!sc||!tc||!sc.every(strict)||!tc.every(strict))return null;
+  const ss=commentStates(source,sc),ts=commentStates(target,tc);if(!ss||!ts)return null;
+  const comments=[...tc],byId=new Map(tc.map(comment=>[comment.id,comment]));
+  for(const original of sc){
+    const state=ss.get(original.id),previous=byId.get(original.id);
+    if(previous){
+      // Equal raw records are not equivalent when their event streams differ.
+      if(state.touched||ts.get(original.id)?.touched||!exact(previous,Object.keys(original))||Object.keys(original).some(k=>previous[k]!==original[k]))return null;
+      continue;
+    }
+    if(!state.touched){comments.push(original);continue;}
+    const snapshot={sourceTaskKey:original.mergedCommentV1?.sourceTaskKey??sourceKey,edited:state.edited,deleted:state.deleted};
+    if(snapshot.sourceTaskKey===targetKey)return null;
+    if(!state.deleted){
+      const reactions=Object.fromEntries([...state.reactions].filter(([,users])=>users.size).map(([reaction,users])=>[reaction,[...users].sort()]));
+      if(Object.keys(reactions).length)snapshot.reactions=reactions;
+    }
+    const comment={...effectiveComment(state),...(own(original,'replyTo')?{replyTo:original.replyTo}:{}),mergedCommentV1:snapshot};
+    if(!initialCommentState(comment))return null;
+    comments.push(comment);
+  }
+  const candidate={...target,comments};
+  if(comments.length>maxComments||!commentStates(candidate,reviewedThread(candidate)))return null;
+  return {comments,addedComments:comments.length-tc.length};
 }
 export function validTaskCommentThreadQueryV1(v){
   return exact(v,['taskKey','expectedRevision','offset'])&&key(v.taskKey,768)&&revision(v.expectedRevision)&&Number.isSafeInteger(v.offset)&&v.offset>=0&&v.offset<maxComments&&v.offset%taskCommentPageSizeV1===0;

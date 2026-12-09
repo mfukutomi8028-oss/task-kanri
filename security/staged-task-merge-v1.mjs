@@ -1,7 +1,7 @@
 // One reviewed room transaction: retain the archived source, append reviewed
 // content and move shared relations. Never copy private state or truncate data.
 import {createHash} from 'node:crypto';
-import {isDeepStrictEqual} from 'node:util';
+import {mergeTaskCommentThreadsV1} from './task-activity-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {readTaskArchiveStateV1} from './task-archive-wire-v1.mjs';
@@ -26,31 +26,16 @@ function actorName(room,trusted){
 function taskReady(task,id,revision,tasks){
   return record(task)&&(!own(task,'id')||task.id===id)&&task.revision===revision&&label(task.title,120)&&label(task.status,20)&&cleanText(task.description??'',2000)&&(!own(task,'duplicateOf')||task.duplicateOf==='')&&isExplicitNonrecurringTask(task,id,tasks)&&['updatedAt','completedAt'].every(k=>!own(task,k)||stamp(task[k]))&&(!own(task,'completedMemo')||cleanText(task.completedMemo,2000))&&(!own(task,'history')||dense(task.history,100000)&&task.history.every(record));
 }
-// Plain, unmutated threads only. The authenticated comment editor stores
-// mutations in task-specific history; blindly copying raw text would revive
-// deleted/edited content. Refuse those threads until event migration is proven.
-function plainComments(task){
-  const items=own(task,'comments')?task.comments:[];
-  if(!dense(items,200)||(task.history??[]).some(item=>own(item,'commentMutationV1')))return null;
-  const seen=new Set();
-  for(const c of items){
-    if(!exact(c,['id','text','author','type','createdAt',...(own(c??{},'authorUid')?['authorUid']:[]),...(own(c??{},'replyTo')?['replyTo']:[])])||!label(c.id,120)||new TextEncoder().encode(c.id).length>120||/[.#$/\[\]]/.test(c.id)||['constructor','prototype','__proto__'].includes(c.id)||seen.has(c.id)||!cleanText(c.text,2000)||!c.text.trim()||!label(c.author,64)||!['\u4f5c\u696d\u30e1\u30e2','\u696d\u8005\u56de\u7b54','\u78ba\u8a8d\u4f9d\u983c','\u7533\u3057\u9001\u308a'].includes(c.type)||!stamp(c.createdAt)||c.createdAt===0||own(c,'authorUid')&&!safeKey(c.authorUid)||own(c,'replyTo')&&c.replyTo!==''&&!seen.has(c.replyTo))return null;
-    seen.add(c.id);
-  }
-  return items;
-}
-function mergedContent(source,target){
-  const s=projectTaskCollectionsV1(source),t=projectTaskCollectionsV1(target),sc=plainComments(source),tc=plainComments(target);
-  if(!s||!t||!sc||!tc)return null;
+function mergedContent(source,target,sourceKey,targetKey){
+  const s=projectTaskCollectionsV1(source),t=projectTaskCollectionsV1(target),thread=mergeTaskCommentThreadsV1(source,target,sourceKey,targetKey);
+  if(!s||!t||!thread)return null;
   const src=source.description??'',dst=target.description??'',addsDescription=!!src.trim()&&!dst.includes(src.trim());
   const description=addsDescription?dst+(dst?'\n\n':'')+'---\n\u3010\u91cd\u8907\u30bf\u30b9\u30af\u300c'+source.title+'\u300d\u304b\u3089\u7d71\u5408\u3011\n'+src:dst;
   const tags=[...t.tags],tagSet=new Set(tags);for(const tag of s.tags)if(!tagSet.has(tag)){tags.push(tag);tagSet.add(tag);}
   const checklist=[...t.checklist],byId=new Map(checklist.map(v=>[v.id,v])),byText=new Set(checklist.map(v=>v.text.normalize('NFKC').trim()));
   for(const item of s.checklist){const text=item.text.normalize('NFKC').trim(),previous=byId.get(item.id);if(previous&&previous.text.normalize('NFKC').trim()!==text)return null;if(!byText.has(text)){checklist.push(item);byId.set(item.id,item);byText.add(text);}}
-  const comments=[...tc],commentIds=new Map(tc.map(c=>[c.id,c]));
-  for(const item of sc){const previous=commentIds.get(item.id);if(previous){if(!isDeepStrictEqual(previous,item))return null;}else{comments.push(item);commentIds.set(item.id,item);}}
-  if(!cleanText(description,2000)||!validTaskCollectionsV1({tags,checklist})||comments.length>200)return null;
-  return {description,tags,checklist,comments,addsDescription,addedTags:tags.length-t.tags.length,addedChecklist:checklist.length-t.checklist.length,addedComments:comments.length-tc.length};
+  if(!cleanText(description,2000)||!validTaskCollectionsV1({tags,checklist}))return null;
+  return {description,tags,checklist,...thread,addsDescription,addedTags:tags.length-t.tags.length,addedChecklist:checklist.length-t.checklist.length};
 }
 function prepare(room,query,trusted){
   if(!validTaskMergeQueryV1(query)||!actorName(room,trusted)||scanStagedRoom(room).status!=='ok')return null;
@@ -61,7 +46,7 @@ function prepare(room,query,trusted){
   const source=tasks[id],dest=tasks[target],{archives,duplicates}=state,{dependencies,relations}=graph;
   if(!taskReady(source,id,expectedRevision,tasks)||!taskReady(dest,target,expectedTargetRevision,tasks)||[id,target].some(k=>own(archives,k)||own(duplicates,k))||Object.values(duplicates).some(v=>v.targetId===id)||Object.keys(dependencies[id]??{}).length||Object.values(dependencies).some(row=>own(row,id)))return null;
   if(Object.keys(archives).length>=500||Object.keys(duplicates).length>=500)return null;
-  const content=mergedContent(source,dest);if(!content)return null;
+  const content=mergedContent(source,dest,id,target);if(!content)return null;
   const peers=new Set([...Object.keys(relations[id]??{}),...Object.keys(relations).filter(k=>own(relations[k],id))]);peers.delete(id);peers.delete(target);
   if(peers.size>2000||[...peers].some(k=>!own(tasks,k)||own(duplicates,k)))return null;
   const nextRelations={...relations};delete nextRelations[id];

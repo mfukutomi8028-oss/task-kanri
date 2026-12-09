@@ -766,7 +766,7 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
       entry.reviewed=Object.freeze({...result.review});entry.state='reviewed';
       ui.formalEditStatus.textContent='統合元と統合先、引き継ぎ内容を確認して実行してください。';renderEditor();ui.formalEditCancel.focus();return;
     }
-    entry.state='conflict';ui.formalEditStatus.textContent=result?.status==='unreviewed'?'安全に統合できる内容を確認できません。前提関係、繰り返し設定、編集・削除履歴のあるコメントや引き継ぎ件数を確認してください。':'最新の統合内容を確認できません。閉じて再読み込みしてください。';
+    entry.state='conflict';ui.formalEditStatus.textContent=result?.status==='unreviewed'?'安全に統合できる内容を確認できません。前提関係、繰り返し設定、未対応の旧形式コメント・同じIDの競合や引き継ぎ件数を確認してください。':'最新の統合内容を確認できません。閉じて再読み込みしてください。';
     if(['forbidden','unauthenticated'].includes(result?.status))void session.refresh({force:true});
     renderEditor();
   }
