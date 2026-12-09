@@ -165,6 +165,14 @@
                 <button id="formalTaskFollowup" type="button" class="secondary" disabled>フォローアップを作成</button>
                 <p class="hint">前提タスクは完了条件です。関連タスクは完了条件に影響しません。</p>
               </div>
+              <section id="formalTaskMergeActions" hidden aria-labelledby="formalTaskMergeHeading">
+                <h5 id="formalTaskMergeHeading">重複タスクの整理</h5>
+                <p class="hint">上で選択したタスクを統合元として保管し、内容を別のタスクへ引き継ぎます。</p>
+                <label for="formalTaskMergeTarget">統合先タスク（残すタスク）</label>
+                <select id="formalTaskMergeTarget" disabled></select>
+                <button id="formalTaskMergeOpen" type="button" class="secondary" disabled>統合内容を確認</button>
+                <p id="formalTaskMergeNotice" class="hint" role="status"></p>
+              </section>
             </div>
           </section>
           <h4>スケジュール</h4>
@@ -292,6 +300,12 @@
               <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
               <select id="formalEditTaskState" hidden disabled></select>
               <p id="formalTaskCompletionNotice" class="hint" role="status" hidden></p>
+              <section id="formalTaskMergeReview" hidden aria-labelledby="formalTaskMergeReviewHeading">
+                <h5 id="formalTaskMergeReviewHeading">引き継ぎ内容</h5>
+                <p id="formalTaskMergeDestination"></p>
+                <ul id="formalTaskMergeEffects" class="board-preview-list"></ul>
+                <p class="hint">統合元は完了・アーカイブし、削除しません。統合先の状態・担当者とスケジュール・個人設定は変更しません。統合解除機能はありません。</p>
+              </section>
               <div id="formalScheduleFields" hidden>
                 <p id="formalScheduleSummary"><span>現在の担当者：</span><span id="formalScheduleAssignee"></span> <span>現在の分類：</span><span id="formalScheduleCategory"></span></p>
                 <label id="formalScheduleAssigneeLabel" for="formalScheduleAssigneeChoice" hidden>担当者<select id="formalScheduleAssigneeChoice" required disabled></select></label>
