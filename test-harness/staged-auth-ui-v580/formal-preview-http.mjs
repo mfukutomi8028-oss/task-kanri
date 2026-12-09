@@ -41,6 +41,7 @@ const assets=new Map([
   ['/formal/formal-board-transport.mjs','formal-board-transport.mjs'],
   ['/formal/formal-knowledge-editor.mjs','formal-knowledge-editor.mjs'],
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
+  ['/formal/formal-personal-reminder-runtime-v1.mjs','formal-personal-reminder-runtime-v1.mjs'],
   ['/formal/formal-schedule-editor.mjs','formal-schedule-editor.mjs'],
   ['/formal/formal-task-detail-editor-v1.mjs','formal-task-detail-editor-v1.mjs'],
   ['/security/task-detail-fields-v1.mjs','../../security/task-detail-fields-v1.mjs'],

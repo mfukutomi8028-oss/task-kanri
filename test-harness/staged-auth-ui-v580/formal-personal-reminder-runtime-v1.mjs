@@ -1,5 +1,5 @@
 // One in-memory wakeup owner. The verified board remains the only data owner.
-import {validPersonalReminderBoardV1} from '../../security/personal-reminder-wire-v1.mjs';
+import {validPersonalReminderBoardV1,validPersonalReminderIntentV1,personalReminderAckV1} from '../../security/personal-reminder-wire-v1.mjs';
 const day=86400000,japan=32400000;
 const reminderKey=row=>JSON.stringify([row.id,row.at,row.updatedAt??null]);
 const cleanupKey=item=>JSON.stringify([item.taskKey,item.expectedTaskRevision,item.expected.at,item.expected.note,item.expected.updatedAt]);
@@ -57,4 +57,22 @@ export function createFormalPersonalReminderRuntimeV1({now,setTimer,clearTimer,g
     });
   }
   return Object.freeze({sync,suspend,reset});
+}
+
+// Use the same verified board transport as the manual editor. The runtime
+// grants one claim per reviewed baseline; the host supplies a live scope fence.
+export async function executeFormalReminderCleanupV1({items,ctx,claim,isCurrent,makeRequestId,writeBoard,onReconcile,onAuthorityLoss}){
+  let dispatched=false;
+  for(const item of items){
+    if(!isCurrent())return;
+    let requestId;try{requestId=makeRequestId();}catch{return;}
+    const command={kind:'reminder-completed-clear',requestId,taskKey:item.taskKey,expected:item.expected,expectedTaskRevision:item.expectedTaskRevision};
+    if(!validPersonalReminderIntentV1(command)||!isCurrent()||!claim(item))continue;
+    dispatched=true;
+    let result;try{result=await writeBoard(ctx.scope,'reminder-write',Object.freeze(command),isCurrent);}catch{result=null;}
+    if(!isCurrent())return;
+    if(['forbidden','unauthenticated'].includes(result?.status)){await onAuthorityLoss();return;}
+    if(!personalReminderAckV1(command,result))break;
+  }
+  if(dispatched&&isCurrent())await onReconcile();
 }

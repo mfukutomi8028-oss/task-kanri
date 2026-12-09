@@ -437,7 +437,7 @@ test('opt-in personal reminder API preserves private ownership, exact baseline a
   assert.deepEqual(f.state(),after);assert.deepEqual((await f.send('bob','read')).body.board.reminders,[]);
 });
 
-test('formal viewer can set and acknowledge an own reminder without shared edit access',async()=>{
+test('formal viewer can set, acknowledge and automatically clear an own completed reminder without shared edit access',async()=>{
   const {chromium,expect}=await import('@playwright/test'),f=fixture({reminders:true});
   const made=await f.send('alice','task-lifecycle',{kind:'create',requestId:'reminder-browser-task',title:'Reminder task',description:''});
   assert.equal(made.code,200);const id=made.body.taskKey;
@@ -465,13 +465,23 @@ test('formal viewer can set and acknowledge an own reminder without shared edit 
     assert.equal(f.state().personal.bob.reminders[id].at,Date.parse('2099-01-02T00:00:00.000Z'));
     assert.equal(f.state().personal.alice.reminders,undefined);
     await expect(el('formalReminderClear')).toBeEnabled();
-    const done=await f.send('alice','task-lifecycle',{kind:'status',requestId:'reminder-browser-done',taskKey:id,expectedRevision:1,status:'\u5b8c\u4e86',completedMemo:''});assert.equal(done.code,200);
-    await el('formalBoardReload').click();await expect(el('formalReminderSet')).toBeDisabled();await expect(el('formalReminderClear')).toBeEnabled();
+    await expect(el('formalReminderTodaySummary')).toContainText('確認時刻到来 0件');
     await el('formalReminderClear').click();await el('formalEditSave').click();
+    await expect.poll(()=>f.state().personal.bob.reminders?.[id]).toBeUndefined();
+    await expect(el('formalReminderSet')).toBeEnabled();
+    await el('formalReminderSet').click();await el('formalReminderAt').fill('2099-01-02T09:00');
+    await el('formalReminderNote').fill('Bob private reminder');await el('formalEditSave').click();
+    await expect(el('formalReminders')).toContainText('Bob private reminder');
+    const done=await f.send('alice','task-lifecycle',{kind:'status',requestId:'reminder-browser-done',taskKey:id,expectedRevision:1,status:'\u5b8c\u4e86',completedMemo:''});assert.equal(done.code,200);
+    await el('formalBoardReload').click();
+    await expect.poll(()=>f.state().personal.bob.reminders?.[id]).toBeUndefined();
+    await expect(el('formalReminderControls')).toBeVisible();
+    await expect(el('formalReminderSet')).toBeDisabled();await expect(el('formalReminderClear')).toBeDisabled();
     await expect(el('formalReminders')).not.toContainText('Bob private reminder');
     assert.equal(f.state().personal.bob.reminders,undefined);
     await page.evaluate(()=>window.syntheticSlice.dispose());await expect(el('privatePanel')).toBeHidden();
     await expect(el('formalReminderTaskSelect')).toHaveText('');await expect(el('formalReminderNote')).toHaveValue('');
+    await expect(el('formalReminderTodaySection')).toBeHidden();await expect(el('formalReminderToday')).toHaveText('');
     assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
   }finally{await browser.close();}
 });
