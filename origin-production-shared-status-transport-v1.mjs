@@ -1,3 +1,4 @@
+import {validTaskLinkIntentV1,taskLinkAckV1} from './security/task-link-wire-v1.mjs';
 import {validPersonalReminderIntentV1,personalReminderAckV1,validPersonalReminderBoardV1} from './security/personal-reminder-wire-v1.mjs';
 import {validTaskArchiveIntentV1,validTaskArchiveBoardV1,taskArchiveAckV1} from './security/task-archive-wire-v1.mjs';
 import {validRecurringBoardHintsV1} from './security/task-recurring-editor-model-v1.mjs';
@@ -191,6 +192,7 @@ const boardWrites=Object.freeze({
   'todo-write':{key:'todoId',shared:false,prefix:'formalTodo_'},
   'inbox-write':{key:'inboxId',shared:false},
   'reminder-write':{key:'taskKey',shared:false},
+  'task-link-write':{key:'taskKey',shared:true},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true}
@@ -203,6 +205,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='status-settings-write')return validPersonalStatusSettingsIntent(intent);
   if(route==='inbox-write')return validInboxStateIntentV1(intent);
   if(route==='reminder-write')return validPersonalReminderIntentV1(intent);
+  if(route==='task-link-write')return validTaskLinkIntentV1(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   if(route==='memo-write')return validBusinessMemoIntentV1(intent);
   if(route==='config-write')return validBoardConfigIntentV1(intent);
@@ -273,6 +276,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(responseStatus!==200||!recordBody(body)||![route==='task-edit'?'updated':'applied','already-applied'].includes(body.status))return uncertain();
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
   if(route==='reminder-write')return body.taskKey===expectedId?personalReminderAckV1(intent,body)??uncertain():uncertain();
+  if(route==='task-link-write')return body.taskKey===expectedId?taskLinkAckV1(intent,body)??uncertain():uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return body.taskKey===expectedId?taskArchiveAckV1(intent,body)??uncertain():uncertain();
   if(route==='task-lifecycle'&&intent.kind==='create-from-todo')return todoPromotionAckV1(intent,body,expectedId)??uncertain();

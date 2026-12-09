@@ -1,3 +1,5 @@
+import {planRoomTaskLinkV1} from './staged-task-link-v1.mjs';
+import {validTaskLinkIntentV1} from './task-link-wire-v1.mjs';
 import {validTaskArchiveIntentV1} from './task-archive-wire-v1.mjs';
 import {planRoomTaskArchiveV1} from './staged-task-archive-v1.mjs';
 import {validRecurringScopeIntentV1} from './task-recurring-scope-wire-v1.mjs';
@@ -324,6 +326,12 @@ export async function handleProductionRoomTaskActivityV1(request,service){
 export function handlePersonalStatusSettingsWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStatusSettingsIntent,plan:planPersonalStatusSettingsWrite,
     ack:(status,finalState,intent)=>({status,requestId:intent.requestId})});
+}
+export async function handleProductionRoomTaskLinkV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskLinkIntentV1,plan:planRoomTaskLinkV1,exactCommitEvidence:true,
+    terminalIntent:intent=>intent.linked===false,
+    ack:(status,result)=>({status,taskKey:result.taskKey,peerKey:result.peerKey,requestId:result.requestId,kind:result.kind,linked:result.linked})});
 }
 export async function handleProductionPersonalReminderWriteV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};

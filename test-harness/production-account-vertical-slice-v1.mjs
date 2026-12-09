@@ -16,7 +16,7 @@ const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture({admin=false,templates=false,recurrence=false,archive=false,reminders=false}={}){
+function fixture({admin=false,templates=false,recurrence=false,archive=false,reminders=false,taskLinks=false}={}){
   let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
@@ -31,7 +31,7 @@ function fixture({admin=false,templates=false,recurrence=false,archive=false,rem
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
   };
-  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive,enableBoardPersonalReminders:reminders});
+  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive,enableBoardPersonalReminders:reminders,enableBoardTaskLinks:taskLinks});
   async function dispatch(method,path,headers,body){const request=Readable.from(body?[Buffer.from(body)]:[]);Object.assign(request,{method,url:path,headers});let response;await handler(request,{writeHead(status,headers){response={status,headers};},end(body){response.body=body??'';}});assert.ok(response);return response;}
   async function send(uid,path,intent){const body=JSON.stringify({roomId,...(intent===undefined?{}:{intent})});const res=await dispatch('POST','/api/v1/board/'+path,{origin,authorization:'Bearer '+token(uid),'content-type':'application/json'},body);return {code:res.status,body:JSON.parse(res.body)};}
   return {dispatch,send,state:()=>copy(room),transactions:()=>transactions};
@@ -484,4 +484,34 @@ test('formal viewer can set, acknowledge and automatically clear an own complete
     await expect(el('formalReminderTodaySection')).toBeHidden();await expect(el('formalReminderToday')).toHaveText('');
     assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
   }finally{await browser.close();}
+});
+
+test('opt-in shared task links reject cycles, viewers, stale pairs and pending prerequisite completion',async()=>{
+  const off=fixture(),f=fixture({taskLinks:true});
+  const make=async(f,requestId)=>{const result=await f.send('alice','task-lifecycle',{kind:'create',requestId,title:'Task '+requestId,description:''});assert.equal(result.code,200);return result.body.taskKey;};
+  const a=await make(f,'link-a'),b=await make(f,'link-b'),c=await make(f,'link-c');
+  const command={kind:'prerequisite',requestId:'link-set',taskKey:a,peerKey:b,expectedRevision:1,expected:{forward:false,reverse:false},linked:true};
+  assert.equal((await off.send('alice','task-link-write',command)).code,404);
+  assert.equal((await f.send('bob','task-link-write',command)).code,403);
+  assert.equal((await f.send('alice','task-link-write',{...command,uid:'bob'})).code,400);
+  const ack={status:'applied',taskKey:a,peerKey:b,requestId:'link-set',kind:'prerequisite',linked:true};
+  assert.deepEqual(await f.send('alice','task-link-write',command),{code:200,body:ack});
+  assert.equal(f.state().internal.workflowV148Rest.dependencies[a][b],true);
+  assert.equal(f.state().shared.tasks[a].revision,1);
+  assert.equal((await f.send('alice','task-link-write',{...command,requestId:'link-cycle',taskKey:b,peerKey:a,expected:{forward:false,reverse:true}})).code,409);
+  assert.equal((await f.send('alice','task-link-write',{...command,requestId:'link-stale'})).code,409);
+  const complete=(taskKey,requestId)=>({kind:'status',taskKey,requestId,expectedRevision:1,status:'\u5b8c\u4e86',completedMemo:''});
+  const before=f.state();
+  assert.equal((await f.send('alice','task-lifecycle',complete(a,'link-blocked'))).code,409);assert.deepEqual(f.state(),before);
+  const bulk={kind:'bulk-status',requestId:'link-bulk',status:'\u5b8c\u4e86',items:[{taskKey:b,expectedRevision:1,expectedStatus:'\u672a\u7740\u624b'},{taskKey:a,expectedRevision:1,expectedStatus:'\u672a\u7740\u624b'}]};
+  assert.equal((await f.send('alice','task-lifecycle',bulk)).code,409);assert.deepEqual(f.state(),before);
+  assert.equal((await f.send('alice','task-lifecycle',complete(b,'link-complete-peer'))).code,200);
+  assert.equal((await f.send('alice','task-lifecycle',complete(a,'link-complete-source'))).code,200);
+  const related={kind:'related',requestId:'link-related',taskKey:a,peerKey:c,expectedRevision:2,expected:{forward:false,reverse:false},linked:true};
+  assert.equal((await f.send('alice','task-link-write',related)).code,200);
+  assert.equal(f.state().internal.workflowV148Rest.relations[a][c],true);assert.equal(f.state().internal.workflowV148Rest.relations[c][a],true);
+  const remove={...related,requestId:'link-remove',linked:false,expected:{forward:true,reverse:true}};
+  assert.equal((await f.send('alice','task-link-write',remove)).code,200);
+  const final=f.state();assert.equal(final.internal.workflowV148Rest.relations,undefined);
+  assert.equal((await f.send('alice','task-link-write',related)).body.status,'already-applied');assert.deepEqual(f.state(),final);
 });

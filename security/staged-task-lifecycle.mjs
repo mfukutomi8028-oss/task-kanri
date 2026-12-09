@@ -1,3 +1,4 @@
+import {reviewTaskCompletionLinksV1} from './task-link-wire-v1.mjs';
 import {readRecurringLifecycleModeV1} from './task-recurring-removal-ledgers-v1.mjs';
 import {validRecurringTaskEditorHintV1} from './task-recurring-editor-model-v1.mjs';
 import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
@@ -27,6 +28,11 @@ import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verif
 
 const statuses=new Set(stagedTaskDefaultStatuses);
 const completed='完了';
+function prerequisiteCompletionIssue(room,id,status){
+  if(status!==completed)return null;
+  const links=reviewTaskCompletionLinksV1(room,id);
+  return !links?'unreviewed-prerequisites':links.blockers.length?'prerequisites-incomplete':null;
+}
 const compositeKind='create-from-schedule';
 const fields=Object.freeze({[compositeKind]:['kind','requestId','scheduleId','expectedScheduleRevision','values'],create:['kind','requestId','title','description'],status:['kind','requestId','taskKey','expectedRevision','status','completedMemo'],delete:['kind','requestId','taskKey','expectedRevision']});
 const revision=value=>Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER;
@@ -441,6 +447,7 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null,detailedCreate=
         if(!reviewableStatusSource(before,id,tasks))return deny('unreviewed-task');
         const issue=reviewStagedTaskStatusTransition(room,uid,before.status,intent.status);
         if(issue)return deny(issue);
+        const prerequisiteIssue=prerequisiteCompletionIssue(room,id,intent.status);if(prerequisiteIssue)return deny(prerequisiteIssue);
       }else if(!standalone(before,id))return deny('unreviewed-task');
       if(kind==='delete'){
         if(!createdHere(allWrites,id,room))return deny('unreviewed-task');
@@ -505,6 +512,9 @@ export function planRoomTaskBulkStatusV1(room,intent,trusted){
       const row=own(tasks,item.taskKey)?tasks[item.taskKey]:null;
       if(!row||own(tombstones,item.taskKey)||row.revision!==item.expectedRevision||projectStagedTaskLifecycleStatus(row,item.taskKey,tasks,{includeCustom:true})!==item.expectedStatus)return deny('stale-or-unreviewed-task');
     }
+    // Bulk completion reviews the original snapshot, not earlier staged children.
+    // A selection cannot implicitly complete its own pending prerequisites.
+    for(const item of changed){const issue=prerequisiteCompletionIssue(room,item.taskKey,status);if(issue)return deny(issue);}
     let next=room;
     const evidence=[],rowDigests=[];
     for(const item of changed){
@@ -569,6 +579,7 @@ function planRecurringStatus(room,intent,trusted,afterRemoval){
     if(before.history.some(event=>event?.id===stagedTaskHistoryId(uid,requestId)))return deny('request-id-reused');
     const issue=reviewStagedTaskStatusTransition(room,uid,before.status,status);
     if(issue)return deny(issue);
+    const prerequisiteIssue=prerequisiteCompletionIssue(room,id,status);if(prerequisiteIssue)return deny(prerequisiteIssue);
     const after=buildStagedTaskStatusRow(before,{taskKey:id,expectedRevision,status,completedMemo,uid,requestId,author,now});
     if(!after)return deny('unreviewed-task');
     const generation=(afterRemoval==='repeated'?prepareRecurringTaskGenerationAfterRepeatedMiddleRemovalV1:afterRemoval==='root'?prepareRecurringTaskGenerationAfterRootRemovalV1:afterRemoval==='tail'?prepareRecurringTaskGenerationAfterTailSkipV1:afterRemoval==='stopped'?prepareRecurringTaskGenerationAfterStopV1:afterRemoval?prepareRecurringTaskGenerationAfterMiddleRemovalV1:prepareRecurringTaskGenerationV1)(room,id,after,{uid,roomId,requestId,author,now});
