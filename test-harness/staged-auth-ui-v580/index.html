@@ -142,6 +142,30 @@
             <p class="hint">タスクや履歴を削除せずに保管しています。通常のアーカイブは復元できます。</p>
             <ul id="formalArchivedTasks" class="board-preview-list"></ul>
           </details>
+          <section id="formalTaskLinksSection" hidden aria-labelledby="formalTaskLinksHeading">
+            <h4 id="formalTaskLinksHeading">前提・関連タスク</h4>
+            <p id="formalTaskLinksNotice" class="hint" role="status"></p>
+            <div id="formalTaskLinksBody" hidden>
+              <label for="formalTaskLinkSource">対象タスク</label>
+              <select id="formalTaskLinkSource" disabled></select>
+              <p id="formalTaskLinkCompletion" class="hint"></p>
+              <h5>前提タスク</h5>
+              <ul id="formalTaskPrerequisites" class="board-preview-list"></ul>
+              <h5>関連タスク</h5>
+              <ul id="formalTaskRelations" class="board-preview-list"></ul>
+              <div id="formalTaskLinkActions" hidden>
+                <label for="formalTaskLinkKind">関係の種類</label>
+                <select id="formalTaskLinkKind" disabled>
+                  <option value="prerequisite">前提タスク</option>
+                  <option value="related">関連タスク</option>
+                </select>
+                <label for="formalTaskLinkPeer">追加するタスク</label>
+                <select id="formalTaskLinkPeer" disabled></select>
+                <button id="formalTaskLinkAdd" type="button" class="secondary" disabled>追加・関連付けを修復</button>
+                <p class="hint">前提タスクは完了条件です。関連タスクは完了条件に影響しません。</p>
+              </div>
+            </div>
+          </section>
           <h4>スケジュール</h4>
           <ul id="formalSchedules" class="board-preview-list"></ul>
           <h4>ナレッジ</h4>
@@ -266,6 +290,7 @@
               <input id="formalEditText" required maxlength="120" disabled>
               <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
               <select id="formalEditTaskState" hidden disabled></select>
+              <p id="formalTaskCompletionNotice" class="hint" role="status" hidden></p>
               <div id="formalScheduleFields" hidden>
                 <p id="formalScheduleSummary"><span>現在の担当者：</span><span id="formalScheduleAssignee"></span> <span>現在の分類：</span><span id="formalScheduleCategory"></span></p>
                 <label id="formalScheduleAssigneeLabel" for="formalScheduleAssigneeChoice" hidden>担当者<select id="formalScheduleAssigneeChoice" required disabled></select></label>
