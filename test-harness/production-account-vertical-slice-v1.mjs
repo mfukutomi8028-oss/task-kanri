@@ -488,6 +488,7 @@ test('formal viewer can set, acknowledge and automatically clear an own complete
 
 test('opt-in shared task links reject cycles, viewers, stale pairs and pending prerequisite completion',async()=>{
   const off=fixture(),f=fixture({taskLinks:true});
+  const offRead=await off.send('alice','read');assert.equal(offRead.code,200);assert.equal(Object.hasOwn(offRead.body.board,'taskLinks'),false);
   const make=async(f,requestId)=>{const result=await f.send('alice','task-lifecycle',{kind:'create',requestId,title:'Task '+requestId,description:''});assert.equal(result.code,200);return result.body.taskKey;};
   const a=await make(f,'link-a'),b=await make(f,'link-b'),c=await make(f,'link-c');
   const command={kind:'prerequisite',requestId:'link-set',taskKey:a,peerKey:b,expectedRevision:1,expected:{forward:false,reverse:false},linked:true};
@@ -498,6 +499,8 @@ test('opt-in shared task links reject cycles, viewers, stale pairs and pending p
   assert.deepEqual(await f.send('alice','task-link-write',command),{code:200,body:ack});
   assert.equal(f.state().internal.workflowV148Rest.dependencies[a][b],true);
   assert.equal(f.state().shared.tasks[a].revision,1);
+  const read=await f.send('bob','read');assert.equal(read.code,200);assert.deepEqual(read.body.board.taskLinks.find(row=>row.taskKey===a),{taskKey:a,completed:false,canBePrerequisite:true,canBeRelated:true,prerequisites:[{taskKey:b,reverse:false}],related:[]});
+  assert.equal(read.body.board.taskLinks.find(row=>row.taskKey===b).prerequisites.length,0);
   assert.equal((await f.send('alice','task-link-write',{...command,requestId:'link-cycle',taskKey:b,peerKey:a,expected:{forward:false,reverse:true}})).code,409);
   assert.equal((await f.send('alice','task-link-write',{...command,requestId:'link-stale'})).code,409);
   const complete=(taskKey,requestId)=>({kind:'status',taskKey,requestId,expectedRevision:1,status:'\u5b8c\u4e86',completedMemo:''});
@@ -510,6 +513,7 @@ test('opt-in shared task links reject cycles, viewers, stale pairs and pending p
   const related={kind:'related',requestId:'link-related',taskKey:a,peerKey:c,expectedRevision:2,expected:{forward:false,reverse:false},linked:true};
   assert.equal((await f.send('alice','task-link-write',related)).code,200);
   assert.equal(f.state().internal.workflowV148Rest.relations[a][c],true);assert.equal(f.state().internal.workflowV148Rest.relations[c][a],true);
+  const links=(await f.send('bob','read')).body.board.taskLinks;assert.deepEqual(links.find(row=>row.taskKey===a).related,[{taskKey:c,forward:true,reverse:true}]);assert.deepEqual(links.find(row=>row.taskKey===c).related,[{taskKey:a,forward:true,reverse:true}]);
   const remove={...related,requestId:'link-remove',linked:false,expected:{forward:true,reverse:true}};
   assert.equal((await f.send('alice','task-link-write',remove)).code,200);
   const final=f.state();assert.equal(final.internal.workflowV148Rest.relations,undefined);

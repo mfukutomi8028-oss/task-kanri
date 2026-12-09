@@ -363,7 +363,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     }
 
     if(boardOperation){
-      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive,reminderAvailable:enableBoardPersonalReminders});
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive,reminderAvailable:enableBoardPersonalReminders,taskLinksAvailable:enableBoardTaskLinks});
       send(response,result.code,result.body,origin);
       return true;
     }

@@ -1,3 +1,4 @@
+import {validTaskLinkBoardV1} from './security/task-link-board-v1.mjs';
 import {validTaskLinkIntentV1,taskLinkAckV1} from './security/task-link-wire-v1.mjs';
 import {validPersonalReminderIntentV1,personalReminderAckV1,validPersonalReminderBoardV1} from './security/personal-reminder-wire-v1.mjs';
 import {validTaskArchiveIntentV1,validTaskArchiveBoardV1,taskArchiveAckV1} from './security/task-archive-wire-v1.mjs';
@@ -113,8 +114,8 @@ function validBoardRow(key,row,scope){
   }
 }
 function validBoard(board,scope){
-  const hints=['inboxArchive','taskArchives','personalReminderTaskIds','personalReminderCompletedTaskIds','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
-  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||!validTaskArchiveBoardV1(board)||
+  const hints=['inboxArchive','taskArchives','taskLinks','personalReminderTaskIds','personalReminderCompletedTaskIds','knowledgePreviewAvailable','taskRecurrenceAvailable','taskCreationDetailsAvailable','businessMemoWriteAvailable','boardConfig','taskTemplates','stickyCanvasOrder','todoReorderAvailable','todoDropAvailable','todoCompletedReorderDay','todoCompletedDropAvailable'];
+  if(!shape(board,[...scopeKeys,...boardCollections],hints)||!sameScope(board,scope)||!validRecurringBoardHintsV1(board,scope)||!validTaskArchiveBoardV1(board)||!validTaskLinkBoardV1(board)||
     !boardCollections.every(key=>list(board[key],key==='stickyNotes'?200:500,row=>validBoardRow(key,row,scope))&&
       new Set(board[key].map(row=>row.id)).size===board[key].length))return false;
   if((Object.hasOwn(board,'personalReminderTaskIds')||Object.hasOwn(board,'personalReminderCompletedTaskIds')||board.reminders.some(row=>Object.hasOwn(row,'updatedAt')))&&!validPersonalReminderBoardV1(board))return false;
