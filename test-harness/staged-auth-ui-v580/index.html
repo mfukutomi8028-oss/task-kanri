@@ -131,6 +131,27 @@
           </div>
           <p id="formalBoardStatus" class="hint" role="status"></p>
           <h4>&#20849;&#26377;&#12479;&#12473;&#12463;</h4>
+          <section id="formalTaskFilterControls" hidden aria-label="タスクの検索と絞り込み">
+            <label for="formalTaskSearch">タスク検索</label>
+            <input id="formalTaskSearch" type="search" maxlength="200" autocomplete="off" placeholder="タイトル・本文・タグなど" disabled>
+            <details id="formalTaskFilterAdvanced">
+              <summary>詳細な絞り込み</summary>
+              <label for="formalTaskFilterStatus">状態</label>
+              <select id="formalTaskFilterStatus" disabled></select>
+              <label for="formalTaskFilterAssignee">担当者</label>
+              <select id="formalTaskFilterAssignee" disabled></select>
+              <label for="formalTaskFilterCategory">分類</label>
+              <select id="formalTaskFilterCategory" disabled></select>
+              <label for="formalTaskFilterPriority">優先度</label>
+              <select id="formalTaskFilterPriority" disabled></select>
+              <label for="formalTaskFilterDate">期限</label>
+              <select id="formalTaskFilterDate" disabled></select>
+              <label><input id="formalTaskFilterPinned" type="checkbox" disabled> 固定タスクのみ</label>
+              <p class="hint">取得済みの情報が対象です。条件に必要な情報がないタスクは該当扱いしません。コメントは取得済みの最新分のみ、アーカイブは別枠です。</p>
+            </details>
+            <button id="formalTaskFilterReset" type="button" class="text-button" disabled>絞り込み解除</button>
+            <p id="formalTaskFilterSummary" class="hint" role="status"></p>
+          </section>
           <div id="formalTaskSortControls" hidden>
             <label for="formalTaskSort">表示順</label>
             <select id="formalTaskSort" disabled>
