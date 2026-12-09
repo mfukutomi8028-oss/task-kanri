@@ -131,6 +131,17 @@
           </div>
           <p id="formalBoardStatus" class="hint" role="status"></p>
           <h4>&#20849;&#26377;&#12479;&#12473;&#12463;</h4>
+          <div id="formalTaskSortControls" hidden>
+            <label for="formalTaskSort">表示順</label>
+            <select id="formalTaskSort" disabled>
+              <option value="smart">おすすめ順</option>
+              <option value="due">期限が近い順</option>
+              <option value="updated">更新日時（新しい順）</option>
+              <option value="priority">優先度順</option>
+            </select>
+            <button id="formalTaskSortImport" type="button" class="text-button" hidden disabled>旧版の表示順を引き継ぐ</button>
+            <p id="formalTaskSortStatus" class="hint" role="status"></p>
+          </div>
           <div id="formalTaskFavoriteControls" hidden>
             <label><input id="formalTaskFavoriteOnly" type="checkbox" disabled> お気に入りのみ表示</label>
             <p id="formalTaskFavoriteStatus" class="hint" role="status"></p>

@@ -284,7 +284,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,enableBoardPersonalReminders=false,enableBoardTaskLinks=false,enableBoardTaskMerge=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,enableBoardPersonalReminders=false,enableBoardTaskLinks=false,enableBoardTaskMerge=false,enableBoardTaskSort=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -304,6 +304,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
   if(typeof enableBoardPersonalReminders!=='boolean'||(enableBoardPersonalReminders&&!enableBoardWrites))throw new TypeError('Personal reminders require explicitly enabled board reads and writes');
   if(typeof enableBoardTaskLinks!=='boolean'||(enableBoardTaskLinks&&!enableBoardTaskDetails))throw new TypeError('Task links require explicitly enabled task details');
   if(typeof enableBoardTaskMerge!=='boolean'||(enableBoardTaskMerge&&(!enableBoardTaskLinks||!enableBoardTaskArchive||!enableBoardReviews||!enableBoardWrites)))throw new TypeError('Task merge requires explicitly enabled links, archive, reviews and writes');
+  if(typeof enableBoardTaskSort!=='boolean')throw new TypeError('Invalid task sort opt-in');
   const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskArchive,enableBoardPersonalReminders,enableBoardTaskLinks,enableBoardTaskMerge):null;
   const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskMerge):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
@@ -372,7 +373,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     }
 
     if(boardOperation){
-      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive,reminderAvailable:enableBoardPersonalReminders,taskLinksAvailable:enableBoardTaskLinks});
+      const result=await handleProductionBoardReadV1(boardOperation,{authorizationHeader,roomId:body.roomId},service,{knowledgeAvailable:enableBoardKnowledge,taskDetailsAvailable:enableBoardTaskDetails,recurrenceAvailable:enableBoardRecurrence,archiveAvailable:enableBoardTaskArchive,reminderAvailable:enableBoardPersonalReminders,taskLinksAvailable:enableBoardTaskLinks,taskSortAvailable:enableBoardTaskSort});
       send(response,result.code,result.body,origin);
       return true;
     }
