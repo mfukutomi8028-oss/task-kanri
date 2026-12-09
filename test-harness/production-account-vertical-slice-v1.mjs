@@ -16,7 +16,7 @@ const origin='https://board.example.invalid',api='https://api.example.invalid';
 const project='example-board',roomId='room-a';
 const prefix='/test-harness/staged-auth-ui-v580/';
 const token=uid=>'synthetic-token-'+uid+'-123456789';
-function fixture({admin=false,templates=false,recurrence=false,archive=false,reminders=false,taskLinks=false}={}){
+function fixture({admin=false,templates=false,recurrence=false,archive=false,reminders=false,taskLinks=false,taskMerge=false}={}){
   let room={access:{members:{alice:admin?'admin':'editor',bob:'viewer'}},internal:{identities:{alice:{approved:true,displayName:'Alice'},bob:{approved:true,displayName:'Bob'}},meta:{users:['Alice','Bob'],categories:['IT']}},shared:{},personal:{alice:{todos:{ownA:{id:'ownA',ownerUid:'alice',text:'Alice only',memo:'',completed:false,revision:1,order:1}}},bob:{todos:{ownB:{id:'ownB',ownerUid:'bob',text:'Bob only',memo:'',completed:false,revision:1,order:1}}}}};
   const copy=v=>structuredClone(v);
   let transactions=0;
@@ -31,7 +31,7 @@ function fixture({admin=false,templates=false,recurrence=false,archive=false,rem
     async readRoom(id){assert.equal(id,roomId);return copy(room);},
     async transactRoom(id,update){assert.equal(id,roomId);transactions++;const next=update(copy(room));if(next!==undefined)room=copy(next);return {committed:next!==undefined,snapshot:{val:()=>copy(room)}};}
   };
-  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive,enableBoardPersonalReminders:reminders,enableBoardTaskLinks:taskLinks});
+  const handler=createProductionSharedStatusHttpHandlerV1({service,allowedOrigins:[origin],enableBoardReads:true,enableBoardWrites:true,enableBoardReviews:true,enableBoardTaskDetails:true,enableBoardRecurrence:recurrence,enableBoardTaskArchive:archive,enableBoardPersonalReminders:reminders,enableBoardTaskLinks:taskLinks,enableBoardTaskMerge:taskMerge});
   async function dispatch(method,path,headers,body){const request=Readable.from(body?[Buffer.from(body)]:[]);Object.assign(request,{method,url:path,headers});let response;await handler(request,{writeHead(status,headers){response={status,headers};},end(body){response.body=body??'';}});assert.ok(response);return response;}
   async function send(uid,path,intent){const body=JSON.stringify({roomId,...(intent===undefined?{}:{intent})});const res=await dispatch('POST','/api/v1/board/'+path,{origin,authorization:'Bearer '+token(uid),'content-type':'application/json'},body);return {code:res.status,body:JSON.parse(res.body)};}
   return {dispatch,send,state:()=>copy(room),transactions:()=>transactions};
@@ -541,4 +541,30 @@ test('opt-in follow-up creates the task and its symmetric relationship atomicall
   assert.equal((await f.send('alice','task-link-write',unlink)).code,200);
   const after=f.state();assert.equal(after.internal.workflowV148Rest?.relations,undefined);
   assert.equal((await f.send('alice','task-lifecycle',command)).body.status,'already-applied');assert.deepEqual(f.state(),after);
+});
+
+test('opt-in duplicate merge review and write use the same scoped atomic candidate',async()=>{
+  const off=fixture(),f=fixture({taskLinks:true,archive:true,taskMerge:true});
+  const make=async(requestId,description)=>{const result=await f.send('alice','task-lifecycle',{kind:'create',requestId,title:requestId,description});assert.equal(result.code,200);return result.body.taskKey;};
+  const a=await make('merge-source','source note'),b=await make('merge-target','target note'),c=await make('merge-peer','');
+  const query={taskKey:a,targetKey:b,expectedRevision:1,expectedTargetRevision:1};
+  assert.equal((await off.send('alice','task-merge-review',query)).code,404);
+  assert.equal((await f.send('bob','task-merge-review',query)).code,403);
+  assert.equal((await f.send('alice','task-link-write',{kind:'related',requestId:'merge-peer-link',taskKey:a,peerKey:c,expectedRevision:1,expected:{forward:false,reverse:false},linked:true})).code,200);
+  const before=f.state(),count=f.transactions(),review=await f.send('alice','task-merge-review',query);
+  assert.equal(review.code,200);assert.equal(review.body.review.movedRelations,1);assert.equal(review.body.review.addsDescription,true);
+  assert.equal(f.transactions(),count);assert.deepEqual(f.state(),before);
+  const cmd={...query,kind:'task-merge',requestId:'merge-commit',approval:review.body.review.approval};
+  assert.equal((await off.send('alice','task-merge-write',cmd)).code,404);
+  assert.equal((await f.send('bob','task-merge-write',cmd)).code,403);
+  assert.equal((await f.send('alice','task-merge-write',{...cmd,approval:'0'.repeat(64)})).code,409);
+  assert.deepEqual(f.state(),before);
+  const result=await f.send('alice','task-merge-write',cmd);
+  assert.deepEqual(result,{code:200,body:{status:'applied',taskKey:a,targetKey:b,revision:2,targetRevision:2,requestId:'merge-commit'}});
+  const saved=f.state();assert.equal(saved.shared.tasks[a].status,'\u5b8c\u4e86');assert.equal(saved.shared.tasks[a].description,'source note');assert.match(saved.shared.tasks[b].description,/source note/);
+  assert.equal(saved.internal.workflowV152Rest.duplicates[a].targetId,b);assert.equal(saved.internal.workflowV152Rest.archives[a].reason,'duplicate');
+  assert.equal(saved.internal.workflowV148Rest.relations[b][c],true);assert.equal(saved.internal.workflowV148Rest.relations[c][b],true);assert.equal(saved.internal.workflowV148Rest.relations[a],undefined);
+  assert.deepEqual(saved.personal,before.personal);
+  assert.equal((await f.send('alice','task-merge-write',cmd)).body.status,'already-applied');assert.deepEqual(f.state(),saved);
+  const read=await f.send('bob','read');assert.equal(read.code,200);assert.equal(read.body.board.taskArchives.find(row=>row.id===a).duplicateTargetId,b);
 });

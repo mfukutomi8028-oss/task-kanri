@@ -1,3 +1,4 @@
+import {taskMergeAckV1} from './task-merge-wire-v1.mjs';
 import {taskFollowupAckV1} from './task-followup-wire-v1.mjs';
 import {taskLinkAckV1} from './task-link-wire-v1.mjs';
 import {personalReminderAckV1} from './personal-reminder-wire-v1.mjs';
@@ -21,6 +22,7 @@ const operations=Object.freeze({
   'inbox-write':{key:'inboxId',shared:false},
   'reminder-write':{key:'taskKey',shared:false},
   'task-link-write':{key:'taskKey',shared:true},
+  'task-merge-write':{key:'taskKey',shared:true},
   'sticky-write':{key:'noteId',shared:false,createPrefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true},
@@ -59,6 +61,7 @@ export function projectBoardWriteAckV1(operation,intent,result,scope){
   if(![operation==='task-edit'?'updated':'applied','already-applied'].includes(status))return null;
   if(operation==='reminder-write')return personalReminderAckV1(intent,result);
   if(operation==='task-link-write')return taskLinkAckV1(intent,result);
+  if(operation==='task-merge-write')return taskMergeAckV1(intent,result);
   if(operation==='status-settings-write')return exact(result,['status','requestId'])&&result.requestId===intent.requestId?{status,requestId:intent.requestId}:null;
   if(operation==='knowledge-write'){
     if(!safeKey(scope.roomId))return null;

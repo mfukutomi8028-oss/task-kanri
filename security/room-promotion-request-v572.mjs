@@ -1,3 +1,5 @@
+import {validTaskMergeIntentV1} from './task-merge-wire-v1.mjs';
+import {planRoomTaskMergeV1} from './staged-task-merge-v1.mjs';
 import {planRoomTaskFollowupV1} from './staged-task-followup-v1.mjs';
 import {validTaskFollowupIntentV1} from './task-followup-wire-v1.mjs';
 import {planRoomTaskLinkV1} from './staged-task-link-v1.mjs';
@@ -366,6 +368,11 @@ export async function handleProductionRoomDetailedTaskCreationV1(request,service
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
 
+export async function handleProductionRoomTaskMergeV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskMergeIntentV1,plan:planRoomTaskMergeV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,targetKey:result.targetKey,revision:result.revision,targetRevision:result.targetRevision,requestId:result.requestId})});
+}
 export async function handleProductionRoomTaskArchiveV1(request,service){
   if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
   return handleStagedRoomWrite(request,service,{validIntent:validTaskArchiveIntentV1,plan:planRoomTaskArchiveV1,exactCommitEvidence:true,

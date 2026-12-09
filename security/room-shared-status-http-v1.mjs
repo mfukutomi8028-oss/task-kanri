@@ -1,3 +1,6 @@
+import {validTaskMergeQueryV1,validTaskMergeIntentV1} from './task-merge-wire-v1.mjs';
+import {reviewTaskMergeV1} from './staged-task-merge-v1.mjs';
+import {handleProductionRoomTaskMergeV1} from './room-promotion-request-v572.mjs';
 import {validTaskFollowupIntentV1} from './task-followup-wire-v1.mjs';
 import {handleProductionRoomTaskFollowupV1} from './room-promotion-request-v572.mjs';
 import {validTaskLinkIntentV1} from './task-link-wire-v1.mjs';
@@ -60,7 +63,7 @@ const knowledgeOperations=new Set(['knowledge-detail','knowledge-write','task-de
 // The exact existing planner functions own review semantics. Options and
 // overlaps only read reviewed metadata/shared leaves; deletion checks alone
 // receive a bounded server-side room snapshot.
-function createBoardReviewer(service,enableKnowledge,enableTaskDetails,enableRecurrence){
+function createBoardReviewer(service,enableKnowledge,enableTaskDetails,enableRecurrence,enableTaskMerge){
   const validScheduleDelete=intent=>validStagedScheduleIntent(intent)&&intent.kind==='delete';
   const validTaskDelete=intent=>validStagedTaskLifecycleIntent(intent)&&intent.kind==='delete'&&!Object.hasOwn(intent,'scheduleUnlinkApproval');
   const checkedRoom=async scope=>{
@@ -93,6 +96,7 @@ function createBoardReviewer(service,enableKnowledge,enableTaskDetails,enableRec
       }},
       'schedule-delete-review':{validate:validScheduleDelete,review:async(intent,scope)=>reviewStagedScheduleDeletion(await checkedRoom(scope),intent,scope)},
       'task-delete-review':{validate:validTaskDelete,review:async(intent,scope)=>reviewStagedTaskDeletion(await checkedRoom(scope),intent,scope)},
+      ...(enableTaskMerge?{'task-merge-review':{validate:validTaskMergeQueryV1,review:async(intent,scope)=>reviewTaskMergeV1(await checkedRoom(scope),intent,{...scope,now:service.now()})??{status:'unreviewed'}}}:{}),
       ...(enableRecurrence?{'task-recurring-review':{
         validate:intent=>validRecurringScopeIntentV1(intent),
         review:async(intent,scope)=>{
@@ -135,6 +139,7 @@ const boardWritePaths=new Map([
   ['/api/v1/board/inbox-write','inbox-write'],
   ['/api/v1/board/reminder-write','reminder-write'],
   ['/api/v1/board/task-link-write','task-link-write'],
+  ['/api/v1/board/task-merge-write','task-merge-write'],
   ['/api/v1/board/sticky-write','sticky-write'],
   ['/api/v1/board/status-settings-write','status-settings-write'],
   ['/api/v1/board/knowledge-write','knowledge-write'],
@@ -143,7 +148,7 @@ const boardWritePaths=new Map([
 // Bind the already reviewed validators and transaction handlers at the trusted
 // host boundary. No generic planner, UID, role or database path is selectable
 // from a browser request.
-function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecurrence,enableArchive,enableReminders,enableTaskLinks){
+function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecurrence,enableArchive,enableReminders,enableTaskLinks,enableTaskMerge){
   const bind=(validate,writer)=>({validate,write:request=>writer(request,service)});
   return createProductionBoardWriteGatewayV1({
     inspect:request=>inspectApprovedAccount(request,service),
@@ -157,6 +162,7 @@ function createBoardWriter(service,enableKnowledge,enableTaskDetails,enableRecur
       'todo-write':bind(validPersonalTodoIntent,handlePersonalTodoWrite),
       ...(enableReminders?{'reminder-write':bind(validPersonalReminderIntentV1,handleProductionPersonalReminderWriteV1)}:{}),
       ...(enableTaskLinks?{'task-link-write':bind(validTaskLinkIntentV1,handleProductionRoomTaskLinkV1)}:{}),
+      ...(enableTaskMerge?{'task-merge-write':bind(validTaskMergeIntentV1,handleProductionRoomTaskMergeV1)}:{}),
       ...(enableTaskDetails?{'inbox-write':bind(validInboxStateIntentV1,handleProductionPersonalInboxWriteV1),'memo-write':bind(validBusinessMemoIntentV1,handleProductionRoomBusinessMemoWriteV1),...(typeof service.readBoardConfig==='function'?{'config-write':bind(validBoardConfigIntentV1,handleProductionRoomBoardConfigWriteV1)}:{}),...(typeof service.readTaskTemplates==='function'?{'template-write':bind(validTaskTemplateIntentV1,handleProductionRoomTaskTemplateWriteV1)}:{})}:{}),
       'sticky-write':bind(validPersonalStickyIntent,handlePersonalStickyWrite),
       'status-settings-write':bind(validPersonalStatusSettingsIntent,handlePersonalStatusSettingsWrite),
@@ -278,7 +284,7 @@ function validProductionService(service){
  * Create a Node-compatible handler for shared-status routes and opt-in board reads/writes.
  * allowedOrigins must be an explicit HTTPS origin allowlist (no wildcards).
  */
-export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,enableBoardPersonalReminders=false,enableBoardTaskLinks=false,
+export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigins,enableBoardReads=false,enableBoardWrites=false,enableBoardReviews=false,enableBoardKnowledge=false,enableBoardTaskDetails=false,enableBoardRecurrence=false,enableBoardTaskArchive=false,enableBoardPersonalReminders=false,enableBoardTaskLinks=false,enableBoardTaskMerge=false,
   reviewHandler=handleProductionRoomSharedStatusReviewV1,
   writeHandler=handleProductionRoomSharedStatusRetirementV1}={}){
   if(!validProductionService(service))throw new TypeError('Production trusted service required');
@@ -297,8 +303,9 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
   if(typeof enableBoardTaskArchive!=='boolean'||(enableBoardTaskArchive&&!enableBoardTaskDetails))throw new TypeError('Task archive requires explicitly enabled task details');
   if(typeof enableBoardPersonalReminders!=='boolean'||(enableBoardPersonalReminders&&!enableBoardWrites))throw new TypeError('Personal reminders require explicitly enabled board reads and writes');
   if(typeof enableBoardTaskLinks!=='boolean'||(enableBoardTaskLinks&&!enableBoardTaskDetails))throw new TypeError('Task links require explicitly enabled task details');
-  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskArchive,enableBoardPersonalReminders,enableBoardTaskLinks):null;
-  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence):null;
+  if(typeof enableBoardTaskMerge!=='boolean'||(enableBoardTaskMerge&&(!enableBoardTaskLinks||!enableBoardTaskArchive||!enableBoardReviews||!enableBoardWrites)))throw new TypeError('Task merge requires explicitly enabled links, archive, reviews and writes');
+  const boardWriter=enableBoardWrites?createBoardWriter(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskArchive,enableBoardPersonalReminders,enableBoardTaskLinks,enableBoardTaskMerge):null;
+  const boardReviewer=enableBoardReviews?createBoardReviewer(service,enableBoardKnowledge,enableBoardTaskDetails,enableBoardRecurrence,enableBoardTaskMerge):null;
   if(typeof reviewHandler!=='function'||typeof writeHandler!=='function')throw new TypeError('Trusted status handlers required');
   if(!Array.isArray(allowedOrigins)||allowedOrigins.length<1||allowedOrigins.length>20||
     !allowedOrigins.every(isAllowedOrigin)||new Set(allowedOrigins).size!==allowedOrigins.length)
@@ -311,7 +318,7 @@ export function createProductionSharedStatusHttpHandlerV1({service,allowedOrigin
     const path=url.pathname;
     const requestedRead=boardReadPaths.get(path);
     const boardOperation=enableBoardReads&&(requestedRead!=='inbox-feed'||enableBoardTaskDetails===true)?requestedRead:undefined;
-    const operationEnabled=operation=>(enableBoardTaskLinks||operation!=='task-link-write')&&(enableBoardPersonalReminders||operation!=='reminder-write')&&(enableBoardRecurrence||operation!=='task-recurring-review')&&(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
+    const operationEnabled=operation=>(enableBoardTaskMerge||!['task-merge-review','task-merge-write'].includes(operation))&&(enableBoardTaskLinks||operation!=='task-link-write')&&(enableBoardPersonalReminders||operation!=='reminder-write')&&(enableBoardRecurrence||operation!=='task-recurring-review')&&(enableBoardKnowledge||!knowledgeOperations.has(operation))&&(enableBoardTaskDetails||!['task-comment-thread','task-mention-options','inbox-write','memo-write','config-write','template-write'].includes(operation));
     const mutation=boardWritePaths.get(path),review=boardReviewPaths.get(path);
     const mutationOperation=boardWriter&&operationEnabled(mutation)?mutation:undefined;
     const reviewOperation=boardReviewer&&operationEnabled(review)?review:undefined;

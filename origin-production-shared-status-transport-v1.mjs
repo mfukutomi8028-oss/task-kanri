@@ -1,3 +1,4 @@
+import {validTaskMergeQueryV1,validTaskMergeIntentV1,taskMergeAckV1} from './security/task-merge-wire-v1.mjs';
 import {validTaskFollowupIntentV1,taskFollowupAckV1} from './security/task-followup-wire-v1.mjs';
 import {validTaskLinkBoardV1} from './security/task-link-board-v1.mjs';
 import {validTaskLinkIntentV1,taskLinkAckV1} from './security/task-link-wire-v1.mjs';
@@ -195,6 +196,7 @@ const boardWrites=Object.freeze({
   'inbox-write':{key:'inboxId',shared:false},
   'reminder-write':{key:'taskKey',shared:false},
   'task-link-write':{key:'taskKey',shared:true},
+  'task-merge-write':{key:'taskKey',shared:true},
   'sticky-write':{key:'noteId',shared:false,prefix:'formalNote_'},
   'status-settings-write':{key:'requestId',shared:false},
   'knowledge-write':{key:'knowledgeId',shared:true}
@@ -208,6 +210,7 @@ function validBoardWriteIntent(route,intent){
   if(route==='inbox-write')return validInboxStateIntentV1(intent);
   if(route==='reminder-write')return validPersonalReminderIntentV1(intent);
   if(route==='task-link-write')return validTaskLinkIntentV1(intent);
+  if(route==='task-merge-write')return validTaskMergeIntentV1(intent);
   if(route==='knowledge-write')return validKnowledgeCommand(intent);
   if(route==='memo-write')return validBusinessMemoIntentV1(intent);
   if(route==='config-write')return validBoardConfigIntentV1(intent);
@@ -280,6 +283,7 @@ function checkedBoardWrite(route,intent,expectedId,responseStatus,body){
   if(route==='status-settings-write')return projectPersonalStatusSettingsWriteAck(intent,body)??uncertain();
   if(route==='reminder-write')return body.taskKey===expectedId?personalReminderAckV1(intent,body)??uncertain():uncertain();
   if(route==='task-link-write')return body.taskKey===expectedId?taskLinkAckV1(intent,body)??uncertain():uncertain();
+  if(route==='task-merge-write')return body.taskKey===expectedId?taskMergeAckV1(intent,body)??uncertain():uncertain();
   if(route==='knowledge-write')return knowledgeAck(intent,body,expectedId)??uncertain();
   if(route==='task-lifecycle'&&['task-archive','task-restore'].includes(intent.kind))return body.taskKey===expectedId?taskArchiveAckV1(intent,body)??uncertain():uncertain();
   if(route==='task-lifecycle'&&intent.kind==='create-followup')return taskFollowupAckV1(intent,body,expectedId)??uncertain();
@@ -446,6 +450,9 @@ export function createProductionSharedStatusTransportV1({
       }else if(operation==='task-comment-thread'){
         if(!validTaskCommentThreadQueryV1(intent))return unavailable();
         intent=JSON.parse(JSON.stringify(intent));if(!validTaskCommentThreadQueryV1(intent))return unavailable();
+      }else if(operation==='task-merge-review'){
+        if(!validTaskMergeQueryV1(intent))return unavailable();
+        intent=JSON.parse(JSON.stringify(intent));if(!validTaskMergeQueryV1(intent))return unavailable();
       }else if(operation==='task-recurring-review'){
         if(!validRecurringScopeIntentV1(intent))return unavailable();
         intent=JSON.parse(JSON.stringify(intent));if(!validRecurringScopeIntentV1(intent))return unavailable();
@@ -542,6 +549,7 @@ export function createProductionSharedStatusTransportV1({
     reviewSchedule:(scope,intent,current)=>readBoardReview(scope,'schedule-review',intent,current),
     reviewScheduleDeletion:(scope,intent,current)=>readBoardReview(scope,'schedule-delete-review',intent,current),
     reviewTaskDeletion:(scope,intent,current)=>readBoardReview(scope,'task-delete-review',intent,current),
+    reviewTaskMerge:(scope,intent,current)=>readBoardReview(scope,'task-merge-review',intent,current),
     writeStatusSettings:(scope,intent,isCurrent)=>writeBoard(scope,'status-settings-write',intent,isCurrent),
     reviewSharedStatusRetirement:review,writeSharedStatusRetirement:write});
 }

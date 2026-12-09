@@ -55,6 +55,7 @@ const assets=new Map([
   ['/security/personal-reminder-wire-v1.mjs','../../security/personal-reminder-wire-v1.mjs'],
   ['/security/task-link-wire-v1.mjs','../../security/task-link-wire-v1.mjs'],
   ['/security/task-link-board-v1.mjs','../../security/task-link-board-v1.mjs'],
+  ['/security/task-merge-wire-v1.mjs','../../security/task-merge-wire-v1.mjs'],
   ['/security/task-template-wire-v1.mjs','../../security/task-template-wire-v1.mjs'],
   ['/security/business-memo-wire-v1.mjs','../../security/business-memo-wire-v1.mjs'],
   ['/security/board-config-wire-v1.mjs','../../security/board-config-wire-v1.mjs'],
