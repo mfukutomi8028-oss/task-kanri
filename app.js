@@ -6929,6 +6929,8 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
 }
 
 async function commitRecurringDelete(selection, scope) {
+  // Formal deletion requires the proven atomic shared-data command.
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const kind = selection.kind;
   const refForSeries = kind === "schedule" ? state.schedulesRef : state.roomRef;
   const createNext = kind === "task" ? current => {
@@ -11058,6 +11060,8 @@ async function transactionDeleteRoom(base) {
 }
 
 async function deleteTaskV134(id, base, options = {}) {
+  // Formal deletion requires the proven atomic shared-data command.
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const controller = beginDeleteController(id);
   if (!controller) return { ok: false, error: 'in-flight', affectedPaths: [] };
   const result = await executeWrite('task-delete', id, async () => {
