@@ -1,14 +1,42 @@
 // Ver.235 personal inbox presentation: keep actionable notifications separate from lightweight reactions.
 (function installInboxUiV183(){
   const W=window.WorkBoardWorkflowV152;if(!W)return;
-  let scheduled=false,filter='unread',category='important',drawer=null,badge=null,drawerSignature='';
+  let frame=0,retired=false,filter='unread',category='important',drawer=null,badge=null,drawerSignature='';
   const inboxBusy=new Set();
   let inboxReturnFocus=null,inboxLastFocus=null;
   const inboxInertRoots=new Set();
+  const formal=typeof window.WorkBoardStorageV1?.readScope==='function';
+  const observers=[],pendingTimers=new Set();
+  function scopeCurrent(){
+    if(!formal)return true;
+    if(!retired&&W.scopeCurrent?.()===true&&!retired)return true;
+    retire();return false;
+  }
+  function defer(fn,delay){
+    if(!scopeCurrent())return;
+    const id=setTimeout(()=>{pendingTimers.delete(id);if(scopeCurrent())fn()},delay);
+    if(formal)pendingTimers.add(id);
+  }
+  function retire(){
+    if(!formal||retired)return;
+    retired=true;
+    window.removeEventListener('workboard:account-retired',retire);
+    window.removeEventListener('workflow-v152-update',schedule);
+    if(frame){cancelAnimationFrame(frame);frame=0}
+    pendingTimers.forEach(id=>clearTimeout(id));pendingTimers.clear();
+    observers.forEach(observer=>observer.disconnect());observers.length=0;
+    document.removeEventListener('keydown',handleInboxKeydown,true);
+    document.removeEventListener('focusin',handleInboxFocus,true);
+    inboxInertRoots.forEach(node=>{node.inert=false});inboxInertRoots.clear();
+    document.body.classList.remove('workflow-drawer-open-v152');
+    drawer?.remove();drawer=badge=null;drawerSignature='';inboxBusy.clear();
+    inboxReturnFocus=inboxLastFocus=null;
+    document.querySelectorAll('[data-open-personal-inbox-v153],.workflow-mention-helper-v153').forEach(node=>node.remove());
+  }
   const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   function users(){return W.users?.()||[]}
   function isReaction(item){return String(item?.type||'')==='reaction'}
-  function openTask(id){
+  function openTask(id){if(!scopeCurrent())return;
     const target=String(id||'');if(!target)return;
     // Existing Classic task navigation may run after the drawer is closed.
     closeDrawer();
@@ -19,7 +47,7 @@
     document.getElementById('resetFilters')?.click();
     const task=W.taskMap().get(target),q=document.getElementById('searchInput');
     if(task&&q){q.value=task.title||'';q.dispatchEvent(new Event('input',{bubbles:true}))}
-    setTimeout(()=>document.querySelector(`[data-task-id="${CSS.escape(target)}"]`)?.click(),140);
+    defer(()=>document.querySelector(`[data-task-id="${CSS.escape(target)}"]`)?.click(),140);
   }
   function removeLegacyNav(){document.querySelectorAll('.workflow-inbox-nav-v152').forEach(node=>node.remove())}
   function inboxItems(){
@@ -42,6 +70,7 @@
     drawer.querySelectorAll('[data-inbox-filter-v153]').forEach(x=>x.addEventListener('click',()=>{filter=x.dataset.inboxFilterV153;renderDrawer()}));
     drawer.querySelectorAll('[data-inbox-category-v235]').forEach(x=>x.addEventListener('click',()=>{category=x.dataset.inboxCategoryV235;renderDrawer()}));
     drawer.querySelector('[data-mark-all-v153]')?.addEventListener('click',async()=>{
+      if(!scopeCurrent())return;
       const items=inboxItems(),hasReaction=items.some(isReaction);
       if(!hasReaction){await W.markAllInboxRead();renderAll();return}
       const targets=categoryItems(items,true).filter(item=>!item.readAt);
@@ -49,6 +78,7 @@
       renderAll();
     });
     drawer.querySelector('[data-inbox-list-v153]')?.addEventListener('click',async event=>{
+      if(!scopeCurrent())return;
       const readButton=event.target.closest?.('[data-inbox-read-v153]');
       if(readButton){
         event.preventDefault();
@@ -57,7 +87,7 @@
         const item=(W.inboxFor?.()||{})[id];if(!item)return;
         inboxBusy.add(id);readButton.disabled=true;readButton.setAttribute('aria-busy','true');
         try{await W.markInboxRead(id,!Boolean(item.readAt),undefined,item.readAt);}
-        catch(error){console.warn('Inbox read action failed',error);W.notify?.('通知の既読状態を更新できませんでした。通信状態を確認して再試行してください。',true)}
+        catch(error){if(!scopeCurrent())return;console.warn('Inbox read action failed',error);W.notify?.('通知の既読状態を更新できませんでした。通信状態を確認して再試行してください。',true)}
         finally{inboxBusy.delete(id);renderAll()}
         return;
       }
@@ -66,7 +96,7 @@
       const id=String(openButton.dataset.inboxOpenV153||'');
       if(!id)return;
       const before=(W.inboxFor?.()||{})[id];
-      await W.markInboxRead(id,true,undefined,before?.readAt);const item=(W.inboxFor?.()||{})[id];if(item)openTask(item.taskId);
+      await W.markInboxRead(id,true,undefined,before?.readAt);if(!scopeCurrent())return;const item=(W.inboxFor?.()||{})[id];if(item)openTask(item.taskId);
     });
   }
   // Keep the existing drawer and toast layer; own modal focus only while open.
@@ -115,6 +145,7 @@
     }
   }
   function openDrawer(event){
+    if(!scopeCurrent())return;
     ensureDrawer();if(!drawer.hidden){renderDrawer();return}
     inboxReturnFocus=event?.currentTarget instanceof HTMLElement?event.currentTarget:document.activeElement;
     inboxLastFocus=null;drawer.hidden=false;document.body.classList.add('workflow-drawer-open-v152');
@@ -153,6 +184,7 @@
     });
   }
   function renderDrawer(){
+    if(!scopeCurrent())return;
     ensureDrawer();
     const previousFocus=document.activeElement;
     const list=drawer.querySelector('[data-inbox-list-v153]'),items=inboxItems(),hasReaction=items.some(isReaction);
@@ -198,9 +230,10 @@
     const textarea=form.querySelector('textarea');if(!textarea)return;
     const others=users().filter(x=>x&&x!==W.currentUser?.());if(!others.length)return;
     const helper=document.createElement('div');helper.className='workflow-mention-helper-v152 workflow-mention-helper-v153';helper.innerHTML=`<span>メンション</span>${others.map(name=>`<button type="button" data-mention-v153="${esc(name)}">@${esc(name)}</button>`).join('')}`;textarea.insertAdjacentElement('beforebegin',helper);
-    helper.querySelectorAll('[data-mention-v153]').forEach(b=>b.addEventListener('click',()=>{const token=`@${b.dataset.mentionV153} `,start=textarea.selectionStart??textarea.value.length,end=textarea.selectionEnd??start;textarea.value=textarea.value.slice(0,start)+token+textarea.value.slice(end);textarea.focus();textarea.setSelectionRange(start+token.length,start+token.length)}));
+    helper.querySelectorAll('[data-mention-v153]').forEach(b=>b.addEventListener('click',()=>{if(!scopeCurrent())return;const token=`@${b.dataset.mentionV153} `,start=textarea.selectionStart??textarea.value.length,end=textarea.selectionEnd??start;textarea.value=textarea.value.slice(0,start)+token+textarea.value.slice(end);textarea.focus();textarea.setSelectionRange(start+token.length,start+token.length)}));
   }
   function renderAll(){
+    if(!scopeCurrent())return;
     removeLegacyNav();ensureDrawer();patchTodayActivity();patchMentions();
     const n=W.unreadCount?.()||0;
     const entry=document.querySelector('[data-open-personal-inbox-v153]');badge=entry?.querySelector('.workflow-inbox-entry-badge-v153')||badge;
@@ -208,10 +241,11 @@
     entry?.classList.toggle('has-unread',n>0);
     if(drawer&&!drawer.hidden){syncInboxBackground();renderDrawer()}
   }
-  function schedule(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;renderAll()})}
+  function schedule(){if(!scopeCurrent()||frame)return;frame=requestAnimationFrame(()=>{frame=0;renderAll()})}
+  if(formal)window.addEventListener('workboard:account-retired',retire,{once:true});
   window.addEventListener('workflow-v152-update',schedule);
   const todayRoot=document.getElementById('todayView'),detailRoot=document.getElementById('detailBody');
-  [todayRoot,detailRoot].filter(Boolean).forEach(root=>new MutationObserver(m=>{if(m.some(x=>x.addedNodes.length||x.removedNodes.length))schedule()}).observe(root,{childList:true,subtree:true}));
+  [todayRoot,detailRoot].filter(Boolean).forEach(root=>{const observer=new MutationObserver(m=>{if(m.some(x=>x.addedNodes.length||x.removedNodes.length))schedule()});observer.observe(root,{childList:true,subtree:true});if(formal)observers.push(observer)});
   // Narrow entry to the original drawer. No duplicate inbox data, writer,
   // Keep a single Classic inbox owner and subscription.
   if(!window.WorkBoardInboxUiV317){
