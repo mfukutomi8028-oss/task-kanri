@@ -3,6 +3,10 @@
     "rules": "security/database.rules.firebase-native-login-v1.candidate.json"
   },
   "emulators": {
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9097
+    },
     "database": {
       "host": "127.0.0.1",
       "port": 9017
