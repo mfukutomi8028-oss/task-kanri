@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {encodeSharedTemplates,decodeSharedTemplates} from '../board-shared-templates-v1.mjs';
+import {decodeSharedLabels,encodeSharedColors,decodeSharedColors,planSharedLabelPatch} from '../board-shared-labels-v1.mjs';
 import {createWorkspaceWriteCoordinator} from '../workspace-write-v538.js';
 const source=readFileSync(process.env.BOARD_SOURCE||new URL('../app.js',import.meta.url),'utf8');
 function extract(name){
@@ -23,13 +24,13 @@ function fixture({role='editor',gate='ready',mode='remote-online',behavior}={}){
   const coordinator=createWorkspaceWriteCoordinator({operationKey:(kind,id)=>kind+':'+id,inFlightOperations:state.inFlightOperations,getConnectionMode:()=>state.connectionMode,setOperationBusy:()=>{},logFailure:()=>{},onNetworkFailure:()=>{},onSettled:()=>{}});
   const update=async(target,patch)=>{calls.push({target,patch:plain(patch)});if(behavior)await behavior({state,retire:()=>{scope=null;},patch});};
   const runTransaction=async(target,fn)=>{legacy.push(target);const next=fn({_revisions:state.metaRevisions});return {committed:!!next,snapshot:{val:()=>next}};};
-  const context=vm.createContext({encodeSharedTemplates,decodeSharedTemplates,accountScope,formalStorage:true,ROOM_ID:'room-a',state,boardStorage:{readScope:()=>scope},update,runTransaction,normalizeRevision:v=>Number.isSafeInteger(v)&&v>=0?v:0,operationKey:(kind,id)=>kind+':'+id,sharedWriteCoordinator:coordinator,applyCommittedResult:()=>{}});
+  const context=vm.createContext({encodeSharedTemplates,decodeSharedTemplates,decodeSharedLabels,encodeSharedColors,decodeSharedColors,planSharedLabelPatch,accountScope,formalStorage:true,ROOM_ID:'room-a',state,boardStorage:{readScope:()=>scope},update,runTransaction,normalizeRevision:v=>Number.isSafeInteger(v)&&v>=0?v:0,operationKey:(kind,id)=>kind+':'+id,sharedWriteCoordinator:coordinator,applyCommittedResult:()=>{}});
   vm.runInContext(code,context);
   return {state,calls,legacy,save:context.persistMetaFields,retire:()=>{scope=null;}};
 }
 test('editor sends one atomic category patch with both revisions at the scoped reference',async()=>{
   const f=fixture();const result=await f.save(fields);
-  assert.equal(result.ok,true);assert.deepEqual(f.calls,[{target:path,patch:{categories:['IT','Network'],categoriesUpdatedAt:12,'_revisions/categories':4,'_revisions/categoriesUpdatedAt':4}}]);assert.deepEqual(f.legacy,[]);assert.equal(f.state.metaRevisions.categories,3);
+  assert.equal(result.ok,true);assert.deepEqual(f.calls,[{target:path,patch:{'categories/n_it':{name:'IT',position:0},'categories/n_network':{name:'Network',position:1},categoriesUpdatedAt:12,'_revisions/categories':4,'_revisions/categoriesUpdatedAt':4}}]);assert.deepEqual(f.legacy,[]);assert.equal(f.state.metaRevisions.categories,3);
 });
 test('private or incomplete fields and category removal cannot enter ordinary shared writes',async()=>{
   const f=fixture();for(const data of [{statuses:['secret'],statusesUpdatedAt:12},{categories:['IT']},{categories:['Network'],categoriesUpdatedAt:12},{...fields,roomName:'mixed',roomNameUpdatedAt:12}])assert.equal((await f.save(data)).ok,false);
@@ -46,7 +47,7 @@ test('admin can edit room and add roster display label without membership write'
   assert.equal((await f.save({roomName:'New room',roomNameUpdatedAt:12})).ok,true);
   assert.equal((await f.save({users:['Alice','Bob','Carol'],userColors:{Carol:'#123456'},usersUpdatedAt:12})).ok,true);
   assert.deepEqual(f.calls.map(c=>c.target),[path,path]);assert.deepEqual(f.calls[0].patch,{roomName:'New room',roomNameUpdatedAt:12,'_revisions/roomName':3,'_revisions/roomNameUpdatedAt':1});
-  assert.deepEqual(f.calls[1].patch.users,['Alice','Bob','Carol']);assert.deepEqual(f.legacy,[]);
+  assert.deepEqual([f.calls[1].patch['users/n_alice'],f.calls[1].patch['users/n_bob'],f.calls[1].patch['users/n_carol']],[{name:'Alice',position:0},{name:'Bob',position:1},{name:'Carol',position:2}]);assert.deepEqual(f.legacy,[]);
   assert.equal((await f.save({users:['Alice'],userColors:{},usersUpdatedAt:12})).ok,false);
 });
 test('editor template write rejects unknown nested fields',async()=>{
@@ -63,7 +64,7 @@ test('blocked, local-only and retired scope cannot write',async()=>{
 test('capture detached draft and revision before the write is queued',async()=>{
   const f=fixture();const draft=plain(fields);const pending=f.save(draft);draft.categories.push('Mutated');f.state.metaRevisions.categories=9;
   assert.equal((await pending).ok,false);assert.deepEqual(f.calls,[]);assert.deepEqual(f.legacy,[]);
-  const g=fixture();const pending2=g.save(draft);draft.categories.push('Too late');assert.equal((await pending2).ok,true);assert.deepEqual(g.calls[0].patch.categories,['IT','Network','Mutated']);
+  const g=fixture();const pending2=g.save(draft);draft.categories.push('Too late');assert.equal((await pending2).ok,true);assert.deepEqual([g.calls[0].patch['categories/n_it'],g.calls[0].patch['categories/n_network'],g.calls[0].patch['categories/n_mutated']],[{name:'IT',position:0},{name:'Network',position:1},{name:'Mutated',position:2}]);
 });
 test('reject exhausted or malformed revision and invalid draft before remote write',async()=>{
   const f=fixture();f.state.metaRevisions.categories=Number.MAX_SAFE_INTEGER;assert.equal((await f.save(fields)).ok,false);

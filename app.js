@@ -17,6 +17,7 @@ import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonical
 
 import { connectBoardFirebaseV1 } from './board-firebase-connection-v1.mjs?v=683';
 import { encodeSharedTemplates, decodeSharedTemplates } from './board-shared-templates-v1.mjs';
+import { decodeSharedLabels, encodeSharedColors, decodeSharedColors, planSharedLabelPatch } from './board-shared-labels-v1.mjs';
 
 // The approved document owns its cache; standalone legacy callers retain the native store.
 const boardStorage = window.WorkBoardStorageV1 ?? localStorage;
@@ -458,21 +459,23 @@ function todoOwner() {
 function applyBoardMetaSnapshot(meta) {
   const scoped = Boolean(accountScope);
   let templates = meta?.taskTemplates;
+  let users = meta?.users, colors = meta?.userColors, categories = meta?.categories;
   if (scoped) {
     const fields = ['users', 'userColors', 'usersUpdatedAt', 'categories', 'categoriesUpdatedAt', 'roomName', 'roomNameUpdatedAt', 'taskTemplates', 'taskTemplatesUpdatedAt'];
     const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const integer = value => Number.isSafeInteger(value) && value >= 0;
     const validOptional = (key, validate) => !Object.prototype.hasOwnProperty.call(meta, key) || validate(meta[key]);
-    const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
     if (!object(meta) || Object.keys(meta).some(key => key !== '_revisions' && !fields.includes(key))
-        || !strings(meta.users) || !meta.users.includes(accountScope.displayName)
-        || !validOptional('userColors', value => object(value) && Object.values(value).every(color => typeof color === 'string'))
-        || !validOptional('categories', strings)
         || !validOptional('roomName', value => typeof value === 'string')
         || fields.filter(key => key.endsWith('UpdatedAt')).some(key => !validOptional(key, integer))
         || !validOptional('_revisions', value => object(value) && Object.entries(value).every(([key, revision]) => fields.includes(key) && integer(revision)))) {
       throw new Error('invalid-scoped-meta');
     }
+    // Decode all formal collections before mutating presentation state.
+    users = decodeSharedLabels(meta.users, 'users');
+    if (!users.includes(accountScope.displayName)) throw new Error('invalid-scoped-meta');
+    colors = Object.hasOwn(meta, 'userColors') ? decodeSharedColors(meta.userColors) : {};
+    categories = Object.hasOwn(meta, 'categories') ? decodeSharedLabels(meta.categories, 'categories') : [];
     // Formal snapshots must use the stable-key contract; never normalize a legacy array in place.
     templates = Object.hasOwn(meta, 'taskTemplates') ? decodeSharedTemplates(meta.taskTemplates) : [];
     // The existing color setter merges; a formal authoritative snapshot must
@@ -481,11 +484,11 @@ function applyBoardMetaSnapshot(meta) {
   }
   const options = { persist: false, silent: true };
   state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
-  if (Array.isArray(meta.users)) setUsers(meta.users, options);
-  if (scoped || (meta.userColors && typeof meta.userColors === "object")) setUserColors(meta.userColors || {}, options);
-  if (scoped || Array.isArray(meta.categories)) setCategories(meta.categories || [], options);
+  if (Array.isArray(users)) setUsers(users, options);
+  if (scoped || (colors && typeof colors === "object")) setUserColors(colors || {}, options);
+  if (scoped || Array.isArray(categories)) setCategories(categories || [], options);
   // Preserve the actual roster/category names for ordinary non-destructive writes.
-  if (scoped) state.sharedMetaBaseline = { users: [...meta.users], categories: [...(meta.categories?.length ? meta.categories : state.categories)] };
+  if (scoped) state.sharedMetaBaseline = { users: [...users], categories: [...(categories.length ? categories : state.categories)] };
   if (scoped || Array.isArray(templates)) setTaskTemplates(templates || [], options);
   if (!scoped) {
     if (meta.statusesByUser && typeof meta.statusesByUser === "object") setStatusesByUser(meta.statusesByUser, options);
@@ -1765,23 +1768,25 @@ function planSharedMetaWrite(fields, baseline, revisions, role) {
   if (!group) fail();
   if (!['admin', 'editor'].includes(role) || (['users', 'roomName'].includes(group[0]) && role !== 'admin')) throw new Error('permission-denied');
   const integer = value => Number.isSafeInteger(value) && value >= 0;
-  const validLabel = (value, sanitize) => typeof value === 'string' && value.length > 0 && value === sanitize(value) && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
-  const safeKey = value => !/[.#$\/\[\]]/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
-  const validList = (values, sanitize) => Array.isArray(values) && values.length > 0 && values.every(value => validLabel(value, sanitize)) && new Set(values.map(normalizeText)).size === values.length;
-  const retains = (previous, next) => Array.isArray(previous) && previous.every(value => next.includes(value));
   if (!integer(fields[group[group.length - 1]])) fail();
-  if (group[0] === 'users') {
-    if (!validList(fields.users, sanitizeUser) || !fields.users.every(safeKey) || !retains(baseline.users, fields.users)
-        || !object(fields.userColors) || Object.entries(fields.userColors).some(([name, color]) => !validLabel(name, sanitizeUser) || !safeKey(name) || typeof color !== 'string' || !isSafeColor(color))) fail();
-  } else if (group[0] === 'categories') {
-    if (!validList(fields.categories, sanitizeCategory) || !retains(baseline.categories, fields.categories)) fail();
-  } else if (group[0] === 'roomName') {
+  if (group[0] === 'roomName') {
     if (typeof fields.roomName !== 'string' || /[\u0000-\u001f\u007f-\u009f]/.test(fields.roomName)) fail();
   }
   const expected = Object.fromEntries(group.map(name => [name, Object.hasOwn(revisions, name) ? revisions[name] : 0]));
   if (Object.values(expected).some(value => !integer(value) || value === Number.MAX_SAFE_INTEGER)) fail();
-  const patch = JSON.parse(JSON.stringify(fields));
-  if (group[0] === 'taskTemplates') patch.taskTemplates = encodeSharedTemplates(fields.taskTemplates);
+  // Individual stable records, never a whole roster/category replacement.
+  let patch;
+  if (group[0] === 'users') {
+    patch = planSharedLabelPatch('users', fields.users, baseline.users);
+    for (const [key, row] of Object.entries(encodeSharedColors(fields.userColors))) patch['userColors/' + key] = row;
+    patch.usersUpdatedAt = fields.usersUpdatedAt;
+  } else if (group[0] === 'categories') {
+    patch = planSharedLabelPatch('categories', fields.categories, baseline.categories);
+    patch.categoriesUpdatedAt = fields.categoriesUpdatedAt;
+  } else {
+    patch = JSON.parse(JSON.stringify(fields));
+    if (group[0] === 'taskTemplates') patch.taskTemplates = encodeSharedTemplates(fields.taskTemplates);
+  }
   for (const name of group) patch['_revisions/' + name] = expected[name] + 1;
   return { group: group[0], expected, patch };
 }
