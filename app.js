@@ -528,8 +528,55 @@ function applyOwnStatusSettings(value) {
   scheduleSubscribedRender();
 }
 
+// Own the existing six formal core subscriptions for this document only.
+// The SDK connection is shared: release these listeners, not the whole app.
+const scopedCoreSubscriptions = new Set();
+let scopedCoreStarted = false;
+let scopedCoreClosed = false;
+function releaseScopedCoreSubscription(stop) {
+  try { stop(); } catch { console.warn('Core subscription cleanup failed'); }
+}
+function stopScopedCoreSubscriptions() {
+  scopedCoreClosed = true;
+  const stops = [...scopedCoreSubscriptions];
+  scopedCoreSubscriptions.clear();
+  for (const stop of stops) releaseScopedCoreSubscription(stop);
+}
+function retireScopedCore() {
+  if (!accountScope) return;
+  window.removeEventListener('workboard:account-retired', retireScopedCore);
+  stopScopedCoreSubscriptions();
+  state.firebaseReady = false;
+  state.connectionMode = 'remote-degraded';
+  if (subscriptionRenderFrame !== null) {
+    cancelAnimationFrame(subscriptionRenderFrame);
+    subscriptionRenderFrame = null;
+  }
+  journalSearchComposingV530 = null;
+  journalSearchSyncDeferredV530 = false;
+}
+function scopedCoreLive() {
+  if (!boardScopeCurrent()) { retireScopedCore(); return false; }
+  return !scopedCoreClosed;
+}
+function subscribeScopedCore(target, receive, failed) {
+  if (!scopedCoreLive()) return;
+  const stop = onValue(target,
+    snapshot => { if (scopedCoreLive()) receive(snapshot); },
+    error => { if (scopedCoreLive()) failed(error); });
+  if (typeof stop !== 'function') throw Error('Core subscription disposer unavailable');
+  // A synchronous callback may retire the scope before onValue returns.
+  if (scopedCoreLive()) scopedCoreSubscriptions.add(stop);
+  else releaseScopedCoreSubscription(stop);
+}
+
 async function setupFirebase() {
   if (!boardScopeCurrent()) return;
+  if (accountScope) {
+    if (scopedCoreStarted || scopedCoreClosed) return;
+    scopedCoreStarted = true;
+    window.addEventListener('workboard:account-retired', retireScopedCore, { once: true });
+  }
   const config = window.firebaseConfig || {};
   if (!config.apiKey || !config.databaseURL) {
     if (accountScope) {
@@ -545,11 +592,9 @@ async function setupFirebase() {
   }
   try {
     const { db, sdk } = await connectBoardFirebaseV1({ config, roomId: ROOM_ID, test: window.WORK_BOARD_TEST });
-    if (!boardScopeCurrent()) return;
+    if (accountScope && !scopedCoreLive()) return;
     ({ ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = sdk);
-    const subscribe = accountScope ? (target, receive, failed) => onValue(target,
-      snapshot => { if (boardScopeCurrent()) receive(snapshot); },
-      error => { if (boardScopeCurrent()) failed(error); }) : onValue;
+    const subscribe = accountScope ? subscribeScopedCore : onValue;
     state.db = db;
     state.dbApi = { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction };
     state.roomRef = ref(db, `rooms/${ROOM_ID}`);
@@ -635,7 +680,8 @@ async function setupFirebase() {
       markCollectionError('todos', error);
     });
   } catch (error) {
-    if (!boardScopeCurrent()) return;
+    if (accountScope) stopScopedCoreSubscriptions();
+    if (!boardScopeCurrent()) { retireScopedCore(); return; }
     console.warn(error);
     state.firebaseReady = false;
     state.dbApi = null;
@@ -2325,9 +2371,10 @@ function journalFinishSearchCompositionV530(input) {
   }
 }
 function scheduleSubscribedRender() {
-  if (subscriptionRenderFrame !== null) return;
+  if (!boardScopeCurrent() || subscriptionRenderFrame !== null) return;
   subscriptionRenderFrame = requestAnimationFrame(() => {
     subscriptionRenderFrame = null;
+    if (!boardScopeCurrent()) return;
     if (journalSearchComposingV530?.isConnected
       && document.activeElement === journalSearchComposingV530
       && journalTaskV411() && state.layout === 'tasks'
@@ -2347,6 +2394,7 @@ function render() {
     cancelAnimationFrame(subscriptionRenderFrame);
     subscriptionRenderFrame = null;
   }
+  if (!boardScopeCurrent()) return;
   try {
     renderCore();
   } catch (error) {
