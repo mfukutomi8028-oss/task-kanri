@@ -22,8 +22,200 @@
             "updatedAt"
           ],
           "$taskId": {
-            ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (data.exists() && newData.exists() && data.child('revision').isNumber() && data.child('revision').val() >= 0 && newData.child('revision').isNumber() && newData.child('revision').val() === data.child('revision').val() + 1 && newData.child('revision').val() % 1 === 0 && newData.child('revision').val() <= 9007199254740991)",
-            ".validate": "newData.hasChildren(['id','title','revision','updatedBy']) && newData.child('id').val() === $taskId && newData.child('title').isString() && newData.child('title').val().length > 0 && newData.child('title').val().length <= 1000 && newData.child('updatedBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val() && (!data.child('createdBy').exists() || newData.child('createdBy').val() === data.child('createdBy').val())"
+            ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && ((data.exists() && newData.exists() && data.child('revision').isNumber() && data.child('revision').val() >= 0 && newData.child('revision').isNumber() && newData.child('revision').val() === data.child('revision').val() + 1 && newData.child('revision').val() % 1 === 0 && newData.child('revision').val() <= 9007199254740991) || ((!data.exists()) && (newData.exists()) && (($taskId.matches(/^[A-Za-z0-9_-]+$/)) && ($taskId.length <= 128) && ($taskId !== '__proto__') && ($taskId !== 'constructor') && ($taskId !== 'prototype')) && (newData.child('revision').val() === 1) && (newData.child('createdBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val())))",
+            ".validate": "(newData.hasChildren(['id','title','revision','updatedBy']) && newData.child('id').val() === $taskId && newData.child('title').isString() && newData.child('title').val().length > 0 && newData.child('title').val().length <= 1000 && newData.child('updatedBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val() && (!data.child('createdBy').exists() || newData.child('createdBy').val() === data.child('createdBy').val())) && (data.exists() || newData.hasChildren(['id','title','revision','createdBy','updatedBy','createdAt','updatedAt','assignee','status','priority','category','recurrence','recurrenceRule','pinned','completedAt']))",
+            "id": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+            },
+            "title": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1 && newData.val().length <= 1000))"
+            },
+            "description": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+            },
+            "assignee": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+            },
+            "status": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+            },
+            "category": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+            },
+            "requester": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+            },
+            "dueDate": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+            },
+            "dueTime": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+            },
+            "createdBy": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+            },
+            "updatedBy": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+            },
+            "completedMemo": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+            },
+            "revision": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.val() === 1)"
+            },
+            "createdAt": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0))"
+            },
+            "updatedAt": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0))"
+            },
+            "completedAt": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0))"
+            },
+            "pinned": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.isBoolean())"
+            },
+            "priority": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.val() === '緊急' || newData.val() === '高' || newData.val() === '中' || newData.val() === '低'))"
+            },
+            "recurrence": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.val() === 'none' || newData.val() === 'dates' || newData.val() === 'daily' || newData.val() === 'weekdays' || newData.val() === 'weekly' || newData.val() === 'monthlyDay' || newData.val() === 'monthlyNth' || newData.val() === 'monthEnd' || newData.val() === 'lastWeekday' || newData.val() === 'yearly'))"
+            },
+            "nextRecurringTaskId": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.val() === '')"
+            },
+            "recurringParentId": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.val() === '')"
+            },
+            "operationId": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.val() === '')"
+            },
+            "knowledgeId": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.val() === '')"
+            },
+            "comments": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (false)"
+            },
+            "tags": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.hasChildren())",
+              "$index": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (($index.matches(/^(0|[1-9][0-9]*)$/)) && ((newData.isString() && newData.val().length >= 1)))"
+              }
+            },
+            "checklist": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.hasChildren())",
+              "$index": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.hasChildren()) && (newData.hasChildren(['text','done'])) && ($index.matches(/^(0|[1-9][0-9]*)$/)))",
+                "id": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+                },
+                "text": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+                },
+                "done": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.isBoolean())"
+                },
+                "$other": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (false)"
+                }
+              }
+            },
+            "history": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.hasChildren())",
+              "$index": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.hasChildren()) && (newData.hasChildren(['id','author','text','createdAt'])) && ($index.matches(/^(0|[1-9][0-9]*)$/)))",
+                "id": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+                },
+                "author": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val())"
+                },
+                "text": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString() && newData.val().length >= 1))"
+                },
+                "createdAt": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0))"
+                },
+                "$other": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (false)"
+                }
+              }
+            },
+            "lastChange": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.hasChildren()))",
+              "label": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+              },
+              "summary": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+              },
+              "details": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.hasChildren())",
+                "$index": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (($index.matches(/^(0|[1-9][0-9]*)$/)) && ((newData.isString() && newData.val().length >= 1)))"
+                }
+              },
+              "historyText": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+              },
+              "$other": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (false)"
+              }
+            },
+            "recurrenceRule": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.hasChildren()) && (newData.hasChildren(['interval','nth','weekday','monthDay','anchorDate','occurrenceDate','seriesId','endMode','count','endDate','generatedCount'])))",
+              "interval": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 1 && newData.val() <= 36 && newData.val() % 1 === 0))"
+              },
+              "weekdays": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.hasChildren())",
+                "$index": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (($index.matches(/^(0|[1-9][0-9]*)$/)) && ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 6 && newData.val() % 1 === 0)))"
+                }
+              },
+              "nth": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.val() === '1' || newData.val() === '2' || newData.val() === '3' || newData.val() === '4' || newData.val() === '5' || newData.val() === 'last'))"
+              },
+              "weekday": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 6 && newData.val() % 1 === 0))"
+              },
+              "monthDay": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 1 && newData.val() <= 31 && newData.val() % 1 === 0))"
+              },
+              "endMode": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.val() === 'count' || newData.val() === 'date' || newData.val() === 'unlimited' || newData.val() === 'dates'))"
+              },
+              "count": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 1 && newData.val() <= 200 && newData.val() % 1 === 0))"
+              },
+              "generatedCount": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0))"
+              },
+              "selectedDates": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.hasChildren())",
+                "$index": {
+                  ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (($index.matches(/^(0|[1-9][0-9]*)$/)) && (newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)))"
+                }
+              },
+              "anchorDate": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)))"
+              },
+              "occurrenceDate": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)))"
+              },
+              "endDate": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)))"
+              },
+              "seriesId": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || ((newData.isString()))"
+              },
+              "$other": {
+                ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (false)"
+              }
+            },
+            "$other": {
+              ".validate": "root.child('rooms').child($roomId).child('tasks').child($taskId).exists() || (false)"
+            }
           }
         },
         "schedules": {
@@ -263,6 +455,30 @@
             },
             "$other": {
               ".validate": false
+            }
+          },
+          "todoPromotions": {
+            "$todoId": {
+              "$sourceRevision": {
+                ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid",
+                ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && ((root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (!data.exists()) && (newData.exists()) && (newData.hasChildren(['taskId','sourceRevision','completedRevision','committedAt'])) && (newData.child('taskId').isString()) && ((newData.child('taskId').val().matches(/^[A-Za-z0-9_-]+$/)) && (newData.child('taskId').val().length <= 128) && (newData.child('taskId').val() !== '__proto__') && (newData.child('taskId').val() !== 'constructor') && (newData.child('taskId').val() !== 'prototype')) && ((newData.child('sourceRevision').isNumber() && newData.child('sourceRevision').val() >= 1 && newData.child('sourceRevision').val() <= 9007199254740990 && newData.child('sourceRevision').val() % 1 === 0)) && ((newData.child('completedRevision').isNumber() && newData.child('completedRevision').val() >= 2 && newData.child('completedRevision').val() <= 9007199254740991 && newData.child('completedRevision').val() % 1 === 0)) && ((newData.child('committedAt').isNumber() && newData.child('committedAt').val() >= 1 && newData.child('committedAt').val() <= 9007199254740991 && newData.child('committedAt').val() % 1 === 0)) && ($sourceRevision === ('' + newData.child('sourceRevision').val())) && (newData.child('completedRevision').val() === newData.child('sourceRevision').val() + 1) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).exists()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('id').val() === $todoId) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('owner').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('completed').val() === false) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('completedAt').val() === 0) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('revision').val() === newData.child('sourceRevision').val()) && (newData.parent().parent().parent().child('todos').child($todoId).exists()) && (newData.parent().parent().parent().child('todos').child($todoId).child('ownerUid').val() === $uid) && (newData.parent().parent().parent().child('todos').child($todoId).child('revision').val() === newData.child('completedRevision').val()) && (newData.parent().parent().parent().child('todos').child($todoId).child('completed').val() === true) && (newData.parent().parent().parent().child('todos').child($todoId).child('completedAt').val() === newData.child('committedAt').val()) && (newData.parent().parent().parent().child('todos').child($todoId).child('updatedAt').val() === newData.child('committedAt').val()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('id').val() === newData.parent().parent().parent().child('todos').child($todoId).child('id').val()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('owner').val() === newData.parent().parent().parent().child('todos').child($todoId).child('owner').val()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('text').val() === newData.parent().parent().parent().child('todos').child($todoId).child('text').val()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('order').val() === newData.parent().parent().parent().child('todos').child($todoId).child('order').val()) && (root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('createdAt').val() === newData.parent().parent().parent().child('todos').child($todoId).child('createdAt').val()) && ((root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('memo').val() === newData.parent().parent().parent().child('todos').child($todoId).child('memo').val() || (!root.child('boardPrivateV1').child($roomId).child($uid).child('todos').child($todoId).child('memo').exists() && newData.parent().parent().parent().child('todos').child($todoId).child('memo').val() === ''))) && (!root.child('rooms').child($roomId).child('tasks').child(newData.child('taskId').val()).exists()) && (newData.parent().parent().parent().parent().parent().parent().child('rooms').child($roomId).child('tasks').child(newData.child('taskId').val()).exists()) && (newData.parent().parent().parent().parent().parent().parent().child('rooms').child($roomId).child('tasks').child(newData.child('taskId').val()).child('id').val() === newData.child('taskId').val()) && (newData.parent().parent().parent().parent().parent().parent().child('rooms').child($roomId).child('tasks').child(newData.child('taskId').val()).child('revision').val() === 1) && (newData.parent().parent().parent().parent().parent().parent().child('rooms').child($roomId).child('tasks').child(newData.child('taskId').val()).child('createdBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val()) && (newData.parent().parent().parent().parent().parent().parent().child('rooms').child($roomId).child('tasks').child(newData.child('taskId').val()).child('updatedBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val())",
+                ".validate": "newData.hasChildren(['taskId','sourceRevision','completedRevision','committedAt'])",
+                "taskId": {
+                  ".validate": true
+                },
+                "sourceRevision": {
+                  ".validate": true
+                },
+                "completedRevision": {
+                  ".validate": true
+                },
+                "committedAt": {
+                  ".validate": true
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
             }
           }
         }
