@@ -6,7 +6,7 @@ const scopeKey=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(v
 const validId=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
 const fallback=()=>({range:'today',mode:'list',anchor:null});
 function validPreference(p){
- return p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).length===3&&['range','mode','anchor'].every(k=>Object.hasOwn(p,k))&&['today','week','month'].includes(p.range)&&['list','calendar'].includes(p.mode)&&(p.mode!=='calendar'||p.range==='month')&&(p.range==='today'?p.anchor===null:dateValue(p.anchor)&&(p.range!=='month'||p.anchor.endsWith('-01')));
+ return p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).length===3&&['range','mode','anchor'].every(k=>Object.hasOwn(p,k))&&['today','week','month'].includes(p.range)&&['list','calendar','timegrid'].includes(p.mode)&&(p.mode!=='calendar'||p.range==='month')&&(p.mode!=='timegrid'||p.range!=='month')&&(p.range==='today'?p.anchor===null:dateValue(p.anchor)&&(p.range!=='month'||p.anchor.endsWith('-01')));
 }
 export function scheduleDisplayPeriodV1(p,today){
  if(!validPreference(p)||!dateValue(today))return null;
@@ -39,8 +39,27 @@ export function groupScheduleDisplayV1(rows,p,today){
  ordered.sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
  for(const row of ordered){if(row.day<period.start||row.day>=period.end){outside.push(row.id);continue;}if(!byDay.has(row.day))byDay.set(row.day,[]);byDay.get(row.day).push(row.id);}
  const days=[];
- for(let i=0;i<period.days;i++){const date=dayString(Date.parse(period.start+'T00:00:00Z')+i*dayMs);if(p.mode==='calendar'||byDay.has(date))days.push({date,ids:byDay.get(date)??[]});}
+ for(let i=0;i<period.days;i++){const date=dayString(Date.parse(period.start+'T00:00:00Z')+i*dayMs);if(p.mode!=='list'||byDay.has(date))days.push({date,ids:byDay.get(date)??[]});}
  return {days,outside,unknown};
+}
+// Thirty-minute display cells, rounded outward. Keep full exact timestamps on
+// the original cards. Dense days switch to a list rather than overlap content.
+export function buildScheduleTimeGridV1(rows,p,today){
+ if(p?.mode!=='timegrid')return null;
+ const grouped=groupScheduleDisplayV1(rows,p,today);if(!grouped)return null;
+ const byId=new Map(rows.map(row=>[row.id,row])),slotMs=30*60000;
+ const days=grouped.days.map(day=>{
+   const midnight=Date.parse(day.date+'T00:00:00Z')-japanOffset,laneEnds=[];
+   const items=day.ids.map(id=>{
+     const row=byId.get(id),start=utcMs(row.startAt),end=utcMs(row.endAt);
+     const startSlot=Math.floor((start-midnight)/slotMs),endSlot=Math.min(48,Math.ceil((end-midnight)/slotMs));
+     let lane=laneEnds.findIndex(until=>until<=startSlot);
+     if(lane<0)lane=laneEnds.length;laneEnds[lane]=endSlot;
+     return {id,startSlot,endSlot,lane,continues:end>midnight+dayMs};
+   });
+   return {...day,items,lanes:Math.max(1,laneEnds.length),dense:laneEnds.length>4};
+ });
+ return {...grouped,days};
 }
 export function scheduleDisplayKeyV1(scope){return scope?.status==='bound'&&['viewer','editor','admin'].includes(scope.role)&&scopeKey(scope.roomId)&&scopeKey(scope.uid)?'formal-schedule-display-v1:'+scope.roomId+':'+scope.uid:null;}
 function decode(stored,today){try{const p=JSON.parse(stored);return scheduleDisplayPeriodV1(p,today)?p:null;}catch{return null;}}

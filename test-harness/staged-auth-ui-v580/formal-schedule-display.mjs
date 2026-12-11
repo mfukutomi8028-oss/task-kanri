@@ -1,4 +1,4 @@
-import {scheduleDisplayPeriodV1,shiftScheduleDisplayV1,groupScheduleDisplayV1,scheduleDisplayKeyV1,readScheduleDisplayV1,setScheduleDisplayV1} from '../../security/formal-schedule-display-v1.mjs';
+import {scheduleDisplayPeriodV1,shiftScheduleDisplayV1,groupScheduleDisplayV1,buildScheduleTimeGridV1,scheduleDisplayKeyV1,readScheduleDisplayV1,setScheduleDisplayV1} from '../../security/formal-schedule-display-v1.mjs';
 
 // Reparent the existing authorized cards; do not maintain a second board cache.
 export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,getStorage}){
@@ -19,10 +19,15 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
   function render(message=''){
     const c=getContext();if(!c){clear();return;}
     const date=today(),saved=readScheduleDisplayV1(getStorage(),c.scope,date),preference=saved.preference??{range:'today',mode:'list',anchor:null};
-    const period=scheduleDisplayPeriodV1(preference,date),groups=groupScheduleDisplayV1(c.board.data.schedules,preference,date);
+    const period=scheduleDisplayPeriodV1(preference,date),groups=preference.mode==='timegrid'?buildScheduleTimeGridV1(c.board.data.schedules,preference,date):groupScheduleDisplayV1(c.board.data.schedules,preference,date);
     const cards=Array.from(list.querySelectorAll('[data-formal-schedule-id]')),byId=new Map(cards.map(card=>[card.dataset.formalScheduleId,card]));
     const valid=Boolean(period&&groups&&cards.length===c.board.data.schedules.length&&byId.size===cards.length&&[...groups.days.flatMap(day=>day.ids),...groups.outside,...groups.unknown].every(id=>byId.has(id)));
     const open=new Set(Array.from(list.querySelectorAll('details[data-formal-schedule-extra][open]')).map(node=>node.dataset.formalScheduleExtra));
+    const oldFrame=list.querySelector('.formal-schedule-time-frame'),oldPeriod=observed&&scheduleDisplayPeriodV1(observed.preference,observed.date);
+    const scroll=oldFrame&&observed?.scope===c.scope&&oldPeriod?.start===period?.start&&oldPeriod?.range===period?.range?{top:oldFrame.scrollTop,left:oldFrame.scrollLeft}:null;
+    for(const card of cards)if(card.dataset.formalTimeCell==='true'){
+      delete card.dataset.formalTimeCell;delete card.dataset.formalTimeContinues;card.style.removeProperty('grid-row');card.style.removeProperty('grid-column');card.removeAttribute('title');card.tabIndex=-1;
+    }
     observed={scope:c.scope,board:c.board,saved,preference,date};controls.hidden=false;
     range.value=preference.range;mode.value=preference.mode;anchor.value=period?.start??'';
     if(!valid){
@@ -35,7 +40,28 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
     const heading=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;};
     const appendCards=(parent,ids)=>{const items=document.createElement('ul');items.className='formal-schedule-items';for(const id of ids)items.append(byId.get(id));parent.append(items);};
     const weekdays=['日','月','火','水','木','金','土'];
-    for(const [i,day] of groups.days.entries()){
+    let timeFrame=null;
+    if(preference.mode==='timegrid'){
+      timeFrame=document.createElement('li');timeFrame.className='formal-schedule-time-frame';timeFrame.tabIndex=0;timeFrame.setAttribute('role','region');timeFrame.setAttribute('aria-label','24時間の予定表');
+      const grid=document.createElement('div');grid.className='formal-schedule-time-grid';timeFrame.append(grid);
+      const axis=document.createElement('div');axis.className='formal-schedule-time-axis';axis.setAttribute('aria-hidden','true');axis.append(heading('h5','時刻'));
+      const hours=document.createElement('div');hours.className='formal-schedule-time-hours';
+      for(let hour=0;hour<24;hour++)hours.append(heading('span',String(hour).padStart(2,'0')+':00'));
+      axis.append(hours);grid.append(axis);
+      for(const day of groups.days){
+        const column=document.createElement('div');column.className='formal-schedule-time-day';column.style.setProperty('--formal-time-lanes',String(day.dense?1:day.lanes));
+        if(day.date===date)column.dataset.formalScheduleToday='true';
+        const weekday=new Date(day.date+'T00:00:00Z').getUTCDay();column.append(heading('h5',day.date.slice(5).replace('-','/')+'（'+weekdays[weekday]+'）'+(day.date===date?' 今日':'')));
+        if(day.dense){const note=heading('p','重複が多いため時刻順一覧');note.className='formal-schedule-dense-note';column.append(note);appendCards(column,day.ids);}
+        else{
+          const cells=document.createElement('ul');cells.className='formal-schedule-time-cells';
+          for(const entry of day.items){const card=byId.get(entry.id);card.dataset.formalTimeCell='true';if(entry.continues)card.dataset.formalTimeContinues='true';card.style.gridRow=(entry.startSlot+1)+' / '+(entry.endSlot+1);card.style.gridColumn=String(entry.lane+1);card.tabIndex=0;card.title=card.textContent;cells.append(card);}
+          column.append(cells);
+        }
+        grid.append(column);
+      }
+      fragment.append(timeFrame);
+    }else for(const [i,day] of groups.days.entries()){
       const cell=document.createElement('li');cell.className='formal-schedule-day';
       const weekday=new Date(day.date+'T00:00:00Z').getUTCDay();
       if(i===0&&preference.mode==='calendar')cell.style.setProperty('--formal-schedule-first',String(weekday+1));
@@ -51,9 +77,14 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
       details.append(heading('summary',label+'（'+ids.length+'件）'));appendCards(details,ids);cell.append(details);fragment.append(cell);
     }
     list.replaceChildren(fragment);
+    if(timeFrame){
+      const firstSlot=Math.min(16,...groups.days.flatMap(day=>day.items.map(item=>item.startSlot)));
+      timeFrame.scrollTop=scroll?.top??Math.max(0,firstSlot*32);timeFrame.scrollLeft=scroll?.left??0;
+    }
     const last=new Date(Date.parse(period.end+'T00:00:00Z')-86400000).toISOString().slice(0,10);
     summary.textContent=period.start+(last===period.start?'':' ～ '+last)+' / '+groups.days.reduce((n,day)=>n+day.ids.length,0)+'件（日本時間）';
-    status.textContent=message||(saved.status==='ok'?'':'表示設定を確認できません。今日の一覧を表示しています。');syncControls();
+    const notice=preference.mode==='timegrid'?'開始日で配置・30分枠。正確な日時は予定本文で確認してください。翌日に続く予定は開始日のカードに表示し、空き時間の判定には使用できません。':'';
+    status.textContent=[message||(saved.status==='ok'?'':'表示設定を確認できません。今日の一覧を表示しています。'),notice].filter(Boolean).join(' ');syncControls();
   }
   function save(preference){
     const c=current();if(!c||c.blocked||observed.saved.status!=='ok')return;
@@ -61,11 +92,11 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
     render(result.status==='ok'?'':result.status==='conflict'?'別の画面で表示設定が変更されました。':'表示設定の保存を確認できません。');
   }
   function choose(nextRange,nextMode,nextAnchor){
-    if(nextMode==='calendar'&&nextRange!=='month')nextMode='list';
+    if(nextMode==='calendar'&&nextRange!=='month'||nextMode==='timegrid'&&nextRange==='month')nextMode='list';
     save({range:nextRange,mode:nextMode,anchor:nextRange==='today'?null:nextRange==='month'?nextAnchor.slice(0,7)+'-01':nextAnchor});
   }
   on(range,'change',()=>{if(current())choose(range.value,observed.preference.mode,observed.preference.anchor??today());});
-  on(mode,'change',()=>{if(current())choose(mode.value==='calendar'?'month':observed.preference.range,mode.value,observed.preference.anchor??today());});
+  on(mode,'change',()=>{if(current())choose(mode.value==='calendar'?'month':mode.value==='timegrid'&&observed.preference.range==='month'?'week':observed.preference.range,mode.value,observed.preference.anchor??today());});
   on(anchor,'change',()=>{if(current())choose(observed.preference.range,observed.preference.mode,anchor.value);});
   on(todayButton,'click',()=>{if(current())choose(observed.preference.range,observed.preference.mode,today());});
   for(const [button,direction] of [[previous,-1],[next,1]])on(button,'click',()=>{if(current()){const value=shiftScheduleDisplayV1(observed.preference,today(),direction);if(value)save(value);}});
