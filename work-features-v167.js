@@ -33,6 +33,71 @@
     firebaseReady: null
   };
 
+  // One lifetime for the existing sidecar, without another Auth observer.
+  const featureAccountStore = window.WorkBoardStorageV1;
+  const formalFeature = typeof featureAccountStore?.readScope === 'function';
+  const featureAccountScope = formalFeature ? featureAccountStore.readScope() : null;
+  const featureStops = new Set();
+  let featureRetired = false, featureReadsClosed = false, featureStarted = false, featureReadsStarted = false;
+  let featureRenderFrame = null;
+  function releaseFeatureStop(stop) {
+    try { stop(); } catch { console.warn('Feature subscription cleanup failed'); }
+  }
+  function stopFeatureReads() {
+    featureReadsClosed = true;
+    const stops = [...featureStops];
+    featureStops.clear();
+    for (const stop of stops) releaseFeatureStop(stop);
+    featureState.online = false;
+    featureState.memos = {}; featureState.tasks = {}; featureState.taskStarts = {};
+    featureState.tasksLoaded = false; featureState.startsLoaded = false;
+  }
+  function retireFeatureData() {
+    if (!formalFeature || featureRetired) return;
+    featureRetired = true;
+    window.removeEventListener('workboard:account-retired', retireFeatureData);
+    window.removeEventListener('click', handleMemoNavigationClick, true);
+    stopFeatureReads();
+    featureState.pendingStartSave = null;
+    featureState.startDateWriteBusy.clear();
+    featureState.memoEditId = ''; featureState.lastSelectedTaskId = ''; featureState.memoSearch = '';
+    featureState.domObserver?.disconnect();
+    featureState.taskDialogObserver?.disconnect();
+    if (featureRenderFrame !== null) cancelAnimationFrame(featureRenderFrame);
+    featureRenderFrame = null;
+    clearTimeout(featureState.midnightTimer);
+    featureState.midnightTimer = null;
+    clearTimeout(showFeatureMessage.timer);
+    paletteMemoSubscribersV369.clear();
+  }
+  function featureScopeCurrent() {
+    if (!formalFeature) return true;
+    if (!featureRetired && (!featureAccountScope || window.WorkBoardStorageV1 !== featureAccountStore || featureAccountStore.readScope() !== featureAccountScope)) retireFeatureData();
+    return !featureRetired;
+  }
+  function featureReadCurrent() {
+    return featureScopeCurrent() && !featureReadsClosed;
+  }
+  function failFormalFeatureReads() {
+    if (!featureScopeCurrent() || featureReadsClosed) return;
+    stopFeatureReads();
+    if (!featureScopeCurrent()) return;
+    boardStorage().removeItem(memoStorageKey());
+    boardStorage().removeItem(startStorageKey());
+    window.dispatchEvent(new Event('workboard:task-starts-changed'));
+    renderMemoView();
+    console.warn('Formal feature data unavailable; no local fallback');
+  }
+  function subscribeScopedFeature(target, receive, failed) {
+    if (!featureReadCurrent()) return;
+    const stop = firebaseModules.onValue(target,
+      snapshot => { if (featureReadCurrent()) receive(snapshot); },
+      () => { if (featureReadCurrent()) failFormalFeatureReads(); });
+    if (typeof stop !== 'function') throw Error('Feature subscription disposer unavailable');
+    if (featureReadCurrent()) featureStops.add(stop);
+    else releaseFeatureStop(stop);
+  }
+
   function escapeHtml(value) {
     return String(value ?? '')
       .replace(/&/g, '&amp;')
@@ -138,16 +203,19 @@
   }
 
   async function ensureFirebase() {
+    if (formalFeature && !featureReadCurrent()) return false;
     if (featureState.firebaseReady) return featureState.firebaseReady;
     featureState.firebaseReady = (async () => {
       try {
         const { connectBoardFirebaseV1 } = await import('./board-firebase-connection-v1.mjs?v=683');
         const { db, sdk } = await connectBoardFirebaseV1({config:window.firebaseConfig,roomId:featureState.roomId,test:window.WORK_BOARD_TEST});
+        if (formalFeature && !featureReadCurrent()) return false;
         Object.assign(firebaseModules, sdk);
         featureState.db = db;
         featureState.online = true;
         return true;
       } catch (error) {
+        if (formalFeature) { failFormalFeatureReads(); return false; }
         console.warn('Ver.167 feature Firebase unavailable; using local fallback.', error);
         featureState.online = false;
         featureState.memos = loadLocalMemos();
@@ -165,34 +233,44 @@
   }
 
   async function subscribeFeatureData() {
+    if (formalFeature) {
+      if (featureReadsStarted || !featureReadCurrent()) return;
+      featureReadsStarted = true;
+    }
     await ensureFirebase();
-    if (!featureState.online) return;
+    if (!featureState.online || (formalFeature && !featureReadCurrent())) return;
     const { ref, onValue } = firebaseModules;
-    onValue(ref(featureState.db, `rooms/${featureState.roomId}/businessMemos`), snapshot => {
-      featureState.memos = snapshot.val() || {};
-      boardStorage().setItem(memoStorageKey(), JSON.stringify(featureState.memos));
-      renderMemoView();
-    }, error => {
-      console.warn('Business memo subscription degraded.', error);
-    });
-    onValue(ref(featureState.db, `rooms/${featureState.roomId}/taskStarts`), snapshot => {
-      featureState.taskStarts = snapshot.val() || {};
-      featureState.startsLoaded = true;
-      window.dispatchEvent(new Event('workboard:task-starts-changed'));
-      boardStorage().setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
-      applyFutureTaskUi();
-      populateStartDateFromCurrentTask();
-      renderReservedTaskDialogIfOpen();
-      cleanupOrphanStarts();
-    });
-    onValue(ref(featureState.db, `rooms/${featureState.roomId}/tasks`), snapshot => {
-      featureState.tasks = snapshot.val() || {};
-      featureState.tasksLoaded = true;
-      applyFutureTaskUi();
-      populateStartDateFromCurrentTask();
-      renderReservedTaskDialogIfOpen();
-      cleanupOrphanStarts();
-    });
+    const subscribe = formalFeature ? subscribeScopedFeature : onValue;
+    try {
+      subscribe(ref(featureState.db, `rooms/${featureState.roomId}/businessMemos`), snapshot => {
+        featureState.memos = snapshot.val() || {};
+        boardStorage().setItem(memoStorageKey(), JSON.stringify(featureState.memos));
+        renderMemoView();
+      }, error => {
+        console.warn('Business memo subscription degraded.', error);
+      });
+      subscribe(ref(featureState.db, `rooms/${featureState.roomId}/taskStarts`), snapshot => {
+        featureState.taskStarts = snapshot.val() || {};
+        featureState.startsLoaded = true;
+        window.dispatchEvent(new Event('workboard:task-starts-changed'));
+        boardStorage().setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
+        applyFutureTaskUi();
+        populateStartDateFromCurrentTask();
+        renderReservedTaskDialogIfOpen();
+        cleanupOrphanStarts();
+      });
+      subscribe(ref(featureState.db, `rooms/${featureState.roomId}/tasks`), snapshot => {
+        featureState.tasks = snapshot.val() || {};
+        featureState.tasksLoaded = true;
+        applyFutureTaskUi();
+        populateStartDateFromCurrentTask();
+        renderReservedTaskDialogIfOpen();
+        cleanupOrphanStarts();
+      });
+    } catch (error) {
+      if (!formalFeature) throw error;
+      failFormalFeatureReads();
+    }
   }
 
   function createMemoNav() {
@@ -212,6 +290,7 @@
   // that button; a direct handler would be lost while the DOM still looks ready.
   // This is the ONLY memo navigation handler; do not bind both pathways.
   function handleMemoNavigationClick(event) {
+    if (!featureScopeCurrent()) return;
     const button = event.target?.closest?.('[data-work-memo-layout]');
     if (!button || !document.contains(button)) return;
     enterMemoMode();
@@ -345,6 +424,7 @@
   });
 
   function renderMemoView() {
+    if (!featureScopeCurrent()) return;
     const root = document.getElementById('workMemoViewV167');
     notifyPaletteMemoPreview();
     if (!root) return;
@@ -593,6 +673,7 @@
   // Normalize memo input once for Classic and the independent Origin editor.
   // Revision/identity checks and the canonical repository remain the only writers.
   async function saveMemoValuesV370(values) {
+    if (formalFeature) return { ok: false, error: 'write-not-available' };
     const expectedRoom = String(values.ownerRoom || '');
     const expectedUser = String(values.ownerUser || '');
     if (expectedRoom !== featureState.roomId || expectedUser !== currentUser()) {
@@ -659,7 +740,9 @@
       ownerUser: dialog?.dataset.ownerUserV563
     });
     if (!result.ok) {
-      const msg = result.error === 'owner-mismatch'
+      const msg = result.error === 'write-not-available'
+        ? '正式ログイン版では業務メモの保存はまだ準備中です。'
+        : result.error === 'owner-mismatch'
         ? '利用者またはルームが変更されました。メモを開き直してください。'
         : result.error === 'invalid-input' || result.error === 'invalid-category'
           || result.error === 'invalid-tags'
@@ -683,10 +766,12 @@
   });
 
   async function commitMemo(next, expectedRevision) {
+    if (formalFeature) return false;
     return memoRepository.commit(next, expectedRevision);
   }
 
   async function deleteMemoByIdV167(id, expectedRevision, expectedUser = currentUser()) {
+    if (formalFeature) return { ok: false, error: 'write-not-available' };
     const memo = featureState.memos[id];
     if (!memo || finiteRevision(memo.revision) !== expectedRevision) {
       showFeatureMessage('対象メモが更新または削除されました。再読込してください。', true);
@@ -754,26 +839,32 @@
   }
 
   async function copyMemo(id) {
+    if (!featureScopeCurrent()) return false;
     const memo = featureState.memos[id];
     if (!memo) return false;
     const text = memo.body || '';
     try {
       await navigator.clipboard.writeText(text);
+      if (!featureScopeCurrent()) return false;
       showFeatureMessage('メモの内容をコピーしました。');
     } catch {
+      if (!featureScopeCurrent()) return false;
       window.prompt('コピーしてください。', text);
     }
     return true;
   }
 
   function createTaskFromMemo(id) {
+    if (!featureScopeCurrent()) return;
     const memo = featureState.memos[id];
     if (!memo) return;
     exitMemoMode();
     document.querySelector('.nav-item[data-layout="tasks"]')?.click();
     setTimeout(() => {
+      if (!featureScopeCurrent()) return;
       document.getElementById('newTask')?.click();
       setTimeout(() => {
+        if (!featureScopeCurrent()) return;
         const title = document.getElementById('taskTitle');
         const description = document.getElementById('taskDescription');
         const tags = document.getElementById('taskTags');
@@ -805,12 +896,14 @@
     const dialog = document.getElementById('taskDialog');
     if (!dialog || featureState.taskDialogObserver) return;
     featureState.taskDialogObserver = new MutationObserver(() => {
+      if (!featureScopeCurrent()) return;
       if (dialog.open || dialog.hasAttribute('open')) populateStartDateFromCurrentTask();
     });
     featureState.taskDialogObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
   }
 
   function populateStartDateFromCurrentTask() {
+    if (!featureScopeCurrent()) return;
     const dialog = document.getElementById('taskDialog');
     const input = document.getElementById('taskStartDateV167');
     const id = document.getElementById('taskId')?.value || '';
@@ -823,6 +916,7 @@
     if (!form || form.dataset.startBridgeV167) return;
     form.dataset.startBridgeV167 = 'true';
     form.addEventListener('submit', event => {
+      if (formalFeature) return;
       const startInput = document.getElementById('taskStartDateV167');
       const dueInput = document.getElementById('taskDueDate');
       if (!startInput) return;
@@ -867,6 +961,7 @@
   }
 
   async function verifyAndPersistStartDate(pending) {
+    if (formalFeature) return;
     await new Promise(resolve => setTimeout(resolve, 60));
     let task = await readTask(pending.id);
     if (!task) return;
@@ -895,6 +990,7 @@
   });
 
   async function persistStartDate(id, startDate, expectedRevision = null) {
+    if (formalFeature) return false;
     if (!id || featureState.startDateWriteBusy.has(id)) return false;
     featureState.startDateWriteBusy.add(id);
     try {
@@ -937,6 +1033,7 @@
       return starts;
     },
     async save(command={}) {
+      if(formalFeature)return {ok:false,error:'write-not-available'};
       if(command.ownerRoom!==featureState.roomId||command.ownerUser!==currentUser())
         return {ok:false,error:'owner-mismatch'};
       const task=window.WorkBoardPaletteBridge?.readSnapshot().tasks.find(x=>x.id===command.id);
@@ -953,6 +1050,7 @@
   });
 
   async function cleanupOrphanStarts() {
+    if (formalFeature) return;
     return startDateRepository.cleanupOrphans();
   }
 
@@ -971,6 +1069,7 @@
   }
 
   function currentTaskRecords() {
+    if (formalFeature) return featureScopeCurrent() ? featureState.tasks : {};
     // Local-only commits update Classic's canonical task cache; the feature
     // sidecar has no Firebase task subscription in that mode.
     return featureState.online ? featureState.tasks : loadLocalTasks();
@@ -989,6 +1088,7 @@
   }
 
   function applyFutureTaskUi() {
+    if (!featureScopeCurrent()) return;
     ensureReservedTaskButton();
     const future = futureIdSet();
     document.querySelectorAll('[data-task-id]').forEach(node => {
@@ -1148,7 +1248,7 @@
   }
 
   function observeCoreDom() {
-    if (featureState.domObserver) return;
+    if (!featureScopeCurrent() || featureState.domObserver) return;
     const main = document.getElementById('mainContent');
     const detail = document.getElementById('detailBody');
     const roots = [main, detail].filter(Boolean);
@@ -1156,12 +1256,15 @@
     let scheduled = false;
     // Ver.315: memo-owned render mutations do not require core reconciliation.
     featureState.domObserver = new MutationObserver(mutations => {
+      if (!featureScopeCurrent()) return;
       const memoRoot = document.getElementById('workMemoViewV167');
       if (memoRoot && mutations.length && mutations.every(mutation => mutation.target === memoRoot || memoRoot.contains(mutation.target))) return;
       if (scheduled) return;
       scheduled = true;
-      requestAnimationFrame(() => {
+      featureRenderFrame = requestAnimationFrame(() => {
+        featureRenderFrame = null;
         scheduled = false;
+        if (!featureScopeCurrent()) return;
         featureState.domObserver.disconnect();
         try {
           createMemoNav();
@@ -1177,12 +1280,13 @@
           }
           applyFutureTaskUi();
         } finally {
-          roots.forEach(root => featureState.domObserver.observe(root, { childList: true, subtree: true }));
+          if (featureScopeCurrent()) roots.forEach(root => featureState.domObserver.observe(root, { childList: true, subtree: true }));
         }
       });
     });
     roots.forEach(root => featureState.domObserver.observe(root, { childList: true, subtree: true }));
     main?.addEventListener('click', event => {
+      if (!featureScopeCurrent()) return;
       const taskNode = event.target.closest?.('[data-task-id]');
       if (taskNode?.dataset?.taskId) featureState.lastSelectedTaskId = taskNode.dataset.taskId;
     }, true);
@@ -1190,15 +1294,18 @@
 
   function scheduleDateBoundaryRefresh() {
     clearTimeout(featureState.midnightTimer);
+    if (!featureScopeCurrent()) return;
     const now = new Date();
     const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2, 0);
     featureState.midnightTimer = setTimeout(() => {
+      if (!featureScopeCurrent()) return;
       applyFutureTaskUi();
       scheduleDateBoundaryRefresh();
     }, Math.max(1000, next.getTime() - now.getTime()));
   }
 
   function showFeatureMessage(message, error = false) {
+    if (!featureScopeCurrent()) return;
     const toast = document.getElementById('toast');
     if (toast) {
       toast.textContent = message;
@@ -1217,6 +1324,7 @@
   let paletteMemoNotifyQueuedV369 = false;
 
   function paletteMemoSnapshotV369() {
+    if (!featureScopeCurrent()) return [];
     return memoList({ ignoreFilters: true }).map(memo => {
       const body = memo.body || '';
       const bodyFormat = validatedMemoBodyFormat(body, memo.bodyFormat);
@@ -1256,6 +1364,7 @@
       return () => paletteMemoSubscribersV369.delete(listener);
     },
     async dispatch(command = {}) {
+      if(formalFeature)return {ok:false,error:'write-not-available'};
       const expectedRoom = String(command.ownerRoom || '');
       const expectedUser = String(command.ownerUser || '');
       if (expectedRoom !== featureState.roomId || expectedUser !== currentUser()) {
@@ -1287,10 +1396,17 @@
   });
 
   async function init() {
+    if (formalFeature) {
+      if (featureStarted || !featureScopeCurrent()) return;
+      featureStarted = true;
+      window.addEventListener('workboard:account-retired', retireFeatureData, { once: true });
+    }
     featureState.roomId = getRoomId();
-    featureState.memos = loadLocalMemos();
-    featureState.tasks = loadLocalTasks();
-    featureState.taskStarts = loadLocalStarts();
+    if (!formalFeature) {
+      featureState.memos = loadLocalMemos();
+      featureState.tasks = loadLocalTasks();
+      featureState.taskStarts = loadLocalStarts();
+    }
     createMemoNav();
     // Capture at window before document/nav listeners can intercept the click.
     // This also precedes the mobile shell's .nav bubble listener reading the active
