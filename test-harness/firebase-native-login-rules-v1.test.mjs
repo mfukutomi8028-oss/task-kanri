@@ -21,7 +21,8 @@ test('native login direct database access and atomic revision feasibility', {tim
   const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
   try{
     const admin=async fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
-    const at=(ctx,path)=>ref(ctx.database(),path);
+    // Firebase requires an omitted path for a root reference, not an empty string.
+    const at=(ctx,path)=>path===''?ref(ctx.database()):ref(ctx.database(),path);
     const verified=(uid,options={})=>env.authenticatedContext(uid,{email_verified:true,firebase:{sign_in_provider:'password'},...options});
     await admin(db=>set(ref(db),{
       boardAccessV1:{'room-a':{alice:account('Alice','editor'),bob:account('Bob','viewer'),chief:account('Chief','admin'),retired:account('Retired','editor',false)},'room-b':{bob:account('Bob','editor')}},
