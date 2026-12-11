@@ -1,6 +1,7 @@
 // Ver.229: list-view column sorting only. Primary task sort persistence belongs to saved-views-v148.js.
 // Ver.239 preparation: clearing the secondary column sort also asks app.js to immediately restore its canonical primary order.
 (function installListColumnSortingV229() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const LIST_SELECTOR = '#listView';
   const SORT_SELECT_SELECTOR = '#sortSelect';
   const COLUMNS = [
@@ -23,11 +24,13 @@
   let lastBaseValue = '';
 
   function getRoomId() {
+    const store=window.WorkBoardStorageV1;
+    if(typeof store?.readScope==='function'){const scope=store.readScope();if(!scope)throw Error('Board account scope expired');return scope.roomId;}
     try {
       const value = new URLSearchParams(location.search).get('room');
       if (value) return String(value).replace(/[.#$/\[\]]/g, '-').slice(0, 60);
     } catch {}
-    return localStorage.getItem('systemTaskRoomId') || 'default';
+    return boardStorage().getItem('systemTaskRoomId') || 'default';
   }
 
   function columnSortStorageKey() {
@@ -40,7 +43,7 @@
 
   function readColumnSort() {
     try {
-      const value = JSON.parse(localStorage.getItem(columnSortStorageKey()) || 'null');
+      const value = JSON.parse(boardStorage().getItem(columnSortStorageKey()) || 'null');
       if (!value || !COLUMN_BY_KEY.has(value.key) || !['asc', 'desc'].includes(value.direction)) return null;
       return value;
     } catch {
@@ -49,13 +52,13 @@
   }
 
   function writeColumnSort(value) {
-    if (!value) localStorage.removeItem(columnSortStorageKey());
-    else localStorage.setItem(columnSortStorageKey(), JSON.stringify(value));
+    if (!value) boardStorage().removeItem(columnSortStorageKey());
+    else boardStorage().setItem(columnSortStorageKey(), JSON.stringify(value));
   }
 
   function readTaskMap() {
     try {
-      const tasks = JSON.parse(localStorage.getItem(taskStorageKey()) || '[]');
+      const tasks = JSON.parse(boardStorage().getItem(taskStorageKey()) || '[]');
       if (!Array.isArray(tasks)) return new Map();
       return new Map(tasks.map(task => [String(task?.id || ''), task]));
     } catch {

@@ -2241,7 +2241,7 @@ function originInboxData(){
   let raw=[];
   try{
    const key='system-task-'+(collection==='tasks'?'tasks':'schedules')+':'+room;
-   const parsed=JSON.parse(localStorage.getItem(key)||'[]');
+   const parsed=JSON.parse((window.WorkBoardStorageV1 ?? localStorage).getItem(key)||'[]');
    if(Array.isArray(parsed))raw=parsed;
   }catch(error){/* Cache unavailable; the bridge still supplies visible records. */}
   return new Map(raw.filter(item=>item&&item.id).map(item=>[String(item.id),item]));

@@ -1,12 +1,13 @@
 // Ver.265: lightweight ToDo search/completed controls with direct-view adoption only.
 (function installTodoToolsV145() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const STORAGE_KEY = 'workBoardTodoCompletedCollapsed';
   let query = '';
   let retainedEditId = '';
   let completedCollapsed = false;
 
   try {
-    completedCollapsed = localStorage.getItem(STORAGE_KEY) === '1';
+    completedCollapsed = boardStorage().getItem(STORAGE_KEY) === '1';
   } catch (_) {}
 
   function normalize(value) {
@@ -30,7 +31,7 @@
 
   function persistCompletedState() {
     try {
-      localStorage.setItem(STORAGE_KEY, completedCollapsed ? '1' : '0');
+      boardStorage().setItem(STORAGE_KEY, completedCollapsed ? '1' : '0');
     } catch (_) {}
   }
 

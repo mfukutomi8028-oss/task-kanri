@@ -1,5 +1,6 @@
 // Ver.182 duplicate merge extracted from archive-duplicate-v153.js without changing merge behavior.
 (function installDuplicateMergeV182(){
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const W=window.WorkBoardWorkflowV152;if(!W)return;
   const duplicateAtomic=window.WorkBoardDuplicateAtomicV544.create({roomId:W.ROOM_ID});
   const duplicatePostCommit=window.WorkBoardDuplicateCleanupV546.create({
@@ -18,7 +19,7 @@
       side.duplicates||={};side.archives||={};
       side.duplicates[source]={targetId:target,mergedAt:now,mergedBy:me};
       side.archives[source]={archivedAt:now,archivedBy:me,reason:'duplicate'};
-      localStorage.setItem(`work-board-workflow-v152:${W.ROOM_ID}`,JSON.stringify(side));
+      boardStorage().setItem(`work-board-workflow-v152:${W.ROOM_ID}`,JSON.stringify(side));
       window.dispatchEvent(new CustomEvent('workflow-v152-update'));
     }catch(_){ }
   }

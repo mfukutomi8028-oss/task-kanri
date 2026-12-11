@@ -1,5 +1,6 @@
 // Ver.252: task comment interactions. Reaction writes keep expected-base protection, block non-online writes, and retry transient Firebase module failures with a fresh module specifier.
 (function installCommentInteractionsV215() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const REACTIONS = [
     { emoji: "👍", label: "了解・賛同" },
     { emoji: "✅", label: "確認・対応済み" },
@@ -22,13 +23,16 @@
   }
 
   function roomId() {
+    const store=window.WorkBoardStorageV1;
+    if(typeof store?.readScope==='function'){const scope=store.readScope();if(!scope)throw Error('Board account scope expired');return scope.roomId;}
     const query = new URLSearchParams(location.search).get("room");
-    return sanitizeRoomId(query || localStorage.getItem("systemTaskRoomId") || "default");
+    return sanitizeRoomId(query || boardStorage().getItem("systemTaskRoomId") || "default");
   }
 
   function currentUser() {
+    if(typeof window.WorkBoardStorageV1?.readScope==='function')return window.WorkBoardStorageV1.readScope()?.displayName??'';
     const select = document.getElementById("currentUserSelect");
-    return String(select?.value || localStorage.getItem("systemTaskUser") || "").normalize("NFKC").replace(/\s+/g, "").slice(0, 12);
+    return String(select?.value || boardStorage().getItem("systemTaskUser") || "").normalize("NFKC").replace(/\s+/g, "").slice(0, 12);
   }
 
   function tasksCacheKey() {
@@ -37,7 +41,7 @@
 
   function readCachedTasks() {
     try {
-      const value = JSON.parse(localStorage.getItem(tasksCacheKey()) || "[]");
+      const value = JSON.parse(boardStorage().getItem(tasksCacheKey()) || "[]");
       return Array.isArray(value) ? value : [];
     } catch {
       return [];
@@ -83,7 +87,7 @@
       const next = { id: taskId, ...record };
       if (index >= 0) tasks[index] = next;
       else tasks.unshift(next);
-      localStorage.setItem(tasksCacheKey(), JSON.stringify(tasks));
+      boardStorage().setItem(tasksCacheKey(), JSON.stringify(tasks));
     } catch {}
   }
 

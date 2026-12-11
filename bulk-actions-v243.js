@@ -2,6 +2,7 @@
 // to the application's canonical Ver.134/143 delete controller.
 (function installBulkActionsV243() {
   'use strict';
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
 
   const VERSION = '243';
   const COMPLETE = '完了';
@@ -29,7 +30,7 @@
   }
 
   function currentUser() {
-    return String(localStorage.getItem('systemTaskUser') || '')
+    return String(boardStorage().getItem('systemTaskUser') || '')
       .normalize('NFKC')
       .replace(/\s+/g, '')
       .slice(0, 12) || '未選択';
@@ -42,13 +43,13 @@
   function defaultOpenStatus(roomId) {
     const user = currentUser();
     try {
-      const byUser = JSON.parse(localStorage.getItem(`system-task-statuses-by-user:${roomId}`) || '{}');
+      const byUser = JSON.parse(boardStorage().getItem(`system-task-statuses-by-user:${roomId}`) || '{}');
       const list = Array.isArray(byUser?.[user]) ? byUser[user] : null;
       const open = list?.find(status => String(status || '').normalize('NFKC').trim() !== COMPLETE);
       if (open) return String(open);
     } catch (_) {}
     try {
-      const list = JSON.parse(localStorage.getItem(statusesKey(roomId, user)) || '[]');
+      const list = JSON.parse(boardStorage().getItem(statusesKey(roomId, user)) || '[]');
       const open = Array.isArray(list) ? list.find(status => String(status || '').normalize('NFKC').trim() !== COMPLETE) : '';
       if (open) return String(open);
     } catch (_) {}

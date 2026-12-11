@@ -17,6 +17,12 @@ import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonical
 
 import { connectBoardFirebaseV1 } from './board-firebase-connection-v1.mjs?v=683';
 
+// The approved document owns its cache; standalone legacy callers retain the native store.
+const boardStorage = window.WorkBoardStorageV1 ?? localStorage;
+const formalStorage = typeof boardStorage.readScope === 'function';
+const accountScope = formalStorage ? boardStorage.readScope() : null;
+if (formalStorage && !accountScope) throw new Error('Board account scope expired');
+
 let ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction;
 
 const $ = (id) => document.getElementById(id);
@@ -124,18 +130,18 @@ const state = {
   taskTemplates: loadTaskTemplates(),
   statusesByUser: loadStatusesByUser(),
   statuses: loadStatuses(),
-  timelineStart: localStorage.getItem(timelineStartKey()) || todayISO(),
-  timelineRange: localStorage.getItem(timelineRangeKey()) || "14",
-  currentUser: localStorage.getItem("systemTaskUser") || "",
+  timelineStart: boardStorage.getItem(timelineStartKey()) || todayISO(),
+  timelineRange: boardStorage.getItem(timelineRangeKey()) || "14",
+  currentUser: boardStorage.getItem("systemTaskUser") || "",
   selectedId: "",
   layout: "today",
-  taskLayout: normalizeTaskLayout(localStorage.getItem(taskLayoutKey()) || "board"),
-  scheduleRange: localStorage.getItem(scheduleRangeKey()) || "today",
-  scheduleDisplayMode: normalizeScheduleDisplayMode(localStorage.getItem(scheduleDisplayModeKey()) || "list"),
-  scheduleAnchor: localStorage.getItem(scheduleAnchorKey()) || todayISO(),
+  taskLayout: normalizeTaskLayout(boardStorage.getItem(taskLayoutKey()) || "board"),
+  scheduleRange: boardStorage.getItem(scheduleRangeKey()) || "today",
+  scheduleDisplayMode: normalizeScheduleDisplayMode(boardStorage.getItem(scheduleDisplayModeKey()) || "list"),
+  scheduleAnchor: boardStorage.getItem(scheduleAnchorKey()) || todayISO(),
   pendingScheduleTaskLink: "",
   scope: "all",
-  roomName: localStorage.getItem(roomNameKey()) || "",
+  roomName: boardStorage.getItem(roomNameKey()) || "",
   unsubscribed: false,
   committedRevisions: new Map(),
   deleteTombstones: new Map(),
@@ -150,12 +156,13 @@ const state = {
 // The board user selection is not an authentication identity. The sticky
 // store follows the same selected user and connection as tasks/ToDo.
 const personalStickyStoreV659 = window.WorkBoardPersonalStickyStoreV659
-  ? null : createBoardPersonalStickyStore({roomId:ROOM_ID,storage:window.localStorage});
+  ? null : createBoardPersonalStickyStore({roomId:ROOM_ID,storage:window.localStorage,...(accountScope?{accountScope}:{})});
 if(personalStickyStoreV659)window.WorkBoardPersonalStickyStoreV659=personalStickyStoreV659;
 function syncPersonalStickyContextV659() {
   personalStickyStoreV659?.setContext({
     user:getCurrentUser(),mode:state.connectionMode,
-    database:state.db,firebase:state.dbApi
+    database:state.db,firebase:state.dbApi,
+    ...(accountScope?{accountScope:boardStorage.readScope()}:{})
   });
 }
 const elements = {
@@ -296,13 +303,14 @@ function installDialogFallback() {
 }
 
 function getRoomId() {
+  if (accountScope) return accountScope.roomId;
   const params = new URLSearchParams(location.search);
   const fromQuery = params.get("room");
   if (fromQuery) return sanitizeRoomId(fromQuery);
-  const saved = localStorage.getItem("systemTaskRoomId");
+  const saved = boardStorage.getItem("systemTaskRoomId");
   if (saved) return sanitizeRoomId(saved);
   const generated = `sys-${Math.random().toString(36).slice(2, 8)}-${Date.now().toString(36).slice(-4)}`;
-  localStorage.setItem("systemTaskRoomId", generated);
+  boardStorage.setItem("systemTaskRoomId", generated);
   history.replaceState(null, "", `${location.pathname}?room=${encodeURIComponent(generated)}`);
   return generated;
 }
@@ -362,7 +370,7 @@ function favoriteTaskIdsKey(user = getCurrentUser()) {
 
 function loadFavoriteTaskIds(user = getCurrentUser()) {
   try {
-    const saved = JSON.parse(localStorage.getItem(favoriteTaskIdsKey(user)) || "[]");
+    const saved = JSON.parse(boardStorage.getItem(favoriteTaskIdsKey(user)) || "[]");
     if (Array.isArray(saved)) {
       return [...new Set(saved.map(id => String(id || "")).filter(Boolean))];
     }
@@ -372,7 +380,7 @@ function loadFavoriteTaskIds(user = getCurrentUser()) {
 
 function saveFavoriteTaskIds() {
   state.favoriteTaskIds = [...new Set((state.favoriteTaskIds || []).map(id => String(id || "")).filter(Boolean))];
-  localStorage.setItem(favoriteTaskIdsKey(), JSON.stringify(state.favoriteTaskIds));
+  boardStorage.setItem(favoriteTaskIdsKey(), JSON.stringify(state.favoriteTaskIds));
 }
 
 function isTaskStarred(taskId) {
@@ -457,7 +465,7 @@ async function setupFirebase() {
       }
       if (typeof meta.roomName === "string") {
         state.roomName = meta.roomName;
-        localStorage.setItem(roomNameKey(), state.roomName);
+        boardStorage.setItem(roomNameKey(), state.roomName);
         syncRoomUi();
       }
       markCollectionReady("meta");
@@ -576,7 +584,7 @@ function setupEvents() {
     button.addEventListener("click", () => {
       state.layout = "tasks";
       state.taskLayout = normalizeTaskLayout(button.dataset.taskLayout);
-      localStorage.setItem(taskLayoutKey(), state.taskLayout);
+      boardStorage.setItem(taskLayoutKey(), state.taskLayout);
       syncNavigationUi();
       render();
     });
@@ -945,7 +953,7 @@ function committedKey(collection, id) { return `${collection}:${id}`; }
 
 function persistCollectionCache(collection) {
   const key = RECORD_CACHE_KEYS[collection];
-  if (key) localStorage.setItem(key(), JSON.stringify(state[collection]));
+  if (key) boardStorage.setItem(key(), JSON.stringify(state[collection]));
 }
 
 function affectedCollections(affectedPaths = []) {
@@ -1052,14 +1060,14 @@ function applyTodoSync(action) {
     const todo = canonicalTodoRecord(id, record);
     return todo ? [todo] : [];
   });
-  localStorage.setItem(todosKey(), JSON.stringify(state.todos));
+  boardStorage.setItem(todosKey(), JSON.stringify(state.todos));
   if (action.type === 'receive-authoritative-snapshot') scheduleSubscribedRender();
   else render();
 }
 
 function loadLocalTodos() {
   try {
-    const records = JSON.parse(localStorage.getItem(todosKey()) || '[]');
+    const records = JSON.parse(boardStorage.getItem(todosKey()) || '[]');
     state.todoRaw = Object.fromEntries((Array.isArray(records) ? records : []).map(todo => {
       const normalized = normalizeTodo(todo); return [normalized.id, normalized];
     }).filter(([id]) => isCanonicalTodoId(id)));
@@ -2184,18 +2192,18 @@ function renderSummary() {
 
 function getActivityReadAt() {
   const key = activityReadAtKey();
-  const saved = Number(localStorage.getItem(key));
+  const saved = Number(boardStorage.getItem(key));
   if (saved > 0) return saved;
 
   // 初回だけは現在時刻を基準にする。
   // 既存タスク・過去データを大量にお知らせしないため。
   const now = Date.now();
-  localStorage.setItem(key, String(now));
+  boardStorage.setItem(key, String(now));
   return now;
 }
 
 function setActivityReadAt(value = Date.now()) {
-  localStorage.setItem(activityReadAtKey(), String(value));
+  boardStorage.setItem(activityReadAtKey(), String(value));
 }
 
 function isTomorrowDue(dateString) {
@@ -2327,7 +2335,7 @@ function renderActivityPanel() {
   const hiddenImportantCount = Math.max(0, importantItems.length - visibleItems.length);
   const otherCount = items.filter(item => !item.important).length;
   const unreadCount = items.length;
-  const lastRead = Number(localStorage.getItem(activityReadAtKey())) || 0;
+  const lastRead = Number(boardStorage.getItem(activityReadAtKey())) || 0;
 
   return `<section class="today-panel activity-panel">
     <div class="activity-head">
@@ -3940,7 +3948,7 @@ function todayPanelOrderKeyV531() {
 function readTodayPanelOrderV531() {
   let saved = [];
   try {
-    const raw = JSON.parse(localStorage.getItem(todayPanelOrderKeyV531()) || '[]');
+    const raw = JSON.parse(boardStorage.getItem(todayPanelOrderKeyV531()) || '[]');
     if (Array.isArray(raw)) saved = raw.filter(id => TODAY_PANEL_KEYS_V531.includes(id));
   } catch (_) {}
   return [...new Set([...saved, ...TODAY_PANEL_KEYS_V531])];
@@ -3952,7 +3960,7 @@ function moveTodayPanelV531(source, target, after = false) {
   const next = original.filter(id => id !== source);
   next.splice(next.indexOf(target) + (after ? 1 : 0), 0, source);
   if (next.every((id, i) => id === original[i])) return;
-  try { localStorage.setItem(todayPanelOrderKeyV531(), JSON.stringify(next)); }
+  try { boardStorage.setItem(todayPanelOrderKeyV531(), JSON.stringify(next)); }
   catch (_) { toast('表示順を保存できませんでした。', true); return; }
   renderTodayView();
 }
@@ -5076,8 +5084,8 @@ function renderScheduleView(schedules) {
       state.scheduleRange = button.dataset.scheduleRange;
       if (state.scheduleRange === "today") syncScheduleTodayAnchor();
       if (state.scheduleRange !== "month" && state.scheduleDisplayMode === "calendar") state.scheduleDisplayMode = "list";
-      localStorage.setItem(scheduleRangeKey(), state.scheduleRange);
-      localStorage.setItem(scheduleDisplayModeKey(), state.scheduleDisplayMode);
+      boardStorage.setItem(scheduleRangeKey(), state.scheduleRange);
+      boardStorage.setItem(scheduleDisplayModeKey(), state.scheduleDisplayMode);
       render();
     });
   });
@@ -5166,8 +5174,8 @@ function renderScheduleCalendar(schedules) {
 function setScheduleDisplayMode(mode) {
   state.scheduleDisplayMode = normalizeScheduleDisplayMode(mode);
   if (state.scheduleDisplayMode === "calendar") state.scheduleRange = "month";
-  localStorage.setItem(scheduleDisplayModeKey(), state.scheduleDisplayMode);
-  localStorage.setItem(scheduleRangeKey(), state.scheduleRange);
+  boardStorage.setItem(scheduleDisplayModeKey(), state.scheduleDisplayMode);
+  boardStorage.setItem(scheduleRangeKey(), state.scheduleRange);
   render();
 }
 
@@ -5219,7 +5227,7 @@ function syncScheduleTodayAnchor({ rerender = false } = {}) {
   const today = todayISO();
   if (state.scheduleAnchor === today) return false;
   state.scheduleAnchor = today;
-  localStorage.setItem(scheduleAnchorKey(), state.scheduleAnchor);
+  boardStorage.setItem(scheduleAnchorKey(), state.scheduleAnchor);
   if (rerender) render();
   return true;
 }
@@ -5276,7 +5284,7 @@ function moveScheduleAnchor(direction) {
       state.scheduleAnchor = toISODate(addDays(base, direction === "next" ? 1 : -1));
     }
   }
-  localStorage.setItem(scheduleAnchorKey(), state.scheduleAnchor);
+  boardStorage.setItem(scheduleAnchorKey(), state.scheduleAnchor);
   render();
 }
 
@@ -5356,7 +5364,7 @@ function startScheduleReminderWatcher() {
 
 function getScheduleReminderMap() {
   try {
-    const saved = JSON.parse(localStorage.getItem(scheduleReminderSeenKey()) || "{}");
+    const saved = JSON.parse(boardStorage.getItem(scheduleReminderSeenKey()) || "{}");
     return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
@@ -5364,7 +5372,7 @@ function getScheduleReminderMap() {
 }
 
 function setScheduleReminderMap(map) {
-  localStorage.setItem(scheduleReminderSeenKey(), JSON.stringify(map || {}));
+  boardStorage.setItem(scheduleReminderSeenKey(), JSON.stringify(map || {}));
 }
 
 function scheduleReminderKey(schedule) {
@@ -6382,7 +6390,7 @@ function navigateToTask(taskId) {
 
   state.layout = "tasks";
   state.taskLayout = "list";
-  localStorage.setItem(taskLayoutKey(), state.taskLayout);
+  boardStorage.setItem(taskLayoutKey(), state.taskLayout);
   state.selectedId = task.id;
   render();
   toast("関連タスクを表示しました");
@@ -6751,7 +6759,7 @@ async function confirmRecurringDelete() {
 
 function loadLocalSchedules() {
   try {
-    state.schedules = JSON.parse(localStorage.getItem(schedulesKey()) || "[]").map(normalizeSchedule);
+    state.schedules = JSON.parse(boardStorage.getItem(schedulesKey()) || "[]").map(normalizeSchedule);
   } catch {
     state.schedules = [];
   }
@@ -7124,7 +7132,7 @@ function journalSwitchTaskPageV509(next){
   }
   state.layout='tasks';
   state.taskLayout=next;
-  localStorage.setItem(taskLayoutKey(),state.taskLayout);
+  boardStorage.setItem(taskLayoutKey(),state.taskLayout);
   render();
   const token=++journalTaskPageSwitchTokenV509;
   requestAnimationFrame(()=>{
@@ -8774,8 +8782,8 @@ function journalReturnTimelinePeriodV507(source){
   if(!source||!journalTaskV411()||state.layout!=='tasks'||state.taskLayout!=='timeline')return;
   state.timelineRange=source.fromRange;
   state.timelineStart=source.fromStart;
-  localStorage.setItem(timelineRangeKey(),state.timelineRange);
-  localStorage.setItem(timelineStartKey(),state.timelineStart);
+  boardStorage.setItem(timelineRangeKey(),state.timelineRange);
+  boardStorage.setItem(timelineStartKey(),state.timelineStart);
   render();
   requestAnimationFrame(()=>{
     if(!journalTaskV411()||elements.timelineView.hidden)return;
@@ -9114,7 +9122,7 @@ function renderBoard(tasks) {
 function openTaskDialogFromTimeline(date, status) {
   state.layout = "tasks";
   state.taskLayout = "timeline";
-  localStorage.setItem(taskLayoutKey(), state.taskLayout);
+  boardStorage.setItem(taskLayoutKey(), state.taskLayout);
   openTaskDialog();
   if ([...$("taskStatus").options].some(opt => opt.value === status)) $("taskStatus").value = status;
   $("taskAssignee").value = getCurrentUser();
@@ -9278,9 +9286,9 @@ function setTimelineRange(value) {
   state.timelineRange = TIMELINE_RANGES[value] ? value : "14";
   if (state.timelineRange === "month") {
     state.timelineStart = toISODate(startOfMonth(parseISODate(state.timelineStart) || startOfToday()));
-    localStorage.setItem(timelineStartKey(), state.timelineStart);
+    boardStorage.setItem(timelineStartKey(), state.timelineStart);
   }
-  localStorage.setItem(timelineRangeKey(), state.timelineRange);
+  boardStorage.setItem(timelineRangeKey(), state.timelineRange);
   render();
 }
 
@@ -9297,7 +9305,7 @@ function shiftTimeline(direction) {
 function setTimelineStart(value) {
   const date = parseISODate(value) || startOfToday();
   state.timelineStart = state.timelineRange === "month" ? toISODate(startOfMonth(date)) : toISODate(date);
-  localStorage.setItem(timelineStartKey(), state.timelineStart);
+  boardStorage.setItem(timelineStartKey(), state.timelineStart);
   render();
 }
 
@@ -10884,7 +10892,7 @@ async function addComment(id, text, type = "作業メモ", options = {}) {
 
 function loadLocalKnowledge() {
   try {
-    state.knowledge = JSON.parse(localStorage.getItem(knowledgeKey()) || "[]").map(normalizeKnowledge);
+    state.knowledge = JSON.parse(boardStorage.getItem(knowledgeKey()) || "[]").map(normalizeKnowledge);
   } catch {
     state.knowledge = [];
   }
@@ -10894,7 +10902,7 @@ function loadLocalKnowledge() {
 
 function loadLocalTasks() {
   try {
-    state.tasks = JSON.parse(localStorage.getItem(tasksKey()) || "[]").map(normalizeTask);
+    state.tasks = JSON.parse(boardStorage.getItem(tasksKey()) || "[]").map(normalizeTask);
   } catch {
     state.tasks = [];
   }
@@ -10957,6 +10965,7 @@ function syncUserUi() {
   syncStatusOptions(elements.statusFilter, true);
   elements.currentUserSelect.value = current;
   elements.startupUser.value = current;
+  if (accountScope) { elements.currentUserSelect.disabled = true; elements.startupUser.disabled = true; }
   elements.currentUserLabel.textContent = current;
   elements.currentUserDot.textContent = current.slice(0, 1);
   elements.currentUserDot.style.setProperty("--user-color", userColor(current));
@@ -10971,15 +10980,15 @@ function syncUserOptions(select, includeAll = false) {
 
 function loadUsers() {
   try {
-    const list = JSON.parse(localStorage.getItem(usersKey()) || "null");
+    const list = JSON.parse(boardStorage.getItem(usersKey()) || "null");
     if (Array.isArray(list)) return uniqueUsers(list);
   } catch {}
-  return [...DEFAULT_USERS];
+  return accountScope ? [accountScope.displayName] : [...DEFAULT_USERS];
 }
 
 function loadUserColors() {
   try {
-    const saved = JSON.parse(localStorage.getItem(colorsKey()) || "{}");
+    const saved = JSON.parse(boardStorage.getItem(colorsKey()) || "{}");
     return { ...DEFAULT_COLORS, ...saved };
   } catch {
     return { ...DEFAULT_COLORS };
@@ -11005,9 +11014,11 @@ function normalizeUser(value) {
   return state.users.find(u => normalizeText(u) === normalizeText(raw)) || raw || state.users[0] || DEFAULT_USERS[0];
 }
 function getCurrentUser() {
-  return normalizeUser(state.currentUser || localStorage.getItem("systemTaskUser") || state.users[0]);
+  if (accountScope) return boardStorage.readScope()?.displayName ?? '';
+  return normalizeUser(state.currentUser || boardStorage.getItem("systemTaskUser") || state.users[0]);
 }
 function setCurrentUser(value) {
+  if (accountScope) { syncUserUi(); return; }
   // A user change redraws the ToDo page without leaving this layout.
   // Save the old user's draft under their own key before changing identity.
   if (state.layout === 'todos' && normalizeUser(value) !== getCurrentUser()) {
@@ -11015,7 +11026,7 @@ function setCurrentUser(value) {
   }
   clearTaskDialogContexts();
   state.currentUser = normalizeUser(value);
-  localStorage.setItem("systemTaskUser", state.currentUser);
+  boardStorage.setItem("systemTaskUser", state.currentUser);
   state.favoriteTaskIds = loadFavoriteTaskIds();
   syncCurrentUserStatuses({ persist: false, silent: true });
   syncUserUi();
@@ -11111,7 +11122,7 @@ async function reorderUsers(source, target) {
   const previous = [...state.users];
   state.users = uniqueUsers(next);
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previous; localStorage.setItem(usersKey(), JSON.stringify(previous)); return showWriteFailure(result, 'ユーザーの順番を保存できませんでした。'); }
+  if (!result?.ok) { state.users = previous; boardStorage.setItem(usersKey(), JSON.stringify(previous)); return showWriteFailure(result, 'ユーザーの順番を保存できませんでした。'); }
   syncUserUi();
   renderUserManager();
   render();
@@ -11126,7 +11137,7 @@ async function reorderStatuses(source, target) {
   const previous = [...state.statuses];
   state.statuses = uniqueStatuses(next);
   const result = await saveStatusSettings(true);
-  if (!result?.ok) { state.statuses = previous; localStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態の順番を保存できませんでした。'); }
+  if (!result?.ok) { state.statuses = previous; boardStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態の順番を保存できませんでした。'); }
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
   renderStatusManager();
@@ -11142,7 +11153,7 @@ async function reorderCategories(source, target) {
   const previous = [...state.categories];
   state.categories = uniqueCategories(next);
   const result = await saveCategorySettings(true);
-  if (!result?.ok) { state.categories = previous; localStorage.setItem(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類の順番を保存できませんでした。'); }
+  if (!result?.ok) { state.categories = previous; boardStorage.setItem(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類の順番を保存できませんでした。'); }
   syncCategoryOptions($("taskCategory"));
   syncCategoryOptions($("scheduleCategory"));
   syncCategoryOptions(elements.categoryFilter, true);
@@ -11174,7 +11185,7 @@ function renderUserManager() {
       if (!result?.ok) {
         state.userColors = previous;
         input.value = userColor(input.dataset.userColor);
-        localStorage.setItem(colorsKey(), JSON.stringify(previous));
+        boardStorage.setItem(colorsKey(), JSON.stringify(previous));
         return showWriteFailure(result, '色設定を保存できませんでした。');
       }
       syncUserUi();
@@ -11201,25 +11212,26 @@ async function addUserFromForm(rawName = elements.newUserName.value, color = ele
   elements.newUserName.value = "";
   setUsers(state.users,{persist:false});
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; localStorage.setItem(usersKey(), JSON.stringify(previousUsers)); localStorage.setItem(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを追加できませんでした。'); }
+  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; boardStorage.setItem(usersKey(), JSON.stringify(previousUsers)); boardStorage.setItem(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを追加できませんでした。'); }
   renderUserManager();
   return result;
 }
 
 async function deleteUser(name) {
+  if (accountScope && sanitizeUser(name) === accountScope.displayName) return;
   if (state.users.length <= 1) return;
   const target = sanitizeUser(name);
   if (!confirm(`${target}を削除しますか？既存タスクの担当者名は残ります。`)) return;
   const previousUsers = [...state.users]; const previousColors = { ...state.userColors }; const previousCurrentUser = state.currentUser;
-  const wasCurrent = sanitizeUser(state.currentUser || localStorage.getItem("systemTaskUser")) === target;
+  const wasCurrent = sanitizeUser(state.currentUser || boardStorage.getItem("systemTaskUser")) === target;
   state.users = state.users.filter(u => u !== target);
   delete state.userColors[target];
   if (wasCurrent) {
     state.currentUser = state.users[0] || "";
-    localStorage.setItem("systemTaskUser", state.currentUser);
+    boardStorage.setItem("systemTaskUser", state.currentUser);
   }
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; state.currentUser = previousCurrentUser; localStorage.setItem(usersKey(), JSON.stringify(previousUsers)); localStorage.setItem(colorsKey(), JSON.stringify(previousColors)); localStorage.setItem("systemTaskUser", previousCurrentUser); return showWriteFailure(result, 'ユーザーを削除できませんでした。'); }
+  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; state.currentUser = previousCurrentUser; boardStorage.setItem(usersKey(), JSON.stringify(previousUsers)); boardStorage.setItem(colorsKey(), JSON.stringify(previousColors)); boardStorage.setItem("systemTaskUser", previousCurrentUser); return showWriteFailure(result, 'ユーザーを削除できませんでした。'); }
   syncUserUi();
   renderUserManager();
   render();
@@ -11228,7 +11240,7 @@ async function deleteUser(name) {
 
 function setUsers(users, options = {}) {
   state.users = uniqueUsers(users);
-  localStorage.setItem(usersKey(), JSON.stringify(state.users));
+  boardStorage.setItem(usersKey(), JSON.stringify(state.users));
   syncUserUi();
   if (options.persist !== false) saveUserSettings(true);
   if (!options.silent) render();
@@ -11237,7 +11249,7 @@ function setUsers(users, options = {}) {
 function setUserColors(colors, options = {}) {
   const safeColors = Object.fromEntries(Object.entries(colors || {}).filter(([name, color]) => sanitizeUser(name) && isSafeColor(color)));
   state.userColors = { ...state.userColors, ...safeColors };
-  localStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
+  boardStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
   syncUserUi();
   if (options.persist !== false) saveUserSettings(true);
   if (!options.silent) render();
@@ -11249,15 +11261,15 @@ function isSafeColor(value) {
 }
 
 async function saveUserSettings(remote = true) {
-  localStorage.setItem(usersKey(), JSON.stringify(state.users));
-  localStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
+  boardStorage.setItem(usersKey(), JSON.stringify(state.users));
+  boardStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
   if (remote) return persistMetaFields({ users: state.users, userColors: state.userColors, usersUpdatedAt: Date.now() });
 }
 
 
 
 function statusesKey(user = null) {
-  const safeUser = sanitizeStatusOwner(user || localStorage.getItem("systemTaskUser") || state?.currentUser || "");
+  const safeUser = sanitizeStatusOwner(user || boardStorage.getItem("systemTaskUser") || state?.currentUser || "");
   return `system-task-statuses:${ROOM_ID}:${safeUser || "default"}`;
 }
 function statusesByUserKey() {
@@ -11288,7 +11300,7 @@ function uniqueStatuses(list) {
 }
 function loadStatusesByUser() {
   try {
-    const saved = JSON.parse(localStorage.getItem(statusesByUserKey()) || "{}");
+    const saved = JSON.parse(boardStorage.getItem(statusesByUserKey()) || "{}");
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
     return normalizeStatusesByUser(saved);
   } catch {
@@ -11304,19 +11316,19 @@ function normalizeStatusesByUser(value) {
   return result;
 }
 function loadStatuses() {
-  const current = sanitizeStatusOwner(localStorage.getItem("systemTaskUser") || "");
+  const current = sanitizeStatusOwner(boardStorage.getItem("systemTaskUser") || "");
   try {
-    const byUser = JSON.parse(localStorage.getItem(statusesByUserKey()) || "{}");
+    const byUser = JSON.parse(boardStorage.getItem(statusesByUserKey()) || "{}");
     if (current && Array.isArray(byUser?.[current])) return uniqueStatuses(byUser[current]);
   } catch {}
 
   try {
-    const list = JSON.parse(localStorage.getItem(statusesKey(current)) || "null");
+    const list = JSON.parse(boardStorage.getItem(statusesKey(current)) || "null");
     if (Array.isArray(list)) return uniqueStatuses(list);
   } catch {}
 
   try {
-    const legacy = JSON.parse(localStorage.getItem(`system-task-statuses:${ROOM_ID}`) || "null");
+    const legacy = JSON.parse(boardStorage.getItem(`system-task-statuses:${ROOM_ID}`) || "null");
     if (Array.isArray(legacy)) return uniqueStatuses(legacy);
   } catch {}
 
@@ -11330,7 +11342,7 @@ function getStatusesForUser(user) {
   if (owner && Array.isArray(state.statusesByUser?.[owner])) return uniqueStatuses(state.statusesByUser[owner]);
 
   try {
-    const list = JSON.parse(localStorage.getItem(statusesKey(owner)) || "null");
+    const list = JSON.parse(boardStorage.getItem(statusesKey(owner)) || "null");
     if (Array.isArray(list)) return uniqueStatuses(list);
   } catch {}
 
@@ -11360,8 +11372,8 @@ function syncCurrentUserStatuses(options = {}) {
   state.statuses = uniqueStatuses(getStatusesForUser(owner));
   if (owner) {
     state.statusesByUser[owner] = state.statuses;
-    localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
-    localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+    boardStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
+    boardStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
   }
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
@@ -11436,7 +11448,7 @@ async function addStatusFromForm(rawName = elements.newStatusName.value) {
   else state.statuses.push(name);
   elements.newStatusName.value = "";
   const result = await saveStatusSettings(true);
-  if (!result?.ok) { state.statuses = previous; localStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態を追加できませんでした。'); }
+  if (!result?.ok) { state.statuses = previous; boardStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態を追加できませんでした。'); }
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
   renderStatusManager();
@@ -11460,7 +11472,7 @@ async function renameStatus(oldName, newValue) {
   const result = await commitMetaAndTaskUpdates('status-rename', { statuses: nextStatuses, statusesByUser: nextStatusesByUser, statusesUpdatedAt: Date.now() }, updates);
   if (!result.ok) return showWriteFailure(result, '状態名を更新できませんでした。');
   state.statuses = nextStatuses; state.statusesByUser = nextStatusesByUser;
-  localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses)); localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  boardStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses)); boardStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
   renderStatusManager();
   render();
   toast("状態を更新しました");
@@ -11492,7 +11504,7 @@ async function deleteStatus(name) {
   const result = await commitMetaAndTaskUpdates('status-delete', { statuses: nextStatuses, statusesByUser: nextStatusesByUser, statusesUpdatedAt: Date.now() }, updates);
   if (!result.ok) return showWriteFailure(result, '状態を削除できませんでした。');
   state.statuses = nextStatuses; state.statusesByUser = nextStatusesByUser;
-  localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses)); localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  boardStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses)); boardStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
   renderStatusManager();
   render();
   toast("状態を削除しました");
@@ -11502,8 +11514,8 @@ function setStatuses(statuses, options = {}) {
   state.statuses = uniqueStatuses(statuses);
   const owner = getStatusOwner();
   if (owner) state.statusesByUser[owner] = state.statuses;
-  localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
-  localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  boardStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
+  boardStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
   renderStatusManager();
@@ -11513,7 +11525,7 @@ function setStatuses(statuses, options = {}) {
 function setStatusesByUser(value, options = {}) {
   state.statusesByUser = normalizeStatusesByUser(value);
   syncCurrentUserStatuses({ persist: false, silent: true });
-  localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  boardStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
   if (options.persist !== false) saveStatusSettings(true);
   if (!options.silent) render();
 }
@@ -11522,9 +11534,9 @@ async function saveStatusSettings(remote = true) {
   state.statuses = uniqueStatuses(state.statuses);
   if (owner) {
     state.statusesByUser[owner] = state.statuses;
-    localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
+    boardStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
   }
-  localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  boardStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
   if (remote) return persistMetaFields({ statusesByUser: state.statusesByUser, statuses: state.statuses, statusesUpdatedAt: Date.now() });
 }
 
@@ -11545,7 +11557,7 @@ function uniqueCategories(list) {
 }
 function loadCategories() {
   try {
-    const list = JSON.parse(localStorage.getItem(categoriesKey()) || "null");
+    const list = JSON.parse(boardStorage.getItem(categoriesKey()) || "null");
     if (Array.isArray(list)) return uniqueCategories(list);
   } catch {}
   return [...DEFAULT_CATEGORIES];
@@ -11600,7 +11612,7 @@ async function addCategoryFromForm(rawName = elements.newCategoryName.value) {
   state.categories = [...state.categories, name];
   elements.newCategoryName.value = "";
   const result = await saveCategorySettings(true);
-  if (!result?.ok) { state.categories = previous; localStorage.setItem(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類を追加できませんでした。'); }
+  if (!result?.ok) { state.categories = previous; boardStorage.setItem(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類を追加できませんでした。'); }
   syncCategoryOptions($("taskCategory"));
   syncCategoryOptions($("scheduleCategory"));
   syncCategoryOptions(elements.categoryFilter, true);
@@ -11621,7 +11633,7 @@ async function renameCategory(oldName, newValue) {
   }));
   const result = await commitMetaAndTaskUpdates('category-rename', { categories: nextCategories, categoriesUpdatedAt: Date.now() }, updates);
   if (!result.ok) return showWriteFailure(result, '分類名を更新できませんでした。');
-  state.categories = nextCategories; localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  state.categories = nextCategories; boardStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   renderCategoryManager();
   render();
   toast("分類を更新しました");
@@ -11642,7 +11654,7 @@ async function deleteCategory(name) {
   }));
   const result = await commitMetaAndTaskUpdates('category-delete', { categories: nextCategories, categoriesUpdatedAt: Date.now() }, updates);
   if (!result.ok) return showWriteFailure(result, '分類を削除できませんでした。');
-  state.categories = nextCategories; localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  state.categories = nextCategories; boardStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   renderCategoryManager();
   render();
   toast("分類を削除しました");
@@ -11650,7 +11662,7 @@ async function deleteCategory(name) {
 }
 function setCategories(categories, options = {}) {
   state.categories = uniqueCategories(categories);
-  localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  boardStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   syncCategoryOptions($("taskCategory"));
   syncCategoryOptions($("scheduleCategory"));
   syncCategoryOptions(elements.categoryFilter, true);
@@ -11661,7 +11673,7 @@ function setCategories(categories, options = {}) {
   if (!options.silent) render();
 }
 async function saveCategorySettings(remote = true) {
-  localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  boardStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   if (remote) return persistMetaFields({ categories: state.categories, categoriesUpdatedAt: Date.now() });
 }
 function cssEscape(value) {
@@ -11677,13 +11689,13 @@ function syncRoomUi(updateInput = true) {
   syncAssigneeUi();
 }
 async function saveRoomName() {
-  localStorage.setItem(roomNameKey(), state.roomName);
+  boardStorage.setItem(roomNameKey(), state.roomName);
   syncRoomUi(false);
   return persistMetaFields({ roomName: state.roomName, roomNameUpdatedAt: Date.now() });
 }
 
 function showUserDialogIfNeeded() {
-  if (localStorage.getItem("systemTaskUser")) return;
+  if (boardStorage.getItem("systemTaskUser")) return;
   elements.userDialog.showModal();
 }
 
@@ -11776,7 +11788,7 @@ function uniqueTemplates(list) {
 
 function loadTaskTemplates() {
   try {
-    const saved = JSON.parse(localStorage.getItem(taskTemplatesKey()) || "null");
+    const saved = JSON.parse(boardStorage.getItem(taskTemplatesKey()) || "null");
     if (Array.isArray(saved)) return uniqueTemplates(saved);
   } catch {}
   return DEFAULT_TASK_TEMPLATES.map(normalizeTemplate);
@@ -11784,14 +11796,14 @@ function loadTaskTemplates() {
 
 function setTaskTemplates(templates, options = {}) {
   state.taskTemplates = uniqueTemplates(templates);
-  localStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
+  boardStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
   syncTemplateOptions();
   if (options.persist !== false) saveTemplateSettings(true);
   if (!options.silent) render();
 }
 
 async function saveTemplateSettings(remote = true) {
-  localStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
+  boardStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
   if (remote) return persistMetaFields({ taskTemplates: state.taskTemplates, taskTemplatesUpdatedAt: Date.now() });
 }
 
@@ -11893,7 +11905,7 @@ async function saveTemplateFromForm() {
   const index = state.taskTemplates.findIndex(t => t.id === id);
   state.taskTemplates = index >= 0 ? state.taskTemplates.map(item => item.id === id ? template : item) : [...state.taskTemplates, template];
   const result = await saveTemplateSettings(true);
-  if (!result?.ok) { state.taskTemplates = previous; localStorage.setItem(taskTemplatesKey(), JSON.stringify(previous)); return showWriteFailure(result, 'テンプレートを保存できませんでした。'); }
+  if (!result?.ok) { state.taskTemplates = previous; boardStorage.setItem(taskTemplatesKey(), JSON.stringify(previous)); return showWriteFailure(result, 'テンプレートを保存できませんでした。'); }
   syncTemplateOptions();
   renderTemplateManager(id);
   toast("テンプレートを保存しました");
@@ -11908,7 +11920,7 @@ async function deleteSelectedTemplate() {
   state.taskTemplates = state.taskTemplates.filter(t => t.id !== id);
   if (!state.taskTemplates.length) state.taskTemplates = DEFAULT_TASK_TEMPLATES.map(normalizeTemplate);
   const result = await saveTemplateSettings(true);
-  if (!result?.ok) { state.taskTemplates = previous; localStorage.setItem(taskTemplatesKey(), JSON.stringify(previous)); return showWriteFailure(result, 'テンプレートを削除できませんでした。'); }
+  if (!result?.ok) { state.taskTemplates = previous; boardStorage.setItem(taskTemplatesKey(), JSON.stringify(previous)); return showWriteFailure(result, 'テンプレートを削除できませんでした。'); }
   syncTemplateOptions();
   renderTemplateManager(state.taskTemplates[0]?.id || "");
   toast("テンプレートを削除しました");
@@ -13351,6 +13363,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
   // This selects an application user, not an authentication identity.
   selectUser(value) {
     const next = String(value || '');
+    if (accountScope && next !== getCurrentUser()) return { ok: false, error: 'authenticated-account-fixed' };
     if (!state.users.includes(next)) return { ok: false, error: 'unknown-user' };
     const previous = getCurrentUser();
     if (next !== previous) setCurrentUser(next);

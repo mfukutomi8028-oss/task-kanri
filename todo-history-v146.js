@@ -1,5 +1,6 @@
 // Personal ToDo archive: existing completed records are retained; render in bounded pages.
 (function installTodoHistoryV146() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const PAGE_SIZE = 50;
   let visibleCount = PAGE_SIZE;
   let activeNeedle = '';
@@ -9,7 +10,7 @@
   let lastLocalDate = '';
 
   try {
-    const saved = localStorage.getItem(COLLAPSE_KEY);
+    const saved = boardStorage().getItem(COLLAPSE_KEY);
     collapsed = saved == null ? true : saved === '1';
   } catch (_) {}
 
@@ -18,11 +19,13 @@
   }
 
   function roomId() {
+    const store=window.WorkBoardStorageV1;
+    if(typeof store?.readScope==='function'){const scope=store.readScope();if(!scope)throw Error('Board account scope expired');return scope.roomId;}
     try {
       const query = new URLSearchParams(location.search).get('room');
       if (query) return sanitizeRoomId(query);
     } catch (_) {}
-    try { return sanitizeRoomId(localStorage.getItem('systemTaskRoomId') || 'default'); }
+    try { return sanitizeRoomId(boardStorage().getItem('systemTaskRoomId') || 'default'); }
     catch (_) { return 'default'; }
   }
 
@@ -31,7 +34,7 @@
   }
 
   function currentUser() {
-    try { return String(localStorage.getItem('systemTaskUser') || '').trim(); }
+    try { return String(boardStorage().getItem('systemTaskUser') || '').trim(); }
     catch (_) { return ''; }
   }
 
@@ -59,7 +62,7 @@
   function readHistory() {
     let records = [];
     try {
-      const parsed = JSON.parse(localStorage.getItem(todosKey()) || '[]');
+      const parsed = JSON.parse(boardStorage().getItem(todosKey()) || '[]');
       records = Array.isArray(parsed) ? parsed : [];
     } catch (_) {}
     const owner = currentUser();
@@ -86,7 +89,7 @@
   }
 
   function persistCollapse() {
-    try { localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0'); }
+    try { boardStorage().setItem(COLLAPSE_KEY, collapsed ? '1' : '0'); }
     catch (_) {}
   }
 
@@ -215,6 +218,8 @@
       patch();
     });
     window.addEventListener('storage', event => {
+      // Formal mode reads its own document cache, not other tabs' legacy keys.
+      if (typeof window.WorkBoardStorageV1?.readScope==='function') return;
       if (event.key === todosKey() || event.key === 'systemTaskUser') patch();
     });
     window.addEventListener('pageshow', refreshAfterResume);

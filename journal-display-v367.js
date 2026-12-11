@@ -1034,6 +1034,7 @@
   let queued = false;
 
   function storageKey() {
+    if(typeof window.WorkBoardStorageV1?.readScope==='function')return window.WorkBoardStartup.storageKey().replace('workBoardDisplayV356:', 'workBoardJournalThemeV367:');
     let room = 'default';
     let user = '';
     try {
@@ -2626,6 +2627,10 @@
     'change',resetJournalTransientOnOwnerChangeV628);
   window.WorkBoardPaletteBridge?.subscribe(resetJournalTransientOnOwnerChangeV628);
   window.addEventListener('storage', event => {
+    if(typeof window.WorkBoardStorageV1?.readScope==='function'){
+      if(window.WorkBoardStorageV1.readScope()&&(event.key===null||event.key===storageKey())){applyTheme(loadTheme(),false);scheduleSync();}
+      return;
+    }
     if (event.key === null || event.key === storageKey() || event.key === 'systemTaskUser'
       || event.key === 'systemTaskRoomId') {
       applyTheme(loadTheme(), false);

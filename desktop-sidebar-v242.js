@@ -9,6 +9,7 @@
 // Ver.158: desktop auto-collapsing sidebar with hover/focus/drag reveal and optional pinning.
 // Ver.161: pointer-activated navigation no longer leaves focus inside the sidebar and blocking auto-collapse.
 (function installDesktopSidebarV158() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const DESKTOP_QUERY = "(min-width: 861px)";
   const STORAGE_KEY = "work-board-desktop-sidebar-pinned-v158";
   const BODY_BASE_CLASS = "desktop-sidebar-v158";
@@ -27,7 +28,7 @@
 
   function readPinned() {
     try {
-      return localStorage.getItem(STORAGE_KEY) === "1";
+      return boardStorage().getItem(STORAGE_KEY) === "1";
     } catch {
       return false;
     }
@@ -35,7 +36,7 @@
 
   function writePinned(value) {
     try {
-      localStorage.setItem(STORAGE_KEY, value ? "1" : "0");
+      boardStorage().setItem(STORAGE_KEY, value ? "1" : "0");
     } catch {}
   }
 

@@ -832,8 +832,18 @@
   <link rel="modulepreload" href="app.js?v=683" />
   <script type="module">
     import { createBoardStartupV1 } from './board-startup-v1.mjs?v=683';
+    import { createBoardStorageV1 } from './board-storage-v1.mjs?v=683';
+    function prepare(scope, cache) {
+      if (scope !== undefined && (!cache || cache.readScope?.() !== scope)) {
+        throw new Error('Approved board storage required');
+      }
+      Object.defineProperty(window, 'WorkBoardStorageV1', {
+        value: cache ?? createBoardStorageV1({persistentStorage:window.localStorage})
+      });
+      window.WorkBoardStartup.prepare(scope);
+    }
     const start = createBoardStartupV1({
-      prepare: () => window.WorkBoardStartup.prepare(),
+      prepare,
       startAssets: () => window.WorkBoardStartAssetsV1(),
       loadCore: () => import('./app.js?v=683')
     });

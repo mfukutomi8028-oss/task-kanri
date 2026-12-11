@@ -37,6 +37,7 @@
   if (!userCard) return;
 
   function scopeKey() {
+    if(typeof window.WorkBoardStorageV1?.readScope==='function')return window.WorkBoardStartup.storageKey().replace('workBoardDisplayV356:', STORAGE_PREFIX);
     let room = new URLSearchParams(location.search).get('room');
     let user = '';
     try {
@@ -185,6 +186,10 @@
   document.getElementById('currentUserSelect')?.addEventListener('change', () => queueMicrotask(refresh));
   document.getElementById('userForm')?.addEventListener('submit', () => queueMicrotask(refresh));
   window.addEventListener('storage', event => {
+    if(typeof window.WorkBoardStorageV1?.readScope==='function'){
+      if(window.WorkBoardStorageV1.readScope()&&(event.key===null||event.key===scopeKey()))refresh();
+      return;
+    }
     if (event.key === 'systemTaskUser' || event.key === 'systemTaskRoomId'
       || event.key === null || (event.key && event.key.startsWith(STORAGE_PREFIX))) refresh();
   });

@@ -1,5 +1,6 @@
 // Ver.152 shared UX sidecar: reliable reminders, inbox, archives, and duplicate metadata.
 (function installWorkflowV152(){
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const Base=window.WorkBoardWorkflowV150||window.WorkBoardWorkflowV149||window.WorkBoardWorkflowV148;
   if(!Base)return;
   const ROOM_ID=Base.ROOM_ID, cacheKey=`work-board-workflow-v152:${ROOM_ID}`;
@@ -25,11 +26,11 @@
     for(const [id,item] of Object.entries(s.duplicates||{}))if(item&&typeof item==='object'&&item.targetId)duplicates[String(id)]={targetId:String(item.targetId),mergedAt:Number(item.mergedAt||0),mergedBy:String(item.mergedBy||'')};
     return{inbox,archives,duplicates};
   }
-  function persist(){try{localStorage.setItem(cacheKey,JSON.stringify(data))}catch(_){}}
-  function load(){data=normalize(safeJson(localStorage.getItem(cacheKey)||'{}',{}))}
+  function persist(){try{boardStorage().setItem(cacheKey,JSON.stringify(data))}catch(_){}}
+  function load(){data=normalize(safeJson(boardStorage().getItem(cacheKey)||'{}',{}))}
   function emit(){persist();window.dispatchEvent(new CustomEvent('workflow-v152-update'))}
   function currentUser(){return Base.currentUser?.()||'default'}
-  function users(){try{const list=JSON.parse(localStorage.getItem(`system-task-users:${ROOM_ID}`)||'[]');return Array.isArray(list)&&list.length?list.map(x=>String(x).trim()).filter(Boolean):[currentUser()]}catch(_){return[currentUser()]}}
+  function users(){try{const list=JSON.parse(boardStorage().getItem(`system-task-users:${ROOM_ID}`)||'[]');return Array.isArray(list)&&list.length?list.map(x=>String(x).trim()).filter(Boolean):[currentUser()]}catch(_){return[currentUser()]}}
   async function initRemote(){
     const r=await Base.ensureRemote?.();
     if(!r){remoteState=Base.dependencyState?.()==='local-only'?'local-only':'error';emit();return null}
@@ -38,7 +39,7 @@
     return r;
   }
   async function ensureRemote(){if(!initPromise)initPromise=initRemote();await initPromise;return remote}
-  function emitBase(){try{localStorage.setItem(Base.cacheKey,JSON.stringify(Base.workflow))}catch(_){}['workflow-v148-update','workflow-v149-update','workflow-v150-update','workflow-v152-update'].forEach(name=>window.dispatchEvent(new CustomEvent(name)))}
+  function emitBase(){try{boardStorage().setItem(Base.cacheKey,JSON.stringify(Base.workflow))}catch(_){}['workflow-v148-update','workflow-v149-update','workflow-v150-update','workflow-v152-update'].forEach(name=>window.dispatchEvent(new CustomEvent(name)))}
   // The v152 sidecar is the only reminder cache/event owner. The shared
   // repository performs its existing expected-base child transaction.
   const normalizeReminderValue=window.WorkBoardReminderPersistenceV541.normalizeReminderValue;

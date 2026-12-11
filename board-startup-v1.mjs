@@ -2,6 +2,7 @@
 // The future login boundary will invoke it only after approved scope and safe
 // storage are established. This is not the database authorization boundary.
 import {createBoardLoginSessionV1,createBoardLoginActionsV1} from './board-login-session-v1.mjs?v=683';
+import {createBoardStorageV1} from './board-storage-v1.mjs?v=683';
 
 export function createBoardStartupV1({prepare,startAssets,loadCore}={}){
   if([prepare,startAssets,loadCore].some(fn=>typeof fn!=='function'))throw new TypeError('Board startup adapters required');
@@ -25,10 +26,10 @@ export function createBoardStartupV1({prepare,startAssets,loadCore}={}){
 // its scoped storage/state, and reload deliberately; imports already started
 // cannot be cancelled. The database's Rules remain the access boundary.
 export function createAuthenticatedBoardStartupV1({auth,database,authSdk,databaseSdk,roomId,
-  prepare,startAssets,loadCore,onState,onRetire}={}){
+  prepare,startAssets,loadCore,onState,onRetire,persistentStorage}={}){
   if([prepare,startAssets,loadCore,onState,onRetire].some(fn=>typeof fn!=='function'))throw new TypeError('Authenticated board startup adapters required');
   const actions=createBoardLoginActionsV1({auth,authSdk});
-  let session,scope=null,retired=false;
+  let session,cache,scope=null,retired=false;
   const current=()=>!retired&&scope!==null&&auth.currentUser?.uid===scope.uid&&auth.currentUser.isAnonymous===false;
   function requireScope(){
     if(!current())throw Error('Board account scope expired');
@@ -37,13 +38,17 @@ export function createAuthenticatedBoardStartupV1({auth,database,authSdk,databas
   function retire(reason){
     if(retired)return;
     const hadScope=scope!==null;
-    retired=true;scope=null;
+    retired=true;scope=null;cache?.retire();
     try{session?.dispose();}finally{if(hadScope)onRetire(reason);}
   }
   const start=createBoardStartupV1({
-    prepare:()=>prepare(requireScope()),
-    startAssets:()=>startAssets(requireScope()),
-    loadCore:()=>loadCore(requireScope())
+    prepare:()=>{
+      const approved=requireScope();
+      cache=createBoardStorageV1({scope:approved,readScope:()=>current()?scope:null,persistentStorage});
+      return prepare(approved,cache);
+    },
+    startAssets:()=>startAssets(requireScope(),cache),
+    loadCore:()=>loadCore(requireScope(),cache)
   });
   function receive(next){
     if(retired)return;

@@ -1,5 +1,6 @@
 // Ver.155 user registration hotfix: prevent duplicate meta saves and persist once.
 (function installUserAddFixV155(){
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const W=window.WorkBoardWorkflowV152||window.WorkBoardWorkflowV150;
   const form=document.getElementById('userManageForm');
   if(!form||form.dataset.userAddFixV155==='true')return;
@@ -8,10 +9,10 @@
   let pending=false;
   const normalize=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
   const sanitize=v=>String(v||'').normalize('NFKC').replace(/\s+/g,'').slice(0,12);
-  const roomId=()=>String(W?.ROOM_ID||new URLSearchParams(location.search).get('room')||localStorage.getItem('systemTaskRoomId')||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60);
+  const roomId=()=>String(W?.ROOM_ID||new URLSearchParams(location.search).get('room')||boardStorage().getItem('systemTaskRoomId')||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60);
   const usersKey=()=>`system-task-users:${roomId()}`;
   const colorsKey=()=>`system-task-user-colors:${roomId()}`;
-  const readJson=(key,fallback)=>{try{const value=JSON.parse(localStorage.getItem(key)||'');return value??fallback}catch(_){return fallback}};
+  const readJson=(key,fallback)=>{try{const value=JSON.parse(boardStorage().getItem(key)||'');return value??fallback}catch(_){return fallback}};
   const readUsers=()=>{const users=readJson(usersKey(),[]);return Array.isArray(users)?users.map(x=>String(x||'')).filter(Boolean):[]};
   const readColors=()=>{const colors=readJson(colorsKey(),{});return colors&&typeof colors==='object'&&!Array.isArray(colors)?colors:{}};
   const hasUser=(users,name)=>users.some(user=>normalize(user)===normalize(name));
@@ -49,7 +50,7 @@
   async function addLocalOnly(name,color){
     const users=readUsers();if(hasUser(users,name))return{ok:false,duplicate:true};
     const colors=readColors();users.push(name);colors[name]=color;
-    localStorage.setItem(usersKey(),JSON.stringify(users));localStorage.setItem(colorsKey(),JSON.stringify(colors));
+    boardStorage().setItem(usersKey(),JSON.stringify(users));boardStorage().setItem(colorsKey(),JSON.stringify(colors));
     return{ok:true,localOnly:true};
   }
 

@@ -1,8 +1,9 @@
 // Ver.150 shared workflow sidecar. Keeps workflowV148 storage path for backward compatibility.
 (function installWorkflowCoreV150(){
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   function sanitize(v){return String(v||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60)}
-  function room(){try{const q=new URLSearchParams(location.search).get('room');if(q)return sanitize(q)}catch(_){}try{return sanitize(localStorage.getItem('systemTaskRoomId')||'default')}catch(_){return'default'}}
-  function currentUser(){try{return String(localStorage.getItem('systemTaskUser')||'').normalize('NFKC').trim()||'default'}catch(_){return'default'}}
+  function room(){const store=window.WorkBoardStorageV1;if(typeof store?.readScope==='function'){const scope=store.readScope();if(!scope)throw Error('Board account scope expired');return scope.roomId}try{const q=new URLSearchParams(location.search).get('room');if(q)return sanitize(q)}catch(_){}try{return sanitize(boardStorage().getItem('systemTaskRoomId')||'default')}catch(_){return'default'}}
+  function currentUser(){try{return String(boardStorage().getItem('systemTaskUser')||'').normalize('NFKC').trim()||'default'}catch(_){return'default'}}
   function userKey(name=currentUser()){return sanitize(name||'default')}
   const ROOM_ID=room(), cacheKey=`work-board-workflow-v148:${ROOM_ID}`, taskKey=`system-task-tasks:${ROOM_ID}`;
   let workflow={dependencies:{},savedViews:{},relations:{},reminders:{}}, remote=null, remoteState='loading', initPromise=null;
@@ -21,9 +22,9 @@
     const reminders={};for(const [u,map] of Object.entries(s.reminders||{})){const user={};for(const [taskId,item] of Object.entries(map&&typeof map==='object'?map:{})){if(!item||typeof item!=='object')continue;const at=Number(item.at||0);if(!Number.isFinite(at)||at<=0)continue;user[String(taskId)]={at,note:String(item.note||'').slice(0,240),updatedAt:Number(item.updatedAt||0)}}if(Object.keys(user).length)reminders[String(u)]=user}
     return{dependencies,savedViews,relations,reminders};
   }
-  function persist(){try{localStorage.setItem(cacheKey,JSON.stringify(workflow))}catch(_){}}
-  function load(){workflow=normalize(safeJson(localStorage.getItem(cacheKey)||'{}',{}))}
-  function tasks(){const v=safeJson(localStorage.getItem(taskKey)||'[]',[]);return Array.isArray(v)?v:[]}
+  function persist(){try{boardStorage().setItem(cacheKey,JSON.stringify(workflow))}catch(_){}}
+  function load(){workflow=normalize(safeJson(boardStorage().getItem(cacheKey)||'{}',{}))}
+  function tasks(){const v=safeJson(boardStorage().getItem(taskKey)||'[]',[]);return Array.isArray(v)?v:[]}
   function taskMap(){return new Map(tasks().map(t=>[String(t?.id||''),t]))}
   function isCompleted(t){return String(t?.status||'')==='完了'}
   function depIds(id){return Object.keys(workflow.dependencies?.[String(id)]||{})}

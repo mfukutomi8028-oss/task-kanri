@@ -1,6 +1,7 @@
 // Ver.167: shared business memos + future task start dates.
 (function installWorkFeaturesV167() {
   'use strict';
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
 
   const VERSION = '167';
   const MOBILE_MAX = 860;
@@ -50,12 +51,14 @@
   }
 
   function getRoomId() {
+    const store=window.WorkBoardStorageV1;
+    if(typeof store?.readScope==='function'){const scope=store.readScope();if(!scope)throw Error('Board account scope expired');return scope.roomId;}
     const query = new URLSearchParams(location.search).get('room');
-    return sanitizeRoomId(query || localStorage.getItem('systemTaskRoomId') || 'default');
+    return sanitizeRoomId(query || boardStorage().getItem('systemTaskRoomId') || 'default');
   }
 
   function currentUser() {
-    return String(localStorage.getItem('systemTaskUser') || '').normalize('NFKC').replace(/\s+/g, '').slice(0, 12) || '未選択';
+    return String(boardStorage().getItem('systemTaskUser') || '').normalize('NFKC').replace(/\s+/g, '').slice(0, 12) || '未選択';
   }
 
   function todayIso() {
@@ -95,7 +98,7 @@
 
   function readMemoOrderV531() {
     try {
-      const saved = JSON.parse(localStorage.getItem(memoOrderKeyV531()) || '[]');
+      const saved = JSON.parse(boardStorage().getItem(memoOrderKeyV531()) || '[]');
       return Array.isArray(saved) ? [...new Set(saved.filter(id => typeof id === 'string'))].slice(0, 3000) : [];
     } catch (_) { return []; }
   }
@@ -109,7 +112,7 @@
 
   function loadLocalMemos() {
     try {
-      const value = JSON.parse(localStorage.getItem(memoStorageKey()) || '{}');
+      const value = JSON.parse(boardStorage().getItem(memoStorageKey()) || '{}');
       return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     } catch {
       return {};
@@ -118,7 +121,7 @@
 
   function loadLocalTasks() {
     try {
-      const list = JSON.parse(localStorage.getItem(taskStorageKey()) || '[]');
+      const list = JSON.parse(boardStorage().getItem(taskStorageKey()) || '[]');
       return Object.fromEntries((Array.isArray(list) ? list : []).filter(Boolean).map(task => [String(task.id || ''), task]).filter(([id]) => id));
     } catch {
       return {};
@@ -127,7 +130,7 @@
 
   function loadLocalStarts() {
     try {
-      const value = JSON.parse(localStorage.getItem(startStorageKey()) || '{}');
+      const value = JSON.parse(boardStorage().getItem(startStorageKey()) || '{}');
       return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     } catch {
       return {};
@@ -167,7 +170,7 @@
     const { ref, onValue } = firebaseModules;
     onValue(ref(featureState.db, `rooms/${featureState.roomId}/businessMemos`), snapshot => {
       featureState.memos = snapshot.val() || {};
-      localStorage.setItem(memoStorageKey(), JSON.stringify(featureState.memos));
+      boardStorage().setItem(memoStorageKey(), JSON.stringify(featureState.memos));
       renderMemoView();
     }, error => {
       console.warn('Business memo subscription degraded.', error);
@@ -176,7 +179,7 @@
       featureState.taskStarts = snapshot.val() || {};
       featureState.startsLoaded = true;
       window.dispatchEvent(new Event('workboard:task-starts-changed'));
-      localStorage.setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
+      boardStorage().setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
       applyFutureTaskUi();
       populateStartDateFromCurrentTask();
       renderReservedTaskDialogIfOpen();
@@ -432,7 +435,7 @@
     const next = items.map(item => item.id).filter(id => id !== sourceId);
     next.splice(next.indexOf(targetId) + (after ? 1 : 0), 0, sourceId);
     if (next.every((id, index) => id === items[index].id)) return false;
-    try { localStorage.setItem(memoOrderKeyV531(), JSON.stringify(next)); }
+    try { boardStorage().setItem(memoOrderKeyV531(), JSON.stringify(next)); }
     catch (_) { showFeatureMessage('並び順を保存できませんでした。', true); return false; }
     renderMemoView();
     return true;
@@ -675,7 +678,7 @@
     ensureFirebase,
     firebaseModules,
     finiteRevision,
-    persistLocalMemos: () => localStorage.setItem(memoStorageKey(), JSON.stringify(featureState.memos)),
+    persistLocalMemos: () => boardStorage().setItem(memoStorageKey(), JSON.stringify(featureState.memos)),
     renderMemoView
   });
 
@@ -887,7 +890,7 @@
     finiteRevision,
     currentUser,
     loadLocalStarts,
-    persistLocalStarts: starts => localStorage.setItem(startStorageKey(), JSON.stringify(starts)),
+    persistLocalStarts: starts => boardStorage().setItem(startStorageKey(), JSON.stringify(starts)),
     reportCleanupError: error => console.warn('Could not clean orphan task start date', error)
   });
 

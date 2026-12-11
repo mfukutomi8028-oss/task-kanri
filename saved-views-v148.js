@@ -1,5 +1,6 @@
 // Ver.338 saved views: primary task sort persistence only, scoped to the canonical sort control.
 (function installSavedViewsV338() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const W = window.WorkBoardWorkflowV148;
   if (!W) return;
 
@@ -13,13 +14,13 @@
 
   function persistBaseSort() {
     const value = currentBaseSort();
-    if (value) localStorage.setItem(baseSortKey, value);
+    if (value) boardStorage().setItem(baseSortKey, value);
   }
 
   function restoreBaseSort() {
     const select = document.getElementById('sortSelect');
     if (!select) return false;
-    const saved = localStorage.getItem(baseSortKey) || '';
+    const saved = boardStorage().getItem(baseSortKey) || '';
     if (VALID_BASE_SORTS.has(saved) && select.value !== saved) {
       select.value = saved;
       select.dispatchEvent(new Event('input', { bubbles: true }));

@@ -11,6 +11,7 @@
 // Ver.234: 860px以下のモバイルシェル、作成導線、状態タブ、限定Observerを所有する。
 // 表示CSSは ui-mobile-shell-v234.css、version同期は config.js、Schedule Today意味論は app.js が所有する。
 (function applyMobileShellV234() {
+  const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
   const VERSION = String(window.WORK_BOARD_RELEASE_VERSION || window.WORK_BOARD_RELEASE?.version || "234");
   const MOBILE_QUERY = "(max-width: 860px)";
   const STORAGE_ACTIVE_STATUS = "workBoardMobileBoardStatusIndex";
@@ -181,13 +182,13 @@
   }
 
   function getActiveIndex(columns) {
-    const saved = Number(localStorage.getItem(STORAGE_ACTIVE_STATUS) || 0);
+    const saved = Number(boardStorage().getItem(STORAGE_ACTIVE_STATUS) || 0);
     if (Number.isNaN(saved)) return 0;
     return Math.max(0, Math.min(columns.length - 1, saved));
   }
 
   function setActiveIndex(index) {
-    localStorage.setItem(STORAGE_ACTIVE_STATUS, String(index));
+    boardStorage().setItem(STORAGE_ACTIVE_STATUS, String(index));
   }
 
   function patchMobileBoardTabs() {
