@@ -78,6 +78,21 @@
           <div><dt>ルーム内の権限</dt><dd id="role">-</dd></div>
           <div><dt>共有データの書き込み</dt><dd id="writeAccess">-</dd></div>
         </dl>
+        <details id="formalThemeControls" class="board-preview" hidden>
+          <summary>画面の色</summary>
+          <label for="formalThemeSelect">テーマ</label>
+          <div class="formal-theme-picker">
+            <select id="formalThemeSelect" disabled></select>
+            <span class="formal-theme-swatch" aria-hidden="true"></span>
+          </div>
+          <p class="hint">この端末・利用者・ルームごとに保存します。旧版の配色は同じテーマを選び直してください。業務データと付箋の色は変更しません。</p>
+          <p id="formalThemeStatus" class="hint" role="status"></p>
+        </details>
+        <section id="formalMessagingHost" class="actions" aria-label="業務メッセージ" hidden>
+          <span id="formalMessagingAnchor"></span>
+          <button id="formalMessagingReturn" type="button" class="text-button" hidden>メッセージに戻る</button>
+          <p id="formalMessagingNotice" class="hint" role="status"></p>
+        </section>
         <details id="formalStatusSettingsPanel" class="board-preview" hidden>
           <summary>自分のステータス設定</summary>
           <p id="formalStatusSettingsNotice" class="hint" role="status"></p>
@@ -126,8 +141,151 @@
           </div>
           <p id="formalBoardStatus" class="hint" role="status"></p>
           <h4>&#20849;&#26377;&#12479;&#12473;&#12463;</h4>
+          <section id="formalTaskFilterControls" hidden aria-label="タスクの検索と絞り込み">
+            <label for="formalTaskSearch">タスク検索</label>
+            <input id="formalTaskSearch" type="search" maxlength="200" autocomplete="off" placeholder="タイトル・本文・タグなど" disabled>
+            <details id="formalTaskFilterAdvanced">
+              <summary>詳細な絞り込み</summary>
+              <label for="formalTaskFilterStatus">状態</label>
+              <select id="formalTaskFilterStatus" disabled></select>
+              <label for="formalTaskFilterAssignee">担当者</label>
+              <select id="formalTaskFilterAssignee" disabled></select>
+              <label for="formalTaskFilterCategory">分類</label>
+              <select id="formalTaskFilterCategory" disabled></select>
+              <label for="formalTaskFilterPriority">優先度</label>
+              <select id="formalTaskFilterPriority" disabled></select>
+              <label for="formalTaskFilterDate">期限</label>
+              <select id="formalTaskFilterDate" disabled></select>
+              <label><input id="formalTaskFilterPinned" type="checkbox" disabled> 固定タスクのみ</label>
+              <p class="hint">取得済みの情報が対象です。条件に必要な情報がないタスクは該当扱いしません。コメントは取得済みの最新分のみ、アーカイブは別枠です。</p>
+            </details>
+            <button id="formalTaskFilterReset" type="button" class="text-button" disabled>絞り込み解除</button>
+            <p id="formalTaskFilterSummary" class="hint" role="status"></p>
+          </section>
+          <div id="formalTaskLayoutControls" hidden>
+            <label for="formalTaskLayoutSelect">タスクの表示形式</label>
+            <div class="formal-task-layout-choice">
+              <select id="formalTaskLayoutSelect" disabled>
+                <option value="list">一覧</option>
+                <option value="board">状態別ボード</option>
+                <option value="timeline">タイムライン</option>
+              </select>
+              <button id="formalTaskLayoutImport" type="button" class="text-button" hidden disabled>旧版の表示形式を引き継ぐ</button>
+            </div>
+            <p id="formalTaskLayoutStatus" class="hint" role="status"></p>
+            <div id="formalTimelineControls" hidden>
+              <div class="formal-timeline-period-fields">
+                <div>
+                  <label for="formalTimelineRange">表示範囲</label>
+                  <select id="formalTimelineRange" disabled><option value="14">14日</option><option value="month">1か月</option></select>
+                </div>
+                <div>
+                  <label for="formalTimelineStart">表示開始日</label>
+                  <input id="formalTimelineStart" type="date" min="0001-01-01" max="9999-12-31" disabled>
+                </div>
+              </div>
+              <div class="formal-timeline-navigation">
+                <button id="formalTimelinePrevious" type="button" class="secondary" disabled>前へ</button>
+                <button id="formalTimelineToday" type="button" class="secondary" disabled>今日</button>
+                <button id="formalTimelineNext" type="button" class="secondary" disabled>次へ</button>
+                <span id="formalTimelinePeriod" aria-live="polite"></span>
+              </div>
+              <p id="formalTimelineStatus" class="hint" role="status"></p>
+            </div>
+          </div>
+          <div id="formalTaskSortControls" hidden>
+            <label for="formalTaskSort">表示順</label>
+            <select id="formalTaskSort" disabled>
+              <option value="smart">おすすめ順</option>
+              <option value="due">期限が近い順</option>
+              <option value="updated">更新日時（新しい順）</option>
+              <option value="priority">優先度順</option>
+            </select>
+            <button id="formalTaskSortImport" type="button" class="text-button" hidden disabled>旧版の表示順を引き継ぐ</button>
+            <p id="formalTaskSortStatus" class="hint" role="status"></p>
+          </div>
+          <div id="formalTaskFavoriteControls" hidden>
+            <label><input id="formalTaskFavoriteOnly" type="checkbox" disabled> お気に入りのみ表示</label>
+            <p id="formalTaskFavoriteStatus" class="hint" role="status"></p>
+            <p class="hint">この端末の利用者・ルームごとの表示設定です。共有タスクは変更しません。</p>
+            <details id="formalFavoriteImport" hidden>
+              <summary>旧版のお気に入りを引き継ぐ</summary>
+              <p class="hint">管理者が所有者とタスクIDを確認して作成した、この利用者・ルーム向けの移行用JSONを選択してください。ファイルは端末内で読み込みます。選択したタスクを追加するだけで、現在のお気に入りや旧版のデータは削除しません。以前解除したタスクを選ぶと再登録されます。</p>
+              <label for="formalFavoriteImportFile">移行用JSON（UTF-8、最大512KiB）</label>
+              <input id="formalFavoriteImportFile" type="file" accept=".json,application/json">
+              <p id="formalFavoriteImportStatus" class="hint" role="status"></p>
+              <ul id="formalFavoriteImportCandidates" class="board-preview-list"></ul>
+              <button id="formalFavoriteImportAll" type="button" class="text-button" disabled>候補をすべて選択</button>
+              <button id="formalFavoriteImportConfirm" type="button" class="secondary" disabled>選択したタスクを追加</button>
+              <button id="formalFavoriteImportCancel" type="button" class="text-button" disabled>取り込みを中止</button>
+            </details>
+          </div>
           <ul id="formalTasks" class="board-preview-list"></ul>
+          <section id="formalReservedTaskSection" aria-labelledby="formalReservedTaskHeading" hidden>
+            <h4 id="formalReservedTaskHeading">予約タスク</h4>
+            <p class="hint">開始日が未来のタスクです。開始日になると通常一覧に表示されます。</p>
+            <ul id="formalReservedTasks" class="board-preview-list"></ul>
+          </section>
+          <details id="formalTaskArchiveSection" hidden>
+            <summary id="formalTaskArchiveSummary">完了タスクのアーカイブ</summary>
+            <p class="hint">タスクや履歴を削除せずに保管しています。通常のアーカイブは復元できます。</p>
+            <ul id="formalArchivedTasks" class="board-preview-list"></ul>
+          </details>
+          <section id="formalTaskLinksSection" hidden aria-labelledby="formalTaskLinksHeading">
+            <h4 id="formalTaskLinksHeading">前提・関連タスク</h4>
+            <p id="formalTaskLinksNotice" class="hint" role="status"></p>
+            <div id="formalTaskLinksBody" hidden>
+              <label for="formalTaskLinkSource">対象タスク</label>
+              <select id="formalTaskLinkSource" disabled></select>
+              <p id="formalTaskLinkCompletion" class="hint"></p>
+              <h5>前提タスク</h5>
+              <ul id="formalTaskPrerequisites" class="board-preview-list"></ul>
+              <h5>関連タスク</h5>
+              <ul id="formalTaskRelations" class="board-preview-list"></ul>
+              <div id="formalTaskLinkActions" hidden>
+                <label for="formalTaskLinkKind">関係の種類</label>
+                <select id="formalTaskLinkKind" disabled>
+                  <option value="prerequisite">前提タスク</option>
+                  <option value="related">関連タスク</option>
+                </select>
+                <label for="formalTaskLinkPeer">追加するタスク</label>
+                <select id="formalTaskLinkPeer" disabled></select>
+                <button id="formalTaskLinkAdd" type="button" class="secondary" disabled>追加・関連付けを修復</button>
+                <button id="formalTaskFollowup" type="button" class="secondary" disabled>フォローアップを作成</button>
+                <p class="hint">前提タスクは完了条件です。関連タスクは完了条件に影響しません。</p>
+              </div>
+              <section id="formalTaskMergeActions" hidden aria-labelledby="formalTaskMergeHeading">
+                <h5 id="formalTaskMergeHeading">重複タスクの整理</h5>
+                <p class="hint">上で選択したタスクを統合元として保管し、内容を別のタスクへ引き継ぎます。</p>
+                <label for="formalTaskMergeTarget">統合先タスク（残すタスク）</label>
+                <select id="formalTaskMergeTarget" disabled></select>
+                <button id="formalTaskMergeOpen" type="button" class="secondary" disabled>統合内容を確認</button>
+                <p id="formalTaskMergeNotice" class="hint" role="status"></p>
+              </section>
+            </div>
+          </section>
           <h4>スケジュール</h4>
+          <section id="formalScheduleDisplayControls" class="formal-schedule-display-controls" aria-label="スケジュールの表示設定" hidden>
+            <div class="formal-schedule-display-fields">
+              <div><label for="formalScheduleDisplayRange">表示期間</label><select id="formalScheduleDisplayRange" disabled><option value="today">今日</option><option value="week">7日間</option><option value="month">今月</option></select></div>
+              <div><label for="formalScheduleDisplayMode">表示形式</label><select id="formalScheduleDisplayMode" disabled><option value="list">一覧</option><option value="calendar">月カレンダー</option><option value="timegrid">時間割</option></select></div>
+              <div><label for="formalScheduleDisplayAnchor">基準日</label><input id="formalScheduleDisplayAnchor" type="date" disabled></div>
+            </div>
+            <div class="formal-timeline-navigation">
+              <button id="formalScheduleDisplayPrevious" type="button" class="secondary" disabled>前へ</button>
+              <button id="formalScheduleDisplayToday" type="button" class="secondary" disabled>今日</button>
+              <button id="formalScheduleDisplayNext" type="button" class="secondary" disabled>次へ</button>
+            </div>
+            <div class="formal-schedule-filter-fields" role="group" aria-label="予定の絞り込み">
+              <div class="formal-schedule-search-field"><label for="formalScheduleSearch">予定を検索</label><input id="formalScheduleSearch" type="search" maxlength="200" placeholder="件名・メモなど" autocomplete="off" disabled></div>
+              <div><label for="formalScheduleFilterAssignee">担当者</label><select id="formalScheduleFilterAssignee" disabled></select></div>
+              <div><label for="formalScheduleFilterCategory">分類</label><select id="formalScheduleFilterCategory" disabled></select></div>
+              <button id="formalScheduleFilterReset" type="button" class="secondary" disabled>絞り込み解除</button>
+            </div>
+            <p id="formalScheduleFilterStatus" class="hint" role="status"></p>
+            <p id="formalScheduleDisplayPeriod" class="hint" role="status"></p>
+            <p id="formalScheduleDisplayStatus" class="hint" role="status"></p>
+          </section>
           <ul id="formalSchedules" class="board-preview-list"></ul>
           <h4>ナレッジ</h4>
           <ul id="formalKnowledge" class="board-preview-list"></ul>
@@ -150,9 +308,32 @@
             <div id="formalStickyCanvasHost" hidden></div>
           </section>
           <h4>通知</h4>
+          <p id="formalInboxSummary" class="hint" role="status"></p>
+          <button id="formalInboxRefresh" type="button" class="text-button" hidden disabled>通知を更新</button>
+          <p id="formalInboxRefreshStatus" class="hint" role="status"></p>
           <ul id="formalInbox" class="board-preview-list"></ul>
+          <details id="formalInboxArchiveSection" hidden>
+            <summary id="formalInboxArchiveSummary">アーカイブ</summary>
+            <ul id="formalInboxArchive" class="board-preview-list"></ul>
+          </details>
           <h4>リマインダー</h4>
+          <section id="formalReminderTodaySection" hidden aria-labelledby="formalReminderTodayHeading">
+            <h5 id="formalReminderTodayHeading">今日の確認リマインダー</h5>
+            <p id="formalReminderTodaySummary" class="hint" role="status"></p>
+            <ul id="formalReminderToday" class="board-preview-list"></ul>
+          </section>
           <ul id="formalReminders" class="board-preview-list"></ul>
+          <div id="formalReminderControls" hidden>
+            <label for="formalReminderTaskSelect">自分の確認リマインダー</label>
+            <select id="formalReminderTaskSelect" disabled></select>
+            <div class="actions editor-actions">
+              <button id="formalReminderSet" type="button" class="secondary" disabled>設定・変更</button>
+              <button id="formalReminderClear" type="button" class="text-button" disabled>確認済み・解除</button>
+            </div>
+            <p class="hint">自分だけの設定です。共有タスクや他の利用者の設定は変更されません。</p>
+            <button id="formalReminderNotificationPermission" type="button" class="text-button" hidden disabled>端末通知を許可</button>
+            <p id="formalReminderNotificationStatus" class="hint" role="status"></p>
+          </div>
           <section id="formalEditor" class="board-editor" hidden aria-labelledby="formalEditorTitle">
             <h4 id="formalEditorTitle">保存操作の検証</h4>
             <div id="formalTaskActions" hidden>
@@ -161,7 +342,11 @@
               <div class="actions editor-actions">
                 <button id="formalTaskEdit" type="button" class="secondary" disabled>タスクを編集</button>
                 <button id="formalTaskAdd" type="button" class="text-button" disabled>タスクを作成</button>
+                <button id="formalTaskDuplicate" type="button" class="text-button" hidden disabled>複製</button>
+                <button id="formalTaskBulkOpen" type="button" class="text-button" hidden disabled>一括変更</button>
                 <button id="formalTaskStatus" type="button" class="secondary" disabled>状態を変更</button>
+                <button id="formalTaskArchive" type="button" class="secondary" hidden disabled>アーカイブ</button>
+                <button id="formalTaskRecurring" type="button" class="secondary" hidden disabled>繰り返し操作</button>
                 <button id="formalKnowledgeOpen" type="button" class="secondary" hidden disabled>ナレッジを開く</button>
               </div>
             </div>
@@ -171,14 +356,38 @@
               <div class="actions editor-actions">
                 <button id="formalScheduleEdit" type="button" class="secondary" disabled>予定を編集</button>
                 <button id="formalScheduleAdd" type="button" class="text-button" disabled>予定を作成</button>
+                <button id="formalScheduleCopy" type="button" class="secondary" hidden disabled>予定を複製</button>
                 <button id="formalScheduleTaskAdd" type="button" class="secondary" disabled>予定からタスクを作成</button>
               </div>
               <p class="hint">独立した予定と確認済みの関連予定を編集できます。関連付け済み・繰り返し予定の削除は対象外です。</p>
+            </div>
+            <div id="formalTemplateActions" hidden>
+              <label for="formalTemplateSelect">共有タスクテンプレート</label>
+              <select id="formalTemplateSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalTemplateApply" type="button" class="secondary" disabled>テンプレートから作成</button>
+                <button id="formalTemplateAdd" type="button" class="text-button" hidden disabled>テンプレートを追加</button>
+                <button id="formalTemplateEdit" type="button" class="secondary" hidden disabled>テンプレートを編集</button>
+              </div>
+            </div>
+            <div id="formalConfigActions" hidden>
+              <h4>管理者設定</h4>
+              <button id="formalConfigOpen" type="button" class="secondary" disabled>担当者・分類を管理</button>
+              <p class="hint">ログインアカウントや権限の設定とは別です。</p>
+            </div>
+            <div id="formalMemoActions" hidden>
+              <label for="formalMemoSelect">共有業務メモ</label>
+              <select id="formalMemoSelect" disabled></select>
+              <div class="actions editor-actions">
+                <button id="formalMemoEdit" type="button" class="secondary" disabled>メモを編集</button>
+                <button id="formalMemoAdd" type="button" class="text-button" disabled>メモを作成</button>
+              </div>
             </div>
             <label for="formalTodoSelect">本人のToDo</label>
             <select id="formalTodoSelect" disabled></select>
             <div class="actions editor-actions">
               <button id="formalTodoEdit" type="button" class="secondary" disabled>ToDoを編集</button>
+              <button id="formalTodoPromote" type="button" class="secondary" hidden disabled>共有タスクにする</button>
               <button id="formalTodoAdd" type="button" class="text-button" disabled>ToDoを追加</button>
               <button id="formalTodoMoveUp" type="button" class="secondary" disabled>上へ移動</button>
               <button id="formalTodoMoveDown" type="button" class="secondary" disabled>下へ移動</button>
@@ -200,6 +409,13 @@
               <input id="formalEditText" required maxlength="120" disabled>
               <label id="formalEditTaskStateLabel" for="formalEditTaskState" hidden>変更後の状態</label>
               <select id="formalEditTaskState" hidden disabled></select>
+              <p id="formalTaskCompletionNotice" class="hint" role="status" hidden></p>
+              <section id="formalTaskMergeReview" hidden aria-labelledby="formalTaskMergeReviewHeading">
+                <h5 id="formalTaskMergeReviewHeading">引き継ぎ内容</h5>
+                <p id="formalTaskMergeDestination"></p>
+                <ul id="formalTaskMergeEffects" class="board-preview-list"></ul>
+                <p class="hint">統合元は完了・アーカイブし、削除しません。統合先の状態・担当者とスケジュール・個人設定は変更しません。編集・削除済みコメントは現在の表示状態を引き継ぎ、元の履歴は統合元に保管します。引き継いだコメントの編集・削除権限は移りません。統合解除機能はありません。</p>
+              </section>
               <div id="formalScheduleFields" hidden>
                 <p id="formalScheduleSummary"><span>現在の担当者：</span><span id="formalScheduleAssignee"></span> <span>現在の分類：</span><span id="formalScheduleCategory"></span></p>
                 <label id="formalScheduleAssigneeLabel" for="formalScheduleAssigneeChoice" hidden>担当者<select id="formalScheduleAssigneeChoice" required disabled></select></label>
@@ -209,7 +425,69 @@
                 <label for="formalScheduleEnd">終了日時（日本時間）</label><input id="formalScheduleEnd" type="datetime-local" step="0.001" required disabled>
                 <label for="formalScheduleLocation">場所</label><input id="formalScheduleLocation" maxlength="60" disabled>
               </div>
+              <div id="formalScheduleBatchFields" hidden>
+                <label for="formalScheduleBatchDates">一括登録する日付（任意）</label>
+                <textarea id="formalScheduleBatchDates" rows="4" maxlength="6000" placeholder="2027-01-02&#10;2027-01-05" disabled></textarea>
+                <p class="hint">YYYY-MM-DD形式で改行して入力（最大200日）。新規予定で空欄の場合は通常登録です。指定日の開始時刻・所要時間を引き継ぎます。</p>
+              </div>
+              <fieldset id="formalTemplateFields" hidden disabled>
+                <legend>テンプレートの設定</legend>
+                <label for="formalTemplateName">テンプレート名</label><input id="formalTemplateName" maxlength="30" required>
+                <label for="formalTemplateCategory">分類</label><input id="formalTemplateCategory" list="formalTemplateCategoryChoices" maxlength="20" required><datalist id="formalTemplateCategoryChoices"></datalist>
+                <label for="formalTemplatePriority">優先度</label><select id="formalTemplatePriority" required><option>緊急</option><option>高</option><option selected>中</option><option>低</option></select>
+                <label for="formalTemplateTags">タグ（カンマ・読点・改行区切り）</label><textarea id="formalTemplateTags" rows="2" maxlength="1500"></textarea>
+                <label for="formalTemplateChecklist">チェックリスト（1行1項目）</label><textarea id="formalTemplateChecklist" rows="5" maxlength="8300"></textarea>
+                <p class="hint">設定を保存しても既存タスクは変わりません。作成時に内容を調整できます。</p>
+              </fieldset>
+              <fieldset id="formalConfigFields" hidden disabled>
+                <legend>担当者・分類の設定</legend>
+                <p id="formalConfigSummary" class="hint"></p>
+                <label for="formalConfigAction">操作</label>
+                <select id="formalConfigAction" required>
+                  <option value="add-user">担当者を追加</option>
+                  <option value="remove-user">担当者を一覧から削除</option>
+                  <option value="user-color">担当者の色を変更</option>
+                  <option value="move-user">担当者の表示順を変更</option>
+                  <option value="add-category">分類を追加</option>
+                  <option value="rename-category">未使用の分類名を変更</option>
+                  <option value="remove-category">未使用の分類を削除</option>
+                  <option value="move-category">分類の表示順を変更</option>
+                </select>
+                <label for="formalConfigName">名称</label>
+                <input id="formalConfigName" list="formalConfigChoices" maxlength="20" required>
+                <datalist id="formalConfigChoices"></datalist>
+                <label id="formalConfigNewNameLabel" for="formalConfigNewName" hidden>変更後の分類名<input id="formalConfigNewName" maxlength="20" required disabled></label>
+                <label id="formalConfigColorLabel" for="formalConfigColor" hidden>色（例：#7c5cff）<input id="formalConfigColor" maxlength="80" required disabled></label>
+                <label id="formalConfigDirectionLabel" for="formalConfigDirection" hidden>移動先<select id="formalConfigDirection" disabled><option value="up">上へ</option><option value="down">下へ</option></select></label>
+                <p class="hint">使用中の分類は変更・削除できません。担当者を一覧から削除しても、既存の担当者名や認証権限は維持します。</p>
+              </fieldset>
+              <fieldset id="formalMemoFields" hidden disabled>
+                <legend>業務メモの設定</legend>
+                <label for="formalMemoCategory">分類</label><select id="formalMemoCategory" required></select>
+                <label for="formalMemoTags">タグ（12件以内、読点またはカンマ区切り）</label><input id="formalMemoTags" maxlength="1600">
+                <label for="formalMemoColor">用紙色</label><select id="formalMemoColor" required></select>
+                <label for="formalMemoPinned"><input id="formalMemoPinned" type="checkbox">固定表示</label>
+              </fieldset>
               <fieldset id="formalScheduleTaskFields" hidden disabled></fieldset>
+              <fieldset id="formalTaskRecurringActions" hidden disabled>
+                <legend>繰り返しタスクの操作</legend>
+                <label for="formalTaskRecurringMode">操作</label><select id="formalTaskRecurringMode"></select>
+                <label id="formalTaskRecurringScopeLabel" for="formalTaskRecurringScope" hidden>削除する範囲</label>
+                <select id="formalTaskRecurringScope" hidden disabled></select>
+                <section id="formalTaskRecurringReview" aria-label="変更対象の確認" hidden>
+                  <p id="formalTaskRecurringReviewSummary" role="status"></p>
+                  <ul id="formalTaskRecurringReviewRows" class="board-preview-list formal-task-bulk-rows"></ul>
+                </section>
+              </fieldset>
+              <fieldset id="formalTaskRecurrenceFields" hidden disabled></fieldset>
+              <fieldset id="formalTaskBulkFields" hidden disabled>
+                  <legend>通常タスクの一括状態変更</legend>
+                  <label for="formalTaskBulkStatus">変更先</label>
+                  <select id="formalTaskBulkStatus"></select>
+                  <p id="formalTaskBulkSummary" role="status"></p>
+                  <div id="formalTaskBulkRows" class="formal-task-bulk-rows"></div>
+                </fieldset>
+                <fieldset id="formalTaskDetailFields" hidden disabled></fieldset>
               <fieldset id="formalKnowledgeFields" hidden disabled aria-label="ナレッジの入力項目"></fieldset>
               <div id="formalStickyLayoutFields" hidden>
                 <label for="formalStickyX">横位置（X）</label><input id="formalStickyX" type="number" min="0" max="1400" step="1" disabled>
@@ -221,8 +499,31 @@
               <select id="formalStickyPage" hidden disabled><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
               <label id="formalStickyColorLabel" for="formalStickyColor" hidden>付箋の色</label>
               <select id="formalStickyColor" hidden disabled></select>
+              <label id="formalTaskCommentTypeLabel" for="formalTaskCommentType" hidden>コメント種別</label>
+              <select id="formalTaskCommentType" hidden disabled></select>
               <label id="formalEditDetailLabel" for="formalEditDetail">本文</label>
               <textarea id="formalEditDetail" rows="4" maxlength="2000" disabled></textarea>
+              <fieldset id="formalReminderFields" hidden disabled>
+                <legend>確認リマインダー</legend>
+                <div class="actions editor-actions">
+                  <button type="button" class="text-button" data-formal-reminder-preset="30m">30分後</button>
+                  <button type="button" class="text-button" data-formal-reminder-preset="1h">1時間後</button>
+                  <button type="button" class="text-button" data-formal-reminder-preset="tomorrow9">明日9:00</button>
+                </div>
+                <label for="formalReminderAt">再確認日時（日本時間）</label>
+                <input id="formalReminderAt" type="datetime-local" step="0.001" required>
+                <label for="formalReminderNote">メモ（任意）</label>
+                <input id="formalReminderNote" type="text" maxlength="120">
+              </fieldset>
+              <fieldset id="formalTaskMentionFields" hidden disabled>
+                <legend>メンション・通知先</legend>
+                <p class="hint">新規コメント・返信時に、選択した利用者へ通知します。</p>
+                <button id="formalTaskMentionLoad" type="button" class="text-button" disabled>通知先を取得</button>
+                <label for="formalTaskMentionSelect">通知先</label>
+                <select id="formalTaskMentionSelect" disabled></select>
+                <button id="formalTaskMentionAdd" type="button" class="text-button" disabled>本文へ追加</button>
+                <p id="formalTaskMentionStatus" class="hint" role="status"></p>
+              </fieldset>
               <label id="formalEditCompletedLabel" class="editor-check" hidden><input id="formalEditCompleted" type="checkbox" disabled> 完了済み</label>
               <div class="actions editor-actions">
                 <button id="formalEditSave" type="submit" class="primary" disabled>保存</button>

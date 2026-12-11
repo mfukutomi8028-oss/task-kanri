@@ -1,20 +1,38 @@
+import {reviewTaskCompletionLinksV1} from './task-link-wire-v1.mjs';
+import {readRecurringLifecycleModeV1} from './task-recurring-removal-ledgers-v1.mjs';
+import {validRecurringTaskEditorHintV1} from './task-recurring-editor-model-v1.mjs';
+import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
+import {validTaskDuplicateIntentV1,taskDuplicateValuesV1} from './task-duplicate-wire-v1.mjs';
+import {projectTaskDetailFieldsV1} from './task-detail-fields-v1.mjs';
+import {projectTaskCollectionsV1} from './task-collection-fields-v1.mjs';
+import {projectOwnStatusSettings} from './legacy-status-settings.mjs';
+import {reviewTaskStartV1,removeTaskStartV1} from './task-start-date-v1.mjs';
 // Isolated trusted room planner, not a production writer. Custom status
-// transitions use the verified account's current preferences; recurrence
-// mutation remains excluded. V2 mixed deletion remains an internal-only
+// transitions use the verified account's current preferences. Recurrence
+// uses separate internal-only commands. V2 mixed deletion remains an internal-only
 // extension; the existing V1 intent and route contract do not accept it.
 import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {taskCreationFieldsV1 as compositeFields,validTaskCreationValuesV1 as validCompositeValues,normalizedTaskCreationValuesV1 as normalizedCompositeValues,validDetailedTaskCreationV1} from './task-creation-fields-v1.mjs';
+import {validRecurringTaskCreationV1,canonicalTaskRecurrenceV1,buildRecurringTaskRootV1} from './task-recurrence-create-v1.mjs';
+import {validRecurringTaskStatusIntentV1,recurringRuleProofV1,recurringStatusDigestV1,reviewRecurringTaskSeriesV1,prepareRecurringTaskGenerationV1,reviewCommittedRecurringTaskSeriesV1,prepareRecurringTaskGenerationAfterMiddleRemovalV1,reviewCommittedRecurringStoppedSeriesV1,prepareRecurringTaskGenerationAfterStopV1,reviewCommittedRecurringTailSkipSeriesV1,prepareRecurringTaskGenerationAfterTailSkipV1,reviewCommittedRecurringRootRemovedSeriesV1,prepareRecurringTaskGenerationAfterRootRemovalV1,reviewCommittedRecurringRepeatedMiddleSeriesV1,prepareRecurringTaskGenerationAfterRepeatedMiddleRemovalV1} from './staged-recurring-task-generation-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 import {inspectTaskEditContractV577} from './staged-task-edit-contract-v577.mjs';
 import {scanStagedRoom} from './staged-room-capacity.mjs';
 import {isExplicitNonrecurringTask} from './staged-recurrence-guard.mjs';
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus} from './staged-status-settings-contract.mjs';
 import {reviewStagedTaskStatusTransition} from './staged-task-status-transition.mjs';
-import {buildStagedTaskStatusRow,stagedTaskHistoryEntry as taskHistoryEntry,stagedTaskStatusReceiptDigest} from './staged-task-status-change.mjs';
+import {buildStagedTaskStatusRow,stagedTaskHistoryEntry as taskHistoryEntry,stagedTaskStatusReceiptDigest,stagedTaskHistoryId} from './staged-task-status-change.mjs';
 import {planStagedScheduleWrite,projectStagedScheduleEditor,projectStagedScheduleOptions} from './staged-schedule-write.mjs';
 import {reviewStagedTaskKnowledgeEffects,prepareStagedTaskKnowledgeRemoval,verifyStagedTaskKnowledgeArchive} from './staged-knowledge-lifecycle.mjs';
 
 const statuses=new Set(stagedTaskDefaultStatuses);
 const completed='完了';
+function prerequisiteCompletionIssue(room,id,status){
+  if(status!==completed)return null;
+  const links=reviewTaskCompletionLinksV1(room,id);
+  return !links?'unreviewed-prerequisites':links.blockers.length?'prerequisites-incomplete':null;
+}
 const compositeKind='create-from-schedule';
 const fields=Object.freeze({[compositeKind]:['kind','requestId','scheduleId','expectedScheduleRevision','values'],create:['kind','requestId','title','description'],status:['kind','requestId','taskKey','expectedRevision','status','completedMemo'],delete:['kind','requestId','taskKey','expectedRevision']});
 const revision=value=>Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER;
@@ -25,19 +43,6 @@ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex
 export const stagedTaskCreateKey=(uid,requestId)=>'formalTask_'+hash([uid,requestId]);
 const map=(parent,key)=>!own(parent,key)?{}:record(parent[key])?parent[key]:null;
 const exact=(value,keys)=>record(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(k=>own(value,k));
-const compositeFields=['title','description','assignee','category','status','priority','dueDate','dueTime','requester','tags','checklist','pinned','recurrence'];
-const dense=(value,max)=>Array.isArray(value)&&value.length<=max&&Reflect.ownKeys(value).length===value.length+1&&Array.from({length:value.length},(_,i)=>own(value,i)).every(Boolean);
-const validDate=value=>value===''||typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!value.startsWith('0000-')&&Number.isFinite(Date.parse(value+'T00:00:00.000Z'))&&new Date(value+'T00:00:00.000Z').toISOString().slice(0,10)===value;
-const validTime=value=>value===''||typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
-function validCompositeValues(v){
-  return exact(v,compositeFields)&&text(v.title,120,true)&&text(v.description,2000)&&label(v.assignee)&&label(v.category)&&
-    statuses.has(v.status)&&v.status!==completed&&['緊急','高','中','低'].includes(v.priority)&&validDate(v.dueDate)&&validTime(v.dueTime)&&(!v.dueTime||Boolean(v.dueDate))&&text(v.requester,120)&&
-    dense(v.tags,20)&&v.tags.every(tag=>text(tag,64,true))&&dense(v.checklist,40)&&v.checklist.every(item=>exact(item,['text','done'])&&text(item.text,200,true)&&typeof item.done==='boolean')&&
-    typeof v.pinned==='boolean'&&v.recurrence==='none';
-}
-function normalizedCompositeValues(v){
-  return {...v,title:v.title.trim(),description:v.description.trim(),requester:v.requester.trim(),tags:v.tags.map(tag=>tag.trim()),checklist:v.checklist.map(item=>({text:item.text.trim(),done:item.done}))};
-}
 export function validStagedTaskLifecycleIntent(intent){
   if(!record(intent)||typeof intent.kind!=='string'||!own(fields,intent.kind)||!safeKey(intent.requestId))return false;
   const keys=[...fields[intent.kind]];
@@ -88,11 +93,20 @@ function pairedScheduleReceipt(room,uid,requestId,marker,expectedId){
     !receiptState(rows,tombstones,receipt.scheduleId,'update',receipt.revision))return null;
   return receipt;
 }
+// Bind a duplicate's historical receipt to the exact source command and
+// canonical created row. Never retain a live source relationship in the copy.
+const duplicateSourceFields=new Set(['id','revision','title','description','status','priority','assignee','category','requester','tags','checklist','pinned','dueDate','dueTime','recurrence','recurrenceRule','nextRecurringTaskId','recurringParentId','operationId','createdBy','createdAt','updatedBy','updatedAt','completedAt','completedMemo','knowledgeId','comments','history','lastChange']);
+const canonicalCopyRow=value=>Array.isArray(value)?value.map(canonicalCopyRow):record(value)?Object.keys(value).sort().map(key=>[key,canonicalCopyRow(value[key])]):value;
+const duplicateRowDigest=row=>hash(['task-duplicate-row-v1',canonicalCopyRow(row)]);
+function validDuplicateReceipt(marker,saved){
+  return exact(marker,['kind','taskKey','revision','digest','authorUid','committedAt','copyDigest'])&&marker.kind==='duplicate'&&marker.revision===1&&digestHex(marker.digest)&&digestHex(marker.copyDigest)&&Number.isSafeInteger(marker.committedAt)&&marker.committedAt>0&&
+    (saved?.revision!==1||duplicateRowDigest(saved)===marker.copyDigest);
+}
 function createdHere(writes,id,room){
   if(!/^formalTask_[0-9a-f]{64}$/.test(id))return false;
   return Object.entries(writes).some(([uid,entries])=>safeKey(uid)&&record(entries)&&Object.entries(entries).some(([requestId,r])=>
     safeKey(requestId)&&record(r)&&r.authorUid===uid&&r.taskKey===id&&r.revision===1&&id===stagedTaskCreateKey(uid,requestId)&&
-    (r.kind==='create'||r.kind===compositeKind&&Boolean(pairedScheduleReceipt(room,uid,requestId,r)))));
+    (r.kind==='create'||r.kind==='duplicate'&&validDuplicateReceipt(r,room.shared?.tasks?.[id])||r.kind===compositeKind&&Boolean(pairedScheduleReceipt(room,uid,requestId,r)))));
 }
 // Only a new isolated task with no detected dependencies is deletable here.
 // Known historical receipt collections are not live references. All other
@@ -194,7 +208,8 @@ function prepareReviewedTaskDeletion(room,intent,trusted){
   if(deletion.action!=='commit')return deny(deletion.action==='deny'?deletion.reason:'request-id-reused');
   const evidence=unlinkReceiptEvidence(deletion.room,uid,requestId,now);
   if(!evidence||evidence.count!==affected.length)return deny('room-unavailable');
-  const confirmation=hash(['task-delete-review-v1',roomId,uid,room.access.members[uid],room.internal.identities[uid].displayName,requestId,id,expectedRevision,canonicalDeleteSnapshot(before),affected.map(([key,row])=>[key,canonicalDeleteSnapshot(row)])]);
+  const start=reviewTaskStartV1(room.shared,id);if(!start)return deny('unreviewed-task-start');
+  const confirmation=hash(['task-delete-review-v1',roomId,uid,room.access.members[uid],room.internal.identities[uid].displayName,requestId,id,expectedRevision,canonicalDeleteSnapshot(before),...(start.record?['task-start-date-v1',canonicalDeleteSnapshot(start.record)]:[]),affected.map(([key,row])=>[key,canonicalDeleteSnapshot(row)])]);
   return {action:'prepared',candidate:deletion.room,confirmation,unlinkReceiptDigest:evidence.digest,task:{id,title:before.title,revision:before.revision},schedules:affected.map(([id,row])=>({id,title:row.title,startAt:row.startAt,endAt:row.endAt,revision:row.revision}))};
 }
 // Read-only review for an explicitly selected task. Never return the room,
@@ -251,12 +266,86 @@ function planTaskFromSchedule(room,intent,trusted,{author,shared,operations,task
 export function planStagedTaskLifecycle(room,intent,trusted){
   return planTaskLifecycle(room,intent,trusted);
 }
+// Production-only opt-in wrapper. The original lifecycle validator stays closed.
+export function planRoomDetailedTaskCreationV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true);
+}
+// Production-only ordinary duplication, with server-derived source fields.
+export function planRoomTaskDuplicateV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,false,false,false,true);
+}
+// Internal-only recurring creation. No HTTP route or browser capability yet.
+export function planRoomRecurringTaskCreationV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true);
+}
+// Internal common entry: choose the established planner inside its verified
+// transaction scope. The browser does not choose a history/replay mode.
+function recurringPlannerMode(operations,roomId,root){
+  const mode=readRecurringLifecycleModeV1(operations,roomId,root);
+  return mode==='original'?false:mode==='middle'?true:mode;
+}
+const recurringSeriesReviewer=afterRemoval=>afterRemoval==='repeated'?reviewCommittedRecurringRepeatedMiddleSeriesV1:afterRemoval==='root'?reviewCommittedRecurringRootRemovedSeriesV1:afterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:afterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:afterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1;
+// Only a bounded authoritative snapshot matching the already scoped task
+// collection can supply editor hints. Do not return a full room or receipt.
+export function projectRoomRecurringEditorHintsV1(room,scope,rawTasks){
+  try{
+    if(!record(room)||scanStagedRoom(room).status!=='ok'||!scope?.canWriteShared||!safeKey(scope.uid)||!safeKey(scope.roomId)||!['editor','admin'].includes(scope.role))return null;
+    const member=room.access?.members?.[scope.uid],profile=room.internal?.identities?.[scope.uid];
+    if(member!==scope.role||!isActiveApprovedIdentity(profile)||profile.displayName!==scope.displayName)return null;
+    const tasks=room.shared?.tasks??{};
+    if(!record(tasks)||!record(rawTasks??{})||Object.keys(tasks).length>500||!isDeepStrictEqual(tasks,rawTasks??{}))return null;
+    const hints=new Map(),seriesByRoot=new Map();
+    for(const [id,row] of Object.entries(tasks)){
+      const root=row?.recurrenceRule?.seriesId;
+      if(!taskKey(root)||!validStagedTaskTransitionStatus(row.status)||!Number.isSafeInteger(row.revision)||row.revision<1||row.revision>=Number.MAX_SAFE_INTEGER-1||projectStagedTaskLifecycleStatus(row,id,tasks,{includeCustom:true})!==null)continue;
+      if(!seriesByRoot.has(root)){
+        const mode=recurringPlannerMode(room.operations,scope.roomId,root);
+        const series=mode===null?null:recurringSeriesReviewer(mode)(room,id,scope.roomId);
+        seriesByRoot.set(root,series?.root===root?{series,mode}:null);
+      }
+      const result=seriesByRoot.get(root);if(!result)continue;
+      const {series,mode}=result,index=series.ids.indexOf(id);
+      if(index<0||!inspectTaskEditContractV577(row,{...row,revision:row.revision+1},{taskKey:id,expectedRevision:row.revision}).candidateCompatible)continue;
+      const original=mode===false,tail=index===series.ids.length-1;
+      const canEditCadence=original&&tail&&series.ids.length===1;
+      const canEditRule=original&&tail&&(canEditCadence||series.repeat.method!=='dates');
+      const hint={status:row.status,repeat:series.repeat,canEditRule,canEditCadence,
+        deleteScopes:original?['one','following','all']:(mode===true||mode==='repeated')&&index>0&&!tail?['one']:[]};
+      if(validRecurringTaskEditorHintV1(hint))hints.set(id,hint);
+    }
+    return hints;
+  }catch{return null;}
+}
+export function planRoomRecurringTaskCreationUnifiedV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,'unified');
+}
+// Replay only: do not introduce a second creation path for fresh requests.
+export function planRoomRecurringTaskCreationAfterMiddleRemovalV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,true);
+}
+export function planRoomRecurringTaskCreationAfterStopV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,'stopped');
+}
+export function planRoomRecurringTaskCreationAfterTailSkipV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,'tail');
+}
+export function planRoomRecurringTaskCreationAfterRepeatedMiddleRemovalV1(room,intent,trusted){
+  return planTaskLifecycle(room,intent,trusted,null,true,true,'repeated');
+}
+function detailedCreatedTask(id,uid,requestId,author,now,values,repeat=null){
+  const row=createdTask(id,uid,requestId,author,now,values);
+  // Firebase RTDB elides empty arrays. Store absence, not a promise that an
+  // empty list will survive the transaction. Nonempty lists retain all data.
+  if(!row.tags.length)delete row.tags;
+  if(!row.checklist.length)delete row.checklist;
+  return repeat?buildRecurringTaskRootV1(row,repeat,now):row;
+}
 // Reference exemptions are intentionally private, never a client or caller
 // supplied option to the existing exported task mutation API.
-function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
+function planTaskLifecycle(room,intent,trusted,allowedPaths=null,detailedCreate=false,recurringCreate=false,recurringReplayAfterRemoval=false,duplicateCreate=false){
   try{
     if(!record(room))return deny('room-unavailable');
-    if(!validStagedTaskLifecycleIntent(intent)||!record(trusted)||!safeKey(trusted.uid)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
+    if(!(duplicateCreate?validTaskDuplicateIntentV1(intent):recurringCreate?validRecurringTaskCreationV1(intent):detailedCreate?validDetailedTaskCreationV1(intent):validStagedTaskLifecycleIntent(intent))||!record(trusted)||!safeKey(trusted.uid)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
     const {uid,now}=trusted,{kind,requestId}=intent;
     const members=room.access?.members,identities=room.internal?.identities;
     if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
@@ -267,15 +356,39 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
     if(!tasks||!allWrites||!tombstones)return deny('room-unavailable');
     const writes=map(allWrites,uid);if(!writes)return deny('room-unavailable');
     if(kind===compositeKind)return planTaskFromSchedule(room,intent,trusted,{author,shared,operations,tasks,allWrites,writes,tombstones});
-    const id=kind==='create'?stagedTaskCreateKey(uid,requestId):intent.taskKey;
-    const rev=kind==='create'?1:intent.expectedRevision+1;
-    const payload=kind==='create'?[intent.title.trim(),intent.description.trim()]:kind==='status'?[intent.status,intent.completedMemo.trim()]:[];
+    const creating=kind==='create'||duplicateCreate;
+    const id=creating?stagedTaskCreateKey(uid,requestId):intent.taskKey;
+    const rev=creating?1:intent.expectedRevision+1;
+    const repeat=recurringCreate?canonicalTaskRecurrenceV1(intent.repeat):null;
+    if(recurringCreate&&(!repeat||!safeKey(trusted.roomId)||!boundedDeleteReviewRoom(room)))return deny('unreviewed-room-or-recurring-rule');
+    if(recurringReplayAfterRemoval==='unified'){
+      const mode=recurringPlannerMode(operations,trusted.roomId,id);
+      // Do not replay a deleted original root, or recreate it from a retry.
+      if(mode===null||mode==='root')return deny('unreviewed-series');
+      recurringReplayAfterRemoval=mode;
+    }
+    const detailedValues=detailedCreate?normalizedCompositeValues(intent.values):null;
+    const payload=detailedCreate?compositeFields.map(key=>detailedValues[key]):kind==='create'?[intent.title.trim(),intent.description.trim()]:kind==='status'?[intent.status,intent.completedMemo.trim()]:[];
     const approvedDelete=kind==='delete'&&own(intent,'scheduleUnlinkApproval');
     if(approvedDelete&&!safeKey(trusted.roomId))return deny('invalid-intent');
-    const digest=approvedDelete?hash(['task-lifecycle-delete-review-v1',trusted.roomId,id,rev,intent.scheduleUnlinkApproval]):kind==='status'?stagedTaskStatusReceiptDigest(id,rev,...payload):hash(['task-lifecycle-v1',kind,id,rev,...payload]);
+    if(duplicateCreate&&!safeKey(trusted.roomId))return deny('invalid-intent');
+    const digest=duplicateCreate?hash(['task-duplicate-v1',trusted.roomId,id,intent.taskKey,intent.expectedRevision]):recurringCreate?hash(['task-recurring-create-v1',trusted.roomId,id,rev,...payload,repeat]):detailedCreate?hash(['task-detailed-create-v1',id,rev,...payload]):approvedDelete?hash(['task-lifecycle-delete-review-v1',trusted.roomId,id,rev,intent.scheduleUnlinkApproval]):kind==='status'?stagedTaskStatusReceiptDigest(id,rev,...payload):hash(['task-lifecycle-v1',kind,id,rev,...payload]);
+    const receiptKind=recurringCreate?'create-recurring':kind;
+    const recurrenceDigest=recurringCreate?recurringRuleProofV1(trusted.roomId,id,repeat):null;
+    if(recurringCreate&&!recurrenceDigest)return deny('invalid-recurring-rule');
     if(own(writes,requestId)){
       const previous=writes[requestId];
-      if(!record(previous)||previous.digest!==digest||previous.kind!==kind||previous.taskKey!==id||previous.revision!==rev||previous.authorUid!==uid||!receiptState(tasks,tombstones,id,kind,rev))return deny('request-id-reused');
+      if(!record(previous)||previous.digest!==digest||previous.kind!==receiptKind||previous.taskKey!==id||previous.revision!==rev||previous.authorUid!==uid||!receiptState(tasks,tombstones,id,kind,rev))return deny('request-id-reused');
+      if(duplicateCreate&&!validDuplicateReceipt(previous,tasks[id]))return deny('request-id-reused');
+      if(detailedCreate){
+        if(!exact(previous,['kind','taskKey','revision','digest','authorUid','committedAt',...(recurringCreate?['recurrenceDigest']:[])])||!Number.isSafeInteger(previous.committedAt)||previous.committedAt<=0||recurringCreate&&previous.recurrenceDigest!==recurrenceDigest)return deny('request-id-reused');
+        if(recurringCreate&&!(recurringReplayAfterRemoval==='repeated'?reviewCommittedRecurringRepeatedMiddleSeriesV1:recurringReplayAfterRemoval==='tail'?reviewCommittedRecurringTailSkipSeriesV1:recurringReplayAfterRemoval==='stopped'?reviewCommittedRecurringStoppedSeriesV1:recurringReplayAfterRemoval?reviewCommittedRecurringTaskSeriesV1:reviewRecurringTaskSeriesV1)(room,id,trusted.roomId))return deny('unreviewed-series');
+        const saved=tasks[id];
+        // A current revision-one row must contain the exact created fields.
+        // A later revision or tombstone is a legitimate historical replay.
+        if(saved?.revision===1&&(!label(saved.createdBy)||!isDeepStrictEqual(saved,detailedCreatedTask(id,uid,requestId,saved.createdBy,previous.committedAt,detailedValues,repeat))))return deny('request-id-reused');
+      }
+      if(kind==='delete'&&reviewTaskStartV1(shared,id)?.record!==null)return deny('request-id-reused');
       if(approvedDelete){
         if(!exact(previous,['kind','taskKey','revision','digest','authorUid','committedAt','unlinkReceiptDigest'])||!digestHex(previous.unlinkReceiptDigest)||!Number.isSafeInteger(previous.committedAt)||previous.committedAt<=0||!boundedDeleteReviewRoom(room))return deny('request-id-reused');
         const evidence=unlinkReceiptEvidence(room,uid,requestId,previous.committedAt);
@@ -283,6 +396,7 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
       }
       return {action:'replayed',taskKey:id,revision:rev};
     }
+    if(recurringReplayAfterRemoval)return deny('unreviewed-series');
     if(own(tombstones,id))return deny('deleted-id');
     if(approvedDelete){
       // Recompute the reviewed effect against the current transaction snapshot.
@@ -299,10 +413,33 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
       if(!boundedDeleteReviewRoom(candidate))return deny('unreviewed-room');
       return {action:'commit',taskKey:id,revision:rev,room:candidate};
     }
-    const nextTasks={...tasks},nextTombstones={...tombstones};
-    if(kind==='create'){
+    const nextTasks={...tasks},nextTombstones={...tombstones};let nextShared=shared;
+    if(creating){
       if(own(tasks,id))return deny('record-conflict');
-      nextTasks[id]=createdTask(id,uid,requestId,author,now,{title:payload[0],description:payload[1]});
+      if(duplicateCreate){
+        const source=own(tasks,intent.taskKey)?tasks[intent.taskKey]:null;
+        if(!record(source)||source.revision!==intent.expectedRevision)return deny('stale-or-missing-task');
+        if(!Reflect.ownKeys(source).every(key=>duplicateSourceFields.has(key))||projectStagedTaskLifecycleStatus(source,intent.taskKey,tasks,{includeCustom:true})===null)return deny('unreviewed-task');
+        const values=taskDuplicateValuesV1({title:source.title,description:source.description??'',details:projectTaskDetailFieldsV1(source),collections:projectTaskCollectionsV1(source)});
+        const options=projectStagedScheduleOptions(room.internal?.meta);
+        if(!values||!options||Object.keys(tasks).length>=500||!options.assignees.includes(values.assignee)||!options.categories.includes(values.category))return deny('unreviewed-assignment-or-capacity');
+        const settings=projectOwnStatusSettings(room.personal?.[uid]?.statusSettings??null,uid);
+        if(settings===undefined)return deny('unreviewed-status');
+        const initial=settings?.statuses.find(status=>status!==completed)??stagedTaskDefaultStatuses[0];
+        if(!validStagedTaskTransitionStatus(initial)||initial===completed)return deny('unreviewed-status');
+        if(!isExplicitNonrecurringTask({recurrence:'none'},id,tasks)||reviewTaskStartV1(shared,id)?.record!==null)return deny('record-conflict');
+        // Preserve source content exactly; ordinary creation's trimming is
+        // appropriate for new user input, not an existing reviewed record.
+        const row=detailedCreatedTask(id,uid,requestId,author,now,{...values,status:initial});
+        row.history=[taskHistoryEntry(uid,requestId,author,now,'「'+source.title+'」を複製して作成しました。')];
+        nextTasks[id]=row;
+      }else if(detailedCreate){
+        const options=projectStagedScheduleOptions(room.internal?.meta);
+        if(Object.keys(tasks).length>=500||!options||!options.assignees.includes(detailedValues.assignee)||!options.categories.includes(detailedValues.category))return deny('unreviewed-assignment-or-capacity');
+        if(recurringCreate&&!isExplicitNonrecurringTask({recurrence:'none'},id,tasks))return deny('incoming-recurrence-conflict');
+        nextTasks[id]=detailedCreatedTask(id,uid,requestId,author,now,detailedValues,repeat);
+        if(!nextTasks[id])return deny('invalid-recurring-rule');
+      }else nextTasks[id]=createdTask(id,uid,requestId,author,now,{title:payload[0],description:payload[1]});
     }else{
       const before=tasks[id];
       if(!record(before)||before.revision!==intent.expectedRevision)return deny('stale-or-missing-task');
@@ -310,10 +447,12 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
         if(!reviewableStatusSource(before,id,tasks))return deny('unreviewed-task');
         const issue=reviewStagedTaskStatusTransition(room,uid,before.status,intent.status);
         if(issue)return deny(issue);
+        const prerequisiteIssue=prerequisiteCompletionIssue(room,id,intent.status);if(prerequisiteIssue)return deny(prerequisiteIssue);
       }else if(!standalone(before,id))return deny('unreviewed-task');
       if(kind==='delete'){
         if(!createdHere(allWrites,id,room))return deny('unreviewed-task');
-        if(hasDependency(room,tasks,id,allowedPaths))return deny('dependent-task');
+        nextShared=removeTaskStartV1(shared,id);if(!nextShared)return deny('unreviewed-task-start');
+        if(hasDependency({...room,shared:nextShared},tasks,id,allowedPaths))return deny('dependent-task');
         delete nextTasks[id];nextTombstones[id]=rev;
       }else{
         const after=buildStagedTaskStatusRow(before,{taskKey:id,expectedRevision:intent.expectedRevision,status:intent.status,completedMemo:payload[1],uid,requestId,author,now});
@@ -321,7 +460,136 @@ function planTaskLifecycle(room,intent,trusted,allowedPaths=null){
         nextTasks[id]=after;
       }
     }
-    return {action:'commit',taskKey:id,revision:rev,room:{...room,shared:{...shared,tasks:nextTasks},operations:{...operations,taskLifecycleWrites:{...allWrites,[uid]:{...writes,[requestId]:{kind,taskKey:id,revision:rev,digest,authorUid:uid,committedAt:now}}},...(kind==='delete'?{taskLifecycleTombstones:nextTombstones}:{})}}};
+    const candidate={...room,shared:{...nextShared,tasks:nextTasks},operations:{...operations,taskLifecycleWrites:{...allWrites,[uid]:{...writes,[requestId]:{kind:receiptKind,taskKey:id,revision:rev,digest,authorUid:uid,committedAt:now,...(recurringCreate?{recurrenceDigest}:{}),...(duplicateCreate?{copyDigest:duplicateRowDigest(nextTasks[id])}:{})}}},...(kind==='delete'?{taskLifecycleTombstones:nextTombstones}:{})}};
+    if(recurringCreate&&!reviewRecurringTaskSeriesV1(candidate,id,trusted.roomId))return deny('unreviewed-room');
+    return {action:'commit',taskKey:id,revision:rev,room:candidate};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// One room transaction: existing ordinary status planner remains the only
+// status/history writer. The parent ledger contains digests, not task links.
+const bulkChildId=(roomId,uid,requestId,taskKey)=>'taskBulk_'+hash([roomId,uid,requestId,taskKey]);
+// Sort record keys without collapsing the distinction between arrays and records.
+const bulkRowDigest=row=>hash(['task-bulk-row-v1',JSON.stringify(row,(_,value)=>record(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value)]);
+export function planRoomTaskBulkStatusV1(room,intent,trusted){
+  try{
+    if(!record(room)||scanStagedRoom(room).status!=='ok')return deny('room-unavailable');
+    if(!validTaskBulkIntentV1(intent)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!Number.isSafeInteger(trusted.now)||trusted.now<=0)return deny('invalid-intent');
+    const {uid,roomId,now}=trusted,{requestId,status,items}=intent;
+    const members=room.access?.members,identities=room.internal?.identities;
+    if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
+    const shared=map(room,'shared'),ops=map(room,'operations');
+    if(!shared||!ops)return deny('room-unavailable');
+    const tasks=map(shared,'tasks'),tombstones=map(ops,'taskLifecycleTombstones'),allBulk=map(ops,'taskBulkWrites'),allWrites=map(ops,'taskLifecycleWrites');
+    if(!tasks||!tombstones||!allBulk||!allWrites)return deny('room-unavailable');
+    const bulk=map(allBulk,uid),writes=map(allWrites,uid);if(!bulk||!writes)return deny('room-unavailable');
+    const changed=items.filter(item=>item.expectedStatus!==status),count=changed.length;
+    const digest=hash(['task-bulk-status-v1',roomId,uid,requestId,status,items.map(item=>[item.taskKey,item.expectedRevision,item.expectedStatus])]);
+    const child=item=>({kind:'status',requestId:bulkChildId(roomId,uid,requestId,item.taskKey),taskKey:item.taskKey,expectedRevision:item.expectedRevision,status,completedMemo:''});
+    const prior=own(bulk,requestId)?bulk[requestId]:null;
+    function childEvidence(state,item,committedAt,rowDigest){
+      const command=child(item),marker=state.operations?.taskLifecycleWrites?.[uid]?.[command.requestId],rev=item.expectedRevision+1;
+      if(!exact(marker,['kind','taskKey','revision','digest','authorUid','committedAt'])||marker.kind!=='status'||marker.taskKey!==item.taskKey||marker.revision!==rev||marker.digest!==stagedTaskStatusReceiptDigest(item.taskKey,rev,status,'')||marker.authorUid!==uid||marker.committedAt!==committedAt||!digestHex(rowDigest))return null;
+      if(planStagedTaskLifecycle(state,command,trusted).action!=='replayed')return null;
+      const saved=state.shared?.tasks?.[item.taskKey];
+      if(saved?.revision===rev&&bulkRowDigest(saved)!==rowDigest)return null;
+      return [command.requestId,marker.digest,marker.revision,marker.committedAt,rowDigest];
+    }
+    if(own(bulk,requestId)){
+      if(!exact(prior,['kind','digest','authorUid','committedAt','count','proof','rowDigests'])||prior.kind!=='bulk-status'||prior.digest!==digest||prior.authorUid!==uid||prior.count!==count||!Number.isSafeInteger(prior.committedAt)||prior.committedAt<=0||!digestHex(prior.proof)||!Array.isArray(prior.rowDigests)||prior.rowDigests.length!==count||Reflect.ownKeys(prior.rowDigests).length!==count+1)return deny('request-id-reused');
+      const evidence=changed.map((item,i)=>childEvidence(room,item,prior.committedAt,prior.rowDigests[i]));
+      if(evidence.some(x=>!x)||hash([digest,evidence])!==prior.proof)return deny('request-id-reused');
+      // Unchanged selected tasks were reviewed but deliberately not written.
+      // A later edit or tombstone does not undo that historical review.
+      for(const item of items.filter(item=>item.expectedStatus===status)){
+        if(!receiptState(tasks,tombstones,item.taskKey,'status',item.expectedRevision)||tasks[item.taskKey]?.revision===item.expectedRevision&&tasks[item.taskKey].status!==status)return deny('request-id-reused');
+      }
+      return {action:'replayed',requestId,count};
+    }
+    // Validate every selected row before producing any candidate. Ineligible
+    // recurrence, missing rows and stale/no-op selection revisions all fail.
+    for(const item of items){
+      const row=own(tasks,item.taskKey)?tasks[item.taskKey]:null;
+      if(!row||own(tombstones,item.taskKey)||row.revision!==item.expectedRevision||projectStagedTaskLifecycleStatus(row,item.taskKey,tasks,{includeCustom:true})!==item.expectedStatus)return deny('stale-or-unreviewed-task');
+    }
+    // Bulk completion reviews the original snapshot, not earlier staged children.
+    // A selection cannot implicitly complete its own pending prerequisites.
+    for(const item of changed){const issue=prerequisiteCompletionIssue(room,item.taskKey,status);if(issue)return deny(issue);}
+    let next=room;
+    const evidence=[],rowDigests=[];
+    for(const item of changed){
+      const command=child(item);
+      if(own(writes,command.requestId))return deny('request-id-reused');
+      const planned=planStagedTaskLifecycle(next,command,trusted);
+      if(planned.action!=='commit')return planned.action==='deny'?planned:deny('request-id-reused');
+      next=planned.room;
+      const rowDigest=bulkRowDigest(next.shared.tasks[item.taskKey]),proof=childEvidence(next,item,now,rowDigest);
+      if(!proof)return deny('room-unavailable');
+      evidence.push(proof);rowDigests.push(rowDigest);
+    }
+    const marker={kind:'bulk-status',digest,authorUid:uid,committedAt:now,count,proof:hash([digest,evidence]),rowDigests};
+    const candidate={...next,operations:{...next.operations,taskBulkWrites:{...allBulk,[uid]:{...bulk,[requestId]:marker}}}};
+    if(scanStagedRoom(candidate).status!=='ok')return deny('room-capacity-headroom');
+    return {action:'commit',requestId,count,room:candidate};
+  }catch{return deny('invalid-room-or-intent');}
+}
+
+// Internal-only recurrence status mutation. Keep ordinary lifecycle, bulk and
+// task-edit guards closed. The caller must supply one trusted room transaction.
+export function planRoomRecurringTaskStatusV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,false);}
+export function planRoomRecurringTaskStatusUnifiedV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'unified');}
+// Internal candidate only. The public dispatcher must not select this path
+// until the completed recurrence lifecycle and deployment gates are approved.
+export function planRoomRecurringTaskStatusAfterMiddleRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,true);}
+export function planRoomRecurringTaskStatusAfterStopV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'stopped');}
+export function planRoomRecurringTaskStatusAfterTailSkipV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'tail');}
+export function planRoomRecurringTaskStatusAfterRootRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'root');}
+export function planRoomRecurringTaskStatusAfterRepeatedMiddleRemovalV1(room,intent,trusted){return planRecurringStatus(room,intent,trusted,'repeated');}
+function planRecurringStatus(room,intent,trusted,afterRemoval){
+  try{
+    if(!record(room)||!validRecurringTaskStatusIntentV1(intent)||!record(trusted)||!safeKey(trusted.uid)||!safeKey(trusted.roomId)||!Number.isSafeInteger(trusted.now)||trusted.now<=0||trusted.now>8640000000000000)return deny('invalid-intent');
+    const {uid,roomId,now}=trusted,{requestId,taskKey:id,expectedRevision,status}=intent;
+    const members=room.access?.members,identities=room.internal?.identities;
+    if(!record(members)||!own(members,uid)||!['editor','admin'].includes(members[uid])||!record(identities)||!own(identities,uid)||!isActiveApprovedIdentity(identities[uid])||!label(identities[uid].displayName))return deny('not-authorized');
+    const author=identities[uid].displayName,completedMemo=intent.completedMemo.trim(),rev=expectedRevision+1;
+    if(afterRemoval==='unified'){
+      if(scanStagedRoom(room).status!=='ok'||!record(room.shared?.tasks)||!own(room.shared.tasks,id))return deny('unreviewed-series');
+      const mode=recurringPlannerMode(room.operations,roomId,room.shared.tasks[id]?.recurrenceRule?.seriesId);
+      if(mode===null)return deny('unreviewed-series');
+      afterRemoval=mode;
+    }
+    const reviewSeries=recurringSeriesReviewer(afterRemoval);
+    const series=reviewSeries(room,id,roomId);
+    if(!series)return deny('unreviewed-series');
+    const shared=room.shared,tasks=shared.tasks,before=tasks[id],operations=room.operations,allWrites=operations.taskLifecycleWrites,writes=map(allWrites,uid);
+    if(!writes)return deny('room-unavailable');
+    const digest=recurringStatusDigestV1(roomId,uid,intent);
+    if(own(writes,requestId)){
+      const receipt=writes[requestId],events=before.history.filter(event=>event?.id===stagedTaskHistoryId(uid,requestId));
+      const suffix='」から「'+status+'」へ変更しました。'+(completedMemo?' 完了メモ：'+completedMemo:'');
+      // A pre-removal completion can replay its exact historical successor
+      // without resurrecting it. The composed reviewer proves the old edge.
+      const removed=series.removals?.find(slot=>slot.id===receipt?.successorId)??series.removal;
+      const historicalSuccessor=Boolean(afterRemoval&&removed&&receipt?.successorId===removed.id&&removed.parentId===id&&receipt.successorDate===removed.occurrenceDate&&receipt.committedAt<=removed.committedAt);
+      if(!exact(receipt,['kind','taskKey','revision','digest','authorUid','committedAt','successorId','successorDate'])||receipt.kind!=='recurring-status'||receipt.taskKey!==id||receipt.revision!==rev||receipt.digest!==digest||receipt.authorUid!==uid||!Number.isSafeInteger(receipt.committedAt)||receipt.committedAt<=0||before.revision<rev||events.length!==1||events[0].createdAt!==receipt.committedAt||typeof events[0].text!=='string'||!events[0].text.startsWith('状態を「')||!events[0].text.endsWith(suffix)||typeof receipt.successorId!=='string'||typeof receipt.successorDate!=='string'||Boolean(receipt.successorId)!==Boolean(receipt.successorDate)||receipt.successorId&&(status!==completed||!historicalSuccessor&&(before.nextRecurringTaskId!==receipt.successorId||tasks[receipt.successorId]?.recurrenceRule?.occurrenceDate!==receipt.successorDate)))return deny('request-id-reused');
+      if(before.revision===rev&&(before.status!==status||before.completedMemo!==completedMemo||before.completedAt!==(status===completed?receipt.committedAt:0)||before.updatedBy!==events[0].author||before.updatedAt<receipt.committedAt))return deny('request-id-reused');
+      return {action:'replayed',taskKey:id,revision:rev,successorId:receipt.successorId,successorDate:receipt.successorDate};
+    }
+    if(before.revision!==expectedRevision)return deny('stale-or-missing-task');
+    if(before.history.some(event=>event?.id===stagedTaskHistoryId(uid,requestId)))return deny('request-id-reused');
+    const issue=reviewStagedTaskStatusTransition(room,uid,before.status,status);
+    if(issue)return deny(issue);
+    const prerequisiteIssue=prerequisiteCompletionIssue(room,id,status);if(prerequisiteIssue)return deny(prerequisiteIssue);
+    const after=buildStagedTaskStatusRow(before,{taskKey:id,expectedRevision,status,completedMemo,uid,requestId,author,now});
+    if(!after)return deny('unreviewed-task');
+    const generation=(afterRemoval==='repeated'?prepareRecurringTaskGenerationAfterRepeatedMiddleRemovalV1:afterRemoval==='root'?prepareRecurringTaskGenerationAfterRootRemovalV1:afterRemoval==='tail'?prepareRecurringTaskGenerationAfterTailSkipV1:afterRemoval==='stopped'?prepareRecurringTaskGenerationAfterStopV1:afterRemoval?prepareRecurringTaskGenerationAfterMiddleRemovalV1:prepareRecurringTaskGenerationV1)(room,id,after,{uid,roomId,requestId,author,now});
+    if(!generation||!inspectTaskEditContractV577(before,generation.parent,{taskKey:id,expectedRevision}).candidateCompatible)return deny('unreviewed-series');
+    const {parent,child}=generation,successorId=child?.id??'',successorDate=child?.recurrenceRule.occurrenceDate??'';
+    const nextTasks={...tasks,[id]:parent,...(child?{[child.id]:child}:{})};
+    const receipt={kind:'recurring-status',taskKey:id,revision:rev,digest,authorUid:uid,committedAt:now,successorId,successorDate};
+    const candidate={...room,shared:{...shared,tasks:nextTasks},operations:{...operations,taskLifecycleWrites:{...allWrites,[uid]:{...writes,[requestId]:receipt}}}};
+    if(!reviewSeries(candidate,id,roomId))return deny('unreviewed-room');
+    return {action:'commit',taskKey:id,revision:rev,successorId,successorDate,room:candidate};
   }catch{return deny('invalid-room-or-intent');}
 }
 
@@ -358,7 +626,8 @@ function prepareMixedDeletion(room,intent,scope,now){
   const schedules=prepareScheduleUnlinks(room,intent,trusted);
   if(schedules.action!=='prepared')return schedules;
   const {before,affected}=schedules,{taskKey:id,requestId,expectedRevision}=intent,{uid,roomId,role,displayName}=scope;
-  const confirmation=hash(['task-delete-review-v2',roomId,uid,role,displayName,requestId,id,expectedRevision,canonicalDeleteSnapshot(before),affected.map(([key,row])=>[key,canonicalDeleteSnapshot(row)]),knowledgeReview.evidenceDigest]);
+  const start=reviewTaskStartV1(room.shared,id);if(!start)return deny('unreviewed-task-start');
+  const confirmation=hash(['task-delete-review-v2',roomId,uid,role,displayName,requestId,id,expectedRevision,canonicalDeleteSnapshot(before),...(start.record?['task-start-date-v1',canonicalDeleteSnapshot(start.record)]:[]),affected.map(([key,row])=>[key,canonicalDeleteSnapshot(row)]),knowledgeReview.evidenceDigest]);
   const knowledge=prepareStagedTaskKnowledgeRemoval(schedules.candidate,intent,scope,{now,evidenceDigest:knowledgeReview.evidenceDigest,confirmation});
   if(knowledge.action!=='prepared')return knowledge;
   // Ordinary schedule-only deletion belongs to the unchanged V1 interface.

@@ -40,7 +40,10 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
   try{
     const bindingPath=({roomId,uid})=>{if(!isMessagingRoomId(roomId)||!validUid(uid))throw new TypeError('Invalid binding scope');return 'messagingAccessV1/'+roomId+'/'+uid;};
     const read=async path=>(await sdk.get(sdk.ref(sdk.db,path))).val();
-    let lastUid=auth.getUid();
+    // A temporary formal-account recheck must lock data access without
+    // destroying drafts for the same owner. Any actual owner change purges.
+    const authOwnerKey=()=>typeof auth.getOwner==='function'?auth.getOwner()?.key??null:auth.getUid();
+    let lastOwnerKey=authOwnerKey();
     let draftSource=null;
     const clearScope=()=>{draftOwner.clear();resolver?.clear();returnScope=null;draftSource=null;};
     removeLegacyPendingLinks(storage);
@@ -52,7 +55,7 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       observeAuth(changed){
         let stopAuth,stopConnection,stopControl;
         try{
-          stopAuth=auth.observeAuth(()=>{const uid=auth.getUid();if(lastUid!==null&&lastUid!==uid)identityInvalidated();lastUid=uid;changed();notifyHost();});
+          stopAuth=auth.observeAuth(()=>{const key=authOwnerKey();if(lastOwnerKey!==null&&lastOwnerKey!==key)identityInvalidated();lastOwnerKey=key;changed();notifyHost();});
           stopConnection=sdk.onValue(sdk.ref(sdk.db,'.info/connected'),snapshot=>{const next=snapshot.val()===true;if(online!==next){online=next;changed();notifyHost();}},()=>{online=false;changed();notifyHost();});
           const applyControl=value=>{
             if(value===control)return;
@@ -162,9 +165,10 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       const next=snapshot?.connectionMode==='remote-online'?selected:null;
       if(JSON.stringify(next)===JSON.stringify(lastContext))return;lastContext=next;void session.setContext(next);notifyHost();
     }
-    let draftScope=JSON.stringify([board.readSnapshot()?.roomId,board.readSnapshot()?.currentUser]);
+    const draftScopeKey=snapshot=>typeof auth.getOwner==='function'?JSON.stringify([authOwnerKey()]):JSON.stringify([snapshot?.roomId,snapshot?.currentUser]);
+    let draftScope=draftScopeKey(board.readSnapshot());
     const stopBoard=board.subscribe(snapshot=>{
-      const next=JSON.stringify([snapshot?.roomId,snapshot?.currentUser]);
+      const next=draftScopeKey(snapshot);
       if(next!==draftScope){draftScope=next;clearScope();}
       syncContext(snapshot);
     });if(typeof stopBoard!=='function')throw new TypeError('Disposable canonical board required');stops.push(stopBoard);

@@ -1,16 +1,49 @@
+import {validTaskMergeIntentV1} from './task-merge-wire-v1.mjs';
+import {planRoomTaskMergeV1} from './staged-task-merge-v1.mjs';
+import {planRoomTaskFollowupV1} from './staged-task-followup-v1.mjs';
+import {validTaskFollowupIntentV1} from './task-followup-wire-v1.mjs';
+import {planRoomTaskLinkV1} from './staged-task-link-v1.mjs';
+import {validTaskLinkIntentV1} from './task-link-wire-v1.mjs';
+import {validTaskArchiveIntentV1} from './task-archive-wire-v1.mjs';
+import {planRoomTaskArchiveV1} from './staged-task-archive-v1.mjs';
+import {validRecurringScopeIntentV1} from './task-recurring-scope-wire-v1.mjs';
+import {planRoomRecurringUnifiedDeletionV1,planRoomRecurringRuleUpdateV1} from './staged-recurring-task-scope-v1.mjs';
+import {validRecurringTaskCreationV1} from './task-recurrence-create-v1.mjs';
+import {validRecurringTaskStatusIntentV1} from './task-recurring-status-wire-v1.mjs';
+import {planRoomRecurringTaskCreationUnifiedV1,planRoomRecurringTaskStatusUnifiedV1} from './staged-task-lifecycle.mjs';
+import {validTaskBulkIntentV1} from './task-bulk-wire-v1.mjs';
+import {planRoomTaskBulkStatusV1} from './staged-task-lifecycle.mjs';
+import {validTaskDuplicateIntentV1} from './task-duplicate-wire-v1.mjs';
+import {planRoomTaskDuplicateV1} from './staged-task-lifecycle.mjs';
 // Ver.572: future-only trusted-service request boundary. NOT an HTTP route or browser writer.
 // A real backend must supply Firebase Admin Auth.verifyIdToken and a privileged,
 // hydrated room transaction adapter. Do not expose the injected service to clients.
-import { planRoomTodoPromotionV570 } from './room-atomic-promotion.mjs';
-import { planRoomTaskEditV578, validTaskEditCommandV578 } from './staged-task-edit-contract-v577.mjs';
+import { planRoomTodoPromotionV570,planRoomDetailedTodoPromotionV1 } from './room-atomic-promotion.mjs';
+import { planRoomTaskEditV578, validTaskEditCommandV578, planRoomTaskDetailEditV1, planRoomTaskCollectionEditV1 } from './staged-task-edit-contract-v577.mjs';
+import {validTaskDetailEditCommandV1,validTaskCollectionEditCommandV1} from './task-detail-fields-v1.mjs';
+import {validTaskActivityCommandV1} from './task-activity-v1.mjs';
+import {planRoomTaskActivityV1} from './staged-task-activity-write-v1.mjs';
+import {validDetailedTaskCreationV1,validTodoPromotionIntentV1} from './task-creation-fields-v1.mjs';
 import { planPersonalTodoWrite, validPersonalTodoIntent } from './staged-personal-todo-write.mjs';
+import {planPersonalReminderWriteV1} from './staged-personal-reminder-v1.mjs';
+import {validPersonalReminderIntentV1} from './personal-reminder-wire-v1.mjs';
+import {planPersonalInboxWriteV1} from './staged-inbox-write-v1.mjs';
+import {validInboxStateIntentV1} from './inbox-state-v1.mjs';
 import { planPersonalStatusSettingsWrite, validPersonalStatusSettingsIntent } from './staged-status-settings-write.mjs';
 import { planPersonalStickyWrite, validPersonalStickyIntent } from './staged-personal-sticky-write.mjs';
 import { isActiveApprovedIdentity } from './staged-personal-write-scope.mjs';
-import { planStagedTaskLifecycle, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
+import { planStagedTaskLifecycle, planRoomDetailedTaskCreationV1, validStagedTaskLifecycleIntent, planStagedTaskDeletionV2, validStagedTaskDeletionV2Intent, verifyStagedTaskDeletionV2Evidence } from './staged-task-lifecycle.mjs';
 import { planStagedKnowledgeLifecycle } from './staged-knowledge-lifecycle.mjs';
 import { validStagedKnowledgeIntent } from './staged-knowledge-contract.mjs';
 import { planStagedScheduleWrite, validStagedScheduleIntent } from './staged-schedule-write.mjs';
+import {planStagedScheduleBatchV1} from './staged-schedule-batch-v1.mjs';
+import {validScheduleBatchIntentV1} from './schedule-batch-wire-v1.mjs';
+import {validBusinessMemoIntentV1} from './business-memo-wire-v1.mjs';
+import {planStagedBusinessMemoWriteV1} from './staged-business-memo-write-v1.mjs';
+import {validBoardConfigIntentV1} from './board-config-wire-v1.mjs';
+import {planStagedBoardConfigWriteV1} from './staged-board-config-write-v1.mjs';
+import {validTaskTemplateIntentV1} from './task-template-wire-v1.mjs';
+import {planStagedTaskTemplateWriteV1} from './staged-task-template-write-v1.mjs';
 import { admitStagedRoomWrite } from './staged-room-capacity.mjs';
 import { createStagedSharedStatusCommitEvidence, parseStagedSharedStatusRetirement, reviewStagedSharedStatusRetirement } from './staged-shared-status-review.mjs';
 import { planStagedSharedStatusRetirement, validStagedSharedStatusWriteIntent } from './staged-shared-status-write.mjs';
@@ -277,11 +310,43 @@ async function handleStagedRoomWrite(request,service,{validIntent,plan,ack,roomL
   if(finalState.action==='commit'||['room-unavailable','invalid-room-or-intent'].includes(finalState.reason))return indeterminate();
   return {status:'conflict'};
 }
+// Production-only extended task edit; reuses the same task-edit ledger and
+// exact committed-room evidence. The demo V578 handler retains its old shape.
+export async function handleProductionRoomTaskDetailEditV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:intent=>validTaskDetailEditCommandV1(intent)||validTaskCollectionEditCommandV1(intent),
+    plan:(room,intent,trusted)=>planApprovedWrite(Object.hasOwn(intent,'collections')?planRoomTaskCollectionEditV1:planRoomTaskDetailEditV1,room,intent,trusted),exactCommitEvidence:true,
+    ack:(status,result)=>({status:status==='applied'?'updated':status,taskKey:result.taskKey,revision:result.revision})});
+}
+// Production-only narrow activity edit. Same historical ACK and ledger as
+// task edits, without allowing the client to replace unrelated task fields.
+export async function handleProductionRoomTaskActivityV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskActivityCommandV1,plan:planRoomTaskActivityV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status:status==='applied'?'updated':status,taskKey:result.taskKey,revision:result.revision})});
+}
 // Private preference change; shared edit permissions are intentionally not
 // a prerequisite. The planner rechecks membership and approval every attempt.
 export function handlePersonalStatusSettingsWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStatusSettingsIntent,plan:planPersonalStatusSettingsWrite,
     ack:(status,finalState,intent)=>({status,requestId:intent.requestId})});
+}
+export async function handleProductionRoomTaskLinkV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskLinkIntentV1,plan:planRoomTaskLinkV1,exactCommitEvidence:true,
+    terminalIntent:intent=>intent.linked===false,
+    ack:(status,result)=>({status,taskKey:result.taskKey,peerKey:result.peerKey,requestId:result.requestId,kind:result.kind,linked:result.linked})});
+}
+export async function handleProductionPersonalReminderWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validPersonalReminderIntentV1,plan:planPersonalReminderWriteV1,exactCommitEvidence:true,
+    terminalIntent:intent=>['reminder-clear','reminder-completed-clear'].includes(intent.kind),
+    ack:(status,result)=>({status,taskKey:result.taskKey,requestId:result.requestId,cleared:result.cleared})});
+}
+export async function handleProductionPersonalInboxWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validInboxStateIntentV1,plan:planPersonalInboxWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,inboxId:result.inboxId,revision:result.revision})});
 }
 export function handlePersonalTodoWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalTodoIntent,plan:planPersonalTodoWrite,terminalIntent:deletionIntent,
@@ -290,6 +355,59 @@ export function handlePersonalTodoWrite(request,service){
 export function handlePersonalStickyWrite(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validPersonalStickyIntent,plan:planPersonalStickyWrite,terminalIntent:deletionIntent,roomLimit:60,
     ack:(status,finalState)=>({status,noteId:finalState.noteId})});
+}
+
+export async function handleProductionRoomTaskFollowupV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskFollowupIntentV1,plan:(room,intent,trusted)=>planRoomTaskFollowupV1(room,intent,trusted,planRoomDetailedTaskCreationV1),exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision,sourceTaskKey:result.sourceTaskKey})});
+}
+export async function handleProductionRoomDetailedTaskCreationV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validDetailedTaskCreationV1,plan:planRoomDetailedTaskCreationV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
+}
+
+export async function handleProductionRoomTaskMergeV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskMergeIntentV1,plan:planRoomTaskMergeV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,targetKey:result.targetKey,revision:result.revision,targetRevision:result.targetRevision,requestId:result.requestId})});
+}
+export async function handleProductionRoomTaskArchiveV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskArchiveIntentV1,plan:planRoomTaskArchiveV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision,archived:result.archived})});
+}
+export async function handleProductionRoomDetailedTodoPromotionV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTodoPromotionIntentV1,plan:planRoomDetailedTodoPromotionV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision,todoId:result.todoId,todoRevision:result.todoRevision})});
+}
+export async function handleProductionRoomTaskDuplicateV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskDuplicateIntentV1,plan:planRoomTaskDuplicateV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
+}
+
+export async function handleProductionRoomTaskBulkStatusV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskBulkIntentV1,plan:planRoomTaskBulkStatusV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,count:result.count})});
+}
+
+// The explicit host-only recurrence gate lives in the HTTP dispatcher. Keep
+// all authority and proof checks in the existing transaction boundary.
+export async function handleProductionRoomRecurringLifecycleV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  const kind=request?.intent?.kind,create=kind==='create',deletion=kind==='recurring-delete',rule=kind==='recurring-rule-update';
+  return handleStagedRoomWrite(request,service,{
+    validIntent:create?validRecurringTaskCreationV1:deletion||rule?intent=>intent.kind===kind&&validRecurringScopeIntentV1(intent,true):validRecurringTaskStatusIntentV1,
+    plan:create?planRoomRecurringTaskCreationUnifiedV1:deletion?planRoomRecurringUnifiedDeletionV1:rule?planRoomRecurringRuleUpdateV1:planRoomRecurringTaskStatusUnifiedV1,
+    exactCommitEvidence:true,
+    // The ordinary historical ACK binds the exact selected record/revision.
+    // Read the current scoped board again for successor and reservation data.
+    ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})
+  });
 }
 
 export function handleRoomTaskLifecycle(request,service){
@@ -303,9 +421,36 @@ export function handleRoomScheduleWrite(request,service){
     ack:(status,finalState)=>({status,scheduleId:finalState.scheduleId,revision:finalState.revision})});
 }
 
-// Internal DEMO-only adapters. Neither operation is registered as an HTTP
-// route; the existing V1 handler does not accept a V2 command. The actual
-// demo SDK adapter also enforces loopback hosts and the demo project/DB URL.
+// Batch creates use the same trusted transaction and final snapshot gate.
+export async function handleProductionRoomScheduleBatchV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:intent=>validScheduleBatchIntentV1(intent,{confirmed:true}),plan:planStagedScheduleBatchV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,count:result.count})});
+}
+
+// Shared memo commands reuse the verified transaction and durable ACK.
+export async function handleProductionRoomBusinessMemoWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validBusinessMemoIntentV1,plan:planStagedBusinessMemoWriteV1,terminalIntent:deletionIntent,exactCommitEvidence:true,
+    ack:(status,result)=>({status,memoId:result.memoId,revision:result.revision})});
+}
+
+// Admin-only assignment labels; not authentication or membership management.
+export async function handleProductionRoomBoardConfigWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validBoardConfigIntentV1,plan:planStagedBoardConfigWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,revision:result.revision})});
+}
+
+// Shared templates use the same approved-account transaction and receipt gate.
+export async function handleProductionRoomTaskTemplateWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleStagedRoomWrite(request,service,{validIntent:validTaskTemplateIntentV1,plan:planStagedTaskTemplateWriteV1,exactCommitEvidence:true,
+    ack:(status,result)=>({status,requestId:result.requestId,revision:result.revision})});
+}
+
+// Trusted planners shared by the separate demo and production entry points.
+// The existing V1 lifecycle handler still does not accept a V2 command.
 function planMixedDeleteInRoom(room,intent,trusted){
   if(!isRecord(room))return {action:'deny',reason:'room-unavailable'};
   const members=room.access?.members,identities=room.internal?.identities,{uid,roomId,now}=trusted;
@@ -323,23 +468,41 @@ function planKnowledgeInRoom(room,intent,trusted){
     &&!verifyStagedTaskDeletionV2Evidence(room,intent.taskKey,trusted.roomId))return {action:'deny',reason:'request-id-reused'};
   return result;
 }
-export async function handleRoomTaskDeletionV2(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+function handleTaskDeletionV2Core(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedTaskDeletionV2Intent,plan:planMixedDeleteInRoom,terminalIntent:deletionIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,revision:result.revision})});
 }
-export async function handleRoomKnowledgeWrite(request,service){
-  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+function handleKnowledgeWriteCore(request,service){
   return handleStagedRoomWrite(request,service,{validIntent:validStagedKnowledgeIntent,plan:planKnowledgeInRoom,terminalIntent:unlinkIntent,
     ack:(status,result)=>({status,taskKey:result.taskKey,taskRevision:result.taskRevision,knowledgeId:result.knowledgeId,knowledgeRevision:result.knowledgeRevision})});
 }
-
-
-// Trusted DEMO-only shared-status operations. No HTTP or browser registration.
-// The full snapshot and internal confirmation remain inside the service.
-export async function handleRoomSharedStatusReview(request,service){
+// Existing demo-only entry points remain fenced to the demo project.
+export async function handleRoomTaskDeletionV2(request,service){
   if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
-  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')throw new TypeError('Trusted service adapter is not configured');
+  return handleTaskDeletionV2Core(request,service);
+}
+export async function handleRoomKnowledgeWrite(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleKnowledgeWriteCore(request,service);
+}
+// Production entry points reuse the exact durable replay checks, not the
+// demo service or a browser-controlled project selection.
+export async function handleProductionRoomTaskDeletionV2(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleTaskDeletionV2Core(request,service);
+}
+export async function handleProductionRoomKnowledgeWriteV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleKnowledgeWriteCore(request,service);
+}
+
+
+// Shared-status request cores are runtime-neutral trusted server handlers.
+// The loopback demo and a future production HTTPS adapter expose separate
+// entry points so a demo Admin service can never be pointed at live data.
+async function handleSharedStatusReviewCore(request,service){
+  if(!isRecord(service)||typeof service.verifyIdToken!=='function'||typeof service.readRoom!=='function')
+    throw new TypeError('Trusted service adapter is not configured');
   let roomId,intent,authorizationHeader;
   try{
     if(!isRecord(request)||!hasOnly(request,requestFields)||!validKey(request.roomId)||!parseStagedSharedStatusRetirement(request.intent))return {status:'invalid-request'};
@@ -356,8 +519,37 @@ export async function handleRoomSharedStatusReview(request,service){
     return reviewStagedSharedStatusRetirement(room,intent,{uid,roomId});
   }catch{return {status:'unavailable'};}
 }
+function handleSharedStatusRetirementCore(request,service){
+  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,
+    plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
+    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
+}
+function productionTrustedRoomService(service,operation){
+  return isRecord(service)&&typeof service.expectedProjectId==='string'&&
+    projectPattern.test(service.expectedProjectId)&&!service.expectedProjectId.startsWith('demo-')&&
+    typeof service.verifyIdToken==='function'&&
+    (operation==='review'?typeof service.readRoom==='function':
+      typeof service.transactRoom==='function'&&typeof service.now==='function');
+}
+
+// Existing loopback-only entry points. Preserve their explicit demo-project gate.
+export async function handleRoomSharedStatusReview(request,service){
+  if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
+  return handleSharedStatusReviewCore(request,service);
+}
 export async function handleRoomSharedStatusRetirement(request,service){
   if(service?.expectedProjectId!==mixedDemoProject)return {status:'unavailable'};
-  return handleStagedRoomWrite(request,service,{validIntent:validStagedSharedStatusWriteIntent,plan:planStagedSharedStatusRetirement,exactCommitEvidence:true,
-    ack:(status,result,intent)=>({status,requestId:intent.requestId,count:result.count})});
+  return handleSharedStatusRetirementCore(request,service);
+}
+
+// Production-only trusted entry points for a future HTTPS runtime. They do not
+// start a server, initialize credentials, deploy or expose a browser route.
+// The supplied adapter must independently reject emulator configuration.
+export async function handleProductionRoomSharedStatusReviewV1(request,service){
+  if(!productionTrustedRoomService(service,'review'))return {status:'unavailable'};
+  return handleSharedStatusReviewCore(request,service);
+}
+export async function handleProductionRoomSharedStatusRetirementV1(request,service){
+  if(!productionTrustedRoomService(service,'write'))return {status:'unavailable'};
+  return handleSharedStatusRetirementCore(request,service);
 }

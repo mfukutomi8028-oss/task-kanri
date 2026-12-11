@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const mod=await import('../security/task-bulk-wire-v1.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||!error.message.includes('task-bulk-wire-v1.mjs'))throw error;return {};});
+const a={taskKey:'a',expectedRevision:4,expectedStatus:'\u672a\u7740\u624b'},b={taskKey:'b',expectedRevision:1,expectedStatus:'\u5b8c\u4e86'};
+const intent={kind:'bulk-status',requestId:'bulk-1',status:'\u5b8c\u4e86',items:[a,b]};
+test('accept a reviewed mixed-state selection',()=>assert.equal(mod.validTaskBulkIntentV1?.(intent),true));
+test('reject empty, duplicate, over-limit and all-unchanged selections',()=>{for(const items of [[],[a,a],Array.from({length:201},(_,i)=>({...a,taskKey:'t'+i})),[b]])assert.equal(mod.validTaskBulkIntentV1?.({...intent,items}),false);});
+test('reject authority fields and malformed revision or task key',()=>{for(const command of [{...intent,uid:'alice'},{...intent,items:[{...a,expectedRevision:-1}]},{...intent,items:[{...a,taskKey:'../bad'}]},{...intent,items:[{...a,author:'alice'}]},{...intent,status:'\u5b8c \u4e86'}])assert.equal(mod.validTaskBulkIntentV1?.(command),false);});
+test('reject oversized serialized request even at allowed item count',()=>{const items=Array.from({length:200},(_,i)=>({...a,taskKey:'t'+i+'x'.repeat(700)}));assert.equal(mod.validTaskBulkIntentV1?.({...intent,items}),false);});
+test('ACK must bind exact request and changed count, not selected count',()=>{const ack={status:'applied',requestId:'bulk-1',count:1};assert.deepEqual(mod.taskBulkAckV1?.(intent,ack),ack);for(const wrong of [{...ack,count:2},{...ack,requestId:'other'},{...ack,taskKey:'a'},{...ack,status:'conflict'}])assert.equal(mod.taskBulkAckV1?.(intent,wrong),null);});
+test('accept historical replay ACK without treating it as a new write',()=>{const ack={status:'already-applied',requestId:'bulk-1',count:1};assert.deepEqual(mod.taskBulkAckV1?.(intent,ack),ack);});

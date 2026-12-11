@@ -6,6 +6,7 @@ import { getAuth } from 'npm:firebase-admin@14.5.0/auth';
 import { getDatabase, ServerValue } from 'npm:firebase-admin@14.5.0/database';
 import { createClient } from 'npm:@supabase/supabase-js@2.95.0';
 import { createMessagingRuntime } from '../../messaging-runtime.mjs';
+import { createMessagingEdgeHandlerV1 } from '../../messaging-edge-mode-v1.mjs';
 import { createCachedTokenVerifier } from '../../messaging-token-cache.mjs';
 import { createFirebaseMessagingHistoryService } from '../../messaging-history-service.mjs';
 import { createFirebaseMessagingMutationService } from '../../messaging-mutation-service.mjs';
@@ -28,7 +29,9 @@ type MutationOptions = SharedAdmin & {
 };
 type RecordOriginOptions = SharedAdmin;
 
-Deno.serve(createMessagingRuntime({
+// The selector defaults to legacy; formal-candidate remains demo-only in the
+// runtime. Unknown configuration fails closed instead of falling back.
+Deno.serve(createMessagingEdgeHandlerV1({
   getEnv: (name: string) => Deno.env.get(name),
   cert, initializeApp, deleteApp, getDatabase,
   // Services only call verifyIdToken; repeated checks of one token within a
@@ -55,4 +58,4 @@ Deno.serve(createMessagingRuntime({
   createAttachments: createFirebaseSupabaseAttachmentUploadService,
   // Deferred feature: wired only when WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED is 'true'.
   createRecordOrigins: (options: RecordOriginOptions) => createFirebaseMessagingRecordOriginService({...options, serverTimestamp: ServerValue.TIMESTAMP}),
-}));
+}, createMessagingRuntime));

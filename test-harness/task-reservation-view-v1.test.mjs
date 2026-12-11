@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const mod=await import('../security/task-reservation-view-v1.mjs').catch(e=>{if(e.code!=='ERR_MODULE_NOT_FOUND'||!e.message.includes('task-reservation-view-v1.mjs'))throw e;return {};});
+const split=(tasks,starts,now)=>mod.partitionTaskReservationsV1?.(tasks,starts,now);
+const task=id=>({id,title:id});
+const before=Date.parse('2026-12-08T14:59:59.999Z'),after=Date.parse('2026-12-08T15:00:00.000Z');
+test('future start belongs only to reserved list, including a generated occurrence',()=>{const tasks=['old','rec-next','today','none'].map(task),starts=[{id:'old',date:'2026-12-07'},{id:'rec-next',date:'2026-12-09'},{id:'today',date:'2026-12-08'}],copy=structuredClone({tasks,starts});assert.deepEqual(split(tasks,starts,before),{active:[tasks[0],tasks[2],tasks[3]],reserved:[tasks[1]]});assert.deepEqual({tasks,starts},copy);});
+test('start date becomes active at midnight in Japan, not UTC midnight',()=>{const tasks=[task('next')],starts=[{id:'next',date:'2026-12-09'}];assert.deepEqual(split(tasks,starts,before),{active:[],reserved:tasks});assert.deepEqual(split(tasks,starts,after),{active:tasks,reserved:[]});});
+test('explicit cleared start remains active and unknown sidecar cannot create a task',()=>{const tasks=[task('rec-cleared')];assert.deepEqual(split(tasks,[{id:'rec-cleared',date:''},{id:'orphan',date:'2026-12-10'}],before),{active:tasks,reserved:[]});});
+test('invalid date, duplicate start or task, and invalid time reject ambiguous projection',()=>{const tasks=[task('a')],start={id:'a',date:'2026-12-09'};assert.equal(split(tasks,[{...start,date:'2026-02-30'}],before),null);assert.equal(split(tasks,[start,start],before),null);assert.equal(split([...tasks,...tasks],[start],before),null);assert.equal(split(tasks,[start],NaN),null);});

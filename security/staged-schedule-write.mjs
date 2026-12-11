@@ -2,6 +2,7 @@
 // writes. Linked deletion, reverse task creation and recurrence remain excluded.
 // Assignment, overlap approval and existing-task association are bounded extensions.
 import {createHash} from 'node:crypto';
+import {validTaskStartDateV1} from './task-start-date-v1.mjs';
 import {record,own,safeKey,deny,isActiveApprovedIdentity} from './staged-personal-write-scope.mjs';
 const fields=['title','startAt','endAt','location','memo'];
 const shapes={create:['kind','requestId',...fields],update:['kind','requestId','scheduleId','expectedRevision',...fields],delete:['kind','requestId','scheduleId','expectedRevision']};
@@ -64,7 +65,7 @@ const nonrecurring=(row,id)=>record(row)&&(!own(row,'id')||row.id===id)&&revisio
   text(row.title,80,true)&&label(row.assignee)&&label(row.category)&&text(row.location,60)&&text(row.memo,1000)&&
   // Older alternate recurrence representations require review, even when
   // the current copy-series markers are explicitly empty.
-  row.recurrenceSeriesId===''&&row.recurrenceDate===''&&!own(row,'recurrence')&&!own(row,'recurrenceRule');
+  (row.recurrenceSeriesId===''&&row.recurrenceDate===''||/^copy-formal-[a-f0-9]{64}$/.test(row.recurrenceSeriesId)&&/^formalSchedule_[a-f0-9]{64}$/.test(id)&&validTaskStartDateV1(row.recurrenceDate)&&row.recurrenceDate!==''&&knownSchedule(row))&&!own(row,'recurrence')&&!own(row,'recurrenceRule');
 const standalone=(row,id)=>nonrecurring(row,id)&&row.relatedTaskId==='';
 const createdFields=new Set(['id',...fields,'assignee','category','relatedTaskId','recurrenceSeriesId','recurrenceDate','revision','createdAt','createdBy','updatedAt','updatedBy','lastChange']);
 const knownSchedule=row=>Reflect.ownKeys(row).every(k=>createdFields.has(k));

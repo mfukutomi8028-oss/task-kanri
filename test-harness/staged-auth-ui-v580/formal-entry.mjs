@@ -25,6 +25,8 @@ try{
   });
   const transport=createFormalBoardTransport({auth,sdk,guard,roomId});
   mountFormalAccountUi({document,window,roomId,auth,sdk,logoutGuard:guard,...transport,
+    // Explicit local-preview opt-in; no production entry or network write is enabled.
+    enableScheduleDisplay:new URLSearchParams(location.search).get('scheduleDisplay')==='1',
     // Bounded fresh server checks, not permission inferred from RTDB cache.
     // Browser online/offline events are hints; server failures still lock.
     watchAccess(scope,changed){

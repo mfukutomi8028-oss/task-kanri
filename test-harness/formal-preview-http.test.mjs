@@ -14,7 +14,7 @@ test('formal page reuses the shared template and pins only local SDK imports',as
  const f=fixture(),response=await f.run(request('GET','/formal/'));assert.equal(response.code,200);assert.match(response.body,/formal-entry\.mjs/);assert.doesNotMatch(response.body,/src="\.\/client\.js"/);assert.match(response.body,/13\.1\.0\/firebase-app\.js/);assert.match(response.body,/\/formal\/vendor\/firebase-app\.js/);assert.match(response.headers['content-security-policy'],/connect-src 'self' http:\/\/127\.0\.0\.1:9099/);assert.match(response.headers['content-security-policy'],/sha256-/);assert.equal(response.headers['cache-control'],'no-store');assert.deepEqual(f.calls,[]);
 });
 test('only reviewed static assets are served and unknown paths do not resolve',async()=>{
- const f=fixture();for(const path of ['/formal/style.css','/formal/formal-entry.mjs','/formal/formal-ui.mjs','/formal/formal-task-status-label.mjs','/formal/formal-status-settings-reader.mjs','/formal/formal-status-settings-editor.mjs','/formal/formal-shared-status-retirement.mjs','/formal/formal-board-transport.mjs','/formal/vendor/firebase-app.js','/formal/vendor/firebase-auth.js','/security/staged-browser-account-session.mjs','/security/staged-status-settings-contract.mjs'])assert.equal((await f.run(request('GET',path))).code,200);
+ const f=fixture();for(const path of ['/formal/style.css','/formal/formal-entry.mjs','/formal/formal-ui.mjs','/formal/formal-task-detail-editor-v1.mjs','/security/task-detail-fields-v1.mjs','/security/task-collection-fields-v1.mjs','/security/task-activity-v1.mjs','/security/task-mention-wire-v1.mjs','/security/inbox-state-v1.mjs','/security/task-creation-fields-v1.mjs','/formal/formal-task-status-label.mjs','/formal/formal-status-settings-reader.mjs','/formal/formal-status-settings-editor.mjs','/formal/formal-shared-status-retirement.mjs','/formal/formal-board-transport.mjs','/formal/vendor/firebase-app.js','/formal/vendor/firebase-auth.js','/security/staged-browser-account-session.mjs','/security/staged-status-settings-contract.mjs'])assert.equal((await f.run(request('GET',path))).code,200);
  for(const path of ['/formal/vendor/package.json','/formal/../package.json','/formal/access','/formal/vendor/firebase-admin.js'])assert.equal(await f.run(request('GET',path)),null);
 });
 test('formal access requires same origin and a bearer token before calling authority',async()=>{
@@ -80,4 +80,20 @@ test('shared status retirement write rejects viewers before invoking the trusted
   sharedStatusPreview:true,writeSharedStatus:async()=>{writes++;return {status:'applied',requestId:'bad',count:1};}
  });
  assert.equal(response.code,403);assert.deepEqual(JSON.parse(response.body),{status:'forbidden'});assert.equal(writes,0);
+});
+
+test('newly connected task template, memo, config and batch schedule modules are served by the isolated preview',async()=>{
+  const paths=['task-template-wire-v1.mjs','business-memo-wire-v1.mjs','board-config-wire-v1.mjs','schedule-batch-wire-v1.mjs'];
+  const f=fixture();
+  for(const name of paths){
+    const response=await f.run(request('GET','/security/'+name));
+    assert.ok(response,'Expected reviewed browser module '+name);
+    assert.equal(response.code,200);
+    assert.equal(response.headers['content-type'],'text/javascript; charset=utf-8');
+    assert.equal(response.headers['cache-control'],'no-store');
+    assert.equal(response.body,'// ../../security/'+name);
+  }
+  assert.equal(await f.run(request('GET','/security/firebase-admin-room-service-v1.mjs')),null);
+  assert.equal(await f.run(request('GET','/security/staged-task-lifecycle.mjs')),null);
+  assert.deepEqual(f.calls,[]);
 });

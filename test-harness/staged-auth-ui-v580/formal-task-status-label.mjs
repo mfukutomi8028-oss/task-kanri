@@ -1,3 +1,4 @@
+import {validRecurringTaskEditorHintV1} from '../../security/task-recurring-editor-model-v1.mjs';
 // Shared preview contract. Status hints and options never authorize writes.
 import {stagedTaskDefaultStatuses,validStagedTaskTransitionStatus,validStatusSettingsList,sameStagedTaskStatus} from '../../security/staged-status-settings-contract.mjs';
 export const taskStates=stagedTaskDefaultStatuses;
@@ -13,14 +14,7 @@ const customReady=row=>hasOnly(row,'customLifecycleStatus')&&customLabel(row.cus
 export const statusTransitionReady=row=>lifecycleReady(row)||customReady(row);
 export const currentTaskStatus=row=>lifecycleReady(row)?row.lifecycleStatus:customReady(row)?row.customLifecycleStatus:null;
 export const validTaskStatusFields=row=>row!=null&&(fields.every(key=>!Object.hasOwn(row,key))||statusTransitionReady(row)||(hasOnly(row,'readOnlyStatus')&&readOnlyLabel(row.readOnlyStatus)));
-export function projectTaskStatusFields(status,lifecycleStatus){
-  if(lifecycleStatus!==null){
-    if(lifecycleStatus!==status)return {};
-    if(taskStates.includes(status))return {lifecycleStatus:status};
-    return customLabel(status)?{customLifecycleStatus:status}:{};
-  }
-  return readOnlyLabel(status)?{readOnlyStatus:status}:{};
-}
+export {projectTaskStatusFields} from '../../security/staged-status-settings-contract.mjs';
 export function taskTransitionOptions(row,settings){
   const current=currentTaskStatus(row);
   if(current===null)return [];
@@ -35,5 +29,5 @@ export function canSelectTaskTransition(row,target,settings){
   return current!==null&&validStagedTaskTransitionStatus(target)&&!sameStagedTaskStatus(current,target)&&taskTransitionOptions(row,settings).includes(target);
 }
 // The caller renders this with textContent, never as HTML.
-export const taskLabel=row=>row.title+(statusTransitionReady(row)?' / '+currentTaskStatus(row):
+export const taskLabel=row=>row.title+(validRecurringTaskEditorHintV1(row.recurrenceEditor)?' / '+row.recurrenceEditor.status+'（繰り返し）':statusTransitionReady(row)?' / '+currentTaskStatus(row):
   hasOnly(row,'readOnlyStatus')&&readOnlyLabel(row.readOnlyStatus)?' / '+row.readOnlyStatus+'\uff08\u53c2\u7167\u306e\u307f\uff09':'');
