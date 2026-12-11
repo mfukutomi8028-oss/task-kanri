@@ -91,5 +91,25 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(base!==item.readAt)return fail('revision-or-relation-mismatch',true);
     return transact(paths.personal+'/inbox/'+id+'/readAt',base,isRead?Date.now():0,(a,b)=>a===b);
   }
-  return Object.freeze({start,read,dispose,writeReminder,markInboxRead});
+  // The UID-owned view is a single complete preference, never a shared map.
+  const sortKeys=['due','priority','updated','assignee','title'];
+  const directions=['asc','desc'];
+  function validSavedView(value){
+    if(!map(value)||Object.keys(value).length!==4||!['list','board','timeline'].includes(value.taskLayout)||!['deadline','status','assignee'].includes(value.taskGrouping)||!integer(value.updatedAt))return false;
+    const sort=value.columnSort;
+    return map(sort)&&Object.keys(sort).length===4&&sortKeys.includes(sort.key)&&directions.includes(sort.direction)&&['none',...sortKeys].includes(sort.secondaryKey)&&sort.secondaryKey!==sort.key&&directions.includes(sort.secondaryDirection);
+  }
+  function sameSavedView(a,b){
+    if(a===null||b===null)return a===b;
+    return validSavedView(a)&&validSavedView(b)&&a.taskLayout===b.taskLayout&&a.taskGrouping===b.taskGrouping&&a.updatedAt===b.updatedAt&&['key','direction','secondaryKey','secondaryDirection'].every(k=>a.columnSort[k]===b.columnSort[k]);
+  }
+  const copySavedView=value=>value===null?null:{...value,columnSort:{...value.columnSort}};
+  async function writeSavedView(view,user=scope.displayName,expected){
+    if(!available()||user!==scope.displayName)return fail('write-not-available');
+    const previous=values.personal.savedView??null,base=expected===undefined?previous:expected;
+    if(!validSavedView(view)||(previous!==null&&!validSavedView(previous))||(base!==null&&!validSavedView(base)))return fail('invalid-saved-view');
+    if(!sameSavedView(previous,base))return fail('revision-or-relation-mismatch',true);
+    return transact(paths.personal+'/savedView',copySavedView(base),copySavedView(view),sameSavedView);
+  }
+  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView});
 }

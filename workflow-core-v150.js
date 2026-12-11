@@ -100,7 +100,11 @@
   }
   function applySavedViewLocal(id,value){const key=String(id),next=normalizeSavedViewValue(value);if(next)workflow.savedViews[key]=next;else delete workflow.savedViews[key];emit()}
   async function writeSavedView(id,view,expectedView){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(formal){
+      if(id!=='origin-'+accountScope.uid)return {ok:false,error:'write-not-available'};
+      return writeScopedPersonal('saved-view',view,accountScope.displayName,expectedView);
+    }
     const options=arguments[3]||{};
     const key=String(id),previous=normalizeSavedViewValue(workflow.savedViews?.[key]),expected=arguments.length>=3?normalizeSavedViewValue(expectedView):previous,next=normalizeSavedViewValue(view);if(!next)return{ok:false};applySavedViewLocal(key,next);const r=await ensureRemote();if(!r){if(remoteState==='local-only')return{ok:true,localOnly:true};applySavedViewLocal(key,previous);notify('表示形式の共有保存に失敗しました。',true);return{ok:false}}
     try{const target=r.ref(r.db,`rooms/${ROOM_ID}/workflowV148/savedViews/${key}`);
@@ -119,7 +123,7 @@
   // canWrite defaults to false; do not activate until the release gate is proven.
   async function writeScopedPersonal(kind,...args){
     if(!formal||!scopeCurrent()||!scopedReader)return {ok:false,error:'write-not-available'};
-    const command=kind==='reminder'?scopedReader.writeReminder:kind==='inbox-read'?scopedReader.markInboxRead:null;
+    const command=kind==='reminder'?scopedReader.writeReminder:kind==='inbox-read'?scopedReader.markInboxRead:kind==='saved-view'?scopedReader.writeSavedView:null;
     if(!command)return {ok:false,error:'write-not-available'};
     const result=await command(...args);
     if(!scopeCurrent())return {ok:false,error:'write-not-available'};

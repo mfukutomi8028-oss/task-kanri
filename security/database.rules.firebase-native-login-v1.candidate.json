@@ -482,6 +482,40 @@
           "workflowV1": {
             ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid",
             ".write": false,
+            "savedView": {
+              ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && newData.exists()",
+              ".validate": "newData.hasChildren(['taskLayout','taskGrouping','columnSort','updatedAt']) && (newData.child('taskLayout').val() === 'list' || newData.child('taskLayout').val() === 'board' || newData.child('taskLayout').val() === 'timeline') && (newData.child('taskGrouping').val() === 'deadline' || newData.child('taskGrouping').val() === 'status' || newData.child('taskGrouping').val() === 'assignee') && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 0 && newData.child('updatedAt').val() <= 9007199254740991 && newData.child('updatedAt').val() % 1 === 0 && newData.getPriority() === null",
+              "taskLayout": {
+                ".validate": "newData.getPriority() === null"
+              },
+              "taskGrouping": {
+                ".validate": "newData.getPriority() === null"
+              },
+              "updatedAt": {
+                ".validate": "newData.getPriority() === null"
+              },
+              "columnSort": {
+                ".validate": "newData.hasChildren(['key','direction','secondaryKey','secondaryDirection']) && (newData.child('key').val() === 'due' || newData.child('key').val() === 'priority' || newData.child('key').val() === 'updated' || newData.child('key').val() === 'assignee' || newData.child('key').val() === 'title') && (newData.child('direction').val() === 'asc' || newData.child('direction').val() === 'desc') && (newData.child('secondaryKey').val() === 'none' || newData.child('secondaryKey').val() === 'due' || newData.child('secondaryKey').val() === 'priority' || newData.child('secondaryKey').val() === 'updated' || newData.child('secondaryKey').val() === 'assignee' || newData.child('secondaryKey').val() === 'title') && newData.child('secondaryKey').val() !== newData.child('key').val() && (newData.child('secondaryDirection').val() === 'asc' || newData.child('secondaryDirection').val() === 'desc') && newData.getPriority() === null",
+                "key": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "direction": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "secondaryKey": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "secondaryDirection": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
             "reminders": {
               "$taskId": {
                 ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && ($taskId.length > 0 && $taskId !== '__proto__' && $taskId !== 'constructor' && $taskId !== 'prototype')",
