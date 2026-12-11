@@ -1359,9 +1359,9 @@ function originTaskChecklistSummary(task){
 }
 // Origin has no independent storage writer. The canonical saved-view bridge
 // owns local persistence and optional shared synchronization for each room/user.
-let taskLayoutMode='list',originPrefsUser='';
+let taskLayoutMode='list',originViewOwner=null,originPrefsRestored=false;
 const TASK_RENDER_BATCH=24;
-let originTaskViewSaving=false,originTaskViewSaveFailed=false,originTaskViewSyncPending=false,originTaskViewSaveTimer=0;
+let originTaskViewSaving=null,originTaskViewSaveFailed=false,originTaskViewSyncPending=null,originTaskViewSaveTimer=0;
 function originSavedTaskViewValues(prefs){
  const layout=['list','board','timeline'].includes(prefs?.taskLayout)?prefs.taskLayout:'list';
  const sort=ORIGIN_SORT_FIELDS.some(([key])=>key===prefs?.columnSort?.key)?prefs.columnSort.key:'due';
@@ -1386,60 +1386,94 @@ function updateOriginTaskViewSaveState(){
  const node=$('#originTaskViewState');if(!node)return;
  const state=originTaskViewSaveState();node.dataset.state=state.key;node.textContent=state.label;node.hidden=!state.label;
 }
-function restoreOriginTaskView(){
- const w=window.WorkBoardWorkflowV152;if(!w?.dependencyStateReady()||originPrefsUser===snapshot.currentUser)return;
- originPrefsUser=snapshot.currentUser;originTaskViewSaveFailed=false;
- const prefs=w.workflow.savedViews?.['origin-'+w.userKey()];
+// Bind queued and in-flight choices to the exact writer and account generation.
+// A display name alone cannot distinguish two approved Firebase identities.
+function readOriginTaskViewOwner(){
+ const w=window.WorkBoardWorkflowV152,store=window.WorkBoardStorageV1;
+ const formal=typeof store?.readScope==='function',scope=formal?store.readScope():null;
+ const room=snapshot.roomId,user=snapshot.currentUser;
+ if(!w)return null;
+ if(formal&&(!scope||scope.roomId!==room||scope.displayName!==user||w.scopeCurrent?.()!==true))return null;
+ const key=w.userKey();
+ if(!key||(formal&&key!==scope.uid))return null;
+ return {w,store:formal?store:null,scope,room,user,id:'origin-'+key};
+}
+function sameOriginTaskViewOwner(a,b){
+ return a===b||Boolean(a&&b&&a.w===b.w&&a.store===b.store&&a.scope===b.scope&&a.room===b.room&&a.user===b.user&&a.id===b.id);
+}
+function applyOriginTaskView(prefs){
  const saved=originSavedTaskViewValues(prefs);
  taskLayoutMode=saved.layout;taskSortMode=saved.sort;taskSortDirection=saved.direction;taskGrouping=saved.grouping;
  taskSortSecondary=saved.secondary;taskSecondaryDirection=saved.secondaryDirection;
 }
-// Send through the sole owner as soon as the current render is complete.
-// That owner also writes the current view to its own local cache.
+function reconcileOriginTaskViewOwner(){
+ const next=readOriginTaskViewOwner();
+ if(sameOriginTaskViewOwner(next,originViewOwner))return originViewOwner;
+ const wasFormal=Boolean(originViewOwner?.scope);
+ clearTimeout(originTaskViewSaveTimer);originTaskViewSaveTimer=0;
+ originTaskViewSyncPending=null;originTaskViewSaving=null;originTaskViewSaveFailed=false;
+ originViewOwner=next;originPrefsRestored=false;
+ // Never show a retired formal owner's preferences while a new owner loads.
+ if(wasFormal||next?.scope)applyOriginTaskView(null);
+ return next;
+}
+function restoreOriginTaskView(){
+ const owner=reconcileOriginTaskViewOwner();
+ if(!owner||originPrefsRestored||!owner.w.dependencyStateReady())return;
+ originPrefsRestored=true;originTaskViewSaveFailed=false;
+ applyOriginTaskView(owner.w.workflow.savedViews?.[owner.id]);
+}
+// Capture the explicit choice now, not when a later timer happens to run.
+// Unsigned mode keeps the canonical local staging path; formal mode does not.
 function queueOriginTaskViewSave(){
- originTaskViewSyncPending=true;originTaskViewSaveFailed=false;
- // Immediately cache the latest user-specific choice before any reload or
- // account switch; the canonical workflow owner alone persists preferences.
- const w=window.WorkBoardWorkflowV152;
- if(w?.stageSavedView){
-  w.stageSavedView('origin-'+w.userKey(),{...originCurrentTaskView(),updatedAt:Date.now()});
+ const previous=originViewOwner,owner=reconcileOriginTaskViewOwner();
+ if(!owner||(owner.scope&&previous!==owner)){
+  restoreOriginTaskView();updateOriginTaskViewSaveState();return;
  }
+ const values={...originCurrentTaskView(),updatedAt:Date.now()};
+ const ticket={owner,values};
+ originPrefsRestored=true;originTaskViewSyncPending=ticket;originTaskViewSaveFailed=false;
+ if(!owner.scope&&owner.w.stageSavedView)owner.w.stageSavedView(owner.id,values);
  updateOriginTaskViewSaveState();
- clearTimeout(originTaskViewSaveTimer);
- // Start synchronization now; in-flight writes serialize subsequent choices.
+ clearTimeout(originTaskViewSaveTimer);originTaskViewSaveTimer=0;
  void saveOriginTaskView();
 }
 async function saveOriginTaskView(){
- if(originTaskViewSaving)return;
- const w=window.WorkBoardWorkflowV152;
- if(!w?.dependencyStateReady()||busy){
+ const owner=reconcileOriginTaskViewOwner(),ticket=originTaskViewSyncPending;
+ if(originTaskViewSaving||!ticket||ticket.owner!==owner)return;
+ const {w,id}=owner,{values}=ticket;
+ if(!w.dependencyStateReady()||busy){
   clearTimeout(originTaskViewSaveTimer);
-  originTaskViewSaveTimer=setTimeout(()=>{if(originTaskViewSyncPending)void saveOriginTaskView()},500);
+  originTaskViewSaveTimer=setTimeout(()=>{if(originTaskViewSyncPending===ticket)void saveOriginTaskView()},500);
   return;
  }
- const room=snapshot.roomId,user=snapshot.currentUser,id='origin-'+w.userKey();
- const values={...originCurrentTaskView(),updatedAt:Date.now()};
- originTaskViewSyncPending=false;
- originTaskViewSaving=true;updateOriginTaskViewSaveState();
+ clearTimeout(originTaskViewSaveTimer);originTaskViewSaveTimer=0;
+ originTaskViewSyncPending=null;
+ originTaskViewSaving=ticket;updateOriginTaskViewSaveState();
+ const current=()=>originTaskViewSaving===ticket&&sameOriginTaskViewOwner(readOriginTaskViewOwner(),owner);
  try{
   let result=await w.writeSavedView(id,values,w.workflow.savedViews?.[id]||null,{silentConflict:true});
-  // Rebase only the current, explicit Origin preference once on a stale CAS base.
-  if(result?.conflict&&!originTaskViewSyncPending&&snapshot.roomId===room&&snapshot.currentUser===user){
+  // Retry only the same captured choice under the still-current generation.
+  if(result?.conflict&&!originTaskViewSyncPending&&current()){
    result=await w.writeSavedView(id,values,w.workflow.savedViews?.[id]||null,{silentConflict:true});
   }
-  if(snapshot.roomId===room&&snapshot.currentUser===user&&!originTaskViewSyncPending){
+  if(current()&&!originTaskViewSyncPending){
    originTaskViewSaveFailed=!result?.ok;
    if(result?.conflict)notify('別の端末でも表示設定が変更されています。もう一度設定を選ぶと保存できます。');
-   // The canonical writer reports network errors; avoid an additional toast.
   }
  }catch(error){
   console.warn('Origin view preference auto-save failed',error);
-  if(snapshot.roomId===room&&snapshot.currentUser===user&&!originTaskViewSyncPending){
+  if(current()&&!originTaskViewSyncPending){
    originTaskViewSaveFailed=true;notify('表示設定を保存できませんでした。接続状況を確認してください。');
   }
  }finally{
-  originTaskViewSaving=false;updateOriginTaskViewSaveState();
-  if(originTaskViewSyncPending)void saveOriginTaskView();
+  // A retired request must not clear a newer owner's busy state or queue.
+  if(originTaskViewSaving===ticket){
+   if(!current())reconcileOriginTaskViewOwner();
+   else originTaskViewSaving=null;
+   updateOriginTaskViewSaveState();
+   if(originTaskViewSyncPending)void saveOriginTaskView();
+  }
  }
 }
 function renderTasks(){
