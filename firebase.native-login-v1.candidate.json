@@ -1,0 +1,15 @@
+{
+  "database": {
+    "rules": "security/database.rules.firebase-native-login-v1.candidate.json"
+  },
+  "emulators": {
+    "database": {
+      "host": "127.0.0.1",
+      "port": 9017
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true
+  }
+}
