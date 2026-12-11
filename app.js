@@ -2036,11 +2036,48 @@ function canWriteScopedTodoPromotion() {
     && state.db && ['editor','admin'].includes(accountScope.role));
 }
 
+// A successful SDK write promise, not a cached read, proves the receipt is
+// already present on the server. Candidate Rules allow only exact no-op replay.
+async function confirmScopedTodoPromotionReceipt(context, attempt) {
+  const current = () => canWriteScopedTodoPromotion() && state.db === attempt.db
+    && state.todoPromotionContext === context && context.pendingReceipt === attempt;
+  if (!current()) throw new Error('promotion-outcome-unknown');
+  if (context.confirmedReceipt !== attempt) {
+    try {
+      await update(ref(attempt.db, attempt.path), attempt.record);
+    } catch {
+      // Denial here might mean absent receipt, revoked access or a competing
+      // promotion. Never translate it into permission to resend the task.
+      throw new Error('promotion-outcome-unknown');
+    }
+    if (!current()) throw new Error('promotion-outcome-unknown');
+    context.confirmedReceipt = attempt;
+  }
+  return { committed:true, recovered:true, affectedPaths:[...attempt.affectedPaths] };
+}
+
+function finishScopedTodoPromotionRecovery(context, result) {
+  if (!boardScopeCurrent() || state.todoPromotionContext !== context) return;
+  if (!result?.ok) {
+    showWriteFailure(result, 'タスク化の保存結果を確認できませんでした。入力内容はそのままです。');
+    return;
+  }
+  state.selectedId = context.taskId;
+  // The form might have been edited while the response was unknown. Keep it
+  // intact and do not submit those later edits as a second creation.
+  toast('タスク化の保存を確認しました。確認中の追加入力は未保存です。画面を閉じ、保存済みのタスクを開いて編集してください。');
+}
+
 async function persistScopedTodoPromotion(task, context) {
   const failure = error => ({ ok: false, error, affectedPaths: [] });
   if (!canWriteScopedTodoPromotion()) return failure('write-not-available');
   if (!context || state.todoPromotionContext !== context) return failure('revision-or-relation-mismatch');
-  const todoId = context.todoId, taskId = task?.id;
+  const todoId = context.todoId;
+  if (context.pendingReceipt) {
+    const attempt = context.pendingReceipt;
+    return executeWrite('todo-promote', todoId, () => confirmScopedTodoPromotionReceipt(context, attempt));
+  }
+  const taskId = task?.id;
   const source = state.todos.find(row => row.id === todoId);
   const existingTask = state.tasks.find(row => row.id === taskId);
   let plan;
@@ -2057,7 +2094,20 @@ async function persistScopedTodoPromotion(task, context) {
         || state.tasks.some(row => row.id === taskId)) throw new Error('revision-or-relation-mismatch');
     // No database-root read or transaction. All three exact leaf writes must
     // be accepted together by Rules; a private receipt is never a shared field.
-    await update(ref(db), plan.patch);
+    try {
+      await update(ref(db), plan.patch);
+    } catch (error) {
+      const reason = `${error?.code || ''} ${error?.message || error}`.toLowerCase();
+      if (/permission[ _-]denied/.test(reason)) throw error;
+      // Keep only the immutable expected receipt, not a second copy of the
+      // private source or shared task draft. Never resend the original patch.
+      const path = plan.affectedPaths[2];
+      const attempt = Object.freeze({ db, path,
+        record:Object.freeze({ ...plan.patch[path] }),
+        affectedPaths:Object.freeze([...plan.affectedPaths]) });
+      context.pendingReceipt = attempt;
+      return confirmScopedTodoPromotionReceipt(context, attempt);
+    }
     if (!canWriteScopedTodoPromotion() || state.db !== db) throw new Error('write-not-available');
     // Existing subscriptions own presentation; never overwrite a newer snapshot.
     return { committed:true, affectedPaths:plan.affectedPaths };
@@ -10480,6 +10530,11 @@ function openTaskDialog(task = null, options = {}) {
 }
 
 async function saveTaskFromForm() {
+  const recovery = accountScope ? state.todoPromotionContext : null;
+  if (recovery?.pendingReceipt) {
+    const result = await persistScopedTodoPromotion(null, recovery);
+    return finishScopedTodoPromotionRecovery(recovery, result);
+  }
   const id = $("taskId").value || (accountScope ? state.todoPromotionContext?.taskId : null) || generateId();
   const baseSnapshot = readTaskDialogBase(id);
   const existing = baseSnapshot?.task || state.tasks.find(t => t.id === id);
@@ -10546,6 +10601,7 @@ async function saveTaskFromForm() {
       ? await persistTaskWithScheduleLink(task, linkedSchedule)
       : (existing ? await commitTaskDraft('task-form', existing, task) : await persistTask(task));
   if (accountScope && promotion && (!boardScopeCurrent() || state.todoPromotionContext !== promotion)) return;
+  if (accountScope && promotion?.pendingReceipt) return finishScopedTodoPromotionRecovery(promotion, saveResult);
   if (!saveResult.ok) {
     // Keep the original promotion intent and unsaved form. The user may
     // cancel/reopen on conflict, without accidentally creating a stray task.
