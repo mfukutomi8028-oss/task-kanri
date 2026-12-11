@@ -16,6 +16,7 @@ import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js'
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, todoDataSignature } from './todo-sync-v136.js';
 
 import { connectBoardFirebaseV1 } from './board-firebase-connection-v1.mjs?v=683';
+import { encodeSharedTemplates, decodeSharedTemplates } from './board-shared-templates-v1.mjs';
 
 // The approved document owns its cache; standalone legacy callers retain the native store.
 const boardStorage = window.WorkBoardStorageV1 ?? localStorage;
@@ -456,6 +457,7 @@ function todoOwner() {
 // before any existing presentation setter runs; never import mixed legacy data.
 function applyBoardMetaSnapshot(meta) {
   const scoped = Boolean(accountScope);
+  let templates = meta?.taskTemplates;
   if (scoped) {
     const fields = ['users', 'userColors', 'usersUpdatedAt', 'categories', 'categoriesUpdatedAt', 'roomName', 'roomNameUpdatedAt', 'taskTemplates', 'taskTemplatesUpdatedAt'];
     const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -466,12 +468,13 @@ function applyBoardMetaSnapshot(meta) {
         || !strings(meta.users) || !meta.users.includes(accountScope.displayName)
         || !validOptional('userColors', value => object(value) && Object.values(value).every(color => typeof color === 'string'))
         || !validOptional('categories', strings)
-        || !validOptional('taskTemplates', value => Array.isArray(value) && value.every(object))
         || !validOptional('roomName', value => typeof value === 'string')
         || fields.filter(key => key.endsWith('UpdatedAt')).some(key => !validOptional(key, integer))
         || !validOptional('_revisions', value => object(value) && Object.entries(value).every(([key, revision]) => fields.includes(key) && integer(revision)))) {
       throw new Error('invalid-scoped-meta');
     }
+    // Formal snapshots must use the stable-key contract; never normalize a legacy array in place.
+    templates = Object.hasOwn(meta, 'taskTemplates') ? decodeSharedTemplates(meta.taskTemplates) : [];
     // The existing color setter merges; a formal authoritative snapshot must
     // not retain colors removed from the shared subtree.
     state.userColors = { ...DEFAULT_COLORS };
@@ -483,7 +486,7 @@ function applyBoardMetaSnapshot(meta) {
   if (scoped || Array.isArray(meta.categories)) setCategories(meta.categories || [], options);
   // Preserve the actual roster/category names for ordinary non-destructive writes.
   if (scoped) state.sharedMetaBaseline = { users: [...meta.users], categories: [...(meta.categories?.length ? meta.categories : state.categories)] };
-  if (scoped || Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates || [], options);
+  if (scoped || Array.isArray(templates)) setTaskTemplates(templates || [], options);
   if (!scoped) {
     if (meta.statusesByUser && typeof meta.statusesByUser === "object") setStatusesByUser(meta.statusesByUser, options);
     else if (Array.isArray(meta.statuses)) setStatuses(meta.statuses, options);
@@ -1774,18 +1777,11 @@ function planSharedMetaWrite(fields, baseline, revisions, role) {
     if (!validList(fields.categories, sanitizeCategory) || !retains(baseline.categories, fields.categories)) fail();
   } else if (group[0] === 'roomName') {
     if (typeof fields.roomName !== 'string' || /[\u0000-\u001f\u007f-\u009f]/.test(fields.roomName)) fail();
-  } else {
-    const keys = ['id', 'name', 'title', 'priority', 'category', 'tags', 'description', 'checklist'];
-    const values = fields.taskTemplates;
-    if (!Array.isArray(values) || !values.length || values.some(value => !object(value) || Object.keys(value).length !== keys.length
-        || !keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'string')
-        || !value.id || !value.name.trim() || value.name.length > 30 || !value.title.trim() || value.title.length > 80
-        || !value.category.trim() || value.category.length > 20 || !['\u7dca\u6025', '\u9ad8', '\u4e2d', '\u4f4e'].includes(value.priority))
-        || new Set(values.map(value => value.id)).size !== values.length) fail();
   }
   const expected = Object.fromEntries(group.map(name => [name, Object.hasOwn(revisions, name) ? revisions[name] : 0]));
   if (Object.values(expected).some(value => !integer(value) || value === Number.MAX_SAFE_INTEGER)) fail();
   const patch = JSON.parse(JSON.stringify(fields));
+  if (group[0] === 'taskTemplates') patch.taskTemplates = encodeSharedTemplates(fields.taskTemplates);
   for (const name of group) patch['_revisions/' + name] = expected[name] + 1;
   return { group: group[0], expected, patch };
 }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {encodeSharedTemplates,decodeSharedTemplates} from '../board-shared-templates-v1.mjs';
 
 // Run the actual startup and status reducers, substituting only the external SDK,
 // storage and UI effects. BOARD_SOURCE permits testing verified source excerpts.
@@ -16,14 +17,14 @@ const code=['boardScopeCurrent','todoCollectionPath','applyBoardMetaSnapshot','r
 const sharedPath='rooms/room-a/meta/sharedV1',ownPath='boardPrivateV1/room-a/alice/statusSettings';
 const defaults=['未着手','対応中','確認待ち','保留','完了'];
 const privateRecord={statuses:['My custom','完了'],revision:3,updatedAt:12};
-const sharedRecord={users:['Alice','Bob'],userColors:{Alice:'#123456'},categories:['IT'],taskTemplates:[{id:'t',name:'Template'}],roomName:'Synthetic',roomNameUpdatedAt:12,_revisions:{roomName:2}};
+const sharedRecord={users:['Alice','Bob'],userColors:{Alice:'#123456'},categories:['IT'],taskTemplates:{t_t:{id:'t',name:'Template',title:'Title',priority:'\u4e2d',category:'IT',tags:'',description:'',checklist:'',position:0}},roomName:'Synthetic',roomNameUpdatedAt:12,_revisions:{roomName:2}};
 function fixture(){
   const accountScope=Object.freeze({status:'bound',uid:'alice',roomId:'room-a',displayName:'Alice',role:'editor'});
   let scope=accountScope;
   const state={connectionMode:'initializing',firebaseReady:false,collectionState:{tasks:'loading',schedules:'loading',knowledge:'loading',todos:'loading',meta:'loading',statusSettings:'loading',formalWrites:'blocked'},metaRevisions:{},statusSettingsRevision:0,statusesByUser:{},statuses:[...defaults]};
   const subscriptions=new Map(),saved=new Map(),localReads=[],writes=[],paints=[];
   const sdk={ref:(_,path)=>path,onValue:(path,receive,fail)=>{assert.ok(!subscriptions.has(path),'duplicate listener');subscriptions.set(path,{receive,fail});return ()=>subscriptions.delete(path);}};
-  const context=vm.createContext({accountScope,formalStorage:true,ROOM_ID:'room-a',state,DEFAULT_STATUSES:defaults,COMPLETED_STATUS:'完了',DEFAULT_COLORS:{},
+  const context=vm.createContext({encodeSharedTemplates,decodeSharedTemplates,accountScope,formalStorage:true,ROOM_ID:'room-a',state,DEFAULT_STATUSES:defaults,COMPLETED_STATUS:'完了',DEFAULT_COLORS:{},
     window:{firebaseConfig:{apiKey:'synthetic',databaseURL:'https://example.invalid'}},boardStorage:{readScope:()=>scope,setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)},
     connectBoardFirebaseV1:async()=>({db:{},sdk}),setConnectionMode:(mode,detail)=>{state.connectionMode=mode;state.connectionDetail=detail;},
     setUsers:v=>{state.users=structuredClone(v);},setUserColors:v=>{state.userColors=structuredClone(v);},setCategories:v=>{state.categories=structuredClone(v);},setTaskTemplates:v=>{state.taskTemplates=structuredClone(v);},

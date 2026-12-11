@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {encodeSharedTemplates,decodeSharedTemplates} from '../board-shared-templates-v1.mjs';
 import {createWorkspaceWriteCoordinator} from '../workspace-write-v538.js';
 const source=readFileSync(process.env.BOARD_SOURCE||new URL('../app.js',import.meta.url),'utf8');
 function extract(name){
@@ -22,7 +23,7 @@ function fixture({role='editor',gate='ready',mode='remote-online',behavior}={}){
   const coordinator=createWorkspaceWriteCoordinator({operationKey:(kind,id)=>kind+':'+id,inFlightOperations:state.inFlightOperations,getConnectionMode:()=>state.connectionMode,setOperationBusy:()=>{},logFailure:()=>{},onNetworkFailure:()=>{},onSettled:()=>{}});
   const update=async(target,patch)=>{calls.push({target,patch:plain(patch)});if(behavior)await behavior({state,retire:()=>{scope=null;},patch});};
   const runTransaction=async(target,fn)=>{legacy.push(target);const next=fn({_revisions:state.metaRevisions});return {committed:!!next,snapshot:{val:()=>next}};};
-  const context=vm.createContext({accountScope,formalStorage:true,ROOM_ID:'room-a',state,boardStorage:{readScope:()=>scope},update,runTransaction,normalizeRevision:v=>Number.isSafeInteger(v)&&v>=0?v:0,operationKey:(kind,id)=>kind+':'+id,sharedWriteCoordinator:coordinator,applyCommittedResult:()=>{}});
+  const context=vm.createContext({encodeSharedTemplates,decodeSharedTemplates,accountScope,formalStorage:true,ROOM_ID:'room-a',state,boardStorage:{readScope:()=>scope},update,runTransaction,normalizeRevision:v=>Number.isSafeInteger(v)&&v>=0?v:0,operationKey:(kind,id)=>kind+':'+id,sharedWriteCoordinator:coordinator,applyCommittedResult:()=>{}});
   vm.runInContext(code,context);
   return {state,calls,legacy,save:context.persistMetaFields,retire:()=>{scope=null;}};
 }
@@ -52,7 +53,7 @@ test('editor template write rejects unknown nested fields',async()=>{
   const f=fixture();const template={id:'t1',name:'Name',title:'Title',priority:'high',category:'IT',tags:'',description:'',checklist:''};
   assert.equal((await f.save({taskTemplates:[{...template,secret:'private'}],taskTemplatesUpdatedAt:12})).ok,false);
   assert.equal((await f.save({taskTemplates:[{...template,priority:'\u9ad8'}],taskTemplatesUpdatedAt:12})).ok,true);
-  assert.deepEqual(f.calls[0].patch.taskTemplates,[{...template,priority:'\u9ad8'}]);assert.deepEqual(f.legacy,[]);
+  assert.deepEqual(f.calls[0].patch.taskTemplates,{t_t1:{...template,priority:'\u9ad8',position:0}});assert.deepEqual(f.legacy,[]);
 });
 test('blocked, local-only and retired scope cannot write',async()=>{
   for(const f of [fixture({gate:'blocked'}),fixture({mode:'local-only'}),fixture()]){
