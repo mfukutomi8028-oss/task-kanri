@@ -15,7 +15,9 @@ import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
 
-let initializeApp, getDatabase, connectDatabaseEmulator, ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction;
+import { connectBoardFirebaseV1 } from './board-firebase-connection-v1.mjs?v=683';
+
+let ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction;
 
 const $ = (id) => document.getElementById(id);
 
@@ -429,20 +431,8 @@ async function setupFirebase() {
     return;
   }
   try {
-    await loadFirebaseAdapter();
-    const app = initializeApp(config);
-    const db = getDatabase(app);
-    const test = window.WORK_BOARD_TEST;
-    if (test?.emulator === true) {
-      const host = String(test.host || '127.0.0.1');
-      const port = Number(test.port || 9000);
-      const isLocalHost = host === '127.0.0.1' || host === 'localhost';
-      const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
-      if (!isLocalHost || !Number.isInteger(port) || port < 1 || port > 65535 || productionUrl || !String(ROOM_ID).startsWith('test-')) {
-        throw new Error('test-emulator-configuration-rejected');
-      }
-      connectDatabaseEmulator(db, host, port);
-    }
+    const { db, sdk } = await connectBoardFirebaseV1({ config, roomId: ROOM_ID, test: window.WORK_BOARD_TEST });
+    ({ ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = sdk);
     state.db = db;
     state.dbApi = { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction };
     state.roomRef = ref(db, `rooms/${ROOM_ID}`);
@@ -521,16 +511,6 @@ async function setupFirebase() {
     loadLocalKnowledge();
     loadLocalTodos();
   }
-}
-
-async function loadFirebaseAdapter() {
-  if (initializeApp && runTransaction) return;
-  const [appModule, databaseModule] = await Promise.all([
-    import("https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js"),
-    import("https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js")
-  ]);
-  ({ initializeApp } = appModule);
-  ({ getDatabase, connectDatabaseEmulator, ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = databaseModule);
 }
 
 function markCollectionReady(name) {

@@ -1,6 +1,5 @@
 // Ver.150 shared workflow sidecar. Keeps workflowV148 storage path for backward compatibility.
 (function installWorkflowCoreV150(){
-  const FIREBASE_VERSION='10.12.5', APP_NAME='work-board-v150-helper';
   function sanitize(v){return String(v||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60)}
   function room(){try{const q=new URLSearchParams(location.search).get('room');if(q)return sanitize(q)}catch(_){}try{return sanitize(localStorage.getItem('systemTaskRoomId')||'default')}catch(_){return'default'}}
   function currentUser(){try{return String(localStorage.getItem('systemTaskUser')||'').normalize('NFKC').trim()||'default'}catch(_){return'default'}}
@@ -37,7 +36,7 @@
   function hasRemoteConfig(){const c=window.firebaseConfig||{};return Boolean(c.apiKey&&c.databaseURL)}
   function dependencyState(){return remoteState}
   function dependencyStateReady(){return remoteState==='ready'||remoteState==='local-only'}
-  async function initFirebase(){if(!hasRemoteConfig()){remoteState='local-only';emit();return null}try{const[a,d]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-database.js`)]);const config=window.firebaseConfig||{};const app=a.getApps().find(x=>x.name===APP_NAME)||a.initializeApp(config,APP_NAME);const db=d.getDatabase(app),rootRef=d.ref(db,`rooms/${ROOM_ID}/workflowV148`);remote={...d,db,rootRef};d.onValue(rootRef,s=>{workflow=normalize(s.val()||{});remoteState='ready';emit()},e=>{console.warn('Ver.150 workflow subscription failed',e);remoteState='error';emit()});return remote}catch(e){console.warn('Ver.150 workflow helper unavailable',e);remoteState='error';emit();return null}}
+  async function initFirebase(){if(!hasRemoteConfig()){remoteState='local-only';emit();return null}try{const {connectBoardFirebaseV1}=await import('./board-firebase-connection-v1.mjs?v=683');const {db,sdk:d}=await connectBoardFirebaseV1({config:window.firebaseConfig,roomId:ROOM_ID,test:window.WORK_BOARD_TEST});const rootRef=d.ref(db,`rooms/${ROOM_ID}/workflowV148`);remote={...d,db,rootRef};d.onValue(rootRef,s=>{workflow=normalize(s.val()||{});remoteState='ready';emit()},e=>{console.warn('Ver.150 workflow subscription failed',e);remoteState='error';emit()});return remote}catch(e){console.warn('Ver.150 workflow helper unavailable',e);remoteState='error';emit();return null}}
   async function ensureRemote(){if(!initPromise)initPromise=initFirebase();await initPromise;return remote}
   function applyDependenciesLocal(taskId,value){const id=String(taskId),next=idMap(value,id);if(Object.keys(next).length)workflow.dependencies[id]=next;else delete workflow.dependencies[id];emit()}
   async function writeDependencies(taskId,ids,expectedIds){

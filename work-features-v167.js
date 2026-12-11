@@ -138,15 +138,10 @@
     if (featureState.firebaseReady) return featureState.firebaseReady;
     featureState.firebaseReady = (async () => {
       try {
-        const [appModule, dbModule] = await Promise.all([
-          import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js'),
-          import('https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js')
-        ]);
-        Object.assign(firebaseModules, appModule, dbModule);
-        const config = window.firebaseConfig;
-        if (!config) throw new Error('firebase-config-missing');
-        const app = appModule.getApps().find(item => item.name === 'work-features-v167') || appModule.initializeApp(config, 'work-features-v167');
-        featureState.db = dbModule.getDatabase(app);
+        const { connectBoardFirebaseV1 } = await import('./board-firebase-connection-v1.mjs?v=683');
+        const { db, sdk } = await connectBoardFirebaseV1({config:window.firebaseConfig,roomId:featureState.roomId,test:window.WORK_BOARD_TEST});
+        Object.assign(firebaseModules, sdk);
+        featureState.db = db;
         featureState.online = true;
         return true;
       } catch (error) {
