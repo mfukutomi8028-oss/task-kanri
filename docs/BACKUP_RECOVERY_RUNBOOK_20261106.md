@@ -44,3 +44,24 @@
 - **現段階では実際のバックアップ、クラウド側のアクセス設定変更、自動定期実行、暗号化鍵の作成・設置は行っていない。**
 
 参考（公式）：[Firebase JSONのエクスポート](https://firebase.google.com/docs/database/manage-data-console)、[Firebase自動バックアップ](https://firebase.google.com/docs/database/backups)、[GitHub Free](https://docs.github.com/en/get-started/learning-about-github/githubs-plans)、[GitHub Actions上限](https://docs.github.com/en/actions/reference/limits)。
+
+## 正式ログイン移行の読み取り専用照合（2026-12-11）
+
+新設した `security/native-login-migration-reconcile-v1.mjs` は、同じルームに既存データを残したまま、正式ログイン用の保存先へデータを準備した後の照合に使用する。**移行・書き込み・バックアップ取得・復元を実行するツールではない。** 現時点では合成データによる局所検証のみ。実際の移行や本番公開は未承認・未検証である。
+
+院内の承認済み端末で、対象プロジェクト・DB・ルームが同一であることを管理者が確認する。隔離環境で、書き込み停止のもと、次の4ファイルを公開Git作業フォルダ外の保護された場所に用意する。ファイル内容や認証情報をチャット、Issue、PR、Actionsに送らない。
+
+1. 移行準備前の旧 `rooms/{roomId}` ノード全体のJSON。
+2. 移行準備後の同じルーム全体のJSON（旧データを削除せず、新しい `meta/sharedV1` と `workflowSharedV1` を含む）。
+3. 同じルームの新 `boardPrivateV1/{roomId}` ノード全体のJSON。空であることを権限のある読み取りで確認したときだけJSONのnullを許容する。
+4. 管理者が本人確認を済ませた表示名・UID対応表。JSON配列の各要素は displayName、uid の2項目。例は架空の値のみとし、実データは院内で作成・保管する。全旧ユーザーを一対一で対応させる。表示名だけで本人を推定しない。
+
+Node.jsが利用できる当該開発ブランチのチェックアウトから、PowerShellで実行する（下記パスは例示のみ）。
+
+```powershell
+node .\security\native-login-migration-reconcile-v1.mjs --offline-compare "D:\Protected\before.json" "D:\Protected\after.json" "D:\Protected\private-after.json" "D:\Protected\mappings.json"
+```
+
+出力は固定の結果コード、元データ不変・照合一致の真偽値、対象件数のみ。依存・関連タスクは行数であり、リンク本数ではない。終了コード0は対応範囲の内容一致だけを示し、公開許可ではない。終了コード2、未知の項目、名前キー衝突、不明な所有者、差分等がある場合は移行を停止し、原因を院内で個別確認する。共通ステータスを自動的に個人へ割り振らず、各人の明示設定がすべて一致する場合だけ照合する。旧ステータスの更新番号に未解決項目がある場合は停止する。新しい個人ステータスの更新番号は1とする照合仕様で、実移行方針の検証が別途必要。
+
+この比較はJSONの値に限る。入力の完全性、権限、出力元の正当性、取得時点の書き込み停止、Firebase固有のpriority情報、型・Rules適合、ローカル端末の未送信データ、Auth、メッセージ履歴・添付、バックアップ暗号化・復元を証明しない。1ファイル10MB以下等の安全上限を超えた場合も停止する。実データの取得・照合結果をもって自動的に移行を許可しない。承認済みのバックアップ・隔離復元・Rules・旧クライアント切替の検証を別途完了するまで、正式ログインの公開判定はNO_GOとする。
