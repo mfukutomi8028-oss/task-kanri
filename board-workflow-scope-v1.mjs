@@ -8,7 +8,7 @@ function partition(value,kind){
   if(!map(value)||Object.keys(value).some(key=>!allowed[kind].has(key))||Object.values(value).some(item=>!map(item)))throw Error('invalid-workflow-partition');
   return value;
 }
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,readTaskIds=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -111,5 +111,61 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(!sameSavedView(previous,base))return fail('revision-or-relation-mismatch',true);
     return transact(paths.personal+'/savedView',copySavedView(base),copySavedView(view),sameSavedView);
   }
-  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView});
+  // Both graph mutations use a whole-subtree CAS. An unrelated graph change
+  // can require retry, but two individually valid edits cannot create a cycle
+  // or overwrite reciprocal edges by racing this candidate writer.
+  // This is client-side consistency, not server authorization.
+  const ownRow=(graph,id)=>graph&&Object.hasOwn(graph,id)?graph[id]:{};
+  const idList=(ids,self)=>Array.isArray(ids)&&ids.every(id=>key(id)&&id!==self)&&new Set(ids).size===ids.length;
+  const sameList=(left,right)=>left.length===right.length&&left.every(id=>right.includes(id));
+  function validGraph(graph){
+    return graph===null||map(graph)&&Object.keys(graph).length>0&&Object.entries(graph).every(([id,row])=>key(id)&&map(row)&&Object.keys(row).length>0&&Object.entries(row).every(([peer,flag])=>key(peer)&&peer!==id&&flag===true));
+  }
+  function sameGraph(a,b){
+    if(a===null||b===null)return a===b;
+    return validGraph(a)&&validGraph(b)&&Object.keys(a).length===Object.keys(b).length&&Object.entries(a).every(([id,row])=>Object.hasOwn(b,id)&&sameList(Object.keys(row),Object.keys(b[id])));
+  }
+  function reaches(graph,start,target){
+    const pending=[start],seen=new Set();
+    while(pending.length){
+      const id=pending.pop();if(id===target)return true;
+      if(seen.has(id))continue;seen.add(id);
+      for(const peer of Object.keys(ownRow(graph,id)))if(!seen.has(peer))pending.push(peer);
+    }
+    return false;
+  }
+  const graphCopy=graph=>Object.fromEntries(Object.entries(graph||{}).map(([id,row])=>[id,{...row}]));
+  const setRow=(graph,id,ids)=>{if(ids.length)graph[id]=Object.fromEntries(ids.map(peer=>[peer,true]));else delete graph[id];};
+  async function writeGraph(kind,id,ids,expected){
+    if(!available()||!['editor','admin'].includes(scope.role))return fail('write-not-available');
+    if(!key(id)||!idList(ids,id))return fail('invalid-workflow-graph');
+    const current=values.shared[kind]??null;
+    if(!validGraph(current))return fail('invalid-workflow-graph');
+    const previous=Object.keys(ownRow(current,id)),base=expected===undefined?previous:expected;
+    if(!idList(base,id))return fail('invalid-workflow-graph');
+    if(!sameList(previous,base))return fail('revision-or-relation-mismatch',true);
+    const desired=[...ids],next=graphCopy(current),old=graphCopy(current);
+    setRow(next,id,desired);
+    const added=desired.filter(peer=>!previous.includes(peer)||(kind==='relations'&&!Object.hasOwn(ownRow(current,peer),id)));
+    if(added.length){
+      let known;
+      try{known=readTaskIds();}catch{return fail('task-inventory-unavailable');}
+      if(!(known instanceof Set)||!known.has(id)||added.some(peer=>!known.has(peer)))return fail('unknown-task-reference');
+    }
+    if(kind==='dependencies'){
+      if(added.some(peer=>reaches(next,peer,id)))return fail('dependency-cycle');
+    }else{
+      // Repair/remove the edited task's reverse-only legacy edges as well.
+      const peers=new Set([...previous,...desired,...Object.keys(old).filter(peer=>Object.hasOwn(ownRow(old,peer),id))]);
+      for(const peer of peers){
+        const row=new Set(Object.keys(ownRow(next,peer)));
+        if(desired.includes(peer))row.add(id);else row.delete(id);
+        setRow(next,peer,[...row]);
+      }
+    }
+    return transact(paths.shared+'/'+kind,current===null?null:old,Object.keys(next).length?next:null,sameGraph);
+  }
+  const writeDependencies=(id,ids,expected)=>writeGraph('dependencies',id,ids,expected);
+  const writeRelations=(id,ids,expected)=>writeGraph('relations',id,ids,expected);
+  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView,writeDependencies,writeRelations});
 }
