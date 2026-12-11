@@ -103,8 +103,9 @@ const ROOM_ID = getRoomId();
 const state = {
   firebaseReady: false,
   connectionMode: "initializing", // local-only | remote-loading | remote-online | remote-degraded
-  collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading" },
+  collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading", ...(accountScope ? { statusSettings: "loading", formalWrites: "blocked" } : {}) },
   metaRevisions: {},
+  statusSettingsRevision: 0,
   inFlightOperations: new Map(),
   db: null,
   dbApi: null,
@@ -114,6 +115,7 @@ const state = {
   knowledgeRef: null,
   todosRef: null,
   metaRef: null,
+  statusSettingsRef: null,
   tasks: [],
   schedules: [],
   knowledge: [],
@@ -448,6 +450,72 @@ function todoOwner() {
   return accountScope ? getCurrentUser() : normalizeUser(getCurrentUser());
 }
 
+// The formal subtree contains shared metadata only. Reject unexpected fields
+// before any existing presentation setter runs; never import mixed legacy data.
+function applyBoardMetaSnapshot(meta) {
+  const scoped = Boolean(accountScope);
+  if (scoped) {
+    const fields = ['users', 'userColors', 'usersUpdatedAt', 'categories', 'categoriesUpdatedAt', 'roomName', 'roomNameUpdatedAt', 'taskTemplates', 'taskTemplatesUpdatedAt'];
+    const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const integer = value => Number.isSafeInteger(value) && value >= 0;
+    const validOptional = (key, validate) => !Object.prototype.hasOwnProperty.call(meta, key) || validate(meta[key]);
+    const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
+    if (!object(meta) || Object.keys(meta).some(key => key !== '_revisions' && !fields.includes(key))
+        || !strings(meta.users) || !meta.users.includes(accountScope.displayName)
+        || !validOptional('userColors', value => object(value) && Object.values(value).every(color => typeof color === 'string'))
+        || !validOptional('categories', strings)
+        || !validOptional('taskTemplates', value => Array.isArray(value) && value.every(object))
+        || !validOptional('roomName', value => typeof value === 'string')
+        || fields.filter(key => key.endsWith('UpdatedAt')).some(key => !validOptional(key, integer))
+        || !validOptional('_revisions', value => object(value) && Object.entries(value).every(([key, revision]) => fields.includes(key) && integer(revision)))) {
+      throw new Error('invalid-scoped-meta');
+    }
+    // The existing color setter merges; a formal authoritative snapshot must
+    // not retain colors removed from the shared subtree.
+    state.userColors = { ...DEFAULT_COLORS };
+  }
+  const options = { persist: false, silent: true };
+  state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
+  if (Array.isArray(meta.users)) setUsers(meta.users, options);
+  if (scoped || (meta.userColors && typeof meta.userColors === "object")) setUserColors(meta.userColors || {}, options);
+  if (scoped || Array.isArray(meta.categories)) setCategories(meta.categories || [], options);
+  if (scoped || Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates || [], options);
+  if (!scoped) {
+    if (meta.statusesByUser && typeof meta.statusesByUser === "object") setStatusesByUser(meta.statusesByUser, options);
+    else if (Array.isArray(meta.statuses)) setStatuses(meta.statuses, options);
+  }
+  if (scoped || typeof meta.roomName === "string") {
+    state.roomName = meta.roomName || "";
+    boardStorage.setItem(roomNameKey(), state.roomName);
+    syncRoomUi();
+  }
+  if (scoped) scheduleSubscribedRender();
+}
+
+// Private settings have their own revision domain. Null means no record;
+// default statuses are local constants, not a fallback to a legacy cache.
+function applyOwnStatusSettings(value) {
+  let statuses = [...DEFAULT_STATUSES], revision = 0;
+  if (value !== null) {
+    if (typeof value !== 'object' || Array.isArray(value)
+        || Object.keys(value).length !== 3 || !Array.isArray(value.statuses)
+        || !Number.isSafeInteger(value.revision) || value.revision < 1
+        || !Number.isSafeInteger(value.updatedAt) || value.updatedAt < 0) {
+      throw new Error('invalid-own-status-settings');
+    }
+    const canonical = uniqueStatuses(value.statuses);
+    if (canonical.length !== value.statuses.length || canonical.some((name, index) => name !== value.statuses[index])) {
+      throw new Error('invalid-own-status-settings');
+    }
+    statuses = canonical;
+    revision = value.revision;
+  }
+  state.statusesByUser = Object.create(null);
+  state.statusSettingsRevision = revision;
+  setStatuses(statuses, { persist: false, silent: true });
+  scheduleSubscribedRender();
+}
+
 async function setupFirebase() {
   if (!boardScopeCurrent()) return;
   const config = window.firebaseConfig || {};
@@ -477,29 +545,37 @@ async function setupFirebase() {
     state.schedulesRef = ref(db, `rooms/${ROOM_ID}/schedules`);
     state.knowledgeRef = ref(db, `rooms/${ROOM_ID}/knowledge`);
     state.todosRef = ref(db, todoCollectionPath());
-    state.metaRef = ref(db, `rooms/${ROOM_ID}/meta`);
+    state.metaRef = ref(db, accountScope ? `rooms/${ROOM_ID}/meta/sharedV1` : `rooms/${ROOM_ID}/meta`);
+    if (accountScope) state.statusSettingsRef = ref(db, `boardPrivateV1/${ROOM_ID}/${accountScope.uid}/statusSettings`);
     setConnectionMode("remote-loading");
 
-    if (!accountScope) subscribe(state.metaRef, (snapshot) => {
-      const meta = snapshot.val() || {};
-      state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
-      if (Array.isArray(meta.users)) setUsers(meta.users, { persist: false, silent: true });
-      if (meta.userColors && typeof meta.userColors === "object") setUserColors(meta.userColors, { persist: false, silent: true });
-      if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
-      if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
-      if (meta.statusesByUser && typeof meta.statusesByUser === "object") {
-        setStatusesByUser(meta.statusesByUser, { persist: false, silent: true });
-      } else if (Array.isArray(meta.statuses)) {
-        setStatuses(meta.statuses, { persist: false, silent: true });
+    subscribe(state.metaRef, snapshot => {
+      if (!accountScope) {
+        applyBoardMetaSnapshot(snapshot.val() || {});
+        markCollectionReady("meta");
+        return;
       }
-      if (typeof meta.roomName === "string") {
-        state.roomName = meta.roomName;
-        boardStorage.setItem(roomNameKey(), state.roomName);
-        syncRoomUi();
+      try {
+        applyBoardMetaSnapshot(snapshot.val());
+        markCollectionReady("meta");
+      } catch (error) {
+        markCollectionError("meta", error);
       }
-      markCollectionReady("meta");
     }, error => markCollectionError("meta", error));
-    else markCollectionError("meta", new Error("scoped-meta-not-connected"));
+    if (accountScope) {
+      const rejectStatusSettings = error => {
+        markCollectionError('statusSettings', error);
+        applyOwnStatusSettings(null);
+      };
+      subscribe(state.statusSettingsRef, snapshot => {
+        try {
+          applyOwnStatusSettings(snapshot.val());
+          markCollectionReady('statusSettings');
+        } catch (error) {
+          rejectStatusSettings(error);
+        }
+      }, rejectStatusSettings);
+    }
 
     subscribe(state.tasksRef, (snapshot) => {
       const value = snapshot.val() || {};
@@ -565,6 +641,10 @@ function markCollectionReady(name) {
   if (Object.values(state.collectionState).every(value => value === "ready")) {
     state.firebaseReady = true;
     setConnectionMode("remote-online");
+  } else if (accountScope && state.collectionState.formalWrites === "blocked"
+      && Object.entries(state.collectionState).every(([key, value]) => key === "formalWrites" || value === "ready")) {
+    state.firebaseReady = false;
+    setConnectionMode("remote-loading", "認証版の保存準備中（保存不可）");
   } else if (state.connectionMode !== "remote-degraded") {
     setConnectionMode("remote-loading");
   }
