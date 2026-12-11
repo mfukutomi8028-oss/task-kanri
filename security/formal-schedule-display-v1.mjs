@@ -1,0 +1,57 @@
+// Display only: never changes a schedule or grants permission to edit it.
+const dayMs=86400000,japanOffset=9*3600000;
+const dateValue=v=>typeof v==='string'&&/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+const dayString=ms=>{const d=new Date(ms);return Number.isFinite(d.getTime())?d.toISOString().split('T')[0]:null;};
+const scopeKey=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(v)&&!['constructor','prototype','__proto__'].includes(v);
+const validId=v=>typeof v==='string'&&v.length>0&&new TextEncoder().encode(v).length<=768&&!/[.#$/\[\]\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)&&!['constructor','prototype','__proto__'].includes(v);
+const fallback=()=>({range:'today',mode:'list',anchor:null});
+function validPreference(p){
+ return p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).length===3&&['range','mode','anchor'].every(k=>Object.hasOwn(p,k))&&['today','week','month'].includes(p.range)&&['list','calendar'].includes(p.mode)&&(p.mode!=='calendar'||p.range==='month')&&(p.range==='today'?p.anchor===null:dateValue(p.anchor)&&(p.range!=='month'||p.anchor.endsWith('-01')));
+}
+export function scheduleDisplayPeriodV1(p,today){
+ if(!validPreference(p)||!dateValue(today))return null;
+ const start=p.range==='today'?today:p.anchor,base=Date.parse(start+'T00:00:00Z'),next=new Date(base);
+ if(p.range==='month')next.setUTCMonth(next.getUTCMonth()+1);else next.setUTCDate(next.getUTCDate()+(p.range==='week'?7:1));
+ const end=dayString(next.getTime()),days=(next.getTime()-base)/dayMs;
+ return dateValue(end)&&Number.isInteger(days)&&days>=1&&days<=31?{range:p.range,mode:p.mode,start,end,days}:null;
+}
+export function shiftScheduleDisplayV1(p,today,direction){
+ const current=scheduleDisplayPeriodV1(p,today);if(!current||p.range==='today'||![-1,1].includes(direction))return null;
+ const next=new Date(current.start+'T00:00:00Z');
+ if(p.range==='month')next.setUTCMonth(next.getUTCMonth()+direction);else next.setUTCDate(next.getUTCDate()+7*direction);
+ const value={range:p.range,mode:p.mode,anchor:dayString(next.getTime())};return scheduleDisplayPeriodV1(value,today)?value:null;
+}
+function utcMs(value){
+ if(typeof value!=='string'||! /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value))return null;
+ const ms=Date.parse(value);if(!Number.isFinite(ms))return null;
+ const normalized=value.length===20?value.slice(0,-1)+'.000Z':value;
+ return new Date(ms).toISOString()===normalized?ms:null;
+}
+export function groupScheduleDisplayV1(rows,p,today){
+ const period=scheduleDisplayPeriodV1(p,today);if(!period||!Array.isArray(rows)||rows.length>500)return null;
+ const byDay=new Map(),outside=[],unknown=[],seen=new Set(),ordered=[];
+ for(const row of rows){
+   if(!row||!validId(row.id)||seen.has(row.id))return null;seen.add(row.id);
+   const start=utcMs(row.startAt),end=utcMs(row.endAt),day=start===null?null:dayString(start+japanOffset);
+   if(start===null||end===null||end<=start||!dateValue(day)){unknown.push(row.id);continue;}
+   ordered.push({id:row.id,start,day});
+ }
+ ordered.sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
+ for(const row of ordered){if(row.day<period.start||row.day>=period.end){outside.push(row.id);continue;}if(!byDay.has(row.day))byDay.set(row.day,[]);byDay.get(row.day).push(row.id);}
+ const days=[];
+ for(let i=0;i<period.days;i++){const date=dayString(Date.parse(period.start+'T00:00:00Z')+i*dayMs);if(p.mode==='calendar'||byDay.has(date))days.push({date,ids:byDay.get(date)??[]});}
+ return {days,outside,unknown};
+}
+export function scheduleDisplayKeyV1(scope){return scope?.status==='bound'&&['viewer','editor','admin'].includes(scope.role)&&scopeKey(scope.roomId)&&scopeKey(scope.uid)?'formal-schedule-display-v1:'+scope.roomId+':'+scope.uid:null;}
+function decode(stored,today){try{const p=JSON.parse(stored);return scheduleDisplayPeriodV1(p,today)?p:null;}catch{return null;}}
+export function readScheduleDisplayV1(storage,scope,today){
+ const key=scheduleDisplayKeyV1(scope);if(!key||!dateValue(today))return {status:'invalid'};
+ try{const stored=storage.getItem(key),preference=stored===null?fallback():decode(stored,today);return preference?{status:'ok',preference,stored}:{status:'unavailable'};}catch{return {status:'unavailable'};}
+}
+export function setScheduleDisplayV1(storage,scope,today,expected,preference){
+ const key=scheduleDisplayKeyV1(scope);if(!key||!scheduleDisplayPeriodV1(preference,today)||!(expected===null||typeof expected==='string'&&decode(expected,today)))return {status:'invalid'};
+ const current=readScheduleDisplayV1(storage,scope,today);if(current.status!=='ok')return current;if(current.stored!==expected)return {status:'conflict'};
+ const value=JSON.stringify({range:preference.range,mode:preference.mode,anchor:preference.anchor});
+ try{storage.setItem(key,value);}catch{return {status:'unavailable'};}
+ const saved=readScheduleDisplayV1(storage,scope,today);return saved.status==='ok'&&saved.stored===value?saved:{status:'unavailable'};
+}

@@ -284,3 +284,22 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 @media (max-width:360px) {
   .formal-timeline-period-fields { grid-template-columns:minmax(0,1fr); }
 }
+
+/* Authenticated schedule presentation reuses the current board cards. */
+.formal-schedule-display-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:8px; }
+.formal-schedule-display-fields > div { min-width:0; }
+.formal-schedule-display-fields select, .formal-schedule-display-fields input { width:100%; }
+#formalSchedules[data-formal-schedule-mode] { max-height:none; }
+#formalSchedules[data-formal-schedule-mode="calendar"] { display:grid; grid-template-columns:repeat(7,minmax(8rem,1fr)); gap:6px; overflow-x:auto; align-items:stretch; padding-bottom:8px; }
+#formalSchedules[data-formal-schedule-mode="calendar"] > .formal-schedule-day:first-child { grid-column-start:var(--formal-schedule-first,1); }
+#formalSchedules[data-formal-schedule-mode="calendar"] > .formal-schedule-extra { grid-column:1/-1; }
+#formalSchedules[data-formal-schedule-mode] > .formal-schedule-day { padding:8px; margin:0 0 4px; min-width:0; border:1px solid var(--line); border-radius:8px; background:var(--paper); }
+#formalSchedules[data-formal-schedule-mode] > [data-formal-schedule-today="true"] { border:2px solid var(--accent); }
+.formal-schedule-day-label { font-size:12px; margin:0 0 5px; color:var(--ink); }
+.formal-schedule-items { list-style:none; padding:0; margin:0; }
+.formal-schedule-items > li { font-size:12px; padding:6px 0; }
+.formal-schedule-extra summary { cursor:pointer; font-weight:600; }
+@media (max-width:740px) {
+  #formalSchedules[data-formal-schedule-mode="calendar"] { grid-template-columns:minmax(0,1fr); }
+  #formalSchedules[data-formal-schedule-mode="calendar"] > .formal-schedule-day:first-child { grid-column-start:1; }
+}
