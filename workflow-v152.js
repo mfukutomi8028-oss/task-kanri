@@ -6,6 +6,7 @@
   const formal=typeof boardStorage().readScope==='function';
   const ROOM_ID=Base.ROOM_ID, cacheKey=`work-board-workflow-v152:${ROOM_ID}`;
   let data={inbox:{},archives:{},duplicates:{}},remote=null,remoteState='loading',initPromise=null;
+  let scopedRetired=false,stopScopedSync=null;
   const safeJson=(v,f)=>{try{return JSON.parse(v)}catch(_){return f}};
   const sanitize=v=>String(v||'default').replace(/[.#$/\[\]]/g,'-').slice(0,100);
   const userKey=name=>Base.userKey?Base.userKey(name):sanitize(name||Base.currentUser?.()||'default');
@@ -32,16 +33,29 @@
   function emit(){if(!scopeCurrent())return;persist();window.dispatchEvent(new CustomEvent('workflow-v152-update'))}
   function currentUser(){return formal?(scopeCurrent()?Base.currentUser():''):(Base.currentUser?.()||'default')}
   function users(){if(!scopeCurrent())return [];try{const list=JSON.parse(boardStorage().getItem(`system-task-users:${ROOM_ID}`)||'[]');return Array.isArray(list)&&list.length?list.map(x=>String(x).trim()).filter(Boolean):[currentUser()]}catch(_){return[currentUser()]}}
-  function scopeCurrent(){return typeof Base.scopeCurrent==='function'?Base.scopeCurrent():!formal&&typeof boardStorage().readScope!=='function'}
+  function retireScopedSidecar(){
+    if(!formal||scopedRetired)return;
+    scopedRetired=true;
+    window.removeEventListener('workboard:account-retired',retireScopedSidecar);
+    const stop=stopScopedSync;stopScopedSync=null;stop?.();
+    data=normalize({});remoteState='error';
+  }
+  function scopeCurrent(){
+    const active=!scopedRetired&&(typeof Base.scopeCurrent==='function'?Base.scopeCurrent():!formal&&typeof boardStorage().readScope!=='function');
+    if(formal&&!active)retireScopedSidecar();
+    return active;
+  }
   async function initRemote(){
     if(!scopeCurrent())return null;
     if(formal){
       if(typeof Base.readScopedV152!=='function'){remoteState='error';emit();return null}
       const sync=()=>{
-        if(!scopeCurrent()){data=normalize({});remoteState='error';window.removeEventListener('workflow-v150-update',sync);return;}
+        if(!scopeCurrent())return;
         const value=Base.readScopedV152();data=normalize(value.data);remoteState=value.state;emit();
       };
       // Reuse the core's two subscriptions and existing event; no extra RTDB listener.
+      stopScopedSync=()=>window.removeEventListener('workflow-v150-update',sync);
+      window.addEventListener('workboard:account-retired',retireScopedSidecar,{once:true});
       window.addEventListener('workflow-v150-update',sync);sync();return null;
     }
     const r=await Base.ensureRemote?.();

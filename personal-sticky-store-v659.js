@@ -31,41 +31,61 @@ export function userKeyFromDisplayName(value) {
  * construction and setContext; absent/revoked/different scope locks that store.
  * Legacy mode remains only for the current unsigned board until cutover.
  */
-export function createBoardPersonalStickyStore({roomId,storage=null,accountScope}={}) {
+export function createBoardPersonalStickyStore({roomId,storage=null,accountScope,readScope}={}) {
   if(!isStickyRoomId(roomId))throw new TypeError('Valid board room required');
   const authenticated=accountScope!==undefined;
   const validAccount=scope=>scope?.status==='bound'&&scope.roomId===roomId&&
     isStickyId(scope.uid)&&!['__proto__','constructor','prototype'].includes(scope.uid)&&
     ['viewer','editor','admin'].includes(scope.role);
   if(authenticated&&!validAccount(accountScope))throw new TypeError('Invalid authenticated sticky scope');
+  if(readScope!==undefined&&typeof readScope!=='function')throw new TypeError('Invalid sticky scope reader');
   const accountUid=authenticated?accountScope.uid:'';
   const subscribers=new Set();
   let disposed=false,generation=0,unsubscribeDb=null,selectedKey='',selection='',mode='initializing';
   let database=null,api=null,status='locked',storageMode='none',notes=Object.create(null);
 
-  const snapshot=()=>Object.freeze({
+  // The board owner supplies its existing scope reader; no new Auth listener.
+  function live(){
+    if(!disposed&&authenticated&&readScope){
+      try{if(readScope()!==accountScope)destroy();}catch{destroy();}
+    }
+    return !disposed;
+  }
+  const snapshot=()=>{
+    live();
+    return Object.freeze({
     status,ownerUid:selectedKey,ownerRoom:roomId,storageMode,
     ...(authenticated?{identityMode:'authenticated'}:{}),
     notes:Object.freeze(Object.values(notes).filter(isStickyNote).map(note=>structuredClone(note)))
-  });
+    });
+  };
   const notify=()=>{
-    const current=snapshot();
+    const epoch=generation,current=snapshot();
     for(const listener of [...subscribers]) {
+      if(authenticated&&generation!==epoch)break;
       try{listener(current)}catch(error){console.error('Sticky subscriber failed',error)}
     }
   };
   const reset=(nextStatus='locked')=>{
     generation++;
-    if(unsubscribeDb){unsubscribeDb();unsubscribeDb=null}
+    const stop=unsubscribeDb;unsubscribeDb=null;
     notes=Object.create(null);
     selectedKey='';status=nextStatus;storageMode='none';
+    if(stop)release(stop);
     notify();
   };
+  function release(stop){
+    try{stop();}catch{console.warn('Sticky subscription cleanup failed');}
+  }
+  function destroy(){
+    if(disposed)return;
+    disposed=true;reset();database=null;api=null;subscribers.clear();
+  }
   const localKey=key=>`system-task-sticky-v659:${roomId}:${key}`;
   const remotePath=(key,id='')=>authenticated
     ?`boardPrivateV1/${roomId}/${key}/stickyNotes${id?'/'+id:''}`
     :`rooms/${roomId}/personalStickyNotes/${key}${id?'/'+id:''}`;
-  const privatePreferenceKey=kind=>selectedKey===accountUid&&accountUid
+  const privatePreferenceKey=kind=>live()&&selectedKey===accountUid&&accountUid
     ?`board-private-v1:${encodeURIComponent(roomId)}:${accountUid}:${kind}`:'';
   // Presentation preferences belong to this storage owner, not Origin's view.
   // These values remain device-local and never enter Firebase note records.
@@ -132,11 +152,11 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     return safe;
   };
   function setContext({user='',mode:nextMode='initializing',database:nextDatabase=null,firebase=null,accountScope:currentAccount}={}) {
-    if(disposed)return;
+    if(!live())return;
     const validRemote=nextMode==='remote-online' && nextDatabase
       && firebase && ['ref','onValue','runTransaction'].every(name=>typeof firebase[name]==='function');
     const key=authenticated
-      ?(validRemote&&validAccount(currentAccount)&&currentAccount.uid===accountUid?accountUid:'')
+      ?(validRemote&&validAccount(currentAccount)&&currentAccount.uid===accountUid&&(!readScope||currentAccount===accountScope)?accountUid:'')
       :userKeyFromDisplayName(user);
     const nextSelection=authenticated?key:String(user);
     const nextStorageMode=!authenticated&&nextMode==='local-only'?'local':validRemote&&(!authenticated||key)?'shared':'none';
@@ -145,6 +165,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
       && database===nextDatabase&&api===nextApi)return;
 
     reset();
+    if(!live())return;
     selection=nextSelection;mode=nextMode;database=nextDatabase;api=nextApi;
     if(!key){status='locked';notify();return;}
     if(nextStorageMode==='local' && storage){
@@ -159,14 +180,15 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     if(nextStorageMode==='shared'){
       const activeGeneration=generation;
       selectedKey=key;storageMode='shared';status='loading';notify();
+      if(authenticated&&(!live()||activeGeneration!==generation))return;
       const failed=()=>{
-        if(disposed||activeGeneration!==generation)return;
+        if(!live()||activeGeneration!==generation)return;
         if(authenticated)reset('error');
         else {notes=Object.create(null);status='error';notify();}
       };
       try{
         const stop=api.onValue(api.ref(database,remotePath(key)),snapshotValue=>{
-          if(disposed||activeGeneration!==generation)return;
+          if(!live()||activeGeneration!==generation)return;
           const incoming=snapshotValue.val()||{},safe=Object.create(null);
           for(const [id,note] of Object.entries(incoming)){
             if(isStickyId(id)&&isStickyNote(note)&&note.id===id
@@ -174,7 +196,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
           }
           notes=safe;status='ready';notify();
         },failed);
-        if(authenticated&&(disposed||activeGeneration!==generation))stop();
+        if(authenticated&&(!live()||activeGeneration!==generation))release(stop);
         else unsubscribeDb=stop;
       }catch{failed();}
       return;
@@ -183,7 +205,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     notify();
   }
   async function dispatch(command={}) {
-    if(disposed || status!=='ready'
+    if(!live() || status!=='ready'
       || command.ownerUid!==selectedKey || command.ownerRoom!==roomId)
       return {ok:false,error:'unavailable'};
     const kind=String(command.type||'');
@@ -201,7 +223,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     const capturedGeneration=generation,capturedUser=selectedKey,now=Date.now();
     let reason='';
     const apply=current=>{
-      if(disposed||generation!==capturedGeneration||status!=='ready'||selectedKey!==capturedUser){
+      if(!live()||generation!==capturedGeneration||status!=='ready'||selectedKey!==capturedUser){
         reason='user-changed';return undefined;
       }
       if(kind==='sticky.create'){
@@ -243,7 +265,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
       }
       if(storageMode!=='shared'||!database||!api)return {ok:false,error:'unavailable'};
       const result=await api.runTransaction(api.ref(database,remotePath(capturedUser,id)),apply,{applyLocally:false});
-      if(disposed||generation!==capturedGeneration||selectedKey!==capturedUser||status!=='ready')
+      if(!live()||generation!==capturedGeneration||selectedKey!==capturedUser||status!=='ready')
         return {ok:false,error:'user-changed'};
       return result.committed?{ok:true,id,note:result.snapshot?.val?.()??null}
         :{ok:false,error:reason||'conflict'};
@@ -253,14 +275,11 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     readSnapshot:snapshot,setContext,dispatch,readMemoChoice,saveMemoChoice,readCollapsedNotes,saveCollapsedNotes,readActivePage,saveActivePage,
     subscribe(listener){
       if(typeof listener!=='function')throw new TypeError('Listener required');
-      if(disposed)throw new Error('Sticky store destroyed');
+      if(!live())throw new Error('Sticky store destroyed');
       subscribers.add(listener);listener(snapshot());
       return()=>subscribers.delete(listener);
     },
-    list:filters=>stickyList(notes,filters),
-    destroy(){
-      if(disposed)return;
-      disposed=true;reset();subscribers.clear();
-    }
+    list:filters=>live()?stickyList(notes,filters):[],
+    destroy
   });
 }

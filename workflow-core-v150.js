@@ -4,12 +4,22 @@
   const formalStore=window.WorkBoardStorageV1,formal=typeof formalStore?.readScope==='function';
   const accountScope=formal?formalStore.readScope():null;
   if(formal&&!accountScope)throw Error('Board account scope expired');
-  let scopedReader=null;
+  let scopedReader=null,scopedRetired=false;
   function sanitize(v){return String(v||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60)}
   function room(){const store=window.WorkBoardStorageV1;if(typeof store?.readScope==='function'){const scope=store.readScope();if(!scope)throw Error('Board account scope expired');return scope.roomId}try{const q=new URLSearchParams(location.search).get('room');if(q)return sanitize(q)}catch(_){}try{return sanitize(boardStorage().getItem('systemTaskRoomId')||'default')}catch(_){return'default'}}
+  function retireScopedWorkflow(){
+    if(!formal||scopedRetired)return;
+    scopedRetired=true;
+    window.removeEventListener('workboard:account-retired',retireScopedWorkflow);
+    const reader=scopedReader;scopedReader=null;
+    workflow=normalize({});remoteState='error';
+    reader?.dispose();
+    const toast=document.getElementById('workflowToastV148');
+    if(toast){clearTimeout(toast._t);toast.textContent='';toast.hidden=true;}
+  }
   function scopeCurrent(){
-    const active=formal?Boolean(accountScope&&window.WorkBoardStorageV1===formalStore&&formalStore.readScope()===accountScope):typeof boardStorage().readScope!=='function';
-    if(!active&&scopedReader){scopedReader.dispose();scopedReader=null;}
+    const active=formal?Boolean(!scopedRetired&&accountScope&&window.WorkBoardStorageV1===formalStore&&formalStore.readScope()===accountScope):typeof boardStorage().readScope!=='function';
+    if(formal&&!active)retireScopedWorkflow();
     return active;
   }
   function currentUser(){if(formal)return scopeCurrent()?accountScope.displayName:'';try{return String(boardStorage().getItem('systemTaskUser')||'').normalize('NFKC').trim()||'default'}catch(_){return'default'}}
@@ -42,7 +52,7 @@
   function reminderFor(taskId,user=currentUser()){if(!scopeCurrent()||(formal&&user!==accountScope.displayName))return null;return workflow.reminders?.[userKey(user)]?.[String(taskId)]||null}
   function remindersFor(user=currentUser()){if(!scopeCurrent()||(formal&&user!==accountScope.displayName))return {};return{...(workflow.reminders?.[userKey(user)]||{})}}
   function emit(){if(!scopeCurrent())return;persist();window.dispatchEvent(new CustomEvent('workflow-v148-update'));window.dispatchEvent(new CustomEvent('workflow-v149-update'));window.dispatchEvent(new CustomEvent('workflow-v150-update'))}
-  function notify(message,error=false){let n=document.getElementById('workflowToastV148');if(!n){n=document.createElement('div');n.id='workflowToastV148';n.className='workflow-toast-v148';document.body.appendChild(n)}n.textContent=message;n.classList.toggle('is-error',!!error);n.hidden=false;clearTimeout(n._t);n._t=setTimeout(()=>n.hidden=true,3800)}
+  function notify(message,error=false){if(formal&&!scopeCurrent())return;let n=document.getElementById('workflowToastV148');if(!n){n=document.createElement('div');n.id='workflowToastV148';n.className='workflow-toast-v148';document.body.appendChild(n)}n.textContent=message;n.classList.toggle('is-error',!!error);n.hidden=false;clearTimeout(n._t);n._t=setTimeout(()=>n.hidden=true,3800)}
   function hasRemoteConfig(){const c=window.firebaseConfig||{};return Boolean(c.apiKey&&c.databaseURL)}
   function dependencyState(){return scopeCurrent()?remoteState:'error'}
   function dependencyStateReady(){return scopeCurrent()&&(remoteState==='ready'||(!formal&&remoteState==='local-only'))}
@@ -63,6 +73,7 @@
   }
   async function initFirebase(){
     if(!scopeCurrent())return null;
+    if(formal)window.addEventListener('workboard:account-retired',retireScopedWorkflow,{once:true});
     if(!hasRemoteConfig()){remoteState=formal?'error':'local-only';emit();return null}
     try{
       const {connectBoardFirebaseV1}=await import('./board-firebase-connection-v1.mjs?v=683');
