@@ -2,11 +2,13 @@
 // board refresh, independent token store, or data-write authorization here.
 // Security Rules must independently enforce every database access.
 const key=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
+// Existing room links support Japanese and spaces (up to 60 characters).
+const roomKey=value=>typeof value==='string'&&value.length>0&&value.length<=60&&!/[.#$\/\[\]\x00-\x1f\x7f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
 const roles=new Set(['viewer','editor','admin']);
 const label=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value===value.trim()&&!/[\u0000-\u001f\u007f]/.test(value);
 
 export function createBoardLoginSessionV1({auth,database,authSdk,databaseSdk,roomId,onState}={}){
-  if(!auth?.app||database?.app!==auth.app||!key(roomId)||typeof onState!=='function'||
+  if(!auth?.app||database?.app!==auth.app||!roomKey(roomId)||typeof onState!=='function'||
     ['onIdTokenChanged','getIdTokenResult'].some(name=>typeof authSdk?.[name]!=='function')||
     ['ref','onValue'].some(name=>typeof databaseSdk?.[name]!=='function'))throw new TypeError('Invalid board login configuration');
   let disposed=false,epoch=0,active=null,stopAuth,previous;
