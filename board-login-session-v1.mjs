@@ -54,3 +54,42 @@ export function createBoardLoginSessionV1({auth,database,authSdk,databaseSdk,roo
   }catch{disposed=true;epoch++;stopMembership();throw new Error('Board login observation unavailable');}
   return Object.freeze({dispose(){if(disposed)return;disposed=true;epoch++;stopMembership();stopAuth();}});
 }
+
+// Explicit user actions only. Keep credentials and persistence under Firebase
+// Auth; the existing session observer alone decides whether the board may open.
+export function createBoardLoginActionsV1({auth,authSdk}={}){
+  if(!auth?.app||typeof auth.authStateReady!=='function'||
+    ['setPersistence','signInWithEmailAndPassword','signOut','sendPasswordResetEmail'].some(name=>typeof authSdk?.[name]!=='function')||
+    !authSdk.browserLocalPersistence||!authSdk.browserSessionPersistence)throw new TypeError('Invalid board login actions configuration');
+  let busy=false;
+  async function run(action){
+    if(busy)throw Error('auth-operation-in-progress');
+    busy=true;
+    try{return await action();}finally{busy=false;}
+  }
+  function emailAddress(value){
+    if(typeof value!=='string'||!value.trim())throw Error('invalid-login-input');
+    return value.trim();
+  }
+  function requireSignedOut(){
+    // Never implicitly replace a restored account, including the old messaging
+    // anonymous identity. The caller must handle account transition explicitly.
+    if(auth.currentUser!==null)throw Error('existing-session');
+  }
+  return Object.freeze({
+    async signIn({email,password,remember=false}={}){
+      const address=emailAddress(email);
+      if(typeof password!=='string'||!password||typeof remember!=='boolean')throw Error('invalid-login-input');
+      return run(async()=>{
+        await auth.authStateReady();
+        requireSignedOut();
+        await authSdk.setPersistence(auth,remember?authSdk.browserLocalPersistence:authSdk.browserSessionPersistence);
+        requireSignedOut();
+        // Do not expose or retain the credential result in our own state.
+        await authSdk.signInWithEmailAndPassword(auth,address,password);
+      });
+    },
+    async signOut(){return run(async()=>{await auth.authStateReady();await authSdk.signOut(auth);});},
+    async resetPassword(email){const address=emailAddress(email);return run(()=>authSdk.sendPasswordResetEmail(auth,address));}
+  });
+}
