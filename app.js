@@ -428,9 +428,34 @@ function toggleTaskFavorite(taskId) {
 
 
 
+// Lifetime checks are local; the database Rules, not this flag, authorize access.
+function boardScopeCurrent() {
+  return !formalStorage || (accountScope !== null && boardStorage.readScope() === accountScope);
+}
+
+function todoCollectionPath() {
+  if (!boardScopeCurrent()) throw new Error('write-not-available');
+  return accountScope ? `boardPrivateV1/${ROOM_ID}/${accountScope.uid}/todos` : `rooms/${ROOM_ID}/todos`;
+}
+
+function todoRecordPath(id) {
+  if (!isCanonicalTodoId(id)) throw new Error('invalid-todo-id');
+  return `${todoCollectionPath()}/${id}`;
+}
+
+function todoOwner() {
+  // Formal ownership is the approved label, never a fuzzy shared-user lookup.
+  return accountScope ? getCurrentUser() : normalizeUser(getCurrentUser());
+}
+
 async function setupFirebase() {
+  if (!boardScopeCurrent()) return;
   const config = window.firebaseConfig || {};
   if (!config.apiKey || !config.databaseURL) {
+    if (accountScope) {
+      setConnectionMode("remote-degraded", "Firebase設定を確認できないため、保存できません");
+      return;
+    }
     setConnectionMode("local-only");
     loadLocalTasks();
     loadLocalSchedules();
@@ -440,18 +465,22 @@ async function setupFirebase() {
   }
   try {
     const { db, sdk } = await connectBoardFirebaseV1({ config, roomId: ROOM_ID, test: window.WORK_BOARD_TEST });
+    if (!boardScopeCurrent()) return;
     ({ ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = sdk);
+    const subscribe = accountScope ? (target, receive, failed) => onValue(target,
+      snapshot => { if (boardScopeCurrent()) receive(snapshot); },
+      error => { if (boardScopeCurrent()) failed(error); }) : onValue;
     state.db = db;
     state.dbApi = { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction };
     state.roomRef = ref(db, `rooms/${ROOM_ID}`);
     state.tasksRef = ref(db, `rooms/${ROOM_ID}/tasks`);
     state.schedulesRef = ref(db, `rooms/${ROOM_ID}/schedules`);
     state.knowledgeRef = ref(db, `rooms/${ROOM_ID}/knowledge`);
-    state.todosRef = ref(db, `rooms/${ROOM_ID}/todos`);
+    state.todosRef = ref(db, todoCollectionPath());
     state.metaRef = ref(db, `rooms/${ROOM_ID}/meta`);
     setConnectionMode("remote-loading");
 
-    onValue(state.metaRef, (snapshot) => {
+    if (!accountScope) subscribe(state.metaRef, (snapshot) => {
       const meta = snapshot.val() || {};
       state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
       if (Array.isArray(meta.users)) setUsers(meta.users, { persist: false, silent: true });
@@ -470,8 +499,9 @@ async function setupFirebase() {
       }
       markCollectionReady("meta");
     }, error => markCollectionError("meta", error));
+    else markCollectionError("meta", new Error("scoped-meta-not-connected"));
 
-    onValue(state.tasksRef, (snapshot) => {
+    subscribe(state.tasksRef, (snapshot) => {
       const value = snapshot.val() || {};
       mergeSubscribedCollection('tasks', value);
       syncStatusOptions($("taskStatus"));
@@ -480,40 +510,49 @@ async function setupFirebase() {
       // one canonical paint for the incoming task snapshot.
       markCollectionReady("tasks");
     }, (error) => {
-      loadLocalTasks();
+      if (!accountScope) loadLocalTasks();
       markCollectionError("tasks", error);
     });
 
-    onValue(state.schedulesRef, (snapshot) => {
+    subscribe(state.schedulesRef, (snapshot) => {
       const value = snapshot.val() || {};
       mergeSubscribedCollection('schedules', value);
       syncScheduleReminderWatcher();
       markCollectionReady("schedules");
     }, (error) => {
-      loadLocalSchedules();
+      if (!accountScope) loadLocalSchedules();
       markCollectionError("schedules", error);
     });
 
-    onValue(state.knowledgeRef, (snapshot) => {
+    subscribe(state.knowledgeRef, (snapshot) => {
       const value = snapshot.val() || {};
       mergeSubscribedCollection('knowledge', value);
       markCollectionReady("knowledge");
     }, (error) => {
-      loadLocalKnowledge();
+      if (!accountScope) loadLocalKnowledge();
       markCollectionError("knowledge", error);
     });
-    onValue(state.todosRef, (snapshot) => {
+    subscribe(state.todosRef, (snapshot) => {
       applyTodoSync({ type: 'receive-authoritative-snapshot', roomId: ROOM_ID, value: snapshot.val() || {} });
       markCollectionReady('todos');
     }, (error) => {
-      loadLocalTodos();
+      if (accountScope) {
+        // An authorization/read failure cannot restore an earlier private snapshot.
+        state.todoRaw = {};
+        state.todoBarriers = {};
+        state.todos = [];
+        boardStorage.removeItem(todosKey());
+        scheduleSubscribedRender();
+      } else loadLocalTodos();
       markCollectionError('todos', error);
     });
   } catch (error) {
+    if (!boardScopeCurrent()) return;
     console.warn(error);
     state.firebaseReady = false;
     state.dbApi = null;
-    setConnectionMode("remote-degraded", "Firebase SDKまたは共同データの読込に失敗しました。キャッシュは閲覧のみです");
+    setConnectionMode("remote-degraded", accountScope ? "Firebase SDKまたは共同データの読込に失敗しました。保存できません" : "Firebase SDKまたは共同データの読込に失敗しました。キャッシュは閲覧のみです");
+    if (accountScope) return;
     loadLocalTasks();
     loadLocalSchedules();
     loadLocalKnowledge();
@@ -1044,6 +1083,7 @@ function mergeSubscribedCollection(collection, value) {
 }
 
 function applyTodoSync(action) {
+  if (!boardScopeCurrent()) return;
   if (action?.type === 'apply-commit' && action.sourceKind === 'todo-update') {
     // This editor was committed successfully. Render canonical values rather
     // than copying back its pre-commit fields as an unsaved draft.
@@ -1078,7 +1118,7 @@ function loadLocalTodos() {
 }
 
 function visibleTodos() {
-  return selectVisibleTodos(state.todoRaw, normalizeUser(getCurrentUser()), todayISO());
+  return selectVisibleTodos(state.todoRaw, todoOwner(), todayISO());
 }
 
 function newTodoId() {
@@ -1088,8 +1128,8 @@ function newTodoId() {
 
 async function commitTodoRecord(kind, id, expectedRevision, build) {
   if (!isCanonicalTodoId(id)) throw new Error('invalid-todo-id');
-  const path = `rooms/${ROOM_ID}/todos/${id}`;
   return executeWrite(kind, id, async () => {
+    const path = todoRecordPath(id);
     let committed;
     if (state.connectionMode === 'local-only') {
       const current = state.todoRaw[id] || null;
@@ -1099,6 +1139,7 @@ async function commitTodoRecord(kind, id, expectedRevision, build) {
     } else {
       let conflict = false;
       const result = await runTransaction(ref(state.db, path), current => {
+        if (!boardScopeCurrent()) return;
         if (current && (current.id !== id || normalizeRevision(current.revision) !== normalizeRevision(expectedRevision))) { conflict = true; return; }
         const candidate = build(current);
         return candidate == null ? null : { ...candidate, id, revision: normalizeRevision(current?.revision) + 1 };
@@ -1106,6 +1147,7 @@ async function commitTodoRecord(kind, id, expectedRevision, build) {
       if (!result.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
       committed = result.snapshot?.val() ?? null;
     }
+    if (!boardScopeCurrent()) throw new Error('write-not-available');
     if (committed != null && !canonicalTodoRecord(id, committed)) throw new Error('invalid-todo-record');
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, sourceKind: kind, changes: [{ id, record: committed, baseRevision: expectedRevision }] });
     return { committed: true, affectedPaths: [path] };
@@ -1131,7 +1173,7 @@ async function createTodo(input, memoInput = '', options = {}) {
   if (setCompleted && typeof options.completed !== 'boolean')
     return { ok: false, error: 'invalid-input', field: 'completed', reason: 'invalid-value' };
   const completed = options.completed === true;
-  const owner = normalizeUser(getCurrentUser()); const id = newTodoId(); const now = Date.now();
+  const owner = todoOwner(); const id = newTodoId(); const now = Date.now();
   if (!isCanonicalTodoId(id)) return { ok: false, error: 'invalid-todo-id', affectedPaths: [] };
   const result = await executeWrite('todo-create', 'form', async () => {
     let record;
@@ -1140,6 +1182,7 @@ async function createTodo(input, memoInput = '', options = {}) {
       record = { id, text, memo, completed, completedAt: completed ? now : 0, order: (orders.length ? Math.min(...orders) - 1024 : 0), owner, createdAt: now, updatedAt: now, revision: 1 };
     } else {
       const tx = await runTransaction(state.todosRef, current => {
+        if (!boardScopeCurrent()) return;
         const records = current && typeof current === 'object' ? current : {};
         if (records[id]) return;
         const orders = sortTodos(records, owner).map(todo => todo.order);
@@ -1149,9 +1192,10 @@ async function createTodo(input, memoInput = '', options = {}) {
       if (!tx.committed) throw new Error('transaction-aborted-or-invariant-failure');
       record = tx.snapshot.val()?.[id];
     }
+    if (!boardScopeCurrent()) throw new Error('write-not-available');
     if (!canonicalTodoRecord(id, record)) throw new Error('invalid-todo-record');
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [{ id, record, baseRevision: 0 }] });
-    return { affectedPaths: [`rooms/${ROOM_ID}/todos/${id}`] };
+    return { affectedPaths: [todoRecordPath(id)] };
   });
   return result;
 }
@@ -1171,9 +1215,9 @@ async function updateTodoDetails(id, textInput, memoInput, options = {}) {
   // can continue using this function without optional arguments.
   if ((options.ownerRoom !== undefined && String(options.ownerRoom) !== ROOM_ID)
     || (options.ownerUser !== undefined
-      && normalizeUser(options.ownerUser) !== normalizeUser(getCurrentUser())))
+      && (accountScope ? options.ownerUser : normalizeUser(options.ownerUser)) !== todoOwner()))
     return { ok: false, error: 'owner-mismatch' };
-  const todo = state.todos.find(item => item.id === id && item.owner === normalizeUser(getCurrentUser()));
+  const todo = state.todos.find(item => item.id === id && item.owner === todoOwner());
   if (!todo) return toast('このやることは見つかりません。', true);
   const expectedRevision = Object.prototype.hasOwnProperty.call(options, 'revision')
     ? Number(options.revision) : todo.revision;
@@ -1199,7 +1243,7 @@ async function updateTodoDetails(id, textInput, memoInput, options = {}) {
   return result;
 }
 async function toggleTodo(id) {
-  const todo = state.todos.find(item => item.id === id && item.owner === normalizeUser(getCurrentUser()));
+  const todo = state.todos.find(item => item.id === id && item.owner === todoOwner());
   if (!todo) return toast('このやることは見つかりません。', true);
   const result = await commitTodoRecord('todo-toggle', id, todo.revision, current => {
     if (!current || current.owner !== todo.owner) throw new Error('revision-or-relation-mismatch');
@@ -1210,13 +1254,13 @@ async function toggleTodo(id) {
 }
 
 async function deleteTodo(id, options = {}) {
-  const owner = normalizeUser(getCurrentUser());
+  const owner = todoOwner();
   const todo = state.todos.find(item => item.id === id && item.owner === owner);
   if (!todo) return { ok: false, error: 'not-found' };
   // Origin supplies the edit-start revision. Legacy Classic calls without
   // options still use the visible current revision and the same confirmation.
   if ((options.ownerRoom !== undefined && String(options.ownerRoom) !== ROOM_ID)
-    || (options.ownerUser !== undefined && normalizeUser(options.ownerUser) !== owner))
+    || (options.ownerUser !== undefined && (accountScope ? options.ownerUser : normalizeUser(options.ownerUser)) !== owner))
     return { ok: false, error: 'owner-mismatch' };
   const guarded = Object.prototype.hasOwnProperty.call(options, 'revision');
   const expectedRevision = guarded ? Number(options.revision) : normalizeRevision(todo.revision);
@@ -1233,12 +1277,13 @@ async function deleteTodo(id, options = {}) {
 }
 
 async function reorderTodo(id, direction, segment) {
-  const owner = normalizeUser(getCurrentUser());
+  const owner = todoOwner();
   const sorted = todoSegment(state.todoRaw, owner, segment, todayISO());
   const index = sorted.findIndex(item => item.id === id); const target = sorted[index + direction]; const todo = sorted[index];
   if (!todo || !target) return;
   const result = await executeWrite('todo-reorder', id, async () => {
     const updateBoth = records => {
+      if (!boardScopeCurrent()) return;
       const a = records?.[todo.id], b = records?.[target.id];
       const currentSegment = todoSegment(records, owner, segment, todayISO());
       const currentIndex = currentSegment.findIndex(item => item.id === todo.id);
@@ -1248,8 +1293,9 @@ async function reorderTodo(id, direction, segment) {
     let next;
     if (state.connectionMode === 'local-only') next = updateBoth(state.todoRaw);
     else { const tx = await runTransaction(state.todosRef, updateBoth); if (!tx.committed) throw new Error('revision-or-relation-mismatch'); next = tx.snapshot.val() || {}; }
+    if (!boardScopeCurrent()) throw new Error('write-not-available');
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [todo, target].map(item => ({ id: item.id, record: next[item.id], baseRevision: item.revision })) });
-    return { affectedPaths: [`rooms/${ROOM_ID}/todos/${todo.id}`, `rooms/${ROOM_ID}/todos/${target.id}`] };
+    return { affectedPaths: [todoRecordPath(todo.id), todoRecordPath(target.id)] };
   });
   if (!result.ok) showWriteFailure(result, '並び順を保存できませんでした。');
   return result;
@@ -1292,12 +1338,13 @@ function todoDragPlanV531(items, sourceId, targetId, after) {
 }
 
 async function moveTodoByDropV531(sourceId, targetId, after, segment) {
-  const owner = normalizeUser(getCurrentUser());
+  const owner = todoOwner();
   const baseline = todoSegment(state.todoRaw, owner, segment, todayISO());
   const updates = todoDragPlanV531(baseline, sourceId, targetId, after);
   if (!updates?.length) return { ok: false, error: 'no-op' };
   const result = await executeWrite('todo-reorder', sourceId, async () => {
     const updateRecords = records => {
+      if (!boardScopeCurrent()) return;
       const fresh = todoSegment(records, owner, segment, todayISO());
       if (fresh.length !== baseline.length || fresh.some((item, index) => item.id !== baseline[index].id || item.revision !== baseline[index].revision)) {
         throw new Error('revision-or-relation-mismatch');
@@ -1318,11 +1365,12 @@ async function moveTodoByDropV531(sourceId, targetId, after, segment) {
       if (!tx.committed) throw new Error('revision-or-relation-mismatch');
       next = tx.snapshot.val() || {};
     }
+    if (!boardScopeCurrent()) throw new Error('write-not-available');
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: updates.map(change => ({
       id: change.id, record: next[change.id],
       baseRevision: baseline.find(item => item.id === change.id).revision
     })) });
-    return { affectedPaths: updates.map(change => `rooms/${ROOM_ID}/todos/${change.id}`) };
+    return { affectedPaths: updates.map(change => todoRecordPath(change.id)) };
   });
   if (!result.ok) showWriteFailure(result, 'ドラッグによる並び順を保存できませんでした。');
   return result;
@@ -1508,7 +1556,15 @@ const sharedWriteCoordinator = createWorkspaceWriteCoordinator({
 });
 
 async function executeWrite(kind, id, writer) {
-  return sharedWriteCoordinator.execute(kind, id, writer);
+  if (!accountScope) return sharedWriteCoordinator.execute(kind, id, writer);
+  const available = () => boardScopeCurrent() && state.connectionMode === 'remote-online';
+  if (!available()) return { ok: false, mode: state.connectionMode, operationId: operationKey(kind, id), error: 'write-not-available', affectedPaths: [] };
+  return sharedWriteCoordinator.execute(kind, id, async key => {
+    if (!available()) throw new Error('write-not-available');
+    const result = await writer(key);
+    if (!boardScopeCurrent()) throw new Error('write-not-available');
+    return result;
+  });
 }
 
 function setOperationDisabled(key, disabled) {
@@ -1812,8 +1868,12 @@ function clearTaskDialogContexts() {
 }
 
 function promoteTodo(todo) {
+  if (accountScope) {
+    toast('認証版のタスク化は準備中です。', true);
+    return { ok: false, error: 'write-not-available' };
+  }
   const current = state.todos.find(row => row.id === todo?.id
-    && row.owner === normalizeUser(getCurrentUser()));
+    && row.owner === todoOwner());
   if (!current || !canPromoteTodo({ todoId: todo.id, owner: todo.owner, baseRevision: todo.revision }, current)) {
     return { ok: false, error: 'revision-or-relation-mismatch' };
   }
@@ -1829,6 +1889,9 @@ function promoteTodo(todo) {
 // completion) with the existing room-level RTDB transaction. A conflict or
 // network error leaves BOTH records unchanged and the dialog open.
 async function persistPromotedTaskV559(task, context) {
+  // A formal promotion crosses shared/private scopes. Never fall back to the
+  // legacy room-root transaction until an atomic scoped equivalent is proven.
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const todo = state.todos.find(row => row.id === context?.todoId);
   if (!todo || !canPromoteTodo(context, todo)
     || normalizeUser(getCurrentUser()) !== context.owner) {
@@ -3340,7 +3403,7 @@ function showClassicTodoEditConflict(row, latest) {
   };
   resume.addEventListener('click', () => {
     const current = state.todoRaw[row.dataset.todoId];
-    if (!row.isConnected || !current || current.owner !== normalizeUser(getCurrentUser())) {
+    if (!row.isConnected || !current || current.owner !== todoOwner()) {
       toast('元のToDoが見つかりません。下書きをコピーしてください。', true);
       return;
     }
@@ -3372,7 +3435,7 @@ function showClassicTodoEditConflict(row, latest) {
   reload.addEventListener('click', () => {
     if (!window.confirm('現在入力中の未保存内容を破棄して、最新の内容を読み込みますか？')) return;
     const current = state.todoRaw[row.dataset.todoId];
-    if (!current || current.owner !== normalizeUser(getCurrentUser())) {
+    if (!current || current.owner !== todoOwner()) {
       toast('元のToDoは表示できません。入力内容をコピーしてください。', true);
       return;
     }
@@ -3387,7 +3450,7 @@ function showClassicTodoEditConflict(row, latest) {
 
 function restoreClassicTodoDraftState(page, snapshot, { fromNavigation = false, preserveSearchViewport = false } = {}) {
   if (!page) return;
-  const owner = normalizeUser(getCurrentUser());
+  const owner = todoOwner();
   if (classicTodoRecoveryOwner !== owner) {
     classicTodoRecoveryDrafts.clear();
     classicTodoRecoveryOwner = owner;
@@ -3538,14 +3601,14 @@ function renderTodoView() {
   // background task/schedule update cannot erase an unsaved ToDo draft.
   const isClassicTodo = document.documentElement?.dataset?.wbDisplay === 'classic';
   const signature = isClassicTodo ? JSON.stringify([
-    ROOM_ID, normalizeUser(getCurrentUser()), todayISO(),
-    todoDataSignature(state.todoRaw, normalizeUser(getCurrentUser())),
+    ROOM_ID, todoOwner(), todayISO(),
+    todoDataSignature(state.todoRaw, todoOwner()),
     [...state.inFlightOperations.keys()].filter(key => key.startsWith('todo-')).sort()
   ]) : '';
   const currentPage = elements.todoView?.querySelector('.todo-page');
   if (isClassicTodo && currentPage && currentPage === classicTodoRenderedPage
     && signature === classicTodoRenderedSignature) return;
-  const currentOwner = isClassicTodo ? normalizeUser(getCurrentUser()) : '';
+  const currentOwner = isClassicTodo ? todoOwner() : '';
   const navigationKey = isClassicTodo ? classicTodoNavigationKey(currentOwner) : '';
   const switchingClassicTodoOwner = isClassicTodo && Boolean(currentPage?.dataset.todoOwner)
     && currentPage.dataset.todoOwner !== currentOwner;
@@ -3649,7 +3712,7 @@ function renderTodoView() {
   bindTodoWorkspace(elements.todoView);
   if (isClassicTodo) {
     classicTodoRenderedPage = elements.todoView?.querySelector('.todo-page');
-    classicTodoRenderedPage.dataset.todoOwner = normalizeUser(getCurrentUser());
+    classicTodoRenderedPage.dataset.todoOwner = todoOwner();
     classicTodoRenderedPage.addEventListener('focusout', trackClassicTodoEditorBlur);
     classicTodoRenderedSignature = signature;
     const fromNavigation = Boolean(navigationDraft && previousDraftState === navigationDraft);
@@ -3669,7 +3732,7 @@ function renderTodoView() {
       requestAnimationFrame(() => {
         if (state.layout !== 'todos' || document.documentElement.dataset.wbDisplay !== 'classic'
           || elements.todoView?.querySelector('.todo-page') !== restoredPage
-          || normalizeUser(getCurrentUser()) !== navigationDraft.owner) return;
+          || todoOwner() !== navigationDraft.owner) return;
         if (elements.mainContent) elements.mainContent.scrollTop = navigationDraft.scrollMain;
         if (document.scrollingElement) document.scrollingElement.scrollTop = navigationDraft.scrollDocument;
         restoreClassicTodoListAnchor(restoredPage, navigationDraft.listAnchor);
@@ -3679,7 +3742,7 @@ function renderTodoView() {
       requestAnimationFrame(() => {
         if (state.layout !== 'todos' || document.documentElement.dataset.wbDisplay !== 'classic'
           || elements.todoView?.querySelector('.todo-page') !== updatedPage
-          || normalizeUser(getCurrentUser()) !== currentOwner) return;
+          || todoOwner() !== currentOwner) return;
         restoreClassicTodoListAnchor(updatedPage, subscribedListAnchor);
       });
     }
@@ -3690,7 +3753,7 @@ function renderTodoView() {
       requestAnimationFrame(() => {
         if (state.layout !== 'todos' || document.documentElement.dataset.wbDisplay !== 'classic'
           || elements.todoView?.querySelector('.todo-page') !== initialPage
-          || normalizeUser(getCurrentUser()) !== currentOwner) return;
+          || todoOwner() !== currentOwner) return;
         if (elements.mainContent) elements.mainContent.scrollTop = 0;
         if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
       });
