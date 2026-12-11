@@ -191,6 +191,7 @@ html.${bootClass} body { visibility: hidden !important; }
     if (message) message.textContent = 'ログイン状態が変更されました。再読み込みしてください。';
     const retry = document.getElementById('wbBootRetry');
     if (retry) retry.hidden = false;
+    window.dispatchEvent(new Event("workboard:account-retired"));
   }
 })();
 

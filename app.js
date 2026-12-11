@@ -5619,7 +5619,41 @@ function clearScheduleReminderTimer() {
   state.scheduleReminderTimer = 0;
 }
 
+// The reminder owner must not outlive the authorized document.
+let scheduleReminderRetired = false;
+let scheduleReminderInitialTimer = 0;
+const scheduleReminderNotifications = new Set();
+function scheduleReminderActive() {
+  return !accountScope || (!scheduleReminderRetired && boardScopeCurrent());
+}
+function resumeScheduleReminderOnVisibility() {
+  if (!document.hidden) syncScheduleReminderWatcher();
+}
+function stopScheduleReminderWatcher() {
+  if (!accountScope || scheduleReminderRetired) return;
+  scheduleReminderRetired = true;
+  clearTimeout(scheduleReminderInitialTimer);
+  scheduleReminderInitialTimer = 0;
+  clearScheduleReminderTimer();
+  window.removeEventListener("focus", syncScheduleReminderWatcher);
+  window.removeEventListener("pageshow", syncScheduleReminderWatcher);
+  window.removeEventListener("workboard:account-retired", stopScheduleReminderWatcher);
+  document.removeEventListener("visibilitychange", resumeScheduleReminderOnVisibility);
+  for (const notification of scheduleReminderNotifications) {
+    notification.onclick = null;
+    try { notification.close(); } catch {}
+  }
+  scheduleReminderNotifications.clear();
+  if (reminderTitleRestoreTimer) {
+    clearTimeout(reminderTitleRestoreTimer);
+    reminderTitleRestoreTimer = 0;
+    document.title = reminderTitleBeforeFlash || "業務管理ボード";
+  }
+  reminderTitleBeforeFlash = "";
+}
+
 function nextScheduleReminderBoundary(now = Date.now()) {
+  if (!scheduleReminderActive()) return 0;
   if (!Array.isArray(state.schedules) || !state.schedules.length) return 0;
 
   const reminderBeforeMs = 15 * 60 * 1000;
@@ -5645,6 +5679,7 @@ function nextScheduleReminderBoundary(now = Date.now()) {
 
 function armScheduleReminderTimer() {
   clearScheduleReminderTimer();
+  if (!scheduleReminderActive()) return;
   const now = Date.now();
   const nextAt = nextScheduleReminderBoundary(now);
   if (!nextAt) return;
@@ -5658,20 +5693,23 @@ function armScheduleReminderTimer() {
 }
 
 function syncScheduleReminderWatcher() {
+  if (!scheduleReminderActive()) { stopScheduleReminderWatcher(); return; }
   checkScheduleReminders();
   armScheduleReminderTimer();
 }
 
 function startScheduleReminderWatcher() {
-  if (state.scheduleReminderWatcherStarted) return;
+  if (state.scheduleReminderWatcherStarted || !scheduleReminderActive()) return;
   state.scheduleReminderWatcherStarted = true;
 
-  setTimeout(syncScheduleReminderWatcher, 1200);
+  scheduleReminderInitialTimer = setTimeout(() => {
+    scheduleReminderInitialTimer = 0;
+    syncScheduleReminderWatcher();
+  }, 1200);
   window.addEventListener("focus", syncScheduleReminderWatcher);
   window.addEventListener("pageshow", syncScheduleReminderWatcher);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) syncScheduleReminderWatcher();
-  });
+  document.addEventListener("visibilitychange", resumeScheduleReminderOnVisibility);
+  if (accountScope) window.addEventListener("workboard:account-retired", stopScheduleReminderWatcher, { once: true });
 }
 
 function getScheduleReminderMap() {
@@ -5699,6 +5737,7 @@ function shouldScheduleReminderNotify(schedule) {
 }
 
 function checkScheduleReminders() {
+  if (!scheduleReminderActive()) return;
   if (!Array.isArray(state.schedules) || !state.schedules.length) return;
 
   const now = Date.now();
@@ -5734,6 +5773,7 @@ function checkScheduleReminders() {
 }
 
 async function requestScheduleNotificationPermission() {
+  if (!scheduleReminderActive()) return;
   if (!("Notification" in window)) {
     toast("このブラウザは通知に対応していません", true);
     return;
@@ -5741,6 +5781,7 @@ async function requestScheduleNotificationPermission() {
 
   try {
     const result = await Notification.requestPermission();
+    if (!scheduleReminderActive()) return;
     if (result === "granted") {
       toast("予定通知をONにしました");
       syncScheduleReminderWatcher();
@@ -5749,11 +5790,13 @@ async function requestScheduleNotificationPermission() {
     }
     render();
   } catch {
+    if (!scheduleReminderActive()) return;
     toast("通知許可を取得できませんでした", true);
   }
 }
 
 function fireScheduleReminder(schedule) {
+  if (!scheduleReminderActive()) return;
   const title = `予定15分前：${schedule.title}`;
   const body = [
     `${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`,
@@ -5768,10 +5811,18 @@ function fireScheduleReminder(schedule) {
       icon: "assets/brand.png",
       renotify: true
     });
+    if (accountScope) {
+      scheduleReminderNotifications.add(notification);
+      notification.addEventListener("close", () => scheduleReminderNotifications.delete(notification), { once: true });
+    }
     notification.onclick = () => {
-      window.focus();
-      openScheduleDialog(schedule);
-      notification.close();
+      try {
+        if (!scheduleReminderActive()) return;
+        window.focus();
+        if (scheduleReminderActive()) openScheduleDialog(schedule);
+      } finally {
+        notification.close();
+      }
     };
   } else {
     toast(`${title} ${body}`);
