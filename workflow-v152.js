@@ -148,11 +148,13 @@
     log:(...args)=>console.warn(...args)
   });
   async function archiveTask(taskId,reason='manual',expectedArchive){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(formal)return Base.writeScopedShared('archive',taskId,reason,expectedArchive);
     return archivePersistence.archive(taskId, reason, expectedArchive, arguments.length >= 3);
   }
   async function unarchiveTask(taskId,expectedArchive){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(formal)return Base.writeScopedShared('restore-archive',taskId,expectedArchive);
     return archivePersistence.restore(taskId, expectedArchive, arguments.length >= 2);
   }
   // The v152 sidecar remains the sole duplicate metadata subscriber, cache

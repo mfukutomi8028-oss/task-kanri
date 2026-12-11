@@ -24,6 +24,9 @@
     }catch(_){ }
   }
   async function mergeDuplicate(sourceId,targetId){
+    // The legacy room-root merge must never run under formal scoped login.
+    // The scoped planner still requires a proven trusted atomic commit.
+    if(typeof boardStorage().readScope==='function'){W.notify('ログイン版の重複統合は安全な保存経路の確認後に利用できます。',true);return{ok:false,error:'write-not-available'};}
     const source=String(sourceId),target=String(targetId);if(!source||!target||source===target)return{ok:false};
     const map=W.taskMap(),s=map.get(source),t=map.get(target);if(!s||!t){W.notify('統合対象のタスクを確認できませんでした。',true);return{ok:false}}
     const deps=dependencyUse(source);if(deps.own||deps.others.length){W.notify('このタスクは前提タスク関係に使われています。誤って作業順序を変えないよう、前提タスク設定を整理してから重複統合してください。',true);return{ok:false}}

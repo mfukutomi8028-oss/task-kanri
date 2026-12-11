@@ -8,7 +8,7 @@ function partition(value,kind){
   if(!map(value)||Object.keys(value).some(key=>!allowed[kind].has(key))||Object.values(value).some(item=>!map(item)))throw Error('invalid-workflow-partition');
   return value;
 }
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,readTaskIds=()=>null}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -167,5 +167,35 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   }
   const writeDependencies=(id,ids,expected)=>writeGraph('dependencies',id,ids,expected);
   const writeRelations=(id,ids,expected)=>writeGraph('relations',id,ids,expected);
-  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView,writeDependencies,writeRelations});
+  // Ordinary archives only modify their own leaf. Duplicate archives belong
+  // to the atomic merge, never this independent writer. Server-time checks of
+  // task existence, status and duplicate membership remain a release gate.
+  const validArchive=value=>map(value)&&Object.keys(value).length===3&&integer(value.archivedAt)&&value.archivedAt>0&&typeof value.archivedBy==='string'&&value.archivedBy.length>0&&value.archivedBy.length<=64&&['manual','auto','duplicate'].includes(value.reason);
+  const sameArchive=(a,b)=>a===null||b===null?a===b:validArchive(a)&&validArchive(b)&&a.archivedAt===b.archivedAt&&a.archivedBy===b.archivedBy&&a.reason===b.reason;
+  async function writeArchive(id,reason,expected,restore){
+    if(!available()||!['editor','admin'].includes(scope.role))return fail('write-not-available');
+    if(!key(id)||(!restore&&!['manual','auto'].includes(reason)))return fail('invalid-archive');
+    let task;
+    try{task=readTaskRecord(id);}catch{return fail('task-inventory-unavailable');}
+    if(!map(task)||task.id!==id)return fail('unknown-task-reference');
+    const archives=values.shared.archives??{},duplicates=values.shared.duplicates??{};
+    if(task.duplicateOf||Object.hasOwn(duplicates,id))return fail('duplicate-archive-protected');
+    const previous=Object.hasOwn(archives,id)?archives[id]:null,base=expected===undefined?previous:expected;
+    if((previous!==null&&!validArchive(previous))||(base!==null&&!validArchive(base)))return fail('invalid-archive');
+    if(!sameArchive(previous,base))return fail('revision-or-relation-mismatch',true);
+    if(previous?.reason==='duplicate')return fail('duplicate-archive-protected');
+    if(restore){
+      if(previous===null)return fail('archive-missing',true);
+      return transact(paths.shared+'/archives/'+id,{...base},null,sameArchive);
+    }
+    if(previous!==null)return fail('already-archived',true);
+    const now=Date.now();
+    if(task.status!=='\u5b8c\u4e86'||(reason==='auto'&&(!integer(task.completedAt)||task.completedAt===0||task.completedAt>=now-90*86400000)))return fail('archive-task-not-eligible');
+    const next={archivedAt:now,archivedBy:scope.displayName,reason};
+    if(!validArchive(next))return fail('invalid-archive');
+    return transact(paths.shared+'/archives/'+id,null,next,sameArchive);
+  }
+  const archiveTask=(id,reason='manual',expected)=>writeArchive(id,reason,expected,false);
+  const unarchiveTask=(id,expected)=>writeArchive(id,null,expected,true);
+  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView,writeDependencies,writeRelations,archiveTask,unarchiveTask});
 }
