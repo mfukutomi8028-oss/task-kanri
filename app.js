@@ -105,6 +105,7 @@ const state = {
   connectionMode: "initializing", // local-only | remote-loading | remote-online | remote-degraded
   collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading", ...(accountScope ? { statusSettings: "loading", formalWrites: "blocked" } : {}) },
   metaRevisions: {},
+  sharedMetaBaseline: null,
   statusSettingsRevision: 0,
   inFlightOperations: new Map(),
   db: null,
@@ -479,6 +480,8 @@ function applyBoardMetaSnapshot(meta) {
   if (Array.isArray(meta.users)) setUsers(meta.users, options);
   if (scoped || (meta.userColors && typeof meta.userColors === "object")) setUserColors(meta.userColors || {}, options);
   if (scoped || Array.isArray(meta.categories)) setCategories(meta.categories || [], options);
+  // Preserve the actual roster/category names for ordinary non-destructive writes.
+  if (scoped) state.sharedMetaBaseline = { users: [...meta.users], categories: [...(meta.categories?.length ? meta.categories : state.categories)] };
   if (scoped || Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates || [], options);
   if (!scoped) {
     if (meta.statusesByUser && typeof meta.statusesByUser === "object") setStatusesByUser(meta.statusesByUser, options);
@@ -1736,7 +1739,73 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord) {
   return { committed: true, snapshot, snapshotScope: 'record', affectedPaths: [path], mutationKind: collection };
 }
 
+// Formal shared writes are closed until field-scoped Rules and UI reconciliation
+// are proven. Build one detached atomic patch, never a legacy parent transaction.
+function planSharedMetaWrite(fields, baseline, revisions, role) {
+  const fail = () => { throw new Error('invalid-shared-meta'); };
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!object(fields) || !object(baseline) || !object(revisions)) fail();
+  const groups = [
+    ['users', 'userColors', 'usersUpdatedAt'], ['roomName', 'roomNameUpdatedAt'],
+    ['categories', 'categoriesUpdatedAt'], ['taskTemplates', 'taskTemplatesUpdatedAt']
+  ];
+  const names = Object.keys(fields);
+  const group = groups.find(keys => keys.length === names.length && keys.every(key => Object.hasOwn(fields, key)));
+  if (!group) fail();
+  if (!['admin', 'editor'].includes(role) || (['users', 'roomName'].includes(group[0]) && role !== 'admin')) throw new Error('permission-denied');
+  const integer = value => Number.isSafeInteger(value) && value >= 0;
+  const validLabel = (value, sanitize) => typeof value === 'string' && value.length > 0 && value === sanitize(value) && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
+  const safeKey = value => !/[.#$\/\[\]]/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
+  const validList = (values, sanitize) => Array.isArray(values) && values.length > 0 && values.every(value => validLabel(value, sanitize)) && new Set(values.map(normalizeText)).size === values.length;
+  const retains = (previous, next) => Array.isArray(previous) && previous.every(value => next.includes(value));
+  if (!integer(fields[group[group.length - 1]])) fail();
+  if (group[0] === 'users') {
+    if (!validList(fields.users, sanitizeUser) || !fields.users.every(safeKey) || !retains(baseline.users, fields.users)
+        || !object(fields.userColors) || Object.entries(fields.userColors).some(([name, color]) => !validLabel(name, sanitizeUser) || !safeKey(name) || typeof color !== 'string' || !isSafeColor(color))) fail();
+  } else if (group[0] === 'categories') {
+    if (!validList(fields.categories, sanitizeCategory) || !retains(baseline.categories, fields.categories)) fail();
+  } else if (group[0] === 'roomName') {
+    if (typeof fields.roomName !== 'string' || /[\u0000-\u001f\u007f-\u009f]/.test(fields.roomName)) fail();
+  } else {
+    const keys = ['id', 'name', 'title', 'priority', 'category', 'tags', 'description', 'checklist'];
+    const values = fields.taskTemplates;
+    if (!Array.isArray(values) || !values.length || values.some(value => !object(value) || Object.keys(value).length !== keys.length
+        || !keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'string')
+        || !value.id || !value.name.trim() || value.name.length > 30 || !value.title.trim() || value.title.length > 80
+        || !value.category.trim() || value.category.length > 20 || !['\u7dca\u6025', '\u9ad8', '\u4e2d', '\u4f4e'].includes(value.priority))
+        || new Set(values.map(value => value.id)).size !== values.length) fail();
+  }
+  const expected = Object.fromEntries(group.map(name => [name, Object.hasOwn(revisions, name) ? revisions[name] : 0]));
+  if (Object.values(expected).some(value => !integer(value) || value === Number.MAX_SAFE_INTEGER)) fail();
+  const patch = JSON.parse(JSON.stringify(fields));
+  for (const name of group) patch['_revisions/' + name] = expected[name] + 1;
+  return { group: group[0], expected, patch };
+}
+
+async function persistScopedMetaFields(fields) {
+  const failure = error => ({ ok: false, error, affectedPaths: [] });
+  const available = () => boardScopeCurrent() && state.collectionState.formalWrites === 'ready'
+    && state.collectionState.meta === 'ready' && state.connectionMode === 'remote-online' && Boolean(state.metaRef);
+  if (!available()) return failure('write-not-available');
+  let plan;
+  try { plan = planSharedMetaWrite(fields, state.sharedMetaBaseline, state.metaRevisions, accountScope.role); }
+  catch (error) { return failure(error.message); }
+  const target = state.metaRef;
+  const path = `rooms/${ROOM_ID}/meta/sharedV1`;
+  return executeWrite('meta', plan.group, async () => {
+    if (!available() || state.metaRef !== target) throw new Error('write-not-available');
+    if (Object.entries(plan.expected).some(([name, expected]) => (Object.hasOwn(state.metaRevisions, name) ? state.metaRevisions[name] : 0) !== expected)) throw new Error('revision-or-relation-mismatch');
+    // The server Rules must check every changed field and its revision in this
+    // same atomic update. Client checks alone do not establish server-side CAS.
+    await update(target, plan.patch);
+    if (!available() || state.metaRef !== target) throw new Error('write-not-available');
+    // Do not apply a synthetic commit over a newer authoritative subscription.
+    return { committed: true, affectedPaths: Object.keys(plan.patch).map(key => `${path}/${key}`) };
+  });
+}
+
 async function persistMetaFields(fields) {
+  if (accountScope) return persistScopedMetaFields(fields);
   const names = Object.keys(fields);
   const expectedRevisions = {...state.metaRevisions};
   if (!names.length) return { ok: true, mode: state.connectionMode, operationId: 'meta:none', affectedPaths: [] };
