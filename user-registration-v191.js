@@ -1,6 +1,7 @@
 // Ver.155 user registration hotfix: prevent duplicate meta saves and persist once.
 (function installUserAddFixV155(){
   const boardStorage = () => window.WorkBoardStorageV1 ?? localStorage;
+  if(typeof boardStorage().readScope === 'function')return;
   const W=window.WorkBoardWorkflowV152||window.WorkBoardWorkflowV150;
   const form=document.getElementById('userManageForm');
   if(!form||form.dataset.userAddFixV155==='true')return;
@@ -80,6 +81,7 @@
   }
 
   form.addEventListener('submit',async event=>{
+    if(typeof boardStorage().readScope === 'function')return;
     event.preventDefault();event.stopImmediatePropagation();event.stopPropagation();
     if(pending)return;
     const nameInput=document.getElementById('newUserName'),colorInput=document.getElementById('newUserColor');

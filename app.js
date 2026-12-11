@@ -106,6 +106,7 @@ const state = {
   collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading", ...(accountScope ? { statusSettings: "loading", formalWrites: "blocked" } : {}) },
   metaRevisions: {},
   sharedMetaBaseline: null,
+  templateEditorBase: null,
   statusSettingsRevision: 0,
   inFlightOperations: new Map(),
   db: null,
@@ -741,6 +742,13 @@ function setupEvents() {
 
   let roomTimer = null;
   elements.roomNameInput.addEventListener("input", () => {
+    if (accountScope) {
+      const proposed = elements.roomNameInput.value.trim();
+      const revisions = [state.metaRevisions.roomName ?? 0, state.metaRevisions.roomNameUpdatedAt ?? 0];
+      clearTimeout(roomTimer);
+      roomTimer = setTimeout(() => saveRoomName(proposed, revisions), 400);
+      return;
+    }
     state.roomName = elements.roomNameInput.value.trim();
     syncRoomUi(false);
     clearTimeout(roomTimer);
@@ -10656,6 +10664,8 @@ async function persistTaskWithScheduleLink(task, schedule) {
 }
 
 async function commitMetaAndTaskUpdates(kind, fields, updates) {
+  // Formal cross-scope rename/delete needs its own authorized atomic command.
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const names = Object.keys(fields);
   const originals = Object.values(updates).map(item => item.original);
   return executeWrite(kind, names.sort().join(','), async () => {
@@ -11332,6 +11342,11 @@ async function reorderUsers(source, target) {
   const next = reorderValues(state.users, source, target);
   if (!next) return;
 
+  if (accountScope) {
+    const result = await submitSharedMetaDraft({ users: uniqueUsers(next), userColors: { ...state.userColors }, usersUpdatedAt: Date.now() });
+    if (result?.ok) renderUserManager();
+    return result;
+  }
   const previous = [...state.users];
   state.users = uniqueUsers(next);
   const result = await saveUserSettings(true);
@@ -11369,6 +11384,7 @@ async function reorderCategories(source, target) {
   const next = reorderValues(state.categories, source, target);
   if (!next) return;
 
+  if (accountScope) return submitSharedMetaDraft({ categories: uniqueCategories(next), categoriesUpdatedAt: Date.now() });
   const previous = [...state.categories];
   state.categories = uniqueCategories(next);
   const result = await saveCategorySettings(true);
@@ -11398,6 +11414,12 @@ function renderUserManager() {
   elements.userList.querySelectorAll("[data-delete-user]").forEach(button => button.addEventListener("click", () => deleteUser(button.dataset.deleteUser)));
   elements.userList.querySelectorAll("[data-user-color]").forEach(input => {
     input.addEventListener("change", async () => {
+      if (accountScope) {
+        const name = input.dataset.userColor, proposed = input.value;
+        const result = await submitSharedMetaDraft({ users: [...state.users], userColors: { ...state.userColors, [name]: proposed }, usersUpdatedAt: Date.now() });
+        if (boardScopeCurrent() && !result?.ok && input.value === proposed) input.value = userColor(name);
+        return;
+      }
       const previous = { ...state.userColors };
       state.userColors = { ...state.userColors, [input.dataset.userColor]: input.value };
       const result = await saveUserSettings(true);
@@ -11421,10 +11443,30 @@ function renderUserManager() {
 }
 
 
+// A formal form submits a detached draft. Only the shared subscription owns
+// canonical state/cache; a rejected operation must not roll back a newer read.
+async function submitSharedMetaDraft(fields) {
+  const unavailable = { ok: false, error: 'write-not-available', affectedPaths: [] };
+  if (!boardScopeCurrent()) return unavailable;
+  const result = await persistMetaFields(fields);
+  if (!boardScopeCurrent()) return unavailable;
+  if (!result?.ok) showWriteFailure(result);
+  return result;
+}
+
 async function addUserFromForm(rawName = elements.newUserName.value, color = elements.newUserColor.value) {
   const name = sanitizeUser(rawName);
   if (!name) return toast("ユーザー名を入力してください", true);
   if (state.users.some(u => normalizeText(u) === normalizeText(name))) return toast("同じユーザーが既にあります", true);
+  if (accountScope) {
+    const input = elements.newUserName, entered = input.value;
+    const result = await submitSharedMetaDraft({ users: [...state.users, name], userColors: { ...state.userColors, [name]: color || '#7c5cff' }, usersUpdatedAt: Date.now() });
+    if (result?.ok) {
+      if (input.value === entered && sanitizeUser(entered) === name) input.value = '';
+      renderUserManager();
+    }
+    return result;
+  }
   const previousUsers = [...state.users]; const previousColors = { ...state.userColors };
   state.users = [...state.users, name];
   state.userColors = { ...state.userColors, [name]: color || "#7c5cff" };
@@ -11437,7 +11479,12 @@ async function addUserFromForm(rawName = elements.newUserName.value, color = ele
 }
 
 async function deleteUser(name) {
-  if (accountScope && sanitizeUser(name) === accountScope.displayName) return;
+  if (accountScope) {
+    // Roster removal must be reconciled with existing approved membership.
+    const result = { ok: false, error: 'write-not-available', affectedPaths: [] };
+    if (boardScopeCurrent()) showWriteFailure(result);
+    return result;
+  }
   if (state.users.length <= 1) return;
   const target = sanitizeUser(name);
   if (!confirm(`${target}を削除しますか？既存タスクの担当者名は残ります。`)) return;
@@ -11480,6 +11527,7 @@ function isSafeColor(value) {
 }
 
 async function saveUserSettings(remote = true) {
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   boardStorage.setItem(usersKey(), JSON.stringify(state.users));
   boardStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
   if (remote) return persistMetaFields({ users: state.users, userColors: state.userColors, usersUpdatedAt: Date.now() });
@@ -11887,6 +11935,12 @@ async function addCategoryFromForm(rawName = elements.newCategoryName.value) {
   const name = sanitizeCategory(rawName);
   if (!name) return toast("分類名を入力してください", true);
   if (state.categories.some(c => normalizeText(c) === normalizeText(name))) return toast("同じ分類が既にあります", true);
+  if (accountScope) {
+    const input = elements.newCategoryName, entered = input.value;
+    const result = await submitSharedMetaDraft({ categories: [...state.categories, name], categoriesUpdatedAt: Date.now() });
+    if (result?.ok && input.value === entered && sanitizeCategory(entered) === name) input.value = '';
+    return result;
+  }
   const previous = [...state.categories];
   state.categories = [...state.categories, name];
   elements.newCategoryName.value = "";
@@ -11952,6 +12006,7 @@ function setCategories(categories, options = {}) {
   if (!options.silent) render();
 }
 async function saveCategorySettings(remote = true) {
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   boardStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   if (remote) return persistMetaFields({ categories: state.categories, categoriesUpdatedAt: Date.now() });
 }
@@ -11967,7 +12022,18 @@ function syncRoomUi(updateInput = true) {
   elements.roomNameBadge.textContent = state.roomName ? `共有ルーム：${state.roomName}` : "";
   syncAssigneeUi();
 }
-async function saveRoomName() {
+async function saveRoomName(proposedName, expectedRevisions) {
+  if (accountScope) {
+    if (!boardScopeCurrent()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+    const current = [state.metaRevisions.roomName ?? 0, state.metaRevisions.roomNameUpdatedAt ?? 0];
+    if (typeof proposedName !== 'string' || !Array.isArray(expectedRevisions) || expectedRevisions.length !== 2
+        || current.some((revision, index) => revision !== expectedRevisions[index])) {
+      const result = { ok: false, error: 'revision-or-relation-mismatch', affectedPaths: [] };
+      showWriteFailure(result);
+      return result;
+    }
+    return submitSharedMetaDraft({ roomName: proposedName, roomNameUpdatedAt: Date.now() });
+  }
   boardStorage.setItem(roomNameKey(), state.roomName);
   syncRoomUi(false);
   return persistMetaFields({ roomName: state.roomName, roomNameUpdatedAt: Date.now() });
@@ -12082,6 +12148,7 @@ function setTaskTemplates(templates, options = {}) {
 }
 
 async function saveTemplateSettings(remote = true) {
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   boardStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
   if (remote) return persistMetaFields({ taskTemplates: state.taskTemplates, taskTemplatesUpdatedAt: Date.now() });
 }
@@ -12132,9 +12199,42 @@ function renderTemplateManager(selectedId = null) {
   else clearTemplateEditor(false);
 }
 
+function captureTemplateEditorBase() {
+  if (!accountScope) return;
+  state.templateEditorBase = {
+    revision: state.metaRevisions.taskTemplates ?? 0,
+    updatedAtRevision: state.metaRevisions.taskTemplatesUpdatedAt ?? 0
+  };
+}
+
+function templateEditorSignature() {
+  return JSON.stringify(['templateIdField', 'templateName', 'templateTitle', 'templatePriority', 'templateCategory', 'templateTags', 'templateDescription', 'templateChecklist'].map(key => elements[key].value));
+}
+
+async function submitSharedTemplateDraft(templates, selectedId, createdId = null) {
+  const base = state.templateEditorBase;
+  if (!boardScopeCurrent()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+  if (!base || base.revision !== (state.metaRevisions.taskTemplates ?? 0)
+      || base.updatedAtRevision !== (state.metaRevisions.taskTemplatesUpdatedAt ?? 0)) {
+    const result = { ok: false, error: 'revision-or-relation-mismatch', affectedPaths: [] };
+    showWriteFailure(result);
+    return result;
+  }
+  const signature = templateEditorSignature();
+  const result = await submitSharedMetaDraft({ taskTemplates: templates, taskTemplatesUpdatedAt: Date.now() });
+  if (result?.ok && state.templateEditorBase === base) {
+    const unchanged = templateEditorSignature() === signature;
+    // Keep the accepted id even if the user continued typing during creation.
+    if (createdId && !elements.templateIdField.value) elements.templateIdField.value = createdId;
+    if (unchanged && state.taskTemplates.some(item => item.id === selectedId)) renderTemplateManager(selectedId);
+  }
+  return result;
+}
+
 function selectTemplateForEdit(id, rerenderList = true) {
   const template = state.taskTemplates.find(t => t.id === id);
   if (!template) return clearTemplateEditor(rerenderList);
+  captureTemplateEditorBase();
   elements.templateEditTitle.textContent = "テンプレートを編集";
   elements.templateIdField.value = template.id;
   elements.templateName.value = template.name;
@@ -12149,6 +12249,7 @@ function selectTemplateForEdit(id, rerenderList = true) {
 }
 
 function clearTemplateEditor(rerenderList = true) {
+  captureTemplateEditorBase();
   elements.templateEditTitle.textContent = "新しいテンプレート";
   elements.templateIdField.value = "";
   elements.templateName.value = "";
@@ -12180,6 +12281,16 @@ async function saveTemplateFromForm() {
     checklist: elements.templateChecklist.value
   });
 
+  if (accountScope) {
+    const existing = state.taskTemplates.some(item => item.id === id);
+    if (elements.templateIdField.value && !existing) {
+      const result = { ok: false, error: 'revision-or-relation-mismatch', affectedPaths: [] };
+      showWriteFailure(result);
+      return result;
+    }
+    const next = existing ? state.taskTemplates.map(item => item.id === id ? template : item) : [...state.taskTemplates, template];
+    return submitSharedTemplateDraft(next, id, existing ? null : id);
+  }
   const previous = [...state.taskTemplates];
   const index = state.taskTemplates.findIndex(t => t.id === id);
   state.taskTemplates = index >= 0 ? state.taskTemplates.map(item => item.id === id ? template : item) : [...state.taskTemplates, template];
@@ -12195,6 +12306,11 @@ async function deleteSelectedTemplate() {
   const template = state.taskTemplates.find(t => t.id === id);
   if (!template) return;
   if (!confirm(`${template.name}を削除しますか？`)) return;
+  if (accountScope) {
+    let next = state.taskTemplates.filter(item => item.id !== id);
+    if (!next.length) next = DEFAULT_TASK_TEMPLATES.map(normalizeTemplate);
+    return submitSharedTemplateDraft(next, next[0]?.id || '');
+  }
   const previous = [...state.taskTemplates];
   state.taskTemplates = state.taskTemplates.filter(t => t.id !== id);
   if (!state.taskTemplates.length) state.taskTemplates = DEFAULT_TASK_TEMPLATES.map(normalizeTemplate);
@@ -13727,7 +13843,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
           :existing?state.taskTemplates.map(x=>x.id===id?template:x):[...state.taskTemplates,template];
         if (!templates.length) templates=DEFAULT_TASK_TEMPLATES.map(normalizeTemplate);
         result=await persistMetaFields({taskTemplates:templates,taskTemplatesUpdatedAt:Date.now()});
-        if (result?.ok){setTaskTemplates(templates,{persist:false,silent:true});result={ok:true,id:template.id};}
+        if (result?.ok){if(!accountScope)setTaskTemplates(templates,{persist:false,silent:true});result={ok:true,id:template.id};}
         break;
       }
       case 'knowledge.save': {
