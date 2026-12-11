@@ -1,4 +1,4 @@
-// Synthetic read-only metadata contract; do not load production configuration.
+// Synthetic scoped metadata read contract; do not load production configuration.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -14,7 +14,7 @@ const account=(displayName,role,approved=true)=>({displayName,role,approved});
 const record={statuses:['Alice only','\u5b8c\u4e86'],revision:2,updatedAt:12};
 const metadata={users:['Alice','Bob','Chief'],categories:['IT'],roomName:'Synthetic',_revisions:{roomName:2}};
 
-test('formal metadata has one approved shared read and one own-only read, with no write grant',{timeout:120000},async()=>{
+test('formal metadata has one approved shared read and one own-only read; shared writes remain denied',{timeout:120000},async()=>{
   const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
   try{
     const admin=fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
@@ -40,7 +40,7 @@ test('formal metadata has one approved shared read and one own-only read, with n
     for(const ctx of [bob,chief])await assertFails(get(at(ctx,own)));
     await assertFails(get(at(alice,other)));
     await assertFails(get(at(alice,'boardPrivateV1/room-a/alice')));
-    await assertFails(set(at(alice,own),{...record,revision:3}));
+    await assertFails(set(at(alice,own),{...record,revision:2}));
     await admin(db=>set(ref(db,'boardAccessV1/room-a/alice/approved'),false));
     const revoked=verified('alice');
     await assertFails(get(at(revoked,shared)));await assertFails(get(at(revoked,own)));

@@ -12,7 +12,7 @@ function extract(name){
   const next=source.slice(match.index+1).search(/\n(?:async )?function \w+\(/);
   return source.slice(match.index,next<0?source.length:match.index+1+next).trimEnd();
 }
-const code=['boardScopeCurrent','todoCollectionPath','applyBoardMetaSnapshot','applyOwnStatusSettings','setupFirebase','markCollectionReady','markCollectionError','setStatuses','uniqueStatuses','sanitizeStatus'].map(extract).join('\n');
+const code=['boardScopeCurrent','todoCollectionPath','applyBoardMetaSnapshot','readOwnStatusSettings','applyOwnStatusSettings','setupFirebase','markCollectionReady','markCollectionError','setStatuses','uniqueStatuses','sanitizeStatus'].map(extract).join('\n');
 const sharedPath='rooms/room-a/meta/sharedV1',ownPath='boardPrivateV1/room-a/alice/statusSettings';
 const defaults=['未着手','対応中','確認待ち','保留','完了'];
 const privateRecord={statuses:['My custom','完了'],revision:3,updatedAt:12};

@@ -494,22 +494,23 @@ function applyBoardMetaSnapshot(meta) {
 
 // Private settings have their own revision domain. Null means no record;
 // default statuses are local constants, not a fallback to a legacy cache.
-function applyOwnStatusSettings(value) {
-  let statuses = [...DEFAULT_STATUSES], revision = 0;
-  if (value !== null) {
-    if (typeof value !== 'object' || Array.isArray(value)
-        || Object.keys(value).length !== 3 || !Array.isArray(value.statuses)
-        || !Number.isSafeInteger(value.revision) || value.revision < 1
-        || !Number.isSafeInteger(value.updatedAt) || value.updatedAt < 0) {
-      throw new Error('invalid-own-status-settings');
-    }
-    const canonical = uniqueStatuses(value.statuses);
-    if (canonical.length !== value.statuses.length || canonical.some((name, index) => name !== value.statuses[index])) {
-      throw new Error('invalid-own-status-settings');
-    }
-    statuses = canonical;
-    revision = value.revision;
+function readOwnStatusSettings(value) {
+  if (value === null) return { statuses: [...DEFAULT_STATUSES], revision: 0, updatedAt: 0 };
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).length !== 3 || !Array.isArray(value.statuses) || value.statuses.length > 256
+      || !Number.isSafeInteger(value.revision) || value.revision < 1
+      || !Number.isSafeInteger(value.updatedAt) || value.updatedAt < 0) {
+    throw new Error('invalid-own-status-settings');
   }
+  const canonical = uniqueStatuses(value.statuses);
+  if (canonical.length !== value.statuses.length || canonical.some((name, index) => name !== value.statuses[index])) {
+    throw new Error('invalid-own-status-settings');
+  }
+  return { statuses: canonical, revision: value.revision, updatedAt: value.updatedAt };
+}
+
+function applyOwnStatusSettings(value) {
+  const { statuses, revision } = readOwnStatusSettings(value);
   state.statusesByUser = Object.create(null);
   state.statusSettingsRevision = revision;
   setStatuses(statuses, { persist: false, silent: true });
@@ -11277,6 +11278,12 @@ async function reorderStatuses(source, target) {
   const next = reorderValues(getStatusList(), source, target);
   if (!next) return;
 
+  if (accountScope) {
+    const result = await saveStatusSettings(true, uniqueStatuses(next));
+    if (!result?.ok) { showWriteFailure(result, '状態の順番を保存できませんでした。'); return result; }
+    toast("状態の順番を変更しました");
+    return result;
+  }
   const previous = [...state.statuses];
   state.statuses = uniqueStatuses(next);
   const result = await saveStatusSettings(true);
@@ -11586,9 +11593,20 @@ async function addStatusFromForm(rawName = elements.newStatusName.value) {
   if (!name) return toast("状態名を入力してください", true);
   if (getStatusList({ includeTaskOnly: false }).some(status => normalizeText(status) === normalizeText(name))) return toast("同じ状態が既にあります", true);
   const previous = [...state.statuses];
-  const completeIndex = state.statuses.findIndex(isCompletedStatus);
-  if (completeIndex >= 0) state.statuses.splice(completeIndex, 0, name);
-  else state.statuses.push(name);
+  const next = [...previous];
+  const completeIndex = next.findIndex(isCompletedStatus);
+  if (completeIndex >= 0) next.splice(completeIndex, 0, name);
+  else next.push(name);
+  if (accountScope) {
+    const input = elements.newStatusName;
+    const entered = input.value;
+    const result = await saveStatusSettings(true, next);
+    if (!result?.ok) { showWriteFailure(result, '状態を追加できませんでした。'); return result; }
+    if (input.value === entered && sanitizeStatus(entered) === name) input.value = "";
+    toast("状態を追加しました");
+    return result;
+  }
+  state.statuses = next;
   elements.newStatusName.value = "";
   const result = await saveStatusSettings(true);
   if (!result?.ok) { state.statuses = previous; boardStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態を追加できませんでした。'); }
@@ -11672,7 +11690,56 @@ function setStatusesByUser(value, options = {}) {
   if (options.persist !== false) saveStatusSettings(true);
   if (!options.silent) render();
 }
-async function saveStatusSettings(remote = true) {
+// Keep the draft out of the canonical UI/cache until the owner transaction commits.
+async function saveOwnStatusSettings(proposedStatuses) {
+  const available = () => boardScopeCurrent() && state.collectionState.formalWrites === 'ready'
+    && state.collectionState.statusSettings === 'ready' && state.connectionMode === 'remote-online' && Boolean(state.statusSettingsRef);
+  const failure = error => ({ ok: false, error, affectedPaths: [] });
+  if (!available()) return failure('write-not-available');
+  const baseline = [...state.statuses];
+  const expectedRevision = state.statusSettingsRevision;
+  if (!Array.isArray(proposedStatuses) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0
+      || expectedRevision >= Number.MAX_SAFE_INTEGER || baseline.some(name => !proposedStatuses.includes(name))) {
+    return failure('invalid-own-status-settings');
+  }
+  const sameList = (a, b) => a.length === b.length && a.every((name, index) => name === b[index]);
+  let planned;
+  try {
+    planned = readOwnStatusSettings({ statuses: [...proposedStatuses], revision: expectedRevision + 1, updatedAt: Date.now() });
+  } catch (error) { return failure(error.message); }
+  const path = `boardPrivateV1/${ROOM_ID}/${accountScope.uid}/statusSettings`;
+  return executeWrite('status-settings', 'own', async () => {
+    if (!available()) throw new Error('write-not-available');
+    let conflict = false;
+    const result = await runTransaction(state.statusSettingsRef, current => {
+      if (!available()) return;
+      const existing = readOwnStatusSettings(current);
+      if (existing.revision !== expectedRevision || !sameList(existing.statuses, baseline)) {
+        conflict = true;
+        return;
+      }
+      return planned;
+    }, { applyLocally: false });
+    if (!available()) throw new Error('write-not-available');
+    if (!result.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
+    const committed = readOwnStatusSettings(result.snapshot?.val());
+    if (committed.revision !== planned.revision || committed.updatedAt !== planned.updatedAt || !sameList(committed.statuses, planned.statuses)) {
+      throw new Error('transaction-aborted-or-invariant-failure');
+    }
+    // The live subscription may already have delivered this or a newer revision.
+    if (state.statusSettingsRevision < committed.revision) applyOwnStatusSettings(committed);
+    else if (state.statusSettingsRevision === committed.revision && !sameList(state.statuses, committed.statuses)) {
+      throw new Error('revision-or-relation-mismatch');
+    }
+    return { committed: true, affectedPaths: [path] };
+  });
+}
+
+async function saveStatusSettings(remote = true, proposedStatuses) {
+  if (accountScope) {
+    if (!remote) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+    return saveOwnStatusSettings(proposedStatuses);
+  }
   const owner = getStatusOwner();
   state.statuses = uniqueStatuses(state.statuses);
   if (owner) {
