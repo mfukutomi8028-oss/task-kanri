@@ -332,3 +332,10 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 #formalSchedules .formal-schedule-day-add:focus-visible { outline:2px solid var(--accent,#2563eb); outline-offset:-2px; }
 #formalSchedules[data-formal-schedule-can-create="true"] ul[data-formal-schedule-slot-day] { cursor:crosshair; }
 #formalSchedules[data-formal-schedule-can-create="true"] ul[data-formal-schedule-slot-day] > li { cursor:default; }
+
+/* Session-only schedule filters: one presentation owner for all three modes. */
+.formal-schedule-filter-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); align-items:end; gap:8px; margin-top:12px; }
+.formal-schedule-filter-fields > div { min-width:0; }
+.formal-schedule-search-field { grid-column:1/-1; }
+.formal-schedule-filter-fields input, .formal-schedule-filter-fields select { width:100%; min-width:0; }
+#formalSchedules > .formal-schedule-filtered[hidden] { display:none !important; }

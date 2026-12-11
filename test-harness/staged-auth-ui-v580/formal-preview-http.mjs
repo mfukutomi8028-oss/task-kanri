@@ -43,6 +43,7 @@ const assets=new Map([
   ['/formal/formal-schedule-time.mjs','formal-schedule-time.mjs'],
   ['/formal/formal-schedule-display.mjs','formal-schedule-display.mjs'],
   ['/security/formal-schedule-display-v1.mjs','../../security/formal-schedule-display-v1.mjs'],
+  ['/security/formal-schedule-filter-v1.mjs','../../security/formal-schedule-filter-v1.mjs'],
   ['/formal/formal-personal-reminder-runtime-v1.mjs','formal-personal-reminder-runtime-v1.mjs'],
   ['/formal/formal-schedule-editor.mjs','formal-schedule-editor.mjs'],
   ['/formal/formal-task-detail-editor-v1.mjs','formal-task-detail-editor-v1.mjs'],

@@ -276,6 +276,13 @@
               <button id="formalScheduleDisplayToday" type="button" class="secondary" disabled>今日</button>
               <button id="formalScheduleDisplayNext" type="button" class="secondary" disabled>次へ</button>
             </div>
+            <div class="formal-schedule-filter-fields" role="group" aria-label="予定の絞り込み">
+              <div class="formal-schedule-search-field"><label for="formalScheduleSearch">予定を検索</label><input id="formalScheduleSearch" type="search" maxlength="200" placeholder="件名・メモなど" autocomplete="off" disabled></div>
+              <div><label for="formalScheduleFilterAssignee">担当者</label><select id="formalScheduleFilterAssignee" disabled></select></div>
+              <div><label for="formalScheduleFilterCategory">分類</label><select id="formalScheduleFilterCategory" disabled></select></div>
+              <button id="formalScheduleFilterReset" type="button" class="secondary" disabled>絞り込み解除</button>
+            </div>
+            <p id="formalScheduleFilterStatus" class="hint" role="status"></p>
             <p id="formalScheduleDisplayPeriod" class="hint" role="status"></p>
             <p id="formalScheduleDisplayStatus" class="hint" role="status"></p>
           </section>
