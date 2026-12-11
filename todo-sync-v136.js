@@ -147,3 +147,52 @@ export function planTodoPromotionRecords({source,context,task,existingTask,now})
     todo: { ...source, completed: true, completedAt: now, updatedAt: now, revision: revision + 1 }
   };
 }
+
+// Candidate native promotion command. The UI supplies the approved scope and
+// a stable task ID for this dialog. The server must still enforce creation,
+// source CAS and an immutable receipt in the same atomic multi-path update.
+export function planScopedTodoPromotion({scope,roomId,source,context,task,existingTask,now}) {
+  const conflict = () => { throw new Error('conflict'); };
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const key = value => typeof value === 'string' && isCanonicalTodoId(value)
+    && !/[\u0000-\u001f\u007f]/.test(value) && !['__proto__','constructor','prototype'].includes(value)
+    && new TextEncoder().encode(value).length <= 768;
+  const timestamp = value => Number.isSafeInteger(value) && value >= 0;
+  if (!record(scope) || scope.status !== 'bound' || !['editor','admin'].includes(scope.role)
+      || typeof scope.displayName !== 'string' || !scope.displayName) throw new Error('permission-denied');
+  if (roomId !== scope.roomId || !key(roomId) || !key(scope.uid) || !record(context)
+      || !record(source) || !key(source.id) || source.owner !== scope.displayName
+      || context.owner !== scope.displayName || source.completed !== false || source.completedAt !== 0
+      || !Number.isSafeInteger(source.revision) || source.revision < 1 || source.revision >= Number.MAX_SAFE_INTEGER
+      || context.baseRevision !== source.revision || context.todoId !== source.id
+      || !timestamp(source.createdAt) || !timestamp(source.updatedAt) || !Number.isFinite(source.order)
+      || !timestamp(now) || now === 0 || (Object.hasOwn(source,'ownerUid') && source.ownerUid !== scope.uid)) conflict();
+  const canonical = canonicalTodoRecord(source.id,source);
+  if (!canonical || Object.keys(canonical).some(name => canonical[name] !== source[name])
+      || Object.keys(source).some(name => name !== 'ownerUid' && !Object.hasOwn(canonical,name))) conflict();
+  // Accept the existing Classic task-form record, not arbitrary private data.
+  const taskFields = ['id','title','description','assignee','status','priority','category','requester','tags','checklist','comments','history','recurrence','recurrenceRule','nextRecurringTaskId','recurringParentId','operationId','dueDate','dueTime','pinned','createdBy','revision','createdAt','updatedBy','updatedAt','completedAt','completedMemo','knowledgeId','lastChange'];
+  if (!record(task) || !key(task.id) || task.id !== context.taskId || existingTask != null
+      || task.revision !== 0 || task.createdBy !== scope.displayName || task.updatedBy !== scope.displayName
+      || typeof task.title !== 'string' || !task.title.trim() || task.title.length > 1000
+      || !timestamp(task.createdAt) || !timestamp(task.updatedAt)
+      || Object.keys(task).some(name => !taskFields.includes(name))) conflict();
+  let draft;
+  try {
+    draft = JSON.parse(JSON.stringify(task, (_,value) => {
+      if (['undefined','function','symbol','bigint'].includes(typeof value)
+          || (typeof value === 'number' && !Number.isFinite(value))) conflict();
+      return value;
+    }));
+  } catch { conflict(); }
+  const planned = planTodoPromotionRecords({source:{...canonical,ownerUid:scope.uid},context,task:draft,existingTask,now});
+  const taskPath = `rooms/${roomId}/tasks/${task.id}`;
+  const privatePath = `boardPrivateV1/${roomId}/${scope.uid}`;
+  const todoPath = `${privatePath}/todos/${source.id}`;
+  // Receipt identity is the source revision, independent of a retry's task ID.
+  // No source ID, UID, private memo or receipt is added to the shared task.
+  const receiptPath = `${privatePath}/todoPromotions/${source.id}/${source.revision}`;
+  return {patch:{[taskPath]:planned.task,[todoPath]:planned.todo,[receiptPath]:{
+    taskId:task.id,sourceRevision:source.revision,completedRevision:planned.todo.revision,committedAt:now
+  }},affectedPaths:[taskPath,todoPath,receiptPath]};
+}

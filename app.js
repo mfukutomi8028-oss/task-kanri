@@ -13,7 +13,7 @@ import {
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
-import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, todoDataSignature } from './todo-sync-v136.js';
+import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, planScopedTodoPromotion, todoDataSignature } from './todo-sync-v136.js';
 
 import { connectBoardFirebaseV1 } from './board-firebase-connection-v1.mjs?v=683';
 import { encodeSharedTemplates, decodeSharedTemplates } from './board-shared-templates-v1.mjs';
@@ -128,6 +128,7 @@ const state = {
   todoRaw: {},
   todoBarriers: {},
   todoPromotionContext: null,
+  formalPromotionReady: false,
   scheduleReminderTimer: null,
   favoriteTaskIds: [],
   users: loadUsers(),
@@ -2026,8 +2027,45 @@ function clearTaskDialogContexts() {
   journalClearTaskSaveFeedbackV607();
 }
 
+// Keep the formal command independently disabled until task creation, source
+// revision and immutable receipt Rules have been proven in the emulator.
+function canWriteScopedTodoPromotion() {
+  return Boolean(accountScope && boardScopeCurrent() && state.formalPromotionReady === true
+    && state.collectionState.formalWrites === 'ready' && state.collectionState.tasks === 'ready'
+    && state.collectionState.todos === 'ready' && state.connectionMode === 'remote-online'
+    && state.db && ['editor','admin'].includes(accountScope.role));
+}
+
+async function persistScopedTodoPromotion(task, context) {
+  const failure = error => ({ ok: false, error, affectedPaths: [] });
+  if (!canWriteScopedTodoPromotion()) return failure('write-not-available');
+  if (!context || state.todoPromotionContext !== context) return failure('revision-or-relation-mismatch');
+  const todoId = context.todoId, taskId = task?.id;
+  const source = state.todos.find(row => row.id === todoId);
+  const existingTask = state.tasks.find(row => row.id === taskId);
+  let plan;
+  try {
+    plan = planScopedTodoPromotion({ scope:accountScope, roomId:ROOM_ID, source, context, task, existingTask, now:Date.now() });
+  } catch (error) { return failure(error.message === 'permission-denied' ? error.message : 'revision-or-relation-mismatch'); }
+  const signature = todoDataSignature({[todoId]:source});
+  const db = state.db;
+  return executeWrite('todo-promote', todoId, async () => {
+    if (!canWriteScopedTodoPromotion() || state.db !== db) throw new Error('write-not-available');
+    const current = state.todos.find(row => row.id === todoId);
+    if (state.todoPromotionContext !== context || !current
+        || todoDataSignature({[todoId]:current}) !== signature
+        || state.tasks.some(row => row.id === taskId)) throw new Error('revision-or-relation-mismatch');
+    // No database-root read or transaction. All three exact leaf writes must
+    // be accepted together by Rules; a private receipt is never a shared field.
+    await update(ref(db), plan.patch);
+    if (!canWriteScopedTodoPromotion() || state.db !== db) throw new Error('write-not-available');
+    // Existing subscriptions own presentation; never overwrite a newer snapshot.
+    return { committed:true, affectedPaths:plan.affectedPaths };
+  });
+}
+
 function promoteTodo(todo) {
-  if (accountScope) {
+  if (accountScope && !canWriteScopedTodoPromotion()) {
     toast('認証版のタスク化は準備中です。', true);
     return { ok: false, error: 'write-not-available' };
   }
@@ -2036,11 +2074,14 @@ function promoteTodo(todo) {
   if (!current || !canPromoteTodo({ todoId: todo.id, owner: todo.owner, baseRevision: todo.revision }, current)) {
     return { ok: false, error: 'revision-or-relation-mismatch' };
   }
+  if (accountScope && (current.completed !== false || !Number.isSafeInteger(current.revision) || current.revision < 1)) {
+    return { ok: false, error: 'revision-or-relation-mismatch' };
+  }
   if (state.inFlightOperations.has(operationKey('todo-promote', current.id))) {
     return { ok: false, error: 'in-flight' };
   }
   openTaskDialogWithSeed({ title: current.text, description: current.memo || '' });
-  state.todoPromotionContext = { todoId: current.id, owner: current.owner, baseRevision: current.revision };
+  state.todoPromotionContext = { todoId: current.id, owner: current.owner, baseRevision: current.revision, ...(accountScope ? { taskId:generateId() } : {}) };
   return { ok: true, pending: true };
 }
 
@@ -2048,9 +2089,8 @@ function promoteTodo(todo) {
 // completion) with the existing room-level RTDB transaction. A conflict or
 // network error leaves BOTH records unchanged and the dialog open.
 async function persistPromotedTaskV559(task, context) {
-  // A formal promotion crosses shared/private scopes. Never fall back to the
-  // legacy room-root transaction until an atomic scoped equivalent is proven.
-  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+  // Never fall through to the legacy room-root transaction in formal mode.
+  if (accountScope) return persistScopedTodoPromotion(task, context);
   const todo = state.todos.find(row => row.id === context?.todoId);
   if (!todo || !canPromoteTodo(context, todo)
     || normalizeUser(getCurrentUser()) !== context.owner) {
@@ -10440,7 +10480,7 @@ function openTaskDialog(task = null, options = {}) {
 }
 
 async function saveTaskFromForm() {
-  const id = $("taskId").value || generateId();
+  const id = $("taskId").value || (accountScope ? state.todoPromotionContext?.taskId : null) || generateId();
   const baseSnapshot = readTaskDialogBase(id);
   const existing = baseSnapshot?.task || state.tasks.find(t => t.id === id);
   const status = $("taskStatus").value;
@@ -10505,6 +10545,7 @@ async function saveTaskFromForm() {
     : linkedSchedule && !linkedSchedule.relatedTaskId
       ? await persistTaskWithScheduleLink(task, linkedSchedule)
       : (existing ? await commitTaskDraft('task-form', existing, task) : await persistTask(task));
+  if (accountScope && promotion && (!boardScopeCurrent() || state.todoPromotionContext !== promotion)) return;
   if (!saveResult.ok) {
     // Keep the original promotion intent and unsaved form. The user may
     // cancel/reopen on conflict, without accidentally creating a stray task.
