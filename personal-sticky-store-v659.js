@@ -1,8 +1,9 @@
 /*
- * Origin's login-free personal sticky storage.
- * The selected board display name is a VIEW FILTER, not an identity proof.
- * This store uses the board's existing /rooms path so different devices can
- * show the same user's notes. Do not put confidential data in this collection.
+ * Origin's existing personal sticky store.
+ * Legacy selection is a view filter, never an identity proof. An explicitly
+ * authenticated store binds to one board account and never falls back to the
+ * legacy display-name or writable local-note paths. Firebase Rules remain the
+ * authority for every remote access.
  */
 import {
   newSticky, updateSticky, canDeleteSticky, isStickyNote, isStickyId, isStickyRoomId,
@@ -25,21 +26,26 @@ export function userKeyFromDisplayName(value) {
 }
 
 /**
- * Single board-owned store. setContext() follows the already selected user and
- * the board's active connection, rather than opening a separate login flow.
- *
- * Remote: rooms/{roomId}/personalStickyNotes/{displayNameKey}/{noteId}
- * Local-only fallback: browser localStorage, explicitly not multi-device.
- * Remote failures never fall back to another writable local copy.
+ * Single board-owned store. The existing editor and canonical mutation model
+ * are shared. The login boundary will pass an approved accountScope to both
+ * construction and setContext; absent/revoked/different scope locks that store.
+ * Legacy mode remains only for the current unsigned board until cutover.
  */
-export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
+export function createBoardPersonalStickyStore({roomId,storage=null,accountScope}={}) {
   if(!isStickyRoomId(roomId))throw new TypeError('Valid board room required');
+  const authenticated=accountScope!==undefined;
+  const validAccount=scope=>scope?.status==='bound'&&scope.roomId===roomId&&
+    isStickyId(scope.uid)&&!['__proto__','constructor','prototype'].includes(scope.uid)&&
+    ['viewer','editor','admin'].includes(scope.role);
+  if(authenticated&&!validAccount(accountScope))throw new TypeError('Invalid authenticated sticky scope');
+  const accountUid=authenticated?accountScope.uid:'';
   const subscribers=new Set();
   let disposed=false,generation=0,unsubscribeDb=null,selectedKey='',selection='',mode='initializing';
   let database=null,api=null,status='locked',storageMode='none',notes=Object.create(null);
 
   const snapshot=()=>Object.freeze({
     status,ownerUid:selectedKey,ownerRoom:roomId,storageMode,
+    ...(authenticated?{identityMode:'authenticated'}:{}),
     notes:Object.freeze(Object.values(notes).filter(isStickyNote).map(note=>structuredClone(note)))
   });
   const notify=()=>{
@@ -48,18 +54,23 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
       try{listener(current)}catch(error){console.error('Sticky subscriber failed',error)}
     }
   };
-  const reset=()=>{
+  const reset=(nextStatus='locked')=>{
     generation++;
     if(unsubscribeDb){unsubscribeDb();unsubscribeDb=null}
     notes=Object.create(null);
-    selectedKey='';status='locked';storageMode='none';
+    selectedKey='';status=nextStatus;storageMode='none';
     notify();
   };
   const localKey=key=>`system-task-sticky-v659:${roomId}:${key}`;
-  const remotePath=(key,id='')=>`rooms/${roomId}/personalStickyNotes/${key}${id?'/'+id:''}`;
+  const remotePath=(key,id='')=>authenticated
+    ?`boardPrivateV1/${roomId}/${key}/stickyNotes${id?'/'+id:''}`
+    :`rooms/${roomId}/personalStickyNotes/${key}${id?'/'+id:''}`;
+  const privatePreferenceKey=kind=>selectedKey===accountUid&&accountUid
+    ?`board-private-v1:${encodeURIComponent(roomId)}:${accountUid}:${kind}`:'';
   // Presentation preferences belong to this storage owner, not Origin's view.
   // These values remain device-local and never enter Firebase note records.
   const memoChoiceKey=user=>{
+    if(authenticated)return privatePreferenceKey('origin-memo-choice');
     const key=userKeyFromDisplayName(user);
     return key?`system-task-origin-memo-v660:${roomId}:${key}`:'';
   };
@@ -75,9 +86,9 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     try{storage.setItem(key,choice);return true;}
     catch{return false;}
   }
-  // Collapsed state is presentation-only and is isolated by selected display name.
-  // Never write it into the shared Firebase note records.
-  const collapsedKey=()=>selectedKey?`system-task-origin-fold-v663:${roomId}:${selectedKey}`:'';
+  // Presentation preferences are isolated from the legacy keys in Auth mode.
+  const collapsedKey=()=>authenticated?privatePreferenceKey('sticky-collapsed')
+    :selectedKey?`system-task-origin-fold-v663:${roomId}:${selectedKey}`:'';
   function readCollapsedNotes(){
     const key=collapsedKey();
     if(!key||!storage)return [];
@@ -94,6 +105,19 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     try{storage.setItem(key,JSON.stringify([...new Set(ids)]));return true;}
     catch{return false;}
   }
+  const activePageKey=()=>authenticated?privatePreferenceKey('sticky-active-page')
+    :selectedKey?`originStickyPageV660:${encodeURIComponent(roomId)}:${encodeURIComponent(selectedKey)}`:'';
+  function readActivePage(){
+    const key=activePageKey();
+    if(!key||!storage)return 1;
+    try{const value=Number(storage.getItem(key));return Number.isInteger(value)&&value>=1&&value<=5?value:1;}
+    catch{return 1;}
+  }
+  function saveActivePage(value){
+    const key=activePageKey();
+    if(!key||!storage||!Number.isInteger(value)||value<1||value>5)return false;
+    try{storage.setItem(key,String(value));return true;}catch{return false;}
+  }
   const readLocal=key=>{
     const json=storage.getItem(localKey(key));
     if(!json)return Object.create(null);
@@ -107,18 +131,21 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     }
     return safe;
   };
-  function setContext({user='',mode:nextMode='initializing',database:nextDatabase=null,firebase=null}={}) {
+  function setContext({user='',mode:nextMode='initializing',database:nextDatabase=null,firebase=null,accountScope:currentAccount}={}) {
     if(disposed)return;
-    const key=userKeyFromDisplayName(user);
     const validRemote=nextMode==='remote-online' && nextDatabase
       && firebase && ['ref','onValue','runTransaction'].every(name=>typeof firebase[name]==='function');
-    const nextStorageMode=nextMode==='local-only'?'local':validRemote?'shared':'none';
-    const nextApi=validRemote?firebase:null;
-    if(selectedKey===key&&selection===String(user)&&mode===nextMode
+    const key=authenticated
+      ?(validRemote&&validAccount(currentAccount)&&currentAccount.uid===accountUid?accountUid:'')
+      :userKeyFromDisplayName(user);
+    const nextSelection=authenticated?key:String(user);
+    const nextStorageMode=!authenticated&&nextMode==='local-only'?'local':validRemote&&(!authenticated||key)?'shared':'none';
+    const nextApi=nextStorageMode==='shared'?firebase:null;
+    if((authenticated||selectedKey===key)&&selection===nextSelection&&mode===nextMode
       && database===nextDatabase&&api===nextApi)return;
 
     reset();
-    selection=String(user);mode=nextMode;database=nextDatabase;api=nextApi;
+    selection=nextSelection;mode=nextMode;database=nextDatabase;api=nextApi;
     if(!key){status='locked';notify();return;}
     if(nextStorageMode==='local' && storage){
       try{
@@ -132,8 +159,13 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     if(nextStorageMode==='shared'){
       const activeGeneration=generation;
       selectedKey=key;storageMode='shared';status='loading';notify();
+      const failed=()=>{
+        if(disposed||activeGeneration!==generation)return;
+        if(authenticated)reset('error');
+        else {notes=Object.create(null);status='error';notify();}
+      };
       try{
-        unsubscribeDb=api.onValue(api.ref(database,remotePath(key)),snapshotValue=>{
+        const stop=api.onValue(api.ref(database,remotePath(key)),snapshotValue=>{
           if(disposed||activeGeneration!==generation)return;
           const incoming=snapshotValue.val()||{},safe=Object.create(null);
           for(const [id,note] of Object.entries(incoming)){
@@ -141,11 +173,10 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
               && note.ownerUid===key&&note.roomId===roomId)safe[id]=note;
           }
           notes=safe;status='ready';notify();
-        },()=>{
-          if(activeGeneration!==generation)return;
-          notes=Object.create(null);status='error';notify();
-        });
-      }catch{notes=Object.create(null);status='error';notify();}
+        },failed);
+        if(authenticated&&(disposed||activeGeneration!==generation))stop();
+        else unsubscribeDb=stop;
+      }catch{failed();}
       return;
     }
     status=nextMode==='remote-degraded'?'error':'loading';
@@ -219,7 +250,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     }catch{return {ok:false,error:'write-failed'}}
   }
   return Object.freeze({
-    readSnapshot:snapshot,setContext,dispatch,readMemoChoice,saveMemoChoice,readCollapsedNotes,saveCollapsedNotes,
+    readSnapshot:snapshot,setContext,dispatch,readMemoChoice,saveMemoChoice,readCollapsedNotes,saveCollapsedNotes,readActivePage,saveActivePage,
     subscribe(listener){
       if(typeof listener!=='function')throw new TypeError('Listener required');
       if(disposed)throw new Error('Sticky store destroyed');

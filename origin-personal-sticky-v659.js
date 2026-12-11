@@ -156,9 +156,9 @@
     noteEditor.installStyles(panel);
     const notePage = note => Number.isInteger(note?.layout?.page) && note.layout.page>=1 && note.layout.page<=5 ? note.layout.page : 1;
     const pageNotes = () => data.filter(note=>notePage(note)===activePage);
-    const pageKey = () => 'originStickyPageV660:'+encodeURIComponent(ownerRoom)+':'+encodeURIComponent(ownerUid);
-    function readPage(){try{const value=Number(localStorage.getItem(pageKey()));return Number.isInteger(value)&&value>=1&&value<=5?value:1;}catch{return 1;}}
-    function savePage(){try{localStorage.setItem(pageKey(),String(activePage));}catch{}}
+    // The board-owned store chooses the legacy or authenticated preference key.
+    function readPage(){return service?.readActivePage?.()??1;}
+    function savePage(){service?.saveActivePage?.(activePage);}
     const badge = msg => { if (typeof onStatus === 'function') onStatus(msg); };
     const isReady = () => state === 'ready' && ownerUid && ownerRoom && service && !disposed;
 
