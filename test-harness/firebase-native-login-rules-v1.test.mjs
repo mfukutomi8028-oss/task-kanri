@@ -27,7 +27,7 @@ test('native login direct database access and atomic revision feasibility', {tim
     await admin(db=>set(ref(db),{
       boardAccessV1:{'room-a':{alice:account('Alice','editor'),bob:account('Bob','viewer'),chief:account('Chief','admin'),retired:account('Retired','editor',false)},'room-b':{bob:account('Bob','editor')}},
       rooms:{'room-a':{tasks:{'task-a':task},schedules:{s1:{title:'Shared schedule'}},knowledge:{k1:{title:'Shared knowledge'}},businessMemos:{m1:{body:'Shared memo'}},taskStarts:{'task-a':{at:1}},meta:{users:['Alice','Bob'],categories:['IT'],statusesByUser:{bob:['Private']}},todos:{old:{owner:'Bob',text:'Legacy private'}},personalStickyNotes:{bob:{old:{text:'Legacy private'}}},workflowV152:{inbox:{bob:{old:{text:'Legacy private'}}}}},'room-b':{tasks:{other:{title:'Other room'}}}},
-      boardPrivateV1:{'room-a':{alice:{todos:{'todo-a':todo('todo-a','Alice')},stickyNotes:{s1:{text:'Alice only'}},inbox:{i1:{text:'Alice only'}},reminders:{r1:{text:'Alice only'}},statusSettings:{statuses:['Alice only']}},bob:{todos:{'todo-b':todo('todo-b','Bob')}}}}
+      boardPrivateV1:{'room-a':{alice:{todos:{'todo-a':todo('todo-a','Alice')},stickyNotes:{s1:{text:'Alice only'}},workflowV1:{inbox:{i1:{text:'Alice only'}},reminders:{r1:{text:'Alice only'}}},statusSettings:{statuses:['Alice only']}},bob:{todos:{'todo-b':todo('todo-b','Bob')}}}}
     }));
     const alice=verified('alice'),bob=verified('bob'),chief=verified('chief'),retired=verified('retired'),outsider=verified('outsider');
     const anonymous=verified('alice',{firebase:{sign_in_provider:'anonymous'}}),unverified=verified('alice',{email_verified:false}),signedOut=env.unauthenticatedContext();
@@ -45,7 +45,7 @@ test('native login direct database access and atomic revision feasibility', {tim
       for(const who of [alice,chief])await assertFails(set(at(who,membership+'alice/role'),'admin'));
     });
     await t.test('private and legacy data cannot be exposed by parent reads',async()=>{
-      for(const leaf of ['todos','stickyNotes','inbox','reminders','statusSettings']){
+      for(const leaf of ['todos','stickyNotes','workflowV1','statusSettings']){
         await assertSucceeds(get(at(alice,personal+'alice/'+leaf)));
         for(const who of [bob,chief,retired,outsider,anonymous,unverified,signedOut])await assertFails(get(at(who,personal+'alice/'+leaf)));
       }
