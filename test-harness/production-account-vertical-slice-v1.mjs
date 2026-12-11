@@ -68,15 +68,28 @@ test('production API routes share one verified room through create, read, edit, 
 // The sole HTML document comes from the existing preview, with only its boot
 // module swapped. Serve repository source inside the intercepted browser, not
 // via a listening server or arbitrary filesystem/network proxy.
+// Static imports of the existing messaging host must resolve even when the
+// candidate messaging capability is disabled. Keep the root asset list exact.
+const messagingBrowserAssets=new Set(['activity','api','business-draft','confirmations','core','directory-sync','file-draft','inline-editor','inline-refs','live-commands','notifications','personal','record-links','reference-picker','refs','session','shared','store','unread-sync'].map(name=>'/workspace-messaging-'+name+'.js'));
 async function browserAsset(path,bootSource=boot){
   if(path===prefix+'slice-boot.mjs')return {body:bootSource,contentType:'text/javascript'};
   if(path===prefix+'index.html'){
     const html=await readFile(resolve(root,path.slice(1)),'utf8');const old='<script type="module" src="./client.js"></script>';assert.equal(html.split(old).length,2);return {body:html.replace(old,'<script type="module" src="./slice-boot.mjs"></script>'),contentType:'text/html'};
   }
-  if(!/^\/(?:security\/|test-harness\/staged-auth-ui-v580\/)[A-Za-z0-9_.-]+\.(?:mjs|js|css)$/.test(path)&&!/^\/(?:origin-[A-Za-z0-9_-]+|note-text-format-v671)\.(?:mjs|js)$/.test(path))return null;
+  if(!messagingBrowserAssets.has(path)&&!/^\/(?:security\/|test-harness\/staged-auth-ui-v580\/)[A-Za-z0-9_.-]+\.(?:mjs|js|css)$/.test(path)&&!/^\/(?:origin-[A-Za-z0-9_-]+|note-text-format-v671)\.(?:mjs|js)$/.test(path))return null;
   const file=await realpath(resolve(root,path.slice(1))),base=await realpath(root);const rel=relative(base,file);if(rel.startsWith('..'+sep)||rel==='..'||resolve(base,rel)!==file)throw Error('Asset outside repository');
   return {body:await readFile(file),contentType:extname(file)==='.css'?'text/css':'text/javascript'};
 }
+test('intercepted production browser resolves required messaging imports and no unrelated root file',async()=>{
+  const required=['activity','api','business-draft','confirmations','core','directory-sync','file-draft','inline-editor','inline-refs','live-commands','notifications','personal','record-links','reference-picker','refs','session','shared','store','unread-sync'];
+  for(const name of required){
+    const path='/workspace-messaging-'+name+'.js',asset=await browserAsset(path);
+    assert.ok(asset,path);
+    assert.equal(asset.contentType,'text/javascript');
+    assert.deepEqual(asset.body,await readFile(resolve(root,path.slice(1))));
+  }
+  for(const path of ['/app.js','/workspace-messaging-unreviewed.js','/../app.js'])assert.equal(await browserAsset(path),null);
+});
 test('existing authenticated UI uses production transport for task lifecycle and purges private state on switch',async()=>{
   const {chromium,expect}=await import('@playwright/test');const f=fixture(),browser=await chromium.launch({headless:true});
   try{
