@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as candidate from '../security/compose-formal-messaging-rules.mjs';
+
+const original="root.child('messagingControlV1').child('enabled').val() === true && auth != null";
+const room='messagingV1/$roomId/';
+const grants=[
+ 'messagingAccessV1/$roomId/$uid/.read',
+ room+'control/$conversationId/.read',room+'control/$conversationId/.write',
+ room+'messages/$conversationId/$messageId/.read',room+'messages/$conversationId/$messageId/.write',
+ room+'personal/$personId/$conversationId/$epoch/preferences/.read',
+ ...['favorite','muted','archived','pinned'].map(k=>room+'personal/$personId/$conversationId/$epoch/preferences/'+k+'/.write'),
+ ...['readCursor','bookmarks/$messageId'].flatMap(k=>['.read','.write'].map(a=>room+'personal/$personId/$conversationId/$epoch/'+k+'/'+a)),
+ ...['confirmationReceipts/$conversationId/$messageId/$round','confirmationReceipts/$conversationId/$messageId/$round/$personId','reactions/$conversationId/$messageId','reactions/$conversationId/$messageId/$personId','sharedPins/$conversationId/$messageId','activity/$conversationId','recordLinks/$type/$recordId'].flatMap((k,i)=>[0,2,5,6].includes(i)?[room+k+'/.read']:i===3?[room+k+'/.write']:[room+k+'/.read',room+k+'/.write']),
+ 'messagingControlV1/enabled/.read'
+];
+// Synthetic structural fixtures, not a Firebase Rules interpreter.
+function assign(root,path,value){const parts=path.split('/'),last=parts.pop();let node=root;for(const part of parts)node=node[part]??={};node[last]=value;}
+function at(root,path){return path.split('/').reduce((n,k)=>n?.[k],root);}
+function fixture(){
+ const base={rules:{'.read':false,'.write':false,boardAccessV1:{$roomId:{$uid:{'.read':"auth != null && auth.uid === $uid",'.write':false}}},rooms:{$roomId:{tasks:{'.read':false}}},boardPrivateV1:{$roomId:{$uid:{'.read':false}}}}};
+ const messaging={rules:{'.read':false,'.write':false,messagingAccessV1:{},messagingV1:{},messagingRosterV1:{'.read':false,'.write':false},messagingControlV1:{'.read':false,'.write':false}}};
+ for(const path of grants)assign(messaging.rules,path,path==='messagingControlV1/enabled/.read'?'auth != null':original);
+ assign(messaging.rules,room+'messages/$conversationId/.read',false);
+ assign(messaging.rules,room+'messages/$conversationId/.write',false);
+ assign(messaging.rules,room+'personal/$personId/$conversationId/$epoch/preferences/favorite/.validate','newData.isBoolean()');
+ return {base,messaging};
+}
+const compose=({base,messaging})=>{assert.equal(typeof candidate.composeFormalMessagingRules,'function','missing composition');return candidate.composeFormalMessagingRules(base,messaging);};
+const dataRead=room+'messages/$conversationId/$messageId/.read';
+const favorite=room+'personal/$personId/$conversationId/$epoch/preferences/favorite/.write';
+const serverWrites=[room+'control/$conversationId/.write',room+'messages/$conversationId/$messageId/.write'];
+
+test('retains existing native branches without mutating either input',()=>{
+ const f=fixture(),before=structuredClone(f),result=compose(f);
+ assert.deepEqual(f,before);
+ for(const k of Object.keys(f.base.rules))assert.deepEqual(result.rules[k],f.base.rules[k]);
+ assert.equal(at(result.rules,room+'messages/$conversationId/.read'),false);
+ assert.equal(at(result.rules,room+'messages/$conversationId/.write'),false);
+ assert.equal(at(result.rules,room+'personal/$personId/$conversationId/$epoch/preferences/favorite/.validate'),'newData.isBoolean()');
+});
+test('every existing protected data grant is narrowed and neither old server-only write is enabled',()=>{
+ const result=compose(fixture());
+ for(const path of serverWrites)assert.equal(at(result.rules,path),false);
+ for(const path of grants.filter(p=>p.startsWith(room)&&!serverWrites.includes(p))){
+  const rule=at(result.rules,path);
+  assert.ok(rule.includes("auth.token.email_verified === true"));
+  assert.ok(rule.includes("auth.token.firebase.sign_in_provider === 'password'"));
+  assert.ok(rule.includes("auth.token.workboardMessageMutationV1 !== true"));
+  assert.ok(rule.includes("auth.token.workboardConversationMutationV1 !== true"));
+  assert.ok(rule.includes("root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true"));
+  assert.ok(rule.includes("root.child('messagingRosterV1').child($roomId).child('people')"));
+  assert.ok(rule.includes("root.child('messagingAccessV1').child($roomId).child(auth.uid).child('active').val() === true"));
+  assert.ok(rule.endsWith(' && ('+original+')'));
+ }
+ assert.equal(typeof at(result.rules,dataRead),'string');assert.equal(typeof at(result.rules,favorite),'string');
+});
+test('approval details are own-leaf only and can be read before a messaging binding exists',()=>{
+ const result=compose(fixture()),rule=at(result.rules,'messagingAccessV1/$roomId/$uid/.read');
+ assert.ok(rule.includes('auth.uid === $uid'));assert.ok(rule.includes("root.child('boardAccessV1')"));
+ assert.ok(!rule.includes("root.child('messagingAccessV1')"));
+ assert.equal(at(result.rules,'messagingRosterV1/.read'),false);
+});
+test('the global stop flag requires verified password but does not guess a room',()=>{
+ const rule=at(compose(fixture()).rules,'messagingControlV1/enabled/.read');
+ assert.ok(rule.includes("auth.token.firebase.sign_in_provider === 'password'"));
+ assert.ok(!rule.includes('$roomId'));
+});
+test('rejects unreviewed positive grant at a parent or a new leaf',()=>{
+ for(const path of [room+'.read',room+'new/$id/.write','messagingAccessV1/$roomId/.read']){
+  const f=fixture();assign(f.messaging.rules,path,original);assert.throws(()=>compose(f),/grant/i);
+ }
+});
+test('rejects missing or unconditional replacement of a reviewed grant',()=>{
+ for(const value of [false,true,'true','auth != null']){
+  const f=fixture();assign(f.messaging.rules,dataRead,value);assert.throws(()=>compose(f),/grant/i);
+ }
+});
+test('rejects root grants, wildcard, overlapping namespaces and changed membership write boundary',()=>{
+ assert.equal(typeof candidate.composeFormalMessagingRules,'function','missing composition');
+ for(const change of [f=>{f.base.rules['.read']=true;},f=>{f.messaging.rules['.write']='true';},f=>{f.base.rules.$any={};},f=>{f.base.rules.messagingV1={};},f=>{f.base.rules.boardAccessV1.$roomId.$uid['.write']=true;},f=>{f.base.rules.boardAccessV1.$roomId['.write']=true;},f=>{f.messaging.rules.rooms={};}]){
+  const f=fixture();change(f);assert.throws(()=>compose(f));
+ }
+});
