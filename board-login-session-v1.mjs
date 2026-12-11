@@ -24,7 +24,10 @@ export function createBoardLoginSessionV1({auth,database,authSdk,databaseSdk,roo
     if(!user){lock('signed-out');return;}
     if(!key(user.uid)||user.isAnonymous!==false){lock('unauthenticated');return;}
     const uid=user.uid;
-    if(active?.uid!==uid)lock('checking');
+    // A replacement Firebase User object is a new authentication lifetime,
+    // even when it has the same UID. Keep a normal refresh on the same User.
+    if(active?.user!==user||active.uid!==uid)lock('checking');
+    if(disposed)return;
     const current=()=>!disposed&&ticket===epoch&&auth.currentUser===user&&user.uid===uid;
     try{
       // The SDK returns its cached token or refreshes it when needed. Never
@@ -33,9 +36,9 @@ export function createBoardLoginSessionV1({auth,database,authSdk,databaseSdk,roo
       if(!current())return;
       if(token?.signInProvider!=='password'||token.claims?.sub!==uid){lock('unauthenticated');return;}
       if(token.claims.email_verified!==true){lock('email-unverified');return;}
-      if(active?.uid===uid)return;
-      const entry={uid,stop:null};active=entry;
-      const live=()=>!disposed&&active===entry&&auth.currentUser?.uid===uid&&auth.currentUser.isAnonymous===false;
+      if(active?.user===user&&active.uid===uid)return;
+      const entry={uid,user,stop:null};active=entry;
+      const live=()=>!disposed&&active===entry&&auth.currentUser===user&&user.uid===uid&&user.isAnonymous===false;
       const failed=()=>{if(live())lock('unavailable');};
       const stop=databaseSdk.onValue(databaseSdk.ref(database,'boardAccessV1/'+roomId+'/'+uid),snapshot=>{
         if(!live())return;

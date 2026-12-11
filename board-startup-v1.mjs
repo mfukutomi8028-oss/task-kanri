@@ -29,8 +29,10 @@ export function createAuthenticatedBoardStartupV1({auth,database,authSdk,databas
   prepare,startAssets,loadCore,onState,onRetire,persistentStorage}={}){
   if([prepare,startAssets,loadCore,onState,onRetire].some(fn=>typeof fn!=='function'))throw new TypeError('Authenticated board startup adapters required');
   const actions=createBoardLoginActionsV1({auth,authSdk});
-  let session,cache,scope=null,retired=false;
-  const current=()=>!retired&&scope!==null&&auth.currentUser?.uid===scope.uid&&auth.currentUser.isAnonymous===false;
+  let session,cache,scope=null,boundUser=null,retired=false;
+  // UID equality alone cannot keep a document alive across replacement
+  // sessions. The current Firebase User must be the one that bound it.
+  const current=()=>!retired&&scope!==null&&auth.currentUser===boundUser&&boundUser?.uid===scope.uid&&boundUser.isAnonymous===false;
   function requireScope(){
     if(!current())throw Error('Board account scope expired');
     return scope;
@@ -38,7 +40,7 @@ export function createAuthenticatedBoardStartupV1({auth,database,authSdk,databas
   function retire(reason){
     if(retired)return;
     const hadScope=scope!==null;
-    retired=true;scope=null;cache?.retire();
+    retired=true;scope=null;boundUser=null;cache?.retire();
     try{session?.dispose();}finally{if(hadScope)onRetire(reason);}
   }
   const start=createBoardStartupV1({
@@ -60,7 +62,8 @@ export function createAuthenticatedBoardStartupV1({auth,database,authSdk,databas
       return;
     }
     if(next.status!=='bound'){onState(next);return;}
-    scope=next;
+    scope=next;boundUser=auth.currentUser;
+    if(!current()){retire('scope-changed');return;}
     try{onState(Object.freeze({...next,status:'starting'}));}
     catch{retire('startup-failed');return;}
     start().then(()=>{
