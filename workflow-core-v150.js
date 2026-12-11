@@ -115,9 +115,21 @@
     const id=String(taskId),clean=normalizeIdList(ids,id),previous=normalizeIdList(workflow.relations?.[id],id),expected=arguments.length>=3?normalizeIdList(expectedIds,id):previous;applyRelationsLocal(id,clean);const r=await ensureRemote();if(!r){if(remoteState==='local-only')return{ok:true,localOnly:true};applyRelationsLocal(id,previous);notify('関連タスクを共同データへ保存できませんでした。',true);return{ok:false}}
     try{const target=r.ref(r.db,`rooms/${ROOM_ID}/workflowV148/relations`);let conflict=false;const tx=await r.runTransaction(target,current=>{const next=current&&typeof current==='object'?JSON.parse(JSON.stringify(current)):{};const direct=normalizeIdList(next[id],id);if(!sameIdList(direct,expected,id)){conflict=true;return}const all=new Set([...direct,...clean,...Object.entries(next).filter(([other,map])=>other!==id&&map&&typeof map==='object'&&map[id]===true).map(([other])=>String(other))]);for(const other of all){const peer=next[other]&&typeof next[other]==='object'?{...next[other]}:{};if(clean.includes(other))peer[id]=true;else delete peer[id];if(Object.keys(peer).length)next[other]=peer;else delete next[other]}if(clean.length)next[id]=idMap(clean,id);else delete next[id];return next},{applyLocally:false});if(!tx.committed){const latestRoot=tx.snapshot?.val?.()||{},latest=normalizeIdList(latestRoot?.[id],id);applyRelationsLocal(id,latest);if(conflict){notify('別の端末で関連タスク設定が更新されています。最新の内容を反映しました。',true);return{ok:false,conflict:true}}throw new Error('relation-transaction-aborted')}const committed=tx.snapshot?.val?.()||{};applyRelationsLocal(id,normalizeIdList(committed?.[id],id));return{ok:true}}catch(e){console.warn('Ver.248 relation write failed',e);applyRelationsLocal(id,previous);notify('関連タスクを共同データへ保存できませんでした。',true);return{ok:false,error:String(e?.message||e)}}
   }
-  async function writeReminder(taskId,item,user=currentUser()){
+  // Formal writes reuse the scoped reader's exact leaf transaction command.
+  // canWrite defaults to false; do not activate until the release gate is proven.
+  async function writeScopedPersonal(kind,...args){
+    if(!formal||!scopeCurrent()||!scopedReader)return {ok:false,error:'write-not-available'};
+    const command=kind==='reminder'?scopedReader.writeReminder:kind==='inbox-read'?scopedReader.markInboxRead:null;
+    if(!command)return {ok:false,error:'write-not-available'};
+    const result=await command(...args);
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!result.ok)notify(result.conflict?'別の端末で更新されています。最新の内容を確認してください。':'個人設定を保存できませんでした。',true);
+    return result;
+  }
+  async function writeReminder(taskId,item,user=currentUser(),expectedReminder){
+    if(formal)return writeScopedPersonal('reminder',taskId,item,user,expectedReminder);
     if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};const u=userKey(user),id=String(taskId),next=item&&Number(item.at)>0?{at:Number(item.at),note:String(item.note||'').slice(0,240),updatedAt:Date.now()}:null;workflow.reminders[u]||={};if(next)workflow.reminders[u][id]=next;else delete workflow.reminders[u][id];if(!Object.keys(workflow.reminders[u]).length)delete workflow.reminders[u];emit();const r=await ensureRemote();if(!r){if(remoteState==='local-only')return{ok:true,localOnly:true};notify('リマインダーを共同データへ保存できませんでした。',true);return{ok:false}}try{const target=r.ref(r.db,`rooms/${ROOM_ID}/workflowV148/reminders/${u}/${id}`);const tx=await r.runTransaction(target,()=>next,{applyLocally:false});if(!tx.committed&&next)throw new Error('aborted');return{ok:true}}catch(e){console.warn(e);notify('リマインダーを保存できませんでした。',true);return{ok:false}}}
   load();
-  const api={ROOM_ID,cacheKey,taskKey,get workflow(){return scopeCurrent()?workflow:normalize({})},scopeCurrent,readScopedV152,tasks,taskMap,isCompleted,depIds,activeBlockers,relationIds,reminderFor,remindersFor,currentUser,userKey,notify,writeDependencies,writeSavedView,writeRelations,writeReminder,stageSavedView,safeJson,dependencyState,dependencyStateReady,ensureRemote};
+  const api={ROOM_ID,cacheKey,taskKey,get workflow(){return scopeCurrent()?workflow:normalize({})},scopeCurrent,readScopedV152,writeScopedPersonal,tasks,taskMap,isCompleted,depIds,activeBlockers,relationIds,reminderFor,remindersFor,currentUser,userKey,notify,writeDependencies,writeSavedView,writeRelations,writeReminder,stageSavedView,safeJson,dependencyState,dependencyStateReady,ensureRemote};
   window.WorkBoardWorkflowV148=api;window.WorkBoardWorkflowV149=api;window.WorkBoardWorkflowV150=api;document.documentElement.dataset.workflowVersion='150';initPromise=initFirebase();
 })();

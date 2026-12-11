@@ -8,7 +8,7 @@ function partition(value,kind){
   if(!map(value)||Object.keys(value).some(key=>!allowed[kind].has(key))||Object.values(value).some(item=>!map(item)))throw Error('invalid-workflow-partition');
   return value;
 }
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -43,5 +43,53 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange}={})
       }catch{receive(kind,null,true);}
     }
   }
-  return Object.freeze({start,read,dispose});
+  // Keep the existing subscriptions as the only presentation/cache owner.
+  // The readiness adapter defaults to false until actual Rules are proven.
+  const fail=(error,conflict=false)=>({ok:false,error,...(conflict?{conflict:true}:{})});
+  const integer=value=>Number.isSafeInteger(value)&&value>=0;
+  const key=value=>safeSegment(value)&&new TextEncoder().encode(value).length<=768;
+  const reminder=value=>map(value)&&Object.keys(value).length===3&&integer(value.at)&&value.at>0&&typeof value.note==='string'&&value.note.length<=240&&integer(value.updatedAt);
+  const sameReminder=(a,b)=>a===null||b===null?a===b:reminder(a)&&reminder(b)&&a.at===b.at&&a.note===b.note&&a.updatedAt===b.updatedAt;
+  const available=()=>active()&&canWrite()===true&&read().state==='ready'&&typeof sdk.runTransaction==='function';
+  async function transact(path,expected,next,same){
+    if(!available())return fail('write-not-available');
+    let matched=false,cold=false;
+    try{
+      const result=await sdk.runTransaction(sdk.ref(db,path),current=>{
+        matched=false;
+        if(!available())return;
+        // A cold null may precede the actual server value. A null probe can
+        // only acknowledge success if the expected value was also null.
+        if(current===null&&expected!==null&&!cold){cold=true;return null;}
+        if(!same(current,expected))return;
+        matched=true;return next;
+      },{applyLocally:false});
+      if(!available())return fail('write-not-available');
+      if(!result.committed||!matched||!same(result.snapshot?.val(),next))return fail('revision-or-relation-mismatch',true);
+      return {ok:true};
+    }catch(error){return fail(active()?String(error?.code||error?.message||'write-failed'):'write-not-available');}
+  }
+  async function writeReminder(id,item,user=scope.displayName,expected){
+    if(!available()||user!==scope.displayName)return fail('write-not-available');
+    if(!key(id))return fail('invalid-reminder');
+    const previous=values.personal.reminders?.[id]??null;
+    if(previous!==null&&!reminder(previous))return fail('invalid-reminder');
+    const base=expected===undefined?previous:expected;
+    if(base!==null&&!reminder(base))return fail('invalid-reminder');
+    if(!sameReminder(previous,base))return fail('revision-or-relation-mismatch',true);
+    const next=item===null?null:{at:item?.at,note:item?.note??'',updatedAt:Date.now()};
+    if(next!==null&&(!map(item)||!reminder(next)))return fail('invalid-reminder');
+    return transact(paths.personal+'/reminders/'+id,base===null?null:{...base},next,sameReminder);
+  }
+  async function markInboxRead(id,isRead,user=scope.displayName,expected){
+    if(!available()||user!==scope.displayName)return fail('write-not-available');
+    if(!key(id)||typeof isRead!=='boolean')return fail('invalid-inbox-read');
+    const item=values.personal.inbox?.[id];
+    if(!map(item)||typeof item.taskId!=='string'||!item.taskId||!integer(item.readAt))return fail('invalid-inbox-read');
+    const base=expected===undefined?item.readAt:expected;
+    if(!integer(base))return fail('invalid-inbox-read');
+    if(base!==item.readAt)return fail('revision-or-relation-mismatch',true);
+    return transact(paths.personal+'/inbox/'+id+'/readAt',base,isRead?Date.now():0,(a,b)=>a===b);
+  }
+  return Object.freeze({start,read,dispose,writeReminder,markInboxRead});
 }

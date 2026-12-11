@@ -481,7 +481,32 @@
           },
           "workflowV1": {
             ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid",
-            ".write": false
+            ".write": false,
+            "reminders": {
+              "$taskId": {
+                ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && ($taskId.length > 0 && $taskId !== '__proto__' && $taskId !== 'constructor' && $taskId !== 'prototype')",
+                ".validate": "newData.hasChildren(['at','note','updatedAt']) && (newData.child('at').isNumber() && newData.child('at').val() >= 1 && newData.child('at').val() <= 9007199254740991 && newData.child('at').val() % 1 === 0) && newData.child('note').isString() && newData.child('note').val().length <= 240 && (newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 0 && newData.child('updatedAt').val() <= 9007199254740991 && newData.child('updatedAt').val() % 1 === 0) && newData.getPriority() === null",
+                "at": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "note": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "updatedAt": {
+                  ".validate": "newData.getPriority() === null"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "inbox": {
+              "$eventId": {
+                "readAt": {
+                  ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && ($eventId.length > 0 && $eventId !== '__proto__' && $eventId !== 'constructor' && $eventId !== 'prototype') && data.exists() && data.parent().child('taskId').isString() && data.parent().child('taskId').val().length > 0 && (data.isNumber() && data.val() >= 0 && data.val() <= 9007199254740991 && data.val() % 1 === 0) && (newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === data.getPriority()"
+                }
+              }
+            }
           }
         }
       }

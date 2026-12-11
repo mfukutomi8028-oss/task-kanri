@@ -73,7 +73,8 @@
     log:(...args)=>console.warn(...args)
   });
   async function writeReminder(taskId,item,user=currentUser(),expectedReminder){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(formal)return Base.writeScopedPersonal('reminder',taskId,item,user,expectedReminder);
     return reminderPersistence.write(taskId, item, userKey(user), expectedReminder, arguments.length >= 4);
   }
   Base.writeReminder=writeReminder;
@@ -114,11 +115,12 @@
     log:(...args)=>console.warn(...args)
   });
   async function markInboxRead(eventId,read=true,user=currentUser(),expectedReadAt){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(formal)return Base.writeScopedPersonal('inbox-read',eventId,read,user,expectedReadAt);
     return inboxReadPersistence.write(eventId,read,userKey(user),expectedReadAt,arguments.length>=4);
   }
   async function markAllInboxRead(user=currentUser()){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent()||(formal&&user!==currentUser()))return {ok:false,error:'write-not-available'};
     const u=userKey(user),map=data.inbox?.[u]||{},targets=Object.entries(map).filter(([,item])=>item&&typeof item==='object'&&!normalizeReadAt(item.readAt)).map(([id,item])=>({id,expectedReadAt:normalizeReadAt(item.readAt)}));
     if(!targets.length)return{ok:true,count:0,conflicts:0};
     const results=await Promise.all(targets.map(target=>markInboxRead(target.id,true,user,target.expectedReadAt)));
