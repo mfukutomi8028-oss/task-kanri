@@ -76,7 +76,8 @@ test('native login direct database access and atomic revision feasibility', {tim
       await assertFails(update(root,{[taskPath]:{...changed,title:'Must not persist',revision:4},[todoPath]:{...own,text:'Stale'}}));
       await assertFails(update(root,{[taskPath]:{...changed,revision:4},[personal+'bob/todos/todo-b']:{...todo('todo-b','Bob'),revision:2}}));
       await assertFails(set(at(alice,todoPath),{...own,owner:'Bob',revision:3}));
-      await assertFails(set(at(alice,todoPath),null));
+      // Owners may now delete their own ToDo; another account must still be denied.
+      await assertFails(set(at(bob,todoPath),null));
       await admin(async db=>{
         assert.deepEqual((await get(ref(db,taskPath))).val(),changed);
         assert.deepEqual((await get(ref(db,todoPath))).val(),own);

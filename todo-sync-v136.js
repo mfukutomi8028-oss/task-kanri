@@ -132,3 +132,18 @@ export function reduceTodoSync(previous, action) {
 export function canPromoteTodo(context, todo) {
   return Boolean(context && todo && context.todoId === todo.id && context.owner === todo.owner && Number(context.baseRevision) === Number(todo.revision));
 }
+
+// Prepare the two records as one indivisible promotion plan. Both the legacy
+// room transaction and a future UID-scoped atomic update use the same checks.
+export function planTodoPromotionRecords({source,context,task,existingTask,now}) {
+  const revision = Number(source?.revision);
+  if (!canPromoteTodo(context, source) || !isCanonicalTodoId(source.id)
+    || typeof task?.id !== 'string' || !isCanonicalTodoId(task.id)
+    || ['__proto__','constructor','prototype'].includes(task.id) || existingTask != null
+    || !Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER
+    || !Number.isSafeInteger(now) || now <= 0) throw new Error('conflict');
+  return {
+    task: { ...task, revision: 1 },
+    todo: { ...source, completed: true, completedAt: now, updatedAt: now, revision: revision + 1 }
+  };
+}

@@ -13,7 +13,7 @@ import {
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
-import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
+import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, todoDataSignature } from './todo-sync-v136.js';
 
 import { connectBoardFirebaseV1 } from './board-firebase-connection-v1.mjs?v=683';
 
@@ -1846,17 +1846,13 @@ async function persistPromotedTaskV559(task, context) {
         }
       }
       const saved = await transactionRoom(root => {
-      const source = root.todos?.[context.todoId];
-      if (!source || source.id !== context.todoId
-        || !canPromoteTodo(context, source)
-        || root.tasks?.[task.id]) throw new Error('conflict');
-      const now = Date.now();
+      const planned = planTodoPromotionRecords({
+        source: root.todos?.[context.todoId], context, task,
+        existingTask: root.tasks?.[task.id], now: Date.now()
+      });
       root.tasks ||= {};
-      root.tasks[task.id] = { ...task, revision: 1 };
-      root.todos[context.todoId] = {
-        ...source, completed: true, completedAt: now,
-        updatedAt: now, revision: normalizeRevision(source.revision) + 1
-      };
+      root.tasks[task.id] = planned.task;
+      root.todos[context.todoId] = planned.todo;
       return root;
     }, [taskPath, todoPath]);
     const committed = saved.snapshot?.todos?.[context.todoId];

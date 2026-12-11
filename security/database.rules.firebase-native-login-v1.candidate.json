@@ -66,9 +66,45 @@
           "todos": {
             ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid",
             "$todoId": {
-              ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && (data.exists() && newData.exists() && data.child('revision').isNumber() && data.child('revision').val() >= 0 && newData.child('revision').isNumber() && newData.child('revision').val() === data.child('revision').val() + 1 && newData.child('revision').val() % 1 === 0 && newData.child('revision').val() <= 9007199254740991)",
-              ".validate": "newData.hasChildren(['id','owner','text','completed','order','revision']) && newData.child('id').val() === $todoId && newData.child('owner').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val() && (!newData.child('ownerUid').exists() || newData.child('ownerUid').val() === auth.uid) && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 100 && (!newData.child('memo').exists() || (newData.child('memo').isString() && newData.child('memo').val().length <= 1000)) && newData.child('completed').isBoolean() && newData.child('order').isNumber()"
-            }
+              ".validate": "(newData.hasChildren(['id','owner','text','completed','completedAt','order','revision','createdAt','updatedAt'])) && (newData.child('id').val() === $todoId) && (newData.child('owner').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val()) && ((!newData.child('ownerUid').exists() || newData.child('ownerUid').val() === auth.uid)) && (newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 100) && ((!newData.child('memo').exists() || (newData.child('memo').isString() && newData.child('memo').val().length <= 1000))) && (newData.child('completed').isBoolean()) && (newData.child('order').isNumber()) && (newData.child('revision').isNumber() && newData.child('revision').val() >= 0 && newData.child('revision').val() <= 9007199254740991 && newData.child('revision').val() % 1 === 0) && (newData.child('createdAt').isNumber() && newData.child('createdAt').val() >= 0 && newData.child('createdAt').val() <= 9007199254740991 && newData.child('createdAt').val() % 1 === 0) && (newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 0 && newData.child('updatedAt').val() <= 9007199254740991 && newData.child('updatedAt').val() % 1 === 0) && (newData.child('completedAt').isNumber() && newData.child('completedAt').val() >= 0 && newData.child('completedAt').val() <= 9007199254740991 && newData.child('completedAt').val() % 1 === 0) && ((newData.child('completed').val() === true || newData.child('completedAt').val() === 0)) && (((!data.exists() && newData.child('revision').val() === 1) || (data.exists() && newData.child('createdAt').val() === data.child('createdAt').val() && ((newData.child('revision').val() === data.child('revision').val() + 1 && data.child('revision').isNumber()) || (newData.child('id').val() === data.child('id').val() && newData.child('owner').val() === data.child('owner').val() && newData.child('text').val() === data.child('text').val() && newData.child('memo').val() === data.child('memo').val() && newData.child('completed').val() === data.child('completed').val() && newData.child('completedAt').val() === data.child('completedAt').val() && newData.child('order').val() === data.child('order').val() && newData.child('revision').val() === data.child('revision').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('updatedAt').val() === data.child('updatedAt').val() && newData.child('ownerUid').val() === data.child('ownerUid').val())))))",
+              "id": {
+                ".validate": true
+              },
+              "owner": {
+                ".validate": true
+              },
+              "text": {
+                ".validate": true
+              },
+              "memo": {
+                ".validate": true
+              },
+              "completed": {
+                ".validate": true
+              },
+              "completedAt": {
+                ".validate": true
+              },
+              "order": {
+                ".validate": true
+              },
+              "revision": {
+                ".validate": true
+              },
+              "createdAt": {
+                ".validate": true
+              },
+              "updatedAt": {
+                ".validate": true
+              },
+              "ownerUid": {
+                ".validate": true
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            ".write": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid"
           },
           "stickyNotes": {
             ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid"
