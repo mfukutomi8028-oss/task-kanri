@@ -156,7 +156,8 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
   let reminderRuntime=null,reminderSyncQueued=false,reminderNotification=null,reminderPermissionPending=false;
   const abort=new AbortController();
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:abort.signal});
-  const scheduleDisplay=enableScheduleDisplay===true?createFormalScheduleDisplayV1({document,window,ui,on,getContext:()=>taskDisplayReady()?{scope:snapshot,board:boardState,blocked:busy||!!editor||!!canvasSession}:null,getStorage:devicePreferenceStorage}):null;
+  const scheduleDisplay=enableScheduleDisplay===true?createFormalScheduleDisplayV1({document,window,ui,on,getContext:()=>taskDisplayReady()?{scope:snapshot,board:boardState,blocked:busy||!!editor||!!canvasSession,canWrite:typeof writeBoard==='function'}:null,getStorage:devicePreferenceStorage,
+    canEditRow:row=>Boolean(scheduleEditorDraft(row)),openAction:action=>{if(action.kind==='edit')void openSchedule(action.id);else if(action.kind==='create')void openSchedule(null,false,action.seed);}}):null;
   function status(message,level='neutral'){ui.status.textContent=message;ui.status.dataset.level=level;}
   function mask(){ui.password.type='password';ui.togglePassword.setAttribute('aria-pressed','false');}
   function clearPassword(){ui.password.value='';mask();}
@@ -1655,19 +1656,26 @@ export function mountFormalAccountUi({document,window,roomId,readBoard,readInbox
     }
     renderEditor();
   }
-  async function openSchedule(id=null,batchCopy=false){
+  async function openSchedule(id=null,batchCopy=false,seed=null){
     const rows=boardState?.data;
     if(!writableScope()||!snapshot.canWriteShared||!sameScope(rows,snapshot)||editor)return;
     const row=id===null?null:rows.schedules.find(item=>item.id===id);
     const draft=row?scheduleEditorDraft(row):null;
     if(id!==null&&!draft||id===null&&rows.schedules.length>=500||batchCopy&&(enableScheduleBatch!==true||!draft||rows.schedules.length>=500))return;
+    // Date/time presentation supplies only an unsaved draft; the existing
+    // editor and server review retain all authority and overlap checks.
+    if(seed!==null){
+      if(id!==null||batchCopy||!exact(seed,['startLocal','endLocal']))return;
+      const startAt=scheduleJapanInputToUtc(seed.startLocal),endAt=scheduleJapanInputToUtc(seed.endLocal);
+      if(!startAt||!endAt||startAt>=endAt)return;
+    }
     if(id!==null)scheduleSelection=id;
     editor={scope:snapshot,type:'schedule',route:'schedule-write',id,revision:draft?.revision,state:'editing',pending:null,batchCopy,originalSchedule:draft?Object.freeze({...draft}):null,mayRequestDelete:!batchCopy&&typeof reviewScheduleDeletion==='function'&&mayRequestScheduleDelete(row)};
     if(enableScheduleBatch===true)ui.formalScheduleBatchDates.value=batchCopy?new Date(Date.parse(draft.startLocal.slice(0,10))+86400000).toISOString().slice(0,10):'';
     ui.formalEditText.maxLength=80;ui.formalEditDetail.maxLength=1000;
     ui.formalEditHeading.textContent=batchCopy?'共有予定を複製':id===null?'共有予定を作成':'共有予定を編集';
     ui.formalEditTextLabel.textContent='件名';ui.formalEditDetailLabel.textContent='メモ';
-    scheduleFields.fill(draft??{title:'',startLocal:'',endLocal:'',location:'',memo:'',assignee:snapshot.displayName,category:'その他'});
+    scheduleFields.fill(draft??{title:'',startLocal:seed?.startLocal??'',endLocal:seed?.endLocal??'',location:'',memo:'',assignee:snapshot.displayName,category:'その他'});
     scheduleFields.setTasks(rows.tasks);
     const entry=editor,generation=snapshot;
     entry.state='loading-options';ui.formalEditStatus.textContent='担当者・分類を確認しています…';renderEditor();

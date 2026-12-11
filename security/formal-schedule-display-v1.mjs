@@ -74,3 +74,18 @@ export function setScheduleDisplayV1(storage,scope,today,expected,preference){
  try{storage.setItem(key,value);}catch{return {status:'unavailable'};}
  const saved=readScheduleDisplayV1(storage,scope,today);return saved.status==='ok'&&saved.stored===value?saved:{status:'unavailable'};
 }
+
+// Resolve only a UI draft-opening action from the current authorized board.
+// The existing editor and trusted server still validate every actual write.
+export function resolveScheduleDisplayActionV1(context,preference,today,action){
+ const scope=context?.scope,board=context?.board,data=board?.data,rows=data?.schedules;
+ if(scope?.status!=='bound'||!['editor','admin'].includes(scope.role)||scope.canWriteShared!==true||!scopeKey(scope.uid)||!scopeKey(scope.roomId)||context.blocked!==false||context.canWrite!==true||board?.status!=='ready'||!data||!['uid','roomId','role','displayName','canWriteShared'].every(k=>data[k]===scope[k]))return null;
+ const period=scheduleDisplayPeriodV1(preference,today);
+ if(!period||!Array.isArray(rows)||rows.length>500||rows.some(row=>!validId(row?.id))||new Set(rows.map(row=>row.id)).size!==rows.length)return null;
+ const exact=keys=>action&&typeof action==='object'&&!Array.isArray(action)&&Reflect.ownKeys(action).length===keys.length&&keys.every(k=>Object.hasOwn(action,k));
+ if(action?.kind==='edit')return exact(['kind','id'])&&validId(action.id)&&rows.some(row=>row.id===action.id)?{kind:'edit',id:action.id}:null;
+ if(action?.kind!=='create'||!exact(['kind','date','slot'])||rows.length>=500||!dateValue(action.date)||action.date<period.start||action.date>=period.end||!Number.isInteger(action.slot)||action.slot<0||action.slot>=48||preference.mode!=='timegrid'&&action.slot!==18)return null;
+ const start=Date.parse(action.date+'T00:00:00Z')+action.slot*30*60000,end=start+3600000;
+ if(!dateValue(dayString(end))||utcMs(new Date(start-japanOffset).toISOString())===null||utcMs(new Date(end-japanOffset).toISOString())===null)return null;
+ return {kind:'create',seed:{startLocal:new Date(start).toISOString().slice(0,16),endLocal:new Date(end).toISOString().slice(0,16)}};
+}

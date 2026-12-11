@@ -319,3 +319,16 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 #formalSchedules .formal-schedule-time-cells > li:focus-visible { outline:2px solid var(--accent,#2563eb); outline-offset:-2px; }
 .formal-schedule-time-cells > [data-formal-time-continues="true"]::after { content:" \2192"; font-weight:bold; }
 .formal-schedule-dense-note { font-size:11px; color:var(--muted,#64748b); padding:4px 6px; }
+
+/* Native buttons reuse existing card content and preserve keyboard editing. */
+#formalSchedules .formal-schedule-day-label,
+#formalSchedules .formal-schedule-time-day > h5 { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+#formalSchedules .formal-schedule-time-grid h5 { height:44px; }
+#formalSchedules .formal-schedule-day-add { flex:0 0 auto; min-width:32px; min-height:32px; padding:2px 6px; border-radius:6px; font-size:16px; line-height:1; color:var(--accent,#2563eb); background:var(--paper,#fff); }
+#formalSchedules .formal-schedule-card-action { display:block; width:100%; min-height:32px; padding:5px 4px; border:0; border-radius:4px; font:inherit; font-weight:500; color:inherit; background:transparent; text-align:start; white-space:normal; overflow-wrap:anywhere; }
+#formalSchedules .formal-schedule-time-cells .formal-schedule-card-action { min-height:0; padding:0; }
+#formalSchedules .formal-schedule-card-action:not(:disabled):hover { background:var(--formal-soft,#f7fafc); color:var(--accent,#2563eb); }
+#formalSchedules .formal-schedule-card-action:focus-visible,
+#formalSchedules .formal-schedule-day-add:focus-visible { outline:2px solid var(--accent,#2563eb); outline-offset:-2px; }
+#formalSchedules[data-formal-schedule-can-create="true"] ul[data-formal-schedule-slot-day] { cursor:crosshair; }
+#formalSchedules[data-formal-schedule-can-create="true"] ul[data-formal-schedule-slot-day] > li { cursor:default; }
