@@ -68,8 +68,8 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
     const open=new Set(Array.from(list.querySelectorAll('details[data-formal-schedule-extra][open]')).map(node=>node.dataset.formalScheduleExtra));
     const oldFrame=list.querySelector('.formal-schedule-time-frame'),oldPeriod=observed&&scheduleDisplayPeriodV1(observed.preference,observed.date);
     const scroll=oldFrame&&observed?.scope===c.scope&&oldPeriod?.start===period?.start&&oldPeriod?.range===period?.range?{top:oldFrame.scrollTop,left:oldFrame.scrollLeft}:null;
-    for(const card of cards)if(card.dataset.formalTimeCell==='true'){
-      delete card.dataset.formalTimeCell;delete card.dataset.formalTimeContinues;card.style.removeProperty('grid-row');card.style.removeProperty('grid-column');card.removeAttribute('title');card.tabIndex=-1;
+    for(const card of cards)if(card.dataset.formalTimeCell==='true'||card.dataset.formalTimeCarryIn==='true'||card.dataset.formalTimeContinues==='true'){
+      delete card.dataset.formalTimeCell;delete card.dataset.formalTimeContinues;delete card.dataset.formalTimeCarryIn;card.style.removeProperty('grid-row');card.style.removeProperty('grid-column');card.removeAttribute('title');card.tabIndex=-1;
     }
     for(const card of cards){const button=card.querySelector(':scope > button[data-formal-schedule-edit]');if(button)card.textContent=button.textContent;}
     observed={scope:c.scope,board:c.board,saved,preference,date,valid,matched,filterValid:valid&&matches!==null,hasAssignees:Boolean(index?.assignees.length),hasCategories:Boolean(index?.categories.length)};controls.hidden=false;
@@ -102,14 +102,33 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
       const hours=document.createElement('div');hours.className='formal-schedule-time-hours';
       for(let hour=0;hour<24;hour++)hours.append(heading('span',String(hour).padStart(2,'0')+':00'));
       axis.append(hours);grid.append(axis);
+      // Only the first visible segment owns the original DOM card. Later
+      // segments reference the same authorized record and edit route.
+      const segmentNode=(entry,gridLayout)=>{
+        const canonical=byId.get(entry.id),card=entry.primary?canonical:document.createElement('li');
+        if(!entry.primary){
+          card.dataset.formalScheduleContinuationId=entry.id;
+          const text=canonical.textContent;
+          if(canonical.querySelector(':scope > button[data-formal-schedule-edit]')){
+            const button=heading('button',text);button.type='button';button.className='formal-schedule-card-action';button.dataset.formalScheduleEdit='true';button.setAttribute('aria-label','継続予定：'+text+' を編集');card.append(button);
+          }else card.textContent=text;
+        }
+        if(entry.carryIn)card.dataset.formalTimeCarryIn='true';if(entry.continues)card.dataset.formalTimeContinues='true';
+        if(gridLayout){
+          card.dataset.formalTimeCell='true';card.style.gridRow=(entry.startSlot+1)+' / '+(entry.endSlot+1);card.style.gridColumn=String(entry.lane+1);
+          card.tabIndex=card.querySelector('[data-formal-schedule-edit]')?-1:0;
+        }
+        if(gridLayout||entry.carryIn||entry.continues)card.title=(entry.carryIn?'前日から継続：':'')+canonical.textContent;
+        return card;
+      };
       for(const day of groups.days){
         const column=document.createElement('div');column.className='formal-schedule-time-day';column.style.setProperty('--formal-time-lanes',String(day.dense?1:day.lanes));
         if(day.date===date)column.dataset.formalScheduleToday='true';
         const weekday=new Date(day.date+'T00:00:00Z').getUTCDay(),label=heading('h5',day.date.slice(5).replace('-','/')+'（'+weekdays[weekday]+'）'+(day.date===date?' 今日':''));addDayButton(label,day.date);column.append(label);
-        if(day.dense){const note=heading('p','重複が多いため時刻順一覧');note.className='formal-schedule-dense-note';column.append(note);appendCards(column,day.ids);}
+        if(day.dense){const note=heading('p','重複が多いため時刻順一覧');note.className='formal-schedule-dense-note';const items=document.createElement('ul');items.className='formal-schedule-items';for(const entry of day.items)items.append(segmentNode(entry,false));column.append(note,items);}
         else{
           const cells=document.createElement('ul');cells.className='formal-schedule-time-cells';cells.dataset.formalScheduleSlotDay=day.date;
-          for(const entry of day.items){const card=byId.get(entry.id);card.dataset.formalTimeCell='true';if(entry.continues)card.dataset.formalTimeContinues='true';card.style.gridRow=(entry.startSlot+1)+' / '+(entry.endSlot+1);card.style.gridColumn=String(entry.lane+1);card.tabIndex=card.querySelector('[data-formal-schedule-edit]')?-1:0;card.title=card.textContent;cells.append(card);}
+          for(const entry of day.items)cells.append(segmentNode(entry,true));
           column.append(cells);
         }
         grid.append(column);
@@ -142,7 +161,7 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
     const last=new Date(Date.parse(period.end+'T00:00:00Z')-86400000).toISOString().slice(0,10);
     summary.textContent=period.start+(last===period.start?'':' ～ '+last)+' / '+groups.days.reduce((n,day)=>n+day.ids.length,0)+'件（日本時間）';
     const filterHint=Object.values(filter).some(Boolean)?'絞り込み中の表示です。非表示の予定を含む空き時間・重複の判断には使用できません。':'';
-    const notice=preference.mode==='timegrid'?'開始日で配置・30分枠。正確な日時は予定本文で確認してください。翌日に続く予定は開始日のカードに表示し、空き時間の判定には使用できません。':'';
+    const notice=preference.mode==='timegrid'?'日付をまたぐ予定は各日に継続表示します。30分枠は表示用で、正確な日時は予定本文で確認してください。件数は元の予定単位です。空き時間は保証しません。':'';
     const actionHint=writer(c)?'日付の＋から予定を作成、編集可能な予定を選択すると編集画面が開きます。'+(preference.mode==='timegrid'?'時間割の背景を選択するとその時刻で作成できます。':''):'';
     status.textContent=[message||(saved.status==='ok'?'':'表示設定を確認できません。今日の一覧を表示しています。'),notice,filterHint,actionHint].filter(Boolean).join(' ');syncControls();
   }
@@ -158,7 +177,7 @@ export function createFormalScheduleDisplayV1({document,window,ui,on,getContext,
     const target=event.target;
     if(!target||typeof target.closest!=='function'||!list.contains(target))return;
     const edit=target.closest('button[data-formal-schedule-edit]'),add=target.closest('button[data-formal-schedule-day-add]');
-    if(edit&&list.contains(edit)&&!edit.disabled){const card=edit.closest('[data-formal-schedule-id]');if(card&&list.contains(card))dispatch({kind:'edit',id:card.dataset.formalScheduleId});return;}
+    if(edit&&list.contains(edit)&&!edit.disabled){const card=edit.closest('[data-formal-schedule-id],[data-formal-schedule-continuation-id]');if(card&&list.contains(card))dispatch({kind:'edit',id:card.dataset.formalScheduleId??card.dataset.formalScheduleContinuationId});return;}
     if(add&&list.contains(add)&&!add.disabled){dispatch({kind:'create',date:add.dataset.formalScheduleDayAdd,slot:18});return;}
     if(target.matches('ul[data-formal-schedule-slot-day]')&&list.dataset.formalScheduleCanCreate==='true'){
       const rect=target.getBoundingClientRect(),y=event.clientY-rect.top;

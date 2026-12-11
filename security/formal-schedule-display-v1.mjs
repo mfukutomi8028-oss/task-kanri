@@ -27,39 +27,52 @@ function utcMs(value){
  const normalized=value.length===20?value.slice(0,-1)+'.000Z':value;
  return new Date(ms).toISOString()===normalized?ms:null;
 }
-export function groupScheduleDisplayV1(rows,p,today){
- const period=scheduleDisplayPeriodV1(p,today);if(!period||!Array.isArray(rows)||rows.length>500)return null;
- const byDay=new Map(),outside=[],unknown=[],seen=new Set(),ordered=[];
+// Validate and sort once for both start-date and interval-based presentations.
+function readScheduleDisplayRows(rows){
+ if(!Array.isArray(rows)||rows.length>500)return null;
+ const unknown=[],seen=new Set(),ordered=[];
  for(const row of rows){
    if(!row||!validId(row.id)||seen.has(row.id))return null;seen.add(row.id);
    const start=utcMs(row.startAt),end=utcMs(row.endAt),day=start===null?null:dayString(start+japanOffset);
    if(start===null||end===null||end<=start||!dateValue(day)){unknown.push(row.id);continue;}
-   ordered.push({id:row.id,start,day});
+   ordered.push({id:row.id,start,end,day});
  }
  ordered.sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
+ return {ordered,unknown};
+}
+export function groupScheduleDisplayV1(rows,p,today){
+ const period=scheduleDisplayPeriodV1(p,today),validated=readScheduleDisplayRows(rows);if(!period||!validated)return null;
+ const {ordered,unknown}=validated,byDay=new Map(),outside=[];
  for(const row of ordered){if(row.day<period.start||row.day>=period.end){outside.push(row.id);continue;}if(!byDay.has(row.day))byDay.set(row.day,[]);byDay.get(row.day).push(row.id);}
  const days=[];
  for(let i=0;i<period.days;i++){const date=dayString(Date.parse(period.start+'T00:00:00Z')+i*dayMs);if(p.mode!=='list'||byDay.has(date))days.push({date,ids:byDay.get(date)??[]});}
  return {days,outside,unknown};
 }
-// Thirty-minute display cells, rounded outward. Keep full exact timestamps on
-// the original cards. Dense days switch to a list rather than overlap content.
+// Half-open intervals [start,end) are clipped to each visible Japan day.
+// A record owns one primary card on its first visible day; later segments
+// are presentation references only. All segments compete for visual lanes.
 export function buildScheduleTimeGridV1(rows,p,today){
  if(p?.mode!=='timegrid')return null;
- const grouped=groupScheduleDisplayV1(rows,p,today);if(!grouped)return null;
- const byId=new Map(rows.map(row=>[row.id,row])),slotMs=30*60000;
- const days=grouped.days.map(day=>{
-   const midnight=Date.parse(day.date+'T00:00:00Z')-japanOffset,laneEnds=[];
-   const items=day.ids.map(id=>{
-     const row=byId.get(id),start=utcMs(row.startAt),end=utcMs(row.endAt);
-     const startSlot=Math.floor((start-midnight)/slotMs),endSlot=Math.min(48,Math.ceil((end-midnight)/slotMs));
+ const period=scheduleDisplayPeriodV1(p,today),validated=readScheduleDisplayRows(rows);if(!period||!validated)return null;
+ const {ordered,unknown}=validated,slotMs=30*60000;
+ const start=Date.parse(period.start+'T00:00:00Z')-japanOffset,end=Date.parse(period.end+'T00:00:00Z')-japanOffset;
+ const outside=[],active=[];
+ for(const row of ordered){if(row.start>=end||row.end<=start)outside.push(row.id);else active.push(row);}
+ const assigned=new Set(),days=[];
+ for(let i=0;i<period.days;i++){
+   const midnight=start+i*dayMs,next=midnight+dayMs,laneEnds=[],ids=[],items=[];
+   for(const row of active){
+     if(row.start>=next||row.end<=midnight)continue;
+     const startSlot=Math.floor((Math.max(row.start,midnight)-midnight)/slotMs),endSlot=Math.ceil((Math.min(row.end,next)-midnight)/slotMs);
      let lane=laneEnds.findIndex(until=>until<=startSlot);
      if(lane<0)lane=laneEnds.length;laneEnds[lane]=endSlot;
-     return {id,startSlot,endSlot,lane,continues:end>midnight+dayMs};
-   });
-   return {...day,items,lanes:Math.max(1,laneEnds.length),dense:laneEnds.length>4};
- });
- return {...grouped,days};
+     const primary=!assigned.has(row.id);
+     if(primary){assigned.add(row.id);ids.push(row.id);}
+     items.push({id:row.id,startSlot,endSlot,lane,continues:row.end>next,carryIn:row.start<midnight,primary});
+   }
+   days.push({date:dayString(midnight+japanOffset),ids,items,lanes:Math.max(1,laneEnds.length),dense:laneEnds.length>4});
+ }
+ return {days,outside,unknown};
 }
 export function scheduleDisplayKeyV1(scope){return scope?.status==='bound'&&['viewer','editor','admin'].includes(scope.role)&&scopeKey(scope.roomId)&&scopeKey(scope.uid)?'formal-schedule-display-v1:'+scope.roomId+':'+scope.uid:null;}
 function decode(stored,today){try{const p=JSON.parse(stored);return scheduleDisplayPeriodV1(p,today)?p:null;}catch{return null;}}

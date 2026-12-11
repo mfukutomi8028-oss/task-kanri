@@ -13,7 +13,7 @@ test('time-grid only supports today or rolling week and includes empty dates',()
 });
 test('Japan time, 30-minute cells and short durations preserve one card',()=>{
  const g=makeGrid([row('a','2026-12-10T23:14:00Z','2026-12-10T23:16:00Z')]);
- assert.deepEqual(g.days[0].items,[{id:'a',startSlot:16,endSlot:17,lane:0,continues:false}]);
+ assert.deepEqual(g.days[0].items,[{id:'a',startSlot:16,endSlot:17,lane:0,continues:false,carryIn:false,primary:true}]);
  assert.equal(g.days[0].lanes,1);
 });
 test('overlapping rounded cells use different lanes; adjacent cells reuse a lane',()=>{
@@ -22,8 +22,8 @@ test('overlapping rounded cells use different lanes; adjacent cells reuse a lane
 });
 test('midnight clipping, period-external and invalid records are explicit',()=>{
  const g=makeGrid([row('a','2026-12-11T14:59:00Z','2026-12-11T16:00:00Z'),row('b','2026-12-10T12:00:00Z','2026-12-11T01:00:00Z'),row('bad','2026-02-30T00:00:00Z','2026-03-01T00:00:00Z')],day);
- assert.deepEqual(g.days[0].items,[{id:'a',startSlot:47,endSlot:48,lane:0,continues:true}]);
- assert.deepEqual(g.outside,['b']);assert.deepEqual(g.unknown,['bad']);
+ assert.deepEqual(g.days[0].items,[{id:'b',startSlot:0,endSlot:20,lane:0,continues:false,carryIn:true,primary:true},{id:'a',startSlot:47,endSlot:48,lane:0,continues:true,carryIn:false,primary:true}]);
+ assert.deepEqual(g.outside,[]);assert.deepEqual(g.unknown,['bad']);
 });
 test('crowded dates fall back to a complete chronological list, not hidden cards',()=>{
  const rows=Array.from({length:5},(_,i)=>row('id'+i,'2026-12-11T01:00:00Z','2026-12-11T02:00:00Z'));

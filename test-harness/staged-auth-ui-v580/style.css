@@ -317,7 +317,9 @@ footer { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: 
 .formal-schedule-time-cells { display:grid; grid-template-columns:repeat(var(--formal-time-lanes,1),minmax(0,1fr)); grid-template-rows:repeat(48,var(--formal-time-slot)); list-style:none; margin:0; padding:0; background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(2*var(--formal-time-slot) - 1px),var(--line,#cbd5e1) calc(2*var(--formal-time-slot) - 1px),var(--line,#cbd5e1) calc(2*var(--formal-time-slot))); }
 #formalSchedules .formal-schedule-time-cells > li { box-sizing:border-box; min-height:0; min-width:0; margin:1px 2px; padding:3px 5px; font-size:11px; overflow:auto; overflow-wrap:anywhere; border:1px solid var(--line,#cbd5e1); border-inline-start:3px solid var(--accent,#2563eb); border-radius:4px; background:var(--paper,#fff); }
 #formalSchedules .formal-schedule-time-cells > li:focus-visible { outline:2px solid var(--accent,#2563eb); outline-offset:-2px; }
-.formal-schedule-time-cells > [data-formal-time-continues="true"]::after { content:" \2192"; font-weight:bold; }
+#formalSchedules [data-formal-time-continues="true"]::after { content:" \2192"; font-weight:bold; }
+#formalSchedules [data-formal-time-carry-in="true"]::before { content:"\2190  "; font-weight:bold; }
+#formalSchedules .formal-schedule-time-cells > [data-formal-schedule-continuation-id] { border-inline-start-style:dashed; }
 .formal-schedule-dense-note { font-size:11px; color:var(--muted,#64748b); padding:4px 6px; }
 
 /* Native buttons reuse existing card content and preserve keyboard editing. */
