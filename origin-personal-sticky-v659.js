@@ -138,7 +138,7 @@
     }
     let disposed = false;
     let data = [];
-    let ownerUid = '', ownerRoom = '', state = 'locked', ownerGeneration = 0;
+    let ownerUid = '', ownerRoom = '', state = 'locked', ownerGeneration = 0, readOnly = false;
     let query = '', colorFilter = 'all', indexOpen = false, allView = false, boardScale = 1, activePage = 1, composing = false, collapsedIds = new Set(), saving = new Map(), timers = new Map(), drafts = new Map(), activeMovement = null;
     const pendingWrites=new Set();
     const contentSaves=new Map();
@@ -161,6 +161,8 @@
     function savePage(){service?.saveActivePage?.(activePage);}
     const badge = msg => { if (typeof onStatus === 'function') onStatus(msg); };
     const isReady = () => state === 'ready' && ownerUid && ownerRoom && service && !disposed;
+    const isWritable = () => !readOnly && isReady();
+    const readyLabel = () => (readOnly?'閲覧専用 · ':'')+'P'+activePage+' · '+pageNotes().length+'枚 / 全'+data.length+'枚';
 
     function createElement(tag, className, text) {
       const node = document.createElement(tag);
@@ -188,7 +190,7 @@
     }
     async function commit(id, field, values, expectedRevision) {
       const note = noteFromId(id);
-      if (!note || !isReady()) return {ok:false,error:'unavailable'};
+      if (!note || !isWritable()) return {ok:false,error:'unavailable'};
       const committingGeneration=ownerGeneration;
       statusMessage(id, '保存中…');
       const token=Symbol('sticky-write');
@@ -205,7 +207,7 @@
       } finally {
         pendingWrites.delete(token);
       }
-      if (disposed || !isReady() || ownerGeneration!==committingGeneration) return result;
+      if (disposed || !isWritable() || ownerGeneration!==committingGeneration) return result;
       if(result.ok&&result.note&&result.note.ownerUid===ownerUid&&result.note.roomId===ownerRoom){
         const current=noteFromId(id);
         if(current&&result.note[field]?.revision>current[field]?.revision)
@@ -323,14 +325,27 @@
       textarea.value=draft.text;
       textarea.spellcheck=false;
       const body=createElement('div','sticky-origin-note-body');
-      body.append(textarea);
-      const instance=noteEditor.attach(textarea,{toolbar:false,format:draft.format,onChange(next){
-        if(disposed)return;
-        const count=card.querySelector('.sticky-origin-char-count');
-        if(count)count.textContent=next.text.length+'/2000';
-        schedule(note.id,{...next,session:draft.session});
-      }});
-      boardEditors.set(card,instance);
+      if(readOnly){
+        // Preserve validated formatting without attaching an editable surface.
+        const preview=createElement('div','origin-note-editable');
+        preview.dataset.originNoteSurface='light';
+        preview.setAttribute('role','textbox');
+        preview.setAttribute('aria-readonly','true');
+        preview.setAttribute('aria-multiline','true');
+        preview.setAttribute('aria-label',textarea.getAttribute('aria-label'));
+        preview.tabIndex=0;
+        noteEditor.renderInto(preview,draft.text,draft.format);
+        body.append(preview);
+      }else{
+        body.append(textarea);
+        const instance=noteEditor.attach(textarea,{toolbar:false,format:draft.format,onChange(next){
+          if(disposed)return;
+          const count=card.querySelector('.sticky-origin-char-count');
+          if(count)count.textContent=next.text.length+'/2000';
+          schedule(note.id,{...next,session:draft.session});
+        }});
+        boardEditors.set(card,instance);
+      }
       const colors=createElement('div','sticky-origin-palette');
       colors.hidden=true;colors.id='stickyPalette-'+note.id;
       colors.setAttribute('role','group');colors.setAttribute('aria-label','付箋の色');
@@ -365,6 +380,10 @@
       resize.setAttribute('aria-label','ドラッグで付箋の大きさを変更');
       // Resize handle occupies its own footer grid cell; never overlays the counter.
       foot.append(colorToggle,remove,spacer,pageMove,createElement('span','sticky-origin-char-count',textarea.value.length+'/2000'),resize);
+      if(readOnly){
+        for(const control of [grip,front,back,focus,colorToggle,remove,pageMove,resize,
+          ...mobileActions.querySelectorAll('button'),...colors.querySelectorAll('button')])control.disabled=true;
+      }
       card.append(top,colors,body,feedback,foot);
       return card;
     }
@@ -374,7 +393,7 @@
       editor?.instance?.destroy();
     }
     function openExpandedEditor(note) {
-      if(!note||!isReady()||expandedEditor)return;
+      if(!note||!isWritable()||expandedEditor)return;
       const dialog=createElement('dialog','sticky-origin-editor');
       dialog.style.setProperty('--sticky-paper',colorHex[note.appearance.color]||colorHex.lemon);
       dialog.setAttribute('aria-label','付箋の拡大編集');
@@ -504,7 +523,7 @@
         refreshStickyCards(panel.querySelector('.sticky-origin-canvas'));
         if(focusedToolbar)populateStickyIndex(panel.querySelector('[data-sticky-index]'));
         const label=panel.querySelector('.sticky-origin-state');
-        if(label)label.textContent='P'+activePage+' · '+pageNotes().length+'枚 / 全'+data.length+'枚';
+        if(label)label.textContent=readyLabel();
         return;
       }
       // Preserve the viewport when Firebase-driven redraw removes the scrollable canvas.
@@ -559,15 +578,15 @@
         }
       });
       const add=button('＋ 付箋を追加','sticky-add');
-      add.disabled=!isReady();
+      add.disabled=!isWritable();
       add.addEventListener('click',async()=>{
-        if (!isReady()) return;
+        if (!isWritable()) return;
         const result=await service.dispatch({type:'sticky.create',ownerUid,ownerRoom,page:activePage});
         if (!result.ok) {badge('付箋を作成できませんでした');return;}
         const newId=result.id;
         requestAnimationFrame(()=>panel.querySelector('[data-sticky-text="'+newId+'"]')?.focus());
       });
-      const label=createElement('span','sticky-origin-state',state==='ready' ? 'P'+activePage+' · '+pageNotes().length+'枚 / 全'+data.length+'枚' :
+      const label=createElement('span','sticky-origin-state',state==='ready' ? readyLabel() :
         state==='loading' ? '読み込み中…' : '付箋データを利用できません');
       const pages=createElement('div','sticky-origin-pages');
       pages.setAttribute('role','group');pages.setAttribute('aria-label','付箋ページ');
@@ -616,9 +635,11 @@
       unsubscribe = service.subscribe(next => {
         if (disposed) return;
         const changedIdentity=next.ownerUid!==ownerUid||next.ownerRoom!==ownerRoom;
+        const changedPolicy=readOnly!==(next.readOnly===true);
+        readOnly=next.readOnly===true;
         ownerUid=next.ownerUid;ownerRoom=next.ownerRoom;state=next.status;data=next.notes||[];
         if(changedIdentity){activePage=readPage();collapsedIds=new Set(service.readCollapsedNotes?.()||[]);}
-        if(changedIdentity||state!=='ready'){
+        if(changedIdentity||changedPolicy||state!=='ready'){
           ownerGeneration++;
           for(const timer of timers.values())clearTimeout(timer);
           timers.clear();drafts.clear();saving.clear();activeMovement=null;composing=false;
@@ -636,6 +657,7 @@
       if(e.target.matches('[data-sticky-text]'))composing=false;
     });
     function schedule(id,draft) {
+      if(!isWritable())return;
       drafts.set(id,draft);
       clearTimeout(timers.get(id));
       timers.set(id,setTimeout(()=>flushContent(id),700));
@@ -645,12 +667,13 @@
       if(!timers.has(id))return;
       clearTimeout(timers.get(id));timers.delete(id);
       const draft=drafts.get(id);
-      if(draft!==undefined&&isReady())void saveContent(id,draft);
+      if(draft!==undefined&&isWritable())void saveContent(id,draft);
     }
     panel.addEventListener('focusout',e=>{
       if(e.target.matches('[data-sticky-text]'))flushContent(e.target.dataset.stickyText);
     });
     panel.addEventListener('click',async e=>{
+      if(readOnly&&e.target.closest('[data-sticky-front],[data-sticky-back],[data-sticky-order],[data-sticky-color-toggle],[data-sticky-color],[data-sticky-delete],[data-sticky-expand]'))return;
       if(!e.target.closest('[data-sticky-color-toggle],.sticky-origin-palette')){
         panel.querySelectorAll('.sticky-origin-palette').forEach(menu=>{menu.hidden=true;});
         panel.querySelectorAll('[data-sticky-color-toggle]').forEach(toggle=>toggle.setAttribute('aria-expanded','false'));
@@ -693,7 +716,7 @@
         let zIndex=note.layout.zIndex;
         if(!window.matchMedia('(max-width:767px)').matches){
           const maxZ=Math.max(0,...pageNotes().map(item=>item.layout.zIndex));
-          if(zIndex<maxZ&&maxZ<1000000000){
+          if(!readOnly&&zIndex<maxZ&&maxZ<1000000000){
             const moved=await commit(note.id,'layout',{zIndex:maxZ+1});
             if(moved.ok)zIndex=maxZ+1;
             else badge('付箋を前面に出せませんでした。最新の状態を確認してください。');
@@ -703,7 +726,7 @@
         if(card){
           card.style.zIndex=String(zIndex);
           card.scrollIntoView({block:'nearest',inline:'nearest'});
-          card.querySelector('.sticky-origin-grip')?.focus({preventScroll:true});
+          card.querySelector(readOnly?'[aria-readonly="true"]':'.sticky-origin-grip')?.focus({preventScroll:true});
         }
         return;
       }
@@ -781,7 +804,7 @@
     });
     panel.addEventListener('change',async e=>{
       const select=e.target.closest('[data-sticky-page-move]');
-      if(!select||!isReady())return;
+      if(!select||!isWritable())return;
       const note=noteFromId(select.dataset.stickyPageMove);
       if(!note)return;
       const page=Number(select.value);
@@ -792,7 +815,7 @@
     });
     panel.addEventListener('pointerdown',e=>{
       const target=e.target.closest('[data-sticky-move],[data-sticky-resize]');
-      if(!target||!isReady()||matchMedia('(max-width:767px)').matches)return;
+      if(!target||!isWritable()||matchMedia('(max-width:767px)').matches)return;
       const id=target.dataset.stickyMove||target.dataset.stickyResize,note=noteFromId(id);
       if(!note)return;
       const card=target.closest('.sticky-origin-card');
@@ -852,7 +875,7 @@
       const grip=e.target.closest('[data-sticky-move]');
       if(!grip||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
       const note=noteFromId(grip.dataset.stickyMove);
-      if(!note||!isReady())return;
+      if(!note||!isWritable())return;
       e.preventDefault();
       const amount=e.shiftKey?20:10;
       const values={x:Math.max(0,Math.min(1400-note.layout.width,note.layout.x+(e.key==='ArrowLeft'?-amount:e.key==='ArrowRight'?amount:0))),

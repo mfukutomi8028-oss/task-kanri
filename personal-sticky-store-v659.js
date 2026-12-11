@@ -31,9 +31,11 @@ export function userKeyFromDisplayName(value) {
  * construction and setContext; absent/revoked/different scope locks that store.
  * Legacy mode remains only for the current unsigned board until cutover.
  */
-export function createBoardPersonalStickyStore({roomId,storage=null,accountScope,readScope}={}) {
+export function createBoardPersonalStickyStore({roomId,storage=null,accountScope,readScope,readOnly=false}={}) {
   if(!isStickyRoomId(roomId))throw new TypeError('Valid board room required');
   const authenticated=accountScope!==undefined;
+  // Read-only is an explicit board-owner policy, never a Rules permission.
+  const readOnlyMode=authenticated&&readOnly===true;
   const validAccount=scope=>scope?.status==='bound'&&scope.roomId===roomId&&
     isStickyId(scope.uid)&&!['__proto__','constructor','prototype'].includes(scope.uid)&&
     ['viewer','editor','admin'].includes(scope.role);
@@ -56,6 +58,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     return Object.freeze({
     status,ownerUid:selectedKey,ownerRoom:roomId,storageMode,
     ...(authenticated?{identityMode:'authenticated'}:{}),
+    ...(readOnlyMode?{readOnly:true}:{}),
     notes:Object.freeze(Object.values(notes).filter(isStickyNote).map(note=>structuredClone(note)))
     });
   };
@@ -153,8 +156,11 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
   };
   function setContext({user='',mode:nextMode='initializing',database:nextDatabase=null,firebase=null,accountScope:currentAccount}={}) {
     if(!live())return;
+    // The formal preview can read while the global write gate is closed.
+    // Canonicalize the two readable modes to avoid resubscribing on promotion.
+    if(readOnlyMode&&nextMode==='remote-loading')nextMode='remote-online';
     const validRemote=nextMode==='remote-online' && nextDatabase
-      && firebase && ['ref','onValue','runTransaction'].every(name=>typeof firebase[name]==='function');
+      && firebase && (readOnlyMode?['ref','onValue']:['ref','onValue','runTransaction']).every(name=>typeof firebase[name]==='function');
     const key=authenticated
       ?(validRemote&&validAccount(currentAccount)&&currentAccount.uid===accountUid&&(!readScope||currentAccount===accountScope)?accountUid:'')
       :userKeyFromDisplayName(user);
@@ -208,6 +214,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     if(!live() || status!=='ready'
       || command.ownerUid!==selectedKey || command.ownerRoom!==roomId)
       return {ok:false,error:'unavailable'};
+    if(readOnlyMode)return {ok:false,error:'write-not-available'};
     const kind=String(command.type||'');
     if(!COMMANDS.has(kind))return {ok:false,error:'unsupported-command'};
     if(kind==='sticky.create'&&Object.keys(notes).length>=200)return {ok:false,error:'limit-reached'};
