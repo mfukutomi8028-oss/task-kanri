@@ -21,12 +21,11 @@ window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://
 // Ver.241: CSSは宣言順を保ったまま並列読込し、JSは依存順を守って逐次読込する。
 // version表示はrelease manifestを唯一の値ソースとして、通常起動・復帰時ともこのloaderが同期する。
 // desktop起動後に860px以下へ遷移した場合も、conditional mobile scriptを既存loaderから一度だけ補完する。
-(function loadStableWorkBoard() {
+window.WorkBoardStartAssetsV1 = function loadStableWorkBoard() {
   const VERSION = window.WORK_BOARD_RELEASE?.version;
   const INVENTORY = window.WORK_BOARD_RELEASE;
   if (!/^(?:0|[1-9]\d*)$/.test(String(VERSION || ''))) {
-    console.error('Work board release manifest is unavailable.');
-    return;
+    throw new Error('Work board release manifest is unavailable.');
   }
   const MOBILE_QUERY = "(max-width: 860px)";
   const mobileMedia = window.matchMedia(MOBILE_QUERY);
@@ -271,12 +270,7 @@ window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://
     attributes: true, attributeFilter: ['data-wb-display']
   });
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-  } else {
-    start();
-  }
-
   window.addEventListener("pageshow", setVersion);
   window.addEventListener("focus", setVersion);
-})();
+  return start();
+};

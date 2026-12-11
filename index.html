@@ -19,6 +19,7 @@
   <script src="release-manifest.js?v=683"></script>
   <script src="config.js?v=683"></script>
   <link rel="modulepreload" href="board-firebase-connection-v1.mjs?v=683" />
+  <link rel="modulepreload" href="board-startup-v1.mjs?v=683" />
   <style>
     @media (max-width: 860px) {
       .hero {
@@ -828,6 +829,24 @@
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <!-- Keep an updated Origin editor and its sticky writer on the same cached release. -->
   <script type="importmap">{"imports":{"./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=683","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=683","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=683","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=683","./origin-messaging-live.js":"./origin-messaging-live.js?v=683","./origin-messaging.js":"./origin-messaging.js?v=683","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=683","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=683","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=683","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=683","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=683","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=683","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=683","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=683","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=683","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=683","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=683","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=683","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=683","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=683","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=683","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=683","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=683","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=683","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=683"}}</script>
-  <script type="module" src="app.js?v=683"></script>
+  <link rel="modulepreload" href="app.js?v=683" />
+  <script type="module">
+    import { createBoardStartupV1 } from './board-startup-v1.mjs?v=683';
+    const start = createBoardStartupV1({
+      prepare: () => window.WorkBoardStartup.prepare(),
+      startAssets: () => window.WorkBoardStartAssetsV1(),
+      loadCore: () => import('./app.js?v=683')
+    });
+    // Development checkpoint: retain the existing entry behavior until the
+    // actual Auth, data scope and storage boundary are ready. Do not deploy
+    // this candidate as a login-protected release.
+    start().catch(error => {
+      console.error('Work board startup failed', error);
+      const message = document.getElementById('wbBootMessage');
+      if (message) message.textContent = '起動に失敗しました。再読み込みしてください。';
+      const retry = document.getElementById('wbBootRetry');
+      if (retry) retry.hidden = false;
+    });
+  </script>
 </body>
 </html>
