@@ -1,6 +1,9 @@
 // Ver.254 inbox event generation. Directed notifications keep deterministic ids and failed fallback deliveries survive reconnect/reload without cross-tab aggregate overwrites.
 (function installInboxEventsV183(){
   const W=window.WorkBoardWorkflowV152;if(!W)return;
+  // Formal delivery must use UID-bound authoritative events, not the old
+  // display-name observer, room-wide localStorage queue or polling fallback.
+  if(typeof window.WorkBoardStorageV1?.readScope==='function')return;
   let previous=null,pollTimer=0,flushPromise=null,remoteReady=false;
   const legacyPendingStorageKey=`work-board-inbox-pending-v253:${W.ROOM_ID}`;
   const pendingStoragePrefix=`work-board-inbox-pending-v254:${W.ROOM_ID}:`;
