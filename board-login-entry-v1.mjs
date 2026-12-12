@@ -66,7 +66,7 @@ async function initialize({win,connect,loadAuth,loadCore}){
     const user=currentUser(),anonymous=user?.isAnonymous===true;
     const showLogin=!retired&&state==='signed-out'&&user===null;
     const showVerify=!retired&&state==='email-unverified';
-    const showSession=!retired&&Boolean(user)&&!['checking','starting','bound'].includes(state);
+    const showSession=Boolean(user)&&(retired||!['checking','starting','bound'].includes(state));
     nodes.wbBootMessage.textContent=feedback||messages[state]||'ログイン状態を再確認してください。';
     nodes.wbNativeLoginForm.hidden=!showLogin;
     nodes.wbNativeVerifyPanel.hidden=!showVerify;
@@ -93,7 +93,7 @@ async function initialize({win,connect,loadAuth,loadCore}){
     finally{busy=false;paint();}
   }
   async function signOut(method){
-    if(busy||retired||!gate)return;
+    if(busy||!gate)return;
     busy=true;paint();
     try{
       await gate.actions[method]();

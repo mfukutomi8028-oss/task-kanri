@@ -37,7 +37,7 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
     const waitVisible=selector=>page.locator(selector).waitFor({state:'visible',timeout:60000});
     async function login(user){
       await waitVisible('#wbNativeLoginForm');assert.equal(await page.evaluate(()=>Object.hasOwn(window,'WorkBoardStorageV1')),false);
-      await page.selectOption('#wbNativeEmail',user.email);await page.fill('#wbNativePassword',user.password);await page.click('#wbNativeSignIn');await waitVisible('#wbNativeLogout');
+      await page.fill('#wbNativeEmail',user.email);await page.fill('#wbNativePassword',user.password);await page.click('#wbNativeSignIn');await waitVisible('#wbNativeSignOut');
       await page.waitForFunction(({room,uid})=>{
         const store=window.WorkBoardStorageV1;if(store?.readScope()?.uid!==uid)return false;
         const data=JSON.parse(store.getItem('system-task-todos:'+room)||'[]');return Array.isArray(data)&&data.some(row=>row.id==='todo-'+uid);
@@ -47,11 +47,13 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
       await page.waitForFunction(()=>window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:60000});
     }
     await page.goto(server.url);await login(users[0]);
-    await page.click('#wbNativeLogout');await waitVisible('#wbNativeLoginForm');await login(users[1]);
-    await db.ref(paths[0]+'/demo-viewer/approved').set(false);await waitVisible('#wbNativeClearSession');
+    await page.click('#wbNativeSignOut');await waitVisible('#wbNativeLoginForm');await login(users[1]);
+    await db.ref(paths[0]+'/demo-viewer/approved').set(false);await waitVisible('#wbNativeSignOutPending');
     assert.equal(await page.evaluate(()=>window.WorkBoardStorageV1.readScope()),null);
     assert.equal(await page.evaluate(room=>window.WorkBoardStorageV1.getItem('system-task-todos:'+room),ROOM),null);
-    assert.equal(await page.locator('#wbNativeLogout').isVisible(),false);assert.deepEqual(unexpected,[]);
+    assert.equal(await page.locator('#wbNativeSignOut').isVisible(),false);assert.equal(await page.locator('#wbNativeSignOutPending').isVisible(),true);assert.equal(await page.locator('#wbNativeSignOutAnonymous').isVisible(),false);
+    await page.click('#wbNativeSignOutPending');await waitVisible('#wbNativeLoginForm');
+    assert.equal(await page.evaluate(()=>Object.hasOwn(window,'WorkBoardStorageV1')),false);assert.deepEqual(unexpected,[]);
   }finally{
     await browser?.close();await server?.close();
     if(seeded)await db.ref().update(Object.fromEntries(paths.map(p=>[p,null])));

@@ -618,3 +618,13 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Static syntax parsing passed for the new service, CLI, service tests, CLI tests and Emulator integration script. Pure service/CLI spot checks passed for grant, last-admin protection, revoke/reactivate, dry-run and target separation.
 - The actual Node test files and Firebase Emulator integration have not been executed. No production Auth user, RTDB membership, Rules, deployed function or main branch was changed.
 - The administration tool deliberately does not delete Auth accounts or membership rows, change display names, generate a new messaging personId, send credentials, or provide a public browser admin route. Those actions require separate identity and data-lifecycle decisions.
+
+
+## Task 2/3 checkpoint — post-revocation logout and preview harness alignment (2026-12-12 JST)
+
+- The authenticated board now keeps an explicit sign-out action available when the user's room approval or session is revoked and the scoped board cache has already been retired. This avoids forcing the user to reload merely to sign out; anonymous legacy sessions still use a distinct explicit action.
+- Aligned the isolated preview entry with the production login controls. It now distinguishes formal-account sign-out from legacy anonymous-session retirement, shows the matching control after access revocation, and supports email-verification resend/refresh in the demo.
+- Updated the browser smoke test and preview HTML contract to use the current control IDs and input semantics. Added focused cases for revoked-user sign-out, legacy anonymous sign-out, verification refresh and locked-state behavior.
+- Static syntax parsing passed for the changed production entry and all affected preview/test modules. The actual Node test files and Firebase Emulator/browser smoke tests were not executed. A local repository clone could not be obtained because the execution environment could not resolve github.com; no GitHub Actions or CI was dispatched.
+- No production Firebase data, Auth users, Rules, main branch, or deployed assets were changed. Formal release remains NO_GO.
+

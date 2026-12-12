@@ -21,7 +21,9 @@ export function buildNativeLoginPreviewHtml(source){
   if(typeof source!=='string')throw Error('Board HTML required');
   let html=replaceOnce(source.replace(/\r\n/g,'\n'),'<title>業務管理ボード</title>','<title>業務管理ボード | 隔離ログイン検証</title><meta name="robots" content="noindex,nofollow,noarchive">');
   const required=['wbBootMessage','wbBootRetry','wbNativeLoginForm','wbNativeEmail','wbNativePassword',
-    'wbNativeRemember','wbNativeSignIn','wbNativeSignOutAnonymous','wbNativeSignOut'];
+    'wbNativeRemember','wbNativeSignIn','wbNativeResetPassword','wbNativeVerifyPanel','wbNativeSendVerification',
+    'wbNativeRefreshVerification','wbNativeSessionActions','wbNativeSignOutPending','wbNativeSignOutAnonymous',
+    'wbNativeAnonymousNote','wbNativeSignOut'];
   if(required.some(id=>!html.includes('id="'+id+'"')))throw Error('Production login controls are incomplete');
   if(html.includes('rel="modulepreload" href="app.js'))throw Error('Unauthenticated core preload is not allowed');
   html=replaceOnce(html,'<link rel="modulepreload" href="board-login-entry-v1.mjs?v=683" />','');

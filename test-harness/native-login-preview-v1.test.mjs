@@ -5,20 +5,21 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as preview from './native-login-preview-server-v1.mjs';
 const env={GCLOUD_PROJECT:'demo-task-kanri-native-login',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9097',FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9017'};
-const html=\`<!doctype html><html><head><title>業務管理ボード</title><script src="config.js?v=683"></script></head><body>
+const html=`<!doctype html><html><head><title>業務管理ボード</title><script src="config.js?v=683"></script></head><body>
 <div id="wbBootScreen"><p id="wbBootMessage">Loading</p>
-<form id="wbNativeLoginForm"><input id="wbNativeEmail"><input id="wbNativePassword"><input id="wbNativeRemember" type="checkbox"><button id="wbNativeSignIn">Login</button></form>
-<div id="wbNativeVerifyPanel"></div><div id="wbNativeSessionActions"><button id="wbNativeSignOutAnonymous"></button></div>
+<form id="wbNativeLoginForm"><input id="wbNativeEmail"><input id="wbNativePassword"><input id="wbNativeRemember" type="checkbox"><button id="wbNativeSignIn">Login</button><button id="wbNativeResetPassword" type="button">Reset</button></form>
+<div id="wbNativeVerifyPanel"><button id="wbNativeSendVerification"></button><button id="wbNativeRefreshVerification"></button></div>
+<div id="wbNativeSessionActions"><p id="wbNativeAnonymousNote" hidden></p><button id="wbNativeSignOutPending"></button><button id="wbNativeSignOutAnonymous"></button></div>
 <button id="wbNativeSignOut"></button><button id="wbBootRetry" type="button" hidden>Reload</button></div>
 <div class="app-shell">Existing board</div><link rel="modulepreload" href="board-login-entry-v1.mjs?v=683" />
   <script type="module">
     import('./board-login-entry-v1.mjs?v=683').then(({startBoardLoginEntryV1})=>startBoardLoginEntryV1()).catch(error => {});
   </script>
-</body></html>\`;
-const config=\`window.firebaseConfig={databaseURL:'https://production.invalid/'};
+</body></html>`;
+const config=`window.firebaseConfig={databaseURL:'https://production.invalid/'};
 window.WORK_BOARD_MESSAGING={enabled:true,endpoint:'https://production.invalid/'};
 // Ver.241: existing loader
-window.WorkBoardStartAssetsV1=function loadStableWorkBoard() {};\`;
+window.WorkBoardStartAssetsV1=function loadStableWorkBoard() {};`;
 const method=name=>{assert.equal(typeof preview[name],'function',name+' missing');return preview[name];};
 test('only exact dedicated demo emulator environment is accepted',()=>{
   const check=method('requireNativeLoginPreviewEnvironment');assert.doesNotThrow(()=>check(env));
@@ -27,7 +28,7 @@ test('only exact dedicated demo emulator environment is accepted',()=>{
 test('HTML retains the existing board and replaces only the authenticated entry',()=>{
   const result=method('buildNativeLoginPreviewHtml')(html);
   assert.ok(result.includes('Existing board'));assert.ok(result.includes('id="wbNativeLoginForm"'));assert.ok(result.includes('native-login-preview-entry-v1.mjs'));
-  assert.ok(result.includes('id="wbNativeSignOut"'));assert.ok(result.includes('id="wbNativeSignOutAnonymous"'));
+  assert.ok(result.includes('id="wbNativeSignOut"'));assert.ok(result.includes('id="wbNativeSignOutPending"'));assert.ok(result.includes('id="wbNativeSignOutAnonymous"'));assert.ok(result.includes('id="wbNativeAnonymousNote"'));
   assert.ok(!result.includes('startBoardLoginEntryV1'));assert.ok(!result.includes('rel="modulepreload" href="app.js'));
   for(const bad of [html.replace('id="wbBootRetry"','id="other"'),html.replace('startBoardLoginEntryV1','unknownEntry'),html+html])assert.throws(()=>preview.buildNativeLoginPreviewHtml(bad));
 });

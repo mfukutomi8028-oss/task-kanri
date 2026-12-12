@@ -93,3 +93,27 @@ test('production login entry keeps the existing board dormant until Auth and roo
   assert.equal(f.reloads,1);
   assert.equal(gate.readScope(),null);
 });
+test('a revoked user can still explicitly log out after the board cache is retired',async()=>{
+  const f=fixture(),gate=await startBoardLoginEntryV1({
+    win:f.win,connect:async()=>({app:f.app,db:f.database,sdk:f.sdk}),
+    loadAuth:async()=>f.authSdk,loadCore:async()=>{f.calls.push(['core']);}
+  });
+  await tick();
+  f.nodes.wbNativeEmail.value='alice@example.invalid';
+  f.nodes.wbNativePassword.value='synthetic-password';
+  await f.nodes.wbNativeLoginForm.fire('submit',{preventDefault(){}});
+  await tick();
+  f.approve({approved:true,role:'editor',displayName:'Alice'});
+  await tick();await tick();
+  f.approve({approved:false,role:'editor',displayName:'Alice'});
+  await tick();
+  assert.equal(gate.readScope(),null);
+  assert.equal(f.nodes.wbNativeSessionActions.hidden,false);
+  assert.equal(f.nodes.wbNativeSignOutPending.hidden,false);
+  assert.equal(f.nodes.wbNativeSignOutAnonymous.hidden,true);
+  assert.equal(f.nodes.wbNativeSignOut.hidden,true);
+  await f.nodes.wbNativeSignOutPending.fire('click');
+  await tick();
+  assert.equal(f.reloads,1);
+});
+
