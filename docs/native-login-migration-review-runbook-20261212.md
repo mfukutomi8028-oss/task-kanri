@@ -224,10 +224,10 @@ PCブラウザーで合成アカウントのログイン、承認済み画面の
 
 ### Playwrightブラウザーの初回準備
 
-ブラウザーsmoke testは `chromium.launch({headless:true})` を使用する。Playwright 1.55は通常のChromiumとheadless shellを別の実行ファイルとして管理するため、開発PCでheadless shellを一度だけインストールする。
+ブラウザーsmoke testはPlaywrightのChromium new headless mode（`channel:'chromium'`）を使用する。これは通常のChromium実行ファイルを利用し、別配布のheadless shellを必要としない。既に通常のChromiumを導入済みなら再インストールは不要。未導入の場合のみ次を実行する。
 
 ~~~powershell
-npx playwright install --only-shell chromium
+npx playwright install chromium
 ~~~
 
 これはPlaywrightが利用するローカルのテスト用ブラウザーを取得する操作であり、Firebase本番環境や業務データには接続しない。インストール後に `npm run test:native-login:browser` を実行する。ブラウザーが未導入の場合はsmoke testを合格扱いにしない。
