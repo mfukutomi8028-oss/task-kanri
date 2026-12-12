@@ -82,19 +82,19 @@ export async function mountNativeLoginPreview({win=globalThis.window,connect=con
     if(!address){paint('先にデモアカウントのメールアドレスを入力してください。');return;}
     void run(()=>startup.actions.resetPassword(address),'パスワード再設定メールを送信しました。','パスワード再設定を実行できませんでした。');
   });
-  sendVerification.addEventListener('click',()=>void run(
+  sendVerification.addEventListener('click',()=>run(
     ()=>startup.actions.sendVerificationEmail(),
     sent=>sent?'確認メールを送信しました。':'このアカウントは既に確認済みです。',
     '確認メールを送信できませんでした。'
   ));
-  refreshVerification.addEventListener('click',()=>void run(
+  refreshVerification.addEventListener('click',()=>run(
     ()=>startup.actions.refreshVerification(),
     verified=>verified?'メール確認を認識しました。':'まだメール確認を認識できません。',
     '確認状態を更新できませんでした。'
   ));
-  pendingSignOut.addEventListener('click',()=>void signOut('signOut'));
-  anonymousSignOut.addEventListener('click',()=>void signOut('signOutAnonymous'));
-  logout.addEventListener('click',()=>void signOut('signOut'));
+  pendingSignOut.addEventListener('click',()=>signOut('signOut'));
+  anonymousSignOut.addEventListener('click',()=>signOut('signOutAnonymous'));
+  logout.addEventListener('click',()=>signOut('signOut'));
   paint();
   return startup;
 }
