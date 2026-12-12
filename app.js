@@ -2216,7 +2216,7 @@ function finishScopedTodoPromotionRecovery(context, result) {
   toast('タスク化の保存を確認しました。確認中の追加入力は未保存です。画面を閉じ、保存済みのタスクを開いて編集してください。');
 }
 
-async function persistScopedTodoPromotion(task, context) {
+async function persistScopedTodoPromotion(task, context, startIntent) {
   const failure = error => ({ ok: false, error, affectedPaths: [] });
   if (!canWriteScopedTodoPromotion()) return failure('write-not-available');
   if (!context || state.todoPromotionContext !== context) return failure('revision-or-relation-mismatch');
@@ -2226,22 +2226,32 @@ async function persistScopedTodoPromotion(task, context) {
     return executeWrite('todo-promote', todoId, () => confirmScopedTodoPromotionReceipt(context, attempt));
   }
   const taskId = task?.id;
+  const db = state.db;
   const source = state.todos.find(row => row.id === todoId);
   const existingTask = state.tasks.find(row => row.id === taskId);
+  // Use the already subscribed start-date owner; never read the database root.
+  const readStartBase = () => window.WorkBoardOriginStartBridge?.readFormalBase?.(taskId, accountScope, db, null);
+  const startBase = readStartBase();
+  if (!startIntent || !startBase) return failure('write-not-available');
   let plan;
   try {
-    plan = planScopedTodoPromotion({ scope:accountScope, roomId:ROOM_ID, source, context, task, existingTask, now:Date.now() });
-  } catch (error) { return failure(error.message === 'permission-denied' ? error.message : 'revision-or-relation-mismatch'); }
+    plan = planScopedTodoPromotion({ scope:accountScope, roomId:ROOM_ID, source, context, task, existingTask,
+      now:Date.now(), startIntent, currentStart:startBase.record });
+  } catch (error) {
+    return failure(['permission-denied','invalid-input'].includes(error.message) ? error.message : 'revision-or-relation-mismatch');
+  }
   const signature = todoDataSignature({[todoId]:source});
-  const db = state.db;
   return executeWrite('todo-promote', todoId, async () => {
     if (!canWriteScopedTodoPromotion() || state.db !== db) throw new Error('write-not-available');
     const current = state.todos.find(row => row.id === todoId);
     if (state.todoPromotionContext !== context || !current
         || todoDataSignature({[todoId]:current}) !== signature
         || state.tasks.some(row => row.id === taskId)) throw new Error('revision-or-relation-mismatch');
-    // No database-root read or transaction. All three exact leaf writes must
-    // be accepted together by Rules; a private receipt is never a shared field.
+    const currentStart = readStartBase();
+    if (!currentStart || currentStart.record !== null || currentStart.revision !== 0)
+      throw new Error('revision-or-relation-mismatch');
+    // No database-root read or transaction. The task, ToDo, private receipt
+    // and optional explicit start date must be accepted together by Rules.
     try {
       await update(ref(db), plan.patch);
     } catch (error) {
@@ -2286,9 +2296,9 @@ function promoteTodo(todo) {
 // Ver.559 replaces the old two-write promotion (task first, then ToDo
 // completion) with the existing room-level RTDB transaction. A conflict or
 // network error leaves BOTH records unchanged and the dialog open.
-async function persistPromotedTaskV559(task, context) {
+async function persistPromotedTaskV559(task, context, { startIntent } = {}) {
   // Never fall through to the legacy room-root transaction in formal mode.
-  if (accountScope) return persistScopedTodoPromotion(task, context);
+  if (accountScope) return persistScopedTodoPromotion(task, context, startIntent);
   const todo = state.todos.find(row => row.id === context?.todoId);
   if (!todo || !canPromoteTodo(context, todo)
     || normalizeUser(getCurrentUser()) !== context.owner) {
@@ -10851,11 +10861,8 @@ async function saveTaskFromForm() {
     || linkedSchedule.revision !== Number(elements.taskDialog.dataset.formalScheduleRevision))) {
     return showWriteFailure({ error: 'revision-or-relation-mismatch' }, "予定が変更されました。予定を開き直してください。");
   }
-  // ToDo promotion has not yet integrated the optional start-date write.
-  if (accountScope && promotion && startIntent.date)
-    return showWriteFailure({ error: 'write-not-available' }, "開始日付きのToDoタスク化は準備中です。入力内容はそのままです。");
   const saveResult = promotion
-    ? await persistPromotedTaskV559(task, promotion)
+    ? await persistPromotedTaskV559(task, promotion, { startIntent })
     : linkedSchedule && !linkedSchedule.relatedTaskId
       ? await persistTaskWithScheduleLink(task, linkedSchedule, { startIntent, expectedScheduleRevision: Number(elements.taskDialog.dataset.formalScheduleRevision) })
       : (existing ? await commitTaskDraft('task-form', existing, task, { startIntent }) : await persistTask(task, { create: true, startIntent }));

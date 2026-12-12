@@ -151,7 +151,7 @@ export function planTodoPromotionRecords({source,context,task,existingTask,now})
 // Candidate native promotion command. The UI supplies the approved scope and
 // a stable task ID for this dialog. The server must still enforce creation,
 // source CAS and an immutable receipt in the same atomic multi-path update.
-export function planScopedTodoPromotion({scope,roomId,source,context,task,existingTask,now}) {
+export function planScopedTodoPromotion({scope,roomId,source,context,task,existingTask,now,startIntent,currentStart}) {
   const conflict = () => { throw new Error('conflict'); };
   const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const key = value => typeof value === 'string' && isCanonicalTodoId(value)
@@ -192,7 +192,28 @@ export function planScopedTodoPromotion({scope,roomId,source,context,task,existi
   // Receipt identity is the source revision, independent of a retry's task ID.
   // No source ID, UID, private memo or receipt is added to the shared task.
   const receiptPath = `${privatePath}/todoPromotions/${source.id}/${source.revision}`;
-  return {patch:{[taskPath]:planned.task,[todoPath]:planned.todo,[receiptPath]:{
+  const patch = {[taskPath]:planned.task,[todoPath]:planned.todo,[receiptPath]:{
     taskId:task.id,sourceRevision:source.revision,completedRevision:planned.todo.revision,committedAt:now
-  }},affectedPaths:[taskPath,todoPath,receiptPath]};
+  }};
+  // The current form always supplies the captured start intent, including an
+  // explicit blank. Bind it to the private receipt so recovery cannot confirm
+  // a different date. Historical callers retain their original receipt shape.
+  if (startIntent !== undefined || currentStart !== undefined) {
+    if (!record(startIntent) || startIntent.revision !== 0 || currentStart !== null
+        || !/^[A-Za-z0-9_-]{1,128}$/.test(task.id)
+        || ['knowledgeId','nextRecurringTaskId','recurringParentId','operationId'].some(k => (draft[k] ?? '') !== '')) conflict();
+    const validDate = value => {
+      if (value === '') return true;
+      if (typeof value !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
+      const time = Date.parse(value + 'T00:00:00.000Z');
+      return Number.isFinite(time) && new Date(time).toISOString().slice(0,10) === value;
+    };
+    const date = startIntent.date, due = draft.dueDate ?? '';
+    if (!validDate(date) || !validDate(due) || (date && due && date > due)) throw new Error('invalid-input');
+    patch[receiptPath].startDate = date;
+    if (date !== '') patch[`rooms/${roomId}/taskStarts/${task.id}`] = {
+      date,revision:1,updatedBy:scope.displayName,updatedAt:now
+    };
+  }
+  return {patch,affectedPaths:Object.keys(patch)};
 }
