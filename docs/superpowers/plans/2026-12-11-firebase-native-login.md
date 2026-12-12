@@ -762,3 +762,10 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Changed the isolated browser smoke launch to `chromium.launch({headless:true,channel:'chromium'})`. This uses the regular Chromium build already downloaded by the earlier `npx playwright install chromium` command and removes the need for the separate 91.3 MB headless-shell download.
 - Updated the runbook: install regular Chromium only if missing; do not run `--only-shell` for this smoke test.
 - The browser test has not yet been rerun with the new launch option. No production Auth/RTDB, deployed Rules/assets, or `main` changes.
+
+
+## Task 2/3 checkpoint — correct the bulk atomicity negative fixture; browser install state clarified (2026-12-12 JST)
+
+- User reran the Emulator suite after the fixture isolation change: 105/107 passed. The single nested failure at Rules test line 99 was caused by the previous edit incorrectly changing the second stale record's revision from 4 to 3. Both records were at revision 2 after the successful bulk write, so revision 3 was valid for both and the update correctly succeeded. Restored the negative case to revision 4 for task-b while task-a remains a valid revision 3; this now tests that one stale record aborts the entire multi-location update. No Rules permission was relaxed.
+- User's browser smoke now selects the Playwright-managed regular Chromium executable via `channel:'chromium'`, but that executable is missing. The prior `npx playwright install --only-shell chromium` output explicitly removed the regular `chromium-1187` browser before downloading headless shell. Since the test no longer uses headless shell, reinstall the regular browser with `npx playwright install chromium`; do not run `--only-shell`.
+- The new negative fixture and browser test have not yet been rerun. No production Auth/RTDB, deployed Rules/assets, or `main` changes.
