@@ -12,7 +12,7 @@ function fixture(env=base){
   const authority=new Map([
     ['boardAccessV1/roomA/formal-user',{approved:true,role:'editor',displayName:'Alice'}],
     ['messagingAccessV1/roomA/formal-user',{uid:'formal-user',roomId:'roomA',personId,displayName:'Alice',approved:true,active:true}],
-    ['messagingRosterV1/roomA/people/'+personId,{personId,displayName:'Alice'}]
+    ['messagingRosterV1/roomA/people/'+personId,{displayName:'Alice'}]
   ]);
   const database=app=>({app,ref(path){return {async get(){authorityReads.push(path);return {val:()=>structuredClone(authority.get(path)??null)};}};}});
   const deps={

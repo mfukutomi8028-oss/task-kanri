@@ -87,8 +87,14 @@ export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDat
         const bindingPath='messagingAccessV1/'+roomId+'/'+uid;
         const [membership,binding]=await Promise.all([read(membershipPath),read(bindingPath)]);
         const personId=binding?.personId;
-        const person=isPersonId(personId)
+        const rosterPerson=isPersonId(personId)
           ? await read('messagingRosterV1/'+roomId+'/people/'+personId)
+          : null;
+        // The immutable personId is the roster child key; stored rows contain
+        // only displayName. Project the key into the exact authorization shape.
+        const person=rosterPerson&&typeof rosterPerson==='object'&&!Array.isArray(rosterPerson)
+          &&Object.keys(rosterPerson).length===1&&Object.hasOwn(rosterPerson,'displayName')
+          ? {personId,displayName:rosterPerson.displayName}
           : null;
         return {membership,binding,person};
       };
