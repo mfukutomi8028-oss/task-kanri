@@ -710,3 +710,12 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Set the dedicated candidate Emulator config's \`singleProjectMode\` to false to explicitly allow its project-ID RTDB namespace alongside the emulator's default database namespace, removing the warning observed in database-debug.log.
 - These are targeted source/test corrections. The Emulator suite has not yet been rerun after this edit. No production Firebase data, Rules, deployed assets or main branch were changed.
 
+
+
+## Task 2/3 checkpoint — correct Firebase Admin password-provider detection (2026-12-12 JST)
+
+- Corrected the prior assumption that `UserRecord.providerData` contains a reliable `password` provider entry. Firebase Admin documents this array as linked identity providers (for example, Google/Facebook); it is not a reliable test for email/password sign-in. `passwordHash` is only available through `listUsers` with additional sensitive IAM permission and is not used.
+- The local Admin service now checks only that the UID exists, the account is enabled, and the email is verified before provisioning membership. It does not claim to prove the current sign-in method.
+- The actual access boundary remains strict: the login session validates the issued ID token's `signInProvider === 'password'` and `email_verified === true`; candidate RTDB Rules independently enforce the same claims for membership and protected data. An OAuth-only token cannot open the board or read the membership/data even if an operator accidentally creates a membership record.
+- Updated the runbook to require the user to demonstrate email/password login through the official login screen before the operator applies membership. Updated unit coverage for empty and OAuth-linked `providerData`, added Google-token denial to login-session and RTDB Rules tests, and changed the Admin Emulator scenario to prove password sign-in through the Firebase Web SDK and inspect its ID-token claim.
+- These are source and test-harness changes only. No tests or Emulator were executed in this turn; no production Auth/RTDB, deployed Rules, deployed assets, or `main` changes. Focused Admin and native-login Emulator tests remain pending.
