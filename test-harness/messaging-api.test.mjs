@@ -21,6 +21,24 @@ test('handler denies cross-origin, invalid bearer, wrong method and unknown acti
   const f=fixture();for(const request of [post(envelope('history'),{Origin:'https://elsewhere.test'}),post(envelope('history'),{Authorization:'not-bearer'}),new Request(endpoint,{headers:{Origin:origin}}),post(envelope('reconcile')),post(envelope('history',{roomId,token:'forged'})),post({action:'people',payload:{roomId}}),post({...envelope('people'),action:{toString:'people'}}),post(envelope('people',{roomId,expectedPersonId:p}))])assert.ok((await f.handler(request)).status>=400);assert.deepEqual(f.calls,[]);
   const response=await f.handler(new Request(endpoint,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}}));assert.equal(response.status,204);assert.equal(response.headers.get('Access-Control-Allow-Origin'),origin);
 });
+test('formal authorization receives the exact expected person before any service runs',async()=>{
+  const seen=[];
+  const f=fixture(null,null,async input=>{
+    seen.push(input);
+    return input.expectedPersonId===p?{personId:p}:null;
+  });
+  const accepted=await f.handler(post(envelope('history')));
+  assert.equal(accepted.status,200);
+  assert.deepEqual(seen,[{token,roomId,expectedPersonId:p}]);
+  const forged={...envelope('history'),expectedPersonId:'p_'+'b'.repeat(32)};
+  const denied=await f.handler(post(forged));
+  assert.equal(denied.status,403);
+  assert.deepEqual(seen,[
+    {token,roomId,expectedPersonId:p},
+    {token,roomId,expectedPersonId:forged.expectedPersonId}
+  ]);
+  assert.equal(f.calls.length,1);
+});
 test('oversized or malformed body is rejected before dispatch',async()=>{
   const f=fixture();assert.equal((await f.handler(post('x'.repeat(65537)))).status,413);assert.equal((await f.handler(post('{broken'))).status,400);assert.equal((await f.handler(post(envelope('people'),{'Content-Type':'text/plain'}))).status,415);assert.deepEqual(f.calls,[]);
 });

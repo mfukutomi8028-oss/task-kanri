@@ -95,6 +95,13 @@ export function createBoardLoginActionsV1({auth,authSdk}={}){
       });
     },
     async signOut(){return run(async()=>{await auth.authStateReady();await authSdk.signOut(auth);});},
+    async signOutAnonymous(){return run(async()=>{
+      await auth.authStateReady();
+      const user=auth.currentUser;
+      if(!user||user.isAnonymous!==true)throw Error('anonymous-session-not-found');
+      if(auth.currentUser!==user)throw Error('session-changed');
+      await authSdk.signOut(auth);
+    });},
     async resetPassword(email){const address=emailAddress(email);return run(()=>authSdk.sendPasswordResetEmail(auth,address));}
   });
 }

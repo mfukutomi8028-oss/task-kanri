@@ -74,7 +74,7 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
         let actor=null;
         if(authorizeRequest){
           if(!isMessagingRoomId(payload.roomId))return finish(json(400,{status:'invalid'}));
-          actor=await timed('authorize',()=>authorizeRequest({token:bearer[1],roomId:payload.roomId}));
+          actor=await timed('authorize',()=>authorizeRequest({token:bearer[1],roomId:payload.roomId,expectedPersonId}));
           if(!actor||actor.personId!==expectedPersonId)return finish(json(403,{status:'forbidden'}));
         }
         if(!await timed('stopBefore',enabled))return finish(unavailable());

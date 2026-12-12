@@ -4,15 +4,24 @@ import * as runtime from '../security/messaging-runtime.mjs';
 const {createMessagingRuntime}=runtime;
 const base={SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-key',WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({type:'service_account',project_id:'synthetic-project',client_email:'synthetic@synthetic-project.iam.gserviceaccount.com',private_key:'-----BEGIN PRIVATE KEY-----\nSYNTHETIC\n-----END PRIVATE KEY-----\n'}),WORKBOARD_FIREBASE_DATABASE_URL:'https://synthetic-project-default-rtdb.firebaseio.com',WORKBOARD_MESSAGING_ALLOWED_ORIGINS:'https://board.example.test',WORKBOARD_MESSAGING_DIGEST_KEY_HEX:'a'.repeat(64)};
 const request=()=>new Request('https://api.example.test/messaging',{method:'POST',headers:{Origin:'https://board.example.test'}});
+const personId='p_'+'a'.repeat(32);
 function fixture(env=base){
-  const apps=[],deleted=[],services=[],requests=[];
+  const apps=[],deleted=[],services=[],requests=[],authChecks=[],authorityReads=[];
   let failInit=false,failHandler=false;
+  const authIdentity={uid:'formal-user',sub:'formal-user',email_verified:true,firebase:{sign_in_provider:'password'}};
+  const authority=new Map([
+    ['boardAccessV1/roomA/formal-user',{approved:true,role:'editor',displayName:'Alice'}],
+    ['messagingAccessV1/roomA/formal-user',{uid:'formal-user',roomId:'roomA',personId,displayName:'Alice',approved:true,active:true}],
+    ['messagingRosterV1/roomA/people/'+personId,{personId,displayName:'Alice'}]
+  ]);
+  const database=app=>({app,ref(path){return {async get(){authorityReads.push(path);return {val:()=>structuredClone(authority.get(path)??null)};}};}});
   const deps={
     getEnv:key=>env[key],
     createSupabase:()=>({rpc:async()=>({data:{status:'ok'},error:null})}),
     cert:value=>({syntheticCredential:value}),
     initializeApp(options,name){if(failInit)throw Error('private credential content');const app={options,name};apps.push(app);return app;},
-    getAuth:app=>({app}),getDatabase:app=>({app}),deleteApp:async app=>{deleted.push(app);},
+    getAuth:app=>({app,async verifyIdToken(token,checkRevoked){authChecks.push([token,checkRevoked]);return token==='synthetic-token'?authIdentity:null;}}),
+    getDatabase:app=>database(app),deleteApp:async app=>{deleted.push(app);},
     createHistory:options=>{services.push(['history',options]);return {kind:'history'};},
     createMutation:options=>{services.push(['mutation',options]);return {kind:'mutation'};},
     createDirectory:options=>{services.push(['directory',options]);return {directory:{kind:'directory'}};},
@@ -20,7 +29,7 @@ function fixture(env=base){
     createApiHandler:options=>{services.push(['handler',options]);if(failHandler)throw Error('secret details');return async req=>{requests.push(req);return Response.json({status:'ok'});};},
     makeId:(()=>{let id=0;return ()=>String(++id);})()
   };
-  return {deps,apps,deleted,services,requests,failInit:()=>{failInit=true;},failHandler:()=>{failHandler=true;}};
+  return {deps,apps,deleted,services,requests,authChecks,authorityReads,authority,authIdentity,failInit:()=>{failInit=true;},failHandler:()=>{failHandler=true;}};
 }
 const closed=async response=>{assert.equal(response.status,503);assert.deepEqual(await response.json(),{status:'unavailable'});assert.equal(response.headers.get('Cache-Control'),'no-store');};
 test('missing or disabled environment fails closed without initializing Firebase',async()=>{
@@ -34,6 +43,31 @@ test('complete configuration initializes a single trusted API and reuses it acro
   assert.equal(f.apps[0].options.projectId,'synthetic-project');assert.equal(f.apps[0].options.databaseURL,base.WORKBOARD_FIREBASE_DATABASE_URL);
   const handler=f.services.find(([kind])=>kind==='handler')[1];assert.deepEqual(handler.allowedOrigins,['https://board.example.test']);assert.equal(handler.history.kind,'history');assert.equal(handler.directory.kind,'directory');assert.equal(handler.mutation.kind,'mutation');assert.equal(handler.conversations.kind,'conversations');
   const mutation=f.services.find(([kind])=>kind==='mutation')[1];assert.equal(mutation.digestKey.length,32);assert.equal(mutation.digestKey[0],170);
+});
+test('formal messaging authorization binds a verified board account to the existing personId',async()=>{
+  const f=fixture();await createMessagingRuntime(f.deps)(request());
+  const handler=f.services.find(([kind])=>kind==='handler')[1];
+  const actor=await handler.authorizeRequest({token:'synthetic-token',roomId:'roomA',expectedPersonId:personId});
+  assert.deepEqual(actor,{uid:'formal-user',roomId:'roomA',personId,role:'editor'});
+  assert.deepEqual(f.authChecks,[['synthetic-token',true]]);
+  assert.deepEqual(f.authorityReads.sort(),[
+    'boardAccessV1/roomA/formal-user',
+    'messagingAccessV1/roomA/formal-user',
+    'messagingRosterV1/roomA/people/'+personId
+  ].sort());
+});
+test('formal messaging authorization rejects anonymous, revoked and mismatched identities',async()=>{
+  const f=fixture();await createMessagingRuntime(f.deps)(request());
+  const authorize=f.services.find(([kind])=>kind==='handler')[1].authorizeRequest;
+  f.authIdentity.firebase.sign_in_provider='anonymous';
+  assert.equal(await authorize({token:'synthetic-token',roomId:'roomA',expectedPersonId:personId}),null);
+  assert.deepEqual(f.authorityReads,[]);
+  f.authIdentity.firebase.sign_in_provider='password';
+  assert.equal(await authorize({token:'synthetic-token',roomId:'roomA',expectedPersonId:'p_'+'b'.repeat(32)}),null);
+  assert.equal(f.authorityReads.length,3);
+  f.authority.set('messagingAccessV1/roomA/formal-user',{uid:'formal-user',roomId:'roomA',personId,displayName:'Alice',approved:true,active:false});
+  assert.equal(await authorize({token:'synthetic-token',roomId:'roomA',expectedPersonId:personId}),null);
+  assert.equal(f.authorityReads.length,6);
 });
 test('actor databases are scoped, isolated and deleted even if an operation fails',async()=>{
   const f=fixture(),server=createMessagingRuntime(f.deps);await server(request());const {withActorDatabase}=f.services.find(([kind])=>kind==='mutation')[1];

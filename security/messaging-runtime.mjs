@@ -1,6 +1,6 @@
 // Server runtime wiring. Configuration stays in secret storage; a disabled or
 // incomplete deployment cannot initialize an Admin client or read any records.
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {readFormalMessagingActor} from './messaging-authorization.mjs';
 import {createMessagingBudget} from './messaging-budget.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -81,9 +81,21 @@ export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDat
       if(typeof url!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url)||typeof key!=='string'||!key.trim()||typeof createSupabase!=='function')throw new TypeError('Trusted budget configuration required');
       const supabase=createSupabase(url,key);
       const {reserveRequest,reserveSend}=createMessagingBudget(supabase);
-      const authorizeRequest=({token,roomId})=>readApprovedMessagingActor({
-        token,roomId,verifyToken:value=>auth.verifyIdToken(value,true),
-        readBinding:async ({roomId,uid})=>(await database.ref('messagingAccessV1/'+roomId+'/'+uid).get()).val()
+      const readAuthority=async ({roomId,uid})=>{
+        const read=async path=>(await database.ref(path).get()).val();
+        const membershipPath='boardAccessV1/'+roomId+'/'+uid;
+        const bindingPath='messagingAccessV1/'+roomId+'/'+uid;
+        const [membership,binding]=await Promise.all([read(membershipPath),read(bindingPath)]);
+        const personId=binding?.personId;
+        const person=isPersonId(personId)
+          ? await read('messagingRosterV1/'+roomId+'/people/'+personId)
+          : null;
+        return {membership,binding,person};
+      };
+      const authorizeRequest=({token,roomId,expectedPersonId})=>readFormalMessagingActor({
+        token,roomId,expectedPersonId,
+        verifyToken:(value,checkRevoked)=>auth.verifyIdToken(value,checkRevoked),
+        readAuthority
       });
       let accessToken=null,refreshingToken=null;
       async function getControlToken(){

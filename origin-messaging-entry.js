@@ -51,7 +51,7 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     if(token===epoch&&current()){suspended=false;show();}
     return false;
   }
-  const launcher=createOriginMessagingLauncher({readConfig,readBoard:board.readSnapshot,async connect({restoreOnly=false}={}){const connection=await connect();const authSdk=connection.authSdk??await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js");const auth=await connectFirebaseMessagingAuth({...connection,authSdk,restoreOnly});return auth?{sdk:connection.sdk,auth}:null;},mount(options){
+  const launcher=createOriginMessagingLauncher({readConfig,readBoard:board.readSnapshot,async connect(){const connection=await connect();const authSdk=connection.authSdk??await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js");const auth=await connectFirebaseMessagingAuth({...connection,authSdk});return auth?{sdk:connection.sdk,auth}:null;},mount(options){
     const generation=++connectionEpoch;
     return mountCloud({...options,draftOwner,root:target,keepNotificationSession:true,initiallyOpen:workspaceOpen,onIdentityInvalidated(){if(generation===connectionEpoch&&current()&&suspended)board.closeMessagingDraft?.();},onSummary(value){if(generation===connectionEpoch&&current())renderBadge(value);},onAvailability(value){if(generation===connectionEpoch&&current()&&value===false){header.hidden=false;notice.textContent='メッセージ機能を停止中です。';}},onNotification(kind){if(generation===connectionEpoch&&current())onNotification(kind);},board:{...board,
       openRecord:(ref,scope)=>suspend(()=>board.openRecord(ref,scope)),
@@ -60,7 +60,7 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     },onClose:()=>close()});
   }});
   async function open(){if(!usable())return false;if(openingKey!==null&&openingKey!==scopeKey())close(false,true);if(dialog.open)return true;if(suspended)return resume();openingKey=scopeKey();draftKey=openingKey;workspaceOpen=true;const token=++epoch;header.hidden=false;notice.textContent='\u63a5\u7d9a\u3092\u78ba\u8a8d\u3057\u3066\u3044\u307e\u3059\u2026';show();dismiss.focus({preventScroll:true});const result=await launcher.open();if(token!==epoch||!current()||!dialog.open)return false;
-    if(result.status!=='opened'){notice.textContent='\u30e1\u30c3\u30bb\u30fc\u30b8\u306b\u63a5\u7d9a\u3067\u304d\u307e\u305b\u3093\u3002\u5171\u540c\u7de8\u96c6\u306e\u63a5\u7d9a\u3092\u78ba\u8a8d\u3057\u3001\u9589\u3058\u3066\u304b\u3089\u3082\u3046\u4e00\u5ea6\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002';return false;}
+    if(result.status!=='opened'){notice.textContent=result.status==='authentication-required'?'先に業務管理ボードへ正式ログインしてください。':'\u30e1\u30c3\u30bb\u30fc\u30b8\u306b\u63a5\u7d9a\u3067\u304d\u307e\u305b\u3093\u3002\u5171\u540c\u7de8\u96c6\u306e\u63a5\u7d9a\u3092\u78ba\u8a8d\u3057\u3001\u9589\u3058\u3066\u304b\u3089\u3082\u3046\u4e00\u5ea6\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002';return false;}
     const handle=launcher.getHandle();try{if(handle?.showWorkspace?.()===false)throw Error('Workspace unavailable');}catch(_){close(false,true);return false;}
     const render=value=>{
       if(token!==epoch||!current())return;

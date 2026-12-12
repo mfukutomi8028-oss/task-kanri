@@ -1,5 +1,5 @@
-// Restore an existing identity for notifications; only explicit launch may create one.
-// The legacy board remains the owner of its existing Firebase app and database.
+// Reuse the board's restored formal Firebase identity. Never create an anonymous
+// messaging account or silently replace the active board account.
 import {isMessagingRoomId} from './workspace-messaging-core.js';
 import {MESSAGING_FUNCTION_REGIONS} from './workspace-messaging-api.js';
 const status=value=>({status:value});
@@ -45,7 +45,7 @@ export function createOriginMessagingLauncher({readConfig,readBoard,connect,moun
         if(!stillCurrent())return status('cancelled');
         const connection=await connect({restoreOnly});
         if(!stillCurrent())return status('cancelled');
-        if(!connection)return status(restoreOnly?'not-restored':'unavailable');
+        if(!connection)return status(restoreOnly?'not-restored':'authentication-required');
         const next=mount({...connection,...config});
         if(typeof next?.dispose!=='function')throw new TypeError('Disposable messaging view required');
         if(!stillCurrent()){safeDispose(next);return status('cancelled');}
@@ -56,12 +56,21 @@ export function createOriginMessagingLauncher({readConfig,readBoard,connect,moun
   }
   return Object.freeze({open,close,getHandle:()=>handle});
 }
-export async function connectFirebaseMessagingAuth({app,authSdk,restoreOnly=false}={}){
-  if(!app||['getAuth','signInAnonymously','onAuthStateChanged'].some(k=>typeof authSdk?.[k]!=='function'))throw new TypeError('Firebase Auth adapters required');
+export async function connectFirebaseMessagingAuth({app,authSdk}={}){
+  if(!app||['getAuth','onAuthStateChanged'].some(k=>typeof authSdk?.[k]!=='function'))throw new TypeError('Firebase Auth adapters required');
   const auth=authSdk.getAuth(app);
   if(typeof auth?.authStateReady!=='function')throw new TypeError('Auth restoration required');
   await auth.authStateReady();
-  if(!auth.currentUser){if(restoreOnly)return null;await authSdk.signInAnonymously(auth);}
-  if(!auth.currentUser?.uid)throw new Error('Authentication unavailable');
-  return Object.freeze({getUid:()=>auth.currentUser?.uid??null,async getToken(){const user=auth.currentUser;if(!user)return null;const token=await user.getIdToken();return auth.currentUser===user?token:null;},observeAuth:changed=>authSdk.onAuthStateChanged(auth,changed)});
+  const restored=auth.currentUser;
+  if(!restored?.uid||restored.isAnonymous!==false)return null;
+  return Object.freeze({
+    getUid:()=>auth.currentUser?.isAnonymous===false?auth.currentUser.uid:null,
+    async getToken(){
+      const user=auth.currentUser;
+      if(!user||user.isAnonymous!==false)return null;
+      const token=await user.getIdToken();
+      return auth.currentUser===user&&user.isAnonymous===false?token:null;
+    },
+    observeAuth:changed=>authSdk.onAuthStateChanged(auth,changed)
+  });
 }

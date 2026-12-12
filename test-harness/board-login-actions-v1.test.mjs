@@ -30,6 +30,18 @@ test('a restored account or anonymous messaging identity is not silently replace
   await assert.rejects(f.actions.signIn({email:'demo@example.invalid',password:'secret',remember:true}),/existing-session/);
   assert.deepEqual(f.calls,[]);assert.equal(f.auth.currentUser.uid,'existing');
 });
+test('legacy anonymous Auth can be retired only through an explicit sign-out action',async()=>{
+  const f=fixture(),legacy={uid:'legacy-anonymous',isAnonymous:true};f.auth.currentUser=legacy;
+  await f.actions.signOutAnonymous();
+  assert.deepEqual(f.calls,[['ready'],['sign-out']]);assert.equal(f.auth.currentUser,null);
+});
+test('anonymous retirement refuses a signed-out or formal account',async()=>{
+  for(const user of [null,{uid:'formal-user',isAnonymous:false}]){
+    const f=fixture();f.auth.currentUser=user;
+    await assert.rejects(f.actions.signOutAnonymous(),/anonymous-session-not-found/);
+    assert.deepEqual(f.calls,[['ready']]);assert.equal(f.auth.currentUser,user);
+  }
+});
 test('an identity arriving during the persistence change blocks the sign-in',async()=>{
   const f=fixture();f.sdk.setPersistence=async()=>{f.auth.currentUser={uid:'other-tab'};};
   await assert.rejects(f.actions.signIn({email:'demo@example.invalid',password:'secret'}),/existing-session/);
