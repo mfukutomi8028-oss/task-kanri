@@ -57,12 +57,23 @@ export function createFirebaseBoardAccessAdmin({auth,database}={}){
     throw new TypeError('Trusted Firebase Admin SDK required');
   const roomRef=({roomId})=>database.ref('boardAccessV1/'+roomId);
   async function transact(scope,decide){
-    let decision;
+    let decision,coldNullProbe=false;
     const result=await roomRef(scope).transaction(current=>{
       decision=decide(current);
+      // Admin RTDB may first invoke the update callback with a cold null before
+      // it has fetched an existing server value. Aborting here would prevent
+      // role changes/revocations from ever retrying against the real map.
+      if(current===null&&decision?.status!=='ok'&&!coldNullProbe){
+        coldNullProbe=true;
+        return null;
+      }
       return decision?.status==='ok'&&decision.changed===true?decision.value:undefined;
     },undefined,false);
-    return {decision,committed:result.committed};
+    // A null probe against a genuinely empty room can be reported as a
+    // committed no-op by the SDK. It must not turn a rejected command into
+    // a successful mutation.
+    const committed=Boolean(result.committed&&decision?.status==='ok'&&decision.changed===true);
+    return {decision,committed};
   }
   return createBoardAccessAdmin({
     async lookupUserByEmail(email){
