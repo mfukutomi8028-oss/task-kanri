@@ -31,11 +31,14 @@ export function userKeyFromDisplayName(value) {
  * construction and setContext; absent/revoked/different scope locks that store.
  * Legacy mode remains only for the current unsigned board until cutover.
  */
-export function createBoardPersonalStickyStore({roomId,storage=null,accountScope,readScope,readOnly=false}={}) {
+export function createBoardPersonalStickyStore({roomId,storage=null,accountScope,readScope,readOnly=false,canWriteFormal}={}) {
   if(!isStickyRoomId(roomId))throw new TypeError('Valid board room required');
   const authenticated=accountScope!==undefined;
   // Read-only is an explicit board-owner policy, never a Rules permission.
   const readOnlyMode=authenticated&&readOnly===true;
+  if(canWriteFormal!==undefined&&typeof canWriteFormal!=='function')throw new TypeError('Invalid sticky write gate');
+  const managedWrite=authenticated&&typeof canWriteFormal==='function';
+  const readWhileLoading=readOnlyMode||managedWrite;
   const validAccount=scope=>scope?.status==='bound'&&scope.roomId===roomId&&
     isStickyId(scope.uid)&&!['__proto__','constructor','prototype'].includes(scope.uid)&&
     ['viewer','editor','admin'].includes(scope.role);
@@ -45,6 +48,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
   const subscribers=new Set();
   let disposed=false,generation=0,unsubscribeDb=null,selectedKey='',selection='',mode='initializing';
   let database=null,api=null,status='locked',storageMode='none',notes=Object.create(null);
+  let publishedReadOnly;
 
   // The board owner supplies its existing scope reader; no new Auth listener.
   function live(){
@@ -53,17 +57,27 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     }
     return !disposed;
   }
+  // The board owns readiness; this is only a synchronous local policy check.
+  // RTDB Rules remain authoritative, including after an in-flight request.
+  function policyReadOnly(){
+    if(readOnlyMode)return true;
+    if(!managedWrite)return false;
+    if(disposed||status!=='ready'||storageMode!=='shared'||!database
+      ||typeof api?.runTransaction!=='function'||selectedKey!==accountUid)return true;
+    try{return canWriteFormal(accountScope,database)!==true;}catch{return true;}
+  }
   const snapshot=()=>{
     live();
     return Object.freeze({
     status,ownerUid:selectedKey,ownerRoom:roomId,storageMode,
     ...(authenticated?{identityMode:'authenticated'}:{}),
-    ...(readOnlyMode?{readOnly:true}:{}),
+    ...(policyReadOnly()?{readOnly:true}:{}),
     notes:Object.freeze(Object.values(notes).filter(isStickyNote).map(note=>structuredClone(note)))
     });
   };
   const notify=()=>{
     const epoch=generation,current=snapshot();
+    publishedReadOnly=current.readOnly===true;
     for(const listener of [...subscribers]) {
       if(authenticated&&generation!==epoch)break;
       try{listener(current)}catch(error){console.error('Sticky subscriber failed',error)}
@@ -158,9 +172,9 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     if(!live())return;
     // The formal preview can read while the global write gate is closed.
     // Canonicalize the two readable modes to avoid resubscribing on promotion.
-    if(readOnlyMode&&nextMode==='remote-loading')nextMode='remote-online';
+    if(readWhileLoading&&nextMode==='remote-loading')nextMode='remote-online';
     const validRemote=nextMode==='remote-online' && nextDatabase
-      && firebase && (readOnlyMode?['ref','onValue']:['ref','onValue','runTransaction']).every(name=>typeof firebase[name]==='function');
+      && firebase && (readWhileLoading?['ref','onValue']:['ref','onValue','runTransaction']).every(name=>typeof firebase[name]==='function');
     const key=authenticated
       ?(validRemote&&validAccount(currentAccount)&&currentAccount.uid===accountUid&&(!readScope||currentAccount===accountScope)?accountUid:'')
       :userKeyFromDisplayName(user);
@@ -168,7 +182,11 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     const nextStorageMode=!authenticated&&nextMode==='local-only'?'local':validRemote&&(!authenticated||key)?'shared':'none';
     const nextApi=nextStorageMode==='shared'?firebase:null;
     if((authenticated||selectedKey===key)&&selection===nextSelection&&mode===nextMode
-      && database===nextDatabase&&api===nextApi)return;
+      && database===nextDatabase&&api===nextApi){
+      // Promote or close editor controls without restarting the own-note watch.
+      if(managedWrite&&publishedReadOnly!==policyReadOnly())notify();
+      return;
+    }
 
     reset();
     if(!live())return;
@@ -214,7 +232,9 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
     if(!live() || status!=='ready'
       || command.ownerUid!==selectedKey || command.ownerRoom!==roomId)
       return {ok:false,error:'unavailable'};
-    if(readOnlyMode)return {ok:false,error:'write-not-available'};
+    if(policyReadOnly())return {ok:false,error:'write-not-available'};
+    // The editor may mutate draft objects while the SDK retries a transaction.
+    if(authenticated){try{command=structuredClone(command);}catch{return {ok:false,error:'invalid-command'};}}
     const kind=String(command.type||'');
     if(!COMMANDS.has(kind))return {ok:false,error:'unsupported-command'};
     if(kind==='sticky.create'&&Object.keys(notes).length>=200)return {ok:false,error:'limit-reached'};
@@ -224,7 +244,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
       ? (globalThis.crypto?.randomUUID?.()
         ?? 'note_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,14))
       : String(command.id||'');
-    if(!isStickyId(id))return {ok:false,error:'invalid-id'};
+    if(!isStickyId(id)||(authenticated&&['__proto__','constructor','prototype'].includes(id)))return {ok:false,error:'invalid-id'};
     const move=kind==='sticky.mobileMove'?planMobileMove(Object.values(notes),id,command.direction):null;
     if(kind==='sticky.mobileMove'&&!move)return {ok:false,error:'reorder-unavailable'};
     const capturedGeneration=generation,capturedUser=selectedKey,now=Date.now();
@@ -233,6 +253,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
       if(!live()||generation!==capturedGeneration||status!=='ready'||selectedKey!==capturedUser){
         reason='user-changed';return undefined;
       }
+      if(policyReadOnly()){reason='write-not-available';return undefined;}
       if(kind==='sticky.create'){
         if(current){reason='already-exists';return undefined;}
         const created=newSticky({id,ownerUid:capturedUser,roomId,now,
@@ -274,6 +295,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null,accountScope
       const result=await api.runTransaction(api.ref(database,remotePath(capturedUser,id)),apply,{applyLocally:false});
       if(!live()||generation!==capturedGeneration||selectedKey!==capturedUser||status!=='ready')
         return {ok:false,error:'user-changed'};
+      if(policyReadOnly())return {ok:false,error:'write-not-available'};
       return result.committed?{ok:true,id,note:result.snapshot?.val?.()??null}
         :{ok:false,error:reason||'conflict'};
     }catch{return {ok:false,error:'write-failed'}}

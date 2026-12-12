@@ -163,7 +163,10 @@ const state = {
 // The board user selection is not an authentication identity. The sticky
 // store follows the same selected user and connection as tasks/ToDo.
 const personalStickyStoreV659 = window.WorkBoardPersonalStickyStoreV659
-  ? null : createBoardPersonalStickyStore({roomId:ROOM_ID,storage:window.localStorage,...(accountScope?{accountScope,readScope:()=>boardStorage.readScope(),readOnly:true}:{})});
+  ? null : createBoardPersonalStickyStore({roomId:ROOM_ID,storage:window.localStorage,...(accountScope?{accountScope,readScope:()=>boardStorage.readScope(),
+    canWriteFormal:(scope,database)=>scope===accountScope&&boardScopeCurrent()
+      &&database===state.db&&state.connectionMode==='remote-online'
+      &&state.collectionState.formalWrites==='ready'}:{})});
 if(personalStickyStoreV659)window.WorkBoardPersonalStickyStoreV659=personalStickyStoreV659;
 if(accountScope&&personalStickyStoreV659)window.addEventListener('workboard:account-retired',()=>personalStickyStoreV659.destroy(),{once:true});
 function syncPersonalStickyContextV659() {

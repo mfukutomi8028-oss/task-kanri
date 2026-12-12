@@ -627,7 +627,140 @@
             ".write": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid"
           },
           "stickyNotes": {
-            ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid"
+            ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid",
+            "$noteId": {
+              ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid) && ($noteId.matches(/^[A-Za-z0-9_-]+$/) && $noteId.length <= 128 && $noteId !== '__proto__' && $noteId !== 'constructor' && $noteId !== 'prototype') && ((!data.exists() && newData.exists()) || (data.exists() && data.child('id').val() === $noteId && data.child('ownerUid').val() === $uid && data.child('roomId').val() === $roomId))",
+              ".validate": "newData.hasChildren(['schemaVersion','id','ownerUid','roomId','createdAt','updatedAt','content','appearance','layout','mobile']) && newData.getPriority() === null && newData.child('id').val() === $noteId && newData.child('ownerUid').val() === $uid && newData.child('roomId').val() === $roomId && newData.child('updatedAt').val() >= newData.child('createdAt').val() && (!data.exists() ? (newData.child('content/revision').val() === 1 && newData.child('appearance/revision').val() === 1 && newData.child('layout/revision').val() === 1 && newData.child('mobile/revision').val() === 1) : (newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('updatedAt').val() >= data.child('updatedAt').val() && ((newData.child('content/revision').val() === data.child('content/revision').val() + 1 && newData.child('appearance/revision').val() === data.child('appearance/revision').val() && newData.child('layout/revision').val() === data.child('layout/revision').val() && newData.child('mobile/revision').val() === data.child('mobile/revision').val()) || (newData.child('content/revision').val() === data.child('content/revision').val() && newData.child('appearance/revision').val() === data.child('appearance/revision').val() + 1 && newData.child('layout/revision').val() === data.child('layout/revision').val() && newData.child('mobile/revision').val() === data.child('mobile/revision').val()) || (newData.child('content/revision').val() === data.child('content/revision').val() && newData.child('appearance/revision').val() === data.child('appearance/revision').val() && newData.child('layout/revision').val() === data.child('layout/revision').val() + 1 && newData.child('mobile/revision').val() === data.child('mobile/revision').val()) || (newData.child('content/revision').val() === data.child('content/revision').val() && newData.child('appearance/revision').val() === data.child('appearance/revision').val() && newData.child('layout/revision').val() === data.child('layout/revision').val() && newData.child('mobile/revision').val() === data.child('mobile/revision').val() + 1))))",
+              "schemaVersion": {
+                ".validate": "(newData.val() === 1) && newData.getPriority() === null"
+              },
+              "id": {
+                ".validate": "(newData.isString() && newData.val() === $noteId) && newData.getPriority() === null"
+              },
+              "ownerUid": {
+                ".validate": "(newData.isString() && newData.val() === $uid) && newData.getPriority() === null"
+              },
+              "roomId": {
+                ".validate": "(newData.isString() && newData.val() === $roomId) && newData.getPriority() === null"
+              },
+              "createdAt": {
+                ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+              },
+              "updatedAt": {
+                ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+              },
+              "content": {
+                ".validate": "newData.hasChildren(['revision','updatedAt','text']) && newData.getPriority() === null && newData.child('updatedAt').val() <= newData.parent().child('updatedAt').val() && (!data.exists() || newData.child('revision').val() !== data.child('revision').val() || (newData.child('updatedAt').val() === data.child('updatedAt').val() && newData.child('text').val() === data.child('text').val() && newData.child('format').exists() === data.child('format').exists()))",
+                "revision": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "updatedAt": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "text": {
+                  ".validate": "(newData.isString() && newData.val().length >= 0 && newData.val().length <= 2000) && newData.getPriority() === null"
+                },
+                "format": {
+                  ".validate": "newData.hasChildren(['revision','runs']) && newData.getPriority() === null && newData.child('revision').val() === newData.parent().child('revision').val()",
+                  "revision": {
+                    ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                  },
+                  "runs": {
+                    ".validate": "newData.hasChildren() && newData.getPriority() === null",
+                    "$index": {
+                      ".validate": "$index.matches(/^([0-9]|[1-9][0-9]|[1-4][0-9][0-9]|50[0-9]|51[01])$/) && newData.hasChildren(['start','end']) && newData.getPriority() === null && newData.child('end').val() > newData.child('start').val() && newData.child('end').val() <= newData.parent().parent().parent().child('text').val().length && (newData.child('flags').exists() || newData.child('color').exists() || newData.child('size').exists()) && (!data.parent().parent().parent().exists() || newData.parent().parent().parent().child('revision').val() !== data.parent().parent().parent().child('revision').val() || (data.exists() && newData.child('start').val() === data.child('start').val() && newData.child('end').val() === data.child('end').val() && newData.child('flags').val() === data.child('flags').val() && newData.child('color').val() === data.child('color').val() && newData.child('size').val() === data.child('size').val()))",
+                      "start": {
+                        ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 1999 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                      },
+                      "end": {
+                        ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 2000 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                      },
+                      "flags": {
+                        ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 15 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                      },
+                      "color": {
+                        ".validate": "(newData.isString() && (newData.val() === 'red' || newData.val() === 'blue' || newData.val() === 'green' || newData.val() === 'purple' || newData.val() === 'amber')) && newData.getPriority() === null"
+                      },
+                      "size": {
+                        ".validate": "(newData.isString() && (newData.val() === 'small' || newData.val() === 'large' || newData.val() === 'xlarge' || newData.val() === 'xxlarge' || newData.val() === 'huge' || newData.val() === 'display')) && newData.getPriority() === null"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "appearance": {
+                ".validate": "newData.hasChildren(['revision','updatedAt','color']) && newData.getPriority() === null && newData.child('updatedAt').val() <= newData.parent().child('updatedAt').val() && (!data.exists() || newData.child('revision').val() !== data.child('revision').val() || (newData.child('updatedAt').val() === data.child('updatedAt').val() && newData.child('color').val() === data.child('color').val()))",
+                "revision": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "updatedAt": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "color": {
+                  ".validate": "(newData.isString() && (newData.val() === 'ivory' || newData.val() === 'lemon' || newData.val() === 'peach' || newData.val() === 'mint' || newData.val() === 'sky' || newData.val() === 'lavender')) && newData.getPriority() === null"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "layout": {
+                ".validate": "newData.hasChildren(['revision','updatedAt','x','y','width','height','zIndex']) && newData.getPriority() === null && newData.child('updatedAt').val() <= newData.parent().child('updatedAt').val() && (!data.exists() || newData.child('revision').val() !== data.child('revision').val() || (newData.child('updatedAt').val() === data.child('updatedAt').val() && newData.child('x').val() === data.child('x').val() && newData.child('y').val() === data.child('y').val() && newData.child('width').val() === data.child('width').val() && newData.child('height').val() === data.child('height').val() && newData.child('zIndex').val() === data.child('zIndex').val() && newData.child('page').val() === data.child('page').val()))",
+                "revision": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "updatedAt": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "x": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 1400 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "y": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 900 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "width": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 220 && newData.val() <= 760 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "height": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 160 && newData.val() <= 720 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "zIndex": {
+                  ".validate": "(newData.isNumber() && newData.val() >= -1000000000 && newData.val() <= 1000000000 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "page": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 5 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "mobile": {
+                ".validate": "newData.hasChildren(['revision','updatedAt','order']) && newData.getPriority() === null && newData.child('updatedAt').val() <= newData.parent().child('updatedAt').val() && (!data.exists() || newData.child('revision').val() !== data.child('revision').val() || (newData.child('updatedAt').val() === data.child('updatedAt').val() && newData.child('order').val() === data.child('order').val()))",
+                "revision": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "updatedAt": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "order": {
+                  ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
           },
           "statusSettings": {
             ".read": "((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && auth.uid === $uid",
