@@ -27,6 +27,6 @@ test('candidate Rules compile and retain color format and administrator checks',
   await reset();
   for(const color of ['#xyy','url(x)','#a b c','rgba(1,2,3,2)','rgba(1,\t2,3,0.5)','rgb(1,2,3);url(x)',3])await assertFails(update(target(chief),patch(color)));
   await assertFails(update(target(alice),patch('#abc')));
-  const after=await admin(async db=>(await get(ref(db,path))).val());assert.deepEqual(after,seed);
+  await admin(async db=>{assert.deepEqual((await get(ref(db,path))).val(),seed);});
  }finally{await env.cleanup();}
 });

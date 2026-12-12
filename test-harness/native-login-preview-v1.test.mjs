@@ -45,3 +45,13 @@ test('HTTP preview serves a transformed board and only local demo configuration,
     assert.equal((await fetch(server.url,{method:'POST'})).status,405);
   }finally{await server?.close();rmSync(root,{recursive:true,force:true});for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });
+test('Windows CRLF entry produces the same isolated HTML as LF without weakening the entry guard',()=>{
+  const windows=html.replace(/\n/g,'\r\n');
+  const result=preview.buildNativeLoginPreviewHtml(windows);
+  assert.equal(result,preview.buildNativeLoginPreviewHtml(html));
+  assert.ok(result.includes('id="wbNativeLoginForm"'));
+  assert.ok(result.includes('/test-harness/native-login-preview-entry-v1.mjs'));
+  assert.ok(!result.includes('start = createBoardStartupV1'));
+  assert.throws(()=>preview.buildNativeLoginPreviewHtml(windows.replace('createBoardStartupV1','unknownEntry')),/Unreviewed unsigned entry/);
+  assert.throws(()=>preview.buildNativeLoginPreviewHtml(windows.replace('</body>','<script>unexpected()</script></body>')),/Unreviewed board entry tail/);
+});

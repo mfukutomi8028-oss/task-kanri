@@ -43,7 +43,8 @@ const style=`<style>
 </style>`;
 export function buildNativeLoginPreviewHtml(source){
   if(typeof source!=='string')throw Error('Board HTML required');
-  let html=replaceOnce(source,'<title>業務管理ボード</title>','<title>業務管理ボード | 隔離ログイン検証</title><meta name="robots" content="noindex,nofollow,noarchive">'+style);
+  // Git on Windows may use CRLF. Normalize only line endings before exact entry checks.
+  let html=replaceOnce(source.replace(/\r\n/g,'\n'),'<title>業務管理ボード</title>','<title>業務管理ボード | 隔離ログイン検証</title><meta name="robots" content="noindex,nofollow,noarchive">'+style);
   html=replaceOnce(html,'<button id="wbBootRetry"',form+'<button id="wbBootRetry"');
   html=replaceOnce(html,'<link rel="modulepreload" href="app.js?v=683" />','<button id="wbNativeLogout" type="button" hidden>デモ：ログアウト</button>');
   const marker="  <script type=\"module\">\n    import { createBoardStartupV1 } from './board-startup-v1.mjs?v=683';";

@@ -29,7 +29,7 @@ test('synthetic scoped commit and external membership fence',{timeout:120000},as
   try{
     const admin=fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
     const reset=()=>admin(db=>set(ref(db),{proofAccess:{'room-a':{alice:member},'room-b':{alice:member}},proofRooms:{'room-a':{shared:original,private:{secret:'synthetic-private'}},'room-b':{shared:original}}}));
-    const stored=()=>admin(async db=>(await get(ref(db,sharedPath))).val());
+    const assertStored=expected=>admin(async db=>{assert.deepEqual((await get(ref(db,sharedPath))).val(),expected);});
     const changeMember=patch=>admin(db=>set(ref(db,memberPath),{...member,...patch}));
     app=initializeApp({projectId,databaseURL:'https://'+projectId+'.firebaseio.com',databaseAuthVariableOverride:{uid:'proof-only-service',token:{proof:'synthetic-v1',roomId:'room-a',memberUid:'alice',epoch:1}}},'shared-commit-proof');
     const db=getDatabase(app),shared=db.ref(sharedPath);
@@ -49,23 +49,23 @@ test('synthetic scoped commit and external membership fence',{timeout:120000},as
     await t.test('one real transaction commits both records and receipt together',async()=>{
       await reset();
       const result=await withWarmShared(()=>shared.transaction(apply,undefined,false));
-      assert.equal(result.committed,true);assert.deepEqual(await stored(),proposed);
+      assert.equal(result.committed,true);await assertStored(proposed);
     });
     await t.test('stale intent cannot apply again or replace the committed receipt',async()=>{
       // Re-seed explicitly: this test is independent of the preceding result.
       await reset();await admin(db=>set(ref(db,sharedPath),proposed));
       const result=await withWarmShared(()=>shared.transaction(apply,undefined,false));
-      assert.equal(result.committed,false);assert.deepEqual(await stored(),proposed);
+      assert.equal(result.committed,false);await assertStored(proposed);
     });
     await t.test('already-read intent is denied when approval is revoked before write',async()=>{
       await reset();assert.deepEqual((await shared.once('value')).val(),original);
       await changeMember({approved:false});
-      await denied(shared.set(proposed));assert.deepEqual(await stored(),original);
+      await denied(shared.set(proposed));await assertStored(original);
     });
     await t.test('role downgrade or changed membership epoch also denies the old actor',async()=>{
       for(const patch of [{role:'viewer'},{epoch:2}]){
         await reset();assert.deepEqual((await shared.once('value')).val(),original);
-        await changeMember(patch);await denied(shared.set(proposed));assert.deepEqual(await stored(),original);
+        await changeMember(patch);await denied(shared.set(proposed));await assertStored(original);
       }
     });
     await t.test('restricted actor cannot access private sibling, other room or database root',async()=>{
@@ -74,8 +74,8 @@ test('synthetic scoped commit and external membership fence',{timeout:120000},as
         const target=path?db.ref(path):db.ref();
         await denied(target.once('value'));await denied(target.set({unexpected:true}));
       }
-      assert.deepEqual(await stored(),original);
-      assert.equal(await admin(async db=>(await get(ref(db,'proofRooms/room-a/private/secret'))).val()),'synthetic-private');
+      await assertStored(original);
+      await admin(async db=>{assert.equal((await get(ref(db,'proofRooms/room-a/private/secret'))).val(),'synthetic-private');});
     });
     await t.test('ordinary account cannot use the privileged transaction or read its receipt',async()=>{
       await reset();await admin(db=>set(ref(db,sharedPath),proposed));
@@ -83,12 +83,12 @@ test('synthetic scoped commit and external membership fence',{timeout:120000},as
       assert.equal((await get(ref(alice,sharedPath+'/tasks/a/revision'))).val(),4);
       for(const path of [sharedPath,sharedPath+'/receipts/op-a','proofAccess/room-a/alice'])await denied(get(ref(alice,path)));
       await denied(set(ref(alice,sharedPath),original));await denied(set(ref(alice,sharedPath+'/tasks/a/revision'),5));
-      await denied(set(ref(alice,memberPath+'/role'),'editor'));assert.deepEqual(await stored(),proposed);
+      await denied(set(ref(alice,memberPath+'/role'),'editor'));await assertStored(proposed);
     });
     await t.test('one invalid changed record rejects the entire synthetic write',async()=>{
       await reset();
       await denied(shared.set({...proposed,tasks:{...proposed.tasks,b:{id:'b',revision:'invalid'}}}));
-      assert.deepEqual(await stored(),original);
+      await assertStored(original);
     });
   }finally{
     try{if(app)await deleteApp(app);}finally{await env.cleanup();}
