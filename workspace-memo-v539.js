@@ -85,7 +85,29 @@
     }
 
     async function remove(id, expectedRevision) {
-      if (formal) return false;
+      if (formal) {
+        const state = getFeatureState(), db = state.db;
+        const available = () => formalAvailable(state, db);
+        if (!available() || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+          || ['__proto__', 'constructor', 'prototype'].includes(id)
+          || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) return false;
+        const current = Object.hasOwn(state.memos, id) ? state.memos[id] : null;
+        if (!current || current.id !== id || current.revision !== expectedRevision) return false;
+        try {
+          const { ref, update } = firebaseModules;
+          const room = `rooms/${state.roomId}`;
+          // Rules check this immutable revision fence even when null skips validation.
+          const patch = {
+            [`${room}/businessMemos/${id}`]: null,
+            [`${room}/memoDeletionV1/${id}`]: {
+              memoRevision: expectedRevision, deletedBy: formalScope.displayName, deletedAt: Date.now()
+            }
+          };
+          if (!available()) return false;
+          await update(ref(db), patch);
+          return available();
+        } catch { return false; }
+      }
       await ensureFirebase();
       const state = getFeatureState();
       if (!state.online) {

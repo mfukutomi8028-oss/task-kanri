@@ -50,7 +50,7 @@ test('retirement before transaction or after acknowledgement cannot report old-a
   const b=fixture({retireAfter:true});assert.equal(await b.repo.commit(draft,3),false);assert.equal(b.writes.length,1);
   const c=fixture({retireAfter:true});assert.equal(await c.repo.commit({...base,paperColor:'sky'},3,{colorOnly:true}),false);assert.equal(c.writes.length,1);
 });
-test('remote errors and unproved deletion stay fail-closed without local fallback',async()=>{
+test('remote errors and closed deletion gate stay fail-closed without local fallback',async()=>{
   const f=fixture({fail:true});assert.equal(await f.repo.commit(draft,3),false);assert.deepEqual(f.effects,[]);assert.deepEqual(f.writes,[]);
-  const g=fixture();assert.equal(await g.repo.remove('memo-a',3),false);assert.deepEqual(g.calls,[]);assert.deepEqual(g.effects,[]);
+  const g=fixture({allowed:false});assert.equal(await g.repo.remove('memo-a',3),false);assert.deepEqual(g.calls,[]);assert.deepEqual(g.effects,[]);
 });

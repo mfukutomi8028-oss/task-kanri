@@ -784,7 +784,7 @@
   }
 
   async function deleteMemoByIdV167(id, expectedRevision, expectedUser = currentUser()) {
-    if (formalFeature) return { ok: false, error: 'write-not-available' };
+    if (formalFeature && !formalMemoWritable()) return { ok: false, error: 'write-not-available' };
     const memo = featureState.memos[id];
     if (!memo || finiteRevision(memo.revision) !== expectedRevision) {
       showFeatureMessage('対象メモが更新または削除されました。再読込してください。', true);
