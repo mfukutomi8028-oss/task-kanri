@@ -171,11 +171,23 @@ npm run test:board-access:admin
 
 ### ログイン・Rules・ブラウザー
 
+まずChromium不要のEmulator検証を実行する。
+
 ~~~cmd
-npm run test:native-login:preview
+npm run test:native-login:emulator
 ~~~
 
-共有Firebase接続、ログイン状態、ログイン操作、候補Rules、ログイン画面、隔離HTTPプレビュー、PCブラウザーの合成アカウントログイン/承認解除/ログアウトを順に確認する。PlaywrightのChromiumが利用可能であること。ブラウザーが起動できない場合は未検証として扱い、合格にしない。
+共有Firebase接続、ログイン状態、ログイン操作、候補Rules、ログイン画面、隔離HTTPプレビューの単体・Rules検証を順に確認する。この工程はPlaywrightのChromiumを必要としない。
+
+次に、Chromiumを導入済みのPCで実ブラウザー検証を実行する。
+
+~~~cmd
+npm run test:native-login:browser
+~~~
+
+PCブラウザーで合成アカウントのログイン、承認済み画面の起動、ログアウト、承認解除後の画面ロックと個人ToDoキャッシュ消去を確認する。Chromiumが起動できない場合は未検証として扱い、合格にしない。
+
+従来の `npm run test:native-login:preview` は上記2工程をまとめて実行する互換コマンドとして残す。
 
 いずれもdemo-task-kanri-native-loginの固定Emulator以外へ接続しない。本番Auth/RTDB、Rules公開、mainブランチには変更を加えない。テストが成功しても本番公開許可にはならない。
 
