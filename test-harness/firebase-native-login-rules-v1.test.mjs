@@ -22,6 +22,10 @@ test('native login direct database access and atomic revision feasibility', {tim
   const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
   try{
     const admin=async fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
+    // Each task-write subtest starts from the same authoritative baseline.
+    // Earlier tests deliberately advance revisions, so re-seed before testing
+    // another write contract rather than accidentally testing a stale revision.
+    const resetTaskFixtures=()=>admin(db=>set(ref(db,room+'tasks'),{'task-a':task,'task-b':taskB}));
     // Firebase requires an omitted path for a root reference, not an empty string.
     const at=(ctx,path)=>path===''?ref(ctx.database()):ref(ctx.database(),path);
     const verified=(uid,options={})=>env.authenticatedContext(uid,{email_verified:true,firebase:{sign_in_provider:'password'},...options});
@@ -67,6 +71,7 @@ test('native login direct database access and atomic revision feasibility', {tim
       await assertFails(set(at(bob,own),{...next,revision:2,updatedAt:3,unexpected:true}));
     });
     await t.test('existing record transaction needs no custom API and denies invalid revisions or roles',async()=>{
+      await resetTaskFixtures();
       const target=at(alice,taskPath);let stop;
       try{
         await new Promise((resolve,reject)=>{stop=onValue(target,resolve,reject);});
@@ -84,12 +89,13 @@ test('native login direct database access and atomic revision feasibility', {tim
       await assertFails(set(at(alice,'rooms/room-a'),{tasks:{'task-a':changed}}));
     });
     await t.test('editor bulk updates multiple task leaves atomically without a room-root read',async()=>{
+      await resetTaskFixtures();
       const root=at(alice,'');
       const nextA={...task,title:'Bulk A',updatedBy:'Alice',revision:2};
       const nextB={...taskB,title:'Bulk B',updatedBy:'Alice',revision:2};
       await assertSucceeds(update(root,{[taskPath]:nextA,[taskBPath]:nextB}));
       const staleA={...nextA,title:'Must roll back',revision:3};
-      const staleB={...nextB,title:'Stale revision',revision:4};
+      const staleB={...nextB,title:'Stale revision',revision:3};
       await assertFails(update(root,{[taskPath]:staleA,[taskBPath]:staleB}));
       await assertFails(update(at(bob,''),{[taskPath]:{...nextA,title:'Viewer attempt',revision:3}}));
       await admin(async db=>{
@@ -98,7 +104,8 @@ test('native login direct database access and atomic revision feasibility', {tim
       });
     });
     await t.test('one atomic update can span shared and own private records; one rejection aborts all',async()=>{
-      const root=at(alice,''),changed={...task,title:'Together',revision:3},own={...todo('todo-a','Alice'),completed:true,completedAt:2,updatedAt:2,revision:2};
+      await resetTaskFixtures();
+      const root=at(alice,''),changed={...task,title:'Together',revision:2},own={...todo('todo-a','Alice'),completed:true,completedAt:2,updatedAt:2,revision:2};
       await assertSucceeds(update(root,{[taskPath]:changed,[todoPath]:own}));
       await assertFails(update(root,{[taskPath]:{...changed,title:'Must not persist',revision:4},[todoPath]:{...own,text:'Stale'}}));
       await assertFails(update(root,{[taskPath]:{...changed,revision:4},[personal+'bob/todos/todo-b']:{...todo('todo-b','Bob'),revision:2}}));
