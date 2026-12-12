@@ -735,3 +735,12 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Added `test:native-login:emulator`, which runs the 18-file native-login Rules/session/actions/entry/preview unit suite without the Playwright browser smoke test. This allows the full Emulator and Rules stage to complete before Chromium is installed.
 - Added `test:native-login:browser`, which runs only the isolated Playwright smoke test against the same fixed Auth/RTDB Emulator and synthetic room. The existing `test:native-login:preview` combined command remains available.
 - Updated the runbook to execute Emulator verification first and browser verification separately. No tests have yet been run for these new commands. No production Auth/RTDB, deployed Rules/assets, or `main` changes.
+
+
+## Task 2/3 checkpoint — native-login Emulator suite isolates one remaining Rules failure (2026-12-12 JST)
+
+- User executed `npm run test:native-login:emulator` on the updated branch. The 107-test run reports 105 passing and 2 failing entries; the two failures are the nested failing subtest and its parent suite. All other listed connection, login session/actions/entry, preview unit, and feature Rules tests passed.
+- The sole failing assertion is the first authorized editor multi-task patch in `firebase-native-login-rules-v1.test.mjs` (`update(root, {[taskPath]: nextA, [taskBPath]: nextB})`), rejected with `PERMISSION_DENIED`. The subsequent negative/atomicity assertions are not reached. The exact Security Rules evaluation reason is not present in the supplied test output; do not widen collection-level `.write` permissions or weaken revision checks as a speculative fix.
+- Chromium 140.0.7339.16 (Playwright build 1187) downloaded successfully. The supplied output ends immediately after the download; it does not include a result from `npm run test:native-login:browser`, so browser verification remains unconfirmed.
+- Next diagnostic: inspect the local `database-debug.log` from this Emulator run and obtain the complete `test:native-login:browser` output. Then isolate the same-collection multi-task write rule evaluation and implement a secure fix or explicitly keep formal bulk updates disabled until a safe atomic boundary exists.
+- No production Auth/RTDB, deployed Rules/assets, or `main` changes. The 105 passing tests are focused candidate-only results, not a full release gate.
