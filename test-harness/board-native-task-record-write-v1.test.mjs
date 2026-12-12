@@ -73,9 +73,9 @@ test('new recurring child and changes to cross-record identity cannot be saved a
     const f=fixture();assert.equal((await f.edit(base,{...draft,[key]:'other'})).ok,false);assert.equal(f.writes.length,0);
   }
 });
-test('unproved room-root, non-task and task deletion paths fail before remote mutation',async()=>{
+test('unproved room-root, unsupported collection and task deletion paths fail before remote mutation',async()=>{
   const f=fixture();await assert.rejects(f.room(),/write-not-available/);
-  await assert.rejects(f.record('schedules','task-a',3,()=>draft),/write-not-available/);
+  await assert.rejects(f.record('businessMemos','task-a',3,()=>draft),/write-not-available/);
   await assert.rejects(f.record('tasks','task-a',3,()=>null),/write-not-available/);
   assert.equal(f.writes.length,0);assert.equal(f.calls.length,1);
 });

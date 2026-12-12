@@ -1771,13 +1771,14 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
 async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false } = {}) {
   const path = `rooms/${ROOM_ID}/${collection}/${id}`;
   if (accountScope) {
-    // Only ordinary task records have a candidate direct-write Rules contract.
+    // Ordinary record writes use the current account and a single leaf.
     // Do not fall back to local, collection or room writes for formal accounts.
     const db = state.db;
     const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
       && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
-      && state.collectionState.tasks === 'ready';
-    if (collection !== 'tasks' || !available()) throw new Error('write-not-available');
+      && state.collectionState[collection] === 'ready';
+    if (!['tasks', 'schedules', 'knowledge'].includes(collection) || !available()
+      || (collection === 'knowledge' && create)) throw new Error('write-not-available');
     if (!['admin', 'editor'].includes(accountScope.role)) throw new Error('permission-denied');
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
       || ['__proto__', 'constructor', 'prototype'].includes(id)
@@ -1796,14 +1797,27 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
         if (!next || typeof next !== 'object' || Array.isArray(next) || next.id !== id) {
           failure = 'write-not-available'; return;
         }
-        if (next.updatedBy !== accountScope.displayName || (create && next.createdBy !== accountScope.displayName)) {
+        // Knowledge records retain the original author; they have no updatedBy.
+        if (collection !== 'knowledge' && (next.updatedBy !== accountScope.displayName
+          || (create && next.createdBy !== accountScope.displayName))) {
           failure = 'permission-denied'; return;
         }
-        if (!create && ['createdBy', 'createdAt'].some(key => Object.hasOwn(current, key) && next[key] !== current[key])) {
+        const immutable = collection === 'knowledge' ? ['author', 'createdAt'] : ['createdBy', 'createdAt'];
+        if (!create && immutable.some(key => (collection !== 'tasks' || Object.hasOwn(current, key))
+          && next[key] !== current[key])) {
           failure = 'revision-or-relation-mismatch'; return;
         }
+        if (collection === 'schedules') {
+          const iso = value => typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$/.test(value)
+            && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+          if (!iso(next.startAt) || !iso(next.endAt) || next.endAt <= next.startAt) {
+            failure = 'invalid-input'; return;
+          }
+        }
         // Cross-record identities cannot be created/removed by a leaf save.
-        for (const key of ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']) {
+        const linkedKeys = collection === 'tasks' ? ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']
+          : collection === 'schedules' ? ['relatedTaskId', 'recurrenceSeriesId', 'recurrenceDate'] : ['taskId'];
+        for (const key of linkedKeys) {
           const previous = current?.[key] ?? '';
           const proposed = next[key] ?? '';
           if (typeof previous !== 'string' || typeof proposed !== 'string' || previous !== proposed) {
@@ -1981,6 +1995,10 @@ async function transactionRoom(mutator, affectedPaths) {
 }
 
 async function persistKnowledge(item) {
+  if (accountScope) {
+    const intent = JSON.parse(JSON.stringify(item));
+    return executeWrite('knowledge', intent.id, () => transactionRecord('knowledge', intent.id, intent.revision, () => intent));
+  }
   const expectedRevision = normalizeRevision(item.revision);
   return executeWrite('knowledge', item.id, () => transactionRecord('knowledge', item.id, expectedRevision, () => item));
 }
@@ -6692,7 +6710,7 @@ async function saveScheduleFromForm() {
 
   const changeInfo = makeScheduleChangeInfo(existing, schedule);
   schedule.lastChange = changeInfo;
-  const result = await persistSchedule(schedule);
+  const result = await persistSchedule(schedule, { create: !editingId });
   if (!result.ok) return showWriteFailure(result, "予定を保存できませんでした。入力内容はそのままです。");
   // JOURNAL Today needs evidence of a successful write before showing a
   // moved-date shortcut. Never fire for cancelled, failed or other-mode edits.
@@ -6963,7 +6981,11 @@ function normalizeSchedule(schedule) {
   };
 }
 
-async function persistSchedule(schedule) {
+async function persistSchedule(schedule, { create = false } = {}) {
+  if (accountScope) {
+    const intent = JSON.parse(JSON.stringify(schedule));
+    return executeWrite('schedule', intent.id, () => transactionRecord('schedules', intent.id, intent.revision, () => intent, { create }));
+  }
   const expectedRevision = normalizeRevision(schedule.revision);
   return executeWrite('schedule', schedule.id, () => transactionRecord('schedules', schedule.id, expectedRevision, () => schedule));
 }
@@ -13788,7 +13810,7 @@ async function writePaletteScheduleV372(command) {
   const savedId = origin.ids ? origin.ids[0] : id;
   if (origin.ids) schedule.id = savedId;
   schedule.lastChange = makeScheduleChangeInfo(existing, schedule);
-  const result = await persistSchedule(schedule);
+  const result = await persistSchedule(schedule, { create: !editing });
   if (result.ok) return { ok:true, id:savedId, linkStatus:origin.linkStatus };
   if (origin.ids && result.error === "revision-or-relation-mismatch" && await originIssuedRecordsExistV372("schedules", origin.ids))
     return { ok:true, id:savedId, linkStatus:origin.linkStatus, existed:true };
