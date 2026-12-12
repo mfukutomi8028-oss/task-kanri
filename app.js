@@ -13,6 +13,7 @@ import {
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
+import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, planScopedTodoPromotion, todoDataSignature } from './todo-sync-v136.js';
 
@@ -7094,8 +7095,19 @@ async function deleteSchedule(id, expectedRevision = null) {
     showWriteFailure(failure, '予定を削除できませんでした。');
     return failure;
   }
-  const result = await executeWrite('schedule-delete', id,
-    () => transactionRecord('schedules', id, revision, () => null));
+  const db = state.db;
+  const available = () => Boolean(accountScope && boardScopeCurrent() && db && state.db === db
+    && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+    && state.collectionState.schedules === 'ready');
+  const result = await executeWrite('schedule-delete', id, () => {
+    if (accountScope) {
+      if (!available()) throw new Error('write-not-available');
+      const raw = state.deleteBaseRoot.schedules || {};
+      return commitFormalScheduleDelete({scope:accountScope,roomId:ROOM_ID,id,expectedRevision:revision,
+        currentSchedule:Object.hasOwn(raw,id)?raw[id]:null,now:Date.now(),db,available,firebaseModules:{ref,update}});
+    }
+    return transactionRecord('schedules', id, revision, () => null);
+  });
   if (!result.ok) {
     showWriteFailure(result, '予定を削除できませんでした。');
     return result;
