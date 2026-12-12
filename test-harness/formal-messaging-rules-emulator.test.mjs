@@ -18,7 +18,7 @@ function pinned(path,expected){
  return JSON.parse(bytes.toString('utf8'));
 }
 const rules=JSON.stringify(composeFormalMessagingRules(
- pinned('../security/database.rules.firebase-native-login-v1.candidate.json','9a478386f575787962b8243d355f06fd186e7ff7'),
+ pinned('../security/database.rules.firebase-native-login-v1.candidate.json','7d37e500380f5474dc9922d7a4bc16aca3af341a'),
  pinned('../security/database.rules.messaging.candidate.json','25d5366747c24b3411cafa5982e03611e685ef5e')));
 const room='room-a',p='p_'+'1'.repeat(32),q='p_'+'2'.repeat(32),g='group_g_'+'3'.repeat(32),msg='msg_'+p+'_q_'+'4'.repeat(32);
 const root='messagingV1/'+room,access='messagingAccessV1/'+room,board='boardAccessV1/'+room,roster='messagingRosterV1/'+room;

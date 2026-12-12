@@ -16,6 +16,7 @@
     db: null,
     online: false,
     memos: {},
+    memosLoaded: false,
     tasks: {},
     taskStarts: {},
     tasksLoaded: false,
@@ -50,7 +51,7 @@
     for (const stop of stops) releaseFeatureStop(stop);
     featureState.online = false;
     featureState.memos = {}; featureState.tasks = {}; featureState.taskStarts = {};
-    featureState.tasksLoaded = false; featureState.startsLoaded = false;
+    featureState.memosLoaded = false; featureState.tasksLoaded = false; featureState.startsLoaded = false;
   }
   function retireFeatureData() {
     if (!formalFeature || featureRetired) return;
@@ -244,6 +245,7 @@
     try {
       subscribe(ref(featureState.db, `rooms/${featureState.roomId}/businessMemos`), snapshot => {
         featureState.memos = snapshot.val() || {};
+        featureState.memosLoaded = true;
         boardStorage().setItem(memoStorageKey(), JSON.stringify(featureState.memos));
         renderMemoView();
       }, error => {
@@ -638,7 +640,7 @@
     const body = dialog.querySelector('#workMemoBodyV167').value.trim();
     const tags = dialog.querySelector('#workMemoTagsV167').value.split(/[,、\n]/).map(item => item.trim()).filter(Boolean).slice(0, 12);
     return {
-      id: dialog.querySelector('#workMemoIdV167').value || generateId('memo'),
+      id: dialog.querySelector('#workMemoIdV167').value || (formalFeature ? '' : generateId('memo')),
       revision: finiteRevision(dialog.querySelector('#workMemoRevisionV167').value),
       title,
       body,
@@ -672,13 +674,19 @@
 
   // Normalize memo input once for Classic and the independent Origin editor.
   // Revision/identity checks and the canonical repository remain the only writers.
+  function formalMemoWritable() {
+    return formalFeature && featureReadCurrent() && featureState.online && featureState.memosLoaded
+      && window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(featureAccountScope, featureState.db) === true;
+  }
+
   async function saveMemoValuesV370(values) {
-    if (formalFeature) return { ok: false, error: 'write-not-available' };
+    if (formalFeature && !formalMemoWritable()) return { ok: false, error: 'write-not-available' };
     const expectedRoom = String(values.ownerRoom || '');
     const expectedUser = String(values.ownerUser || '');
     if (expectedRoom !== featureState.roomId || expectedUser !== currentUser()) {
       return { ok: false, error: 'owner-mismatch' };
     }
+    const create = formalFeature && !values.id;
     const id = String(values.id || generateId('memo'));
     const title = String(values.title || '').trim();
     const rawBody = String(values.body || '');
@@ -692,6 +700,9 @@
       .map(tag => String(tag).trim()).filter(Boolean).slice(0, 12);
     const expectedRevision = finiteRevision(values.revision);
     const existing = featureState.memos[id] || null;
+    if (formalFeature && (!Number.isSafeInteger(values.revision) || values.revision < 0
+      || (create ? Boolean(existing) || values.revision !== 0 : !existing || existing.revision !== values.revision)))
+      return { ok: false, error: 'revision-or-state-mismatch' };
     if ((existing && finiteRevision(existing.revision) !== expectedRevision)
       || (!existing && expectedRevision !== 0)) {
       return { ok: false, error: 'revision-or-state-mismatch' };
@@ -720,15 +731,16 @@
       && tags.every((tag, index) => tag === originalTags[index]);
     const colorOnly = contentUnchanged
       && paperColor !== (MEMO_PAPER_COLORS.includes(existing.paperColor) ? existing.paperColor : 'ivory');
+    const actor = formalFeature ? featureAccountScope.displayName : currentUser();
     const draft = {
       id, title, body, ...(bodyFormat ? { bodyFormat } : {}), category, tags, pinned: Boolean(values.pinned), paperColor,
       revision: expectedRevision,
-      createdBy: existing?.createdBy || currentUser(),
+      createdBy: existing?.createdBy || actor,
       createdAt: Number(existing?.createdAt || now),
-      updatedBy: colorOnly ? String(existing.updatedBy || existing.createdBy || currentUser()) : currentUser(),
+      updatedBy: colorOnly ? String(existing.updatedBy || existing.createdBy || actor) : actor,
       updatedAt: colorOnly ? Number(existing.updatedAt || existing.createdAt || now) : now
     };
-    const ok = await commitMemo(draft, expectedRevision);
+    const ok = await commitMemo(draft, expectedRevision, { create, colorOnly });
     return ok ? { ok: true, id } : { ok: false, error: 'revision-or-state-mismatch' };
   }
 
@@ -762,12 +774,13 @@
     firebaseModules,
     finiteRevision,
     persistLocalMemos: () => boardStorage().setItem(memoStorageKey(), JSON.stringify(featureState.memos)),
-    renderMemoView
+    renderMemoView,
+    ...(formalFeature ? { formalScope: featureAccountScope, canWriteFormal: formalMemoWritable } : {})
   });
 
-  async function commitMemo(next, expectedRevision) {
-    if (formalFeature) return false;
-    return memoRepository.commit(next, expectedRevision);
+  async function commitMemo(next, expectedRevision, options) {
+    if (formalFeature && !formalMemoWritable()) return false;
+    return memoRepository.commit(next, expectedRevision, options);
   }
 
   async function deleteMemoByIdV167(id, expectedRevision, expectedUser = currentUser()) {
@@ -815,7 +828,7 @@
     const memo = featureState.memos[id];
     if (!memo) return false;
     const ok = await commitMemo({
-      ...memo, id, pinned: !memo.pinned, updatedBy: currentUser(), updatedAt: Date.now()
+      ...memo, id, pinned: !memo.pinned, updatedBy: formalFeature ? featureAccountScope?.displayName : currentUser(), updatedAt: Date.now()
     }, finiteRevision(memo.revision));
     if (!ok) showFeatureMessage('固定設定が更新されました。最新内容を確認してください。', true);
     return ok;
@@ -830,7 +843,7 @@
       // No second persistence path: the canonical memo repository checks revision.
       const ok = await commitMemo({
         ...memo, id, paperColor: color // Keep the last content update timestamp.
-      }, finiteRevision(memo.revision));
+      }, finiteRevision(memo.revision), { colorOnly: true });
       if (!ok) showFeatureMessage('別の利用者がメモを変更しました。最新の付箋色を確認してください。', true);
       return ok;
     } finally {
@@ -1364,7 +1377,7 @@
       return () => paletteMemoSubscribersV369.delete(listener);
     },
     async dispatch(command = {}) {
-      if(formalFeature)return {ok:false,error:'write-not-available'};
+      if(formalFeature && !formalMemoWritable())return {ok:false,error:'write-not-available'};
       const expectedRoom = String(command.ownerRoom || '');
       const expectedUser = String(command.ownerUser || '');
       if (expectedRoom !== featureState.roomId || expectedUser !== currentUser()) {
@@ -1373,6 +1386,9 @@
       const id = String(command.id || '');
       const existing = id ? featureState.memos[id] : null;
       const expectedRevision = finiteRevision(command.revision);
+      if (formalFeature && command.type !== 'memo.create'
+        && (!Number.isSafeInteger(command.revision) || command.revision < 0 || existing?.revision !== command.revision))
+        return { ok: false, error: 'revision-or-state-mismatch' };
       if (command.type !== 'memo.create' && (!existing
         || finiteRevision(existing.revision) !== expectedRevision)) {
         return { ok: false, error: 'revision-or-state-mismatch' };

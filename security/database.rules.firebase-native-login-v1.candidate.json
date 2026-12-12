@@ -338,7 +338,88 @@
           }
         },
         "businessMemos": {
-          ".read": "(auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')"
+          ".read": "(auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')",
+          "$memoId": {
+            ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && ($memoId.matches(/^[A-Za-z0-9_-]+$/) && $memoId.length <= 128 && $memoId !== '__proto__' && $memoId !== 'constructor' && $memoId !== 'prototype') && newData.exists() && newData.child('updatedBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val() && ((!data.exists() && newData.child('createdBy').val() === root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val() && newData.child('revision').val() === 1) || (data.exists() && data.child('id').val() === $memoId && ((data.child('revision').isNumber() && data.child('revision').val() >= 0 && data.child('revision').val() <= 9007199254740990 && data.child('revision').val() % 1 === 0) && newData.child('revision').val() === data.child('revision').val() + 1)))",
+            ".validate": "newData.hasChildren(['id','title','body','category','pinned','paperColor','createdBy','createdAt','updatedBy','updatedAt','revision']) && newData.getPriority() === null && newData.child('id').val() === $memoId && (!data.exists() || (data.child('createdBy').val() === newData.child('createdBy').val() && data.child('createdAt').val() === newData.child('createdAt').val())) && (!newData.child('bodyFormat').exists() || newData.child('bodyFormat').child('text').val() === newData.child('body').val())",
+            "id": {
+              ".validate": "(newData.isString() && newData.val() === $memoId) && newData.getPriority() === null"
+            },
+            "title": {
+              ".validate": "(newData.isString() && newData.val().length >= 1 && newData.val().length <= 80) && newData.getPriority() === null"
+            },
+            "body": {
+              ".validate": "(newData.isString() && newData.val().length >= 1 && newData.val().length <= 6000) && newData.getPriority() === null"
+            },
+            "category": {
+              ".validate": "(newData.isString() && (newData.val() === '定型情報' || newData.val() === '宛先・連絡先' || newData.val() === '手順' || newData.val() === 'URL・リンク' || newData.val() === 'その他')) && newData.getPriority() === null"
+            },
+            "pinned": {
+              ".validate": "(newData.isBoolean()) && newData.getPriority() === null"
+            },
+            "paperColor": {
+              ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && ($memoId.matches(/^[A-Za-z0-9_-]+$/) && $memoId.length <= 128 && $memoId !== '__proto__' && $memoId !== 'constructor' && $memoId !== 'prototype') && data.parent().exists() && newData.parent().exists() && data.parent().child('id').val() === $memoId && newData.parent().child('id').val() === $memoId && ((data.parent().child('revision').isNumber() && data.parent().child('revision').val() >= 0 && data.parent().child('revision').val() <= 9007199254740990 && data.parent().child('revision').val() % 1 === 0) && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1) && data.parent().child('paperColor').val() !== newData.parent().child('paperColor').val()",
+              ".validate": "(newData.isString() && (newData.val() === 'ivory' || newData.val() === 'lemon' || newData.val() === 'peach' || newData.val() === 'mint' || newData.val() === 'sky' || newData.val() === 'lavender')) && newData.getPriority() === null"
+            },
+            "createdBy": {
+              ".validate": "(newData.isString() && newData.val().length >= 1 && newData.val().length <= 64) && newData.getPriority() === null"
+            },
+            "createdAt": {
+              ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+            },
+            "updatedBy": {
+              ".validate": "(newData.isString() && newData.val().length >= 1 && newData.val().length <= 64) && newData.getPriority() === null"
+            },
+            "updatedAt": {
+              ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+            },
+            "revision": {
+              ".write": "(((auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')) && ($memoId.matches(/^[A-Za-z0-9_-]+$/) && $memoId.length <= 128 && $memoId !== '__proto__' && $memoId !== 'constructor' && $memoId !== 'prototype') && data.parent().exists() && newData.parent().exists() && data.parent().child('id').val() === $memoId && newData.parent().child('id').val() === $memoId && ((data.parent().child('revision').isNumber() && data.parent().child('revision').val() >= 0 && data.parent().child('revision').val() <= 9007199254740990 && data.parent().child('revision').val() % 1 === 0) && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1) && data.parent().child('paperColor').val() !== newData.parent().child('paperColor').val()",
+              ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 9007199254740991 && newData.val() % 1 === 0) && newData.getPriority() === null"
+            },
+            "tags": {
+              ".validate": "newData.hasChildren() && newData.getPriority() === null",
+              "$index": {
+                ".validate": "($index.matches(/^([0-9]|1[01])$/) && newData.isString() && newData.val().length > 0 && newData.val().length <= 120) && newData.getPriority() === null"
+              }
+            },
+            "bodyFormat": {
+              ".validate": "newData.hasChildren(['text','runs']) && newData.getPriority() === null",
+              "text": {
+                ".validate": "(newData.isString() && newData.val() === newData.parent().parent().child('body').val() && newData.val().length <= 6000) && newData.getPriority() === null"
+              },
+              "runs": {
+                ".validate": "newData.hasChildren() && newData.getPriority() === null",
+                "$index": {
+                  ".validate": "$index.matches(/^([0-9]|[1-9][0-9]|[1-4][0-9][0-9]|50[0-9]|51[01])$/) && newData.hasChildren(['start','end']) && newData.getPriority() === null && newData.child('end').val() > newData.child('start').val() && newData.child('end').val() <= newData.parent().parent().child('text').val().length && (newData.child('flags').exists() || newData.child('color').exists() || newData.child('size').exists())",
+                  "start": {
+                    ".validate": "(newData.isNumber() && newData.val() >= 0 && newData.val() <= 5999 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                  },
+                  "end": {
+                    ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 6000 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                  },
+                  "flags": {
+                    ".validate": "(newData.isNumber() && newData.val() >= 1 && newData.val() <= 15 && newData.val() % 1 === 0) && newData.getPriority() === null"
+                  },
+                  "color": {
+                    ".validate": "(newData.isString() && (newData.val() === 'red' || newData.val() === 'blue' || newData.val() === 'green' || newData.val() === 'purple' || newData.val() === 'amber')) && newData.getPriority() === null"
+                  },
+                  "size": {
+                    ".validate": "(newData.isString() && (newData.val() === 'small' || newData.val() === 'large' || newData.val() === 'xlarge' || newData.val() === 'xxlarge' || newData.val() === 'huge' || newData.val() === 'display')) && newData.getPriority() === null"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         },
         "taskStarts": {
           ".read": "(auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'password') && root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').isString() && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length > 0 && root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val().length <= 64 && (root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'viewer' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'editor' || root.child('boardAccessV1').child($roomId).child(auth.uid).child('role').val() === 'admin')"
