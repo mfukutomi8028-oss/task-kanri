@@ -16,7 +16,9 @@
     "test:migration:v582": "firebase emulators:exec --only database --project demo-task-kanri-v568 --config firebase.v568.candidate.json \"node test-harness/migration-roundtrip-v582-emulator.mjs\"",
     "test:firebase:sticky:v659": "firebase emulators:exec --only database --project demo-task-kanri \"node test-harness/personal-sticky-noauth-emulator-v659.mjs\"",
     "test:messaging:rules": "firebase emulators:exec --only auth,database --project demo-task-kanri-messaging --config firebase.messaging.candidate.json \"node test-harness/messaging-rules-emulator.mjs && node test-harness/messaging-history-emulator.mjs && node test-harness/messaging-record-origin-emulator.mjs && node test-harness/messaging-device-admin-emulator.mjs && node test-harness/messaging-directory-admin-emulator.mjs\"",
-    "test:board-access:admin": "firebase emulators:exec --only auth,database --project demo-task-kanri-native-login --config firebase.native-login-v1.candidate.json \"node test-harness/board-access-admin-emulator.mjs\""
+    "test:board-access:admin": "npm run test:board-access:unit && firebase emulators:exec --only auth,database --project demo-task-kanri-native-login --config firebase.native-login-v1.candidate.json \"node test-harness/board-access-admin-emulator.mjs\"",
+    "test:board-access:unit": "node --test test-harness/board-access-admin.test.mjs test-harness/board-access-admin-cli.test.mjs",
+    "test:native-login:preview": "firebase emulators:exec --only auth,database --project demo-task-kanri-native-login --config firebase.native-login-v1.candidate.json \"node --test --test-concurrency=1 test-harness/board-firebase-connection-v1.test.mjs test-harness/board-login-session-v1.test.mjs test-harness/board-login-actions-v1.test.mjs test-harness/board-login-entry-v1.test.mjs test-harness/firebase-native-login-rules-v1.test.mjs test-harness/native-login-preview-entry-v1.test.mjs test-harness/native-login-preview-v1.test.mjs test-harness/native-login-preview-smoke-v1.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

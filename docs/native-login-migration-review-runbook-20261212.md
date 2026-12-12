@@ -155,3 +155,27 @@ npm run test:board-access:admin
 
 このコマンドは合成Authユーザーと合成RTDBレコードを作成し、終了時に削除する。Emulator以外の環境変数・接続先では実行しない。本番アカウント作成・承認・Rules配備を行うコマンドではない。
 
+
+
+## 8. 実行する新規フォーカス検証
+
+古い全体回帰やGitHub Actionsは実行せず、次の新規機能に限定したローカル検証を行う。Node.js 22以降、依存パッケージ導入済み、Firebase CLIが利用可能な開発PCを使用する。
+
+### 管理者CLI
+
+~~~cmd
+npm run test:board-access:admin
+~~~
+
+管理者サービス/CLIの単体テスト後、固定された隔離Auth/RTDB Emulator上でAdmin SDKによるアカウント作成、passwordプロバイダー確認、承認、権限変更、停止、再承認、最後の管理者保護を確認する。終了時に合成ユーザーと合成ルームを削除する。
+
+### ログイン・Rules・ブラウザー
+
+~~~cmd
+npm run test:native-login:preview
+~~~
+
+共有Firebase接続、ログイン状態、ログイン操作、候補Rules、ログイン画面、隔離HTTPプレビュー、PCブラウザーの合成アカウントログイン/承認解除/ログアウトを順に確認する。PlaywrightのChromiumが利用可能であること。ブラウザーが起動できない場合は未検証として扱い、合格にしない。
+
+いずれもdemo-task-kanri-native-loginの固定Emulator以外へ接続しない。本番Auth/RTDB、Rules公開、mainブランチには変更を加えない。テストが成功しても本番公開許可にはならない。
+

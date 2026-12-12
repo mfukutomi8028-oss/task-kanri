@@ -636,3 +636,11 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Updated unit fixtures to distinguish password and OAuth providers. Updated the isolated Admin SDK Emulator scenario to create synthetic password accounts and explicitly set a password on the newly created account before room approval, matching the real first-login/password-reset flow.
 - Static syntax parsing passed for the service, unit test and Emulator script. A pure service check accepted a password-provider user and rejected a verified Google-only user. The Node tests and Emulator remain unexecuted because a local checkout is unavailable in this execution environment. Production Auth/RTDB and Rules remain unchanged.
 
+
+
+## Task 2/3 checkpoint — focused verification commands (2026-12-12 JST)
+
+- Added a unit-only command for board-access administration and updated the admin Emulator command to run unit tests before the actual Admin SDK integration.
+- Added a focused native-login command that runs only the Firebase connection, login session/actions/entry, candidate Rules, isolated preview server, and browser smoke tests against the fixed demo Auth/RTDB Emulator.
+- These scripts were added but not executed. The local execution environment cannot resolve github.com, so the repository could not be cloned; no CI or GitHub Actions was dispatched. Production remains unchanged and NO_GO.
+
