@@ -52,7 +52,7 @@ try{
   // Prove the new account can actually sign in with email/password. Admin
   // UserRecord.providerData is a linked-provider list, not the access proof.
   clientApp=initializeClientApp({
-    apiKey:'demo-api-key',authDomain:'localhost',projectId
+    apiKey:'fake-api-key',authDomain:'localhost',projectId
   },'board-access-admin-client');
   clientAuth=getClientAuth(clientApp);
   connectAuthEmulator(clientAuth,'http://127.0.0.1:9097',{disableWarnings:true});
