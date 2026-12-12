@@ -116,7 +116,7 @@ node security/board-access-admin.mjs create-account --project task-kanri-2ad16 -
 
 ### ルーム利用の承認・変更・停止
 
-grant-access はメール確認済みかつ無効化されていないAuth UIDだけを承認する。表示名は既存データと同じ正規化形式（NFKC、空白なし、12文字以内）を使う。既存UIDの表示名変更や別UIDへの付け替えは行わない。
+grant-access はメール確認済み・無効化されていないことに加え、Firebase Authの password プロバイダーが登録済みのUIDだけを承認する。Google等の別プロバイダーだけのアカウントは、現在のメール／パスワード専用ログインでは利用できないため承認しない。表示名は既存データと同じ正規化形式（NFKC、空白なし、12文字以内）を使う。既存UIDの表示名変更や別UIDへの付け替えは行わない。
 
 ~~~cmd
 node security/board-access-admin.mjs grant-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --name Alice --role editor

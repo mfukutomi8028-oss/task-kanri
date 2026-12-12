@@ -22,9 +22,9 @@ const emails=[
 const uids=[];
 try{
   await room.remove();
-  const chief=await auth.createUser({email:emails[0],emailVerified:true,disabled:false});uids.push(chief.uid);
-  const editor=await auth.createUser({email:emails[1],emailVerified:true,disabled:false});uids.push(editor.uid);
-  const unverified=await auth.createUser({email:emails[2],emailVerified:false,disabled:false});uids.push(unverified.uid);
+  const chief=await auth.createUser({email:emails[0],password:'Synthetic-Chief-Only!1',emailVerified:true,disabled:false});uids.push(chief.uid);
+  const editor=await auth.createUser({email:emails[1],password:'Synthetic-Editor-Only!1',emailVerified:true,disabled:false});uids.push(editor.uid);
+  const unverified=await auth.createUser({email:emails[2],password:'Synthetic-Unverified-Only!1',emailVerified:false,disabled:false});uids.push(unverified.uid);
 
   const createdDry=await admin.run({action:'create-account',email:emails[3]});
   assert.equal(createdDry.status,'ok');assert.equal(createdDry.applied,false);
@@ -43,7 +43,8 @@ try{
   assert.equal((await admin.run({action:'grant-access',roomId,uid:unverified.uid,displayName:'Unverified',role:'viewer'},{apply:true})).status,'forbidden');
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).status,'forbidden');
 
-  await auth.updateUser(created.uid,{emailVerified:true});
+  await auth.updateUser(created.uid,{emailVerified:true,password:'Synthetic-NewUser-Only!1'});
+  assert.ok((await auth.getUser(created.uid)).providerData.some(provider=>provider.providerId==='password'));
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).applied,true);
   assert.equal((await admin.run({action:'change-role',roomId,uid:editor.uid,role:'viewer'},{apply:true})).applied,true);
   assert.equal((await admin.run({action:'change-role',roomId,uid:chief.uid,role:'editor'},{apply:true})).status,'last-admin');

@@ -628,3 +628,11 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Static syntax parsing passed for the changed production entry and all affected preview/test modules. The actual Node test files and Firebase Emulator/browser smoke tests were not executed. A local repository clone could not be obtained because the execution environment could not resolve github.com; no GitHub Actions or CI was dispatched.
 - No production Firebase data, Auth users, Rules, main branch, or deployed assets were changed. Formal release remains NO_GO.
 
+
+
+## Task 2/3 checkpoint — password-provider alignment for administrator approvals (2026-12-12 JST)
+
+- The login observer accepts only Firebase sign-in provider `password`. The local board-access administration service now applies the same condition to grant, role change and reactivation by requiring an Auth `providerData` entry with `providerId === 'password'`; verified Google/OAuth-only accounts are rejected rather than being granted an unusable membership.
+- Updated unit fixtures to distinguish password and OAuth providers. Updated the isolated Admin SDK Emulator scenario to create synthetic password accounts and explicitly set a password on the newly created account before room approval, matching the real first-login/password-reset flow.
+- Static syntax parsing passed for the service, unit test and Emulator script. A pure service check accepted a password-provider user and rejected a verified Google-only user. The Node tests and Emulator remain unexecuted because a local checkout is unavailable in this execution environment. Production Auth/RTDB and Rules remain unchanged.
+

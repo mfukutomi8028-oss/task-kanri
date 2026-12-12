@@ -13,6 +13,7 @@ const safeEmail=value=>typeof value==='string'&&value.length>=3&&value.length<=2
   &&value===value.trim()&&!/[\s\u0000-\u001f\u007f]/.test(value)
   &&/^[^@]+@[^@]+\.[^@]+$/.test(value);
 const exact=(value,keys)=>record(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const hasPasswordProvider=user=>Array.isArray(user?.providerData)&&user.providerData.some(provider=>provider!==null&&typeof provider==='object'&&!Array.isArray(provider)&&provider.providerId==='password');
 const fail=status=>({status});
 function normalizeEmail(value){return value.toLowerCase();}
 function readMemberships(value){
@@ -114,7 +115,7 @@ export function createBoardAccessAdmin({lookupUserByEmail,createUser,lookupUser,
       }
       if(command.action==='grant-access'||command.action==='change-role'||command.action==='reactivate-access'){
         const user=await lookupUser(command.uid);
-        if(user?.uid!==command.uid||user.disabled!==false||user.emailVerified!==true)return fail('forbidden');
+        if(user?.uid!==command.uid||user.disabled!==false||user.emailVerified!==true||!hasPasswordProvider(user))return fail('forbidden');
       }
       const scope=Object.freeze({roomId:command.roomId});
       if(!apply){
