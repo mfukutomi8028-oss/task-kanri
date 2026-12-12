@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {getDatabase} from 'firebase-admin/database';
+import {initializeApp as initializeClientApp,deleteApp as deleteClientApp} from 'firebase/app';
+import {getAuth as getClientAuth,connectAuthEmulator,signInWithEmailAndPassword,getIdTokenResult,signOut} from 'firebase/auth';
 import {createFirebaseBoardAccessAdmin,boardAccessAdminProject} from '../security/board-access-admin.mjs';
 
 const projectId='demo-task-kanri-native-login';
@@ -20,6 +22,7 @@ const emails=[
   'board-unverified@example.invalid','board-new@example.invalid'
 ];
 const uids=[];
+let clientApp=null,clientAuth=null;
 try{
   await room.remove();
   const chief=await auth.createUser({email:emails[0],password:'Synthetic-Chief-Only!1',emailVerified:true,disabled:false});uids.push(chief.uid);
@@ -46,7 +49,18 @@ try{
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).status,'forbidden');
 
   await auth.updateUser(created.uid,{emailVerified:true,password:'Synthetic-NewUser-Only!1'});
-  assert.ok((await auth.getUser(created.uid)).providerData.some(provider=>provider.providerId==='password'));
+  // Prove the new account can actually sign in with email/password. Admin
+  // UserRecord.providerData is a linked-provider list, not the access proof.
+  clientApp=initializeClientApp({
+    apiKey:'demo-api-key',authDomain:'localhost',projectId
+  },'board-access-admin-client');
+  clientAuth=getClientAuth(clientApp);
+  connectAuthEmulator(clientAuth,'http://127.0.0.1:9097',{disableWarnings:true});
+  const credential=await signInWithEmailAndPassword(clientAuth,emails[3],'Synthetic-NewUser-Only!1');
+  const token=await getIdTokenResult(credential.user,true);
+  assert.equal(token.signInProvider,'password');
+  assert.equal(token.claims.email_verified,true);
+  await signOut(clientAuth);
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).applied,true);
   const roomAfterGrants=(await room.get()).val();
   assert.deepEqual(roomAfterGrants,{
@@ -78,6 +92,8 @@ try{
   console.log('Board access administration: isolated Auth creation and RTDB transaction checks passed.');
 }finally{
   try{
+    if(clientAuth)await signOut(clientAuth).catch(()=>{});
+    if(clientApp)await deleteClientApp(clientApp).catch(()=>{});
     await room.remove();
     for(const uid of uids)await auth.deleteUser(uid).catch(()=>{});
   }finally{await deleteApp(app);}
