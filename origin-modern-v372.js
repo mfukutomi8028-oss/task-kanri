@@ -827,7 +827,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      if(linkType){
        if(result.linkStatus!=='linked')linkNotice=label+'。元メッセージへのリンクは付けずに保存しました。';
      }
-     if(command.type.startsWith('task.')&&command.startDate!==undefined){
+     if(command.type.startsWith('task.')&&command.startDate!==undefined&&result.startHandled!==true){
        const latest=bridge.readSnapshot().tasks.find(x=>x.id===result.id);
        const starts=window.WorkBoardOriginStartBridge;
        const previous=starts?.readSnapshot()?.[result.id];

@@ -1771,7 +1771,7 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   return toast(fallback, true);
 }
 
-async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false } = {}) {
+async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false, startIntent } = {}) {
   const path = `rooms/${ROOM_ID}/${collection}/${id}`;
   if (accountScope) {
     // Ordinary record writes use the current account and a single leaf.
@@ -1788,50 +1788,62 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       || typeof create !== 'boolean' || !Number.isSafeInteger(expectedRevision)
       || expectedRevision < 0 || expectedRevision === Number.MAX_SAFE_INTEGER
       || (create && expectedRevision !== 0)) throw new Error('revision-or-relation-mismatch');
+    const prepare = current => {
+      if (!available()) throw new Error('write-not-available');
+      if (create ? current !== null : (!current || current.id !== id || current.revision !== expectedRevision))
+        throw new Error('revision-or-relation-mismatch');
+      const next = nextRecord(current);
+      if (!next || typeof next !== 'object' || Array.isArray(next) || next.id !== id) {
+        throw new Error('write-not-available');
+      }
+      // Knowledge records retain the original author; they have no updatedBy.
+      if (collection !== 'knowledge' && (next.updatedBy !== accountScope.displayName
+        || (create && next.createdBy !== accountScope.displayName))) {
+        throw new Error('permission-denied');
+      }
+      const immutable = collection === 'knowledge' ? ['author', 'createdAt'] : ['createdBy', 'createdAt'];
+      if (!create && immutable.some(key => (collection !== 'tasks' || Object.hasOwn(current, key))
+        && next[key] !== current[key])) {
+        throw new Error('revision-or-relation-mismatch');
+      }
+      if (collection === 'schedules') {
+        const iso = value => typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$/.test(value)
+          && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+        if (!iso(next.startAt) || !iso(next.endAt) || next.endAt <= next.startAt) {
+          throw new Error('invalid-input');
+        }
+      }
+      // Cross-record identities cannot be created/removed by a leaf save.
+      const linkedKeys = collection === 'tasks' ? ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']
+        : collection === 'schedules' ? ['relatedTaskId', 'recurrenceSeriesId', 'recurrenceDate'] : ['taskId'];
+      for (const key of linkedKeys) {
+        const previous = current?.[key] ?? '';
+        const proposed = next[key] ?? '';
+        if (typeof previous !== 'string' || typeof proposed !== 'string' || previous !== proposed) {
+          throw new Error('write-not-available');
+        }
+      }
+      return { ...next, revision: expectedRevision + 1 };
+    };
+    if (startIntent !== undefined) {
+      if (collection !== 'tasks' || !startIntent) throw new Error('invalid-input');
+      const current = state.deleteBaseRoot.tasks?.[id] ?? null;
+      const start = window.WorkBoardOriginStartBridge?.readFormalBase?.(id, accountScope, db, current);
+      const writer = window.WorkBoardStartDatePersistenceV548?.commitFormalTaskStart;
+      if (!start || typeof writer !== 'function') throw new Error('write-not-available');
+      const result = await writer({ scope: accountScope, roomId: ROOM_ID, currentTask: current,
+        currentStart: start.record, nextTask: prepare(current), create, date: startIntent.date,
+        expectedStartRevision: startIntent.revision, now: Date.now(), db, available,
+        firebaseModules: { ref, update } });
+      if (result !== null) return result;
+      // No start-date change. The ordinary task CAS remains authoritative;
+      // any concurrent formal start edit also advances the task revision.
+    }
     let failure = 'transaction-aborted-or-invariant-failure';
     const result = await runTransaction(ref(db, path), current => {
       failure = 'transaction-aborted-or-invariant-failure';
-      if (!available()) { failure = 'write-not-available'; return; }
-      if (create ? current !== null : (!current || current.id !== id || current.revision !== expectedRevision)) {
-        failure = 'revision-or-relation-mismatch'; return;
-      }
-      try {
-        const next = nextRecord(current);
-        if (!next || typeof next !== 'object' || Array.isArray(next) || next.id !== id) {
-          failure = 'write-not-available'; return;
-        }
-        // Knowledge records retain the original author; they have no updatedBy.
-        if (collection !== 'knowledge' && (next.updatedBy !== accountScope.displayName
-          || (create && next.createdBy !== accountScope.displayName))) {
-          failure = 'permission-denied'; return;
-        }
-        const immutable = collection === 'knowledge' ? ['author', 'createdAt'] : ['createdBy', 'createdAt'];
-        if (!create && immutable.some(key => (collection !== 'tasks' || Object.hasOwn(current, key))
-          && next[key] !== current[key])) {
-          failure = 'revision-or-relation-mismatch'; return;
-        }
-        if (collection === 'schedules') {
-          const iso = value => typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$/.test(value)
-            && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-          if (!iso(next.startAt) || !iso(next.endAt) || next.endAt <= next.startAt) {
-            failure = 'invalid-input'; return;
-          }
-        }
-        // Cross-record identities cannot be created/removed by a leaf save.
-        const linkedKeys = collection === 'tasks' ? ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']
-          : collection === 'schedules' ? ['relatedTaskId', 'recurrenceSeriesId', 'recurrenceDate'] : ['taskId'];
-        for (const key of linkedKeys) {
-          const previous = current?.[key] ?? '';
-          const proposed = next[key] ?? '';
-          if (typeof previous !== 'string' || typeof proposed !== 'string' || previous !== proposed) {
-            failure = 'write-not-available'; return;
-          }
-        }
-        return { ...next, revision: expectedRevision + 1 };
-      } catch (error) {
-        failure = error.message === 'conflict' ? 'revision-or-relation-mismatch' : error.message;
-        return;
-      }
+      try { return prepare(current); }
+      catch (error) { failure = error.message === 'conflict' ? 'revision-or-relation-mismatch' : error.message; }
     }, { applyLocally: false });
     if (!available()) throw new Error('write-not-available');
     if (!result.committed) throw new Error(failure);
@@ -10687,6 +10699,18 @@ function openTaskDialog(task = null, options = {}) {
   $("taskId").value = task?.id || "";
   elements.taskDialog.dataset.baseRevision = String(normalizeRevision(task?.revision));
   elements.taskDialog.dataset.baseSnapshot = task ? JSON.stringify({ task: cloneTask(task), deleteBase: captureDeleteBase(task.id) }) : '';
+  if (accountScope) {
+    // Capture once per open, never adopt another device's start revision at submit.
+    delete elements.taskDialog.dataset.formalCreateId;
+    const startInput = $("taskStartDateV167");
+    const base = startInput && window.WorkBoardOriginStartBridge?.readFormalBase?.(task?.id || '', accountScope, state.db, task);
+    elements.taskDialog.dataset.formalStartBase = base ? JSON.stringify({ date: base.date, revision: base.revision }) : '';
+    if (startInput) {
+      startInput.value = base?.date || '';
+      startInput.disabled = !base;
+      startInput.setCustomValidity('');
+    }
+  }
   $("taskTitle").value = task?.title || "";
   $("taskAssignee").value = task?.assignee || getCurrentUser();
   syncStatusOptions($("taskStatus"));
@@ -10718,9 +10742,31 @@ async function saveTaskFromForm() {
     const result = await persistScopedTodoPromotion(null, recovery);
     return finishScopedTodoPromotionRecovery(recovery, result);
   }
-  const id = $("taskId").value || (accountScope ? state.todoPromotionContext?.taskId : null) || generateId();
+  const formId = $("taskId").value;
+  let id = formId || (accountScope ? state.todoPromotionContext?.taskId : null);
+  if (!id) {
+    if (accountScope) id = elements.taskDialog.dataset.formalCreateId ||= generateId();
+    else id = generateId();
+  }
   const baseSnapshot = readTaskDialogBase(id);
   const existing = baseSnapshot?.task || state.tasks.find(t => t.id === id);
+  let startIntent;
+  if (accountScope) {
+    const startInput = $("taskStartDateV167");
+    let captured;
+    try { captured = JSON.parse(elements.taskDialog.dataset.formalStartBase || 'null'); } catch {}
+    if (!captured || !startInput || startInput.disabled)
+      return showWriteFailure({ error: 'write-not-available' }, "開始日を取得できていません。タスクを開き直してください。");
+    if ((formId && !baseSnapshot) || (!formId && existing))
+      return showWriteFailure({ error: 'revision-or-relation-mismatch' }, "保存対象が変更されました。最新の状態を確認してください。");
+    startIntent = { date: startInput.value, revision: captured.revision };
+    const due = $("taskDueDate").value;
+    if (startIntent.date && due && startIntent.date > due) {
+      startInput.setCustomValidity("開始日は期限日以前の日付を指定してください。");
+      startInput.reportValidity();
+      return;
+    }
+  }
   const status = $("taskStatus").value;
   const recurrence = normalizeRecurrence($("taskRecurrence").value);
   const recurrenceRule = getRecurrenceRuleFromForm();
@@ -10778,11 +10824,14 @@ async function saveTaskFromForm() {
   if (promotion && existing) {
     return showWriteFailure({ error: 'conflict' }, "タスク化中に既存タスクを上書きすることはできません。");
   }
+  // Do not partially save an operation whose combined start-date contract is not ready.
+  if (accountScope && (promotion || linkedSchedule) && startIntent.date)
+    return showWriteFailure({ error: 'write-not-available' }, "開始日付きのタスク化・予定連携は準備中です。入力内容はそのままです。");
   const saveResult = promotion
     ? await persistPromotedTaskV559(task, promotion)
     : linkedSchedule && !linkedSchedule.relatedTaskId
       ? await persistTaskWithScheduleLink(task, linkedSchedule)
-      : (existing ? await commitTaskDraft('task-form', existing, task) : await persistTask(task, { create: true }));
+      : (existing ? await commitTaskDraft('task-form', existing, task, { startIntent }) : await persistTask(task, { create: true, startIntent }));
   if (accountScope && promotion && (!boardScopeCurrent() || state.todoPromotionContext !== promotion)) return;
   if (accountScope && promotion?.pendingReceipt) return finishScopedTodoPromotionRecovery(promotion, saveResult);
   if (!saveResult.ok) {
@@ -10897,17 +10946,18 @@ function applyTaskDraft(records, original, draft) {
   return { records: next, recurring };
 }
 
-async function commitTaskDraft(kind, original, draft) {
+async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {
   if (accountScope) {
     const base = JSON.parse(JSON.stringify(original));
     const intent = JSON.parse(JSON.stringify(draft));
+    const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
     return executeWrite(kind, base.id, () => transactionRecord('tasks', base.id, base.revision, current => {
       const planned = applyTaskDraft({ [base.id]: current }, base, intent);
       // A recurring completion that produces a child needs a separate atomic
       // multi-record command. Never save the parent alone in that case.
       if (planned.recurring) throw new Error('write-not-available');
       return planned.records[base.id];
-    }));
+    }, { startIntent: start }));
   }
   return executeWrite(kind, original.id, async () => {
     const apply = records => applyTaskDraft(records, original, draft).records;
@@ -10933,10 +10983,11 @@ async function commitTaskDraft(kind, original, draft) {
   });
 }
 
-async function persistTask(task, { create = false } = {}) {
+async function persistTask(task, { create = false, startIntent } = {}) {
   if (accountScope) {
     const intent = JSON.parse(JSON.stringify(task));
-    return executeWrite('task', intent.id, () => transactionRecord('tasks', intent.id, intent.revision, () => intent, { create }));
+    const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
+    return executeWrite('task', intent.id, () => transactionRecord('tasks', intent.id, intent.revision, () => intent, { create, startIntent: start }));
   }
   const expectedRevision = normalizeRevision(task.revision);
   return executeWrite('task', task.id, () => transactionRecord('tasks', task.id, expectedRevision, () => task));
@@ -13898,6 +13949,16 @@ async function savePaletteNextTaskV370(command) {
     ? {recurrence:existing?.recurrence||'none',rule:existing?.recurrenceRule||{}}
     : originTaskRecurrence(command,existing);
   if (recurrenceConfig.error) return {ok:false,...recurrenceConfig};
+  let startIntent;
+  if (accountScope && command.startDate !== undefined) {
+    if (typeof command.startDate !== 'string' || !Number.isSafeInteger(command.startRevision) || command.startRevision < 0)
+      return { ok: false, error: 'invalid-input' };
+    startIntent = { date: command.startDate, revision: command.startRevision };
+    if (startIntent.date && dueDate && startIntent.date > dueDate) return { ok: false, error: 'invalid-input' };
+    // Source-message link reservation is a separate operation contract.
+    if (!editing && typeof command.reserveRecordIds === 'function')
+      return { ok: false, error: 'write-not-available' };
+  }
   const origin = editing ? { ids:null, linkStatus:"none" } : await reserveOriginRecordIdsV372(command, 1);
   if (origin.abort) return { ok:false, error:'origin-link-unavailable', linkStatus:origin.linkStatus };
   if (origin.ids) {
@@ -13929,9 +13990,9 @@ async function savePaletteNextTaskV370(command) {
     existing ? (change.historyText || summarizeTaskChanges(existing, draft))
       : 'タスクを作成しました。');
   const result = editing
-    ? await commitTaskDraft('task-form', existing, draft)
-    : await persistTask(draft, { create: true });
-  if (result.ok) return { ok: true, id, linkStatus: origin.linkStatus };
+    ? await commitTaskDraft('task-form', existing, draft, { startIntent })
+    : await persistTask(draft, { create: true, startIntent });
+  if (result.ok) return { ok: true, id, linkStatus: origin.linkStatus, ...(startIntent ? { startHandled: true } : {}) };
   if (origin.ids && result.error === 'revision-or-relation-mismatch' && await originIssuedRecordsExistV372('tasks', origin.ids))
     return { ok: true, id, linkStatus: origin.linkStatus, existed: true };
   return result;

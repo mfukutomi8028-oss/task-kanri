@@ -916,7 +916,8 @@
   }
 
   function populateStartDateFromCurrentTask() {
-    if (!featureScopeCurrent()) return;
+    // Formal forms own a captured date/revision; subscriptions cannot overwrite drafts.
+    if (formalFeature || !featureScopeCurrent()) return;
     const dialog = document.getElementById('taskDialog');
     const input = document.getElementById('taskStartDateV167');
     const id = document.getElementById('taskId')?.value || '';
@@ -1034,6 +1035,19 @@
 
   // Presentations share this sidecar's existing subscription and repository.
   window.WorkBoardOriginStartBridge = Object.freeze({
+    // Only the existing board owner consumes this one-record in-memory base.
+    readFormalBase(id, scope, database, task) {
+      if (!formalFeature || scope !== featureAccountScope || !featureReadCurrent()
+        || !database || database !== featureState.db || !featureState.online
+        || !featureState.startsLoaded || !featureState.tasksLoaded) return null;
+      const localTask = id && Object.hasOwn(featureState.tasks, id) ? featureState.tasks[id] : null;
+      if (task ? !localTask || task.id !== id || localTask.id !== id || localTask.revision !== task.revision : localTask) return null;
+      const record = id && Object.hasOwn(featureState.taskStarts, id) ? featureState.taskStarts[id] : null;
+      if (record !== null && (!record || !Number.isSafeInteger(record.revision) || record.revision < 1
+        || typeof record.date !== 'string')) return null;
+      return { record: record === null ? null : JSON.parse(JSON.stringify(record)),
+        revision: record?.revision ?? 0, date: effectiveTaskStart(id, task) };
+    },
     readSnapshot:() => {
       const starts = JSON.parse(JSON.stringify(featureState.taskStarts || {}));
       // Presentation-only fallback; never persist inferred recurrence dates.

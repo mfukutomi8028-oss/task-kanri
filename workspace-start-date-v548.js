@@ -5,6 +5,56 @@
   'use strict';
   if (root.WorkBoardStartDatePersistenceV548) return;
 
+  // The ordinary task writer supplies its canonical, revision-checked task
+  // payload. Only a changed start date adds a second leaf to the same write.
+  // The candidate Rules must compare both revisions and the post-write dates.
+  async function commitFormalTaskStart({ scope, roomId, currentTask, currentStart,
+    nextTask, create, date, expectedStartRevision, now, db, available, firebaseModules }) {
+    if (typeof available !== 'function' || !available() || !db) throw new Error('write-not-available');
+    if (scope?.status !== 'bound' || scope.roomId !== roomId
+      || !['admin', 'editor'].includes(scope.role) || !scope.displayName
+      || nextTask?.updatedBy !== scope.displayName || (create && nextTask?.createdBy !== scope.displayName))
+      throw new Error('permission-denied');
+    const revision = value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
+    const id = nextTask?.id;
+    const conflict = () => { throw new Error('revision-or-relation-mismatch'); };
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+      || ['__proto__', 'constructor', 'prototype'].includes(id)
+      || typeof create !== 'boolean' || !revision(expectedStartRevision)
+      || !Number.isSafeInteger(now) || now < 1) conflict();
+    if (create ? currentTask !== null || currentStart !== null || nextTask.revision !== 1
+      : !currentTask || currentTask.id !== id || !revision(currentTask.revision) || currentTask.revision < 1
+        || nextTask.revision !== currentTask.revision + 1) conflict();
+    if (currentStart === null ? expectedStartRevision !== 0
+      : !currentStart || !revision(currentStart.revision) || currentStart.revision < 1
+        || currentStart.revision !== expectedStartRevision) conflict();
+    if (!create && ['createdBy', 'createdAt'].some(key => Object.hasOwn(currentTask, key) && nextTask[key] !== currentTask[key])) conflict();
+    if (['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId'].some(key =>
+      typeof (nextTask[key] ?? '') !== 'string' || (nextTask[key] ?? '') !== (currentTask?.[key] ?? ''))) conflict();
+    const validDate = value => {
+      if (value === '') return true;
+      if (typeof value !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
+      const time = Date.parse(value + 'T00:00:00.000Z');
+      return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+    };
+    const due = nextTask.dueDate ?? '';
+    const previous = currentStart !== null ? currentStart.date
+      : (nextTask.recurringParentId ? nextTask.recurrenceRule?.occurrenceDate ?? '' : '');
+    if (!validDate(date) || !validDate(due) || !validDate(previous) || (date && due && date > due))
+      throw new Error('invalid-input');
+    if (date === previous) return null;
+    const taskPath = `rooms/${roomId}/tasks/${id}`;
+    const startPath = `rooms/${roomId}/taskStarts/${id}`;
+    const patch = { [taskPath]: JSON.parse(JSON.stringify(nextTask)),
+      [startPath]: { date, revision: expectedStartRevision + 1, updatedBy: scope.displayName, updatedAt: now } };
+    const { ref, update } = firebaseModules;
+    if (!available()) throw new Error('write-not-available');
+    // No root read, transaction or retry on an unknown acknowledgement.
+    await update(ref(db), patch);
+    if (!available()) throw new Error('write-not-available');
+    return { committed: true, affectedPaths: [taskPath, startPath] };
+  }
+
   function create({
     getFeatureState, ensureFirebase, firebaseModules, finiteRevision,
     currentUser, loadLocalStarts, persistLocalStarts, reportCleanupError = () => {}
@@ -92,5 +142,5 @@
     return Object.freeze({ save, cleanupOrphans });
   }
 
-  root.WorkBoardStartDatePersistenceV548 = Object.freeze({ create });
+  root.WorkBoardStartDatePersistenceV548 = Object.freeze({ create, commitFormalTaskStart });
 })(window);
