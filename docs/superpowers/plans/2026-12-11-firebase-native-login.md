@@ -669,3 +669,13 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Expanded \`test:native-login:preview\` to execute these 12 feature-level Rules tests alongside the login session/actions/entry and browser preview tests, sequentially in one isolated Auth/RTDB emulator session.
 - Static syntax and environment-target checks passed for all 12 reused Rules test files. The expanded Node/Emulator/Playwright suite remains unexecuted in this turn. No CI, production Rules or live data was touched.
 
+
+
+## Task 2/3 checkpoint — formal bulk task mutation without room-root access (2026-12-12 JST)
+
+- Reviewed the remaining \`applyBulkAction\` path. Its legacy implementation used a transaction on \`rooms/{roomId}\`, which the formal candidate Rules intentionally do not allow because that parent includes private/legacy data.
+- For formal accounts, non-delete bulk status/assignee/category/complete changes now build a detached patch from the existing task subscription and issue one atomic multi-location update to exact \`rooms/{roomId}/tasks/{taskId}\` leaves. The server Rules enforce each current revision and role; recurring completion may include the generated child task in the same patch. Editor/admin are required. No room-root read or transaction is used.
+- Formal bulk deletion is explicitly stopped before confirmation/network work. Individual task deletion was already deliberately blocked by \`deleteTaskV134\`; the candidate Rules do not yet define a safe task-deletion receipt/atomic boundary. Do not report deletion as successful or fall back to a room-root transaction.
+- Added a candidate Rules test proving editor multi-task updates succeed atomically, one stale record rejects the entire patch, and viewer bulk writes are denied. Static syntax parsing passed for app.js and the modified Rules test. The emulator test was not executed.
+- No live data, production Rules, deployed app, or main branch changed.
+

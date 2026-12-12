@@ -10300,6 +10300,16 @@ async function applyBulkAction(options = null) {
     return toast("タスクを選択してください", true);
   }
   if (!action) return toast("操作を選択してください", true);
+  if (accountScope && action === 'delete') {
+    const unavailable = { ok: false, error: 'write-not-available', affectedPaths: [] };
+    showWriteFailure(unavailable, '認証版の一括削除は安全な削除処理が整うまで利用できません。個別削除も現在は停止しています。');
+    return fromOrigin ? unavailable : undefined;
+  }
+  if (accountScope && !['editor', 'admin'].includes(accountScope.role)) {
+    const denied = { ok: false, error: 'permission-denied', affectedPaths: [] };
+    showWriteFailure(denied, '一括変更には編集権限が必要です。');
+    return fromOrigin ? denied : undefined;
+  }
   const selected = ids.map(id => state.tasks.find(task => task.id === id)).filter(Boolean);
   if (selected.length !== ids.length) {
     if (fromOrigin) return { ok: false, error: 'not-found' };
@@ -10377,6 +10387,36 @@ async function applyBulkAction(options = null) {
       const affectedPaths = affectedBulkPaths(next);
       applyCommittedResult({ snapshot: next, affectedPaths, mutationKind: 'bulk' });
       return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: 'bulk' };
+    }
+    if (accountScope) {
+      // A room-root transaction would read legacy/private descendants and is
+      // intentionally denied by the formal Rules. Preserve atomic bulk edits
+      // with one multi-location update to the exact task leaves instead.
+      const database = state.db;
+      const available = () => boardScopeCurrent() && state.db === database && Boolean(database)
+        && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+        && state.collectionState.tasks === 'ready' && ['editor', 'admin'].includes(accountScope.role);
+      if (!available()) throw new Error('write-not-available');
+      const baseline = {
+        tasks: Object.fromEntries(state.tasks.map(item => [item.id, item])),
+        schedules: Object.fromEntries(state.schedules.map(item => [item.id, item])),
+        knowledge: Object.fromEntries(state.knowledge.map(item => [item.id, item]))
+      };
+      const next = apply(baseline);
+      const patch = {};
+      for (const [id, record] of Object.entries(next.tasks || {})) {
+        const current = baseline.tasks[id] ?? null;
+        if (JSON.stringify(record) !== JSON.stringify(current)) {
+          if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || ['__proto__', 'constructor', 'prototype'].includes(id)) {
+            throw new Error('invalid-input');
+          }
+          patch[`rooms/${ROOM_ID}/tasks/${id}`] = record;
+        }
+      }
+      if (Object.keys(patch).length === 0) return { committed: true, affectedPaths: [] };
+      await update(ref(database), patch);
+      if (!available()) throw new Error('write-not-available');
+      return { committed: true, affectedPaths: Object.keys(patch) };
     }
     let conflict = false;
     const remote = await runTransaction(state.roomRef, current => {

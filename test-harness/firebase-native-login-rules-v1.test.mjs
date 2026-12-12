@@ -9,8 +9,9 @@ const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 const room='rooms/room-a/',personal='boardPrivateV1/room-a/',membership='boardAccessV1/room-a/';
 const account=(displayName,role,approved=true)=>({displayName,role,approved});
 const task={id:'task-a',title:'Synthetic task',description:'Preserve this',createdBy:'Alice',updatedBy:'Alice',revision:1,history:[{text:'Legacy history'}]};
+const taskB={...task,id:'task-b',title:'Second synthetic task'};
 const todo=(id,owner)=>({id,owner,text:'Synthetic private ToDo',memo:'Private',completed:false,completedAt:0,order:0,revision:1,createdAt:1,updatedAt:1});
-const taskPath=room+'tasks/task-a',todoPath=personal+'alice/todos/todo-a';
+const taskPath=room+'tasks/task-a',taskBPath=room+'tasks/task-b',todoPath=personal+'alice/todos/todo-a';
 
 // Fail closed if invoked without the isolated emulator started by the CLI.
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)
@@ -26,7 +27,7 @@ test('native login direct database access and atomic revision feasibility', {tim
     const verified=(uid,options={})=>env.authenticatedContext(uid,{email_verified:true,firebase:{sign_in_provider:'password'},...options});
     await admin(db=>set(ref(db),{
       boardAccessV1:{'room-a':{alice:account('Alice','editor'),bob:account('Bob','viewer'),chief:account('Chief','admin'),retired:account('Retired','editor',false),longName:account('LongDisplayName','editor'),spacedName:account('Alice Smith','editor')},'room-b':{bob:account('Bob','editor')}},
-      rooms:{'room-a':{tasks:{'task-a':task},schedules:{s1:{title:'Shared schedule'}},knowledge:{k1:{title:'Shared knowledge'}},businessMemos:{m1:{body:'Shared memo'}},taskStarts:{'task-a':{at:1}},meta:{users:['Alice','Bob'],categories:['IT'],statusesByUser:{bob:['Private']}},todos:{old:{owner:'Bob',text:'Legacy private'}},personalStickyNotes:{bob:{old:{text:'Legacy private'}}},workflowV152:{inbox:{bob:{old:{text:'Legacy private'}}}}},'room-b':{tasks:{other:{title:'Other room'}}}},
+      rooms:{'room-a':{tasks:{'task-a':task,'task-b':taskB},schedules:{s1:{title:'Shared schedule'}},knowledge:{k1:{title:'Shared knowledge'}},businessMemos:{m1:{body:'Shared memo'}},taskStarts:{'task-a':{at:1}},meta:{users:['Alice','Bob'],categories:['IT'],statusesByUser:{bob:['Private']}},todos:{old:{owner:'Bob',text:'Legacy private'}},personalStickyNotes:{bob:{old:{text:'Legacy private'}}},workflowV152:{inbox:{bob:{old:{text:'Legacy private'}}}}},'room-b':{tasks:{other:{title:'Other room'}}}},
       boardPrivateV1:{'room-a':{alice:{todos:{'todo-a':todo('todo-a','Alice')},stickyNotes:{s1:{text:'Alice only'}},workflowV1:{inbox:{i1:{text:'Alice only'}},reminders:{r1:{text:'Alice only'}}},statusSettings:{statuses:['Alice only']}},bob:{todos:{'todo-b':todo('todo-b','Bob')}}}}
     }));
     const alice=verified('alice'),bob=verified('bob'),chief=verified('chief'),retired=verified('retired'),outsider=verified('outsider'),longName=verified('longName'),spacedName=verified('spacedName');
@@ -80,6 +81,20 @@ test('native login direct database access and atomic revision feasibility', {tim
       await assertFails(set(at(alice,room+'tasks/new'),{...task,id:'new'}));
       await assertFails(set(at(alice,room+'meta/users'),['Forged']));
       await assertFails(set(at(alice,'rooms/room-a'),{tasks:{'task-a':changed}}));
+    });
+    await t.test('editor bulk updates multiple task leaves atomically without a room-root read',async()=>{
+      const root=at(alice,'');
+      const nextA={...task,title:'Bulk A',updatedBy:'Alice',revision:2};
+      const nextB={...taskB,title:'Bulk B',updatedBy:'Alice',revision:2};
+      await assertSucceeds(update(root,{[taskPath]:nextA,[taskBPath]:nextB}));
+      const staleA={...nextA,title:'Must roll back',revision:3};
+      const staleB={...nextB,title:'Stale revision',revision:4};
+      await assertFails(update(root,{[taskPath]:staleA,[taskBPath]:staleB}));
+      await assertFails(update(at(bob,''),{[taskPath]:{...nextA,title:'Viewer attempt',revision:3}}));
+      await admin(async db=>{
+        assert.deepEqual((await get(ref(db,taskPath))).val(),nextA);
+        assert.deepEqual((await get(ref(db,taskBPath))).val(),nextB);
+      });
     });
     await t.test('one atomic update can span shared and own private records; one rejection aborts all',async()=>{
       const root=at(alice,''),changed={...task,title:'Together',revision:3},own={...todo('todo-a','Alice'),completed:true,completedAt:2,updatedAt:2,revision:2};
