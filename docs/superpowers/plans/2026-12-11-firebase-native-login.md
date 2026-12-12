@@ -727,3 +727,11 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Three preview-entry failures came from event listeners explicitly discarding the promises returned by verification and sign-out actions (`void run(...)` / `void signOut(...)`). The test harness awaited the click dispatch but could not await the action completion. The preview-only listeners now return those promises; browser behavior is unchanged, while the harness can wait for the actual operation result.
 - The remaining browser smoke test failure is environmental: the user's Windows PC does not have the Playwright Chromium executable installed. The runbook retains the one-time `npx playwright install chromium` prerequisite. No browser, emulator, Node test, CI, or regression suite was run in this turn.
 - No production Auth/RTDB, deployed Rules, deployed assets, or `main` changes. Focused Admin and native-login Emulator tests remain pending.
+
+
+## Task 2/3 checkpoint — Admin Emulator integration passed; split browser-dependent verification (2026-12-12 JST)
+
+- User executed `npm run test:board-access:admin` from the updated local branch. Admin unit tests passed 11/11 (0 failures); the dedicated Auth/RTDB Emulator integration completed with exit code 0. The flow covered synthetic account creation, actual Firebase Web SDK email/password sign-in and token claims, membership grants, role change, revocation/reactivation, and final-admin protection.
+- Added `test:native-login:emulator`, which runs the 18-file native-login Rules/session/actions/entry/preview unit suite without the Playwright browser smoke test. This allows the full Emulator and Rules stage to complete before Chromium is installed.
+- Added `test:native-login:browser`, which runs only the isolated Playwright smoke test against the same fixed Auth/RTDB Emulator and synthetic room. The existing `test:native-login:preview` combined command remains available.
+- Updated the runbook to execute Emulator verification first and browser verification separately. No tests have yet been run for these new commands. No production Auth/RTDB, deployed Rules/assets, or `main` changes.
