@@ -101,7 +101,7 @@ test('apply rechecks current room state inside the transaction and never overwri
 test('malformed paths, profiles, roles and extra command fields fail closed',async()=>{
   const f=fixture();
   for(const command of [
-    grant('bad/uid','Alice'),grant(editorUid,' Alice'),grant(editorUid,'Ａlice'),
+    grant('bad/uid','Alice'),grant(editorUid,' Alice'),grant(editorUid,'Ａlice'),grant(editorUid,'Alice\tSmith'),grant(editorUid,'Alice\nSmith'),grant(editorUid,'Alice　Smith'),grant(editorUid,'Alice\u00a0Smith'),
     {...grant(editorUid,'Alice'),role:'owner'}, {...grant(editorUid,'Alice'),unexpected:true},
     {action:'revoke-access',roomId:'__proto__',uid:editorUid},
     {action:'list-access',roomId:'room-a',uid:editorUid}

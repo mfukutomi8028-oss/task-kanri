@@ -688,3 +688,14 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - The guard is deliberate, not a completed implementation of batch-copy. A future implementation needs a source-revision receipt and one atomic multi-location creation patch with matching candidate Rules tests.
 - Static syntax parsing passed after the final edit. The remaining collection/root transaction call sites were checked: each is either behind an explicit formal-mode guard/branch or is legacy-only. No production or candidate Rules deployment occurred.
 
+
+
+## Task 2/3 checkpoint — RTDB-compatible membership-name rule (2026-12-12 JST)
+
+- User-run Emulator logs show the admin unit tests pass 11/11, but RTDB Emulator rejects the candidate Rules regex shorthand \`\\S\` before any Rules or Admin SDK integration test can execute.
+- Replaced all 54 unsupported regex checks with the documented RTDB String \`contains(' ')\` method. This checks the canonical ASCII-space representation without regex.
+- This is consistent with the trust boundary: \`boardAccessV1\` has \`.write: false\` for clients, and the only supported operator write path is the Admin CLI, which requires NFKC-canonical display names and rejects all JavaScript whitespace. Therefore non-ASCII whitespace cannot be introduced through the supported provisioning path; the Rules check rejects the normalized space form.
+- Added unit cases proving the Admin service rejects tab, newline, ideographic space and non-breaking space variants. Existing Rules cases continue to check that a space-containing malformed membership cannot read shared data while its own membership leaf remains visible.
+- The oversized intermediate draft with 25 \`contains\` clauses was not committed. The final candidate uses one short documented \`contains\` condition per membership check.
+- This fix is candidate-only. It has not yet been re-run through the Firebase Emulator and has not been deployed.
+
