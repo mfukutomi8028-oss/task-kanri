@@ -95,7 +95,9 @@ test('native login direct database access and atomic revision feasibility', {tim
       const nextB={...taskB,title:'Bulk B',updatedBy:'Alice',revision:2};
       await assertSucceeds(update(root,{[taskPath]:nextA,[taskBPath]:nextB}));
       const staleA={...nextA,title:'Must roll back',revision:3};
-      const staleB={...nextB,title:'Stale revision',revision:3};
+      // task-b is also currently revision 2; revision 4 must be rejected
+      // while task-a's revision 3 is otherwise valid, proving atomic rollback.
+      const staleB={...nextB,title:'Stale revision',revision:4};
       await assertFails(update(root,{[taskPath]:staleA,[taskBPath]:staleB}));
       await assertFails(update(at(bob,''),{[taskPath]:{...nextA,title:'Viewer attempt',revision:3}}));
       await admin(async db=>{
