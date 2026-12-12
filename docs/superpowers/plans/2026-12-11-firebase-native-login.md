@@ -661,3 +661,11 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Static checks: candidate JSON parses; 20 read rules and 40 write rules remain; root read/write are false; no read grants exist at the protected room/private/access ancestor nodes; all 53 membership-bearing read/write expressions include the 12-character and non-whitespace checks; the modified Rules test and admin service parse successfully.
 - These are source/structure checks only. No Firebase Rules compiler, Auth/RTDB Emulator, Node test, browser or real-device test ran. Candidate Rules are not deployed. Production and main remain unchanged.
 
+
+
+## Task 2/3 checkpoint — consolidate existing feature-level Rules proofs into the native-login gate (2026-12-12 JST)
+
+- Reviewed the existing schedule/task-start, schedule deletion, schedule/knowledge relation, knowledge link/delete, memo delete/business memo, personal sticky, user-color and ToDo promotion Rules test files. All target the fixed \`demo-task-kanri-native-login\` project, loopback RTDB emulator at \`127.0.0.1:9017\`, and the same candidate Rules file.
+- Expanded \`test:native-login:preview\` to execute these 12 feature-level Rules tests alongside the login session/actions/entry and browser preview tests, sequentially in one isolated Auth/RTDB emulator session.
+- Static syntax and environment-target checks passed for all 12 reused Rules test files. The expanded Node/Emulator/Playwright suite remains unexecuted in this turn. No CI, production Rules or live data was touched.
+

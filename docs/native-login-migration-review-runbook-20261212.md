@@ -179,3 +179,18 @@ npm run test:native-login:preview
 
 いずれもdemo-task-kanri-native-loginの固定Emulator以外へ接続しない。本番Auth/RTDB、Rules公開、mainブランチには変更を加えない。テストが成功しても本番公開許可にはならない。
 
+
+
+### 候補Rulesの対象機能
+
+\`test:native-login:preview\` はログイン本体だけでなく、以下の既存機能の直接RTDBアクセスも同じ候補Rulesで確認する。
+
+- 共有タスクのrevision更新、予定の作成・編集・削除、タスク開始日時
+- ナレッジの作成・リンク・解除・削除と削除記録
+- 業務メモの編集・削除・用紙色などの個別変更
+- 個人付箋、個人ToDo、タスク化レシート、個人ステータス
+- 共有ユーザー色・共有メタデータの管理者権限
+- viewer/editor/admin、別UID、別ルーム、未承認・匿名・未確認・停止済みの拒否
+
+これらは既存の機能別Emulatorテストを再利用し、candidate Rulesを読み込んで実行する。個別テストは合成データ専用であり、合格しても本番Rulesの公開許可にはならない。
+
