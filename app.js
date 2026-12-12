@@ -1771,15 +1771,18 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   return toast(fallback, true);
 }
 
-async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false, startIntent } = {}) {
+async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false, startIntent, scheduleLink } = {}) {
   const path = `rooms/${ROOM_ID}/${collection}/${id}`;
   if (accountScope) {
-    // Ordinary record writes use the current account and a single leaf.
+    // Formal writes use the current account and exact record paths.
     // Do not fall back to local, collection or room writes for formal accounts.
     const db = state.db;
     const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
       && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
-      && state.collectionState[collection] === 'ready';
+      && state.collectionState[collection] === 'ready'
+      && (scheduleLink === undefined || state.collectionState.schedules === 'ready');
+    if (scheduleLink !== undefined && (!scheduleLink || collection !== 'tasks'
+      || !create || startIntent === undefined)) throw new Error('invalid-input');
     if (!['tasks', 'schedules', 'knowledge'].includes(collection) || !available()
       || (collection === 'knowledge' && create)) throw new Error('write-not-available');
     if (!['admin', 'editor'].includes(accountScope.role)) throw new Error('permission-denied');
@@ -1831,11 +1834,20 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       const start = window.WorkBoardOriginStartBridge?.readFormalBase?.(id, accountScope, db, current);
       const writer = window.WorkBoardStartDatePersistenceV548?.commitFormalTaskStart;
       if (!start || typeof writer !== 'function') throw new Error('write-not-available');
+      let sourceLink;
+      if (scheduleLink !== undefined) {
+        const raw = state.deleteBaseRoot.schedules || {};
+        const source = Object.hasOwn(raw, scheduleLink.id) ? raw[scheduleLink.id] : null;
+        if (!source || source.id !== scheduleLink.id || source.revision !== scheduleLink.expectedRevision)
+          throw new Error('revision-or-relation-mismatch');
+        sourceLink = { currentSchedule: source, expectedRevision: scheduleLink.expectedRevision };
+      }
       const result = await writer({ scope: accountScope, roomId: ROOM_ID, currentTask: current,
         currentStart: start.record, nextTask: prepare(current), create, date: startIntent.date,
         expectedStartRevision: startIntent.revision, now: Date.now(), db, available,
-        firebaseModules: { ref, update } });
+        firebaseModules: { ref, update }, scheduleLink: sourceLink });
       if (result !== null) return result;
+      if (scheduleLink !== undefined) throw new Error('write-not-available');
       // No start-date change. The ordinary task CAS remains authoritative;
       // any concurrent formal start edit also advances the task revision.
     }
@@ -6917,6 +6929,15 @@ function openTaskDialogFromSchedule(schedule) {
   clearTaskDialogContexts();
   state.pendingScheduleTaskLink = schedule.id;
   openTaskDialog(null, { preserveScheduleLink: true });
+  if (accountScope) {
+    // Fence the schedule revision captured when the task form opens.
+    const raw = state.deleteBaseRoot.schedules || {};
+    const source = Object.hasOwn(raw, schedule.id) ? raw[schedule.id] : null;
+    if (state.collectionState.schedules === 'ready' && source?.id === schedule.id
+      && Number.isSafeInteger(source.revision) && source.revision >= 1
+      && source.revision === schedule.revision)
+      elements.taskDialog.dataset.formalScheduleRevision = String(source.revision);
+  }
   $("taskTitle").value = `${schedule.title}の準備`;
   $("taskAssignee").value = schedule.assignee || getCurrentUser();
   $("taskPriority").value = "中";
@@ -10702,6 +10723,7 @@ function openTaskDialog(task = null, options = {}) {
   if (accountScope) {
     // Capture once per open, never adopt another device's start revision at submit.
     delete elements.taskDialog.dataset.formalCreateId;
+    delete elements.taskDialog.dataset.formalScheduleRevision;
     const startInput = $("taskStartDateV167");
     const base = startInput && window.WorkBoardOriginStartBridge?.readFormalBase?.(task?.id || '', accountScope, state.db, task);
     elements.taskDialog.dataset.formalStartBase = base ? JSON.stringify({ date: base.date, revision: base.revision }) : '';
@@ -10824,13 +10846,18 @@ async function saveTaskFromForm() {
   if (promotion && existing) {
     return showWriteFailure({ error: 'conflict' }, "タスク化中に既存タスクを上書きすることはできません。");
   }
-  // Do not partially save an operation whose combined start-date contract is not ready.
-  if (accountScope && (promotion || linkedSchedule) && startIntent.date)
-    return showWriteFailure({ error: 'write-not-available' }, "開始日付きのタスク化・予定連携は準備中です。入力内容はそのままです。");
+  if (accountScope && linkedSchedule && (existing || !Number.isSafeInteger(Number(elements.taskDialog.dataset.formalScheduleRevision))
+    || Number(elements.taskDialog.dataset.formalScheduleRevision) < 1
+    || linkedSchedule.revision !== Number(elements.taskDialog.dataset.formalScheduleRevision))) {
+    return showWriteFailure({ error: 'revision-or-relation-mismatch' }, "予定が変更されました。予定を開き直してください。");
+  }
+  // ToDo promotion has not yet integrated the optional start-date write.
+  if (accountScope && promotion && startIntent.date)
+    return showWriteFailure({ error: 'write-not-available' }, "開始日付きのToDoタスク化は準備中です。入力内容はそのままです。");
   const saveResult = promotion
     ? await persistPromotedTaskV559(task, promotion)
     : linkedSchedule && !linkedSchedule.relatedTaskId
-      ? await persistTaskWithScheduleLink(task, linkedSchedule)
+      ? await persistTaskWithScheduleLink(task, linkedSchedule, { startIntent, expectedScheduleRevision: Number(elements.taskDialog.dataset.formalScheduleRevision) })
       : (existing ? await commitTaskDraft('task-form', existing, task, { startIntent }) : await persistTask(task, { create: true, startIntent }));
   if (accountScope && promotion && (!boardScopeCurrent() || state.todoPromotionContext !== promotion)) return;
   if (accountScope && promotion?.pendingReceipt) return finishScopedTodoPromotionRecovery(promotion, saveResult);
@@ -10993,7 +11020,14 @@ async function persistTask(task, { create = false, startIntent } = {}) {
   return executeWrite('task', task.id, () => transactionRecord('tasks', task.id, expectedRevision, () => task));
 }
 
-async function persistTaskWithScheduleLink(task, schedule) {
+async function persistTaskWithScheduleLink(task, schedule, { startIntent, expectedScheduleRevision } = {}) {
+  if (accountScope) {
+    const intent = JSON.parse(JSON.stringify(task));
+    const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
+    const scheduleLink = { id: schedule.id, expectedRevision: expectedScheduleRevision };
+    return executeWrite('task-schedule-link', intent.id, () =>
+      transactionRecord('tasks', intent.id, intent.revision, () => intent, { create: true, startIntent: start, scheduleLink }));
+  }
   return executeWrite('task-schedule-link', task.id, () => transactionRoom(root => {
     root.tasks ||= {};
     root.schedules ||= {};

@@ -6,10 +6,10 @@
   if (root.WorkBoardStartDatePersistenceV548) return;
 
   // The ordinary task writer supplies its canonical, revision-checked task
-  // payload. Only a changed start date adds a second leaf to the same write.
-  // The candidate Rules must compare both revisions and the post-write dates.
+  // payload. Start-date edits and schedule-to-task creation share one atomic
+  // write; the candidate Rules check revisions, links and post-write dates.
   async function commitFormalTaskStart({ scope, roomId, currentTask, currentStart,
-    nextTask, create, date, expectedStartRevision, now, db, available, firebaseModules }) {
+    nextTask, create, date, expectedStartRevision, now, db, available, firebaseModules, scheduleLink }) {
     if (typeof available !== 'function' || !available() || !db) throw new Error('write-not-available');
     if (scope?.status !== 'bound' || scope.roomId !== roomId
       || !['admin', 'editor'].includes(scope.role) || !scope.displayName
@@ -18,8 +18,9 @@
     const revision = value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
     const id = nextTask?.id;
     const conflict = () => { throw new Error('revision-or-relation-mismatch'); };
-    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
-      || ['__proto__', 'constructor', 'prototype'].includes(id)
+    const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
+      && !['__proto__', 'constructor', 'prototype'].includes(value);
+    if (!safeId(id)
       || typeof create !== 'boolean' || !revision(expectedStartRevision)
       || !Number.isSafeInteger(now) || now < 1) conflict();
     if (create ? currentTask !== null || currentStart !== null || nextTask.revision !== 1
@@ -42,17 +43,35 @@
       : (nextTask.recurringParentId ? nextTask.recurrenceRule?.occurrenceDate ?? '' : '');
     if (!validDate(date) || !validDate(due) || !validDate(previous) || (date && due && date > due))
       throw new Error('invalid-input');
-    if (date === previous) return null;
+    const hasScheduleLink = scheduleLink !== undefined;
+    if (date === previous && !hasScheduleLink) return null;
     const taskPath = `rooms/${roomId}/tasks/${id}`;
     const startPath = `rooms/${roomId}/taskStarts/${id}`;
-    const patch = { [taskPath]: JSON.parse(JSON.stringify(nextTask)),
-      [startPath]: { date, revision: expectedStartRevision + 1, updatedBy: scope.displayName, updatedAt: now } };
+    const patch = { [taskPath]: JSON.parse(JSON.stringify(nextTask)) };
+    if (date !== previous) patch[startPath] = { date, revision: expectedStartRevision + 1,
+      updatedBy: scope.displayName, updatedAt: now };
+    if (hasScheduleLink) {
+      // Only a new task may be linked to a previously unlinked source schedule.
+      const source = scheduleLink?.currentSchedule;
+      const expected = scheduleLink?.expectedRevision;
+      if (!create || !source || !safeId(source.id) || !revision(expected) || expected < 1
+        || source.revision !== expected
+        || (Object.hasOwn(source, 'relatedTaskId') && source.relatedTaskId !== '')) conflict();
+      const validInstant = value => typeof value === 'string'
+        && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$/.test(value)
+        && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+      if (!validInstant(source.startAt) || !validInstant(source.endAt) || source.endAt <= source.startAt)
+        throw new Error('invalid-input');
+      // Copy the raw subscribed record, not its normalized presentation model.
+      patch[`rooms/${roomId}/schedules/${source.id}`] = { ...JSON.parse(JSON.stringify(source)),
+        relatedTaskId: id, revision: expected + 1, updatedBy: scope.displayName, updatedAt: now };
+    }
     const { ref, update } = firebaseModules;
     if (!available()) throw new Error('write-not-available');
     // No root read, transaction or retry on an unknown acknowledgement.
     await update(ref(db), patch);
     if (!available()) throw new Error('write-not-available');
-    return { committed: true, affectedPaths: [taskPath, startPath] };
+    return { committed: true, affectedPaths: Object.keys(patch) };
   }
 
   function create({
