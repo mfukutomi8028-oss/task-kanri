@@ -36,7 +36,8 @@ export function encodeSharedColors(colors){
   for(const [name,color] of Object.entries(colors)){
     const key=labelKey(name,'users');
     if(!validColor(color)||Object.hasOwn(result,key))invalid();
-    result[key]={name,color};
+    // RTDB Rules use literal spaces for color separators. Preserve the components.
+    result[key]={name,color:color.replace(/\s/g,' ')};
   }
   return result;
 }
