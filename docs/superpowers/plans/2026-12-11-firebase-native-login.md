@@ -599,3 +599,22 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Updated the demo preview transformer to replace the new authenticated production entry and reuse the production login controls. The preview no longer injects duplicate form/logout elements or preloads the production login entry; it still replaces the production Firebase config with the fixed local demo Auth/RTDB endpoints and disables messaging.
 - The login entry attaches a single retry handler, and the HTML fallback handles a module-load failure so the first-paint guard does not leave an unrecoverable spinner.
 - These changes and the new focused test cases are authored but not executed in this turn. No broad regression, CI, browser or real-device test was run. Production Rules, data, Auth users and main remain unchanged; release remains NO_GO.
+
+
+## Task 2/3 checkpoint — operator-only board account administration (2026-12-12 JST)
+
+- Added a separate local Firebase Admin CLI/service for creating passwordless, unverified Auth accounts; granting room access only to verified and enabled Auth users; changing room roles; revoking access without deleting the membership; explicitly reactivating the same UID; and inspecting/listing room membership.
+- Membership writes run as a transaction over the single boardAccessV1/{roomId} map, validate the complete bounded membership shape, preserve UID/displayName identity, reject duplicate names and invalid roles, and prevent demoting or revoking the last approved room admin. The browser remains read-only for boardAccessV1; no public admin endpoint or client-side Rules write was added.
+- Account creation does not set or print a password. The user must request a password-reset email, set their password, and verify their email before an operator can grant room access.
+- Added a separate explicit target guard for production task-kanri-2ad16 and the isolated native-login Auth/RTDB Emulator demo-task-kanri-native-login. All mutation commands default to dry-run and require --apply.
+- Added focused service/CLI tests and an actual Admin SDK Emulator integration script. Added an npm script and runbook steps, including the separate existing-personId messaging approval. These tests were authored but have not been executed in this turn; no emulator, production Auth, production RTDB, Rules deployment, CI or broad regression was run.
+- Production access and Rules remain unchanged. This CLI is a local operator tool, not a user-facing admin screen. Formal release remains NO_GO.
+- Next: perform a focused code review of the new service/CLI and run only test:board-access:admin in the isolated Emulator when the local environment is available. Then integrate a safe operator workflow for actual UID/personId mapping, verify account login and role enforcement on desktop/mobile, and continue resolving the remaining graph-wide write-authority boundary.
+
+
+
+## Task 2/3 checkpoint — administration implementation review (2026-12-12 JST)
+
+- Static syntax parsing passed for the new service, CLI, service tests, CLI tests and Emulator integration script. Pure service/CLI spot checks passed for grant, last-admin protection, revoke/reactivate, dry-run and target separation.
+- The actual Node test files and Firebase Emulator integration have not been executed. No production Auth user, RTDB membership, Rules, deployed function or main branch was changed.
+- The administration tool deliberately does not delete Auth accounts or membership rows, change display names, generate a new messaging personId, send credentials, or provide a public browser admin route. Those actions require separate identity and data-lifecycle decisions.

@@ -4,7 +4,7 @@
 
 ## 目的・対象
 
-既存データを失わずに正式ログイン環境へ切り替えるための、読み取り専用のオフライン確認手順。現在は開発・合成データ検証段階であり、この手順は本番移行の実行許可ではない。既存の照合機能をまとめて実行する。移行・復元の書き込みツール、アカウントの自動発行、Rulesの公開は含まない。
+本書の1〜6節は、既存データを失わずに正式ログイン環境へ切り替えるための読み取り専用オフライン確認手順。現在は開発・合成データ検証段階であり、本番移行の実行許可ではない。7節は別系統のローカル管理者CLIの運用設計であり、このオフライン確認コマンドから自動実行されるものではない。移行・復元の書き込みやRulesの公開は含まず、7節のCLIも本番での実行承認を意味しない。
 
 ## 1. 事前に確認する事項
 
@@ -91,8 +91,67 @@ CLEAR（終了コード0）はこの選択的なオフライン確認が一致�
 ## 6. 正式公開の前に残る確認
 
 - 実際の承認済み利用者/UIDとの照合、独立した暗号化バックアップと復元リハーサル、旧データ不変と全UIDの照合。
-- 複合操作（タスク・繰り返し・関係グラフ）のサーバー側整合性、メッセージ認証連携、実画面の正式ログイン統合。
+- 複合操作（タスク・繰り返し・関係グラフ）のサーバー側整合性、メッセージ認証連携、実画面の正式ログイン統合（候補ブランチ実装済み、Emulator/実機未確認）。
 - 候補Rulesと実際に配備するRulesの一致、旧クライアントの拒否、権限解除、キャッシュ分離、実機動作と速度。
 - 切替承認、実施担当、復元/ロールバック手順と停止判定を確定する。
 
 集計結果のみ共有する。実データのJSON、対応表、鍵や個人情報を含むログは共有しない。本番変更は未承認のため実施しない。
+
+
+## 7. 管理者によるアカウント発行・ルーム承認（ローカルCLI）
+
+ブラウザーや公開APIから boardAccessV1 を書き換えない。管理者のローカル端末でFirebase Admin SDKを使い、明示したプロジェクトだけを対象にする。通常はdry-runで差分を確認し、本人確認と権限承認を別経路で完了した後に限り --apply を付ける。サービスアカウント鍵や認証情報をリポジトリ、Chat、ログへ貼り付けない。
+
+### 新規アカウント
+
+1. 本人のメールアドレスを確認し、アカウント作成をdry-runする。
+2. 表示結果を確認してから --apply でAuthアカウントを作成する。初期パスワードは作成せず、メール未確認の状態で作成する。
+3. 本人にログイン画面の「パスワードを忘れた場合」からパスワードを設定してもらい、続けてメール確認を完了してもらう。
+4. AuthのUID、本人、対象ルーム、表示名、viewer/editor/adminの権限を別途確認する。表示名だけで本人確認しない。
+
+~~~cmd
+node security/board-access-admin.mjs create-account --project task-kanri-2ad16 --email user@example.invalid
+node security/board-access-admin.mjs create-account --project task-kanri-2ad16 --email user@example.invalid --apply
+~~~
+
+### ルーム利用の承認・変更・停止
+
+grant-access はメール確認済みかつ無効化されていないAuth UIDだけを承認する。表示名は既存データと同じ正規化形式（NFKC、空白なし、12文字以内）を使う。既存UIDの表示名変更や別UIDへの付け替えは行わない。
+
+~~~cmd
+node security/board-access-admin.mjs grant-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --name Alice --role editor
+node security/board-access-admin.mjs grant-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --name Alice --role editor --apply
+node security/board-access-admin.mjs change-role --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --role viewer --apply
+node security/board-access-admin.mjs revoke-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --apply
+node security/board-access-admin.mjs reactivate-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --apply
+node security/board-access-admin.mjs inspect-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID
+node security/board-access-admin.mjs list-access --project task-kanri-2ad16 --room room-a
+~~~
+
+- 停止は承認レコードを削除せず approved:false にする。UID・表示名・ロールは監査と再確認のため保持する。
+- 再承認は同じUID・同じ表示名・同じロールの既存レコードだけを有効化する。別人への再割当てはできない。
+- 最後の有効なadminを降格・停止する操作は拒否する。別のadminを先に承認する。
+- inspect-access と list-access は読み取り専用。変更系コマンドは --apply がなければ書き込まない。
+- アカウント作成後のパスワード設定・メール確認が完了する前にルーム承認しない。
+
+### メッセージ機能の既存 personId 引継ぎ
+
+正式ログインのルーム承認とは別に、メッセージの既存 personId と正式Auth UIDの対応を確認する。既存利用者の移行では新しい personId を発行しない。既存の roster に登録済みの personId を指定して approve-device を実行する。新規利用者であることを確認できた場合のみ register-person を行う。
+
+~~~cmd
+node security/messaging-device-admin.mjs approve-device --project task-kanri-2ad16 --room room-a --person EXISTING_PERSON_ID --name Alice --uid FIREBASE_UID
+node security/messaging-device-admin.mjs approve-device --project task-kanri-2ad16 --room room-a --person EXISTING_PERSON_ID --name Alice --uid FIREBASE_UID --apply
+~~~
+
+boardAccessとmessagingAccessの両方が一致して初めて正式メッセージAPIを利用できる。片方だけの登録で公開可能と判断しない。
+
+### 隔離Emulatorでの確認
+
+本番とは別の固定プロジェクト・loopback emulatorのみを利用する。
+
+~~~cmd
+npm run test:board-access:admin
+~~~
+
+このコマンドは合成Authユーザーと合成RTDBレコードを作成し、終了時に削除する。Emulator以外の環境変数・接続先では実行しない。本番アカウント作成・承認・Rules配備を行うコマンドではない。
+
