@@ -679,3 +679,12 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Added a candidate Rules test proving editor multi-task updates succeed atomically, one stale record rejects the entire patch, and viewer bulk writes are denied. Static syntax parsing passed for app.js and the modified Rules test. The emulator test was not executed.
 - No live data, production Rules, deployed app, or main branch changed.
 
+
+
+## Task 2/3 checkpoint — stop unscoped schedule batch-copy transactions (2026-12-12 JST)
+
+- Reviewed the remaining direct collection transaction in \`copyScheduleOccurrences\`. It runs a transaction at \`rooms/{roomId}/schedules\`, but formal Rules grant writes only to exact schedule leaves. This parent transaction cannot be authorized without widening the rule boundary and would fail in formal mode.
+- Formal schedule-copy submission and the Palette batch-copy bridge now stop before confirmation, ID reservation or network writes. The existing single-record schedule create/update path remains available through \`transactionRecord\`; series deletion remains separately blocked pending an atomic command.
+- The guard is deliberate, not a completed implementation of batch-copy. A future implementation needs a source-revision receipt and one atomic multi-location creation patch with matching candidate Rules tests.
+- Static syntax parsing passed after the final edit. The remaining collection/root transaction call sites were checked: each is either behind an explicit formal-mode guard/branch or is legacy-only. No production or candidate Rules deployment occurred.
+

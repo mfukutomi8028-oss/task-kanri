@@ -6648,6 +6648,10 @@ function syncScheduleCopyPreview() {
 }
 
 async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, issuedIds = null) {
+  // The legacy collection transaction reads/writes the entire schedules map.
+  // Formal Rules grant only exact schedule leaves; until source-revision and
+  // batch-creation receipts are designed, fail before reserving IDs or writing.
+  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const timestamp = Date.now();
   // Each batch gets a unique identity, never inferred from matching titles.
   // Single-occurrence copies remain ordinary independent schedules.
@@ -6706,6 +6710,7 @@ async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, iss
 }
 
 async function submitScheduleCopy() {
+  if (accountScope) return toast('認証版の予定一括コピーは準備中です。コピー元revisionと作成先を原子的に確認できるようになるまで利用できません。', true);
   const source = scheduleCopySource();
   const fromNewForm = scheduleCopyFromNewForm;
   if (!source) return toast("予定の入力内容が見つかりません", true);
@@ -6728,7 +6733,9 @@ async function submitScheduleCopy() {
     return toast("予定または利用者が更新されたため作成を中止しました。", true);
   }
   const copyResult = await copyScheduleOccurrences(source, result.dates, fromNewForm);
-  if (!copyResult.ok) return showWriteFailure(copyResult, "予定を作成できませんでした。条件はそのままです。");
+  if (!copyResult.ok) return showWriteFailure(copyResult,
+    accountScope ? "認証版の予定一括コピーは、コピー元のrevisionと作成先を原子的に確認する仕組みが整うまで利用できません。"
+      : "予定を作成できませんでした。条件はそのままです。");
   const count = result.dates.length;
   closeScheduleCopyDialog(false);
   toast(`${count}件の予定を${fromNewForm ? "作成" : "コピー"}しました`);
@@ -14013,6 +14020,7 @@ async function writePaletteScheduleV372(command) {
 }
 
 async function copyPaletteScheduleV372(command) {
+  if (accountScope) return { ok: false, error: 'write-not-available' };
   const preview = previewPaletteScheduleCopyV372({
     ...command,
     type: command.type === "schedule.copy" ? "schedule.preview-copy" : "schedule.preview-batch"
