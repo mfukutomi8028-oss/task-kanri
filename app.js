@@ -12,6 +12,7 @@ import {
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
+import { commitFormalKnowledgeLink } from './board-knowledge-link-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, planScopedTodoPromotion, todoDataSignature } from './todo-sync-v136.js';
 
@@ -2048,6 +2049,23 @@ async function createKnowledgeFromTask(id, values = null) {
     ...(values?{title:values.title,summary:values.summary,symptom:values.symptom,checkpoint:values.checkpoint}:{})
   });
   const expectedKnowledge = task.knowledgeId ? state.knowledge.find(item => item.id === task.knowledgeId) : null;
+  if (accountScope) {
+    const db = state.db;
+    const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+      && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+      && state.collectionState.tasks === 'ready' && state.collectionState.knowledge === 'ready';
+    const result = await executeWrite('knowledge-link', task.id, () => {
+      const rawTasks = state.deleteBaseRoot.tasks || {}, rawKnowledge = state.deleteBaseRoot.knowledge || {};
+      return commitFormalKnowledgeLink({scope:accountScope,roomId:ROOM_ID,db,available,
+        currentTask:Object.hasOwn(rawTasks,task.id)?rawTasks[task.id]:null,
+        expectedTaskRevision:task.revision,
+        currentKnowledge:Object.hasOwn(rawKnowledge,item.id)?rawKnowledge[item.id]:null,
+        item,now:Date.now(),appendHistory,firebaseModules:{ref,update}});
+    });
+    if (!result.ok) { showWriteFailure(result, 'ナレッジを作成できませんでした。'); return result; }
+    toast("ナレッジを作成しました");
+    return {ok:true,id:item.id};
+  }
   const result = await executeWrite('knowledge-link', task.id, () => transactionRoom(root => {
     const currentTask = root.tasks?.[task.id];
     if (!currentTask || normalizeRevision(currentTask.revision) !== normalizeRevision(task.revision)) throw new Error('conflict');
