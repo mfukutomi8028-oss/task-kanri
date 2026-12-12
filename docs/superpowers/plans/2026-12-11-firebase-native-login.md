@@ -753,3 +753,12 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Corrected the test by re-seeding the two synthetic task records before each task-write subtest. The cross-record task + own-private-ToDo test now also starts from revision 1 and uses the correct next revision 2. The invalid bulk update cases now use revision 3 for both records.
 - Inspected `native-login-browser-output.txt`: the smoke test never launches the page; Playwright 1.55 cannot find `chromium_headless_shell-1187`. The earlier install downloaded regular Chromium, but the test's default `headless:true` launch requires the separate headless shell. Updated the runbook to use `npx playwright install --only-shell chromium`, matching the Playwright browser documentation.
 - Source changes are committed to the development branch only. The corrected Rules test and browser smoke have not yet been re-run. No production Auth/RTDB, deployed Rules/assets, or `main` changes.
+
+
+## Task 2/3 checkpoint — avoid separate Chromium headless-shell installation (2026-12-12 JST)
+
+- User reports that `npx playwright install --only-shell chromium` reached 100% download progress but did not return to the PowerShell prompt; the process was interrupted with Ctrl+C. The subsequent browser smoke output confirms that `chromium_headless_shell-1187/chrome-win/headless_shell.exe` is absent. The accompanying RTDB Emulator log contains startup/namespace activation only; no browser page or Rules request ran.
+- The smoke test used `chromium.launch({headless:true})`, which selects Playwright's separate headless-shell binary when no channel is specified. Playwright's official browser documentation confirms that `channel:'chromium'` opts into the new headless mode using the regular Chromium build, while the default path uses the separate headless shell.
+- Changed the isolated browser smoke launch to `chromium.launch({headless:true,channel:'chromium'})`. This uses the regular Chromium build already downloaded by the earlier `npx playwright install chromium` command and removes the need for the separate 91.3 MB headless-shell download.
+- Updated the runbook: install regular Chromium only if missing; do not run `--only-shell` for this smoke test.
+- The browser test has not yet been rerun with the new launch option. No production Auth/RTDB, deployed Rules/assets, or `main` changes.
