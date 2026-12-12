@@ -5,7 +5,7 @@ const key=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)&&
 // Existing room links support Japanese and spaces (up to 60 characters).
 const roomKey=value=>typeof value==='string'&&value.length>0&&value.length<=60&&!/[.#$\/\[\]\x00-\x1f\x7f]/.test(value)&&!['constructor','prototype','__proto__'].includes(value);
 const roles=new Set(['viewer','editor','admin']);
-const label=value=>typeof value==='string'&&value.length>0&&value.length<=64&&value===value.trim()&&!/[\u0000-\u001f\u007f]/.test(value);
+const label=value=>typeof value==='string'&&value.length>0&&value.length<=12&&value===value.normalize('NFKC')&&!/[\s\u0000-\u001f\u007f]/.test(value);
 
 export function createBoardLoginSessionV1({auth,database,authSdk,databaseSdk,roomId,onState}={}){
   if(!auth?.app||database?.app!==auth.app||!roomKey(roomId)||typeof onState!=='function'||
@@ -101,6 +101,26 @@ export function createBoardLoginActionsV1({auth,authSdk}={}){
       if(!user||user.isAnonymous!==true)throw Error('anonymous-session-not-found');
       if(auth.currentUser!==user)throw Error('session-changed');
       await authSdk.signOut(auth);
+    });},
+    async sendVerificationEmail(){return run(async()=>{
+      await auth.authStateReady();
+      const user=auth.currentUser;
+      if(!user||user.isAnonymous!==false)throw Error('verification-session-not-found');
+      if(user.emailVerified===true)return false;
+      if(typeof authSdk.sendEmailVerification!=='function')throw Error('verification-unavailable');
+      await authSdk.sendEmailVerification(user);
+      return true;
+    });},
+    async refreshVerification(){return run(async()=>{
+      await auth.authStateReady();
+      const user=auth.currentUser;
+      if(!user||user.isAnonymous!==false)throw Error('verification-session-not-found');
+      if(typeof authSdk.reload!=='function'||typeof authSdk.getIdTokenResult!=='function')throw Error('verification-unavailable');
+      await authSdk.reload(user);
+      if(auth.currentUser!==user)throw Error('session-changed');
+      if(user.emailVerified!==true)return false;
+      await authSdk.getIdTokenResult(user,true);
+      return true;
     });},
     async resetPassword(email){const address=emailAddress(email);return run(()=>authSdk.sendPasswordResetEmail(auth,address));}
   });

@@ -578,3 +578,24 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Updated the device approval guide to preserve the existing `personId` when mapping a formal UID. No new person IDs, message/history/attachment copies, production UID registrations, Firebase data, Rules candidate, deployed Rules, Supabase function, billing, or main-branch changes.
 - Important remaining integration boundary: the HTML entry still uses the legacy startup path; the authenticated board startup and visible login UI have not yet been connected to this messaging adapter. Messaging is therefore not ready for production activation.
 - Next: connect the approved Auth instance to the authenticated board startup and login UI without changing the existing board shell or creating a second Firebase app. Then verify the whole board startup gate and messaging session together. Keep production NO_GO until actual UID/person mapping, backup/restore rehearsal, candidate Rules verification, and approved cutover are complete.
+
+
+## Task 2/3 checkpoint — authenticated board login entry and existing UI startup (2026-12-12 JST)
+
+- Baseline: `287710b6401774a7c51c76610c8125872a75c07d`. Reconfirmed branch head and repository write permission before preparing this update.
+- Added `board-login-entry-v1.mjs` as the production entry. It resolves the existing room ID using the same query/localStorage/generated-ID precedence as Classic, initializes the existing single Firebase App/Realtime Database, obtains the default Auth instance from that same app, and creates `createAuthenticatedBoardStartupV1`. It does not create a second board, Firebase App, API server, or anonymous account.
+- The public HTML now waits for a verified password-authenticated user and approved `boardAccessV1/{roomId}/{uid}` membership before loading `app.js`. The previous unsigned startup and unauthenticated app.js module preload are removed. The existing app shell, asset loader, display selection and scoped storage are reused.
+- Added a Japanese login screen with email/password sign-in, local-versus-session persistence choice, password reset, email verification resend and explicit verification refresh, sign-out, and a deliberate action to end an old anonymous session. Passwords are not persisted. Existing anonymous sessions are not automatically replaced or signed out.
+- Added the login entry to the release asset inventory. Updated the isolated Auth/RTDB preview transformer and entry to use the production login controls while still replacing the live configuration with fixed demo emulator endpoints and disabling messaging in the preview.
+- Added focused tests for room ID continuity, generated room ID persistence, gated board startup, and explicit sign-out. Added action tests for email verification. These new tests have not been executed in this turn; no CI, broad regression, browser test, or real-device test was run.
+- No live Firebase Auth users, production data, deployed Rules, candidate Rules, messaging backend, billing, or main branch were changed. Production remains NO_GO.
+- Next: run the focused tests in the repository's approved local environment, then use only the isolated Auth/RTDB emulator preview to verify signed-out, unverified, unapproved, approved editor/viewer, account switch, logout, PC and mobile behavior. Resolve any failures before touching production or enabling formal writes.
+
+
+## Task 2/3 checkpoint — login boundary alignment and isolated preview handoff (2026-12-12 JST)
+
+- Tightened the board login observer's membership display-label validation to exactly match `board-storage-v1.mjs`: canonical NFKC, no whitespace, maximum 12 characters. This prevents an identity from being shown as approved and then failing later when account-scoped storage is created. Added focused tests for whitespace, overlength and noncanonical labels.
+- The login UI explicitly warns before ending a legacy anonymous messaging session that the existing `personId` mapping must be confirmed with the administrator. It never deletes or reassigns the old device binding.
+- Updated the demo preview transformer to replace the new authenticated production entry and reuse the production login controls. The preview no longer injects duplicate form/logout elements or preloads the production login entry; it still replaces the production Firebase config with the fixed local demo Auth/RTDB endpoints and disables messaging.
+- The login entry attaches a single retry handler, and the HTML fallback handles a module-load failure so the first-paint guard does not leave an unrecoverable spinner.
+- These changes and the new focused test cases are authored but not executed in this turn. No broad regression, CI, browser or real-device test was run. Production Rules, data, Auth users and main remain unchanged; release remains NO_GO.

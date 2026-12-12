@@ -17,38 +17,16 @@ function replaceOnce(source,old,next){
   if(source.split(old).length!==2)throw Error('Unreviewed board entry; inspect before preview');
   return source.replace(old,()=>next);
 }
-const form=`<form id="wbNativeLoginForm" hidden autocomplete="off">
-  <p class="wb-native-note">隔離検証専用・架空のアカウントのみ</p>
-  <label for="wbNativeEmail">デモアカウント</label>
-  <select id="wbNativeEmail" name="email" required><option value="editor@example.invalid">編集者（DemoEditor）</option><option value="viewer@example.invalid">閲覧者（DemoViewer）</option></select>
-  <label for="wbNativePassword">デモパスワード</label>
-  <input id="wbNativePassword" name="password" type="password" autocomplete="off" required maxlength="128">
-  <label class="wb-native-remember"><input id="wbNativeRemember" type="checkbox"> このデモ端末でログインを保持</label>
-  <button id="wbNativeSignIn" type="submit">ログイン</button>
-</form>
-<button id="wbNativeClearSession" type="button" hidden>ログアウトして再確認</button>
-`;
-const style=`<style>
-#wbNativeLoginForm[hidden],#wbNativeClearSession[hidden],#wbNativeLogout[hidden]{display:none!important}
-#wbNativeLoginForm{box-sizing:border-box;display:grid;gap:10px;text-align:left;width:min(100%,340px);padding:20px;border:1px solid #d6e0e8;border-radius:12px;background:#fff;color:#263c50}
-#wbNativeLoginForm label{font-size:13px;font-weight:600}
-#wbNativeLoginForm select,#wbNativeLoginForm input:not([type=checkbox]){width:100%;box-sizing:border-box;min-height:40px;border:1px solid #9fb2c2;border-radius:6px;padding:8px;background:#fff;color:#263c50;font:inherit}
-#wbNativeLoginForm .wb-native-note{color:#51677a;font-size:12px}
-#wbNativeLoginForm .wb-native-remember{display:flex;gap:8px;align-items:center;font-weight:400}
-#wbNativeSignIn,#wbNativeClearSession,#wbNativeLogout{min-height:40px;padding:8px 16px;border:1px solid #255f9f;border-radius:6px;background:#255f9f;color:white;font:inherit;cursor:pointer}
-#wbNativeLoginForm :focus-visible,#wbNativeClearSession:focus-visible,#wbNativeLogout:focus-visible{outline:3px solid #146fa5;outline-offset:3px}
-#wbNativeSignIn:disabled,#wbNativeClearSession:disabled,#wbNativeLogout:disabled{opacity:.65;cursor:default}
-#wbNativeLogout{position:fixed;right:12px;bottom:12px;z-index:10000;font-size:12px}
-@media(prefers-reduced-motion:reduce){#wbBootScreen .wb-boot-mark{animation:none!important}}
-</style>`;
 export function buildNativeLoginPreviewHtml(source){
   if(typeof source!=='string')throw Error('Board HTML required');
-  // Git on Windows may use CRLF. Normalize only line endings before exact entry checks.
-  let html=replaceOnce(source.replace(/\r\n/g,'\n'),'<title>業務管理ボード</title>','<title>業務管理ボード | 隔離ログイン検証</title><meta name="robots" content="noindex,nofollow,noarchive">'+style);
-  html=replaceOnce(html,'<button id="wbBootRetry"',form+'<button id="wbBootRetry"');
-  html=replaceOnce(html,'<link rel="modulepreload" href="app.js?v=683" />','<button id="wbNativeLogout" type="button" hidden>デモ：ログアウト</button>');
-  const marker="  <script type=\"module\">\n    import { createBoardStartupV1 } from './board-startup-v1.mjs?v=683';";
-  if(html.split(marker).length!==2)throw Error('Unreviewed unsigned entry');
+  let html=replaceOnce(source.replace(/\r\n/g,'\n'),'<title>業務管理ボード</title>','<title>業務管理ボード | 隔離ログイン検証</title><meta name="robots" content="noindex,nofollow,noarchive">');
+  const required=['wbBootMessage','wbBootRetry','wbNativeLoginForm','wbNativeEmail','wbNativePassword',
+    'wbNativeRemember','wbNativeSignIn','wbNativeSignOutAnonymous','wbNativeSignOut'];
+  if(required.some(id=>!html.includes('id="'+id+'"')))throw Error('Production login controls are incomplete');
+  if(html.includes('rel="modulepreload" href="app.js'))throw Error('Unauthenticated core preload is not allowed');
+  html=replaceOnce(html,'<link rel="modulepreload" href="board-login-entry-v1.mjs?v=683" />','');
+  const marker="  <script type=\"module\">\n    import('./board-login-entry-v1.mjs?v=683').then(({startBoardLoginEntryV1})=>startBoardLoginEntryV1()).catch(error => {";
+  if(html.split(marker).length!==2)throw Error('Unreviewed authenticated entry');
   const start=html.indexOf(marker),end=html.indexOf('</script>',start);
   if(end<0||!/^\s*<\/body>\s*<\/html>\s*$/.test(html.slice(end+9)))throw Error('Unreviewed board entry tail');
   return html.slice(0,start)+'  <script type="module" src="/test-harness/native-login-preview-entry-v1.mjs"></script>'+html.slice(end+9);
@@ -56,15 +34,12 @@ export function buildNativeLoginPreviewHtml(source){
 export function buildNativeLoginPreviewConfig(source){
   const marker='// Ver.241:';
   if(typeof source!=='string'||source.split(marker).length!==2||source.split('window.firebaseConfig').length!==2||source.split('window.WORK_BOARD_MESSAGING =').length>2||!source.includes('window.WorkBoardStartAssetsV1 =')&&!source.includes('window.WorkBoardStartAssetsV1='))throw Error('Unreviewed board configuration');
-  // Discard the entire production config prefix, including the messaging URL.
   const config={apiKey:'demo-api-key',authDomain:PROJECT+'.firebaseapp.com',databaseURL:'http://'+DB+'/?ns='+PROJECT,projectId:PROJECT,appId:'1:000000000000:web:demo-native-login'};
   return 'window.firebaseConfig=Object.freeze('+JSON.stringify(config)+');\nwindow.WORK_BOARD_TEST=Object.freeze({emulator:true,host:"127.0.0.1",port:9017});\nwindow.WORK_BOARD_MESSAGING=Object.freeze({enabled:false,attachmentsEnabled:false,recordLinksEnabled:false});\nwindow.WORK_BOARD_NATIVE_LOGIN_PREVIEW=Object.freeze({roomId:'+JSON.stringify(ROOM)+',authUrl:"http://127.0.0.1:9097"});\n'+source.slice(source.indexOf(marker));
 }
 export async function startNativeLoginPreviewServer({root=rootDefault,port=4187}={}){
   requireNativeLoginPreviewEnvironment();
   const base=realpathSync(root);
-  // Validate before listening, so an unfamiliar entry cannot fall back to the
-  // unsigned page. Serve only reviewed transformed index/config and assets.
   const html=buildNativeLoginPreviewHtml(readFileSync(path.join(base,'index.html'),'utf8'));
   const config=buildNativeLoginPreviewConfig(readFileSync(path.join(base,'config.js'),'utf8'));
   const entry='test-harness/native-login-preview-entry-v1.mjs';

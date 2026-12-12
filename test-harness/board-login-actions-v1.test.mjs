@@ -9,7 +9,10 @@ function fixture(){
     async setPersistence(a,p){assert.equal(a,auth);calls.push(['persistence',p]);},
     async signInWithEmailAndPassword(a,email,password){assert.equal(a,auth);calls.push(['sign-in',email,password]);a.currentUser={uid:'synthetic'};return {user:a.currentUser};},
     async signOut(a){assert.equal(a,auth);calls.push(['sign-out']);a.currentUser=null;},
-    async sendPasswordResetEmail(a,email){assert.equal(a,auth);calls.push(['reset',email]);}
+    async sendPasswordResetEmail(a,email){assert.equal(a,auth);calls.push(['reset',email]);},
+    async sendEmailVerification(user){calls.push(['send-verification',user.uid]);},
+    async reload(user){calls.push(['reload',user.uid]);user.emailVerified=true;},
+    async getIdTokenResult(user,force){calls.push(['refresh-token',user.uid,force]);return {claims:{email_verified:user.emailVerified===true}};}
   };
   assert.equal(typeof login.createBoardLoginActionsV1,'function');
   const actions=login.createBoardLoginActionsV1({auth,authSdk:sdk});
@@ -61,6 +64,26 @@ test('concurrent credential operations are blocked and failure releases the oper
   await assert.rejects(f.actions.signIn({email:'demo@example.invalid',password:'secret'}),/auth-operation-in-progress/);
   reject(Error('storage unavailable'));await assert.rejects(first,/storage unavailable/);
   await f.actions.signOut();assert.deepEqual(f.calls,[['ready'],['ready'],['sign-out']]);
+});
+test('email verification can be resent and explicitly refreshed for a formal account',async()=>{
+  const f=fixture(),user={uid:'formal-user',isAnonymous:false,emailVerified:false};f.auth.currentUser=user;
+  assert.equal(await f.actions.sendVerificationEmail(),true);
+  assert.equal(await f.actions.refreshVerification(),true);
+  assert.deepEqual(f.calls,[
+    ['ready'],['send-verification','formal-user'],
+    ['ready'],['reload','formal-user'],['refresh-token','formal-user',true]
+  ]);
+});
+test('verification actions reject anonymous or absent sessions and preserve an unverified result',async()=>{
+  for(const user of [null,{uid:'legacy-anonymous',isAnonymous:true}]){
+    const f=fixture();f.auth.currentUser=user;
+    await assert.rejects(f.actions.sendVerificationEmail(),/verification-session-not-found/);
+    await assert.rejects(f.actions.refreshVerification(),/verification-session-not-found/);
+  }
+  const f=fixture(),user={uid:'formal-user',isAnonymous:false,emailVerified:false};f.auth.currentUser=user;
+  f.sdk.reload=async current=>{f.calls.push(['reload',current.uid]);};
+  assert.equal(await f.actions.refreshVerification(),false);
+  assert.deepEqual(f.calls,[['ready'],['reload','formal-user']]);
 });
 test('reset sends only the normalized email and does not change the session',async()=>{
   const f=fixture();await f.actions.resetPassword(' demo@example.invalid ');

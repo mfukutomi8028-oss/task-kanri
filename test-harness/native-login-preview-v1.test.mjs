@@ -5,23 +5,31 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as preview from './native-login-preview-server-v1.mjs';
 const env={GCLOUD_PROJECT:'demo-task-kanri-native-login',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9097',FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9017'};
-const html=`<!doctype html><html><head><title>業務管理ボード</title><script src="config.js?v=683"></script></head><body><div id="wbBootScreen"><p id="wbBootMessage">Loading</p><button id="wbBootRetry" type="button" hidden>Reload</button></div><div class="app-shell">Existing board</div><link rel="modulepreload" href="app.js?v=683" />
+const html=\`<!doctype html><html><head><title>業務管理ボード</title><script src="config.js?v=683"></script></head><body>
+<div id="wbBootScreen"><p id="wbBootMessage">Loading</p>
+<form id="wbNativeLoginForm"><input id="wbNativeEmail"><input id="wbNativePassword"><input id="wbNativeRemember" type="checkbox"><button id="wbNativeSignIn">Login</button></form>
+<div id="wbNativeVerifyPanel"></div><div id="wbNativeSessionActions"><button id="wbNativeSignOutAnonymous"></button></div>
+<button id="wbNativeSignOut"></button><button id="wbBootRetry" type="button" hidden>Reload</button></div>
+<div class="app-shell">Existing board</div><link rel="modulepreload" href="board-login-entry-v1.mjs?v=683" />
   <script type="module">
-    import { createBoardStartupV1 } from './board-startup-v1.mjs?v=683';
-    const start = createBoardStartupV1({});start();
+    import('./board-login-entry-v1.mjs?v=683').then(({startBoardLoginEntryV1})=>startBoardLoginEntryV1()).catch(error => {});
   </script>
-</body></html>`;
-const config=`window.firebaseConfig={databaseURL:'https://production.invalid/'};\nwindow.WORK_BOARD_MESSAGING={enabled:true,endpoint:'https://production.invalid/'};\n// Ver.241: existing loader\nwindow.WorkBoardStartAssetsV1=function loadStableWorkBoard() {};`;
+</body></html>\`;
+const config=\`window.firebaseConfig={databaseURL:'https://production.invalid/'};
+window.WORK_BOARD_MESSAGING={enabled:true,endpoint:'https://production.invalid/'};
+// Ver.241: existing loader
+window.WorkBoardStartAssetsV1=function loadStableWorkBoard() {};\`;
 const method=name=>{assert.equal(typeof preview[name],'function',name+' missing');return preview[name];};
 test('only exact dedicated demo emulator environment is accepted',()=>{
   const check=method('requireNativeLoginPreviewEnvironment');assert.doesNotThrow(()=>check(env));
   for(const patch of [{GCLOUD_PROJECT:'production'},{FIREBASE_AUTH_EMULATOR_HOST:'localhost:9097'},{FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9000'},{FIREBASE_AUTH_EMULATOR_HOST:undefined}])assert.throws(()=>check({...env,...patch}),/demo/i);
 });
-test('HTML retains the existing board and replaces only the unsigned entry',()=>{
+test('HTML retains the existing board and replaces only the authenticated entry',()=>{
   const result=method('buildNativeLoginPreviewHtml')(html);
   assert.ok(result.includes('Existing board'));assert.ok(result.includes('id="wbNativeLoginForm"'));assert.ok(result.includes('native-login-preview-entry-v1.mjs'));
-  assert.ok(result.includes('id="wbNativeLogout"'));assert.ok(!result.includes('start = createBoardStartupV1'));assert.ok(!result.includes('rel="modulepreload" href="app.js'));
-  for(const bad of [html.replace('id="wbBootRetry"','id="other"'),html.replace('createBoardStartupV1','newEntry'),html+html])assert.throws(()=>preview.buildNativeLoginPreviewHtml(bad));
+  assert.ok(result.includes('id="wbNativeSignOut"'));assert.ok(result.includes('id="wbNativeSignOutAnonymous"'));
+  assert.ok(!result.includes('startBoardLoginEntryV1'));assert.ok(!result.includes('rel="modulepreload" href="app.js'));
+  for(const bad of [html.replace('id="wbBootRetry"','id="other"'),html.replace('startBoardLoginEntryV1','unknownEntry'),html+html])assert.throws(()=>preview.buildNativeLoginPreviewHtml(bad));
 });
 test('preview configuration contains only fixed demo endpoints, and keeps the existing asset loader',()=>{
   const result=method('buildNativeLoginPreviewConfig')(config);
@@ -47,11 +55,11 @@ test('HTTP preview serves a transformed board and only local demo configuration,
 });
 test('Windows CRLF entry produces the same isolated HTML as LF without weakening the entry guard',()=>{
   const windows=html.replace(/\n/g,'\r\n');
-  const result=preview.buildNativeLoginPreviewHtml(windows);
+  const result=method('buildNativeLoginPreviewHtml')(windows);
   assert.equal(result,preview.buildNativeLoginPreviewHtml(html));
   assert.ok(result.includes('id="wbNativeLoginForm"'));
   assert.ok(result.includes('/test-harness/native-login-preview-entry-v1.mjs'));
-  assert.ok(!result.includes('start = createBoardStartupV1'));
-  assert.throws(()=>preview.buildNativeLoginPreviewHtml(windows.replace('createBoardStartupV1','unknownEntry')),/Unreviewed unsigned entry/);
+  assert.ok(!result.includes('startBoardLoginEntryV1'));
+  assert.throws(()=>preview.buildNativeLoginPreviewHtml(windows.replace('startBoardLoginEntryV1','unknownEntry')),/Unreviewed authenticated entry/);
   assert.throws(()=>preview.buildNativeLoginPreviewHtml(windows.replace('</body>','<script>unexpected()</script></body>')),/Unreviewed board entry tail/);
 });

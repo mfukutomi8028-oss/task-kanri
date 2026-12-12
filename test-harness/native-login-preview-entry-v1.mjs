@@ -14,10 +14,11 @@ function requireBoundary(win){
 }
 export async function mountNativeLoginPreview({win=globalThis.window,connect=connectDefault,loadAuth=loadAuthDefault,loadCore=loadCoreDefault}={}){
   requireBoundary(win);
-  const ids=['wbBootMessage','wbBootRetry','wbNativeLoginForm','wbNativeEmail','wbNativePassword','wbNativeRemember','wbNativeSignIn','wbNativeClearSession','wbNativeLogout'];
+  const ids=['wbBootMessage','wbBootRetry','wbNativeLoginForm','wbNativeEmail','wbNativePassword','wbNativeRemember','wbNativeSignIn','wbNativeSignOutAnonymous','wbNativeSignOut'];
   const nodes=Object.fromEntries(ids.map(id=>[id,win.document.getElementById(id)]));
   if(Object.values(nodes).some(v=>!v)||typeof win.WorkBoardStartup?.prepare!=='function'||typeof win.WorkBoardStartup.retire!=='function'||typeof win.WorkBoardStartAssetsV1!=='function'||Object.hasOwn(win,'WorkBoardStorageV1'))throw Error('Preview entry not ready');
-  const {wbBootMessage:message,wbBootRetry:retry,wbNativeLoginForm:form,wbNativeEmail:email,wbNativePassword:password,wbNativeRemember:remember,wbNativeSignIn:submit,wbNativeClearSession:clear,wbNativeLogout:logout}=nodes;
+  const {wbBootMessage:message,wbBootRetry:retry,wbNativeLoginForm:form,wbNativeEmail:email,wbNativePassword:password,wbNativeRemember:remember,wbNativeSignIn:submit,wbNativeSignOutAnonymous:clear,wbNativeSignOut:logout}=nodes;
+  if(retry.dataset.wbLoginRetryBound!=='true'){retry.dataset.wbLoginRetryBound='true';retry.addEventListener('click',()=>win.location.reload());}
   const {app,db,sdk}=await connect({config:win.firebaseConfig,roomId:ROOM,test:win.WORK_BOARD_TEST});
   const authSdk=await loadAuth(),auth=authSdk.getAuth(app);
   if(auth?.app!==app||db?.app!==app)throw Error('Shared Firebase app required');

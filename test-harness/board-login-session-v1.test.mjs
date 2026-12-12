@@ -43,6 +43,15 @@ test('membership changes lock an unapproved account without waiting for a timer'
   watch.next(profile());assert.equal(f.latest().status,'unavailable');f.session.dispose();
 });
 
+test('membership labels must satisfy the same canonical bounds as account-scoped storage',async()=>{
+  for(const displayName of ['Alice Smith','abcdefghijklmnop','Ａlice','Alice\n']){
+    const f=fixture();f.emit(user('alice'));await tick();
+    f.watches[0].next(profile(displayName));
+    assert.equal(f.latest().status,'forbidden',displayName);
+    assert.equal(f.watches.length,1);
+    f.session.dispose();
+  }
+});
 test('anonymous or unverified credentials never subscribe to protected membership',async()=>{
   const f=fixture();f.emit({uid:'anonymous',isAnonymous:true});assert.equal(f.latest().status,'unauthenticated');
   f.readToken(async u=>({signInProvider:'password',claims:{sub:u.uid,email_verified:false}}));

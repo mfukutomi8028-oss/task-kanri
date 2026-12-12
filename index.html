@@ -59,6 +59,29 @@
     #recurrenceOptions[hidden], #weeklyOptions[hidden],
     #monthlyDayOptions[hidden], #monthlyNthOptions[hidden] { display: none !important; }
     #monthlyDayOptions { grid-template-columns: minmax(140px, 220px); }
+
+    #wbNativeLoginForm[hidden], #wbNativeVerifyPanel[hidden],
+    #wbNativeSessionActions[hidden], #wbNativeSignOut[hidden] { display: none !important; }
+    .wb-native-login, .wb-native-panel {
+      box-sizing: border-box; display: grid; gap: 10px; width: min(100%, 360px);
+      padding: 18px; border: 1px solid #d6e0e8; border-radius: 12px;
+      background: #fff; color: #263c50; text-align: left;
+    }
+    .wb-native-login label, .wb-native-panel p { font-size: 13px; line-height: 1.55; }
+    .wb-native-login label { font-weight: 600; }
+    .wb-native-login input:not([type=checkbox]) {
+      box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 10px;
+      border: 1px solid #9fb2c2; border-radius: 7px; background: #fff; color: #263c50; font: inherit;
+    }
+    .wb-native-login .wb-native-remember { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+    .wb-native-login-note { margin: 0; color: #51677a; font-size: 12px; }
+    .wb-native-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    .wb-native-login button, .wb-native-panel button {
+      min-height: 38px; padding: 8px 14px; border: 1px solid #255f9f;
+      border-radius: 7px; background: #255f9f; color: #fff; font: inherit; cursor: pointer;
+    }
+    .wb-native-login button:disabled, .wb-native-panel button:disabled { opacity: .65; cursor: default; }
+    .wb-native-login :focus-visible, .wb-native-panel :focus-visible { outline: 3px solid #146fa5; outline-offset: 3px; }
   </style>
   <script>
     if ("Notification" in window) {
@@ -85,7 +108,34 @@
     <div class="wb-boot-content">
       <div class="wb-boot-mark" aria-hidden="true"></div>
       <strong>業務管理ボード</strong>
-      <p id="wbBootMessage">前回の画面を準備しています…</p>
+      <p id="wbBootMessage">ログイン状態を確認しています。</p>
+      <form id="wbNativeLoginForm" class="wb-native-login" hidden autocomplete="on">
+        <p class="wb-native-login-note">業務管理ボードへログインしてください。共有端末ではログイン保持のチェックを外してください。</p>
+        <label for="wbNativeEmail">メールアドレス</label>
+        <input id="wbNativeEmail" name="email" type="email" autocomplete="username" required maxlength="254" />
+        <label for="wbNativePassword">パスワード</label>
+        <input id="wbNativePassword" name="password" type="password" autocomplete="current-password" required maxlength="128" />
+        <label class="wb-native-remember"><input id="wbNativeRemember" type="checkbox" /> この端末でログイン状態を保持する</label>
+        <div class="wb-native-actions">
+          <button id="wbNativeSignIn" type="submit">ログイン</button>
+          <button id="wbNativeResetPassword" type="button">パスワードを忘れた場合</button>
+        </div>
+      </form>
+      <div id="wbNativeVerifyPanel" class="wb-native-panel" hidden>
+        <p>メールアドレスの確認が完了していません。確認メールのリンクを開いてください。</p>
+        <div class="wb-native-actions">
+          <button id="wbNativeSendVerification" type="button">確認メールを再送</button>
+          <button id="wbNativeRefreshVerification" type="button">確認済み・再確認</button>
+        </div>
+      </div>
+      <div id="wbNativeSessionActions" class="wb-native-panel" hidden>
+        <p>現在の認証状態では業務画面を開けません。</p>
+        <p id="wbNativeAnonymousNote" hidden>旧メッセージ用の匿名セッションが残っています。終了する前に、管理者へ既存 personId の引継ぎを確認してください。</p>
+        <div class="wb-native-actions">
+          <button id="wbNativeSignOutPending" type="button">ログアウト</button>
+          <button id="wbNativeSignOutAnonymous" type="button">旧セッションを終了して正式ログイン</button>
+        </div>
+      </div>
       <button id="wbBootRetry" type="button" hidden>再読み込み</button>
     </div>
   </div>
@@ -166,6 +216,7 @@
 
         <label class="side-label" for="roomNameInput">共有ルーム名</label>
         <input id="roomNameInput" type="text" maxlength="30" placeholder="例：システム課" />
+        <button id="wbNativeSignOut" class="mini-link-button" type="button" hidden>ログアウト</button>
       </section>
 
       <div class="connection-pill" id="connectionPill" role="status" aria-live="polite">接続状態を確認中</div>
@@ -829,33 +880,20 @@
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <!-- Keep an updated Origin editor and its sticky writer on the same cached release. -->
   <script type="importmap">{"imports":{"./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=683","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=683","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=683","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=683","./origin-messaging-live.js":"./origin-messaging-live.js?v=683","./origin-messaging.js":"./origin-messaging.js?v=683","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=683","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=683","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=683","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=683","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=683","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=683","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=683","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=683","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=683","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=683","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=683","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=683","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=683","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=683","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=683","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=683","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=683","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=683","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=683"}}</script>
-  <link rel="modulepreload" href="app.js?v=683" />
+  <link rel="modulepreload" href="board-login-entry-v1.mjs?v=683" />
   <script type="module">
-    import { createBoardStartupV1 } from './board-startup-v1.mjs?v=683';
-    import { createBoardStorageV1 } from './board-storage-v1.mjs?v=683';
-    function prepare(scope, cache) {
-      if (scope !== undefined && (!cache || cache.readScope?.() !== scope)) {
-        throw new Error('Approved board storage required');
+    import('./board-login-entry-v1.mjs?v=683').then(({startBoardLoginEntryV1})=>startBoardLoginEntryV1()).catch(error => {
+      console.error('Board login startup failed', error);
+      const message=document.getElementById('wbBootMessage');
+      if(message)message.textContent='ログイン画面を起動できません。Firebase設定と通信状態を確認してください。';
+      const retry=document.getElementById('wbBootRetry');
+      if(retry){
+        retry.hidden=false;
+        if(retry.dataset.wbLoginRetryBound!=='true'){
+          retry.dataset.wbLoginRetryBound='true';
+          retry.addEventListener('click',()=>window.location.reload());
+        }
       }
-      Object.defineProperty(window, 'WorkBoardStorageV1', {
-        value: cache ?? createBoardStorageV1({persistentStorage:window.localStorage})
-      });
-      window.WorkBoardStartup.prepare(scope);
-    }
-    const start = createBoardStartupV1({
-      prepare,
-      startAssets: () => window.WorkBoardStartAssetsV1(),
-      loadCore: () => import('./app.js?v=683')
-    });
-    // Development checkpoint: retain the existing entry behavior until the
-    // actual Auth, data scope and storage boundary are ready. Do not deploy
-    // this candidate as a login-protected release.
-    start().catch(error => {
-      console.error('Work board startup failed', error);
-      const message = document.getElementById('wbBootMessage');
-      if (message) message.textContent = '起動に失敗しました。再読み込みしてください。';
-      const retry = document.getElementById('wbBootRetry');
-      if (retry) retry.hidden = false;
     });
   </script>
 </body>
