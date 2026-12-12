@@ -1,0 +1,117 @@
+// Offline preflight of selected shared-record invariants for native login.
+// Never changes a snapshot, authenticates, connects to Firebase or grants release.
+import {readFileSync,statSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+
+const collections=['tasks','schedules','knowledge','businessMemos','taskStarts','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
+const fences=[['knowledgeDeletionV1','knowledge','knowledgeRevision'],['scheduleDeletionV1','schedules','scheduleRevision'],['memoDeletionV1','businessMemos','memoRevision']];
+const own=(o,k)=>Object.hasOwn(o,k);
+const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
+const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
+const int=(v,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+const str=(v,min,max)=>typeof v==='string'&&v.length>=min&&v.length<=max;
+const link=v=>v===''||id(v);
+const date=v=>v===''||(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00.000Z'))&&new Date(v+'T00:00:00.000Z').toISOString().slice(0,10)===v);
+const instant=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+const textFields=(row,limits)=>Object.entries(limits).every(([k,[min,max]])=>str(row[k],min,max));
+const optionalLink=(row,k)=>own(row,k)?row[k]:'';
+const get=(rows,k)=>own(rows,k)&&record(rows[k])?rows[k]:null;
+const validStamps=r=>str(r.createdBy,1,64)&&str(r.updatedBy,1,64)&&int(r.createdAt)&&int(r.updatedAt);
+const fieldSets={
+ schedules:['id','title','startAt','endAt','assignee','category','location','memo','relatedTaskId','recurrenceSeriesId','recurrenceDate','createdAt','createdBy','updatedAt','updatedBy','revision','lastChange'],
+ knowledge:['id','taskId','title','summary','symptom','action','checkpoint','author','createdAt','revision'],
+ businessMemos:['id','title','body','category','pinned','paperColor','createdBy','createdAt','updatedBy','updatedAt','revision','tags','bodyFormat'],
+ taskStarts:['date','revision','updatedAt','updatedBy']
+};
+const result=(status,counts={},issues={})=>({scope:'selected-shared-room-readiness',status,counts,issues,productionReady:false});
+const maxBytes=10000000;
+function boundedJson(value){
+ const stack=[[value,0]],seen=new WeakSet();let nodes=0,bytes=0;
+ while(stack.length){
+  const [v,depth]=stack.pop();if(++nodes>200000||depth>40)return false;
+  if(v===null||typeof v==='boolean')continue;
+  if(typeof v==='string'){bytes+=Buffer.byteLength(v,'utf8');if(bytes>maxBytes)return false;continue;}
+  if(typeof v==='number'){if(!Number.isFinite(v))return false;continue;}
+  if((!record(v)&&!Array.isArray(v))||seen.has(v))return false;seen.add(v);
+  const keys=Object.keys(v);if(keys.length>20000||stack.length+keys.length>200000)return false;
+  if(Array.isArray(v)&&keys.length!==v.length)return false;
+  for(const k of keys){bytes+=Buffer.byteLength(k,'utf8');if(bytes>maxBytes)return false;stack.push([v[k],depth+1]);}
+ }
+ return true;
+}
+
+export function auditNativeLoginRoomReadiness(input){
+ try{
+  // A room export must have its room metadata, not a database-root or bare
+  // collection. Completeness and origin still require operator confirmation.
+  if(!record(input)||!boundedJson(input)||!record(input.meta)||
+     !(Array.isArray(input.meta.users)||(record(input.meta.sharedV1)&&record(input.meta.sharedV1.users))))return result('INVALID_INPUT');
+  const counts={},issues={},rows={};
+  const add=(code)=>{issues[code]=(issues[code]??0)+1;};
+  for(const name of collections){
+   const raw=own(input,name)?input[name]:null;
+   if(raw!==null&&!record(raw)){add('invalidCollection');rows[name]={};counts[name]=0;continue;}
+   rows[name]=raw??{};counts[name]=Object.keys(rows[name]).length;
+  }
+  const tasks=rows.tasks,knowledge=rows.knowledge;
+  const taskBacklinks=new Map(),knowledgeBacklinks=new Map();
+  const countLink=(map,key)=>map.set(key,(map.get(key)??0)+1);
+  const checkTaskLink=(key,target)=>{if(!link(target))add('invalidLink');else if(target&&(target===key||!get(tasks,target)))add('danglingTaskLink');};
+  for(const name of collections.slice(0,5))for(const [key,row] of Object.entries(rows[name])){
+   if(!record(row)){add('invalidRecord');continue;}
+   if(!id(key)||(name!=='taskStarts'&&row.id!==key))add('invalidId');
+   // A max-safe revision has no next writable revision; legacy zero or
+   // absent revisions need review even if some ordinary edits accept zero.
+   if(!int(row.revision,1,Number.MAX_SAFE_INTEGER-1))add('invalidRevision');
+   if(fieldSets[name]&&Object.keys(row).some(k=>!fieldSets[name].includes(k)))add('unknownFields');
+   if(name==='tasks'){
+    if(!str(row.title,1,1000)||!validStamps(row))add('requiredShape');
+    if(own(row,'dueDate')&&!date(row.dueDate))add('invalidDate');
+    for(const k of ['nextRecurringTaskId','recurringParentId','duplicateOf'])checkTaskLink(key,optionalLink(row,k));
+    const target=optionalLink(row,'knowledgeId');
+    if(!link(target))add('invalidLink');else if(target){countLink(taskBacklinks,target);if(get(knowledge,target)?.taskId!==key)add('knowledgeMismatch');}
+   }else if(name==='schedules'){
+    if(!validStamps(row)||!textFields(row,{title:[1,80],assignee:[1,64],category:[1,64],location:[0,60],memo:[0,1000]})||!['relatedTaskId','recurrenceSeriesId','recurrenceDate'].every(k=>own(row,k)))add('requiredShape');
+    if(!instant(row.startAt)||!instant(row.endAt))add('invalidDate');else if(row.endAt<=row.startAt)add('reversedDate');
+    const target=optionalLink(row,'relatedTaskId'),series=optionalLink(row,'recurrenceSeriesId'),day=optionalLink(row,'recurrenceDate');
+    if(!link(target))add('invalidLink');else if(target&&!get(tasks,target))add('danglingTaskLink');
+    if(!link(series))add('invalidLink');if(!date(day))add('invalidDate');
+    if(Boolean(series)!==Boolean(day))add('incompleteSeries');
+   }else if(name==='knowledge'){
+    if(!int(row.createdAt)||!textFields(row,{title:[1,80],summary:[0,6000],symptom:[0,6000],action:[1,6000],checkpoint:[0,6000],author:[1,64]})||!own(row,'taskId'))add('requiredShape');
+    const target=optionalLink(row,'taskId');
+    if(!link(target))add('invalidLink');else if(target){countLink(knowledgeBacklinks,target);if(get(tasks,target)?.knowledgeId!==key)add('knowledgeMismatch');}
+   }else if(name==='businessMemos'){
+    if(!validStamps(row)||!textFields(row,{title:[1,80],body:[1,6000]})||typeof row.pinned!=='boolean'||!['\u5b9a\u578b\u60c5\u5831','\u5b9b\u5148\u30fb\u9023\u7d61\u5148','\u624b\u9806','URL\u30fb\u30ea\u30f3\u30af','\u305d\u306e\u4ed6'].includes(row.category)||!['ivory','lemon','peach','mint','sky','lavender'].includes(row.paperColor))add('requiredShape');
+    if(own(row,'bodyFormat')&&(!record(row.bodyFormat)||row.bodyFormat.text!==row.body||!(record(row.bodyFormat.runs)||Array.isArray(row.bodyFormat.runs))))add('invalidFormat');
+   }else{
+    if(!int(row.updatedAt,1)||!str(row.updatedBy,1,64))add('requiredShape');
+    if(!date(row.date))add('invalidDate');
+    const task=get(tasks,key);if(!task)add('orphanStart');
+    else if(date(row.date)&&row.date&&date(task.dueDate)&&task.dueDate&&row.date>task.dueDate)add('reversedDate');
+   }
+  }
+  for(const map of [taskBacklinks,knowledgeBacklinks])for(const n of map.values())if(n>1)add('duplicateKnowledge');
+  for(const [name,live,revision] of fences)for(const [key,row] of Object.entries(rows[name])){
+   const fields=[revision,'deletedBy','deletedAt',...(name==='knowledgeDeletionV1'?['taskId','taskRevision']:[])];
+   if(!record(row)||!id(key)||Object.keys(row).length!==fields.length||!fields.every(k=>own(row,k))||!int(row[revision],1)||!str(row.deletedBy,1,64)||!int(row.deletedAt,1)||
+      (name==='knowledgeDeletionV1'&&(!link(row.taskId)||!int(row.taskRevision,0,Number.MAX_SAFE_INTEGER-1)||(row.taskId===''&&row.taskRevision!==0))))add('invalidFence');
+   if(own(rows[live],key))add('fenceCollision');
+  }
+  return result(Object.keys(issues).length?'REVIEW':'CLEAR',counts,issues);
+ }catch{return result('INVALID_INPUT');}
+}
+
+// Metadata-only CLI; never print source values, paths, or parse exceptions.
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ let report=result('INVALID_INPUT');
+ try{
+  const [flag,file,...extra]=process.argv.slice(2);
+  if(flag==='--audit-room'&&file&&!extra.length){
+   const info=statSync(file);if(info.isFile()&&info.size<=maxBytes){
+    const bytes=readFileSync(file);if(bytes.length<=maxBytes)report=auditNativeLoginRoomReadiness(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+   }
+  }
+ }catch{/* Keep the fixed invalid-input report. */}
+ process.stdout.write(JSON.stringify(report,null,2)+'\n');process.exitCode=report.status==='CLEAR'?0:2;
+}
