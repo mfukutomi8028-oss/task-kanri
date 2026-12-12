@@ -12,7 +12,7 @@ import {
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
-import { commitFormalKnowledgeLink } from './board-knowledge-link-v1.mjs';
+import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, planScopedTodoPromotion, todoDataSignature } from './todo-sync-v136.js';
 
@@ -2086,6 +2086,30 @@ async function createKnowledgeFromTask(id, values = null) {
   return {ok:true,id:item.id};
 }
 
+// Capture only the user's confirmed identities/revisions; the writer reads
+// raw subscribed records again when its existing operation lock starts.
+async function persistFormalKnowledgeDelete(knowledge, task = null) {
+  if (!accountScope || !knowledge) return {ok:false,error:'revision-or-relation-mismatch',affectedPaths:[]};
+  const db = state.db, knowledgeId = knowledge.id, expectedKnowledgeRevision = knowledge.revision;
+  const expectedTaskId = task?.id ?? knowledge.taskId ?? '';
+  const expectedTaskRevision = task ? task.revision : 0;
+  const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+    && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+    && state.collectionState.tasks === 'ready' && state.collectionState.knowledge === 'ready';
+  return executeWrite(task ? 'knowledge-unlink' : 'knowledge-delete',task ? expectedTaskId : knowledgeId, () => {
+    if (!available()) throw new Error('write-not-available');
+    const rawTasks = state.deleteBaseRoot.tasks || {}, rawKnowledge = state.deleteBaseRoot.knowledge || {};
+    // Do not repair inconsistent or duplicate legacy backlinks during a delete.
+    if (Object.entries(rawTasks).some(([key,value]) => value?.knowledgeId === knowledgeId
+      && (!task || key !== expectedTaskId))) throw new Error('revision-or-relation-mismatch');
+    return commitFormalKnowledgeDelete({scope:accountScope,roomId:ROOM_ID,db,available,knowledgeId,
+      expectedKnowledgeRevision,expectedTaskId,expectedTaskRevision,
+      currentKnowledge:Object.hasOwn(rawKnowledge,knowledgeId)?rawKnowledge[knowledgeId]:null,
+      currentTask:expectedTaskId && Object.hasOwn(rawTasks,expectedTaskId)?rawTasks[expectedTaskId]:null,
+      now:Date.now(),appendHistory,firebaseModules:{ref,update}});
+  });
+}
+
 async function unlinkKnowledgeFromTask(id) {
   const task = state.tasks.find(t => t.id === id);
   if (!task || !task.knowledgeId) return;
@@ -2093,6 +2117,12 @@ async function unlinkKnowledgeFromTask(id) {
 
   const knowledgeId = task.knowledgeId;
   const expectedKnowledge = state.knowledge.find(item => item.id === knowledgeId);
+  if (accountScope) {
+    const result = await persistFormalKnowledgeDelete(expectedKnowledge,task);
+    if (!result.ok) { showWriteFailure(result, 'ナレッジ化を解除できませんでした。'); return result; }
+    toast("ナレッジ化を解除しました");
+    return {ok:true};
+  }
   const result = await executeWrite('knowledge-unlink', task.id, () => transactionRoom(root => {
     const currentTask = root.tasks?.[task.id];
     if (!currentTask || normalizeRevision(currentTask.revision) !== normalizeRevision(task.revision)) throw new Error('conflict');
@@ -14291,7 +14321,11 @@ window.WorkBoardPaletteBridge = Object.freeze({
         const record=state.knowledge.find(x=>x.id===id),task=state.tasks.find(x=>x.knowledgeId===id);
         if(!record||record.revision!==command.revision)return {ok:false,error:'revision-or-relation-mismatch'};
         if(task)result=await unlinkKnowledgeFromTask(task.id);
-        else {if(!confirm('このナレッジを削除しますか？'))return {ok:false,error:'cancelled'};result=await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));}
+        else {
+          if(!confirm('このナレッジを削除しますか？'))return {ok:false,error:'cancelled'};
+          result=accountScope ? await persistFormalKnowledgeDelete(record)
+            : await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));
+        }
         break;
       }
       case 'management.write': {
