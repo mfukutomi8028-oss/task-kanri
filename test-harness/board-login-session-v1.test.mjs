@@ -52,11 +52,20 @@ test('membership labels must satisfy the same canonical bounds as account-scoped
     f.session.dispose();
   }
 });
-test('anonymous or unverified credentials never subscribe to protected membership',async()=>{
+test('only verified password credentials subscribe to protected membership',async()=>{
   const f=fixture();f.emit({uid:'anonymous',isAnonymous:true});assert.equal(f.latest().status,'unauthenticated');
   f.readToken(async u=>({signInProvider:'password',claims:{sub:u.uid,email_verified:false}}));
   f.emit(user('alice'));await tick();assert.equal(f.latest().status,'email-unverified');assert.equal(f.watches.length,0);
-  f.readToken(async u=>({signInProvider:'anonymous',claims:{sub:u.uid,email_verified:true}}));f.emit(user('alice'));await tick();assert.equal(f.latest().status,'unauthenticated');assert.equal(f.watches.length,0);
+  for(const signInProvider of ['anonymous','google.com']){
+    f.readToken(async u=>({signInProvider,claims:{sub:u.uid,email_verified:true}}));
+    f.emit(user('alice'));await tick();
+    assert.equal(f.latest().status,'unauthenticated',signInProvider);
+    assert.equal(f.watches.length,0,signInProvider);
+  }
+  f.readToken(async u=>({signInProvider:'password',claims:{sub:u.uid,email_verified:true}}));
+  f.emit(user('alice'));await tick();
+  assert.equal(f.latest().status,'checking');
+  assert.equal(f.watches.length,1);
   f.session.dispose();
 });
 
