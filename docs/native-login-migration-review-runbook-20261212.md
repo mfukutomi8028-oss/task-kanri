@@ -230,5 +230,5 @@ PCブラウザーで合成アカウントのログイン、承認済み画面の
 npx playwright install chromium
 ~~~
 
-これはPlaywrightが利用するローカルのテスト用ブラウザーを取得する操作であり、Firebase本番環境や業務データには接続しない。インストール後に `npm run test:native-login:browser` を実行する。ブラウザーが未導入の場合はsmoke testを合格扱いにしない。
+このテストは通常のChromium実行ファイルを使用するため、`--only-shell` は指定しない（通常版Chromiumを不要ブラウザーとして削除する可能性がある）。これはPlaywrightが利用するローカルのテスト用ブラウザーを取得する操作であり、Firebase本番環境や業務データには接続しない。インストール後に `npm run test:native-login:browser` を実行する。ブラウザーが未導入の場合はsmoke testを合格扱いにしない。
 
