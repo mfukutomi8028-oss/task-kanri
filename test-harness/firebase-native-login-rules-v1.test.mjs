@@ -31,18 +31,19 @@ test('native login direct database access and atomic revision feasibility', {tim
       boardPrivateV1:{'room-a':{alice:{todos:{'todo-a':todo('todo-a','Alice')},stickyNotes:{s1:{text:'Alice only'}},workflowV1:{inbox:{i1:{text:'Alice only'}},reminders:{r1:{text:'Alice only'}}},statusSettings:{statuses:['Alice only']}},bob:{todos:{'todo-b':todo('todo-b','Bob')}}}}
     }));
     const alice=verified('alice'),bob=verified('bob'),chief=verified('chief'),retired=verified('retired'),outsider=verified('outsider'),longName=verified('longName'),spacedName=verified('spacedName');
+    const oauth=verified('alice',{firebase:{sign_in_provider:'google.com'}});
     const anonymous=verified('alice',{firebase:{sign_in_provider:'anonymous'}}),unverified=verified('alice',{email_verified:false}),signedOut=env.unauthenticatedContext();
     await t.test('approved members read existing shared collections and only their own membership',async()=>{
       for(const leaf of ['tasks','schedules','knowledge','businessMemos','taskStarts','meta/users','meta/categories']){
         for(const who of [alice,bob,chief])await assertSucceeds(get(at(who,room+leaf)));
-        for(const who of [retired,outsider,anonymous,unverified,signedOut,longName,spacedName])await assertFails(get(at(who,room+leaf)));
+        for(const who of [retired,outsider,anonymous,oauth,unverified,signedOut,longName,spacedName])await assertFails(get(at(who,room+leaf)));
       }
       assert.deepEqual((await assertSucceeds(get(at(alice,membership+'alice')))).val(),account('Alice','editor'));
       assert.equal((await assertSucceeds(get(at(retired,membership+'retired')))).val().approved,false);
       assert.equal((await assertSucceeds(get(at(longName,membership+'longName')))).val().displayName,'LongDisplayName');
       assert.equal((await assertSucceeds(get(at(spacedName,membership+'spacedName')))).val().displayName,'Alice Smith');
       assert.equal((await assertSucceeds(get(at(outsider,membership+'outsider')))).exists(),false);
-      for(const who of [bob,chief,outsider,anonymous,unverified,signedOut])await assertFails(get(at(who,membership+'alice')));
+      for(const who of [bob,chief,outsider,anonymous,oauth,unverified,signedOut])await assertFails(get(at(who,membership+'alice')));
       await assertFails(get(at(alice,'rooms/room-b/tasks')));
       await assertSucceeds(get(at(bob,'rooms/room-b/tasks')));
       for(const who of [alice,chief])await assertFails(set(at(who,membership+'alice/role'),'admin'));
@@ -50,7 +51,7 @@ test('native login direct database access and atomic revision feasibility', {tim
     await t.test('private and legacy data cannot be exposed by parent reads',async()=>{
       for(const leaf of ['todos','stickyNotes','workflowV1','statusSettings']){
         await assertSucceeds(get(at(alice,personal+'alice/'+leaf)));
-        for(const who of [bob,chief,retired,outsider,anonymous,unverified,signedOut])await assertFails(get(at(who,personal+'alice/'+leaf)));
+        for(const who of [bob,chief,retired,outsider,anonymous,oauth,unverified,signedOut])await assertFails(get(at(who,personal+'alice/'+leaf)));
       }
       for(const path of ['','rooms','rooms/room-a',room+'meta',room+'meta/statusesByUser',room+'todos',room+'personalStickyNotes',room+'workflowV152','boardAccessV1',membership,'boardPrivateV1',personal,personal+'alice'])await assertFails(get(at(alice,path)));
       await assertFails(get(at(alice,personal+'bob/todos')));
