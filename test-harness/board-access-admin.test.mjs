@@ -12,7 +12,8 @@ function fixture(seed=null){
     [viewerUid,{uid:viewerUid,emailVerified:true,disabled:false,providerData:[{providerId:'password'}]}],
     ['unverified',{uid:'unverified',emailVerified:false,disabled:false,providerData:[{providerId:'password'}]}],
     ['disabled',{uid:'disabled',emailVerified:true,disabled:true,providerData:[{providerId:'password'}]}],
-    ['oauth',{uid:'oauth',emailVerified:true,disabled:false,providerData:[{providerId:'google.com'}]}]
+    ['oauth',{uid:'oauth',emailVerified:true,disabled:false,providerData:[{providerId:'google.com'}]}],
+    ['email-only',{uid:'email-only',emailVerified:true,disabled:false,providerData:[]}]
   ]),emails=new Map(),writes=[],reads=[],race=null;
   const admin=createBoardAccessAdmin({
     async lookupUserByEmail(email){reads.push(['email',email]);return emails.get(email)??null;},
@@ -52,13 +53,17 @@ test('grant requires an existing verified enabled Auth user and a unique canonic
   assert.equal((await f.admin.run(grant(editorUid,'Alice','admin'),{apply:true})).status,'conflict');
   assert.equal((await f.admin.run(grant(editorUid,'Alice'),{apply:true})).changed,false);
 });
-test('verified OAuth-only users cannot receive or reactivate password-only board access',async()=>{
+test('provisioning does not infer email/password sign-in from linked providerData',async()=>{
   const f=fixture();
-  assert.equal((await f.admin.run(grant('oauth','OAuth'),{apply:true})).status,'forbidden');
+  // Firebase Admin UserRecord.providerData lists linked identity providers.
+  // An empty list is valid for an email/password account; an OAuth-linked
+  // account is also not proof of the method used by the current session.
+  // The session observer and RTDB Rules enforce signInProvider === 'password'.
+  assert.equal((await f.admin.run(grant('email-only','EmailOnly'),{apply:true})).applied,true);
+  assert.equal((await f.admin.run(grant('oauth','OAuth'),{apply:true})).applied,true);
   const seeded=fixture({oauth:{approved:false,role:'editor',displayName:'OAuth'}});
-  assert.equal((await seeded.admin.run({action:'reactivate-access',roomId,uid:'oauth'},{apply:true})).status,'forbidden');
-  assert.equal((await seeded.admin.run({action:'change-role',roomId,uid:'oauth',role:'admin'},{apply:true})).status,'forbidden');
-  assert.equal(seeded.room.oauth.approved,false);
+  assert.equal((await seeded.admin.run({action:'reactivate-access',roomId,uid:'oauth'},{apply:true})).applied,true);
+  assert.equal(seeded.room.oauth.approved,true);
 });
 test('role change preserves identity and prevents removing the final approved administrator',async()=>{
   const f=fixture({[adminUid]:adminProfile,[editorUid]:editorProfile});
