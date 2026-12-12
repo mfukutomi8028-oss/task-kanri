@@ -116,7 +116,7 @@ node security/board-access-admin.mjs create-account --project task-kanri-2ad16 -
 
 ### ルーム利用の承認・変更・停止
 
-grant-access はメール確認済み・無効化されていないことに加え、Firebase Authの password プロバイダーが登録済みのUIDだけを承認する。Google等の別プロバイダーだけのアカウントは、現在のメール／パスワード専用ログインでは利用できないため承認しない。表示名は既存データと同じ正規化形式（NFKC、空白なし、12文字以内）を使う。既存UIDの表示名変更や別UIDへの付け替えは行わない。
+grant-access / change-role / reactivate-access は、Firebase Authでメール確認済みかつ無効化されていないUIDだけを対象にする。Admin SDKの UserRecord.providerData はGoogle等のリンク済みIDプロバイダー一覧であり、メール／パスワード認証の有無を判定する信頼できる情報ではないため、この値から承認可否を推測しない。パスワード認証の実証は、本人が正式ログイン画面でメール／パスワード認証を行い、未承認表示まで到達できることを確認する。実際の業務画面起動とRTDBアクセスは、IDトークンの signInProvider === 'password' とメール確認済みクレームをログインセッションおよびRulesの両方で検証する。OAuth等のトークンでは、承認レコードが存在しても業務画面・承認情報・業務データを読み取れない。passwordHash は listUsers と特別なIAM権限が必要な機微情報のため、認証方式の判定に利用せず、取得・出力・共有しない。表示名は既存データと同じ正規化形式（NFKC、空白なし、12文字以内）を使う。既存UIDの表示名変更や別UIDへの付け替えは行わない。
 
 ~~~cmd
 node security/board-access-admin.mjs grant-access --project task-kanri-2ad16 --room room-a --uid FIREBASE_UID --name Alice --role editor
@@ -132,7 +132,7 @@ node security/board-access-admin.mjs list-access --project task-kanri-2ad16 --ro
 - 再承認は同じUID・同じ表示名・同じロールの既存レコードだけを有効化する。別人への再割当てはできない。
 - 最後の有効なadminを降格・停止する操作は拒否する。別のadminを先に承認する。
 - inspect-access と list-access は読み取り専用。変更系コマンドは --apply がなければ書き込まない。
-- アカウント作成後のパスワード設定・メール確認が完了する前にルーム承認しない。
+- アカウント作成後のパスワード設定・メール確認が完了する前にルーム承認しない。本人が正式ログイン画面でメール／パスワード認証を行い、未承認表示まで到達できることも確認する。
 
 ### メッセージ機能の既存 personId 引継ぎ
 
@@ -167,7 +167,7 @@ npm run test:board-access:admin
 npm run test:board-access:admin
 ~~~
 
-管理者サービス/CLIの単体テスト後、固定された隔離Auth/RTDB Emulator上でAdmin SDKによるアカウント作成、passwordプロバイダー確認、承認、権限変更、停止、再承認、最後の管理者保護を確認する。終了時に合成ユーザーと合成ルームを削除する。
+管理者サービス/CLIの単体テスト後、固定された隔離Auth/RTDB Emulator上でAdmin SDKによるアカウント作成、Firebase Web SDKによるメール／パスワードサインインとIDトークンの signInProvider 確認、承認、権限変更、停止、再承認、最後の管理者保護を確認する。providerDataからパスワード認証を推測しない。終了時に合成ユーザーと合成ルームを削除する。
 
 ### ログイン・Rules・ブラウザー
 
