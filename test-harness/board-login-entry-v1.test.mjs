@@ -60,7 +60,7 @@ test('new room ID is generated once and written back to the existing URL and sto
   });
   assert.match(id,/^sys-[a-z0-9]+-[a-z0-9]+$/);
   assert.equal(values.get('systemTaskRoomId'),id);
-  assert.deepEqual(calls,[['','', '/index.html?room='+encodeURIComponent(id)]]);
+  assert.deepEqual(calls,[[null,'', '/index.html?room='+encodeURIComponent(id)]]);
 });
 test('production login entry keeps the existing board dormant until Auth and room membership are approved',async()=>{
   const f=fixture(),gate=await startBoardLoginEntryV1({

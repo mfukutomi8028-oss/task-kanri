@@ -93,6 +93,7 @@ test('revocation retires the board, clears scoped cache and preserves an explici
   assert.equal(f.node('wbNativeSignOutAnonymous').hidden,true);
   assert.ok(f.events.includes('retire'));
   await f.node('wbNativeSignOutPending').fire('click');
+  await tick();await tick();
   assert.ok(f.events.indexOf('retire')<f.events.indexOf('signout'));
   assert.equal(f.events.at(-1),'reload');
 });
@@ -113,6 +114,7 @@ test('legacy anonymous identity exposes only the explicit anonymous-session acti
   assert.equal(f.node('wbNativeSignOutAnonymous').hidden,false);
   assert.equal(f.node('wbNativeAnonymousNote').hidden,false);
   await f.node('wbNativeSignOutAnonymous').fire('click');
+  await tick();await tick();
   assert.ok(f.events.includes('signout'));assert.equal(f.events.at(-1),'reload');
 });
 test('unverified demo user can request verification and refresh the Auth claim',async()=>{
@@ -122,6 +124,7 @@ test('unverified demo user can request verification and refresh the Auth claim',
   await f.node('wbNativeSendVerification').fire('click');
   assert.ok(f.events.some(e=>Array.isArray(e)&&e[0]==='send-verification'));
   await f.node('wbNativeRefreshVerification').fire('click');
+  await tick();await tick();
   assert.ok(f.events.some(e=>Array.isArray(e)&&e[0]==='reload'));
   assert.ok(f.subs.some(s=>s.path==='boardAccessV1/test-native-login-preview-v1/demo-editor'));
 });

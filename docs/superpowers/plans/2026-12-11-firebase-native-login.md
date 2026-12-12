@@ -699,3 +699,14 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - The oversized intermediate draft with 25 \`contains\` clauses was not committed. The final candidate uses one short documented \`contains\` condition per membership check.
 - This fix is candidate-only. It has not yet been re-run through the Firebase Emulator and has not been deployed.
 
+
+
+## Task 2/3 checkpoint — first real Emulator feedback and targeted test corrections (2026-12-12 JST)
+
+- The latest user-run isolated Admin unit suite passed 11/11. Admin SDK integration reached account creation and initial room grants, then failed at the editor role-change assertion; the prior assertion hid the actual service status. Added intermediate persisted-room assertions and explicit status/changed/committed diagnostics so the next run will identify whether the membership map or transaction result is at fault.
+- The 108-test native-login suite ran against the candidate Rules: 99 passed, 9 failed (including the parent suite count). The Rules compiler now accepts the whitespace check. Three Rules subtests failed because the synthetic existing task was linked to a malformed task-start record containing \`at\` but no required string \`date\`; the fixture now includes \`date:''\`, matching the task Rules contract.
+- Fixed a unit-test expectation for the standard History.replaceState null state argument. Three preview unit tests were checking async event handlers before their promises completed; they now wait for the event loop before asserting logout and verification refresh.
+- The remaining browser smoke failure is environmental: Playwright's Chromium executable is not installed on the user's PC. Documented the one-time \`npx playwright install chromium\` prerequisite.
+- Set the dedicated candidate Emulator config's \`singleProjectMode\` to false to explicitly allow its project-ID RTDB namespace alongside the emulator's default database namespace, removing the warning observed in database-debug.log.
+- These are targeted source/test corrections. The Emulator suite has not yet been rerun after this edit. No production Firebase data, Rules, deployed assets or main branch were changed.
+

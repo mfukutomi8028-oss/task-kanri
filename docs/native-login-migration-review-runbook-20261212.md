@@ -208,3 +208,15 @@ npm run test:native-login:preview
 
 既存予定からの複数コピーと予定フォームからの一括作成は、コピー元revisionの検査と複数の作成先を同時に確定する専用の原子的なRules境界が未整備のため、認証版では実行しない。単一予定の作成・編集は通常のrevision付きレコード書き込みを利用する。コピー操作は確認ダイアログを出す前に停止し、予約IDや部分データを作らない。
 
+
+
+### Playwrightブラウザーの初回準備
+
+ブラウザーsmoke testを実行する前に、開発PCでChromiumを一度だけインストールする。
+
+~~~powershell
+npx playwright install chromium
+~~~
+
+これはPlaywrightが利用するローカルのテスト用ブラウザーを取得する操作であり、Firebase本番環境や業務データには接続しない。インストール後に \`npm run test:native-login:preview\` を実行する。ブラウザーが未導入の場合はsmoke testを合格扱いにしない。
+

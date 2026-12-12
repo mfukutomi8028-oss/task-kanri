@@ -38,15 +38,27 @@ try{
   assert.equal((await admin.run(grantChief)).applied,false);
   assert.equal((await room.get()).exists(),false);
   assert.equal((await admin.run(grantChief,{apply:true})).applied,true);
+  assert.deepEqual((await room.child(chief.uid).get()).val(),{approved:true,role:'admin',displayName:'Chief'});
   const grantEditor={action:'grant-access',roomId,uid:editor.uid,displayName:'Editor',role:'editor'};
   assert.equal((await admin.run(grantEditor,{apply:true})).applied,true);
+  assert.deepEqual((await room.child(editor.uid).get()).val(),{approved:true,role:'editor',displayName:'Editor'});
   assert.equal((await admin.run({action:'grant-access',roomId,uid:unverified.uid,displayName:'Unverified',role:'viewer'},{apply:true})).status,'forbidden');
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).status,'forbidden');
 
   await auth.updateUser(created.uid,{emailVerified:true,password:'Synthetic-NewUser-Only!1'});
   assert.ok((await auth.getUser(created.uid)).providerData.some(provider=>provider.providerId==='password'));
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).applied,true);
-  assert.equal((await admin.run({action:'change-role',roomId,uid:editor.uid,role:'viewer'},{apply:true})).applied,true);
+  const roomAfterGrants=(await room.get()).val();
+  assert.deepEqual(roomAfterGrants,{
+    [chief.uid]:{approved:true,role:'admin',displayName:'Chief'},
+    [editor.uid]:{approved:true,role:'editor',displayName:'Editor'},
+    [created.uid]:{approved:true,role:'viewer',displayName:'NewUser'}
+  },'each successful grant must preserve every existing room member');
+  const changedEditor=await admin.run({action:'change-role',roomId,uid:editor.uid,role:'viewer'},{apply:true});
+  assert.equal(changedEditor.status,'ok',`change-role result: ${JSON.stringify(changedEditor)}; room: ${JSON.stringify((await room.get()).val())}`);
+  assert.equal(changedEditor.changed,true,`change-role did not change the editor role: ${JSON.stringify(changedEditor)}`);
+  assert.equal(changedEditor.applied,true,`change-role did not commit: ${JSON.stringify(changedEditor)}`);
+  assert.deepEqual((await room.child(editor.uid).get()).val(),{approved:true,role:'viewer',displayName:'Editor'});
   assert.equal((await admin.run({action:'change-role',roomId,uid:chief.uid,role:'editor'},{apply:true})).status,'last-admin');
   assert.equal((await admin.run({action:'grant-access',roomId,uid:created.uid,displayName:'NewUser',role:'viewer'},{apply:true})).changed,false);
 
