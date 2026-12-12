@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import * as review from '../security/native-login-migration-review-v1.mjs';
+
+const member=(displayName,approved=true,role='editor')=>({displayName,approved,role});
+function fixture(){
+ const mappings=[{displayName:'Alice',uid:'uidA'},{displayName:'Bob',uid:'uidB'}];
+ const todo={id:'todo',owner:'Alice',text:'SYNTHETIC-PRIVATE-TODO',memo:'',completed:false,completedAt:0,order:1,revision:2,createdAt:10,updatedAt:20};
+ const part={revision:1,updatedAt:20};
+ const sticky={schemaVersion:1,id:'note',ownerUid:'uidB',roomId:'room-a',createdAt:10,updatedAt:20,content:{...part,text:'SYNTHETIC-PRIVATE-NOTE'},appearance:{...part,color:'ivory'},layout:{...part,x:0,y:0,width:220,height:160,zIndex:0},mobile:{...part,order:0}};
+ const reminder={at:50,note:'SYNTHETIC-REMINDER',updatedAt:20};
+ const view={taskLayout:'board',taskGrouping:'status',columnSort:{key:'due',direction:'asc',secondaryKey:'none',secondaryDirection:'asc'},updatedAt:20};
+ const room={meta:{users:['Alice','Bob'],categories:['IT'],statusesByUser:{Alice:['Open','\u5b8c\u4e86']},statusesUpdatedAt:20},tasks:{t:{id:'t',title:'SYNTHETIC-TASK',dueDate:'2026-12-20',revision:2,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20}},todos:{todo},personalStickyNotes:{u_426f62:{note:sticky}},workflowV148:{reminders:{Alice:{t:reminder}},savedViews:{'origin-Bob':view}},workflowV152:{archives:{t:{archivedAt:20,archivedBy:'Alice'}}}};
+ const before={roomId:'room-a',room,privateData:null,access:{uidA:member('Alice'),old:member('Former',false)}};
+ const staged=structuredClone(before);
+ staged.room.meta.sharedV1={users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}}};
+ staged.room.workflowSharedV1={archives:{t:{archivedAt:20,archivedBy:'Alice'}}};
+ staged.privateData={uidA:{todos:{todo:structuredClone(todo)},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:20},workflowV1:{reminders:{t:structuredClone(reminder)}}},uidB:{stickyNotes:{note:structuredClone(sticky)},workflowV1:{savedView:structuredClone(view)}}};
+ staged.access.uidB=member('Bob',true,'viewer');
+ return {before,staged,restored:JSON.parse(JSON.stringify(staged)),mappings};
+}
+const inspect=input=>review.reviewNativeLoginMigration(input);
+const preflight=before=>review.reviewNativeLoginPreflight(before);
+const noLeak=r=>assert.doesNotMatch(JSON.stringify(r),/SYNTHETIC|Alice|Bob|Former|uidA|uidB|room-a/);
+
+test('one staged migration review combines the real source, private, reconciliation and restore checks',()=>{
+ const input=fixture(),original=structuredClone(input);const result=inspect(input);
+ assert.equal(result.status,'CLEAR');assert.equal(result.productionReady,false);
+ assert.equal(result.checks.preflight.status,'CLEAR');assert.equal(result.checks.roomIdentity.status,'MATCH');
+ assert.equal(result.checks.accessPreservation.status,'MATCH');assert.equal(result.checks.migration.contentMatched,true);
+ assert.equal(result.checks.stagedShared.status,'CLEAR');assert.equal(result.checks.stagedPrivate.status,'CLEAR');assert.equal(result.checks.restore.status,'MATCH');
+ assert.deepEqual(result.checks.stagedPrivate.counts,{mappedUsers:2,privateUsers:2,todos:1,stickyNotes:1,statusSettings:1,promotionReceipts:0,savedViews:1,reminders:1,inbox:0});
+ assert.deepEqual(input,original);noLeak(result);
+});
+test('preflight rejects populated or already initialized destinations without treating them as fresh migration',()=>{
+ assert.equal(preflight(fixture().before).status,'CLEAR');
+ for(const change of [s=>s.privateData={uidA:{todos:{todo:{id:'todo'}}}},s=>s.room.meta.sharedV1={},s=>s.room.workflowSharedV1={},s=>s.room.knowledgeDeletionV1={old:{}}]){
+  const f=fixture();change(f.before);const r=preflight(f.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks.destination.status,'REVIEW');assert.equal(inspect(f).status,'REVIEW');
+ }
+});
+test('invalid source revision remains a review finding even when every copy is identical',()=>{
+ const f=fixture();for(const s of [f.before,f.staged,f.restored])s.room.tasks.t.revision=0;
+ const r=inspect(f);assert.equal(r.status,'REVIEW');assert.equal(r.checks.preflight.checks.shared.issues.invalidRevision,1);assert.equal(r.checks.migration.contentMatched,true);assert.equal(r.checks.restore.status,'MATCH');
+});
+test('different room IDs cannot pass even if content and restored copy agree',()=>{
+ const f=fixture();f.staged.roomId='room-b';f.restored=structuredClone(f.staged);const r=inspect(f);
+ assert.equal(r.status,'REVIEW');assert.equal(r.checks.roomIdentity.status,'DIFFERENT');assert.equal(r.checks.restore.status,'MATCH');
+});
+test('source edits or private partition swaps cannot be hidden by matching restored copies',()=>{
+ const a=fixture();a.staged.room.todos.todo.text='changed';a.restored=structuredClone(a.staged);assert.equal(inspect(a).checks.migration.reason,'source-changed');assert.equal(inspect(a).status,'REVIEW');
+ const b=fixture();b.staged.privateData.uidB.todos=b.staged.privateData.uidA.todos;delete b.staged.privateData.uidA.todos;b.restored=structuredClone(b.staged);const r=inspect(b);
+ assert.equal(r.status,'REVIEW');assert.equal(r.checks.migration.reason,'private-content-mismatch');assert.equal(r.checks.stagedPrivate.issues.todoOwnerMismatch,1);
+});
+test('existing approved or revoked memberships cannot be silently changed or removed',()=>{
+ const f=fixture();f.staged.access.uidA.role='admin';delete f.staged.access.old;f.staged.access.extra=member('Synthetic extra',false);f.restored=structuredClone(f.staged);const r=inspect(f);
+ assert.equal(r.status,'REVIEW');assert.equal(r.checks.accessPreservation.status,'DIFFERENT');assert.deepEqual(r.checks.accessPreservation.issues,{changedExisting:2,unmappedAdded:1});
+});
+test('legacy sticky identity mismatch is reported even when the exact migration comparison passes',()=>{
+ const f=fixture();for(const s of [f.before,f.staged,f.restored])s.room.personalStickyNotes.u_426f62.note.ownerUid='legacy-uid';for(const s of [f.staged,f.restored])s.privateData.uidB.stickyNotes.note.ownerUid='legacy-uid';
+ const r=inspect(f);assert.equal(r.checks.migration.contentMatched,true);assert.equal(r.checks.stagedPrivate.issues.stickyOwnerMismatch,1);assert.equal(r.status,'REVIEW');
+});
+test('missing restore data and unexpected deletion fences prevent an all-clear',()=>{
+ const f=fixture();delete f.restored.privateData.uidB.stickyNotes;f.restored.room.memoDeletionV1={old:{memoRevision:1,deletedBy:'Alice',deletedAt:30}};
+ const r=inspect(f);assert.equal(r.status,'REVIEW');assert.equal(r.checks.restore.status,'DIFFERENT');assert.equal(r.checks.restore.issues.privateMismatch,1);assert.equal(r.checks.restore.issues.deletionFenceMismatch,1);
+});
+test('malformed envelopes and absent mappings cannot produce clear',()=>{
+ for(const input of [undefined,{}, {...fixture(),restored:null},{...fixture(),mappings:null},{...fixture(),before:{roomId:'room-a',room:{meta:{users:['Alice']}}}}])assert.notEqual(inspect(input).status,'CLEAR');
+ assert.equal(preflight(null).status,'INVALID_INPUT');
+});
+test('local CLI runs the complete synthetic file comparison and leaves all inputs unchanged',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-migration-review-'));
+ try{
+  const f=fixture(),files=['before','staged','restored','mappings'].map(key=>{const p=join(dir,'SYNTHETIC-'+key+'.json');writeFileSync(p,JSON.stringify(f[key]));return p;});const original=files.map(p=>readFileSync(p));
+  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
+  const run=(...args)=>spawnSync(process.execPath,[entry,...args],{encoding:'utf8'});
+  const p=run('--preflight',files[0]);assert.equal(p.status,0);assert.equal(JSON.parse(p.stdout).status,'CLEAR');
+  const good=run('--verify',...files);assert.equal(good.status,0);assert.equal(JSON.parse(good.stdout).status,'CLEAR');
+  assert.deepEqual(files.map(p=>readFileSync(p)),original);
+  delete f.restored.access.old;writeFileSync(files[2],JSON.stringify(f.restored));const bad=run('--verify',...files);assert.equal(bad.status,2);assert.equal(JSON.parse(bad.stdout).status,'REVIEW');
+  writeFileSync(files[2],'{SYNTHETIC-PARSE-ERROR');const invalid=run('--verify',...files);assert.equal(invalid.status,2);assert.equal(JSON.parse(invalid.stdout).status,'INVALID_INPUT');
+  for(const r of [p,good,bad,invalid,run('--unknown',files[0]),run('--preflight',files[0]+'-missing')])assert.doesNotMatch(r.stdout+r.stderr,/SYNTHETIC|native-migration-review-|Alice|uidA/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
