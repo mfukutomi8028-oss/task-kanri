@@ -25,19 +25,21 @@ test('native login direct database access and atomic revision feasibility', {tim
     const at=(ctx,path)=>path===''?ref(ctx.database()):ref(ctx.database(),path);
     const verified=(uid,options={})=>env.authenticatedContext(uid,{email_verified:true,firebase:{sign_in_provider:'password'},...options});
     await admin(db=>set(ref(db),{
-      boardAccessV1:{'room-a':{alice:account('Alice','editor'),bob:account('Bob','viewer'),chief:account('Chief','admin'),retired:account('Retired','editor',false)},'room-b':{bob:account('Bob','editor')}},
+      boardAccessV1:{'room-a':{alice:account('Alice','editor'),bob:account('Bob','viewer'),chief:account('Chief','admin'),retired:account('Retired','editor',false),longName:account('LongDisplayName','editor'),spacedName:account('Alice Smith','editor')},'room-b':{bob:account('Bob','editor')}},
       rooms:{'room-a':{tasks:{'task-a':task},schedules:{s1:{title:'Shared schedule'}},knowledge:{k1:{title:'Shared knowledge'}},businessMemos:{m1:{body:'Shared memo'}},taskStarts:{'task-a':{at:1}},meta:{users:['Alice','Bob'],categories:['IT'],statusesByUser:{bob:['Private']}},todos:{old:{owner:'Bob',text:'Legacy private'}},personalStickyNotes:{bob:{old:{text:'Legacy private'}}},workflowV152:{inbox:{bob:{old:{text:'Legacy private'}}}}},'room-b':{tasks:{other:{title:'Other room'}}}},
       boardPrivateV1:{'room-a':{alice:{todos:{'todo-a':todo('todo-a','Alice')},stickyNotes:{s1:{text:'Alice only'}},workflowV1:{inbox:{i1:{text:'Alice only'}},reminders:{r1:{text:'Alice only'}}},statusSettings:{statuses:['Alice only']}},bob:{todos:{'todo-b':todo('todo-b','Bob')}}}}
     }));
-    const alice=verified('alice'),bob=verified('bob'),chief=verified('chief'),retired=verified('retired'),outsider=verified('outsider');
+    const alice=verified('alice'),bob=verified('bob'),chief=verified('chief'),retired=verified('retired'),outsider=verified('outsider'),longName=verified('longName'),spacedName=verified('spacedName');
     const anonymous=verified('alice',{firebase:{sign_in_provider:'anonymous'}}),unverified=verified('alice',{email_verified:false}),signedOut=env.unauthenticatedContext();
     await t.test('approved members read existing shared collections and only their own membership',async()=>{
       for(const leaf of ['tasks','schedules','knowledge','businessMemos','taskStarts','meta/users','meta/categories']){
         for(const who of [alice,bob,chief])await assertSucceeds(get(at(who,room+leaf)));
-        for(const who of [retired,outsider,anonymous,unverified,signedOut])await assertFails(get(at(who,room+leaf)));
+        for(const who of [retired,outsider,anonymous,unverified,signedOut,longName,spacedName])await assertFails(get(at(who,room+leaf)));
       }
       assert.deepEqual((await assertSucceeds(get(at(alice,membership+'alice')))).val(),account('Alice','editor'));
       assert.equal((await assertSucceeds(get(at(retired,membership+'retired')))).val().approved,false);
+      assert.equal((await assertSucceeds(get(at(longName,membership+'longName')))).val().displayName,'LongDisplayName');
+      assert.equal((await assertSucceeds(get(at(spacedName,membership+'spacedName')))).val().displayName,'Alice Smith');
       assert.equal((await assertSucceeds(get(at(outsider,membership+'outsider')))).exists(),false);
       for(const who of [bob,chief,outsider,anonymous,unverified,signedOut])await assertFails(get(at(who,membership+'alice')));
       await assertFails(get(at(alice,'rooms/room-b/tasks')));
@@ -52,6 +54,15 @@ test('native login direct database access and atomic revision feasibility', {tim
       for(const path of ['','rooms','rooms/room-a',room+'meta',room+'meta/statusesByUser',room+'todos',room+'personalStickyNotes',room+'workflowV152','boardAccessV1',membership,'boardPrivateV1',personal,personal+'alice'])await assertFails(get(at(alice,path)));
       await assertFails(get(at(alice,personal+'bob/todos')));
       await assertSucceeds(get(at(bob,personal+'bob/todos')));
+    });
+    await t.test('viewer may change only their own private status settings with a single revision step',async()=>{
+      const own=personal+'bob/statusSettings';
+      const next={statuses:['未着手','進行中','完了'],revision:1,updatedAt:2};
+      await assertSucceeds(set(at(bob,own),next));
+      await assertFails(set(at(bob,personal+'alice/statusSettings'),next));
+      await assertFails(set(at(alice,personal+'bob/statusSettings'),next));
+      await assertFails(set(at(bob,own),{...next,revision:3,updatedAt:3}));
+      await assertFails(set(at(bob,own),{...next,revision:2,updatedAt:3,unexpected:true}));
     });
     await t.test('existing record transaction needs no custom API and denies invalid revisions or roles',async()=>{
       const target=at(alice,taskPath);let stop;

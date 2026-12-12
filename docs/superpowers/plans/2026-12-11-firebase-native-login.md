@@ -644,3 +644,20 @@ Production NO_GO. Main, existing feature files, deployed Rules, live data and bi
 - Added a focused native-login command that runs only the Firebase connection, login session/actions/entry, candidate Rules, isolated preview server, and browser smoke tests against the fixed demo Auth/RTDB Emulator.
 - These scripts were added but not executed. The local execution environment cannot resolve github.com, so the repository could not be cloned; no CI or GitHub Actions was dispatched. Production remains unchanged and NO_GO.
 
+
+
+## Task 2/3 checkpoint — align RTDB membership-name checks with the login/storage contract (2026-12-12 JST)
+
+- Review found the candidate Rules accepted an approved membership displayName up to 64 characters, while the actual login observer, scoped storage and administrator CLI require a canonical, whitespace-free name of at most 12 characters. A malformed admin-written record could therefore pass direct RTDB Rules while the official login UI refused to start.
+- Tightened all 54 candidate Rules membership checks to at most 12 characters and a non-whitespace 1–12 character pattern. Added Rules emulator cases for overlength and whitespace-containing membership names; these users may still read their own membership leaf for diagnosis, but cannot read shared board data.
+- The candidate Rules remain a development-only file and are not deployed. JSON and source syntax/structural checks will be performed after this change. Emulator tests remain unexecuted.
+
+
+
+## Task 2/3 checkpoint — membership-label Rules and private-role matrix review (2026-12-12 JST)
+
+- Tightened all 54 candidate Rules membership-label expressions to the same 12-character, non-whitespace bound expected by the session observer, storage adapter and admin CLI. The regex escape was inspected in the parsed JSON to ensure the Rules expression contains a single \`\\S\` token rather than a literal backslash.
+- Expanded the candidate Rules emulator suite with approved-but-malformed membership profiles (overlength and whitespace). Their own membership leaf remains readable for the login UI to explain the denial, but shared board reads are denied. Added a viewer-specific test for editing only their own private status settings, including revision-step and unknown-field rejection.
+- Static checks: candidate JSON parses; 20 read rules and 40 write rules remain; root read/write are false; no read grants exist at the protected room/private/access ancestor nodes; all 53 membership-bearing read/write expressions include the 12-character and non-whitespace checks; the modified Rules test and admin service parse successfully.
+- These are source/structure checks only. No Firebase Rules compiler, Auth/RTDB Emulator, Node test, browser or real-device test ran. Candidate Rules are not deployed. Production and main remain unchanged.
+
