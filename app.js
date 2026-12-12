@@ -1768,8 +1768,63 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   return toast(fallback, true);
 }
 
-async function transactionRecord(collection, id, expectedRevision, nextRecord) {
+async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false } = {}) {
   const path = `rooms/${ROOM_ID}/${collection}/${id}`;
+  if (accountScope) {
+    // Only ordinary task records have a candidate direct-write Rules contract.
+    // Do not fall back to local, collection or room writes for formal accounts.
+    const db = state.db;
+    const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+      && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+      && state.collectionState.tasks === 'ready';
+    if (collection !== 'tasks' || !available()) throw new Error('write-not-available');
+    if (!['admin', 'editor'].includes(accountScope.role)) throw new Error('permission-denied');
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+      || ['__proto__', 'constructor', 'prototype'].includes(id)
+      || typeof create !== 'boolean' || !Number.isSafeInteger(expectedRevision)
+      || expectedRevision < 0 || expectedRevision === Number.MAX_SAFE_INTEGER
+      || (create && expectedRevision !== 0)) throw new Error('revision-or-relation-mismatch');
+    let failure = 'transaction-aborted-or-invariant-failure';
+    const result = await runTransaction(ref(db, path), current => {
+      failure = 'transaction-aborted-or-invariant-failure';
+      if (!available()) { failure = 'write-not-available'; return; }
+      if (create ? current !== null : (!current || current.id !== id || current.revision !== expectedRevision)) {
+        failure = 'revision-or-relation-mismatch'; return;
+      }
+      try {
+        const next = nextRecord(current);
+        if (!next || typeof next !== 'object' || Array.isArray(next) || next.id !== id) {
+          failure = 'write-not-available'; return;
+        }
+        if (next.updatedBy !== accountScope.displayName || (create && next.createdBy !== accountScope.displayName)) {
+          failure = 'permission-denied'; return;
+        }
+        if (!create && ['createdBy', 'createdAt'].some(key => Object.hasOwn(current, key) && next[key] !== current[key])) {
+          failure = 'revision-or-relation-mismatch'; return;
+        }
+        // Cross-record identities cannot be created/removed by a leaf save.
+        for (const key of ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']) {
+          const previous = current?.[key] ?? '';
+          const proposed = next[key] ?? '';
+          if (typeof previous !== 'string' || typeof proposed !== 'string' || previous !== proposed) {
+            failure = 'write-not-available'; return;
+          }
+        }
+        return { ...next, revision: expectedRevision + 1 };
+      } catch (error) {
+        failure = error.message === 'conflict' ? 'revision-or-relation-mismatch' : error.message;
+        return;
+      }
+    }, { applyLocally: false });
+    if (!available()) throw new Error('write-not-available');
+    if (!result.committed) throw new Error(failure);
+    const snapshot = result.snapshot?.val();
+    if (!snapshot || snapshot.id !== id || snapshot.revision !== expectedRevision + 1)
+      throw new Error('transaction-aborted-or-invariant-failure');
+    // The scoped subscription remains authoritative. An acknowledgement may
+    // arrive after a newer snapshot; never overwrite it with the older result.
+    return { committed: true, snapshot, snapshotScope: 'record', affectedPaths: [path], mutationKind: collection };
+  }
   if (state.connectionMode === 'local-only') {
     const collectionState = state[collection];
     const index = collectionState.findIndex(item => item.id === id);
@@ -1902,6 +1957,7 @@ function applyCommittedMeta(meta) {
 }
 
 async function transactionRoom(mutator, affectedPaths) {
+  if (accountScope) throw new Error('write-not-available');
   if (state.connectionMode === 'local-only') {
     const root = {
       tasks: Object.fromEntries(state.tasks.map(item => [item.id, item])),
@@ -2048,7 +2104,7 @@ async function duplicateTask(id) {
     updatedBy: getCurrentUser(),
     updatedAt: now
   });
-  const result = await persistTask(copy);
+  const result = await persistTask(copy, { create: true });
   if (!result.ok) return showWriteFailure(result, "タスクを複製できませんでした。元のタスクは変更されていません。");
   state.selectedId = copy.id;
   state.layout = "tasks";
@@ -10701,7 +10757,7 @@ async function saveTaskFromForm() {
     ? await persistPromotedTaskV559(task, promotion)
     : linkedSchedule && !linkedSchedule.relatedTaskId
       ? await persistTaskWithScheduleLink(task, linkedSchedule)
-      : (existing ? await commitTaskDraft('task-form', existing, task) : await persistTask(task));
+      : (existing ? await commitTaskDraft('task-form', existing, task) : await persistTask(task, { create: true }));
   if (accountScope && promotion && (!boardScopeCurrent() || state.todoPromotionContext !== promotion)) return;
   if (accountScope && promotion?.pendingReceipt) return finishScopedTodoPromotionRecovery(promotion, saveResult);
   if (!saveResult.ok) {
@@ -10817,6 +10873,17 @@ function applyTaskDraft(records, original, draft) {
 }
 
 async function commitTaskDraft(kind, original, draft) {
+  if (accountScope) {
+    const base = JSON.parse(JSON.stringify(original));
+    const intent = JSON.parse(JSON.stringify(draft));
+    return executeWrite(kind, base.id, () => transactionRecord('tasks', base.id, base.revision, current => {
+      const planned = applyTaskDraft({ [base.id]: current }, base, intent);
+      // A recurring completion that produces a child needs a separate atomic
+      // multi-record command. Never save the parent alone in that case.
+      if (planned.recurring) throw new Error('write-not-available');
+      return planned.records[base.id];
+    }));
+  }
   return executeWrite(kind, original.id, async () => {
     const apply = records => applyTaskDraft(records, original, draft).records;
     if (state.connectionMode === 'local-only') {
@@ -10841,7 +10908,11 @@ async function commitTaskDraft(kind, original, draft) {
   });
 }
 
-async function persistTask(task) {
+async function persistTask(task, { create = false } = {}) {
+  if (accountScope) {
+    const intent = JSON.parse(JSON.stringify(task));
+    return executeWrite('task', intent.id, () => transactionRecord('tasks', intent.id, intent.revision, () => intent, { create }));
+  }
   const expectedRevision = normalizeRevision(task.revision);
   return executeWrite('task', task.id, () => transactionRecord('tasks', task.id, expectedRevision, () => task));
 }
@@ -13834,7 +13905,7 @@ async function savePaletteNextTaskV370(command) {
       : 'タスクを作成しました。');
   const result = editing
     ? await commitTaskDraft('task-form', existing, draft)
-    : await persistTask(draft);
+    : await persistTask(draft, { create: true });
   if (result.ok) return { ok: true, id, linkStatus: origin.linkStatus };
   if (origin.ids && result.error === 'revision-or-relation-mismatch' && await originIssuedRecordsExistV372('tasks', origin.ids))
     return { ok: true, id, linkStatus: origin.linkStatus, existed: true };
