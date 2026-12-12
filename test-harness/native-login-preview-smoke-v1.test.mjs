@@ -27,7 +27,7 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
     const privateRows=Object.fromEntries(users.map(u=>[u.uid,{todos:{['todo-'+u.uid]:{id:'todo-'+u.uid,owner:u.displayName,text:'Private '+u.uid,memo:'',completed:false,completedAt:0,order:0,revision:1,createdAt:now,updatedAt:now}}}]));
     await db.ref().update({[paths[0]]:members,[paths[1]]:{meta:{sharedV1:{users:encodeSharedLabels(users.map(u=>u.displayName),'users'),roomName:'Synthetic login preview'}},tasks:{'demo-task':{id:'demo-task',title:'Synthetic shared task',assignee:'DemoEditor',status:'未着手',priority:'中',category:'その他',revision:1,createdAt:now,updatedAt:now,createdBy:'DemoEditor',updatedBy:'DemoEditor'}}},[paths[2]]:privateRows});
     seeded=true;
-    server=await startNativeLoginPreviewServer({port:0});browser=await chromium.launch({headless:true});
+    server=await startNativeLoginPreviewServer({port:0});browser=await chromium.launch({headless:true,channel:'chromium'});
     const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage(),unexpected=[];
     await context.route('**/*',route=>{
       const u=new URL(route.request().url());
