@@ -4,6 +4,7 @@ import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {encodeSharedLabels,encodeSharedColors} from '../board-shared-labels-v1.mjs';
 import {encodeSharedTemplates} from '../board-shared-templates-v1.mjs';
+import {planLegacyScheduleSeries} from './native-login-legacy-schedule-series-v1.mjs';
 
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -18,7 +19,7 @@ const metaFields=['users','userColors','usersUpdatedAt','categories','categories
 const statusFields=['statuses','statusesByUser','statusesUpdatedAt'];
 const inputFields=['sourceBefore','sourceAfter','targetRoom','targetPrivate','mappings'];
 const countFields=['users',...shared,'todos','stickyNotes','dependencies','relations','archives','duplicates','reminders','inbox','savedViews','statusSettings'];
-const reasons=new Set(['invalid-inventory','source-changed','unsupported-source-field','invalid-source-shape','invalid-shared-metadata','invalid-identity-mapping','unmapped-private-owner','legacy-status-review','shared-content-mismatch','private-content-mismatch']);
+const reasons=new Set(['invalid-inventory','source-changed','unsupported-source-field','invalid-source-shape','invalid-shared-metadata','invalid-identity-mapping','unmapped-private-owner','legacy-status-review','legacy-schedule-series-review','shared-content-mismatch','private-content-mismatch']);
 const reject=reason=>{throw Error(reason);};
 const report=(reason,sourceUnchanged=false,counts)=>({result:'NO_GO',scope:'offline-native-layout-comparison',reason,sourceUnchanged,contentMatched:reason==='content-matched',...(counts?{counts}:{}),productionReady:false});
 
@@ -106,6 +107,9 @@ export function verifyNativeLoginMigration(input){
   const personal=id=>expectedPrivate[id]??=(Object.create(null));
   const workflow=id=>personal(id).workflowV1??=(Object.create(null));
   for(const name of shared){const rows=group(source[name]);counts[name]=Object.keys(rows).length;if(nonempty(rows))expectedRoom[name]=rows;}
+  const legacySeries=planLegacyScheduleSeries(source);
+  if(legacySeries.status!=='CLEAR')reject('legacy-schedule-series-review');
+  if(legacySeries.counts.series)expectedRoom.scheduleLegacySeriesV1=legacySeries.manifests;
   const sharedWorkflow={};
   for(const [name,origin] of [['dependencies',w148],['relations',w148],['archives',w152],['duplicates',w152]]){
    const rows=group(origin[name]);counts[name]=Object.keys(rows).length;if(nonempty(rows))sharedWorkflow[name]=rows;
@@ -142,7 +146,7 @@ export function verifyNativeLoginMigration(input){
 }
 
 // Native login preserves the legacy room during staging. Compare the whole old
-// room before/after, excluding only the two explicitly new destination paths.
+// room before/after, excluding only the three explicitly new destination paths.
 // The shared records remain in place; privateAfter is the full UID branch for
 // the SAME room. This function cannot prove that the exports were complete,
 // taken during a write freeze, or obtained from the intended database.
@@ -153,7 +157,8 @@ export function verifyNativeLoginRoomExports(input){
   const sourceAfter={...after,meta:{...after.meta}},targetRoom={};
   if(own(after.meta,'sharedV1'))targetRoom.meta={sharedV1:after.meta.sharedV1};
   if(own(after,'workflowSharedV1'))targetRoom.workflowSharedV1=after.workflowSharedV1;
-  delete sourceAfter.meta.sharedV1;delete sourceAfter.workflowSharedV1;
+  if(own(after,'scheduleLegacySeriesV1'))targetRoom.scheduleLegacySeriesV1=after.scheduleLegacySeriesV1;
+  delete sourceAfter.meta.sharedV1;delete sourceAfter.workflowSharedV1;delete sourceAfter.scheduleLegacySeriesV1;
   for(const name of shared)if(own(after,name))targetRoom[name]=after[name];
   return verifyNativeLoginMigration({sourceBefore:before,sourceAfter,targetRoom,targetPrivate:privateAfter===null?{}:privateAfter,mappings});
  }catch{return report('invalid-inventory');}
