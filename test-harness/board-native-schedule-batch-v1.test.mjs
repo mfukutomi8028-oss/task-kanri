@@ -30,7 +30,7 @@ test('unapproved scope, viewer, invalid identity and malformed path are rejected
  for(const bad of [{...scope,role:'viewer'},{...scope,status:'locked'},{...scope,uid:'__proto__'},{...scope,roomId:'room/a'},{...scope,displayName:'Alice Smith'}])assert.equal(plan({scope:bad}).ok,false);
 });
 test('invalid source revision and arbitrary link or content changes are rejected',()=>{
- for(const input of [{source:{...source,revision:0}},{source:{...source,revision:4.5}},{source:{...source,revision:0,relatedTaskId:'task-a'},sourceIsDraft:true,items:[{...a,relatedTaskId:'task-a'},{...b,relatedTaskId:'task-a'}]},{items:[a,{...b,title:'Changed'}]},{items:[a,{...b,relatedTaskId:'task-a'}]},{items:[a,{...b,updatedBy:'Bob'}]},{items:[a,{...b,createdAt:-1}]}])assert.equal(plan(input).ok,false);
+ for(const input of [{source:{...source,revision:0}},{source:{...source,revision:4.5}},{source:{...source,revision:0,relatedTaskId:'task-a'},sourceIsDraft:true,items:[{...a,relatedTaskId:'task-a'},{...b,relatedTaskId:'task-b'}]},{items:[a,{...b,title:'Changed'}]},{items:[a,{...b,relatedTaskId:'task-a'}]},{items:[a,{...b,updatedBy:'Bob'}]},{items:[a,{...b,createdAt:-1}]}])assert.equal(plan(input).ok,false);
 });
 test('duplicate or unsafe IDs, duplicate dates, mixed series, invalid time and excessive batches fail closed',()=>{
  for(const items of [[],[a,{...b,id:'a'}],[a,{...b,id:'source'}],[a,{...b,id:'__proto__'}],[a,{...b,id:'native-batch-v1-a'}],[a,{...b,recurrenceDate:a.recurrenceDate}],[a,{...b,recurrenceDate:'2026-02-30'}],[a,{...b,recurrenceSeriesId:'native-batch-v1-b'}],[a,{...b,endAt:b.startAt}],[a,{...b,revision:1}],[a]])assert.equal(plan({items}).ok,false);
@@ -57,4 +57,30 @@ test('initial migration reports reserved schedule IDs, series IDs and existing r
  assert.deepEqual(batch.auditInitialScheduleBatchNamespace(legacy),{status:'CLEAR',issues:{}});
  const collided={schedules:{'native-batch-v1-collision':{id:'native-batch-v1-collision',recurrenceSeriesId:''},old:{id:'old',recurrenceSeriesId:'native-batch-v1-occupied'}},scheduleBatchV1:{old:{}}};
  assert.deepEqual(batch.auditInitialScheduleBatchNamespace(collided),{status:'REVIEW',issues:{reservedScheduleIds:1,reservedSeriesIds:1,initializedReceipts:1}});
+});
+
+// The Rules, not the client planner, establish existence and room ownership.
+test('linked draft batch retains the selected task and exact receipt without touching the task',()=>{
+ const draft={...source,id:'draft',revision:0,relatedTaskId:'task-a'};
+ const items=[a,b].map(row=>({...row,relatedTaskId:draft.relatedTaskId}));
+ const result=plan({source:draft,sourceIsDraft:true,items});assert.equal(result.ok,true);
+ assert.deepEqual(result.createdIds,['a','b']);
+ assert.deepEqual(Object.keys(result.patch),[path+'schedules/a',path+'schedules/b',path+'scheduleBatchV1/native-batch-v1-a']);
+ assert.deepEqual(result.patch[path+'schedules/a'],{...items[0],revision:1});
+ assert.deepEqual(result.patch[path+'schedules/b'],{...items[1],revision:1});
+ assert.deepEqual(result.patch[path+'scheduleBatchV1/native-batch-v1-a'],{actorUid:'alice',sourceId:'',sourceRevision:0,seriesId:'native-batch-v1-a',firstId:'a',secondId:'b',items:{a:{slot:'s0',date:'2026-12-14'},b:{slot:'s1',date:'2026-12-15'}},slots:{s0:'a',s1:'b'},days:{'2026-12-14':'a','2026-12-15':'b'}});
+ assert.equal(draft.revision,0);assert.ok(items.every(row=>row.revision===0));
+});
+test('linked draft batch with one occurrence preserves an independent schedule',()=>{
+ const draft={...source,id:'draft',revision:0,relatedTaskId:'task-a'},one={...item('a','2026-12-14',''),relatedTaskId:'task-a'};
+ const result=plan({source:draft,sourceIsDraft:true,items:[one]});assert.equal(result.ok,true);
+ assert.deepEqual(result.patch[path+'schedules/a'],{...one,revision:1});
+ assert.deepEqual(result.patch[path+'scheduleBatchV1/a'],{actorUid:'alice',sourceId:'',sourceRevision:0,seriesId:'',firstId:'a',secondId:'',items:{a:{slot:'s0',date:''}},slots:{s0:'a'},days:{single:'a'}});
+});
+test('linked draft batch rejects malformed task paths and mismatched target links',()=>{
+ const draft={...source,id:'draft',revision:0,relatedTaskId:'task-a'};
+ for(const id of ['task/a','__proto__','constructor','prototype','a'.repeat(129)]){
+  assert.equal(plan({source:{...draft,relatedTaskId:id},sourceIsDraft:true,items:[a,b].map(row=>({...row,relatedTaskId:id}))}).ok,false);
+ }
+ for(const wrong of ['','task-b'])assert.equal(plan({source:draft,sourceIsDraft:true,items:[{...a,relatedTaskId:'task-a'},{...b,relatedTaskId:wrong}]}).ok,false);
 });

@@ -17,7 +17,7 @@ const fail=error=>({ok:false,error});
 
 export function planFormalScheduleBatch({scope,source,sourceIsDraft,items}={}){
  if(scope?.status!=='bound'||!['editor','admin'].includes(scope.role)||!safeRoom(scope.roomId)||!safeId(scope.uid)||!safeName(scope.displayName))return fail('forbidden');
- if(typeof sourceIsDraft!=='boolean'||!safeScheduleId(source?.id)||!nonnegative(source.revision)||sourceIsDraft!==(source.revision===0)||!validIso(source.startAt)||!validIso(source.endAt)||source.startAt>=source.endAt||sameFields.some(key=>typeof source[key]!=='string')||(source.relatedTaskId!==''&&!safeId(source.relatedTaskId))||(sourceIsDraft&&source.relatedTaskId!==''))return fail('invalid-source');
+ if(typeof sourceIsDraft!=='boolean'||!safeScheduleId(source?.id)||!nonnegative(source.revision)||sourceIsDraft!==(source.revision===0)||!validIso(source.startAt)||!validIso(source.endAt)||source.startAt>=source.endAt||sameFields.some(key=>typeof source[key]!=='string')||(source.relatedTaskId!==''&&!safeId(source.relatedTaskId)))return fail('invalid-source');
  if(!Array.isArray(items)||items.length<1||items.length>200)return fail('invalid-batch');
  const multi=items.length>1,seriesId=multi?items[0]?.recurrenceSeriesId:'';
  if(multi&&(!safeSeries(seriesId)||seriesId===source.id))return fail('invalid-series');
