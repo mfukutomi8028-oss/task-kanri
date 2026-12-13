@@ -86,3 +86,18 @@ test('local CLI runs the complete synthetic file comparison and leaves all input
   for(const r of [p,good,bad,invalid,run('--unknown',files[0]),run('--preflight',files[0]+'-missing')])assert.doesNotMatch(r.stdout+r.stderr,/SYNTHETIC|native-migration-review-|Alice|uidA/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('initial cutover rejects reserved series or schedule IDs and preexisting batch receipts even if exports match',()=>{
+ const schedule={id:'ordinary',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'',recurrenceSeriesId:'copy-old',recurrenceDate:'2026-12-13',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
+ const add=(f,row)=>{for(const s of [f.before,f.staged,f.restored])s.room.schedules={[row.id]:structuredClone(row)};};
+ const good=fixture();add(good,schedule);assert.equal(inspect(good).status,'CLEAR');
+ for(const [row,code] of [[{...schedule,id:'native-batch-v1-occupied'},'reservedScheduleIds'],[{...schedule,recurrenceSeriesId:'native-batch-v1-occupied'},'reservedSeriesIds']]){
+  const f=fixture();add(f,row);const r=inspect(f);assert.equal(r.status,'REVIEW');
+  assert.deepEqual(r.checks.preflight.checks.scheduleBatchNamespace,{status:'REVIEW',issues:{[code]:1}});
+  assert.deepEqual(r.checks.stagedScheduleBatchNamespace,{status:'REVIEW',issues:{[code]:1}});
+  assert.equal(r.checks.restore.status,'MATCH');assert.equal(r.productionReady,false);noLeak(r);
+ }
+ const f=fixture();f.staged.room.scheduleBatchV1={unexpected:{actorUid:'uidA'}};f.restored=structuredClone(f.staged);
+ const r=inspect(f);assert.equal(r.status,'REVIEW');assert.equal(r.checks.preflight.checks.scheduleBatchNamespace.status,'CLEAR');
+ assert.deepEqual(r.checks.stagedScheduleBatchNamespace,{status:'REVIEW',issues:{initializedReceipts:1}});assert.equal(r.checks.restore.status,'MATCH');noLeak(r);
+});
