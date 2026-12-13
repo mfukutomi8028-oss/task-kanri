@@ -64,9 +64,15 @@ test('native login direct database access and atomic revision feasibility', {tim
     await t.test('viewer may change only their own private status settings with a single revision step',async()=>{
       const own=personal+'bob/statusSettings';
       const next={statuses:['未着手','進行中','完了'],revision:1,updatedAt:2};
+      const aliceSettings=personal+'alice/statusSettings';
+      await admin(db=>set(ref(db,aliceSettings),{...next,updatedAt:1}));
       await assertSucceeds(set(at(bob,own),next));
-      await assertFails(set(at(bob,personal+'alice/statusSettings'),next));
-      await assertFails(set(at(alice,personal+'bob/statusSettings'),next));
+      // Both foreign targets have a valid current revision; deny ownership,
+      // not an unrelated invalid-revision or legacy-schema condition.
+      const edit={...next,revision:2,updatedAt:3};
+      await assertFails(set(at(bob,aliceSettings),edit));
+      await assertFails(set(at(alice,own),edit));
+      await assertSucceeds(set(at(alice,aliceSettings),edit));
       await assertFails(set(at(bob,own),{...next,revision:3,updatedAt:3}));
       await assertFails(set(at(bob,own),{...next,revision:2,updatedAt:3,unexpected:true}));
     });
@@ -83,7 +89,9 @@ test('native login direct database access and atomic revision feasibility', {tim
       await assertFails(set(target,{...changed,title:'Stale'}));
       await assertFails(set(target,{...changed,revision:3,updatedBy:'Bob'}));
       await assertFails(set(target,null));
-      for(const who of [bob,retired,outsider,anonymous,unverified,signedOut])await assertFails(set(at(who,taskPath),{...changed,revision:3}));
+      await assertFails(set(at(bob,taskPath),{...changed,revision:3,updatedBy:'Bob'}));
+      await assertFails(set(at(retired,taskPath),{...changed,revision:3,updatedBy:'Retired'}));
+      for(const who of [outsider,anonymous,oauth,unverified,signedOut])await assertFails(set(at(who,taskPath),{...changed,revision:3}));
       await assertFails(set(at(alice,room+'tasks/new'),{...task,id:'new'}));
       await assertFails(set(at(alice,room+'meta/users'),['Forged']));
       await assertFails(set(at(alice,'rooms/room-a'),{tasks:{'task-a':changed}}));
@@ -99,7 +107,7 @@ test('native login direct database access and atomic revision feasibility', {tim
       // while task-a's revision 3 is otherwise valid, proving atomic rollback.
       const staleB={...nextB,title:'Stale revision',revision:4};
       await assertFails(update(root,{[taskPath]:staleA,[taskBPath]:staleB}));
-      await assertFails(update(at(bob,''),{[taskPath]:{...nextA,title:'Viewer attempt',revision:3}}));
+      await assertFails(update(at(bob,''),{[taskPath]:{...nextA,title:'Viewer attempt',updatedBy:'Bob',revision:3}}));
       await admin(async db=>{
         assert.deepEqual((await get(ref(db,taskPath))).val(),nextA);
         assert.deepEqual((await get(ref(db,taskBPath))).val(),nextB);
@@ -109,8 +117,16 @@ test('native login direct database access and atomic revision feasibility', {tim
       await resetTaskFixtures();
       const root=at(alice,''),changed={...task,title:'Together',revision:2},own={...todo('todo-a','Alice'),completed:true,completedAt:2,updatedAt:2,revision:2};
       await assertSucceeds(update(root,{[taskPath]:changed,[todoPath]:own}));
-      await assertFails(update(root,{[taskPath]:{...changed,title:'Must not persist',revision:4},[todoPath]:{...own,text:'Stale'}}));
-      await assertFails(update(root,{[taskPath]:{...changed,revision:4},[personal+'bob/todos/todo-b']:{...todo('todo-b','Bob'),revision:2}}));
+      const freshTask={...changed,title:'Must not persist',revision:3};
+      const freshOwn={...own,text:'Must not persist',updatedAt:3,revision:3};
+      const bobPath=personal+'bob/todos/todo-b';
+      const bobEdit={...todo('todo-b','Bob'),text:'My edit',revision:2,updatedAt:3};
+      // Change only one condition at a time so a passing denial cannot hide
+      // an independent failure in revision enforcement or UID isolation.
+      await assertFails(update(root,{[taskPath]:freshTask,[todoPath]:{...freshOwn,revision:2}}));
+      await assertFails(update(root,{[taskPath]:{...freshTask,revision:4},[todoPath]:freshOwn}));
+      await assertFails(update(root,{[taskPath]:freshTask,[bobPath]:bobEdit}));
+      await assertFails(update(root,{[taskPath]:freshTask,[bobPath]:{...bobEdit,owner:'Alice'}}));
       await assertFails(set(at(alice,todoPath),{...own,owner:'Bob',revision:3}));
       // Owners may now delete their own ToDo; another account must still be denied.
       await assertFails(set(at(bob,todoPath),null));
@@ -119,13 +135,12 @@ test('native login direct database access and atomic revision feasibility', {tim
         assert.deepEqual((await get(ref(db,todoPath))).val(),own);
         assert.deepEqual((await get(ref(db,personal+'bob/todos/todo-b'))).val(),todo('todo-b','Bob'));
       });
-      const bobPath=personal+'bob/todos/todo-b';
-      await assertSucceeds(set(at(bob,bobPath),{...todo('todo-b','Bob'),text:'My edit',revision:2}));
+      await assertSucceeds(set(at(bob,bobPath),bobEdit));
       await admin(db=>set(ref(db,membership+'alice/approved'),false));
       // New context avoids a locally cached SDK value; same issued token claims.
       const revoked=verified('alice');
       await assertFails(get(at(revoked,taskPath)));
-      await assertFails(set(at(revoked,taskPath),{...changed,revision:4}));
+      await assertFails(set(at(revoked,taskPath),freshTask));
       await assertFails(get(at(revoked,todoPath)));
       assert.equal((await assertSucceeds(get(at(revoked,membership+'alice')))).val().approved,false);
     });
