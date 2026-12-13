@@ -1,0 +1,94 @@
+// New schedule integration only. Real app entry and candidate Rules, demo data.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
+import {planLegacyScheduleSeries} from '../security/native-login-legacy-schedule-series-v1.mjs';
+import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
+requireNativeLoginPreviewEnvironment();
+const project='demo-task-kanri-native-login',roomId='test-native-login-preview-v1';
+const uid='demo-schedule-editor',name='DemoEditor',email='schedule-editor@example.invalid',password='DemoOnly-Schedule!1';
+const day=offset=>new Date(Date.now()+9*3600000+offset*86400000).toISOString().slice(0,10);
+const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
+test('formal schedule copy and series delete use the actual Classic and Origin shared writers',{timeout:180000},async()=>{
+ const {initializeApp,deleteApp}=await import('firebase-admin/app');
+ const {getAuth}=await import('firebase-admin/auth');
+ const {getDatabase}=await import('firebase-admin/database');
+ const {chromium,expect}=await import('@playwright/test');
+ const channel=process.env.TASK_KANRI_TEST_BROWSER_CHANNEL??'chromium';
+ if(!['chromium','chrome','msedge'].includes(channel))throw Error('Unsupported browser channel');
+ const app=initializeApp({projectId:project,databaseURL:'https://'+project+'.firebaseio.com'},'native-login-schedule-integration');
+ const auth=getAuth(app),db=getDatabase(app),access='boardAccessV1/'+roomId,room='rooms/'+roomId,privatePath='boardPrivateV1/'+roomId;
+ let created=false,seeded=false,browser,server;
+ try{
+  browser=await chromium.launch({headless:true,channel});
+  for(const path of [access,room,privatePath])assert.equal((await db.ref(path).get()).exists(),false,'Dedicated demo fixture must be empty');
+  await auth.createUser({uid,email,password,emailVerified:true});created=true;
+  const source=row('source',day(0),'','demo-task'),legacyA=row('legacy-a',day(5),'copy-old'),legacyB=row('legacy-b',day(6),'copy-old');
+  const task={id:'demo-task',title:'Synthetic task',assignee:name,status:'\u672a\u7740\u624b',priority:'\u4e2d',category:'IT',revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name};
+  const schedules={source,'legacy-a':legacyA,'legacy-b':legacyB};
+  const inventory=planLegacyScheduleSeries({meta:{users:[name]},schedules});assert.equal(inventory.status,'CLEAR');
+  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks:{'demo-task':task},schedules,scheduleLegacySeriesV1:inventory.manifests}});
+  seeded=true;
+  server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'}),page=await context.newPage(),unexpected=[];
+  await context.route('**/*',route=>{
+   const u=new URL(route.request().url());
+   if(u.origin===new URL(server.url).origin||['http://127.0.0.1:9097','http://127.0.0.1:9017'].includes(u.origin)||(u.origin==='https://www.gstatic.com'&&u.pathname.startsWith('/firebasejs/10.12.5/')))return route.continue();
+   unexpected.push(u.origin);return route.abort();
+  });
+  const waitVisible=selector=>page.locator(selector).waitFor({state:'visible',timeout:60000});
+  const data=async()=>((await db.ref(room+'/schedules').get()).val()||{});
+  const dispatch=command=>page.evaluate(async command=>{
+   const bridge=window.WorkBoardPaletteBridge,snapshot=bridge.readSnapshot();
+   return bridge.dispatch({...command,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser});
+  },command);
+  const waitScheduleIds=ids=>page.waitForFunction(ids=>{
+   const rows=window.WorkBoardPaletteBridge?.readSnapshot().schedules??[];
+   return ids.every(id=>rows.some(row=>row.id===id));
+  },ids,{timeout:30000});
+  await page.goto(server.url);await waitVisible('#wbNativeLoginForm');
+  await page.fill('#wbNativeEmail',email);await page.fill('#wbNativePassword',password);await page.click('#wbNativeSignIn');
+  await page.waitForFunction(uid=>window.WorkBoardStorageV1?.readScope()?.uid===uid&&window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true&&window.WorkBoardPaletteBridge?.readSnapshot().connectionMode==='remote-online',uid,{timeout:60000});
+  await waitScheduleIds(['source','legacy-a','legacy-b']);
+  // Actual Classic dialog: copy today's linked source to two different dates.
+  await page.evaluate(()=>document.querySelector('.nav-item[data-layout="schedule"]')?.click());
+  await waitVisible('#scheduleView');
+  await page.locator('[data-schedule-id="source"]:visible').first().click();
+  await waitVisible('#scheduleDialog');await page.locator('#copySchedule').click();await waitVisible('#scheduleCopyDialog');
+  await page.locator('#scheduleCopyMethod').selectOption('daily');
+  await page.locator('#scheduleCopyStartDate').fill(day(1));
+  await page.locator('#scheduleCopyCount').fill('2');
+  await page.locator('#scheduleCopySubmit').click();
+  await expect(page.locator('#scheduleCopyDialog')).toBeHidden({timeout:30000});
+  const afterClassic=await data(),classic=Object.values(afterClassic).filter(r=>!Object.hasOwn(schedules,r.id));
+  assert.equal(classic.length,2);assert.deepEqual(classic.map(r=>r.recurrenceDate).sort(),[day(1),day(2)]);assert.ok(classic.every(r=>r.relatedTaskId==='demo-task'&&r.revision===1));
+  assert.equal(new Set(classic.map(r=>r.recurrenceSeriesId)).size,1);
+  assert.match(classic[0].recurrenceSeriesId,/^native-batch-v1-/);
+  assert.deepEqual(afterClassic.source,source);assert.deepEqual((await db.ref(room+'/tasks/demo-task').get()).val(),task);
+  console.log('Classic schedule copy verified');
+  // Exercise the exact command bridge used by Origin, not a second writer.
+  const copied=await dispatch({type:'schedule.copy',id:'source',revision:1,copyConfig:{method:'daily',startDate:day(3),count:2,endMode:'count'}});
+  assert.equal(copied.ok,true,JSON.stringify(copied));assert.equal(copied.ids.length,2);
+  await waitScheduleIds(copied.ids);
+  const afterOrigin=await data(),targets=copied.ids.map(id=>afterOrigin[id]).sort((a,b)=>a.recurrenceDate.localeCompare(b.recurrenceDate));
+  assert.deepEqual(targets.map(r=>r.recurrenceDate),[day(3),day(4)]);
+  const selected=targets[1],preview=await dispatch({type:'series.preview-delete',kind:'events',id:selected.id,revision:selected.revision});
+  assert.equal(preview.ok,true,JSON.stringify(preview));assert.deepEqual(preview.counts,{one:1,following:1,all:2});
+  const deleted=await dispatch({type:'series.delete',kind:'events',token:preview.token,scope:'following'});
+  assert.equal(deleted.ok,true,JSON.stringify(deleted));assert.deepEqual(deleted.deletedIds,[selected.id]);
+  const legacy=await dispatch({type:'series.preview-delete',kind:'events',id:'legacy-a',revision:1});
+  assert.equal(legacy.ok,true,JSON.stringify(legacy));assert.deepEqual(legacy.counts,{one:1,following:2,all:2});
+  const removed=await dispatch({type:'series.delete',kind:'events',token:legacy.token,scope:'all'});
+  assert.equal(removed.ok,true,JSON.stringify(removed));assert.deepEqual(removed.deletedIds,['legacy-a','legacy-b']);
+  const final=await data();
+  assert.deepEqual(Object.keys(final).sort(),['source',...classic.map(r=>r.id),targets[0].id].sort());
+  assert.deepEqual(final.source,source);assert.deepEqual((await db.ref(room+'/tasks/demo-task').get()).val(),task);
+  assert.deepEqual((await db.ref(room+'/scheduleLegacySeriesV1').get()).val(),inventory.manifests);
+  assert.deepEqual(unexpected,[]);console.log('Origin schedule copy and native/legacy series deletion verified');
+ }finally{
+  await browser?.close();await server?.close();
+  if(seeded)await db.ref().update({[access]:null,[room]:null,[privatePath]:null});
+  if(created)await auth.deleteUser(uid);
+  await deleteApp(app);
+ }
+});
