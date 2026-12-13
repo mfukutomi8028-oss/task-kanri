@@ -1,15 +1,14 @@
-// Synthetic isolated Rules feasibility only; never use the generated rules live.
+// Synthetic isolated verification of the actual candidate schedule Rules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
 import {get,ref,set,update} from 'firebase/database';
 import {planFormalScheduleBatch,commitFormalScheduleBatch} from '../board-schedule-batch-v1.mjs';
-import {deriveScheduleBatchProbeRules} from './native-login-schedule-batch-rules-probe-v1.mjs';
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
 const base=readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8');
-const rules=deriveScheduleBatchProbeRules(base);
+const rules=base;
 const scope={status:'bound',roomId:'room-a',uid:'alice',displayName:'Alice',role:'editor'};
 const source={id:'source',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'Office',memo:'Keep',relatedTaskId:'task-a',recurrenceSeriesId:'',recurrenceDate:'',createdAt:10,updatedAt:20,createdBy:'Bob',updatedBy:'Bob',revision:4};
 const task={id:'task-a',title:'Task'};
@@ -35,7 +34,7 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
    await reset();
    const committed=await assertSucceeds(commitFormalScheduleBatch({scope,roomId:scope.roomId,source,sourceIsDraft:false,items:[item(source,'a','2026-12-14'),item(source,'b','2026-12-15')],db:alice,available:()=>true,firebaseModules:{ref,update}}));
    assert.deepEqual(committed,{committed:true,createdIds:['a','b'],affectedPaths:[aPath,bPath,batchPath]});await verify(patch);
-   await assertFails(get(ref(alice,batchPath)));await assertFails(get(ref(alice,path+'scheduleBatchV1')));
+   assert.deepEqual((await assertSucceeds(get(ref(alice,batchPath)))).val(),patch[batchPath]);await assertFails(get(ref(alice,path+'scheduleBatchV1')));
   });
   await t.test('new form batch and independent single copy are supported',async()=>{
    const draft={...source,id:'draft',revision:0,relatedTaskId:''};const newBatch=plan(draft,true);
