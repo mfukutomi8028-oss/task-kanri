@@ -33,17 +33,17 @@ export function buildNativeLoginPreviewHtml(source){
   if(end<0||!/^\s*<\/body>\s*<\/html>\s*$/.test(html.slice(end+9)))throw Error('Unreviewed board entry tail');
   return html.slice(0,start)+'  <script type="module" src="/test-harness/native-login-preview-entry-v1.mjs"></script>'+html.slice(end+9);
 }
-export function buildNativeLoginPreviewConfig(source){
+export function buildNativeLoginPreviewConfig(source,{enableFormalWrites=false}={}){
   const marker='// Ver.241:';
   if(typeof source!=='string'||source.split(marker).length!==2||source.split('window.firebaseConfig').length!==2||source.split('window.WORK_BOARD_MESSAGING =').length>2||!source.includes('window.WorkBoardStartAssetsV1 =')&&!source.includes('window.WorkBoardStartAssetsV1='))throw Error('Unreviewed board configuration');
   const config={apiKey:'demo-api-key',authDomain:PROJECT+'.firebaseapp.com',databaseURL:'http://'+DB+'/?ns='+PROJECT,projectId:PROJECT,appId:'1:000000000000:web:demo-native-login'};
-  return 'window.firebaseConfig=Object.freeze('+JSON.stringify(config)+');\nwindow.WORK_BOARD_TEST=Object.freeze({emulator:true,host:"127.0.0.1",port:9017});\nwindow.WORK_BOARD_MESSAGING=Object.freeze({enabled:false,attachmentsEnabled:false,recordLinksEnabled:false});\nwindow.WORK_BOARD_NATIVE_LOGIN_PREVIEW=Object.freeze({roomId:'+JSON.stringify(ROOM)+',authUrl:"http://127.0.0.1:9097"});\n'+source.slice(source.indexOf(marker));
+  return 'window.firebaseConfig=Object.freeze('+JSON.stringify(config)+');\nwindow.WORK_BOARD_TEST=Object.freeze({emulator:true,host:"127.0.0.1",port:9017});\nwindow.WORK_BOARD_MESSAGING=Object.freeze({enabled:false,attachmentsEnabled:false,recordLinksEnabled:false});\nwindow.WORK_BOARD_NATIVE_LOGIN_PREVIEW=Object.freeze({roomId:'+JSON.stringify(ROOM)+',authUrl:"http://127.0.0.1:9097"'+(enableFormalWrites===true?',enableFormalWrites:true':'')+'});\n'+source.slice(source.indexOf(marker));
 }
-export async function startNativeLoginPreviewServer({root=rootDefault,port=4187}={}){
+export async function startNativeLoginPreviewServer({root=rootDefault,port=4187,enableFormalWrites=false}={}){
   requireNativeLoginPreviewEnvironment();
   const base=realpathSync(root);
   const html=buildNativeLoginPreviewHtml(readFileSync(path.join(base,'index.html'),'utf8'));
-  const config=buildNativeLoginPreviewConfig(readFileSync(path.join(base,'config.js'),'utf8'));
+  const config=buildNativeLoginPreviewConfig(readFileSync(path.join(base,'config.js'),'utf8'),{enableFormalWrites});
   const entry='test-harness/native-login-preview-entry-v1.mjs';
   function respond(res,status,body,type='text/plain; charset=utf-8'){
     res.writeHead(status,{...headers,'content-type':type});res.end(body);
