@@ -108,3 +108,22 @@ test('initial cutover rejects reserved series or schedule IDs and preexisting ba
  const r=inspect(f);assert.equal(r.status,'REVIEW');assert.equal(r.checks.preflight.checks.scheduleBatchNamespace.status,'CLEAR');
  assert.deepEqual(r.checks.stagedScheduleBatchNamespace,{status:'REVIEW',issues:{initializedReceipts:1}});assert.equal(r.checks.restore.status,'MATCH');noLeak(r);
 });
+
+test('initial cutover prepares the exact local legacy series inventory without modifying the input or overwriting a file',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-legacy-series-'));
+ try{
+  const f=fixture(),row={id:'s',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'',recurrenceSeriesId:'copy-old',recurrenceDate:'2026-12-13',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
+  f.before.room.schedules={s:row};
+  const input=join(dir,'SYNTHETIC-before.json'),output=join(dir,'SYNTHETIC-series.json'),invalidOutput=join(dir,'SYNTHETIC-invalid.json');
+  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
+  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
+  const run=(target)=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
+  const good=run(output);assert.equal(good.status,0);assert.equal(good.stderr,'');const report=JSON.parse(good.stdout);assert.equal(report.status,'CLEAR');assert.equal(report.productionReady,false);noLeak(report);
+  const expected={roomId:'room-a',scheduleLegacySeriesV1:{'copy-old':{seriesId:'copy-old',firstId:'s',secondId:'',items:{s:{slot:'s0',date:'2026-12-13'}},slots:{s0:'s'},days:{'2026-12-13':'s'}}}};
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),expected);assert.deepEqual(readFileSync(input),original);
+  const saved=readFileSync(output);assert.equal(run(output).status,2);assert.deepEqual(readFileSync(output),saved);
+  assert.equal(run(input).status,2);assert.deepEqual(readFileSync(input),original);
+  f.before.room.schedules.s.recurrenceDate='';writeFileSync(input,JSON.stringify(f.before));
+  assert.equal(run(invalidOutput).status,2);assert.throws(()=>readFileSync(invalidOutput),/ENOENT/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
