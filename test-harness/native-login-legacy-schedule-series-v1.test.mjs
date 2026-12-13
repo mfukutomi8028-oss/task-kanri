@@ -40,3 +40,16 @@ test('the shared writer can delete migrated legacy members without rewriting the
   assert.deepEqual(result.deletedIds,memberIds);const patch=calls.at(-1);assert.deepEqual(Object.keys(patch).filter(k=>k.includes('/schedules/')).sort(),memberIds.map(id=>'rooms/room-a/schedules/'+id));assert.equal(Object.keys(patch).some(k=>k.includes('scheduleLegacySeriesV1')),false);
  }
 });
+
+test('receipt reader requests only the exact series leaf and refuses an expired or viewer scope',async()=>{
+ const {readFormalScheduleSeriesReceipt}=await import('../board-schedule-series-delete-v1.mjs');
+ const scope={status:'bound',roomId:'room-a',uid:'alice',displayName:'Alice',role:'editor'},db={},paths=[];let live=true;
+ const base={scope,roomId:scope.roomId,db,available:()=>live,firebaseModules:{ref:(d,p)=>{assert.equal(d,db);return p;},get:async p=>{paths.push(p);return {val:()=>({seriesId:p.split('/').at(-1)})};}}};
+ for(const [seriesId,path] of [['copy-old','rooms/room-a/scheduleLegacySeriesV1/copy-old'],['native-batch-v1-a','rooms/room-a/scheduleBatchV1/native-batch-v1-a']]){
+  assert.deepEqual(await readFormalScheduleSeriesReceipt({...base,seriesId}),{seriesId});assert.equal(paths.at(-1),path);
+ }
+ for(const override of [{seriesId:'bad/key'},{seriesId:'native-batch-v1-'},{scope:{...scope,role:'viewer'},seriesId:'copy-old'},{roomId:'room-b',seriesId:'copy-old'}])await assert.rejects(()=>readFormalScheduleSeriesReceipt({...base,...override}));
+ assert.equal(paths.length,2);
+ const retired={...base,seriesId:'copy-old',firebaseModules:{...base.firebaseModules,get:async()=>{live=false;return {val:()=>({seriesId:'copy-old'})};}}};
+ await assert.rejects(()=>readFormalScheduleSeriesReceipt(retired),/write-not-available/);
+});
