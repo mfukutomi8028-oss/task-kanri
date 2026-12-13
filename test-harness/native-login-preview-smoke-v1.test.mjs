@@ -42,16 +42,47 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
       unexpected.push(u.origin);return route.abort();
     });
     const waitVisible=selector=>page.locator(selector).waitFor({state:'visible',timeout:60000});
+    async function revealLogout(){
+      // Classic's desktop sidebar hides all side-cards when collapsed.
+      // Open it using the real pointer interaction, not a forced click or CSS override.
+      await page.locator('.sidebar').hover({position:{x:20,y:20}});
+      await waitVisible('#wbNativeSignOut');
+    }
     async function login(user){
-      await waitVisible('#wbNativeLoginForm');assert.equal(await page.evaluate(()=>Object.hasOwn(window,'WorkBoardStorageV1')),false);
-      await page.fill('#wbNativeEmail',user.email);await page.fill('#wbNativePassword',user.password);await page.click('#wbNativeSignIn');await waitVisible('#wbNativeSignOut');
-      await page.waitForFunction(({room,uid})=>{
-        const store=window.WorkBoardStorageV1;if(store?.readScope()?.uid!==uid)return false;
-        const data=JSON.parse(store.getItem('system-task-todos:'+room)||'[]');return Array.isArray(data)&&data.some(row=>row.id==='todo-'+uid);
-      },{room:ROOM,uid:user.uid},{timeout:60000});
-      const own=await page.evaluate(room=>JSON.parse(window.WorkBoardStorageV1.getItem('system-task-todos:'+room)||'[]'),ROOM);
-      assert.deepEqual(own.map(row=>row.id),['todo-'+user.uid]);
-      await page.waitForFunction(()=>window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:60000});
+      let phase='login form';
+      try{
+        await waitVisible('#wbNativeLoginForm');assert.equal(await page.evaluate(()=>Object.hasOwn(window,'WorkBoardStorageV1')),false);
+        phase='submit credentials';
+        await page.fill('#wbNativeEmail',user.email);await page.fill('#wbNativePassword',user.password);await page.click('#wbNativeSignIn');
+        phase='approved scope and private ToDo';
+        await page.waitForFunction(({room,uid})=>{
+          const store=window.WorkBoardStorageV1;if(store?.readScope()?.uid!==uid)return false;
+          const data=JSON.parse(store.getItem('system-task-todos:'+room)||'[]');return Array.isArray(data)&&data.some(row=>row.id==='todo-'+uid);
+        },{room:ROOM,uid:user.uid},{timeout:60000});
+        const own=await page.evaluate(room=>JSON.parse(window.WorkBoardStorageV1.getItem('system-task-todos:'+room)||'[]'),ROOM);
+        assert.deepEqual(own.map(row=>row.id),['todo-'+user.uid]);
+        phase='core, assets and first paint';
+        await page.waitForFunction(()=>window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true&&Boolean(document.documentElement.dataset.firstPaintVersion),undefined,{timeout:60000});
+        phase='expand sidebar and locate logout';
+        await revealLogout();
+        console.log('Native login verified: '+user.role);
+      }catch(error){
+        // Only synthetic fixture identity and non-sensitive UI state; no credentials,
+        // token values, localStorage contents or network request bodies.
+        const details=await page.evaluate(()=>{
+          const node=document.getElementById('wbNativeSignOut'),card=node?.closest('.side-card');
+          return {bootMessage:document.getElementById('wbBootMessage')?.textContent,
+            coreReady:window.WORK_BOARD_CORE_READY===true,assetsReady:window.WORK_BOARD_ASSETS_READY===true,
+            firstPaintVersion:document.documentElement.dataset.firstPaintVersion??null,
+            display:document.documentElement.dataset.wbDisplay??null,
+            sidebar:document.body.dataset.desktopSidebarState??null,
+            hasScope:Boolean(window.WorkBoardStorageV1?.readScope()),
+            logoutHidden:node?.hidden??null,logoutVisibility:node?getComputedStyle(node).visibility:null,
+            cardDisplay:card?getComputedStyle(card).display:null};
+        }).catch(()=>null);
+        console.error('Native login failed at '+phase+' ('+user.role+'): '+JSON.stringify(details));
+        throw error;
+      }
     }
     await page.goto(server.url);await login(users[0]);
     await page.click('#wbNativeSignOut');await waitVisible('#wbNativeLoginForm');await login(users[1]);
