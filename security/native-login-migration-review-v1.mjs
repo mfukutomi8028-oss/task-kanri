@@ -1,6 +1,6 @@
 // Orchestrate existing offline checks. Never create a backup, migrate data,
 // connect to Firebase, restore anything or authorize a production cutover.
-import {readFileSync,statSync} from 'node:fs';
+import {readFileSync,statSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {auditNativeLoginRoomReadiness} from './native-login-room-readiness-v1.mjs';
@@ -13,6 +13,7 @@ const MAX_BYTES=10000000;
 const own=(o,k)=>Object.hasOwn(o,k);
 const preflightScope='offline-initial-migration-preflight';
 const reviewScope='offline-initial-migration-review';
+const prepareScope='offline-legacy-schedule-series-preparation';
 const report=(scope,status,checks={})=>({scope,status,checks,productionReady:false});
 const check=(status,issues={})=>({status,issues});
 const nativePaths=['workflowSharedV1','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
@@ -74,10 +75,21 @@ function readLocalJson(file){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [flag,...files]=process.argv.slice(2);
- let result=report(flag==='--preflight'?preflightScope:reviewScope,'INVALID_INPUT');
+ let result=report(flag==='--preflight'?preflightScope:flag==='--prepare-legacy-series'?prepareScope:reviewScope,'INVALID_INPUT');
  try{
   if(flag==='--preflight'&&files.length===1)result=reviewNativeLoginPreflight(readLocalJson(files[0]));
-  else if(flag==='--verify'&&files.length===4){
+  else if(flag==='--prepare-legacy-series'&&files.length===2){
+   const snapshot=readLocalJson(files[0]),preflight=reviewNativeLoginPreflight(snapshot);
+   if(preflight.status!=='CLEAR')result=report(prepareScope,preflight.status,{preflight});
+   else{
+    const plan=planLegacyScheduleSeries(snapshot.room);
+    if(plan.status!=='CLEAR')throw Error('invalid-input');
+    // Exclusive local output: never replace the source or an existing file.
+    // Treat the exported IDs as restricted operational data; never log them.
+    writeFileSync(files[1],JSON.stringify({roomId:snapshot.roomId,scheduleLegacySeriesV1:plan.manifests},null,2)+'\n',{encoding:'utf8',flag:'wx',mode:0o600});
+    result=report(prepareScope,'CLEAR',{legacySeries:{status:plan.status,counts:plan.counts,issues:plan.issues}});
+   }
+  }else if(flag==='--verify'&&files.length===4){
    const [before,staged,restored,mappings]=files.map(readLocalJson);
    result=reviewNativeLoginMigration({before,staged,restored,mappings});
   }
