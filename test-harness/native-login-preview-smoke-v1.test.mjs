@@ -85,7 +85,15 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
       }
     }
     await page.goto(server.url);await login(users[0]);
-    await page.click('#wbNativeSignOut');await waitVisible('#wbNativeLoginForm');await login(users[1]);
+    // Origin hides the canonical sidebar, so its settings must expose the
+    // same logout operation and must not offer a different signed-in identity.
+    await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+    await waitVisible('#originSettingsToggle');
+    await page.locator('#originSettingsToggle').click();
+    await waitVisible('#originNativeSignOut');
+    assert.equal(await page.locator('#originUserSelect').isDisabled(),true);
+    await page.locator('#originNativeSignOut').click();
+    await waitVisible('#wbNativeLoginForm');await login(users[1]);
     await db.ref(paths[0]+'/demo-viewer/approved').set(false);await waitVisible('#wbNativeSignOutPending');
     assert.equal(await page.evaluate(()=>window.WorkBoardStorageV1.readScope()),null);
     assert.equal(await page.evaluate(room=>window.WorkBoardStorageV1.getItem('system-task-todos:'+room),ROOM),null);
