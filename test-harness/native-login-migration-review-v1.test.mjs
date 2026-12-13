@@ -90,7 +90,14 @@ test('local CLI runs the complete synthetic file comparison and leaves all input
 test('initial cutover rejects reserved series or schedule IDs and preexisting batch receipts even if exports match',()=>{
  const schedule={id:'ordinary',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'',recurrenceSeriesId:'copy-old',recurrenceDate:'2026-12-13',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
  const add=(f,row)=>{for(const s of [f.before,f.staged,f.restored])s.room.schedules={[row.id]:structuredClone(row)};};
- const good=fixture();add(good,schedule);assert.equal(inspect(good).status,'CLEAR');
+ const good=fixture();add(good,schedule);
+ const manifest={'copy-old':{seriesId:'copy-old',firstId:'ordinary',secondId:'',items:{ordinary:{slot:'s0',date:'2026-12-13'}},slots:{s0:'ordinary'},days:{'2026-12-13':'ordinary'}}};
+ assert.equal(inspect(good).status,'REVIEW');assert.equal(inspect(good).checks.legacySeriesStage.status,'DIFFERENT');
+ good.staged.room.scheduleLegacySeriesV1=structuredClone(manifest);good.restored=structuredClone(good.staged);
+ const ready=inspect(good);assert.equal(ready.status,'CLEAR');assert.equal(ready.checks.legacySeriesStage.status,'MATCH');assert.equal(ready.checks.migration.contentMatched,true);
+ noLeak(ready);
+ const invalid=structuredClone(good);invalid.staged.room.scheduleLegacySeriesV1['copy-old'].items.ordinary.date='2026-12-14';invalid.restored=structuredClone(invalid.staged);
+ const mismatch=inspect(invalid);assert.equal(mismatch.status,'REVIEW');assert.equal(mismatch.checks.migration.reason,'shared-content-mismatch');assert.equal(mismatch.checks.legacySeriesStage.status,'DIFFERENT');assert.equal(mismatch.checks.restore.status,'MATCH');
  for(const [row,code] of [[{...schedule,id:'native-batch-v1-occupied'},'reservedScheduleIds'],[{...schedule,recurrenceSeriesId:'native-batch-v1-occupied'},'reservedSeriesIds']]){
   const f=fixture();add(f,row);const r=inspect(f);assert.equal(r.status,'REVIEW');
   assert.deepEqual(r.checks.preflight.checks.scheduleBatchNamespace,{status:'REVIEW',issues:{[code]:1}});
