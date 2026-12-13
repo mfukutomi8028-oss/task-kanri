@@ -7,7 +7,8 @@ import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
 requireNativeLoginPreviewEnvironment();
 const project='demo-task-kanri-native-login',roomId='test-native-login-preview-v1';
 const uid='demo-schedule-editor',name='DemoEditor',email='schedule-editor@example.invalid',password='DemoOnly-Schedule!1';
-const day=offset=>new Date(Date.now()+9*3600000+offset*86400000).toISOString().slice(0,10);
+const tokyoClock=Date.now()+9*3600000;
+const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
 test('formal schedule copy and series delete use the actual Classic and Origin shared writers',{timeout:180000},async()=>{
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
@@ -80,11 +81,17 @@ test('formal schedule copy and series delete use the actual Classic and Origin s
   assert.equal(legacy.ok,true,JSON.stringify(legacy));assert.deepEqual(legacy.counts,{one:1,following:2,all:2});
   const removed=await dispatch({type:'series.delete',kind:'events',token:legacy.token,scope:'all'});
   assert.equal(removed.ok,true,JSON.stringify(removed));assert.deepEqual(removed.deletedIds,['legacy-a','legacy-b']);
+  const drafted=await dispatch({type:'schedule.batch',revision:0,values:{
+   title:'Synthetic draft batch',startAt:day(7)+'T11:00:00+09:00',endAt:day(7)+'T12:00:00+09:00',assignee:name,category:'IT',location:'',memo:'',relatedTaskId:''
+  },copyConfig:{method:'daily',startDate:day(7),count:2,endMode:'count'}});
+  assert.equal(drafted.ok,true,JSON.stringify(drafted));assert.equal(drafted.ids.length,2);
   const final=await data();
-  assert.deepEqual(Object.keys(final).sort(),['source',...classic.map(r=>r.id),targets[0].id].sort());
+  assert.deepEqual(Object.keys(final).sort(),['source',...classic.map(r=>r.id),targets[0].id,...drafted.ids].sort());
+  assert.deepEqual(drafted.ids.map(id=>final[id].recurrenceDate).sort(),[day(7),day(8)]);
+  assert.ok(drafted.ids.every(id=>final[id].title==='Synthetic draft batch'&&final[id].revision===1));
   assert.deepEqual(final.source,source);assert.deepEqual((await db.ref(room+'/tasks/demo-task').get()).val(),task);
   assert.deepEqual((await db.ref(room+'/scheduleLegacySeriesV1').get()).val(),inventory.manifests);
-  assert.deepEqual(unexpected,[]);console.log('Origin schedule copy and native/legacy series deletion verified');
+  assert.deepEqual(unexpected,[]);console.log('Origin schedule copy, draft batch and native/legacy series deletion verified');
  }finally{
   await browser?.close();await server?.close();
   if(seeded)await db.ref().update({[access]:null,[room]:null,[privatePath]:null});
