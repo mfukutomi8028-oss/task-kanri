@@ -49,3 +49,19 @@ export async function commitFormalScheduleSeriesDelete({scope,roomId,selection,d
  if(!available())throw new Error('write-not-available');
  return {committed:true,deletedIds:targets.map(m=>m.id),affectedPaths:Object.keys(patch)};
 }
+
+// Read on demand, never subscribe to a receipt collection. Server Rules must
+// independently enforce the same account/room boundary and immutability.
+export async function readFormalScheduleSeriesReceipt({scope,roomId,seriesId,db,available,firebaseModules}={}){
+ if(typeof available!=='function'||!db||!available())throw new Error('write-not-available');
+ if(scope?.status!=='bound'||scope.roomId!==roomId||!safeId(roomId)||!safeId(scope.uid)||!['editor','admin'].includes(scope.role))throw new Error('permission-denied');
+ if(!seriesKey(seriesId))mismatch();
+ const {ref,get}=firebaseModules??{};
+ if(typeof ref!=='function'||typeof get!=='function'||!available())throw new Error('write-not-available');
+ const collection=seriesId.startsWith(FORMAL_SCHEDULE_SERIES_PREFIX)?'scheduleBatchV1':'scheduleLegacySeriesV1';
+ const snapshot=await get(ref(db,'rooms/'+roomId+'/'+collection+'/'+seriesId));
+ if(!available())throw new Error('write-not-available');
+ const receipt=snapshot?.val();
+ if(!record(receipt)||receipt.seriesId!==seriesId)mismatch();
+ return receipt;
+}
