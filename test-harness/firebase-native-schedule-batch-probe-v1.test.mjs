@@ -13,8 +13,8 @@ const rules=deriveScheduleBatchProbeRules(base);
 const scope={status:'bound',roomId:'room-a',uid:'alice',displayName:'Alice',role:'editor'};
 const source={id:'source',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'Office',memo:'Keep',relatedTaskId:'task-a',recurrenceSeriesId:'',recurrenceDate:'',createdAt:10,updatedAt:20,createdBy:'Bob',updatedBy:'Bob',revision:4};
 const task={id:'task-a',title:'Task'};
-const item=(src,id,day,series='series-a')=>({...src,id,startAt:day+'T01:00:00.000Z',endAt:day+'T02:00:00.000Z',recurrenceSeriesId:series,recurrenceDate:series?day:'',revision:0,createdAt:30,updatedAt:30,createdBy:'Alice',updatedBy:'Alice'});
-const path='rooms/room-a/',sourcePath=path+'schedules/source',aPath=path+'schedules/a',bPath=path+'schedules/b',cPath=path+'schedules/c',batchPath=path+'scheduleBatchV1/series-a';
+const item=(src,id,day,series='native-batch-v1-a')=>({...src,id,startAt:day+'T01:00:00.000Z',endAt:day+'T02:00:00.000Z',recurrenceSeriesId:series,recurrenceDate:series?day:'',revision:0,createdAt:30,updatedAt:30,createdBy:'Alice',updatedBy:'Alice'});
+const path='rooms/room-a/',sourcePath=path+'schedules/source',aPath=path+'schedules/a',bPath=path+'schedules/b',cPath=path+'schedules/c',batchPath=path+'scheduleBatchV1/native-batch-v1-a';
 const plan=(src=source,sourceIsDraft=false,items=[item(src,'a','2026-12-14'),item(src,'b','2026-12-15')])=>{const result=planFormalScheduleBatch({scope,source:src,sourceIsDraft,items});assert.equal(result.ok,true);return result.patch;};
 const patch=plan();
 const member=(displayName,role,approved=true)=>({displayName,role,approved});
@@ -45,7 +45,30 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
   });
   await t.test('receipt and all declared members must be created together; no omitted or extra member',async()=>{
    await reset();
-   for(const bad of [{[batchPath]:patch[batchPath]},{[aPath]:patch[aPath],[bPath]:patch[bPath]},{[aPath]:patch[aPath],[batchPath]:patch[batchPath]},{...patch,[cPath]:{...patch[bPath],id:'c',recurrenceDate:'2026-12-16',startAt:'2026-12-16T01:00:00.000Z',endAt:'2026-12-16T02:00:00.000Z'}},{...patch,[batchPath]:{...patch[batchPath],items:{a:'2026-12-14'}}},{...patch,[bPath]:{...patch[bPath],title:'Changed'}}]){await assertFails(write(alice,bad));await verify();}
+   for(const bad of [{[batchPath]:patch[batchPath]},{[aPath]:patch[aPath],[bPath]:patch[bPath]},{[aPath]:patch[aPath],[batchPath]:patch[batchPath]},{...patch,[cPath]:{...patch[bPath],id:'c',recurrenceDate:'2026-12-16',startAt:'2026-12-16T01:00:00.000Z',endAt:'2026-12-16T02:00:00.000Z'}},{...patch,[batchPath]:{...patch[batchPath],items:{a:patch[batchPath].items.a}}},{...patch,[bPath]:{...patch[bPath],title:'Changed'}}]){await assertFails(write(alice,bad));await verify();}
+  });
+  await t.test('reserved namespaces and reciprocal slot/date indexes reject crafted writes',async()=>{
+   const receipt=patch[batchPath];
+   const legacySeries='copy-old';
+   const legacyPatch={[aPath]:{...patch[aPath],recurrenceSeriesId:legacySeries},[bPath]:{...patch[bPath],recurrenceSeriesId:legacySeries},[path+'scheduleBatchV1/'+legacySeries]:{...receipt,seriesId:legacySeries}};
+   const legacySource={...source,recurrenceSeriesId:legacySeries,recurrenceDate:'2026-12-13'};
+   await reset({src:legacySource});await assertFails(write(alice,legacyPatch));await verify({[sourcePath]:legacySource,[path+'scheduleBatchV1/'+legacySeries]:null});
+   await reset();
+   const duplicateDate={...patch,[bPath]:{...patch[bPath],recurrenceDate:patch[aPath].recurrenceDate},[batchPath]:{...receipt,items:{...receipt.items,b:{...receipt.items.b,date:receipt.items.a.date}},days:{[receipt.items.a.date]:'a'}}};
+   const badReceipts=[{...receipt,slots:{...receipt.slots,s2:'a'}},{...receipt,slots:{s0:'a',s1:'b',s200:'b'}},{...receipt,items:{...receipt.items,b:{...receipt.items.b,slot:'s0'}}},{...receipt,days:{...receipt.days,'2026-12-16':'a'}},{...receipt,items:{...receipt.items,b:{...receipt.items.b,extra:true}}}];
+   for(const bad of [duplicateDate,...badReceipts.map(value=>({...patch,[batchPath]:value}))]){await assertFails(write(alice,bad));await verify();}
+   const reservedId='native-batch-v1-reserved',ordinary={...item({...source,relatedTaskId:''},reservedId,'2026-12-14',''),revision:1};
+   await assertFails(write(alice,{[path+'schedules/'+reservedId]:ordinary}));await verify({[path+'schedules/'+reservedId]:null});
+  });
+  await t.test('exactly 200 targets can commit; a fully indexed 201st target cannot',async()=>{
+   const targets=Array.from({length:200},(_,i)=>item(source,'target-'+i,new Date(Date.UTC(2027,0,1+i)).toISOString().slice(0,10)));
+   const allowed=plan(source,false,targets),receipt=allowed[batchPath];
+   const extra={...item(source,'target-200','2027-07-20'),revision:1};
+   const denied={...allowed,[path+'schedules/'+extra.id]:extra,[batchPath]:{...receipt,items:{...receipt.items,[extra.id]:{slot:'s200',date:extra.recurrenceDate}},slots:{...receipt.slots,s200:extra.id},days:{...receipt.days,[extra.recurrenceDate]:extra.id}}};
+   await reset();await assertFails(write(alice,denied));
+   await admin(async db=>{assert.deepEqual((await get(ref(db,path+'schedules'))).val(),{source});assert.equal((await get(ref(db,batchPath))).exists(),false);});
+   await assertSucceeds(write(alice,allowed));
+   await admin(async db=>{const saved=(await get(ref(db,path+'schedules'))).val();assert.equal(Object.keys(saved).length,201);assert.deepEqual(saved.source,source);assert.deepEqual(saved['target-199'],allowed[path+'schedules/target-199']);assert.deepEqual((await get(ref(db,batchPath))).val(),receipt);});
   });
   await t.test('changed source, missing source, simultaneous source mutation, collision and tombstone reject all',async()=>{
    const changed={...source,revision:5};await reset({src:changed});await assertFails(write(alice,patch));await verify({[sourcePath]:changed});
@@ -57,7 +80,7 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
   await t.test('receipt is immutable and existing series cannot be appended or replayed',async()=>{
    await reset();await assertSucceeds(write(alice,patch));
    const extra={...patch[bPath],id:'c',recurrenceDate:'2026-12-16',startAt:'2026-12-16T01:00:00.000Z',endAt:'2026-12-16T02:00:00.000Z'};
-   for(const bad of [patch,{[batchPath]:null},{[cPath]:extra},{[cPath]:extra,[batchPath]:{...patch[batchPath],items:{...patch[batchPath].items,c:'2026-12-16'}}}]){await assertFails(write(alice,bad));await verify(patch);}
+   for(const bad of [patch,{[batchPath]:null},{[cPath]:extra},{[cPath]:extra,[batchPath]:{...patch[batchPath],items:{...patch[batchPath].items,c:{slot:'s2',date:'2026-12-16'}},slots:{...patch[batchPath].slots,s2:'c'},days:{...patch[batchPath].days,'2026-12-16':'c'}}}]){await assertFails(write(alice,bad));await verify(patch);}
   });
   await t.test('valid write shapes still require an approved editor in the exact room',async()=>{
    await reset();for(const db of [who('viewer'),who('other'),who('revoked'),who('alice',{email_verified:false,firebase:{sign_in_provider:'password'}}),who('alice',{email_verified:true,firebase:{sign_in_provider:'google.com'}}),env.unauthenticatedContext().database()]){await assertFails(write(db,patch));await verify();}
