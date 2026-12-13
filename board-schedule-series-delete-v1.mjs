@@ -1,11 +1,11 @@
-// Scoped series deletion for receipt-backed schedule batches only.
+// Scoped series deletion for immutable new or migrated series inventories.
 // The caller must use the canonical recurrence selection and semantic check;
 // Rules must independently prove the complete confirmed revision witness.
 import {FORMAL_SCHEDULE_SERIES_PREFIX} from './board-schedule-batch-v1.mjs';
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
 const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
 const scheduleId=v=>safeId(v)&&!v.startsWith(FORMAL_SCHEDULE_SERIES_PREFIX);
-const seriesKey=v=>safeId(v)&&v.startsWith(FORMAL_SCHEDULE_SERIES_PREFIX)&&v.length>FORMAL_SCHEDULE_SERIES_PREFIX.length;
+const seriesKey=v=>safeId(v)&&(!v.startsWith(FORMAL_SCHEDULE_SERIES_PREFIX)||v.length>FORMAL_SCHEDULE_SERIES_PREFIX.length);
 const revision=v=>Number.isSafeInteger(v)&&v>=1;
 const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00.000Z'))&&new Date(v+'T00:00:00.000Z').toISOString().slice(0,10)===v;
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -22,7 +22,8 @@ export async function commitFormalScheduleSeriesDelete({scope,roomId,selection,d
  const selected=own(currentSchedules,selectedId)?currentSchedules[selectedId]:null,seriesId=selected?.recurrenceSeriesId;
  if(!seriesKey(seriesId)||!record(receipt)||receipt.seriesId!==seriesId||!record(receipt.items)||!record(receipt.slots)||!record(receipt.days))mismatch();
  const count=Object.keys(receipt.items).length;
- if(count<2||count>200||Object.keys(receipt.slots).length!==count||Object.keys(receipt.days).length!==count||Object.keys(receipt.slots).some(k=>!slotKeys.has(k))||receipt.slots.s0!==receipt.firstId||receipt.slots.s1!==receipt.secondId||receipt.firstId===receipt.secondId)mismatch();
+ const nativeSeries=seriesId.startsWith(FORMAL_SCHEDULE_SERIES_PREFIX);
+ if(count<(nativeSeries?2:1)||count>200||Object.keys(receipt.slots).length!==count||Object.keys(receipt.days).length!==count||Object.keys(receipt.slots).some(k=>!slotKeys.has(k))||receipt.slots.s0!==receipt.firstId||(count===1?(receipt.secondId!==''||own(receipt.slots,'s1')):(receipt.slots.s1!==receipt.secondId||receipt.firstId===receipt.secondId)))mismatch();
  const members=[],revisions=Object.fromEntries(slotNames.map(k=>[k,0]));
  for(const [id,entry] of Object.entries(receipt.items)){
   if(!scheduleId(id)||!record(entry)||!slotKeys.has(entry.slot)||!date(entry.date)||receipt.slots[entry.slot]!==id||receipt.days[entry.date]!==id)mismatch();
