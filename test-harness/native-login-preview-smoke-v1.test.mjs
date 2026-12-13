@@ -4,6 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
 requireNativeLoginPreviewEnvironment();
+// Keep the pinned Chromium default, but allow an installed stable browser for
+// Windows PCs where the Playwright browser download cannot be completed.
+const browserChannel=process.env.TASK_KANRI_TEST_BROWSER_CHANNEL??'chromium';
+if(!['chromium','chrome','msedge'].includes(browserChannel))throw new Error('TASK_KANRI_TEST_BROWSER_CHANNEL must be chromium, chrome or msedge');
 const PROJECT='demo-task-kanri-native-login',ROOM='test-native-login-preview-v1';
 const users=[{uid:'demo-editor',email:'editor@example.invalid',password:'DemoOnly-Editor!1',displayName:'DemoEditor',role:'editor'},{uid:'demo-viewer',email:'viewer@example.invalid',password:'DemoOnly-Viewer!1',displayName:'DemoViewer',role:'viewer'}];
 
@@ -18,6 +22,9 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
   const paths=['boardAccessV1/'+ROOM,'rooms/'+ROOM,'boardPrivateV1/'+ROOM];
   let seeded=false,server,browser;
   try{
+    // Fail at browser launch before creating synthetic accounts or records.
+    browser=await chromium.launch({headless:true,channel:browserChannel});
+    console.log(`Native login browser: ${browserChannel} ${browser.version()}`);
     // Never overwrite a prior fixture or touch another room.
     for(const p of paths)assert.equal((await db.ref(p).get()).exists(),false,'Dedicated fixture room must be empty');
     for(const user of users){
@@ -27,7 +34,7 @@ test('actual board entry waits for demo approval; logout and revocation isolate 
     const privateRows=Object.fromEntries(users.map(u=>[u.uid,{todos:{['todo-'+u.uid]:{id:'todo-'+u.uid,owner:u.displayName,text:'Private '+u.uid,memo:'',completed:false,completedAt:0,order:0,revision:1,createdAt:now,updatedAt:now}}}]));
     await db.ref().update({[paths[0]]:members,[paths[1]]:{meta:{sharedV1:{users:encodeSharedLabels(users.map(u=>u.displayName),'users'),roomName:'Synthetic login preview'}},tasks:{'demo-task':{id:'demo-task',title:'Synthetic shared task',assignee:'DemoEditor',status:'未着手',priority:'中',category:'その他',revision:1,createdAt:now,updatedAt:now,createdBy:'DemoEditor',updatedBy:'DemoEditor'}}},[paths[2]]:privateRows});
     seeded=true;
-    server=await startNativeLoginPreviewServer({port:0});browser=await chromium.launch({headless:true,channel:'chromium'});
+    server=await startNativeLoginPreviewServer({port:0});
     const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage(),unexpected=[];
     await context.route('**/*',route=>{
       const u=new URL(route.request().url());
