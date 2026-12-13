@@ -9,16 +9,18 @@ const child=(node,key)=>node+".child('"+key+"')";
 const at=(node,key)=>node+'.child('+key+')';
 const val=(node,key)=>child(node,key)+'.val()';
 const safe=expr=>and(expr+'.matches(/^[A-Za-z0-9_-]+$/)',expr+'.length <= 128',expr+" !== '__proto__'",expr+" !== 'constructor'",expr+" !== 'prototype'");
-const series=expr=>and(safe(expr),expr+'.matches(/^'+FORMAL_SCHEDULE_SERIES_PREFIX+'[A-Za-z0-9_-]+$/)');
+const reservedSeries=expr=>expr+'.matches(/^'+FORMAL_SCHEDULE_SERIES_PREFIX+'.*$/)';
+const newSeries=expr=>and(safe(expr),expr+'.matches(/^'+FORMAL_SCHEDULE_SERIES_PREFIX+'[A-Za-z0-9_-]+$/)');
+const legacySeries=expr=>and(safe(expr),'!'+reservedSeries(expr));
+const series=expr=>or(newSeries(expr),legacySeries(expr));
 const int=(expr,min)=>and(expr+'.isNumber()',expr+'.val() >= '+min,expr+'.val() <= 9007199254740991',expr+'.val() % 1 === 0');
 const slot=expr=>expr+'.matches(/^s(0|[1-9][0-9]?|1[0-9]{2})$/)';
 const before="root.child('rooms').child($roomId)";
 const schedules=room=>child(room,'schedules');
 const fences=room=>child(room,'scheduleDeletionV1');
 const commands=room=>child(room,'scheduleSeriesDeleteV1');
-const receipts=room=>child(room,'scheduleBatchV1');
 const slotNames=Array.from({length:200},(_,i)=>'s'+i);
-const readReceipt=(seriesId)=>at(receipts(before),seriesId);
+const readReceipt=seriesId=>at(at(before,'('+reservedSeries(seriesId)+" ? 'scheduleBatchV1' : 'scheduleLegacySeriesV1')"),seriesId);
 const member=(receipt,id)=>at(child(receipt,'items'),id);
 const actor="root.child('boardAccessV1').child($roomId).child(auth.uid).child('displayName').val()";
 const ordinary=row=>and(or("!"+child(row,'recurrenceSeriesId')+'.exists()',val(row,'recurrenceSeriesId')+" === ''"),or("!"+child(row,'recurrenceDate')+'.exists()',val(row,'recurrenceDate')+" === ''"));
@@ -33,10 +35,14 @@ function targetMode(op,id,memberDate,selectedDate,selectedId){
 export function deriveScheduleSeriesDeleteProbeRules(baseJson){
  const document=JSON.parse(deriveScheduleBatchProbeRules(baseJson)),room=document.rules.rooms.$roomId;
  const schedule=room.schedules.$scheduleId,fence=room.scheduleDeletionV1.$scheduleId;
- if(room.scheduleSeriesDeleteV1)throw Error('Series deletion probe already present');
+ if(room.scheduleSeriesDeleteV1||room.scheduleLegacySeriesV1)throw Error('Series deletion probe already present');
  const anchor=' && ($scheduleId.matches(',index=schedule['.write'].indexOf(anchor);
  if(index<0||schedule['.write'].split(anchor).length!==2)throw Error('Authorization anchor changed');
  const editor=schedule['.write'].slice(0,index);
+ // Read only an exact series on demand. The legacy inventory is initialized
+ // exclusively by trusted migration; no client can modify any member.
+ room.scheduleBatchV1.$batchId['.read']=and(editor,newSeries('$batchId'),"data.child('seriesId').val() === $batchId");
+ room.scheduleLegacySeriesV1={'.write':false,$legacyId:{'.read':and(editor,legacySeries('$legacyId'),"data.child('seriesId').val() === $legacyId")}};
  // Both the deleted record and its new immutable fence point to the same
  // fresh operation. Its separate validation proves the entire selected set.
  function linkedOperation(row,roomAfter,newFence){
