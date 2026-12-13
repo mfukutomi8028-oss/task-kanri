@@ -224,11 +224,15 @@ PCブラウザーで合成アカウントのログイン、承認済み画面の
 
 ### Playwrightブラウザーの初回準備
 
-ブラウザーsmoke testはPlaywrightのChromium new headless mode（`channel:'chromium'`）を使用する。これは通常のChromium実行ファイルを利用し、別配布のheadless shellを必要としない。既に通常のChromiumを導入済みなら再インストールは不要。未導入の場合のみ次を実行する。
+標準はPlaywright管理のChromium（new headless mode）。Windows PCで追加ブラウザーのダウンロード・展開が停止する場合は、既にインストールされている安定版Google ChromeまたはMicrosoft Edgeを利用できる。既存ブラウザーを再インストールしたり、通常の利用者プロファイルを使ったりする必要はない。
 
 ~~~powershell
-npx playwright install chromium
+$env:TASK_KANRI_TEST_BROWSER_CHANNEL = 'chrome'
+npm run test:native-login:browser
 ~~~
 
-このテストは通常のChromium実行ファイルを使用するため、`--only-shell` は指定しない（通常版Chromiumを不要ブラウザーとして削除する可能性がある）。これはPlaywrightが利用するローカルのテスト用ブラウザーを取得する操作であり、Firebase本番環境や業務データには接続しない。インストール後に `npm run test:native-login:browser` を実行する。ブラウザーが未導入の場合はsmoke testを合格扱いにしない。
+Edgeを利用する場合のみ `chrome` を `msedge` に変更する。既定のPlaywright管理Chromiumに戻す場合は `Remove-Item Env:TASK_KANRI_TEST_BROWSER_CHANNEL -ErrorAction SilentlyContinue` を実行する。許可する値は `chromium`、`chrome`、`msedge` のみ。テスト開始時に選択チャネルと実際のブラウザーバージョンを出力する。
 
+Playwright管理Chromiumを新規導入する必要がある場合に限り、`npx playwright install --no-shell chromium` を使用する。`--only-shell` は指定しない。
+
+いずれも専用の一時ブラウザーコンテキストで合成データだけを検証する。本番環境への接続ガードおよび検証項目は変更しない。端末のブラウザー管理ポリシーやバージョン互換性で起動に失敗する場合は未検証として記録し、設定を無断で緩和しない。
