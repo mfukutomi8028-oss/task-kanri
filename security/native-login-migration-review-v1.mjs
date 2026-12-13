@@ -6,6 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {auditNativeLoginRoomReadiness} from './native-login-room-readiness-v1.mjs';
 import {auditNativeLoginPrivateReadiness,verifyNativeLoginBackupRestore} from './native-login-backup-verify-v1.mjs';
 import {verifyNativeLoginRoomExports} from './native-login-migration-reconcile-v1.mjs';
+import {auditInitialScheduleBatchNamespace} from '../board-schedule-batch-v1.mjs';
 
 const MAX_BYTES=10000000;
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -21,13 +22,15 @@ export function reviewNativeLoginPreflight(snapshot){
   // A self-comparison is structural validation only, NOT restoration proof.
   if(verifyNativeLoginBackupRestore({backup:snapshot,restored:snapshot}).status!=='MATCH')return report(preflightScope,'INVALID_INPUT');
   const shared=auditNativeLoginRoomReadiness(snapshot.room),issues={};
+  const scheduleBatchNamespace=auditInitialScheduleBatchNamespace(snapshot.room);
   if(!Array.isArray(snapshot.room.meta.users)||!snapshot.room.meta.users.length)issues.missingLegacyUsers=1;
   if(snapshot.privateData!==null&&Object.keys(snapshot.privateData).length)issues.populatedPrivateDestination=1;
   const initialized=Number(own(snapshot.room.meta,'sharedV1'))+nativePaths.filter(k=>own(snapshot.room,k)).length;
   if(initialized)issues.initializedNativePaths=initialized;
   const destination=check(Object.keys(issues).length?'REVIEW':'CLEAR',issues);
-  const status=shared.status==='INVALID_INPUT'?'INVALID_INPUT':shared.status==='CLEAR'&&destination.status==='CLEAR'?'CLEAR':'REVIEW';
-  return report(preflightScope,status,{shared,destination});
+  const status=[shared,scheduleBatchNamespace].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
+    [shared,destination,scheduleBatchNamespace].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
+  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace});
  }catch{return report(preflightScope,'INVALID_INPUT');}
 }
 
@@ -52,8 +55,10 @@ export function reviewNativeLoginMigration({before,staged,restored,mappings}={})
   const accessPreservation=checkAccessPreservation(before,staged,mappings);
   const migration=verifyNativeLoginRoomExports({before:before.room,after:staged.room,privateAfter:staged.privateData,mappings});
   const stagedShared=auditNativeLoginRoomReadiness(staged.room);
-  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,restore};
-  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&restore.status==='MATCH';
+  // Both snapshots describe the initial cutover, before any formal batch writes.
+  const stagedScheduleBatchNamespace=auditInitialScheduleBatchNamespace(staged.room);
+  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,restore};
+  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&restore.status==='MATCH';
   return report(reviewScope,clear?'CLEAR':'REVIEW',checks);
  }catch{return report(reviewScope,'INVALID_INPUT');}
 }
