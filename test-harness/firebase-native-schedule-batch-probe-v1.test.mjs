@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
 import {get,ref,set,update} from 'firebase/database';
-import {planFormalScheduleBatch} from '../board-schedule-batch-v1.mjs';
+import {planFormalScheduleBatch,commitFormalScheduleBatch} from '../board-schedule-batch-v1.mjs';
 import {deriveScheduleBatchProbeRules} from './native-login-schedule-batch-rules-probe-v1.mjs';
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
@@ -32,7 +32,9 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
    assert.deepEqual((await get(ref(db,'rooms/room-b/schedules/source'))).val(),source);
   });
   await t.test('existing source copy creates every declared occurrence and leaves source and task untouched',async()=>{
-   await reset();await assertSucceeds(write(alice,patch));await verify(patch);
+   await reset();
+   const committed=await assertSucceeds(commitFormalScheduleBatch({scope,roomId:scope.roomId,source,sourceIsDraft:false,items:[item(source,'a','2026-12-14'),item(source,'b','2026-12-15')],db:alice,available:()=>true,firebaseModules:{ref,update}}));
+   assert.deepEqual(committed,{committed:true,createdIds:['a','b'],affectedPaths:[aPath,bPath,batchPath]});await verify(patch);
    await assertFails(get(ref(alice,batchPath)));await assertFails(get(ref(alice,path+'scheduleBatchV1')));
   });
   await t.test('new form batch and independent single copy are supported',async()=>{
