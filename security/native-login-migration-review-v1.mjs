@@ -7,6 +7,7 @@ import {auditNativeLoginRoomReadiness} from './native-login-room-readiness-v1.mj
 import {auditNativeLoginPrivateReadiness,verifyNativeLoginBackupRestore} from './native-login-backup-verify-v1.mjs';
 import {verifyNativeLoginRoomExports} from './native-login-migration-reconcile-v1.mjs';
 import {auditInitialScheduleBatchNamespace} from '../board-schedule-batch-v1.mjs';
+import {planLegacyScheduleSeries,verifyLegacyScheduleSeriesStage} from './native-login-legacy-schedule-series-v1.mjs';
 
 const MAX_BYTES=10000000;
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -23,14 +24,16 @@ export function reviewNativeLoginPreflight(snapshot){
   if(verifyNativeLoginBackupRestore({backup:snapshot,restored:snapshot}).status!=='MATCH')return report(preflightScope,'INVALID_INPUT');
   const shared=auditNativeLoginRoomReadiness(snapshot.room),issues={};
   const scheduleBatchNamespace=auditInitialScheduleBatchNamespace(snapshot.room);
+  const legacy=planLegacyScheduleSeries(snapshot.room);
+  const legacySeries={status:legacy.status,counts:legacy.counts,issues:legacy.issues};
   if(!Array.isArray(snapshot.room.meta.users)||!snapshot.room.meta.users.length)issues.missingLegacyUsers=1;
   if(snapshot.privateData!==null&&Object.keys(snapshot.privateData).length)issues.populatedPrivateDestination=1;
   const initialized=Number(own(snapshot.room.meta,'sharedV1'))+nativePaths.filter(k=>own(snapshot.room,k)).length;
   if(initialized)issues.initializedNativePaths=initialized;
   const destination=check(Object.keys(issues).length?'REVIEW':'CLEAR',issues);
-  const status=[shared,scheduleBatchNamespace].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
-    [shared,destination,scheduleBatchNamespace].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
-  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace});
+  const status=[shared,scheduleBatchNamespace,legacySeries].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
+    [shared,destination,scheduleBatchNamespace,legacySeries].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
+  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace,legacySeries});
  }catch{return report(preflightScope,'INVALID_INPUT');}
 }
 
@@ -57,8 +60,9 @@ export function reviewNativeLoginMigration({before,staged,restored,mappings}={})
   const stagedShared=auditNativeLoginRoomReadiness(staged.room);
   // Both snapshots describe the initial cutover, before any formal batch writes.
   const stagedScheduleBatchNamespace=auditInitialScheduleBatchNamespace(staged.room);
-  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,restore};
-  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&restore.status==='MATCH';
+  const legacySeriesStage=verifyLegacyScheduleSeriesStage(before.room,staged.room);
+  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,legacySeriesStage,restore};
+  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&legacySeriesStage.status==='MATCH'&&restore.status==='MATCH';
   return report(reviewScope,clear?'CLEAR':'REVIEW',checks);
  }catch{return report(reviewScope,'INVALID_INPUT');}
 }
