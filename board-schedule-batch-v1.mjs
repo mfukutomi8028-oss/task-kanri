@@ -1,6 +1,6 @@
-// Pure planner for the native-login schedule batch feasibility proof.
-// It does not write or authorize data. The caller must submit every path in
-// a single SDK update; the proposed server Rules must validate the receipt.
+// Shared planner and scoped writer for native-login schedule batches.
+// The client never authorizes database access; Rules validate the entire
+// receipt and all new leaves in one atomic SDK update.
 export const FORMAL_SCHEDULE_SERIES_PREFIX='native-batch-v1-';
 const reserved=new Set(['__proto__','constructor','prototype']);
 const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!reserved.has(v);
@@ -33,6 +33,21 @@ export function planFormalScheduleBatch({scope,source,sourceIsDraft,items}={}){
  const patch=Object.fromEntries(records.map(item=>[room+'schedules/'+item.id,item]));
  patch[room+'scheduleBatchV1/'+batchId]=receipt;
  return {ok:true,patch,createdIds,batchId};
+}
+
+// available() must bind the current account, database and collection readiness.
+// Never replay a rejected or uncertain write, or replace the authoritative
+// subscription with the client patch. The caller owns operation locking.
+export async function commitFormalScheduleBatch({scope,roomId,source,sourceIsDraft,items,db,available,firebaseModules}={}){
+ if(typeof available!=='function'||!db||!available())throw new Error('write-not-available');
+ if(scope?.roomId!==roomId)throw new Error('permission-denied');
+ const intent=planFormalScheduleBatch({scope,source,sourceIsDraft,items});
+ if(!intent.ok)throw new Error(intent.error==='forbidden'?'permission-denied':'invalid-input');
+ const {ref,update}=firebaseModules??{};
+ if(typeof ref!=='function'||typeof update!=='function'||!available())throw new Error('write-not-available');
+ await update(ref(db),intent.patch);
+ if(!available())throw new Error('write-not-available');
+ return {committed:true,createdIds:intent.createdIds,affectedPaths:Object.keys(intent.patch)};
 }
 
 // First-cutover namespace audit only. Never rename historical records or infer
