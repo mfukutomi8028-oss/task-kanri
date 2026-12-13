@@ -14,6 +14,8 @@ import {
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
+import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch } from './board-schedule-batch-v1.mjs';
+import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, planScopedTodoPromotion, todoDataSignature } from './todo-sync-v136.js';
 
@@ -104,10 +106,22 @@ const DEFAULT_TASK_TEMPLATES = [
 const DEFAULT_COLORS = { "福冨": "#3c92df", "森井": "#4ebd69" };
 const ROOM_ID = getRoomId();
 
+// The isolated browser integration can exercise candidate writes. A normal
+// authenticated document remains blocked until all production release gates
+// are satisfied. Rules, not these client-side flags, authorize every write.
+const isolatedFormalWritePreview = Boolean(accountScope
+  && window.location.hostname === '127.0.0.1'
+  && ROOM_ID === 'test-native-login-preview-v1'
+  && window.WORK_BOARD_TEST?.emulator === true
+  && window.WORK_BOARD_NATIVE_LOGIN_PREVIEW?.roomId === ROOM_ID
+  && window.WORK_BOARD_NATIVE_LOGIN_PREVIEW?.enableFormalWrites === true
+  && window.firebaseConfig?.projectId === 'demo-task-kanri-native-login'
+  && window.firebaseConfig?.databaseURL === 'http://127.0.0.1:9017/?ns=demo-task-kanri-native-login');
+
 const state = {
   firebaseReady: false,
   connectionMode: "initializing", // local-only | remote-loading | remote-online | remote-degraded
-  collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading", ...(accountScope ? { statusSettings: "loading", formalWrites: "blocked" } : {}) },
+  collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading", ...(accountScope ? { statusSettings: "loading", formalWrites: isolatedFormalWritePreview ? "ready" : "blocked" } : {}) },
   metaRevisions: {},
   sharedMetaBaseline: null,
   templateEditorBase: null,
@@ -6647,23 +6661,36 @@ function syncScheduleCopyPreview() {
   note.dataset.level = result.dates.length >= SCHEDULE_COPY_LARGE_WARNING || conflictsByDate.size ? "warning" : "info";
 }
 
+function formalScheduleWriteAvailable(database) {
+  return Boolean(accountScope && boardScopeCurrent() && database && state.db === database
+    && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+    && state.collectionState.schedules === 'ready' && ['editor','admin'].includes(accountScope.role));
+}
+
 async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, issuedIds = null) {
-  // The legacy collection transaction reads/writes the entire schedules map.
-  // Formal Rules grant only exact schedule leaves; until source-revision and
-  // batch-creation receipts are designed, fail before reserving IDs or writing.
-  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+  const db = state.db;
+  const available = () => formalScheduleWriteAvailable(db);
+  if (accountScope && !available()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+  // New linked drafts and message-issued IDs have separate relation contracts.
+  // Do not silently discard their links or reserve IDs before the release gate.
+  if (accountScope && (issuedIds || (sourceIsDraft && source.relatedTaskId)))
+    return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const timestamp = Date.now();
   // Each batch gets a unique identity, never inferred from matching titles.
   // Single-occurrence copies remain ordinary independent schedules.
-  const seriesId = dates.length > 1 ? "copy-" + generateScheduleId() : "";
+  const seriesId = dates.length > 1 ? (accountScope ? FORMAL_SCHEDULE_SERIES_PREFIX : "copy-") + generateScheduleId() : "";
   const items = dates.map((date, index) =>
     scheduleCopyDraftForDate(source, date, generateScheduleId(), timestamp + index, seriesId)).filter(Boolean)
     // Ids issued by the messaging server for a create-from-message keep their link.
     .map((item, index) => issuedIds ? { ...item, id: issuedIds[index] } : item);
-  if (items.length !== dates.length) return { ok: false, error: "invalid-copy-date" };
+  if (items.length !== dates.length || (accountScope && items.some((item, index) => scheduleLocalDate(item) !== dates[index]))) return { ok: false, error: "invalid-copy-date" };
   const affectedPaths = items.map(item => `rooms/${ROOM_ID}/schedules/${item.id}`);
 
   const outcome = await executeWrite("schedule-copy", source.id, async () => {
+    if (accountScope) return commitFormalScheduleBatch({
+      scope: accountScope, roomId: ROOM_ID, source, sourceIsDraft, items,
+      db, available, firebaseModules: { ref, update }
+    });
     if (state.connectionMode === "local-only") {
       return transactionRoom(root => {
         const currentSource = root.schedules?.[source.id];
@@ -6710,7 +6737,6 @@ async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, iss
 }
 
 async function submitScheduleCopy() {
-  if (accountScope) return toast('認証版の予定一括コピーは準備中です。コピー元revisionと作成先を原子的に確認できるようになるまで利用できません。', true);
   const source = scheduleCopySource();
   const fromNewForm = scheduleCopyFromNewForm;
   if (!source) return toast("予定の入力内容が見つかりません", true);
@@ -6733,9 +6759,7 @@ async function submitScheduleCopy() {
     return toast("予定または利用者が更新されたため作成を中止しました。", true);
   }
   const copyResult = await copyScheduleOccurrences(source, result.dates, fromNewForm);
-  if (!copyResult.ok) return showWriteFailure(copyResult,
-    accountScope ? "認証版の予定一括コピーは、コピー元のrevisionと作成先を原子的に確認する仕組みが整うまで利用できません。"
-      : "予定を作成できませんでした。条件はそのままです。");
+  if (!copyResult.ok) return showWriteFailure(copyResult, "予定を作成できませんでした。条件はそのままです。");
   const count = result.dates.length;
   closeScheduleCopyDialog(false);
   toast(`${count}件の予定を${fromNewForm ? "作成" : "コピー"}しました`);
@@ -7220,9 +7244,34 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
 }
 
 async function commitRecurringDelete(selection, scope) {
-  // Formal deletion requires the proven atomic shared-data command.
-  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const kind = selection.kind;
+  if (accountScope) {
+    // Task deletion still has a distinct graph-wide relation boundary.
+    const db = state.db;
+    const available = () => formalScheduleWriteAvailable(db);
+    if (kind !== 'schedule' || !available()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+    return executeWrite("recurring-delete", kind + ":" + selection.selectedId, async () => {
+      if (!available()) throw new Error('write-not-available');
+      const before = state.deleteBaseRoot.schedules || {};
+      const selected = Object.hasOwn(before, selection.selectedId) ? before[selection.selectedId] : null;
+      if (!selected?.recurrenceSeriesId) throw new Error('revision-or-relation-mismatch');
+      const receipt = await readFormalScheduleSeriesReceipt({
+        scope: accountScope, roomId: ROOM_ID, seriesId: selected.recurrenceSeriesId,
+        db, available, firebaseModules: { ref, get }
+      });
+      if (!available()) throw new Error('write-not-available');
+      const raw = state.deleteBaseRoot.schedules || {};
+      // Reuse the existing confirmation-time semantic and revision check,
+      // then let Rules independently prove all original membership slots.
+      if (planRecurringDelete(selection, scope, { schedules: raw }).action !== 'commit')
+        throw new Error('revision-or-relation-mismatch');
+      return commitFormalScheduleSeriesDelete({
+        scope: accountScope, roomId: ROOM_ID, selection, deleteScope: scope,
+        currentSchedules: raw, receipt, now: Date.now(), db, available,
+        firebaseModules: { ref, update }
+      });
+    });
+  }
   const refForSeries = kind === "schedule" ? state.schedulesRef : state.roomRef;
   const createNext = kind === "task" ? current => {
     const task = normalizeTask({ id: selection.selectedId, ...current });
@@ -14020,7 +14069,8 @@ async function writePaletteScheduleV372(command) {
 }
 
 async function copyPaletteScheduleV372(command) {
-  if (accountScope) return { ok: false, error: 'write-not-available' };
+  if (accountScope && (!formalScheduleWriteAvailable(state.db) || typeof command.reserveRecordIds === "function"))
+    return { ok: false, error: 'write-not-available' };
   const preview = previewPaletteScheduleCopyV372({
     ...command,
     type: command.type === "schedule.copy" ? "schedule.preview-copy" : "schedule.preview-batch"
