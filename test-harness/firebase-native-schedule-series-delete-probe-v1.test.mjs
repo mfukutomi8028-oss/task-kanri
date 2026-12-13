@@ -6,10 +6,9 @@ import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/ru
 import {ref,get,set,update} from 'firebase/database';
 import {planFormalScheduleBatch} from '../board-schedule-batch-v1.mjs';
 import {commitFormalScheduleSeriesDelete} from '../board-schedule-series-delete-v1.mjs';
-import {deriveScheduleSeriesDeleteProbeRules} from './native-login-schedule-series-delete-rules-probe-v1.mjs';
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
-const rules=deriveScheduleSeriesDeleteProbeRules(readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8'));
+const rules=readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8');
 const scope={status:'bound',roomId:'room-a',uid:'alice',displayName:'Alice',role:'editor'};
 const seriesId='native-batch-v1-a',base='rooms/room-a/';
 const source={id:'source',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'task-a',recurrenceSeriesId:'',recurrenceDate:'',createdBy:'Bob',updatedBy:'Bob',createdAt:10,updatedAt:20,revision:4};
@@ -37,7 +36,7 @@ function after(room,patch){
  }
  return next;
 }
-test('complete schedule-series deletion witness against derived Rules',{timeout:120000},async t=>{
+test('complete schedule-series deletion witness against candidate Rules',{timeout:120000},async t=>{
  const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
  try{
   const admin=fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
