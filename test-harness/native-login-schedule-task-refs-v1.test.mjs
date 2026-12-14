@@ -10,12 +10,12 @@ const staged=before=>({...structuredClone(before),taskRefsV1:structuredClone(exp
 
 test('initial schedule backlinks cover each linked schedule exactly once, without copying content',()=>{
  const room=fixture(),before=structuredClone(room);
- assert.deepEqual(plan(room),{status:'CLEAR',counts:{linkedSchedules:3,referencedTasks:2},issues:{},taskRefsV1:expected});
+ assert.deepEqual(plan(room),{status:'CLEAR',counts:{linkedSchedules:3,linkedTaskReferences:0,referencedTasks:2},issues:{},taskRefsV1:expected});
  assert.deepEqual(room,before);
 });
 test('initial schedule backlinks omit unlinked and empty collections',()=>{
  for(const room of [{meta:{users:['Alice']}},{meta:{users:['Alice']},tasks:{a:{id:'a'}},schedules:{s:{id:'s',relatedTaskId:''}}}]){
-  assert.deepEqual(plan(room),{status:'CLEAR',counts:{linkedSchedules:0,referencedTasks:0},issues:{},taskRefsV1:{}});
+  assert.deepEqual(plan(room),{status:'CLEAR',counts:{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0},issues:{},taskRefsV1:{}});
   assert.equal(verify(room,structuredClone(room)).status,'MATCH');
   assert.equal(verify(room,{...room,taskRefsV1:{}}).status,'DIFFERENT');
  }
@@ -31,7 +31,7 @@ test('initial schedule backlinks refuse preinitialized index or deletion fence n
  }
 });
 test('staged schedule backlinks require exact bidirectional correspondence',()=>{
- const before=fixture(),good=staged(before);assert.deepEqual(verify(before,good),{status:'MATCH',counts:{linkedSchedules:3,referencedTasks:2},issues:{}});
+ const before=fixture(),good=staged(before);assert.deepEqual(verify(before,good),{status:'MATCH',counts:{linkedSchedules:3,linkedTaskReferences:0,referencedTasks:2},issues:{}});
  for(const change of [r=>{delete r.taskRefsV1;},r=>{delete r.taskRefsV1.a.schedules.s2;},r=>{r.taskRefsV1.a.schedules.extra=true;},r=>{r.taskRefsV1.b.schedules.s1=true;},r=>{r.taskRefsV1.a.schedules.s1=false;},r=>{r.taskRefsV1.a.extra={};},r=>{r.taskRefsV1.c={schedules:{s1:true}};},r=>{r.taskDeletionV1={};}]){
   const room=staged(before);change(room);assert.equal(verify(before,room).status,'DIFFERENT');
  }

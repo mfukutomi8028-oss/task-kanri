@@ -130,14 +130,20 @@ test('initial cutover prepares the exact local legacy series inventory without m
 
 function linkedScheduleMigrationFixture(){
  const f=fixture(),row={id:'s',title:'Synthetic linked schedule',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'t',recurrenceSeriesId:'',recurrenceDate:'',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
- for(const s of [f.before,f.staged])s.room.schedules={s:structuredClone(row)};
- f.staged.room.taskRefsV1={t:{schedules:{s:true}}};f.restored=structuredClone(f.staged);
+ for(const s of [f.before,f.staged]){
+  Object.assign(s.room.tasks.t,{nextRecurringTaskId:'child',recurrenceRule:{seriesId:'t'}});
+  s.room.tasks.child={id:'child',title:'Synthetic child',revision:1,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20,recurringParentId:'t',recurrenceRule:{seriesId:'t'}};
+  s.room.tasks.duplicate={id:'duplicate',title:'Synthetic duplicate',revision:1,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20,duplicateOf:'t'};
+  s.room.schedules={s:structuredClone(row)};
+ }
+ f.staged.room.taskRefsV1={t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}};
+ f.restored=structuredClone(f.staged);
  return f;
 }
 test('initial schedule backlinks are required by exact migration and restore checks',()=>{
  const good=linkedScheduleMigrationFixture(),original=structuredClone(good);
  const ready=inspect(good);assert.equal(ready.status,'CLEAR');assert.equal(ready.productionReady,false);
- assert.deepEqual(ready.checks.preflight.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,referencedTasks:1},issues:{}});
+ assert.deepEqual(ready.checks.preflight.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});
  assert.equal(ready.checks.scheduleTaskRefsStage.status,'MATCH');assert.equal(ready.checks.migration.contentMatched,true);assert.equal(ready.checks.restore.status,'MATCH');assert.deepEqual(good,original);noLeak(ready);
  for(const mutate of [r=>{delete r.taskRefsV1;},r=>{r.taskRefsV1.t.schedules.extra=true;},r=>{r.taskRefsV1.t.schedules.s=false;},r=>{r.taskRefsV1.t.schedules.s=null;},r=>{r.taskDeletionV1={};}]){
   const f=linkedScheduleMigrationFixture();mutate(f.staged.room);f.restored=structuredClone(f.staged);
@@ -155,8 +161,8 @@ test('initial schedule backlinks are prepared in the existing exclusive local ou
   writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
   const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
   const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
-  const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,referencedTasks:1},issues:{}});noLeak(report);
-  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',scheduleLegacySeriesV1:{},taskRefsV1:{t:{schedules:{s:true}}}});assert.deepEqual(readFileSync(input),original);
+  const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});noLeak(report);
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',scheduleLegacySeriesV1:{},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
   const previous=readFileSync(output);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),previous);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

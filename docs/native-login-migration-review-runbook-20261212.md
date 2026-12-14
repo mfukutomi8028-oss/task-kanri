@@ -261,7 +261,7 @@ ClassicとOriginの共通予定コピー・系列削除処理を既存app.jsへ�
 node security/native-login-migration-review-v1.mjs --prepare-legacy-series before.json legacy-series.json
 ~~~
 
-新規ファイルだけに roomId と scheduleLegacySeriesV1、および関連タスク付き予定がある場合は taskRefsV1 を出力する。taskRefsV1 は完全な同一ルームの元データから生成し、タスク本文・予定本文は複製しない。空の scheduleLegacySeriesV1 はステージングしない。既存の taskRefsV1 / taskDeletionV1 が元データにある場合は初回移行を中断する。候補Rulesと実際の保存経路の検証・採用前は、この出力をFirebaseへ投入しない。出力は業務上のIDを含むためアクセス権を設定したローカル保存場所で取り扱い、共有・添付しない。実際のステージングと復元は未実施。既存の --verify で旧予定内容、所属情報と復元内容の一致を確認する。
+新規ファイルだけに roomId と scheduleLegacySeriesV1、および関連タスク付き予定がある場合は taskRefsV1 を出力する。taskRefsV1 は完全な同一ルームの元データから生成し、予定からの関連と、繰り返し系列・重複統合等のタスク間参照を保持する。タスク本文・予定本文は複製しない。空の scheduleLegacySeriesV1 はステージングしない。既存の taskRefsV1 / taskDeletionV1 が元データにある場合は初回移行を中断する。候補Rulesと実際の保存経路の検証・採用前は、この出力をFirebaseへ投入しない。出力は業務上のIDを含むためアクセス権を設定したローカル保存場所で取り扱い、共有・添付しない。実際のステージングと復元は未実施。既存の --verify で旧予定内容、所属情報と復元内容の一致を確認する。
 
 #### 今回の新規ブラウザー統合確認
 
@@ -278,4 +278,4 @@ npm run test:native-login:schedule-browser
 
 ### タスク削除に向けた予定逆参照（2026-12-14）
 
-既存の初回移行 preflight / prepare / verify に予定逆参照の完全一致確認を追加した。--verify では元データ保持、逆参照の欠落・余分・不一致および復元時の taskRefsV1 の相違を確認する。taskDeletionV1 は初回移行では未作成とし、将来の削除記録を含む復元比較では差異を検出する。ローカル合成データでのみ開発を進め、実際のデータ投入は未承認。本体への保存経路組み込みと候補Rulesの実証は別工程とする。
+既存の初回移行 preflight / prepare / verify に予定逆参照とタスク間参照の完全一致確認を追加した。--verify では元データ保持、逆参照の欠落・余分・不一致および復元時の taskRefsV1 の相違を確認する。taskDeletionV1 は初回移行では未作成とし、将来の削除記録を含む復元比較では差異を検出する。ローカル合成データでのみ開発を進め、実際のデータ投入は未承認。本体への保存経路組み込みと候補Rulesの実証は別工程とする。

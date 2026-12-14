@@ -68,6 +68,8 @@ export function auditNativeLoginRoomReadiness(input){
     if(!str(row.title,1,1000)||!validStamps(row))add('requiredShape');
     if(own(row,'dueDate')&&!date(row.dueDate))add('invalidDate');
     for(const k of ['nextRecurringTaskId','recurringParentId','duplicateOf'])checkTaskLink(key,optionalLink(row,k));
+    if(own(row,'recurrenceRule')&&!record(row.recurrenceRule))add('invalidTaskRelation');
+    else {const series=optionalLink(row.recurrenceRule??{},'seriesId')||(row.recurrence&&row.recurrence!=='none'?key:'');if(series&&(!id(series)||!get(tasks,series)))add('danglingTaskLink');}
     const target=optionalLink(row,'knowledgeId');
     if(!link(target))add('invalidLink');else if(target){countLink(taskBacklinks,target);if(get(knowledge,target)?.taskId!==key)add('knowledgeMismatch');}
    }else if(name==='schedules'){
