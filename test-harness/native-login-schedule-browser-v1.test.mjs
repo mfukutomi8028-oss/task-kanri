@@ -119,7 +119,13 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false}={}
    assert.deepEqual(classic.tasks['origin-task'],tasks['origin-task']);
    assert.deepEqual(classic.schedules['origin-source'],schedules['origin-source']);
    console.log('Classic task deletion and database integrity verified');
-   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   // Classic collapses the side-cards when the pointer leaves the sidebar.
+   // Reopen it through the same user interaction as the native-login smoke test.
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+   await expect(originChoice).toBeVisible({timeout:30000});
+   await originChoice.click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
    await waitVisible('#originSettingsToggle');
    page.once('dialog',dialog=>dialog.accept());
    const origin=await dispatch({type:'task.delete',id:'origin-task',revision:1});
