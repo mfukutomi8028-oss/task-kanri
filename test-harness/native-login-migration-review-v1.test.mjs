@@ -20,6 +20,7 @@ function fixture(){
  const staged=structuredClone(before);
  staged.room.meta.sharedV1={users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}}};
  staged.room.workflowSharedV1={archives:{t:{archivedAt:20,archivedBy:'Alice'}}};
+ staged.room.taskRefsV1Meta={version:1,complete:true,initialTaskCount:1,initialScheduleCount:0,initialLinkedSchedules:0,initialLinkedTaskReferences:0};
  staged.privateData={uidA:{todos:{todo:structuredClone(todo)},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:20},workflowV1:{reminders:{t:structuredClone(reminder)}}},uidB:{stickyNotes:{note:structuredClone(sticky)},workflowV1:{savedView:structuredClone(view)}}};
  staged.access.uidB=member('Bob',true,'viewer');
  return {before,staged,restored:JSON.parse(JSON.stringify(staged)),mappings};
@@ -39,7 +40,7 @@ test('one staged migration review combines the real source, private, reconciliat
 });
 test('preflight rejects populated or already initialized destinations without treating them as fresh migration',()=>{
  assert.equal(preflight(fixture().before).status,'CLEAR');
- for(const change of [s=>s.privateData={uidA:{todos:{todo:{id:'todo'}}}},s=>s.room.meta.sharedV1={},s=>s.room.workflowSharedV1={},s=>s.room.knowledgeDeletionV1={old:{}}]){
+ for(const change of [s=>s.privateData={uidA:{todos:{todo:{id:'todo'}}}},s=>s.room.meta.sharedV1={},s=>s.room.workflowSharedV1={},s=>s.room.taskRefsV1Meta={},s=>s.room.knowledgeDeletionV1={old:{}}]){
   const f=fixture();change(f.before);const r=preflight(f.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks.destination.status,'REVIEW');assert.equal(inspect(f).status,'REVIEW');
  }
 });
@@ -137,6 +138,7 @@ function linkedScheduleMigrationFixture(){
   s.room.schedules={s:structuredClone(row)};
  }
  f.staged.room.taskRefsV1={t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}};
+ f.staged.room.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5};
  f.restored=structuredClone(f.staged);
  return f;
 }
@@ -145,13 +147,13 @@ test('initial schedule backlinks are required by exact migration and restore che
  const ready=inspect(good);assert.equal(ready.status,'CLEAR');assert.equal(ready.productionReady,false);
  assert.deepEqual(ready.checks.preflight.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});
  assert.equal(ready.checks.scheduleTaskRefsStage.status,'MATCH');assert.equal(ready.checks.migration.contentMatched,true);assert.equal(ready.checks.restore.status,'MATCH');assert.deepEqual(good,original);noLeak(ready);
- for(const mutate of [r=>{delete r.taskRefsV1;},r=>{r.taskRefsV1.t.schedules.extra=true;},r=>{r.taskRefsV1.t.schedules.s=false;},r=>{r.taskRefsV1.t.schedules.s=null;},r=>{r.taskDeletionV1={};}]){
+ for(const mutate of [r=>{delete r.taskRefsV1;},r=>{delete r.taskRefsV1Meta;},r=>{r.taskRefsV1Meta.complete=false;},r=>{r.taskRefsV1.t.schedules.extra=true;},r=>{r.taskRefsV1.t.schedules.s=false;},r=>{r.taskRefsV1.t.schedules.s=null;},r=>{r.taskDeletionV1={};}]){
   const f=linkedScheduleMigrationFixture();mutate(f.staged.room);f.restored=structuredClone(f.staged);
   const result=inspect(f);assert.equal(result.status,'REVIEW');assert.equal(result.checks.scheduleTaskRefsStage.status,'DIFFERENT');assert.equal(result.checks.migration.contentMatched,false);assert.equal(result.checks.restore.status,'MATCH');noLeak(result);
  }
- const lost=linkedScheduleMigrationFixture();delete lost.restored.room.taskRefsV1;
- const mismatch=inspect(lost);assert.equal(mismatch.status,'REVIEW');assert.equal(mismatch.checks.restore.status,'DIFFERENT');assert.equal(mismatch.checks.restore.issues.taskRefsMismatch,1);noLeak(mismatch);
- const occupied=linkedScheduleMigrationFixture();occupied.before.room.taskRefsV1={};
+ const lost=linkedScheduleMigrationFixture();delete lost.restored.room.taskRefsV1Meta;
+ const mismatch=inspect(lost);assert.equal(mismatch.status,'REVIEW');assert.equal(mismatch.checks.restore.status,'DIFFERENT');assert.equal(mismatch.checks.restore.issues.taskRefsMetaMismatch,1);noLeak(mismatch);
+ const occupied=linkedScheduleMigrationFixture();occupied.before.room.taskRefsV1Meta={version:1,complete:true};
  const rejected=preflight(occupied.before);assert.equal(rejected.status,'REVIEW');assert.equal(rejected.checks.scheduleTaskRefs.issues.initializedTaskPaths,1);noLeak(rejected);
 });
 test('initial schedule backlinks are prepared in the existing exclusive local output',()=>{
@@ -162,7 +164,7 @@ test('initial schedule backlinks are prepared in the existing exclusive local ou
   const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
   const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
   const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});noLeak(report);
-  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',scheduleLegacySeriesV1:{},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',scheduleLegacySeriesV1:{},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
   const previous=readFileSync(output);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),previous);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
