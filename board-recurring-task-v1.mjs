@@ -128,9 +128,9 @@ export async function commitFormalRecurringCompletion({db,available,firebaseModu
  return {committed:true,createdId:result.createdId,affectedPaths:Object.keys(result.patch),mutationKind:'recurring-completion'};
 }
 
-// Candidate only: a recurrence-mode change before any generation or relationship
-// history. Do not dispatch this patch until the matching Rules are proven.
-export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevision,recurrence,recurrenceRule,now}={}){
+// Mode change before any successor generation. The server independently
+// requires the immutable native-root proof; a client projection cannot grant it.
+export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevision,recurrence,recurrenceRule,now,nextTask,startChange}={}){
  if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
  if(!safeId(id)||!positive(expectedRevision)||expectedRevision===Number.MAX_SAFE_INTEGER||!positive(now))return fail('invalid-input');
  const collections=['tasks','schedules','taskRefsV1','taskRefsV1Meta','workflowSharedV1','taskDeletionV1'];
@@ -162,9 +162,46 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
  if(active){
   if(!date(r.anchorDate)||(r.seriesId!==''&&r.seriesId!==id)||!['count','date','unlimited','dates'].includes(r.endMode)||(r.endDate!==''&&!date(r.endDate))||(r.endMode==='date'&&(!date(r.endDate)||r.endDate<r.anchorDate))||(recurrence==='dates'?(r.endMode!=='dates'||r.selectedDates.length===0):(r.endMode==='dates'||r.selectedDates.length!==0)))return fail('invalid-input');
  }else if(r.seriesId!==''||r.anchorDate!==''||r.endDate!==''||r.endMode!=='count'||r.selectedDates.length!==0)return fail('invalid-input');
+ // Ordinary form fields may be edited together, but this route cannot change
+ // the status, creation metadata or any other relationship identity.
+ if(nextTask!==undefined&&(!record(nextTask)||nextTask.id!==id||nextTask.revision!==expectedRevision+1||nextTask.updatedBy!==scope.displayName||nextTask.status!==current.status||nextTask.recurrence!==recurrence||stable(nextTask.recurrenceRule)!==stable(r)||['createdBy','createdAt'].some(k=>own(current,k)&&nextTask[k]!==current[k])||['knowledgeId','recurringParentId','nextRecurringTaskId','operationId','duplicateOf'].some(k=>typeof relation(nextTask,k)!=='string'||relation(nextTask,k)!==relation(current,k))))return fail('revision-or-relation-mismatch');
  const seriesId=active?(wasActive?oldSeries:id):'';
- const next={...structuredClone(current),recurrence,recurrenceRule:{...structuredClone(r),seriesId},revision:expectedRevision+1,updatedAt:now,updatedBy:scope.displayName};
+ const next={...structuredClone(nextTask??current),recurrence,recurrenceRule:{...structuredClone(r),seriesId},revision:expectedRevision+1,updatedAt:now,updatedBy:scope.displayName};
  const prefix='rooms/'+roomId+'/',patch={[prefix+'tasks/'+id]:next};
  if(active!==wasActive)patch[prefix+'taskRefsV1/'+id+'/tasks/'+id+'/recurrenceSeriesId']=active?true:null;
+ if(startChange!==undefined){
+  if(!record(startChange))return fail('invalid-input');
+  const {currentStart,expectedRevision:expectedStart,date:nextStart}=startChange;
+  if(!integer(expectedStart)||expectedStart===Number.MAX_SAFE_INTEGER||(currentStart===null?expectedStart!==0:!record(currentStart)||!positive(currentStart.revision)||currentStart.revision!==expectedStart))return fail('revision-or-relation-mismatch');
+  const previousStart=currentStart===null?'':currentStart.date,due=next.dueDate??'';
+  if(![previousStart,nextStart,due].every(value=>value===''||date(value))||(nextStart&&due&&nextStart>due))return fail('invalid-input');
+  if(nextStart!==previousStart)patch[prefix+'taskStarts/'+id]={date:nextStart,revision:expectedStart+1,updatedAt:now,updatedBy:scope.displayName};
+ }
  return {ok:true,patch};
+}
+
+// Reuse the existing subscribed task/schedule snapshots. Read the four
+// supporting collections only for an explicit mode change, never on ordinary
+// saves or in the background. Rules check the current proof and exact revisions.
+export async function commitFormalRecurringRootEdit({db,available,firebaseModules,tasks,schedules,scope,roomId,id,expectedRevision,nextTask,startChange,now}={}){
+ if(!db||typeof available!=='function'||!available())throw Error('write-not-available');
+ if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))throw Error('permission-denied');
+ if(!isFormalNativeRootId(id))throw Error('series-protected');
+ if(!record(tasks)||!record(schedules)||!record(nextTask))throw Error('invalid-input');
+ const {ref,get,update}=firebaseModules??{};
+ if(typeof ref!=='function'||typeof get!=='function'||typeof update!=='function')throw Error('write-not-available');
+ const prefix='rooms/'+roomId+'/',root={tasks,schedules};
+ const collections=['taskRefsV1','taskRefsV1Meta','workflowSharedV1','taskDeletionV1'];
+ const entries=await Promise.all(collections.map(async key=>{
+  const snapshot=await get(ref(db,prefix+key));
+  if(!snapshot||typeof snapshot.val!=='function')throw Error('network-or-read-failure');
+  return [key,snapshot.val()??null];
+ }));
+ Object.assign(root,Object.fromEntries(entries));
+ if(!available())throw Error('write-not-available');
+ const result=planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevision,recurrence:nextTask.recurrence,recurrenceRule:nextTask.recurrenceRule,now,nextTask,startChange});
+ if(!result.ok)throw Error(result.error);
+ await update(ref(db),result.patch);
+ if(!available())throw Error('write-not-available');
+ return {committed:true,affectedPaths:Object.keys(result.patch),mutationKind:'recurring-root-edit'};
 }

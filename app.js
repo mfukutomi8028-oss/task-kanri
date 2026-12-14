@@ -15,7 +15,7 @@ import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
 import { commitFormalTaskDelete, commitFormalTaskBulkDelete } from './board-task-delete-v1.mjs';
-import { commitFormalRecurringCompletion, createFormalNativeRootId, isFormalNativeRootId, planFormalTaskCreation } from './board-recurring-task-v1.mjs';
+import { commitFormalRecurringCompletion, commitFormalRecurringRootEdit, createFormalNativeRootId, isFormalNativeRootId, planFormalTaskCreation } from './board-recurring-task-v1.mjs';
 import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
@@ -11228,6 +11228,36 @@ async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {
     const intent = JSON.parse(JSON.stringify(draft));
     const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
     return executeWrite(kind, base.id, async () => {
+      // The existing ordinary leaf route intentionally cannot change the
+      // recurrence identity. Use the proven atomic native-root mode edit.
+      if ((base.recurrence ?? 'none') !== (intent.recurrence ?? 'none')) {
+        if (!isolatedFormalWritePreview) throw new Error('write-not-available');
+        const db = state.db;
+        const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+          && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+          && ['tasks','schedules'].every(name => state.collectionState[name] === 'ready');
+        if (!available()) throw new Error('write-not-available');
+        if (!isFormalNativeRootId(base.id)) throw new Error('series-protected');
+        const tasks = state.deleteBaseRoot.tasks || {};
+        const schedules = state.deleteBaseRoot.schedules || {};
+        const current = Object.hasOwn(tasks, base.id) ? tasks[base.id] : null;
+        if (!current || current.id !== base.id || current.revision !== base.revision)
+          throw new Error('revision-or-relation-mismatch');
+        if (current.status !== intent.status || isCompletedStatus(current.status))
+          throw new Error('series-protected');
+        const planned = applyTaskDraft({ [base.id]: current }, base, intent);
+        if (planned.recurring) throw new Error('series-protected');
+        let startChange;
+        if (start !== undefined) {
+          const startBase = window.WorkBoardOriginStartBridge?.readFormalBase?.(base.id, accountScope, db, current);
+          if (!start || !startBase) throw new Error('write-not-available');
+          if (startBase.revision !== start.revision) throw new Error('revision-or-relation-mismatch');
+          startChange = { currentStart: startBase.record, expectedRevision: start.revision, date: start.date };
+        }
+        return commitFormalRecurringRootEdit({ scope: accountScope, roomId: ROOM_ID, db, available,
+          tasks, schedules, id: base.id, expectedRevision: base.revision,
+          nextTask: planned.records[base.id], startChange, now: Date.now(), firebaseModules: { ref, get, update } });
+      }
       // Keep this new route within the existing isolated demo write boundary.
       // Ordinary edits and ended series still use the established leaf CAS.
       if (isolatedFormalWritePreview && base.recurrence && base.recurrence !== 'none'
