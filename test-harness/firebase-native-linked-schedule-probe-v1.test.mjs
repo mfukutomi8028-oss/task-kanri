@@ -54,7 +54,13 @@ async function withRules(rules,fn){
   const who=(uid,claims={email_verified:true,firebase:{sign_in_provider:'password'}})=>env.authenticatedContext(uid,claims).database();
   const alice=who('alice');
   const reset=(local=true)=>admin(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),viewer:member('Alice','viewer'),revoked:member('Alice','editor',false)},'room-b':{other:member('Alice','editor')}},rooms:{'room-a':{tasks:{...(local?{'task-a':task}:{}),'task-b':{id:'task-b',title:'Other task'}}},'room-b':{tasks:{'task-a':task,'foreign':{id:'foreign',title:'Other room'}}}}}));
-  const snapshot=()=>admin(async db=>(await get(ref(db))).val());
+  // withSecurityRulesDisabled returns Promise<void>, not the callback value.
+  const snapshot=async()=>{
+   let value;
+   await admin(async db=>{value=(await get(ref(db))).val();});
+   assert.ok(value?.boardAccessV1 && value?.rooms,'Expected seeded demo database snapshot');
+   return value;
+  };
   const deny=async(db,patch)=>{const before=await snapshot();await assertFails(update(ref(db),patch));assert.deepEqual(await snapshot(),before);};
   const allow=async(patch,save=()=>update(ref(alice),patch))=>{
    const before=await snapshot();await assertSucceeds(save());
