@@ -65,7 +65,7 @@ test('linked draft batch retains the selected task and exact receipt without tou
  const items=[a,b].map(row=>({...row,relatedTaskId:draft.relatedTaskId}));
  const result=plan({source:draft,sourceIsDraft:true,items});assert.equal(result.ok,true);
  assert.deepEqual(result.createdIds,['a','b']);
- assert.deepEqual(Object.keys(result.patch),[path+'schedules/a',path+'schedules/b',path+'scheduleBatchV1/native-batch-v1-a']);
+ assert.deepEqual(Object.keys(result.patch),[path+'schedules/a',path+'schedules/b',path+'scheduleBatchV1/native-batch-v1-a',path+'taskRefsV1/task-a/schedules/a',path+'taskRefsV1/task-a/schedules/b']);
  assert.deepEqual(result.patch[path+'schedules/a'],{...items[0],revision:1});
  assert.deepEqual(result.patch[path+'schedules/b'],{...items[1],revision:1});
  assert.deepEqual(result.patch[path+'scheduleBatchV1/native-batch-v1-a'],{actorUid:'alice',sourceId:'',sourceRevision:0,seriesId:'native-batch-v1-a',firstId:'a',secondId:'b',items:{a:{slot:'s0',date:'2026-12-14'},b:{slot:'s1',date:'2026-12-15'}},slots:{s0:'a',s1:'b'},days:{'2026-12-14':'a','2026-12-15':'b'}});

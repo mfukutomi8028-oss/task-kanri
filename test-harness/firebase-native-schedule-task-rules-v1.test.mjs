@@ -16,7 +16,8 @@ const task={id:'task-new',title:'Prepare',description:'',assignee:'Alice',status
 const schedule={id:'schedule-a',title:'Meeting',startAt:'2026-12-20T00:00:00.000Z',endAt:'2026-12-20T01:00:00.000Z',assignee:'Bob',category:'IT',location:'Office',memo:'Preserve me',relatedTaskId:'',recurrenceSeriesId:'series-a',recurrenceDate:'2026-12-20',createdAt:10,createdBy:'Bob',updatedAt:30,updatedBy:'Bob',revision:4,lastChange:{label:'Edit',summary:'Previous edit',details:['original detail']}};
 const linked={...schedule,relatedTaskId:'task-new',updatedBy:'Alice',updatedAt:200,revision:5};
 const start={date:'2026-12-16',revision:1,updatedBy:'Alice',updatedAt:200};
-const patch={[taskPath]:task,[schedulePath]:linked,[startPath]:start};
+const edgePath=room+'taskRefsV1/task-new/schedules/schedule-a';
+const patch={[taskPath]:task,[schedulePath]:linked,[startPath]:start,[edgePath]:true};
 const member=(displayName,role,approved=true)=>({displayName,role,approved});
 test('schedule to task atomic direct SDK Rules contract',{timeout:120000},async t=>{
  const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});

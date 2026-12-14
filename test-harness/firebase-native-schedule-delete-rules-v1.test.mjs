@@ -13,7 +13,8 @@ const schedule={id:'s-1',title:'Meeting',startAt:'2026-12-12T01:00:00.000Z',endA
 const task={id:'t-1',title:'Task',revision:5,createdBy:'Bob',createdAt:10,updatedBy:'Bob',updatedAt:20,knowledgeId:''};
 const schedulePath='rooms/room-a/schedules/s-1',fencePath='rooms/room-a/scheduleDeletionV1/s-1',taskPath='rooms/room-a/tasks/t-1';
 const fence={scheduleRevision:4,deletedBy:'Alice',deletedAt:30};
-const patch={[schedulePath]:null,[fencePath]:fence};
+const edgePath='rooms/room-a/taskRefsV1/t-1/schedules/s-1';
+const patch={[schedulePath]:null,[fencePath]:fence,[edgePath]:null};
 const member=(displayName,role)=>({displayName,role,approved:true});
 test('atomic single schedule deletion uses authoritative revision and no series mutation',{timeout:120000},async t=>{
  const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
@@ -21,7 +22,7 @@ test('atomic single schedule deletion uses authoritative revision and no series 
   const admin=fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
   const who=(uid,claims={email_verified:true,firebase:{sign_in_provider:'password'}})=>env.authenticatedContext(uid,claims).database();
   const alice=who('alice'),viewer=who('viewer'),other=who('other');
-  const reset=(source=schedule,marker=null)=>admin(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),viewer:member('Viewer','viewer')},'room-b':{other:member('Other','editor')}},rooms:{'room-a':{tasks:{'t-1':task},...(source?{schedules:{'s-1':source}}:{}),...(marker?{scheduleDeletionV1:{'s-1':marker}}:{})},'room-b':{schedules:{'s-1':schedule}}}}));
+  const reset=(source=schedule,marker=null)=>admin(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),viewer:member('Viewer','viewer')},'room-b':{other:member('Other','editor')}},rooms:{'room-a':{tasks:{'t-1':task},...(source?{schedules:{'s-1':source}}:{}),...(source?.relatedTaskId==='t-1'?{taskRefsV1:{'t-1':{schedules:{'s-1':true}}}}:{}),...(marker?{scheduleDeletionV1:{'s-1':marker}}:{})},'room-b':{schedules:{'s-1':schedule}}}}));
   const expect=async (source=schedule,marker=null)=>admin(async db=>{for(const [p,v] of [[schedulePath,source],[fencePath,marker],[taskPath,task],['rooms/room-b/schedules/s-1',schedule]])assert.deepEqual((await get(ref(db,p))).val(),v);});
   const write=(db,changes=patch)=>update(ref(db),changes);
   await t.test('canonical writer deletes schedule but keeps related task and other room unchanged',async()=>{
@@ -34,7 +35,7 @@ test('atomic single schedule deletion uses authoritative revision and no series 
    await reset();for(const bad of [{[schedulePath]:null},{[fencePath]:fence},{...patch,[fencePath]:{...fence,scheduleRevision:3}},{...patch,[fencePath]:{...fence,deletedBy:'Bob'}},{...patch,[fencePath]:{...fence,deletedAt:0}},{...patch,[fencePath]:{...fence,extra:true}},{...patch,[taskPath]:null}]){await assertFails(write(alice,bad));await expect();}
   });
   await t.test('legacy absence of recurrence fields is accepted for a non-series record',async()=>{
-   const source={...schedule,relatedTaskId:''};delete source.recurrenceSeriesId;delete source.recurrenceDate;await reset(source);await assertSucceeds(write(alice));await expect(null,fence);
+   const source={...schedule,relatedTaskId:''};delete source.recurrenceSeriesId;delete source.recurrenceDate;await reset(source);await assertSucceeds(write(alice,{[schedulePath]:null,[fencePath]:fence}));await expect(null,fence);
   });
   await t.test('fence cannot be read or changed by client, and the deleted ID cannot be recreated',async()=>{
    await reset();await assertSucceeds(write(alice));await assertFails(get(ref(alice,fencePath)));await assertFails(get(ref(alice,'rooms/room-a/scheduleDeletionV1')));

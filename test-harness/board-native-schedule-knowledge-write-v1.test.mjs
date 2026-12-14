@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import * as batch from '../board-schedule-batch-v1.mjs';
 
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const between=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);assert.ok(start>=0&&end>start);return source.slice(start,end);};
@@ -11,16 +12,18 @@ const code=between('async function transactionRecord(','// Formal shared writes'
 const schedule={id:'s-1',title:'Meeting',startAt:'2026-12-12T01:00:00.000Z',endAt:'2026-12-12T02:00:00.000Z',assignee:'Alice',category:'General',location:'',memo:'',relatedTaskId:'',recurrenceSeriesId:'',recurrenceDate:'',createdAt:100,createdBy:'Bob',updatedAt:101,updatedBy:'Alice',revision:3,lastChange:{label:'',summary:'',details:[]}};
 const knowledge={id:'k-1',taskId:'t-1',title:'Guide',summary:'',symptom:'',action:'Procedure',checkpoint:'',author:'Bob',createdAt:100,revision:4};
 function fixture(current,{role='editor',ready='ready',collectionReady='ready',mode='remote-online',retry,retire=false,after=false}={}){
-  const calls=[],writes=[],paint=[];let live=true;const db={};
-  const state={db,connectionMode:mode,collectionState:{formalWrites:ready,tasks:'ready',schedules:collectionReady,knowledge:collectionReady}};
+  const calls=[],writes=[],paint=[],atomic=[];let live=true;const db={};
+  const state={db,deleteBaseRoot:{schedules:current?.id===schedule.id?{[current.id]:current}:{}},connectionMode:mode,collectionState:{formalWrites:ready,tasks:'ready',schedules:collectionReady,knowledge:collectionReady}};
   const c=vm.createContext({state,ROOM_ID:'demo-room',accountScope:{uid:'alice',role,displayName:'Alice'},boardScopeCurrent:()=>live,
     normalizeRevision:v=>Number.isSafeInteger(v)&&v>=0?v:0,
     executeWrite:async(_kind,_id,fn)=>{try{return {ok:true,...await fn()};}catch(e){return {ok:false,error:e.message};}},
     ref:(d,path)=>{assert.equal(d,db);return path;},
     runTransaction:async(path,reduce,options)=>{calls.push({path,applyLocally:options?.applyLocally});if(retire)live=false;let next=reduce(current);if(retry!==undefined)next=reduce(retry);if(next===undefined)return {committed:false,snapshot:{val:()=>current}};writes.push(JSON.parse(JSON.stringify(next)));if(after)live=false;return {committed:true,snapshot:{val:()=>next}};},
+    scheduleTaskRefPatch:batch.scheduleTaskRefPatch,
+    update:async(path,patch)=>{assert.equal(path,undefined);atomic.push(JSON.parse(JSON.stringify(patch)));if(after)live=false;},
     applyCommittedResult:x=>paint.push(x)});
   vm.runInContext(code,c);
-  return {calls,writes,paint,s:(item,options)=>c.persistSchedule(item,options),k:item=>c.persistKnowledge(item),record:(...args)=>c.transactionRecord(...args)};
+  return {calls,writes,paint,atomic,s:(item,options)=>c.persistSchedule(item,options),k:item=>c.persistKnowledge(item),record:(...args)=>c.transactionRecord(...args)};
 }
 test('ordinary schedule creation and update use exact leaf with detached input and correct revision',async()=>{
   const f=fixture(schedule),draft={...schedule,title:'Changed'};
@@ -55,16 +58,21 @@ test('changed revision on retry and retired account stop stale writes or acknowl
   const a=fixture(knowledge,{after:true});assert.equal((await a.k(knowledge)).error,'write-not-available');assert.equal(a.writes.length,1);assert.equal(a.paint.length,0);
 });
 
-// The scoped leaf writer validates the ID shape; Rules prove task existence.
-test('linked schedule creation sends only the new schedule leaf with its selected task',async()=>{
+// Only relationship-changing creation uses an atomic multi-path update.
+test('linked schedule creation commits one record and backlink together',async()=>{
   const draft={...schedule,revision:0,createdBy:'Alice',relatedTaskId:'t-1'},f=fixture(null);
   assert.equal((await f.s(draft,{create:true})).ok,true);
-  assert.deepEqual(f.calls,[{path:'rooms/demo-room/schedules/s-1',applyLocally:false}]);
-  assert.deepEqual(f.writes,[{...draft,revision:1}]);assert.equal(draft.revision,0);assert.equal(f.paint.length,0);
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.writes,[]);
+  assert.deepEqual(f.atomic,[{'rooms/demo-room/schedules/s-1':{...draft,revision:1},'rooms/demo-room/taskRefsV1/t-1/schedules/s-1':true}]);assert.equal(draft.revision,0);assert.equal(f.paint.length,0);
+});
+test('linked schedule creation rejects a known ID collision and a retired acknowledgement',async()=>{
+  const draft={...schedule,revision:0,createdBy:'Alice',relatedTaskId:'t-1'};
+  const f=fixture({...draft,revision:1});assert.equal((await f.s(draft,{create:true})).ok,false);assert.equal(f.atomic.length,0);assert.equal(f.writes.length,0);
+  const retired=fixture(null,{after:true});assert.equal((await retired.s(draft,{create:true})).error,'write-not-available');assert.equal(retired.atomic.length,1);assert.equal(retired.paint.length,0);
 });
 test('linked schedule creation does not allow unsafe IDs or recurrence identity injection',async()=>{
   const draft={...schedule,revision:0,createdBy:'Alice',relatedTaskId:'t-1'};
   for(const patch of [{relatedTaskId:'bad/path'},{relatedTaskId:'__proto__'},{relatedTaskId:'constructor'},{relatedTaskId:'prototype'},{relatedTaskId:'a'.repeat(129)},{recurrenceSeriesId:'series'},{recurrenceDate:'2026-12-12'}]){
-    const f=fixture(null);assert.equal((await f.s({...draft,...patch},{create:true})).ok,false);assert.equal(f.writes.length,0);
+    const f=fixture(null);assert.equal((await f.s({...draft,...patch},{create:true})).ok,false);assert.equal(f.writes.length,0);assert.equal(f.atomic.length,0);
   }
 });

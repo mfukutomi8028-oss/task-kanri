@@ -19,10 +19,10 @@ function fixture(extra={}){
  return {calls,save,close:()=>{live=false;},fail:()=>{fail=true;},retire:()=>{retire=true;}};
 }
 test('new task, schedule link and explicit start are one exact atomic update',async()=>{
- const f=fixture();assert.deepEqual(plain(await f.save()),{committed:true,affectedPaths:[taskPath,startPath,schedulePath]});assert.deepEqual(f.calls,[{target:'root',patch:{[taskPath]:task,[startPath]:{date:'2026-12-16',revision:1,updatedBy:'Alice',updatedAt:200},[schedulePath]:linked}}]);
+ const f=fixture();assert.deepEqual(plain(await f.save()),{committed:true,affectedPaths:[taskPath,startPath,schedulePath,'rooms/room-a/taskRefsV1/task-new/schedules/schedule-a']});assert.deepEqual(f.calls,[{target:'root',patch:{[taskPath]:task,[startPath]:{date:'2026-12-16',revision:1,updatedBy:'Alice',updatedAt:200},[schedulePath]:linked,'rooms/room-a/taskRefsV1/task-new/schedules/schedule-a':true}}]);
 });
 test('blank start links task and schedule without materializing a date',async()=>{
- const f=fixture({date:''});assert.deepEqual(plain(await f.save()),{committed:true,affectedPaths:[taskPath,schedulePath]});assert.deepEqual(f.calls,[{target:'root',patch:{[taskPath]:task,[schedulePath]:linked}}]);
+ const f=fixture({date:''});assert.deepEqual(plain(await f.save()),{committed:true,affectedPaths:[taskPath,schedulePath,'rooms/room-a/taskRefsV1/task-new/schedules/schedule-a']});assert.deepEqual(f.calls,[{target:'root',patch:{[taskPath]:task,[schedulePath]:linked,'rooms/room-a/taskRefsV1/task-new/schedules/schedule-a':true}}]);
 });
 test('stale, already linked, malformed or absent source is rejected before any write',async()=>{
  for(const scheduleLink of [{currentSchedule:schedule,expectedRevision:3},{currentSchedule:{...schedule,relatedTaskId:'existing'},expectedRevision:4},{currentSchedule:{...schedule,revision:0},expectedRevision:0},{currentSchedule:{...schedule,id:'bad/key'},expectedRevision:4},{currentSchedule:{...schedule,endAt:schedule.startAt},expectedRevision:4},{currentSchedule:null,expectedRevision:4},null]){

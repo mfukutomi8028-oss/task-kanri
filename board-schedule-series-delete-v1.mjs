@@ -1,7 +1,7 @@
 // Scoped series deletion for immutable new or migrated series inventories.
 // The caller must use the canonical recurrence selection and semantic check;
 // Rules must independently prove the complete confirmed revision witness.
-import {FORMAL_SCHEDULE_SERIES_PREFIX} from './board-schedule-batch-v1.mjs';
+import {FORMAL_SCHEDULE_SERIES_PREFIX,scheduleTaskRefPatch} from './board-schedule-batch-v1.mjs';
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
 const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
 const scheduleId=v=>safeId(v)&&!v.startsWith(FORMAL_SCHEDULE_SERIES_PREFIX);
@@ -41,6 +41,7 @@ export async function commitFormalScheduleSeriesDelete({scope,roomId,selection,d
  for(const m of targets){
   patch[room+'schedules/'+m.id]=null;
   patch[room+'scheduleDeletionV1/'+m.id]={scheduleRevision:m.revision,deletedBy:scope.displayName,deletedAt:now,seriesDeleteId:selectedId};
+  Object.assign(patch,scheduleTaskRefPatch(roomId,m.id,currentSchedules[m.id].relatedTaskId??'',''));
  }
  patch[room+'scheduleSeriesDeleteV1/'+selectedId]={seriesId,actorUid:scope.uid,mode:deleteScope,deletedAt:now,revisions};
  const {ref,update}=firebaseModules??{};

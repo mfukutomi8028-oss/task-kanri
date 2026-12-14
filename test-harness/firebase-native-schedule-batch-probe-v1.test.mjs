@@ -24,7 +24,7 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
   const who=(uid,claims={email_verified:true,firebase:{sign_in_provider:'password'}})=>env.authenticatedContext(uid,claims).database();
   const alice=who('alice');
   const write=(db,p)=>update(ref(db),p);
-  const reset=async({src=source,existing=null,fence=null}={})=>admin(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),viewer:member('Alice','viewer'),revoked:member('Alice','editor',false)},'room-b':{other:member('Alice','editor')}},rooms:{'room-a':{tasks:{'task-a':task},schedules:{...(src?{source:src}:{}),...(existing?{b:existing}:{})},...(fence?{scheduleDeletionV1:{b:fence}}:{})},'room-b':{schedules:{source}}}}));
+  const reset=async({src=source,existing=null,fence=null}={})=>admin(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),viewer:member('Alice','viewer'),revoked:member('Alice','editor',false)},'room-b':{other:member('Alice','editor')}},rooms:{'room-a':{tasks:{'task-a':task},schedules:{...(src?{source:src}:{}),...(existing?{b:existing}:{})},...((src||existing)?{taskRefsV1:{'task-a':{schedules:{...(src?{source:true}:{}),...(existing?{b:true}:{})}}}}:{}),...(fence?{scheduleDeletionV1:{b:fence}}:{})},'room-b':{schedules:{source}}}}));
   const verify=async(expected={})=>admin(async db=>{
    for(const [p,v] of [[sourcePath,source],[aPath,null],[bPath,null],[cPath,null],[batchPath,null],...[...Object.entries(expected)].filter(([p])=>![sourcePath,aPath,bPath,cPath,batchPath].includes(p))])assert.deepEqual((await get(ref(db,p))).val(),Object.hasOwn(expected,p)?expected[p]:v,p);
    assert.deepEqual((await get(ref(db,path+'tasks/task-a'))).val(),task);
@@ -33,7 +33,7 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
   await t.test('existing source copy creates every declared occurrence and leaves source and task untouched',async()=>{
    await reset();
    const committed=await assertSucceeds(commitFormalScheduleBatch({scope,roomId:scope.roomId,source,sourceIsDraft:false,items:[item(source,'a','2026-12-14'),item(source,'b','2026-12-15')],db:alice,available:()=>true,firebaseModules:{ref,update}}));
-   assert.deepEqual(committed,{committed:true,createdIds:['a','b'],affectedPaths:[aPath,bPath,batchPath]});await verify(patch);
+   assert.deepEqual(committed,{committed:true,createdIds:['a','b'],affectedPaths:[aPath,bPath,batchPath,path+'taskRefsV1/task-a/schedules/a',path+'taskRefsV1/task-a/schedules/b']});await verify(patch);
    assert.deepEqual((await assertSucceeds(get(ref(alice,batchPath)))).val(),patch[batchPath]);await assertFails(get(ref(alice,path+'scheduleBatchV1')));
   });
   await t.test('new form batch and independent single copy are supported',async()=>{
@@ -65,7 +65,7 @@ test('schedule batch receipt proof against derived candidate Rules',{timeout:120
    const targets=Array.from({length:200},(_,i)=>item(source,'target-'+i,new Date(Date.UTC(2027,0,1+i)).toISOString().slice(0,10)));
    const allowed=plan(source,false,targets),receipt=allowed[batchPath];
    const extra={...item(source,'target-200','2027-07-20'),revision:1};
-   const denied={...allowed,[path+'schedules/'+extra.id]:extra,[batchPath]:{...receipt,items:{...receipt.items,[extra.id]:{slot:'s200',date:extra.recurrenceDate}},slots:{...receipt.slots,s200:extra.id},days:{...receipt.days,[extra.recurrenceDate]:extra.id}}};
+   const denied={...allowed,[path+'schedules/'+extra.id]:extra,[path+'taskRefsV1/task-a/schedules/'+extra.id]:true,[batchPath]:{...receipt,items:{...receipt.items,[extra.id]:{slot:'s200',date:extra.recurrenceDate}},slots:{...receipt.slots,s200:extra.id},days:{...receipt.days,[extra.recurrenceDate]:extra.id}}};
    await reset();await assertFails(write(alice,denied));
    await admin(async db=>{assert.deepEqual((await get(ref(db,path+'schedules'))).val(),{source});assert.equal((await get(ref(db,batchPath))).exists(),false);});
    await assertSucceeds(write(alice,allowed));

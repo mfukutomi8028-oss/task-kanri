@@ -13,8 +13,8 @@ function fixture(extra={}){
   return {args,calls,save,close:()=>{live=false;},fail:()=>{fail=true;},retire:()=>{retire=true;}};
 }
 test('single schedule deletion writes only its null and immutable revision fence in one update',async()=>{
-  const f=fixture();assert.deepEqual(await f.save(),{committed:true,affectedPaths:[schedulePath,fencePath]});
-  assert.deepEqual(f.calls,[{target:'root',patch:{[schedulePath]:null,[fencePath]:fence}}]);assert.deepEqual(f.args.currentSchedule,schedule);
+  const f=fixture();assert.deepEqual(await f.save(),{committed:true,affectedPaths:[schedulePath,fencePath,'rooms/room-a/taskRefsV1/t-1/schedules/s-1']});
+  assert.deepEqual(f.calls,[{target:'root',patch:{[schedulePath]:null,[fencePath]:fence,'rooms/room-a/taskRefsV1/t-1/schedules/s-1':null}}]);assert.deepEqual(f.args.currentSchedule,schedule);
 });
 test('unlinked and legacy absent series fields permit the same narrow deletion',async()=>{
   const raw={...schedule,relatedTaskId:''};delete raw.recurrenceSeriesId;delete raw.recurrenceDate;

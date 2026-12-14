@@ -14,7 +14,7 @@ import {
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
-import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch } from './board-schedule-batch-v1.mjs';
+import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, planTodoPromotionRecords, planScopedTodoPromotion, todoDataSignature } from './todo-sync-v136.js';
@@ -1870,6 +1870,20 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       if (scheduleLink !== undefined) throw new Error('write-not-available');
       // No start-date change. The ordinary task CAS remains authoritative;
       // any concurrent formal start edit also advances the task revision.
+    }
+    // A linked independent creation must commit the record and backlink together.
+    // An existing record edit still uses the exact leaf CAS; no extra read.
+    if (collection === 'schedules' && create) {
+      const next = prepare(null);
+      if (next.relatedTaskId) {
+        const raw = state.deleteBaseRoot.schedules || {};
+        if (Object.hasOwn(raw, id)) throw new Error('revision-or-relation-mismatch');
+        const patch = { [path]: next, ...scheduleTaskRefPatch(ROOM_ID, id, '', next.relatedTaskId) };
+        if (!available()) throw new Error('write-not-available');
+        await update(ref(db), patch);
+        if (!available()) throw new Error('write-not-available');
+        return { committed: true, affectedPaths: Object.keys(patch), mutationKind: collection };
+      }
     }
     let failure = 'transaction-aborted-or-invariant-failure';
     const result = await runTransaction(ref(db, path), current => {

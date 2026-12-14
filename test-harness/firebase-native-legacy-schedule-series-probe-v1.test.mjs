@@ -19,6 +19,7 @@ function fixture(){
  const plan=planLegacyScheduleSeries(room);assert.equal(plan.status,'CLEAR');room.scheduleLegacySeriesV1=plan.manifests;
  const batch=planFormalScheduleBatch({scope,source,sourceIsDraft:false,items:[item('n1','2026-12-18',native,0),item('n2','2026-12-19',native,0)]});assert.equal(batch.ok,true);
  room.scheduleBatchV1={[native]:batch.patch[base+'scheduleBatchV1/'+native]};room.schedules.n1=batch.patch[base+'schedules/n1'];room.schedules.n2=batch.patch[base+'schedules/n2'];
+ room.taskRefsV1={'task-a':{schedules:Object.fromEntries(Object.keys(room.schedules).map(id=>[id,true]))}};
  return room;
 }
 const member=(role,approved=true)=>({displayName:'Alice',role,approved});
@@ -28,7 +29,7 @@ function expected(room,id,mode,targets,now=40){
  const next=structuredClone(room),series=room.schedules[id].recurrenceSeriesId,receipt=room.scheduleLegacySeriesV1[series];
  const revisions=Object.fromEntries(Array.from({length:200},(_,i)=>['s'+i,room.schedules[receipt.slots['s'+i]]?.revision??0]));
  (next.scheduleSeriesDeleteV1??={})[id]={seriesId:series,actorUid:'alice',mode,deletedAt:now,revisions};
- for(const target of targets){(next.scheduleDeletionV1??={})[target]={scheduleRevision:room.schedules[target].revision,deletedBy:'Alice',deletedAt:now,seriesDeleteId:id};delete next.schedules[target];}
+ for(const target of targets){(next.scheduleDeletionV1??={})[target]={scheduleRevision:room.schedules[target].revision,deletedBy:'Alice',deletedAt:now,seriesDeleteId:id};delete next.schedules[target];delete next.taskRefsV1['task-a'].schedules[target];}
  return next;
 }
 test('legacy series membership and exact receipt reads',{timeout:120000},async t=>{

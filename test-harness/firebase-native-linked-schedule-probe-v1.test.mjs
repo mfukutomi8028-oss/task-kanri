@@ -14,7 +14,7 @@ const path='rooms/room-a/',taskPath=path+'tasks/task-a',series='native-batch-v1-
 const task={id:'task-a',title:'Synthetic task',description:'',assignee:'Alice',status:'Open',priority:'\u4e2d',category:'IT',requester:'',dueDate:'',dueTime:'',recurrence:'none',recurrenceRule:{interval:1,weekdays:[1],nth:'1',weekday:1,monthDay:1,anchorDate:'',occurrenceDate:'',seriesId:'',endMode:'count',count:4,endDate:'',generatedCount:0},pinned:false,createdBy:'Alice',updatedBy:'Alice',revision:1,createdAt:200,updatedAt:200,completedAt:0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:'',recurringParentId:'',operationId:''};
 const draft={id:'draft',title:'Meeting',startAt:'2026-12-14T01:00:00.000Z',endAt:'2026-12-14T02:00:00.000Z',assignee:'Alice',category:'IT',location:'Office',memo:'Keep',relatedTaskId:'task-a',revision:0};
 const row=(id,day,seriesId='')=>({...draft,id,startAt:day+'T01:00:00.000Z',endAt:day+'T02:00:00.000Z',relatedTaskId:'task-a',recurrenceSeriesId:seriesId,recurrenceDate:seriesId?day:'',createdBy:'Alice',updatedBy:'Alice',createdAt:30,updatedAt:30,revision:1});
-const singlePath=path+'schedules/one',single={[singlePath]:row('one','2026-12-14')};
+const singlePath=path+'schedules/one',single={[singlePath]:row('one','2026-12-14'),[path+'taskRefsV1/task-a/schedules/one']:true};
 const aPath=path+'schedules/a',bPath=path+'schedules/b';
 // Use the actual planner and writer for allowed operations, and crafted SDK patches for denials.
 const items=[row('a','2026-12-14',series),row('b','2026-12-15',series)].map(r=>({...r,revision:0}));

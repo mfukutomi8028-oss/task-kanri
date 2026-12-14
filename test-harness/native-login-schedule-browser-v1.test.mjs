@@ -29,7 +29,7 @@ async function runScheduleIntegration({linkedOnly=false}={}){
   const task={id:'demo-task',title:'Synthetic task',assignee:name,status:'\u672a\u7740\u624b',priority:'\u4e2d',category:'IT',revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name};
   const schedules={source,'legacy-a':legacyA,'legacy-b':legacyB};
   const inventory=planLegacyScheduleSeries({meta:{users:[name]},schedules});assert.equal(inventory.status,'CLEAR');
-  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks:{'demo-task':task},schedules,scheduleLegacySeriesV1:inventory.manifests}});
+  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks:{'demo-task':task},schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1:{'demo-task':{schedules:{source:true}}}}});
   seeded=true;
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'}),page=await context.newPage(),unexpected=[];
@@ -109,7 +109,9 @@ async function runScheduleIntegration({linkedOnly=false}={}){
    for(const [id,record] of Object.entries(schedules))assert.deepEqual(final[id],record);
    assert.equal(Object.keys(final).length,Object.keys(schedules).length+6);
    assert.deepEqual((await db.ref(room+'/tasks/demo-task').get()).val(),task);
-   assert.deepEqual(unexpected,[]);console.log('Classic and Origin linked single and batch creation verified');
+   const expectedRefs={'demo-task':{schedules:Object.fromEntries(Object.entries(final).filter(([,r])=>r.relatedTaskId==='demo-task').map(([id])=>[id,true]))}};
+   assert.deepEqual((await db.ref(room+'/taskRefsV1').get()).val(),expectedRefs);
+   assert.deepEqual(unexpected,[]);console.log('Classic and Origin linked single and batch creation and backlinks verified');
    return;
   }
   // Actual Classic dialog: copy today's linked source to two different dates.

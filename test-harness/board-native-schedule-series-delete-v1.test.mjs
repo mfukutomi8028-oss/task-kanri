@@ -16,8 +16,8 @@ function fixture(){
 const run=f=>writer.commitFormalScheduleSeriesDelete(f);
 for(const [deleteScope,ids] of [['one',['b']],['following',['b','c']],['all',['a','b','c']]])test('scope '+deleteScope+' deletes only its confirmed leaves and creates revision fences',async()=>{
  const f=fixture();f.deleteScope=deleteScope;const original=structuredClone(f.currentSchedules);const result=await run(f);const patch=f.calls[0],op=base+'scheduleSeriesDeleteV1/b';
- assert.equal(f.calls.length,1);assert.deepEqual(result.deletedIds,ids);assert.deepEqual(Object.keys(patch).sort(),[op,...ids.flatMap(id=>[base+'schedules/'+id,base+'scheduleDeletionV1/'+id])].sort());
- for(const id of ids){assert.equal(patch[base+'schedules/'+id],null);assert.deepEqual(patch[base+'scheduleDeletionV1/'+id],{scheduleRevision:original[id].revision,deletedBy:'Alice',deletedAt:40,seriesDeleteId:'b'});}
+ assert.equal(f.calls.length,1);assert.deepEqual(result.deletedIds,ids);assert.deepEqual(Object.keys(patch).sort(),[op,...ids.flatMap(id=>[base+'schedules/'+id,base+'scheduleDeletionV1/'+id,base+'taskRefsV1/task-a/schedules/'+id])].sort());
+ for(const id of ids){assert.equal(patch[base+'schedules/'+id],null);assert.equal(patch[base+'taskRefsV1/task-a/schedules/'+id],null);assert.deepEqual(patch[base+'scheduleDeletionV1/'+id],{scheduleRevision:original[id].revision,deletedBy:'Alice',deletedAt:40,seriesDeleteId:'b'});}
  assert.deepEqual(patch[op],{seriesId,actorUid:'alice',mode:deleteScope,deletedAt:40,revisions:Object.fromEntries(Array.from({length:200},(_,i)=>['s'+i,[2,3,4][i]??0]))});
  assert.deepEqual(f.currentSchedules,original);assert.equal(result.committed,true);
 });

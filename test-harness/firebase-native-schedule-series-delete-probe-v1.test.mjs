@@ -16,22 +16,24 @@ const item=(id,date)=>({...source,id,startAt:date+'T01:00:00.000Z',endAt:date+'T
 const member=(displayName,role,approved=true)=>({displayName,role,approved});
 function fixture(items=[item('a','2026-12-14'),item('b','2026-12-15'),item('c','2026-12-16')]){
  const plan=planFormalScheduleBatch({scope,source,sourceIsDraft:false,items});assert.equal(plan.ok,true);
- return {tasks:{'task-a':{id:'task-a',title:'Task'}},schedules:{source,other:{...item('other','2026-12-17'),recurrenceSeriesId:'copy-old',revision:1},...Object.fromEntries(items.map((r,i)=>[r.id,{...r,revision:i+2}]))},scheduleBatchV1:{[seriesId]:plan.patch[base+'scheduleBatchV1/'+seriesId]}};
+ return {tasks:{'task-a':{id:'task-a',title:'Task'}},schedules:{source,other:{...item('other','2026-12-17'),recurrenceSeriesId:'copy-old',revision:1},...Object.fromEntries(items.map((r,i)=>[r.id,{...r,revision:i+2}]))},scheduleBatchV1:{[seriesId]:plan.patch[base+'scheduleBatchV1/'+seriesId]},taskRefsV1:{'task-a':{schedules:Object.fromEntries(['source','other',...items.map(r=>r.id)].map(id=>[id,true]))}}};
 }
 const selection=(room,id)=>{const members=Object.values(room.schedules).filter(r=>r.recurrenceSeriesId===seriesId).sort((a,b)=>a.recurrenceDate.localeCompare(b.recurrenceDate));return {kind:'schedule',collection:'schedules',selectedId:id,memberIds:members.map(r=>r.id),fingerprints:Object.fromEntries(members.map(r=>[r.id,{revision:r.revision}]))};};
 const opPath=id=>base+'scheduleSeriesDeleteV1/'+id;
 const rowPath=id=>base+'schedules/'+id;
 const fencePath=id=>base+'scheduleDeletionV1/'+id;
+const edgePath=id=>base+'taskRefsV1/task-a/schedules/'+id;
 function patchFor(room,selectedId,mode,targets,now=40){
  const receipt=room.scheduleBatchV1[seriesId],revisions=Object.fromEntries(Array.from({length:200},(_,i)=>['s'+i,room.schedules[receipt.slots['s'+i]]?.revision??0]));
  const patch={[opPath(selectedId)]:{seriesId,actorUid:'alice',mode,deletedAt:now,revisions}};
- for(const id of targets){patch[rowPath(id)]=null;patch[fencePath(id)]={scheduleRevision:room.schedules[id].revision,deletedBy:'Alice',deletedAt:now,seriesDeleteId:selectedId};}
+ for(const id of targets){patch[rowPath(id)]=null;patch[edgePath(id)]=null;patch[fencePath(id)]={scheduleRevision:room.schedules[id].revision,deletedBy:'Alice',deletedAt:now,seriesDeleteId:selectedId};}
  return patch;
 }
 function after(room,patch){
  const next=structuredClone(room);
  for(const [path,value] of Object.entries(patch)){
-  const [group,id]=path.slice(base.length).split('/');
+  const [group,id,,scheduleId]=path.slice(base.length).split('/');
+  if(group==='taskRefsV1'){delete next.taskRefsV1[id].schedules[scheduleId];continue;}
   if(value===null)delete next[group][id];else (next[group]??={})[id]=value;
  }
  return next;
@@ -75,7 +77,7 @@ test('complete schedule-series deletion witness against candidate Rules',{timeou
   });
   await t.test('ordinary deletion remains available; legacy series without a receipt and forged actor are denied',async()=>{
    const room=fixture();await reset(room);
-   const ordinary={[rowPath('source')]:null,[fencePath('source')]:{scheduleRevision:4,deletedBy:'Alice',deletedAt:40}};
+   const ordinary={[rowPath('source')]:null,[edgePath('source')]:null,[fencePath('source')]:{scheduleRevision:4,deletedBy:'Alice',deletedAt:40}};
    await assertFails(send(alice,{...ordinary,[fencePath('source')]:{...ordinary[fencePath('source')],seriesDeleteId:'b'}}));await verify(room);
    const legacy={[rowPath('other')]:null,[fencePath('other')]:{scheduleRevision:1,deletedBy:'Alice',deletedAt:40}};
    await assertFails(send(alice,legacy));await verify(room);

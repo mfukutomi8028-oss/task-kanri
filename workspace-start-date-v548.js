@@ -65,6 +65,9 @@
       // Copy the raw subscribed record, not its normalized presentation model.
       patch[`rooms/${roomId}/schedules/${source.id}`] = { ...JSON.parse(JSON.stringify(source)),
         relatedTaskId: id, revision: expected + 1, updatedBy: scope.displayName, updatedAt: now };
+      // The new task, source schedule and inverse edge share one SDK update.
+      if (!safeId(roomId)) conflict();
+      patch[`rooms/${roomId}/taskRefsV1/${id}/schedules/${source.id}`] = true;
     }
     const { ref, update } = firebaseModules;
     if (!available()) throw new Error('write-not-available');

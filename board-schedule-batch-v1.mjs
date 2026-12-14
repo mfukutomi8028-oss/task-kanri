@@ -15,6 +15,17 @@ const validDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&validIso(v
 const sameFields=['title','assignee','category','location','memo','relatedTaskId'];
 const fail=error=>({ok:false,error});
 
+// Build only the changed inverse relationship leaves. No read or cache.
+// The caller includes them in the same atomic update as the schedule.
+export function scheduleTaskRefPatch(roomId,scheduleId,previousTaskId,nextTaskId){
+ if(!safeRoom(roomId)||!safeScheduleId(scheduleId)||[previousTaskId,nextTaskId].some(v=>v!==''&&!safeId(v)))throw Error('invalid-input');
+ const patch={};if(previousTaskId===nextTaskId)return patch;
+ const edge=id=>'rooms/'+roomId+'/taskRefsV1/'+id+'/schedules/'+scheduleId;
+ if(previousTaskId)patch[edge(previousTaskId)]=null;
+ if(nextTaskId)patch[edge(nextTaskId)]=true;
+ return patch;
+}
+
 export function planFormalScheduleBatch({scope,source,sourceIsDraft,items}={}){
  if(scope?.status!=='bound'||!['editor','admin'].includes(scope.role)||!safeRoom(scope.roomId)||!safeId(scope.uid)||!safeName(scope.displayName))return fail('forbidden');
  if(typeof sourceIsDraft!=='boolean'||!safeScheduleId(source?.id)||!nonnegative(source.revision)||sourceIsDraft!==(source.revision===0)||!validIso(source.startAt)||!validIso(source.endAt)||source.startAt>=source.endAt||sameFields.some(key=>typeof source[key]!=='string')||(source.relatedTaskId!==''&&!safeId(source.relatedTaskId)))return fail('invalid-source');
@@ -32,6 +43,7 @@ export function planFormalScheduleBatch({scope,source,sourceIsDraft,items}={}){
  const receipt={actorUid:scope.uid,sourceId:sourceIsDraft?'':source.id,sourceRevision:source.revision,seriesId,firstId:createdIds[0],secondId:createdIds[1]||'',items:Object.fromEntries(records.map((item,i)=>[item.id,{slot:'s'+i,date:item.recurrenceDate}])),slots:Object.fromEntries(records.map((item,i)=>['s'+i,item.id])),days:Object.fromEntries(records.map(item=>[item.recurrenceDate||'single',item.id]))};
  const patch=Object.fromEntries(records.map(item=>[room+'schedules/'+item.id,item]));
  patch[room+'scheduleBatchV1/'+batchId]=receipt;
+ for(const item of records)Object.assign(patch,scheduleTaskRefPatch(scope.roomId,item.id,'',item.relatedTaskId));
  return {ok:true,patch,createdIds,batchId};
 }
 
