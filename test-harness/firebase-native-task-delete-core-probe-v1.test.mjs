@@ -501,3 +501,37 @@ test('recurring successor preserves the committed count and refuses count or dat
  await reset(initial);
  await deny(alice,{[rootPath+'tasks/'+parent.id]:{...parent,revision:3,updatedBy:'Alice',recurrenceRule:{...parent.recurrenceRule,generatedCount:1}}},'ordinary counter edit');
 }));
+
+test('recurring successor saves a changed start date in the same authorized update',async()=>withRules(async({alice,reset,snapshot})=>{
+ const {commitFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ for(const currentStart of [null,{date:'2026-12-10',revision:2,updatedAt:20,updatedBy:'Bob'}]){
+  const {initial,parent}=successorFixture(),room=initial.rooms['room-a'];
+  if(currentStart)room.taskStarts[parent.id]=currentStart;
+  await reset(initial);
+  const intent=successorIntent(parent,'2026-12-21');
+  const result=await commitFormalRecurringCompletion({...intent,db:alice,available:()=>true,firebaseModules:{ref,update},
+   startChange:{currentStart,expectedRevision:currentStart?.revision??0,date:'2026-12-11',now}});
+  assert.equal(result.committed,true);
+  assert.equal(result.affectedPaths.length,6);
+  const expected=structuredClone(initial);
+  applyExpectedSuccessor(expected,intent);
+  expected.rooms['room-a'].taskStarts[parent.id]={date:'2026-12-11',revision:(currentStart?.revision??0)+1,updatedAt:now,updatedBy:'Alice'};
+  assert.deepEqual(await snapshot(),expected);
+ }
+}));
+
+test('recurring successor start-date conflict rejects the entire update',async()=>withRules(async({alice,reset,deny})=>{
+ const {initial,parent}=successorFixture(),intent=successorIntent(parent,'2026-12-21');
+ initial.rooms['room-a'].taskStarts[parent.id]={date:'2026-12-10',revision:2,updatedAt:20,updatedBy:'Bob'};
+ const start=rootPath+'taskStarts/'+parent.id;
+ const patch={...successorPatch(intent),[start]:{date:'2026-12-11',revision:3,updatedAt:now,updatedBy:'Alice'}};
+ await reset(initial);
+ await deny(alice,{[start]:patch[start]},'start without task revision');
+ await deny(alice,{...patch,[start]:{...patch[start],date:'2026-12-15'}},'start after due');
+ for(const path of Object.keys(successorPatch(intent))){
+  const partial={...patch};delete partial[path];await deny(alice,partial,'missing '+path);
+ }
+ const changed=structuredClone(initial);
+ changed.rooms['room-a'].taskStarts[parent.id].revision++;
+ await reset(changed);await deny(alice,patch,'stale start revision');
+}));

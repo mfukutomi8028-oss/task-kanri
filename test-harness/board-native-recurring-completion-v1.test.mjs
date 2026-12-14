@@ -51,3 +51,80 @@ test('writer submits one atomic patch, never retries, and reports only an active
  active=true;await assert.rejects(recurring.commitFormalRecurringCompletion({...args,firebaseModules:{...api,update:async(path,patch)=>{writes.push(patch);throw Error('permission-denied');}}}),/permission-denied/);assert.equal(writes.length,2);
  await assert.rejects(recurring.commitFormalRecurringCompletion({...args,firebaseModules:{...api,update:async(path,patch)=>{writes.push(patch);active=false;}}}),/write-not-available/);assert.equal(writes.length,3);
 });
+
+test('recurring completion start change joins the two tasks and three edges in one update',async()=>{
+ const input=fixture(),currentStart={date:'2026-12-10',revision:2,updatedAt:20,updatedBy:'Bob'};
+ const startChange={currentStart,expectedRevision:2,date:'2026-12-11',now};
+ const result=plan({...input,startChange});
+ assert.equal(result.ok,true,JSON.stringify(result));
+ const want={...expected(input),[room+'taskStarts/root']:{date:'2026-12-11',revision:3,updatedAt:now,updatedBy:'Alice'}};
+ assert.deepEqual(result.patch,want);
+ const writes=[];
+ const committed=await recurring.commitFormalRecurringCompletion({...input,startChange,db:{},available:()=>true,firebaseModules:{ref:()=>'',update:async(path,patch)=>writes.push(patch)}});
+ assert.equal(committed.committed,true);assert.deepEqual(writes,[want]);
+});
+test('recurring completion start change preserves existing and inferred dates when unchanged',()=>{
+ for(const [input,currentStart,expectedRevision,date] of [[fixture(),{date:'2026-12-10',revision:2},2,'2026-12-10'],[fixture({descendant:true}),null,0,'2026-12-14'],[fixture(),null,0,'']]){
+  const result=plan({...input,startChange:{currentStart,expectedRevision,date,now}});
+  assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(result.patch,expected(input));
+ }
+ const input=fixture(),result=plan({...input,startChange:{currentStart:null,expectedRevision:0,date:'2026-12-10',now}});
+ assert.equal(result.ok,true);assert.deepEqual(result.patch[room+'taskStarts/root'],{date:'2026-12-10',revision:1,updatedAt:now,updatedBy:'Alice'});
+});
+test('recurring completion start change rejects stale revisions and invalid dates before writing',async()=>{
+ const input=fixture(),base={date:'2026-12-10',revision:2},writes=[];
+ for(const startChange of [null,{currentStart:base,expectedRevision:1,date:'2026-12-11',now},{currentStart:null,expectedRevision:1,date:'2026-12-11',now},{currentStart:base,expectedRevision:2,date:'2026-12-15',now},{currentStart:base,expectedRevision:2,date:'2026-02-30',now},{currentStart:base,expectedRevision:2,date:'2026-12-11',now:0},{currentStart:{date:'bad',revision:2},expectedRevision:2,date:'2026-12-11',now}]){
+  assert.equal(plan({...input,startChange}).ok,false);
+  await assert.rejects(recurring.commitFormalRecurringCompletion({...input,startChange,db:{},available:()=>true,firebaseModules:{ref:()=>'',update:async(path,patch)=>writes.push(patch)}}));
+ }
+ assert.deepEqual(writes,[]);
+});
+
+// Exercise the formal branch of the existing shared Classic/Origin caller.
+// The calendar engine is represented by a previously computed two-record plan;
+// the new writer and its validation/patch logic execute without substitutes.
+import {readFileSync} from 'node:fs';
+function recurringRoute(input=fixture(),options={}){
+ const writes=[],ordinary=[],plans=[];const db={};const state={db,connectionMode:'remote-online',collectionState:{tasks:'ready',formalWrites:options.ready===false?'blocked':'ready'},deleteBaseRoot:{tasks:{[input.currentParent.id]:input.currentParent}}};
+ if(options.remoteRevision)state.deleteBaseRoot.tasks[input.currentParent.id]={...input.currentParent,revision:options.remoteRevision};
+ if(options.existingChild)state.deleteBaseRoot.tasks[input.child.id]=input.child;
+ const currentStart={date:'2026-12-10',revision:2,updatedAt:20,updatedBy:'Bob'};
+ const dependencies={accountScope:input.scope,ROOM_ID:input.roomId,state,isolatedFormalWritePreview:options.preview!==false,boardScopeCurrent:()=>options.current!==false,
+  isCompletedStatus:status=>status==='\u5b8c\u4e86',
+  window:{WorkBoardOriginStartBridge:{readFormalBase:()=>options.missingStart?null:{record:currentStart,revision:2,date:currentStart.date}}},
+  applyTaskDraft:(records,base,intent)=>{
+   plans.push(records);const p=records[base.id];assert.equal(p.id,base.id);
+   if(options.ended)return {records:{[base.id]:{...input.completedParent,nextRecurringTaskId:'',recurrenceRule:{...input.currentParent.recurrenceRule}}},recurring:null};
+   return {records:{[base.id]:input.completedParent,[input.child.id]:input.child},recurring:{id:input.child.id}};
+  },
+  executeWrite:async(kind,id,writer)=>{try{return {ok:true,...await writer()};}catch(error){return {ok:false,error:error.message};}},
+  transactionRecord:async(collection,id,revision,prepare,opts)=>{ordinary.push({collection,id,revision,opts});return {committed:true,record:prepare(state.deleteBaseRoot.tasks[id])};},
+  commitFormalRecurringCompletion:recurring.commitFormalRecurringCompletion,
+  ref:target=>{assert.equal(target,db);return '';},update:async(path,patch)=>{writes.push(structuredClone(patch));if(options.reject)throw Error('permission-denied');}
+ };
+ const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
+ const first=source.indexOf('async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {'),last=source.indexOf('\n  return executeWrite(kind, original.id, async () => {',first);
+ assert.ok(first>=0&&last>first);
+ const fn=new Function(...Object.keys(dependencies),source.slice(first,last)+'\nthrow Error("unexpected legacy branch");\n}\nreturn commitTaskDraft;')(...Object.values(dependencies));
+ return {writes,ordinary,plans,run:(kind='task-status',startIntent)=>fn(kind,input.currentParent,input.completedParent,{startIntent})};
+}
+test('recurring completion route uses the shared writer for status and form changes',async()=>{
+ for(const [kind,startIntent] of [['task-status',undefined],['task-form',{date:'2026-12-11',revision:2}]]){
+  const input=fixture(),r=recurringRoute(input),result=await r.run(kind,startIntent);
+  assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.committed,true);assert.equal(r.ordinary.length,0);assert.equal(r.writes.length,1);
+  const patch=r.writes[0],want=expected(input);
+  if(startIntent){const row=patch[room+'taskStarts/root'];assert.equal(row.date,startIntent.date);assert.equal(row.revision,3);assert.equal(row.updatedBy,'Alice');assert.ok(Number.isSafeInteger(row.updatedAt)&&row.updatedAt>0);want[room+'taskStarts/root']=row;}
+  assert.deepEqual(patch,want);
+ }
+});
+test('recurring completion route refuses stale or unavailable commands without partial writes',async()=>{
+ for(const options of [{preview:false},{ready:false},{current:false},{remoteRevision:3},{existingChild:true},{missingStart:true},{reject:true}]){
+  const r=recurringRoute(fixture(),options),result=await r.run('task-form',{date:'2026-12-11',revision:2});
+  assert.equal(result.ok,false,JSON.stringify(options));assert.equal(r.writes.length,options.reject?1:0);
+  if(options.preview===false)assert.equal(r.ordinary.length,1);else assert.equal(r.ordinary.length,0);
+ }
+});
+test('recurring completion route keeps ended series on the ordinary task writer',async()=>{
+ const r=recurringRoute(fixture(),{ended:true}),result=await r.run();
+ assert.equal(result.ok,true);assert.deepEqual(r.writes,[]);assert.equal(r.ordinary.length,1);assert.equal(result.record.nextRecurringTaskId,'');
+});

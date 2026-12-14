@@ -17,7 +17,7 @@ const relation=(row,key)=>row[key]??'';
 const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':record(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
 const fail=error=>({ok:false,error});
 
-export function planFormalRecurringCompletion({scope,roomId,currentParent,completedParent,child}={}){
+export function planFormalRecurringCompletion({scope,roomId,currentParent,completedParent,child,startChange}={}){
  if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
  const p=currentParent,n=completedParent,c=child;
  if(![p,n,c].every(record)||!safeId(p.id)||n.id!==p.id||!safeId(c.id)||c.id===p.id||!positive(p.revision)||p.revision===Number.MAX_SAFE_INTEGER||n.revision!==p.revision+1||c.revision!==1)return fail('revision-or-relation-mismatch');
@@ -53,6 +53,18 @@ export function planFormalRecurringCompletion({scope,roomId,currentParent,comple
   [edge(p.id,c.id,'recurringParentId')]:true,
   [edge(series,c.id,'recurrenceSeriesId')]:true
  };
+ // A form may also change the parent's start date. Capture its independent
+ // revision from the existing start-date owner; never write an inferred date.
+ if(startChange!==undefined){
+  if(!record(startChange))return fail('invalid-input');
+  const {currentStart,expectedRevision,date:nextStart,now}=startChange;
+  if(!integer(expectedRevision)||expectedRevision===Number.MAX_SAFE_INTEGER||!positive(now)||
+   (currentStart===null?expectedRevision!==0:!record(currentStart)||!positive(currentStart.revision)||currentStart.revision!==expectedRevision))return fail('revision-or-relation-mismatch');
+  const previousStart=currentStart===null?(p.recurringParentId?(pr.occurrenceDate??''):''):currentStart.date;
+  const due=n.dueDate??'';
+  if(![previousStart,nextStart,due].every(value=>value===''||date(value))||(nextStart&&due&&nextStart>due))return fail('invalid-input');
+  if(nextStart!==previousStart)patch[prefix+'taskStarts/'+p.id]={date:nextStart,revision:expectedRevision+1,updatedAt:now,updatedBy:scope.displayName};
+ }
  return {ok:true,createdId:c.id,patch};
 }
 

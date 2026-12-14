@@ -15,6 +15,7 @@ import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
 import { commitFormalTaskDelete, commitFormalTaskBulkDelete } from './board-task-delete-v1.mjs';
+import { commitFormalRecurringCompletion } from './board-recurring-task-v1.mjs';
 import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
@@ -11221,13 +11222,44 @@ async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {
     const base = JSON.parse(JSON.stringify(original));
     const intent = JSON.parse(JSON.stringify(draft));
     const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
-    return executeWrite(kind, base.id, () => transactionRecord('tasks', base.id, base.revision, current => {
-      const planned = applyTaskDraft({ [base.id]: current }, base, intent);
-      // A recurring completion that produces a child needs a separate atomic
-      // multi-record command. Never save the parent alone in that case.
-      if (planned.recurring) throw new Error('write-not-available');
-      return planned.records[base.id];
-    }, { startIntent: start }));
+    return executeWrite(kind, base.id, async () => {
+      // Keep this new route within the existing isolated demo write boundary.
+      // Ordinary edits and ended series still use the established leaf CAS.
+      if (isolatedFormalWritePreview && base.recurrence && base.recurrence !== 'none'
+        && !base.nextRecurringTaskId && !isCompletedStatus(base.status) && isCompletedStatus(intent.status)) {
+        const db = state.db;
+        const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+          && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+          && state.collectionState.tasks === 'ready';
+        if (!available()) throw new Error('write-not-available');
+        const records = state.deleteBaseRoot.tasks || {};
+        const current = Object.hasOwn(records, base.id) ? records[base.id] : null;
+        if (!current || current.id !== base.id || current.revision !== base.revision)
+          throw new Error('revision-or-relation-mismatch');
+        const planned = applyTaskDraft({ [base.id]: current }, base, intent);
+        if (planned.recurring) {
+          const childId = planned.recurring.id;
+          if (Object.hasOwn(records, childId)) throw new Error('revision-or-relation-mismatch');
+          let startChange;
+          if (start !== undefined) {
+            const startBase = window.WorkBoardOriginStartBridge?.readFormalBase?.(base.id, accountScope, db, current);
+            if (!start || !startBase) throw new Error('write-not-available');
+            if (startBase.revision !== start.revision) throw new Error('revision-or-relation-mismatch');
+            startChange = { currentStart: startBase.record, expectedRevision: start.revision,
+              date: start.date, now: Date.now() };
+          }
+          return commitFormalRecurringCompletion({ scope: accountScope, roomId: ROOM_ID, db, available,
+            currentParent: current, completedParent: planned.records[base.id], child: planned.records[childId],
+            startChange, firebaseModules: { ref, update } });
+        }
+      }
+      return transactionRecord('tasks', base.id, base.revision, current => {
+        const planned = applyTaskDraft({ [base.id]: current }, base, intent);
+        // Never save the parent alone when a successor must also be committed.
+        if (planned.recurring) throw new Error('write-not-available');
+        return planned.records[base.id];
+      }, { startIntent: start });
+    });
   }
   return executeWrite(kind, original.id, async () => {
     const apply = records => applyTaskDraft(records, original, draft).records;
