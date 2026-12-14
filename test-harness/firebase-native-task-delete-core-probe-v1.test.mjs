@@ -387,3 +387,117 @@ test('recurring root creation preserves existing graph during later ordinary edi
   {[rootPath+'tasks/a']:{...room.tasks.a,recurrence:'weekly',revision:3,updatedBy:'Alice'},[rootSelfEdge('a')]:true}
  ])await deny(alice,invalid);
 }));
+
+function successorFixture(implicit=false){
+ const initial=structuredClone(seed),room=initial.rooms['room-a'],id='series-root';
+ const parent={...recurringRoot(id,implicit?'':id),revision:2};
+ room.tasks[id]=parent;
+ room.taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
+ room.taskRefsV1Meta.initialTaskCount++;
+ room.taskRefsV1Meta.initialLinkedTaskReferences++;
+ return {initial,parent};
+}
+function successorIntent(parent,day){
+ const seriesId=parent.recurrenceRule.seriesId||parent.id,childId='rec-'+seriesId+'-'+day;
+ const completedParent={...structuredClone(parent),status:'\u5b8c\u4e86',revision:parent.revision+1,
+  nextRecurringTaskId:childId,updatedBy:'Alice',updatedAt:now,completedAt:now,
+  recurrenceRule:{...parent.recurrenceRule,generatedCount:parent.recurrenceRule.generatedCount+1}};
+ const child={...structuredClone(completedParent),id:childId,status:'Open',revision:1,
+  recurringParentId:parent.id,operationId:childId,nextRecurringTaskId:'',knowledgeId:'',
+  createdBy:'Alice',createdAt:now,completedAt:0,dueDate:day,
+  recurrenceRule:{...completedParent.recurrenceRule,seriesId,occurrenceDate:day}};
+ return {scope,roomId:scope.roomId,currentParent:parent,completedParent,child};
+}
+function successorPatch(intent){
+ const {currentParent:p,completedParent:n,child:c}=intent;
+ const series=p.recurrenceRule.seriesId||p.id;
+ return {[rootPath+'tasks/'+p.id]:n,[rootPath+'tasks/'+c.id]:c,
+  [rootPath+'taskRefsV1/'+c.id+'/tasks/'+p.id+'/nextRecurringTaskId']:true,
+  [rootPath+'taskRefsV1/'+p.id+'/tasks/'+c.id+'/recurringParentId']:true,
+  [rootPath+'taskRefsV1/'+series+'/tasks/'+c.id+'/recurrenceSeriesId']:true};
+}
+function applyExpectedSuccessor(expected,intent){
+ const room=expected.rooms['room-a'],p=intent.currentParent,n=intent.completedParent,c=intent.child,series=c.recurrenceRule.seriesId;
+ room.tasks[p.id]=n;room.tasks[c.id]=c;
+ room.taskRefsV1[c.id]={tasks:{[p.id]:{nextRecurringTaskId:true}}};
+ room.taskRefsV1[p.id].tasks[c.id]={recurringParentId:true};
+ (room.taskRefsV1[series].tasks[c.id]??={}).recurrenceSeriesId=true;
+}
+
+test('recurring successor commits explicit and implicit roots and the next generation atomically',async()=>withRules(async({alice,reset,snapshot})=>{
+ const {commitFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ const {verifyTaskReferenceIndex}=await import('../task-reference-index-v1.mjs');
+ for(const implicit of [false,true]){
+  const {initial,parent}=successorFixture(implicit);
+  await reset(initial);
+  const expected=structuredClone(initial);
+  let current=parent;
+  for(const day of ['2026-12-21','2026-12-28']){
+   const intent=successorIntent(current,day);
+   const result=await commitFormalRecurringCompletion({...intent,db:alice,available:()=>true,firebaseModules:{ref,update}});
+   assert.equal(result.committed,true);
+   assert.equal(result.createdId,intent.child.id);
+   applyExpectedSuccessor(expected,intent);
+   assert.deepEqual(await snapshot(),expected);
+   assert.equal(verifyTaskReferenceIndex(expected.rooms['room-a']).ok,true);
+   current=intent.child;
+  }
+ }
+}));
+
+test('recurring successor rejects each missing record or inverse edge without partial changes',async()=>withRules(async({alice,reset,deny})=>{
+ const {initial,parent}=successorFixture(),intent=successorIntent(parent,'2026-12-21'),patch=successorPatch(intent);
+ await reset(initial);
+ for(const path of Object.keys(patch)){
+  const partial={...patch};delete partial[path];await deny(alice,partial,'omitted '+path);
+ }
+ for(const path of Object.keys(patch))await deny(alice,{[path]:patch[path]},'single leaf '+path);
+ await deny(alice,{...patch,[rootPath+'taskRefsV1/a/tasks/'+intent.child.id+'/recurrenceSeriesId']:true});
+ await deny(alice,{...patch,[rootPath+'taskRefsV1/a/tasks/'+intent.child.id+'/duplicateOf']:true});
+}));
+
+test('recurring successor refuses forged relationships and counters',async()=>withRules(async({alice,reset,deny})=>{
+ const {initial,parent}=successorFixture(),intent=successorIntent(parent,'2026-12-21'),patch=successorPatch(intent);
+ const p=rootPath+'tasks/'+parent.id,c=rootPath+'tasks/'+intent.child.id;
+ await reset(initial);
+ for(const bad of [
+  {...patch,[p]:{...intent.completedParent,status:'Open'}},
+  {...patch,[c]:{...intent.child,recurringParentId:'a'}},
+  {...patch,[c]:{...intent.child,operationId:'other'}},
+  {...patch,[c]:{...intent.child,recurrenceRule:{...intent.child.recurrenceRule,seriesId:'a'}}},
+  {...patch,[c]:{...intent.child,recurrenceRule:{...intent.child.recurrenceRule,occurrenceDate:'2026-12-20'}}},
+  {...patch,[p]:{...intent.completedParent,recurrenceRule:{...intent.completedParent.recurrenceRule,generatedCount:3}},
+   [c]:{...intent.child,recurrenceRule:{...intent.child.recurrenceRule,generatedCount:3}}},
+  {...patch,[c]:{...intent.child,knowledgeId:'k'}},
+  {...patch,[c]:{...intent.child,completedAt:now}}
+ ])await deny(alice,bad);
+}));
+
+test('recurring successor denies stale, repeated, fenced or unauthorized generation',async()=>withRules(async({alice,reset,write,deny,who})=>{
+ const {initial,parent}=successorFixture(),intent=successorIntent(parent,'2026-12-21'),patch=successorPatch(intent);
+ await reset(initial);
+ for(const uid of ['viewer','revoked','other'])await deny(who(uid),patch);
+ await deny(who('alice',{email_verified:false}),patch);
+ await assertSucceeds(write(patch));await deny(alice,patch,'replay');
+ for(const mutate of [
+  room=>{room.tasks[parent.id].revision++;},
+  room=>{room.tasks[intent.child.id]={...intent.child};},
+  room=>{room.taskDeletionV1={[intent.child.id]:{actorUid:'alice',deletedBy:'Alice',deletedAt:100,taskRevision:1,startRevision:0,knowledgeId:'',knowledgeRevision:0}};},
+  room=>{delete room.taskRefsV1[parent.id];},
+  room=>{room.taskRefsV1Meta.complete=false;}
+ ]){
+  const changed=structuredClone(initial);mutate(changed.rooms['room-a']);await reset(changed);await deny(alice,patch);
+ }
+}));
+
+test('recurring successor preserves the committed count and refuses count or date overflow',async()=>withRules(async({alice,reset,deny})=>{
+ for(const mode of ['count','date']){
+  const {initial,parent}=successorFixture();
+  Object.assign(parent.recurrenceRule,mode==='count'?{endMode:'count',count:1,generatedCount:1}:{endMode:'date',endDate:'2026-12-20'});
+  await reset(initial);
+  await deny(alice,successorPatch(successorIntent(parent,'2026-12-21')),mode);
+ }
+ const {initial,parent}=successorFixture();
+ await reset(initial);
+ await deny(alice,{[rootPath+'tasks/'+parent.id]:{...parent,revision:3,updatedBy:'Alice',recurrenceRule:{...parent.recurrenceRule,generatedCount:1}}},'ordinary counter edit');
+}));
