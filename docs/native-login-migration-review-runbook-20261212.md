@@ -285,3 +285,9 @@ npm run test:native-login:schedule-browser
 既存の --prepare-legacy-series の排他的なローカル出力に taskRecurrenceHistoryV1 を追加する。元の全タスクIDを protected に登録し、version=1、complete=false とする。元データだけでは過去に削除された系列の有無を証明できないため、空のルームも含め complete=true にしない。既に初期化された履歴、参照索引、削除レシートがある場合は新規初期化を拒否する。保護対象IDを含む出力ファイルは従来と同様にローカルで厳重に扱い、ログに出さない。
 
 --preflight は履歴初期化可能性、--verify は元タスク・予定の保持、保護索引の完全一致、復元時の履歴索引の欠落を確認する。CLEAR/MATCH はオフライン照合結果であり、activationReady=false、productionReady=false を維持する。履歴の有無を保証する新規作成時の証明と削除履歴の原子的保全が完成するまでは、complete の手動変更、実データへの投入、本番配備を行わない。旧データの保護は暫定であり、既存利用者の操作を恒久的に制限する最終仕様ではない。
+
+### 新規タスクの履歴証明候補（2026-12-14）
+
+初回移行で予約ID接頭辞 native-task-v1- / rec-native-task-v1- が既存タスクに含まれる場合は中断する。新規ルートは作成時に未生成証明を同じ更新に含め、最初の後続生成で生成済みに進める。旧データは全件保護したまま complete=false とし、グローバルなフラグを手動で true にして旧タスクを許可しない。証明の削除・巻き戻し・ID再利用を認めない候補Rulesを追加したが、Emulatorによる権限実証と画面側の全作成経路への接続は未完了。既存の通常保存・本番設定・移行データに変更を加えない。
+
+次の新規検証コマンドは npm run test:native-login:recurring-history-proof-probe。固定demoプロジェクトのDatabase Emulatorでのみ実行する。従来の root-edit-probe は今回の新しい証明条件を含むシナリオに置換した。全体回帰や本番への適用は行わない。

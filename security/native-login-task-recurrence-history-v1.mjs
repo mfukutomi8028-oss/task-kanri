@@ -14,6 +14,8 @@ export function planInitialTaskRecurrenceHistory(room){
  const refs=planInitialScheduleTaskRefs(room);
  if(refs.status!=='CLEAR')return report(refs.status,undefined,refs.issues);
  const ids=Object.keys(room.tasks??{}).sort();
+ const reservedNativeTaskIds=ids.filter(id=>id.startsWith('native-task-v1-')||id.startsWith('rec-native-task-v1-')).length;
+ if(reservedNativeTaskIds)return report('REVIEW',undefined,{reservedNativeTaskIds});
  const counts={initialTasks:ids.length,protectedTasks:ids.length};
  const taskRecurrenceHistoryV1={version:1,complete:false};
  // Do not emit an empty RTDB map: it would disappear when staged.

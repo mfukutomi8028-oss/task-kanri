@@ -536,82 +536,137 @@ test('recurring successor start-date conflict rejects the entire update',async()
  await reset(changed);await deny(alice,patch,'stale start revision');
 }));
 
-// Candidate authority for an unused root. History readiness is supplied only
-// by the trusted synthetic fixture; clients may not create or change it.
-const recurrenceHistoryPath=rootPath+'taskRecurrenceHistoryV1';
-const editPath=rootPath+'tasks/b',editEdge=rootPath+'taskRefsV1/b/tasks/b/recurrenceSeriesId';
-function rootEditFixture(mode='none',implicit=false){
- const initial=structuredClone(seed),room=initial.rooms['room-a'];
- const original=mode==='none'?{...newTask,id:'b',revision:2}:{...recurringRoot('b',implicit?'':'b'),recurrence:mode,revision:2};
- room.tasks.b=original;
- if(mode!=='none'){
-  room.taskRefsV1.b.tasks={b:{recurrenceSeriesId:true}};
-  room.taskRefsV1Meta.initialLinkedTaskReferences++;
- }
- room.taskRecurrenceHistoryV1={version:1,complete:true};
+// Positive, atomic proof for a newly admitted native task. Old room data
+// remains protected and the migration completeness flag stays false.
+const nativeProofId='native-task-v1-0123456789abcdef0123456789abcdef';
+const nativeProofPath=rootPath+'taskRecurrenceHistoryV1/nativeRoots/'+nativeProofId;
+const nativeProofTaskPath=rootPath+'tasks/'+nativeProofId;
+const nativeHistoryPath=rootPath+'taskRecurrenceHistoryV1';
+function nativeProofSeed(){
+ const initial=structuredClone(seed);
+ initial.rooms['room-a'].taskRecurrenceHistoryV1={version:1,complete:false,protected:{a:true,b:true}};
  return initial;
 }
-function rootEditRule(mode){
- return {...newTask.recurrenceRule,anchorDate:mode==='none'?'':'2026-12-14',seriesId:mode==='none'?'':'b',occurrenceDate:'',selectedDates:[]};
+function nativeProofRecord(mode='none',implicit=false){
+ return mode==='none'?{...structuredClone(newTask),id:nativeProofId}:recurringRoot(nativeProofId,implicit?'':nativeProofId);
 }
-async function rootEditPatch(initial,mode){
- const {planFormalRecurringRootEdit}=await import('../board-recurring-task-v1.mjs');
- const room=initial.rooms['room-a'];
- const result=planFormalRecurringRootEdit({scope,roomId:scope.roomId,root:projectRoom(room),id:'b',expectedRevision:room.tasks.b.revision,recurrence:mode,recurrenceRule:rootEditRule(mode),now});
+async function nativeProofCreatePatch(task){
+ const {planFormalNativeRootCreation}=await import('../board-recurring-task-v1.mjs');
+ const result=planFormalNativeRootCreation({scope,roomId:scope.roomId,task});
  assert.equal(result.ok,true,JSON.stringify(result));return result.patch;
 }
-function expectedRootEdit(initial,patch){
+function expectedNativeCreation(initial,task){
  const expected=structuredClone(initial),room=expected.rooms['room-a'];
- room.tasks.b=structuredClone(patch[editPath]);
- // RTDB does not retain empty arrays or empty intermediate objects.
- delete room.tasks.b.recurrenceRule.selectedDates;
- if(patch[editEdge]===true)room.taskRefsV1.b.tasks={b:{recurrenceSeriesId:true}};
- if(patch[editEdge]===null)delete room.taskRefsV1.b.tasks;
+ room.tasks[nativeProofId]=structuredClone(task);
+ room.taskRecurrenceHistoryV1.nativeRoots={[nativeProofId]:'unused'};
+ if(task.recurrence!=='none')room.taskRefsV1[nativeProofId]={tasks:{[nativeProofId]:{recurrenceSeriesId:true}}};
  return expected;
 }
-test('recurring root edit authority enables recurrence with the exact self edge',async()=>withRules(async({reset,write,snapshot})=>{
- const initial=rootEditFixture(),patch=await rootEditPatch(initial,'daily');
- await reset(initial);await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),expectedRootEdit(initial,patch));
-}));
-test('recurring root edit authority disables and changes unused explicit and implicit roots',async()=>withRules(async({reset,write,snapshot})=>{
- for(const implicit of [false,true])for(const mode of ['none','weekly']){
-  const initial=rootEditFixture('daily',implicit),patch=await rootEditPatch(initial,mode);
-  await reset(initial);await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),expectedRootEdit(initial,patch));
+
+test('native root proof authority creates ordinary and recurring roots with a mandatory immutable marker',async()=>withRules(async({reset,write,alice,deny,snapshot})=>{
+ for(const [mode,implicit] of [['none',false],['weekly',false],['weekly',true]]){
+  const initial=nativeProofSeed(),task=nativeProofRecord(mode,implicit),patch=await nativeProofCreatePatch(task);
+  await reset(initial);
+  const withoutProof={...patch};delete withoutProof[nativeProofPath];await deny(alice,withoutProof,'root without proof');
+  await deny(alice,{[nativeProofPath]:'unused'},'proof without task');
+  await deny(alice,{...patch,[nativeProofPath]:'generated'},'forged initial state');
+  await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),expectedNativeCreation(initial,task));
+  await deny(alice,{[nativeProofPath]:null},'erase proof');
+  await deny(alice,{[nativeProofPath]:'generated'},'advance without generation');
+  await assertFails(get(ref(alice,nativeProofPath)));
  }
 }));
-test('recurring root edit authority requires trusted complete history and rejects protected roots',async()=>withRules(async({reset,alice,who,deny})=>{
- const initial=rootEditFixture(),patch=await rootEditPatch(initial,'daily');
- for(const history of [undefined,{version:2,complete:true},{version:1,complete:false},{version:1,complete:true,protected:{b:true}}]){
-  const invalid=structuredClone(initial);if(history===undefined)delete invalid.rooms['room-a'].taskRecurrenceHistoryV1;else invalid.rooms['room-a'].taskRecurrenceHistoryV1=history;
-  await reset(invalid);await deny(alice,patch);
-  await deny(alice,{[recurrenceHistoryPath]:{version:1,complete:true}});
-  await deny(alice,{...patch,[recurrenceHistoryPath]:{version:1,complete:true}});
+test('native root proof authority refuses absent history metadata, occupied identities and unauthorized admission',async()=>withRules(async({reset,who,alice,deny})=>{
+ const initial=nativeProofSeed(),task=nativeProofRecord(),patch=await nativeProofCreatePatch(task);
+ for(const mutate of [r=>delete r.taskRecurrenceHistoryV1,r=>{r.taskRecurrenceHistoryV1.version=2;},r=>{r.taskRecurrenceHistoryV1.protected[nativeProofId]=true;},r=>{r.taskRecurrenceHistoryV1.nativeRoots={[nativeProofId]:'unused'};},r=>{r.tasks[nativeProofId]=task;}]){
+  const invalid=structuredClone(initial);mutate(invalid.rooms['room-a']);await reset(invalid);await deny(alice,patch);
  }
  await reset(initial);for(const uid of ['viewer','revoked','other'])await deny(who(uid),patch);
  await deny(who('alice',{email_verified:false}),patch);
+ await deny(alice,{[nativeHistoryPath+'/complete']:true});
+ await deny(alice,{[nativeHistoryPath+'/protected/a']:null});
+ await deny(alice,{[nativeHistoryPath+'/nativeRoots/b']:'unused'});
+ const malformed='native-task-v1-invalid',child='rec-'+nativeProofId+'-2026-12-21';
+ await deny(alice,{[rootPath+'tasks/'+malformed]:{...task,id:malformed}});
+ await deny(alice,{[rootPath+'tasks/'+child]:{...task,id:child}});
 }));
-test('recurring root edit authority rejects missing or fabricated edges and malformed mode changes',async()=>withRules(async({reset,alice,deny})=>{
- const initial=rootEditFixture(),patch=await rootEditPatch(initial,'daily'),next=patch[editPath];
+async function nativeProofEditPatch(initial,mode){
+ const {planFormalRecurringRootEdit}=await import('../board-recurring-task-v1.mjs');
+ const room=initial.rooms['room-a'];
+ const rule={...structuredClone(newTask.recurrenceRule),anchorDate:mode==='none'?'':'2026-12-14',seriesId:mode==='none'?'':nativeProofId,occurrenceDate:'',selectedDates:[]};
+ const result=planFormalRecurringRootEdit({scope,roomId:scope.roomId,root:projectRoom(room),id:nativeProofId,expectedRevision:room.tasks[nativeProofId].revision,recurrence:mode,recurrenceRule:rule,now});
+ assert.equal(result.ok,true,JSON.stringify(result));return result.patch;
+}
+function expectedNativeEdit(initial,patch){
+ const expected=structuredClone(initial),room=expected.rooms['room-a'];
+ room.tasks[nativeProofId]=structuredClone(patch[nativeProofTaskPath]);delete room.tasks[nativeProofId].recurrenceRule.selectedDates;
+ const edge=rootSelfEdge(nativeProofId);
+ if(patch[edge]===true)room.taskRefsV1[nativeProofId]={tasks:{[nativeProofId]:{recurrenceSeriesId:true}}};
+ if(patch[edge]===null)delete room.taskRefsV1[nativeProofId];
+ return expected;
+}
+test('native root proof authority permits mode changes with positive proof while complete remains false',async()=>withRules(async({reset,write,snapshot,alice,deny})=>{
+ const initial=nativeProofSeed(),task=nativeProofRecord();await reset(initial);await assertSucceeds(write(await nativeProofCreatePatch(task)));
+ let expected=expectedNativeCreation(initial,task);
+ for(const mode of ['daily','weekly','none']){
+  const patch=await nativeProofEditPatch(expected,mode);
+  if(Object.hasOwn(patch,rootSelfEdge(nativeProofId)))await deny(alice,{[nativeProofTaskPath]:patch[nativeProofTaskPath]});
+  await assertSucceeds(write(patch));expected=expectedNativeEdit(expected,patch);assert.deepEqual(await snapshot(),expected);
+ }
+ assert.equal(expected.rooms['room-a'].taskRecurrenceHistoryV1.complete,false);
+ assert.equal(expected.rooms['room-a'].taskRecurrenceHistoryV1.nativeRoots[nativeProofId],'unused');
+}));
+test('native root proof authority rejects missing or generated proof even if legacy completeness or record fields appear safe',async()=>withRules(async({reset,alice,deny})=>{
+ const initial=expectedNativeCreation(nativeProofSeed(),nativeProofRecord('weekly')),patch=await nativeProofEditPatch(initial,'none');
+ for(const mutate of [r=>{delete r.taskRecurrenceHistoryV1.nativeRoots;r.taskRecurrenceHistoryV1.complete=true;},r=>{r.taskRecurrenceHistoryV1.nativeRoots[nativeProofId]='generated';},r=>{r.taskRecurrenceHistoryV1.protected[nativeProofId]=true;}]){
+  const invalid=structuredClone(initial);mutate(invalid.rooms['room-a']);await reset(invalid);await deny(alice,patch);
+ }
+ // A legacy root is not admitted merely because a trusted global flag was set.
+ const legacy=structuredClone(seed),room=legacy.rooms['room-a'];
+ room.taskRecurrenceHistoryV1={version:1,complete:true};
+ room.tasks.b={...structuredClone(newTask),id:'b',revision:2};
+ const next={...structuredClone(newTask),id:'b',revision:3,updatedAt:now,recurrence:'daily',recurrenceRule:{...newTask.recurrenceRule,anchorDate:'2026-12-14',seriesId:'b'}};
+ await reset(legacy);await deny(alice,{[rootPath+'tasks/b']:next,[rootSelfEdge('b')]:true});
+}));
+test('native root proof authority rejects malformed mode edits and missing or fabricated inverse edges',async()=>withRules(async({reset,alice,deny})=>{
+ const initial=expectedNativeCreation(nativeProofSeed(),nativeProofRecord()),patch=await nativeProofEditPatch(initial,'daily'),next=patch[nativeProofTaskPath],edge=rootSelfEdge(nativeProofId);
  await reset(initial);
- for(const invalid of [{[editPath]:next},{[editEdge]:true},{...patch,[rootPath+'taskRefsV1/a/tasks/b/recurrenceSeriesId']:true},{...patch,[editEdge]:false},{...patch,[editPath]:{...next,revision:2}},{...patch,[editPath]:{...next,recurrence:'unknown'}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,seriesId:'a'}}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,generatedCount:1}}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,interval:0}}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,anchorDate:''}}},{...patch,[editPath]:{...next,status:'\u5b8c\u4e86'}}])await deny(alice,invalid);
- const active=rootEditFixture('daily'),off=await rootEditPatch(active,'none');await reset(active);
- await deny(alice,{[editPath]:off[editPath]});await deny(alice,{[editEdge]:null});
+ for(const invalid of [{[nativeProofTaskPath]:next},{[edge]:true},{...patch,[rootPath+'taskRefsV1/a/tasks/'+nativeProofId+'/recurrenceSeriesId']:true},{...patch,[edge]:false},{...patch,[nativeProofTaskPath]:{...next,revision:1}},{...patch,[nativeProofTaskPath]:{...next,recurrence:'unknown'}},{...patch,[nativeProofTaskPath]:{...next,recurrenceRule:{...next.recurrenceRule,seriesId:'a'}}},{...patch,[nativeProofTaskPath]:{...next,recurrenceRule:{...next.recurrenceRule,generatedCount:1}}},{...patch,[nativeProofTaskPath]:{...next,recurrenceRule:{...next.recurrenceRule,interval:0}}},{...patch,[nativeProofTaskPath]:{...next,recurrenceRule:{...next.recurrenceRule,anchorDate:''}}},{...patch,[nativeProofTaskPath]:{...next,status:'\u5b8c\u4e86'}}])await deny(alice,invalid);
+ const active=expectedNativeCreation(nativeProofSeed(),nativeProofRecord('weekly')),off=await nativeProofEditPatch(active,'none');await reset(active);
+ await deny(alice,{[nativeProofTaskPath]:off[nativeProofTaskPath]});await deny(alice,{[edge]:null});
 }));
-test('recurring root edit authority rejects existing successor history and unrelated incoming links',async()=>withRules(async({reset,alice,deny})=>{
- const initial=rootEditFixture('daily'),patch=await rootEditPatch(initial,'none');
- for(const mutate of [room=>{room.tasks.b.recurrenceRule.generatedCount=1;},room=>{room.tasks.b.nextRecurringTaskId='child';},room=>{room.tasks.b.recurringParentId='a';},room=>{room.tasks.b.operationId='old';},room=>{room.tasks.b.status='\u5b8c\u4e86';},room=>{room.workflowSharedV1={existing:{value:true}};},room=>{room.taskRefsV1Meta.complete=false;},room=>{room.tasks.other={id:'other',revision:1,duplicateOf:'b'};room.taskRefsV1.b.tasks.other={duplicateOf:true};}]){
+test('native root proof authority preserves existing generation and workflow protections',async()=>withRules(async({reset,alice,deny})=>{
+ const initial=expectedNativeCreation(nativeProofSeed(),nativeProofRecord('weekly')),patch=await nativeProofEditPatch(initial,'none');
+ for(const mutate of [r=>{r.tasks[nativeProofId].recurrenceRule.generatedCount=1;},r=>{r.tasks[nativeProofId].nextRecurringTaskId='child';},r=>{r.tasks[nativeProofId].recurringParentId='a';},r=>{r.tasks[nativeProofId].operationId='old';},r=>{r.tasks[nativeProofId].status='\u5b8c\u4e86';},r=>{r.workflowSharedV1={existing:{value:true}};},r=>{r.taskRefsV1Meta.complete=false;},r=>{r.tasks.other={id:'other',revision:1,duplicateOf:nativeProofId};r.taskRefsV1[nativeProofId].tasks.other={duplicateOf:true};}]){
   const invalid=structuredClone(initial);mutate(invalid.rooms['room-a']);await reset(invalid);await deny(alice,patch);
  }
 }));
-test('recurring root edit authority refuses a stale edit after an atomic successor commit',async()=>withRules(async({reset,alice,deny,snapshot})=>{
- const initial=rootEditFixture('weekly'),patch=await rootEditPatch(initial,'none'),parent=initial.rooms['room-a'].tasks.b;
- const {commitFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
- await reset(initial);
- const intent=successorIntent(parent,'2026-12-21');
- const result=await commitFormalRecurringCompletion({...intent,db:alice,available:()=>true,firebaseModules:{ref,update}});
- assert.equal(result.committed,true);
- const expected=structuredClone(initial);applyExpectedSuccessor(expected,intent);assert.deepEqual(await snapshot(),expected);
- await deny(alice,patch);
- const fresh={...patch,[editPath]:{...patch[editPath],revision:4}};
- await deny(alice,fresh);
+test('native root proof authority atomically advances on first generation and survives descendant generation',async()=>withRules(async({reset,write,alice,deny,snapshot})=>{
+ const {planFormalRecurringCompletion,commitFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ for(const implicit of [false,true]){
+  const initial=nativeProofSeed(),task=nativeProofRecord('weekly',implicit);await reset(initial);await assertSucceeds(write(await nativeProofCreatePatch(task)));
+  const expected=expectedNativeCreation(initial,task),stale=await nativeProofEditPatch(expected,'none');let parent=task;
+  for(const day of ['2026-12-21','2026-12-28']){
+   const intent=successorIntent(parent,day),planned=planFormalRecurringCompletion(intent);assert.equal(planned.ok,true,JSON.stringify(planned));
+   if(parent.id===nativeProofId){
+    const partial={...planned.patch};delete partial[nativeProofPath];await deny(alice,partial,'first generation without proof advancement');
+    await deny(alice,{[nativeProofPath]:'generated'},'proof advancement without generation');
+   }else assert.equal(Object.hasOwn(planned.patch,nativeProofPath),false);
+   const result=await commitFormalRecurringCompletion({...intent,db:alice,available:()=>true,firebaseModules:{ref,update}});assert.equal(result.committed,true);
+   applyExpectedSuccessor(expected,intent);expected.rooms['room-a'].taskRecurrenceHistoryV1.nativeRoots[nativeProofId]='generated';
+   assert.deepEqual(await snapshot(),expected);
+   if(parent.id===nativeProofId){await deny(alice,stale);await deny(alice,{...stale,[nativeProofTaskPath]:{...stale[nativeProofTaskPath],revision:intent.completedParent.revision+1}});}
+   parent=intent.child;
+  }
+  await deny(alice,{[nativeProofPath]:'unused'},'reset generated proof');await deny(alice,{[nativeProofPath]:null},'remove generated proof');
+ }
+}));
+test('native root proof authority preserves proof through independent deletion and refuses reuse',async()=>withRules(async({reset,write,alice,deny,snapshot})=>{
+ const initial=nativeProofSeed(),task=nativeProofRecord(),creation=await nativeProofCreatePatch(task);
+ await reset(initial);await assertSucceeds(write(creation));const before=await snapshot();
+ await assertSucceeds(write(planPatch(before.rooms['room-a'],nativeProofId)));
+ const after=await snapshot(),room=after.rooms['room-a'];
+ assert.equal(room.tasks[nativeProofId],undefined);assert.equal(room.taskDeletionV1[nativeProofId].taskRevision,1);
+ assert.equal(room.taskRecurrenceHistoryV1.nativeRoots[nativeProofId],'unused');
+ await deny(alice,creation,'reuse deleted identity');await deny(alice,{[nativeProofPath]:null},'erase proof after deletion');
 }));

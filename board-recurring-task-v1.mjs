@@ -19,6 +19,23 @@ const relation=(row,key)=>row[key]??'';
 const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':record(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
 const fail=error=>({ok:false,error});
 
+// Native root IDs have a reserved namespace, distinct from legacy push IDs.
+export const isFormalNativeRootId=id=>typeof id==='string'&&/^native-task-v1-[0-9a-f]{32}$/.test(id);
+const rootProofPath=(prefix,id)=>prefix+'taskRecurrenceHistoryV1/nativeRoots/'+id;
+
+// Candidate creation patch. The server proves this ID did not previously
+// exist and issues the immutable lifecycle marker in the same atomic write.
+export function planFormalNativeRootCreation({scope,roomId,task}={}){
+ if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
+ if(!record(task)||!isFormalNativeRootId(task.id)||task.revision!==1||task.createdBy!==scope.displayName||task.updatedBy!==scope.displayName||!positive(task.createdAt)||!positive(task.updatedAt)||task.updatedAt<task.createdAt||typeof task.status!=='string'||!task.status||!['recurringParentId','nextRecurringTaskId','operationId','duplicateOf'].every(k=>empty(task[k])))return fail('invalid-input');
+ const rule=task.recurrenceRule,active=modes.has(task.recurrence);
+ if(!record(rule)||rule.generatedCount!==0||(!active&&task.recurrence!=='none')||(active?(rule.seriesId!==''&&rule.seriesId!==task.id):rule.seriesId!==''))return fail('invalid-input');
+ const prefix='rooms/'+roomId+'/',id=task.id;
+ const patch={[prefix+'tasks/'+id]:structuredClone(task),[rootProofPath(prefix,id)]:'unused'};
+ if(active)patch[prefix+'taskRefsV1/'+id+'/tasks/'+id+'/recurrenceSeriesId']=true;
+ return {ok:true,patch};
+}
+
 export function planFormalRecurringCompletion({scope,roomId,currentParent,completedParent,child,startChange}={}){
  if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
  const p=currentParent,n=completedParent,c=child;
@@ -55,6 +72,12 @@ export function planFormalRecurringCompletion({scope,roomId,currentParent,comple
   [edge(p.id,c.id,'recurringParentId')]:true,
   [edge(series,c.id,'recurrenceSeriesId')]:true
  };
+ // Once generated, a native root's proof cannot return to unused. Descendant
+ // writes never touch it; deletion authority must preserve it permanently.
+ if(isFormalNativeRootId(p.id)){
+  if(!empty(p.recurringParentId)||series!==p.id)return fail('revision-or-relation-mismatch');
+  if(previous===0)patch[rootProofPath(prefix,p.id)]='generated';
+ }
  // A form may also change the parent's start date. Capture its independent
  // revision from the existing start-date owner; never write an inferred date.
  if(startChange!==undefined){
