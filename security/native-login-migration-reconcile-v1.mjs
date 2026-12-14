@@ -164,7 +164,8 @@ export function verifyNativeLoginRoomExports(input){
   if(own(after,'workflowSharedV1'))targetRoom.workflowSharedV1=after.workflowSharedV1;
   if(own(after,'scheduleLegacySeriesV1'))targetRoom.scheduleLegacySeriesV1=after.scheduleLegacySeriesV1;
   if(own(after,'taskRefsV1'))targetRoom.taskRefsV1=after.taskRefsV1;
-  delete sourceAfter.meta.sharedV1;delete sourceAfter.workflowSharedV1;delete sourceAfter.scheduleLegacySeriesV1;delete sourceAfter.taskRefsV1;
+  if(own(after,'taskRefsV1Meta'))targetRoom.taskRefsV1Meta=after.taskRefsV1Meta;
+  delete sourceAfter.meta.sharedV1;delete sourceAfter.workflowSharedV1;delete sourceAfter.scheduleLegacySeriesV1;delete sourceAfter.taskRefsV1;delete sourceAfter.taskRefsV1Meta;
   for(const name of shared)if(own(after,name))targetRoom[name]=after[name];
   return verifyNativeLoginMigration({sourceBefore:before,sourceAfter,targetRoom,targetPrivate:privateAfter===null?{}:privateAfter,mappings});
  }catch{return report('invalid-inventory');}
