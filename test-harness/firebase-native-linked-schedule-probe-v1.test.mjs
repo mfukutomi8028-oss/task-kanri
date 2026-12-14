@@ -1,4 +1,4 @@
-// Isolated proof only: the repository's deployable candidate Rules stay unchanged.
+// Verify the actual native-login candidate Rules in the dedicated demo emulator.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -7,31 +7,8 @@ import {get,ref,set,update} from 'firebase/database';
 import {planFormalScheduleBatch,commitFormalScheduleBatch} from '../board-schedule-batch-v1.mjs';
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
-const base=readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8');
+const rules=readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8');
 
-// Keep the two exact creation predicates isolated from existing edit/delete,
-// membership, revision, receipt and parent access boundaries. A link must
-// identify an already existing task in this room, still present after commit.
-function replaceOnce(value,anchor,replacement){
- assert.equal(value.split(anchor).length,2,'Expected exactly one creation predicate');
- return value.replace(anchor,replacement);
-}
-function linkAllowed(link,room){
- const id=link+'.val()',before="root.child('rooms').child($roomId).child('tasks').child("+id+")",after=room+".child('tasks').child("+id+")";
- return '('+id+" === '' || ("+link+'.isString() && '+id+'.matches(/^[A-Za-z0-9_-]+$/) && '+id+'.length <= 128 && '+id+" !== '__proto__' && "+id+" !== 'constructor' && "+id+" !== 'prototype' && "+before+'.exists() && '+after+'.exists()))';
-}
-function deriveLinkedScheduleRules(source){
- const parsed=JSON.parse(source),room=parsed.rules.rooms.$roomId;
- const single=room.schedules.$scheduleId,item=room.scheduleBatchV1.$batchId.items.$targetId;
- const localLink="newData.child('relatedTaskId')";
- const independent=" && newData.child('recurrenceSeriesId').val() === '' && newData.child('recurrenceDate').val() === ''";
- single['.validate']=replaceOnce(single['.validate'],localLink+".val() === ''"+independent,linkAllowed(localLink,'newData.parent().parent()')+independent);
- const postRoom='newData.parent().parent().parent().parent()';
- const targetLink=postRoom+".child('schedules').child($targetId).child('relatedTaskId')";
- const draft="newData.parent().parent().child('sourceId').val() === '' && ";
- item['.validate']=replaceOnce(item['.validate'],draft+targetLink+".val() === ''",draft+linkAllowed(targetLink,postRoom));
- return JSON.stringify(parsed);
-}
 const scope={status:'bound',roomId:'room-a',uid:'alice',displayName:'Alice',role:'editor'};
 const path='rooms/room-a/',taskPath=path+'tasks/task-a',series='native-batch-v1-linked',receiptPath=path+'scheduleBatchV1/'+series;
 const task={id:'task-a',title:'Synthetic task',description:'',assignee:'Alice',status:'Open',priority:'\u4e2d',category:'IT',requester:'',dueDate:'',dueTime:'',recurrence:'none',recurrenceRule:{interval:1,weekdays:[1],nth:'1',weekday:1,monthDay:1,anchorDate:'',occurrenceDate:'',seriesId:'',endMode:'count',count:4,endDate:'',generatedCount:0},pinned:false,createdBy:'Alice',updatedBy:'Alice',revision:1,createdAt:200,updatedAt:200,completedAt:0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:'',recurringParentId:'',operationId:''};
@@ -71,12 +48,11 @@ async function withRules(rules,fn){
  }finally{await env.cleanup();}
 }
 
-test('linked new schedules: isolated before/after Rules proof', {timeout:120000}, async t=>{
- await t.test('current candidate rejects both existing-task link shapes',async()=>withRules(base,async({alice,reset,deny,allow})=>{
-  await reset();await deny(alice,single);await deny(alice,batch);await deny(alice,oneBatch);
-  await allow({[singlePath]:{...single[singlePath],relatedTaskId:''}});
- }));
- await withRules(deriveLinkedScheduleRules(base),async({env,alice,who,reset,deny,allow,snapshot})=>{
+test('linked new schedules: actual candidate Rules proof', {timeout:120000}, async t=>{
+ await withRules(rules,async({env,alice,who,reset,deny,allow,snapshot})=>{
+  await t.test('independent unlinked schedule creation remains valid',async()=>{
+   await reset();await allow({[singlePath]:{...single[singlePath],relatedTaskId:''}});
+  });
   await t.test('one independent schedule may link an existing same-room task',async()=>{await reset();await allow(single);});
   await t.test('every occurrence retains the same existing task and the complete receipt',async()=>{await reset();await allow(batch,()=>saveBatch(alice,items));});
   await t.test('a one-occurrence draft uses its independent receipt and retains the task',async()=>{await reset();await allow(oneBatch,()=>saveBatch(alice,oneItem));});

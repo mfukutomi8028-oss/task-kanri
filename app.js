@@ -1832,15 +1832,19 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
           throw new Error('invalid-input');
         }
       }
-      // Cross-record identities cannot be created/removed by a leaf save.
+      // Existing relationship identities remain immutable in ordinary leaf saves.
+      // Only a new independent schedule may link an existing task; Rules prove existence.
       const linkedKeys = collection === 'tasks' ? ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']
         : collection === 'schedules' ? ['relatedTaskId', 'recurrenceSeriesId', 'recurrenceDate'] : ['taskId'];
       for (const key of linkedKeys) {
         const previous = current?.[key] ?? '';
         const proposed = next[key] ?? '';
-        if (typeof previous !== 'string' || typeof proposed !== 'string' || previous !== proposed) {
-          throw new Error('write-not-available');
-        }
+        if (typeof previous !== 'string' || typeof proposed !== 'string') throw new Error('write-not-available');
+        if (previous === proposed) continue;
+        if (collection === 'schedules' && create && key === 'relatedTaskId'
+          && /^[A-Za-z0-9_-]{1,128}$/.test(proposed)
+          && !['__proto__', 'constructor', 'prototype'].includes(proposed)) continue;
+        throw new Error('write-not-available');
       }
       return { ...next, revision: expectedRevision + 1 };
     };
@@ -6671,9 +6675,9 @@ async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, iss
   const db = state.db;
   const available = () => formalScheduleWriteAvailable(db);
   if (accountScope && !available()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
-  // New linked drafts and message-issued IDs have separate relation contracts.
-  // Do not silently discard their links or reserve IDs before the release gate.
-  if (accountScope && (issuedIds || (sourceIsDraft && source.relatedTaskId)))
+  // Existing-task links on new drafts are validated by the batch planner and Rules.
+  // Message-issued IDs retain their separate release gate.
+  if (accountScope && issuedIds)
     return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const timestamp = Date.now();
   // Each batch gets a unique identity, never inferred from matching titles.

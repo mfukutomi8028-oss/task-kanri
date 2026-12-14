@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-test('formal schedule copy and series delete use the actual Classic and Origin shared writers',{timeout:180000},async()=>{
+async function runScheduleIntegration({linkedOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -69,6 +69,49 @@ test('formal schedule copy and series delete use the actual Classic and Origin s
    throw error;
   }
   await waitScheduleIds(['source','legacy-a','legacy-b']);
+  if(linkedOnly){
+   // Exercise only new linked creation, using the same reviewed demo setup.
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="schedule"]')?.click());
+   await waitVisible('#scheduleView');
+   async function openDraft(title,offset){
+    await page.locator('#scheduleView [data-new-schedule]').click();await waitVisible('#scheduleDialog');
+    await page.locator('#scheduleTitle').fill(title);
+    await page.locator('#scheduleStart').fill(day(offset)+'T11:00');
+    await page.locator('#scheduleEnd').fill(day(offset)+'T12:00');
+    await page.locator('#scheduleAssignee').selectOption(name);
+    await page.locator('#scheduleCategory').selectOption('IT');
+    await page.locator('#scheduleRelatedTask').selectOption('demo-task');
+   }
+   await openDraft('Linked Classic single',9);
+   await page.locator('#scheduleForm [type="submit"]').click();
+   await expect(page.locator('#scheduleDialog')).toBeHidden({timeout:30000});
+   let saved=Object.values(await data()).filter(r=>r.title==='Linked Classic single');
+   assert.equal(saved.length,1);assert.equal(saved[0].relatedTaskId,'demo-task');assert.equal(saved[0].revision,1);assert.equal(saved[0].recurrenceSeriesId,'');assert.equal(saved[0].recurrenceDate,'');
+   await openDraft('Linked Classic batch',10);
+   await page.locator('#copySchedule').click();await waitVisible('#scheduleCopyDialog');
+   await page.locator('#scheduleCopyMethod').selectOption('daily');
+   await page.locator('#scheduleCopyStartDate').fill(day(10));
+   await page.locator('#scheduleCopyCount').fill('2');
+   await page.locator('#scheduleCopySubmit').click();
+   await expect(page.locator('#scheduleCopyDialog')).toBeHidden({timeout:30000});
+   saved=Object.values(await data()).filter(r=>r.title==='Linked Classic batch');
+   assert.equal(saved.length,2);assert.deepEqual(saved.map(r=>r.recurrenceDate).sort(),[day(10),day(11)]);assert.ok(saved.every(r=>r.relatedTaskId==='demo-task'&&r.revision===1));assert.equal(new Set(saved.map(r=>r.recurrenceSeriesId)).size,1);assert.match(saved[0].recurrenceSeriesId,/^native-batch-v1-/);
+   const values=(title,offset)=>({title,startAt:day(offset)+'T11:00:00+09:00',endAt:day(offset)+'T12:00:00+09:00',assignee:name,category:'IT',location:'',memo:'',relatedTaskId:'demo-task'});
+   const one=await dispatch({type:'schedule.create',revision:0,values:values('Linked Origin single',12)});
+   assert.equal(one.ok,true,JSON.stringify(one));await waitScheduleIds([one.id]);
+   const origin=await dispatch({type:'schedule.batch',revision:0,values:values('Linked Origin batch',13),copyConfig:{method:'daily',startDate:day(13),count:2,endMode:'count'}});
+   assert.equal(origin.ok,true,JSON.stringify(origin));assert.equal(origin.ids.length,2);await waitScheduleIds(origin.ids);
+   const final=await data();
+   assert.equal(final[one.id].relatedTaskId,'demo-task');assert.equal(final[one.id].revision,1);assert.equal(final[one.id].recurrenceSeriesId,'');
+   assert.deepEqual(origin.ids.map(id=>final[id].recurrenceDate).sort(),[day(13),day(14)]);
+   assert.ok(origin.ids.every(id=>final[id].relatedTaskId==='demo-task'&&final[id].revision===1));
+   assert.equal(new Set(origin.ids.map(id=>final[id].recurrenceSeriesId)).size,1);assert.match(final[origin.ids[0]].recurrenceSeriesId,/^native-batch-v1-/);
+   for(const [id,record] of Object.entries(schedules))assert.deepEqual(final[id],record);
+   assert.equal(Object.keys(final).length,Object.keys(schedules).length+6);
+   assert.deepEqual((await db.ref(room+'/tasks/demo-task').get()).val(),task);
+   assert.deepEqual(unexpected,[]);console.log('Classic and Origin linked single and batch creation verified');
+   return;
+  }
   // Actual Classic dialog: copy today's linked source to two different dates.
   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="schedule"]')?.click());
   await waitVisible('#scheduleView');
@@ -116,4 +159,6 @@ test('formal schedule copy and series delete use the actual Classic and Origin s
   if(created)await auth.deleteUser(uid);
   await deleteApp(app);
  }
-});
+}
+test('formal schedule copy and series delete use the actual Classic and Origin shared writers',{timeout:180000},()=>runScheduleIntegration());
+test('formal linked schedule creation uses Classic and Origin shared writers',{timeout:180000},()=>runScheduleIntegration({linkedOnly:true}));

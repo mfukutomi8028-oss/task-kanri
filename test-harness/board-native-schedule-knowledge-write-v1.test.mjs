@@ -33,7 +33,7 @@ test('existing knowledge can be edited by a different approved editor without ch
 });
 test('schedule cannot accidentally create, overwrite collision, spoof actor or change relationship identities',async()=>{
   const existing={...schedule,revision:0};const create={...existing,createdBy:'Alice'};
-  for(const [current,draft,options] of [[existing,create,{create:true}],[null,existing,{}],[null,{...create,relatedTaskId:'t-1'},{create:true}],[schedule,{...schedule,relatedTaskId:'t-1'},{}],[schedule,{...schedule,recurrenceSeriesId:'series'},{}],[schedule,{...schedule,recurrenceDate:'2026-12-12'},{}],[schedule,{...schedule,createdBy:'Alice'},{}],[schedule,{...schedule,updatedBy:'Bob'},{}],[schedule,{...schedule,createdAt:200},{}]]){const f=fixture(current);assert.equal((await f.s(draft,options)).ok,false);assert.equal(f.writes.length,0);}
+  for(const [current,draft,options] of [[existing,create,{create:true}],[null,existing,{}],[null,{...create,relatedTaskId:'bad/path'},{create:true}],[schedule,{...schedule,relatedTaskId:'t-1'},{}],[schedule,{...schedule,recurrenceSeriesId:'series'},{}],[schedule,{...schedule,recurrenceDate:'2026-12-12'},{}],[schedule,{...schedule,createdBy:'Alice'},{}],[schedule,{...schedule,updatedBy:'Bob'},{}],[schedule,{...schedule,createdAt:200},{}]]){const f=fixture(current);assert.equal((await f.s(draft,options)).ok,false);assert.equal(f.writes.length,0);}
 });
 test('ordinary edit preserves already-linked schedule and recurrence identity',async()=>{
   const linked={...schedule,relatedTaskId:'t-1',recurrenceSeriesId:'series',recurrenceDate:'2026-12-12'};const f=fixture(linked);assert.equal((await f.s({...linked,memo:'note'})).ok,true);assert.deepEqual(f.writes,[{...linked,memo:'note',revision:4}]);
@@ -53,4 +53,18 @@ test('changed revision on retry and retired account stop stale writes or acknowl
   const f=fixture(schedule,{retry:{...schedule,revision:4}});assert.equal((await f.s(schedule)).error,'revision-or-relation-mismatch');assert.equal(f.writes.length,0);
   const b=fixture(knowledge,{retire:true});assert.equal((await b.k(knowledge)).error,'write-not-available');assert.equal(b.writes.length,0);
   const a=fixture(knowledge,{after:true});assert.equal((await a.k(knowledge)).error,'write-not-available');assert.equal(a.writes.length,1);assert.equal(a.paint.length,0);
+});
+
+// The scoped leaf writer validates the ID shape; Rules prove task existence.
+test('linked schedule creation sends only the new schedule leaf with its selected task',async()=>{
+  const draft={...schedule,revision:0,createdBy:'Alice',relatedTaskId:'t-1'},f=fixture(null);
+  assert.equal((await f.s(draft,{create:true})).ok,true);
+  assert.deepEqual(f.calls,[{path:'rooms/demo-room/schedules/s-1',applyLocally:false}]);
+  assert.deepEqual(f.writes,[{...draft,revision:1}]);assert.equal(draft.revision,0);assert.equal(f.paint.length,0);
+});
+test('linked schedule creation does not allow unsafe IDs or recurrence identity injection',async()=>{
+  const draft={...schedule,revision:0,createdBy:'Alice',relatedTaskId:'t-1'};
+  for(const patch of [{relatedTaskId:'bad/path'},{relatedTaskId:'__proto__'},{relatedTaskId:'constructor'},{relatedTaskId:'prototype'},{relatedTaskId:'a'.repeat(129)},{recurrenceSeriesId:'series'},{recurrenceDate:'2026-12-12'}]){
+    const f=fixture(null);assert.equal((await f.s({...draft,...patch},{create:true})).ok,false);assert.equal(f.writes.length,0);
+  }
 });
