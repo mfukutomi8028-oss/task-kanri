@@ -30,8 +30,13 @@
       : !currentStart || !revision(currentStart.revision) || currentStart.revision < 1
         || currentStart.revision !== expectedStartRevision) conflict();
     if (!create && ['createdBy', 'createdAt'].some(key => Object.hasOwn(currentTask, key) && nextTask[key] !== currentTask[key])) conflict();
-    if (['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId'].some(key =>
+    if (['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId', 'duplicateOf'].some(key =>
       typeof (nextTask[key] ?? '') !== 'string' || (nextTask[key] ?? '') !== (currentTask?.[key] ?? ''))) conflict();
+    const recurrence = value => value?.recurrence ?? 'none';
+    const seriesId = value => value?.recurrenceRule?.seriesId ?? '';
+    if (!create && (recurrence(nextTask) !== recurrence(currentTask) || seriesId(nextTask) !== seriesId(currentTask))) conflict();
+    if (create && (seriesId(nextTask) && seriesId(nextTask) !== id
+      || (recurrence(nextTask) === 'none' && seriesId(nextTask)))) conflict();
     const validDate = value => {
       if (value === '') return true;
       if (typeof value !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
@@ -48,6 +53,8 @@
     const taskPath = `rooms/${roomId}/tasks/${id}`;
     const startPath = `rooms/${roomId}/taskStarts/${id}`;
     const patch = { [taskPath]: JSON.parse(JSON.stringify(nextTask)) };
+    if (create && recurrence(nextTask) !== 'none')
+      patch[`rooms/${roomId}/taskRefsV1/${id}/tasks/${id}/recurrenceSeriesId`] = true;
     if (date !== previous) patch[startPath] = { date, revision: expectedStartRevision + 1,
       updatedBy: scope.displayName, updatedAt: now };
     if (hasScheduleLink) {
