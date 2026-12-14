@@ -147,7 +147,24 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    const classicIds=await completeRoot('classic-root');
    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
    await page.locator('[data-task-layout="list"]:visible').first().click();
-   await page.locator('[data-bulk-id="classic-root"]:visible').first().check();
+   // The normal task list intentionally excludes completed occurrences.
+   // Select the existing completed scope before selecting the completed root.
+   const doneFilter=page.locator('.nav-item[data-filter="done"]');
+   await doneFilter.evaluate(button=>{if(button.getAttribute('aria-pressed')!=='true')button.click();});
+   await expect(doneFilter).toHaveAttribute('aria-pressed','true');
+   try{
+    await page.locator('[data-bulk-id="classic-root"]:visible').first().check();
+   }catch(error){
+    const details=await page.evaluate(()=>{
+     const snapshot=window.WorkBoardPaletteBridge?.readSnapshot();
+     return {doneScope:document.querySelector('.nav-item[data-filter="done"]')?.getAttribute('aria-pressed'),
+      rootStatus:snapshot?.tasks?.find(task=>task.id==='classic-root')?.status,
+      visibleBulkIds:[...document.querySelectorAll('#listView [data-bulk-id]')].filter(input=>input.getClientRects().length>0).map(input=>input.dataset.bulkId)};
+    }).catch(()=>null);
+    console.error('Classic whole-series selection failed: '+JSON.stringify(details));
+    throw error;
+   }
+   assert.deepEqual(await page.locator('#listView [data-bulk-id]:checked').evaluateAll(nodes=>nodes.map(node=>node.dataset.bulkId)),['classic-root']);
    await page.locator('[data-bulk-action]:visible').first().selectOption('delete');
    await page.locator('[data-bulk-apply]:visible').first().click();
    await waitVisible('#recurringDeleteDialog');
@@ -158,6 +175,8 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    await waitRows(classicIds,false);
    assertDeletion(before,await readRoom(),classicIds);
    console.log('Classic whole series deletion preserved unrelated data');
+   await doneFilter.evaluate(button=>{if(button.getAttribute('aria-pressed')==='true')button.click();});
+   await expect(doneFilter).toHaveAttribute('aria-pressed','false');
    await page.locator('.sidebar').hover({position:{x:20,y:20}});
    const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
    await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
