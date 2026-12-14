@@ -1,57 +1,97 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as protocol from '../task-delete-v134.js';
+
 const scope={status:'bound',roomId:'room-a',uid:'alice',role:'editor',displayName:'Alice'};
+const meta={version:1,complete:true,initialTaskCount:2,initialScheduleCount:2,initialLinkedSchedules:2,initialLinkedTaskReferences:0};
+const task=(id,extra={})=>({id,title:'Task '+id,revision:2,recurrence:'none',knowledgeId:'',nextRecurringTaskId:'',recurringParentId:'',duplicateOf:'',...extra});
+const schedule=(id,relatedTaskId)=>({id,title:'Schedule '+id,relatedTaskId,revision:3,startAt:'2026-12-14T01:00:00.000Z',endAt:'2026-12-14T02:00:00.000Z'});
 function fixture(){
-  return {tasks:{a:{id:'a',title:'A',revision:2,recurrence:'none',knowledgeId:'k'},b:{id:'b',title:'B',revision:1},c:{id:'c',title:'C',revision:1}},schedules:{s:{id:'s',relatedTaskId:'a',revision:3,title:'Keep schedule'},t:{id:'t',relatedTaskId:'b',revision:1}},knowledge:{k:{id:'k',taskId:'a',revision:1},l:{id:'l',taskId:'b',revision:1}},taskStarts:{a:{date:'2026-12-01',revision:1},b:{date:'2026-12-02',revision:1}},workflowSharedV1:{relations:{a:{b:true},b:{a:true,c:true},c:{b:true}},archives:{a:{archivedAt:100,archivedBy:'Alice',reason:'manual'},b:{archivedAt:200,archivedBy:'Alice',reason:'auto'}}}};
+ return {
+  tasks:{a:task('a',{knowledgeId:'k'}),b:task('b')},
+  schedules:{s:schedule('s','a'),t:schedule('t','b')},
+  knowledge:{k:{id:'k',taskId:'a',revision:1,title:'Knowledge'}},
+  taskStarts:{a:{date:'2026-12-01',revision:1}},
+  workflowSharedV1:{},
+  taskRefsV1:{a:{schedules:{s:true}},b:{schedules:{t:true}}},
+  taskRefsV1Meta:{...meta},
+  taskDeletionV1:{},
+  knowledgeDeletionV1:{}
+ };
 }
-function capture(root=fixture(),overrides={}){
-  assert.equal(typeof protocol.captureScopedDeleteBase,'function','Missing scoped delete capture');
-  return protocol.captureScopedDeleteBase({scope,roomId:'room-a',id:'a',root,...overrides});
+function capture(root=fixture(),id='a',overrides={}){
+ assert.equal(typeof protocol.captureScopedDeleteBase,'function');
+ return protocol.captureScopedDeleteBase({scope,roomId:'room-a',id,root,...overrides});
 }
 function plan(root,base,overrides={}){
-  assert.equal(typeof protocol.prepareScopedDelete,'function','Missing scoped delete planner');
-  return protocol.prepareScopedDelete({scope,roomId:'room-a',root,base,now:500,...overrides});
+ assert.equal(typeof protocol.prepareScopedDelete,'function');
+ return protocol.prepareScopedDelete({scope,roomId:'room-a',root,base,now:500,...overrides});
 }
-function confirmed(root){const r=capture(root);assert.equal(r.ok,true);return r.base;}
-test('one plan removes only the confirmed task and related metadata, preserves other records and input',()=>{
-  const root=fixture(),before=structuredClone(root),r=plan(root,confirmed(root));
-  assert.equal(r.ok,true);assert.equal(r.requiresTrustedCommit,true);
-  assert.deepEqual(r.updates,{'tasks/a':null,'schedules/s':{id:'s',relatedTaskId:'',revision:4,title:'Keep schedule',updatedAt:500,updatedBy:'Alice'},'knowledge/k':null,'taskStarts/a':null,'workflowSharedV1/archives/a':null,'workflowSharedV1/relations/a':null,'workflowSharedV1/relations/b/a':null});
-  assert.deepEqual(root,before);
+function confirmed(root,id='a'){const result=capture(root,id);assert.equal(result.ok,true,JSON.stringify(result));return result.base;}
+
+test('one atomic plan removes only the confirmed task and its indexed schedule, knowledge and start links',()=>{
+ const root=fixture(),before=structuredClone(root),result=plan(root,confirmed(root));
+ assert.equal(result.ok,true);assert.equal(result.requiresAtomicRulesCommit,true);
+ assert.deepEqual(result.updates,{
+  'tasks/a':null,
+  'schedules/s':{...root.schedules.s,relatedTaskId:'',revision:4,updatedAt:500,updatedBy:'Alice'},
+  'knowledge/k':null,
+  'taskRefsV1/a/schedules/s':null,
+  'taskStarts/a':null,
+  'taskDeletionV1/a':{actorUid:'alice',deletedBy:'Alice',deletedAt:500,taskRevision:2,startRevision:1,knowledgeId:'k',knowledgeRevision:1},
+  'knowledgeDeletionV1/k':{knowledgeRevision:1,taskId:'a',taskRevision:2,deletedBy:'Alice',deletedAt:500}
+ });
+ assert.deepEqual(root,before);
 });
-test('new references and changed related records require reconfirmation rather than extending the deletion',()=>{
-  const root=fixture(),base=confirmed(root);
-  for(const modify of [r=>{r.schedules.x={id:'x',relatedTaskId:'a',revision:1};},r=>{r.knowledge.k.revision++;},r=>{r.taskStarts.a.date='2026-12-03';},r=>{r.workflowSharedV1.relations.c.a=true;},r=>{r.tasks.a.history=[{id:'new'}];},r=>{r.workflowSharedV1.archives.a.archivedAt++;}]){
-    const current=structuredClone(root);modify(current);const p=plan(current,base);assert.equal(p.ok,false);assert.equal(p.updates,undefined);
-  }
+test('incomplete or fabricated reference indexes and missing completeness metadata fail closed',()=>{
+ for(const change of [r=>{delete r.taskRefsV1;},r=>{delete r.taskRefsV1.a.schedules.s;},r=>{r.taskRefsV1.a.schedules.extra=true;},r=>{r.taskRefsV1Meta.complete=false;},r=>{delete r.taskRefsV1Meta;}]){
+  const root=fixture();change(root);assert.equal(capture(root).ok,false);
+ }
 });
-test('unrelated concurrent edits do not invalidate a confirmed deletion or enter its update set',()=>{
-  const root=fixture(),base=confirmed(root);root.tasks.b.title='New';root.schedules.t.revision++;root.workflowSharedV1.relations.b.d=true;root.tasks.d={id:'d',revision:1};
-  const r=plan(root,base);assert.equal(r.ok,true);assert.equal(r.updates['workflowSharedV1/relations/b/a'],null);assert.ok(!Object.hasOwn(r.updates,'workflowSharedV1/relations/b'));assert.ok(!Object.hasOwn(r.updates,'tasks/b'));
+test('incoming recurrence, next-task and duplicate references protect the target task',()=>{
+ for(const [field,reason] of [['recurringParentId','series-protected'],['nextRecurringTaskId','series-protected'],['duplicateOf','duplicate-protected']]){
+  const root=fixture();root.tasks.b[field]='a';root.taskRefsV1.a.tasks={b:{[field]:true}};
+  assert.equal(capture(root).reason,reason);
+ }
+ const recurring=fixture();recurring.tasks.a.recurrence='weekly';recurring.taskRefsV1.a.tasks={a:{recurrenceSeriesId:true}};
+ assert.equal(capture(recurring).reason,'series-protected');
+ const duplicate=fixture();duplicate.tasks.a.duplicateOf='b';duplicate.taskRefsV1.b.tasks={a:{duplicateOf:true}};
+ assert.equal(capture(duplicate).reason,'duplicate-protected');
 });
-test('dependency use in either direction must be resolved first',()=>{
-  for(const dependencies of [{a:{b:true}},{b:{a:true}}]){const root=fixture();root.workflowSharedV1.dependencies=dependencies;assert.equal(capture(root).reason,'dependency-in-use');}
+test('any workflow graph, archive or duplicate metadata remains outside the core deletion contract',()=>{
+ for(const workflow of [{relations:{a:{b:true}}},{dependencies:{b:{a:true}}},{archives:{b:{archivedAt:1,archivedBy:'Alice',reason:'manual'}}},{duplicates:{b:{targetId:'a'}}}]){
+  const root=fixture();root.workflowSharedV1=workflow;assert.equal(capture(root).reason,'workflow-protected');
+ }
 });
-test('duplicate source and canonical target are both protected',()=>{
-  for(const duplicates of [{a:{targetId:'b',mergedAt:2,mergedBy:'Alice'}},{b:{targetId:'a',mergedAt:2,mergedBy:'Alice'}}]){const root=fixture();root.workflowSharedV1.duplicates=duplicates;assert.equal(capture(root).reason,'duplicate-protected');}
-  const root=fixture();root.tasks.b.duplicateOf='a';assert.equal(capture(root).reason,'duplicate-protected');
+test('knowledge ownership, deletion fences and malformed related records are protected',()=>{
+ for(const change of [r=>{r.knowledge.k.taskId='b';},r=>{r.tasks.a.knowledgeId='missing';},r=>{r.knowledge.extra={id:'extra',taskId:'a',revision:1};},r=>{r.knowledgeDeletionV1.k={deletedAt:1};},r=>{r.taskDeletionV1.a={deletedAt:1};},r=>{r.schedules.s.revision=Number.MAX_SAFE_INTEGER;},r=>{r.taskStarts.a.revision=0;}]){
+  const root=fixture();change(root);assert.equal(capture(root).ok,false);
+ }
 });
-test('recurring task or incoming chain reference cannot use the single-task path',()=>{
-  for(const patch of [{recurrence:'weekly'},{recurringParentId:'b'},{nextRecurringTaskId:'b'},{recurrenceRule:{seriesId:'s'}}]){const root=fixture();Object.assign(root.tasks.a,patch);assert.equal(capture(root).reason,'series-protected');}
-  const root=fixture();root.tasks.b.recurringParentId='a';assert.equal(capture(root).reason,'series-protected');
+test('confirmation detects changes to task, related schedule, knowledge, start and index metadata',()=>{
+ const root=fixture(),base=confirmed(root);
+ for(const change of [r=>{r.tasks.a.revision++;},r=>{r.schedules.s.title='Changed';},r=>{r.knowledge.k.revision++;},r=>{r.taskStarts.a.date='2026-12-02';},r=>{r.taskRefsV1.a.schedules.s=false;},r=>{r.taskRefsV1Meta.initialTaskCount++;}]){
+  const changed=structuredClone(root);change(changed);assert.equal(plan(changed,base).ok,false);
+ }
 });
-test('partial, malformed or private-bearing projections fail closed',()=>{
-  for(const change of [r=>{delete r.taskStarts;},r=>{r.workflowSharedV1.relations.a.b=false;},r=>{r.workflowSharedV1.inbox={alice:{}};},r=>{r.boardPrivateV1={};},r=>{r.schedules.s.revision=Number.MAX_SAFE_INTEGER;},r=>{r.tasks.a.revision='2';},r=>{r.knowledge.k.taskId='b';}]){const root=fixture();change(root);assert.equal(capture(root).ok,false);}
+test('unrelated task and schedule changes do not expand the deletion update set',()=>{
+ const root=fixture(),base=confirmed(root);root.tasks.b.title='New title';root.schedules.t.revision++;
+ const result=plan(root,base);assert.equal(result.ok,true);
+ assert.equal(Object.hasOwn(result.updates,'tasks/b'),false);assert.equal(Object.hasOwn(result.updates,'schedules/t'),false);
 });
-test('scope and confirmation are bound to the same room, UID and active edit role',()=>{
-  const root=fixture(),base=confirmed(root);
-  for(const patch of [{scope:{...scope,role:'viewer'}},{scope:{...scope,uid:'bob'}},{scope:{...scope,status:'retired'}},{roomId:'room-b'},{base:{...base,id:'b'}},{now:0}]){assert.equal(plan(root,base,patch).ok,false);}
+test('a task without optional links can be deleted but still receives an immutable deletion fence',()=>{
+ const root=fixture();root.tasks.c=task('c',{revision:1});const base=confirmed(root,'c');
+ const result=plan(root,base);assert.equal(result.ok,true);
+ assert.deepEqual(result.updates,{'tasks/c':null,'taskDeletionV1/c':{actorUid:'alice',deletedBy:'Alice',deletedAt:500,taskRevision:1,startRevision:0,knowledgeId:'',knowledgeRevision:0}});
 });
-test('absence is not proof of success: without a receipt, never acknowledge an already missing task',()=>{
-  const root=fixture(),base=confirmed(root);delete root.tasks.a;
-  assert.equal(plan(root,base).ok,false);
+test('scope, room, role and confirmation are bound to the same authorized actor',()=>{
+ const root=fixture(),base=confirmed(root);
+ for(const patch of [{scope:{...scope,role:'viewer'}},{scope:{...scope,uid:'bob'}},{scope:{...scope,status:'retired'}},{roomId:'room-b'},{base:{...base,id:'b'}},{now:0}]){
+  assert.equal(plan(root,base,patch).ok,false);
+ }
 });
-test('malformed nested archive and duplicate maps return a rejection, not an exception or a plan',()=>{
-  for(const workflow of [{duplicates:{b:null}},{duplicates:{constructor:{targetId:'c'}}},{duplicates:{b:42}},{archives:{a:7}},{archives:{a:null}}]){const root=fixture();root.workflowSharedV1=workflow;assert.equal(capture(root).ok,false);}
+test('partial, private-bearing or extra collection projections are rejected',()=>{
+ for(const change of [r=>{delete r.taskStarts;},r=>{r.boardPrivateV1={uidA:{}};},r=>{r.taskRefsV1Meta.extra=true;}]){
+  const root=fixture();change(root);assert.equal(capture(root).ok,false);
+ }
 });
