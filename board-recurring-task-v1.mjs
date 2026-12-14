@@ -1,6 +1,8 @@
 // Scoped planner/writer for completing a recurring task and creating its successor.
 // The existing recurrence engine chooses the next date and builds the two records.
 // Rules must independently authorize every leaf, revision and relationship.
+import {verifyTaskReferenceIndex} from './task-reference-index-v1.mjs';
+
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const reserved=new Set(['__proto__','constructor','prototype']);
@@ -79,4 +81,45 @@ export async function commitFormalRecurringCompletion({db,available,firebaseModu
  await update(ref(db),result.patch);
  if(!available())throw Error('write-not-available');
  return {committed:true,createdId:result.createdId,affectedPaths:Object.keys(result.patch),mutationKind:'recurring-completion'};
+}
+
+// Candidate only: a recurrence-mode change before any generation or relationship
+// history. Do not dispatch this patch until the matching Rules are proven.
+export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevision,recurrence,recurrenceRule,now}={}){
+ if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
+ if(!safeId(id)||!positive(expectedRevision)||expectedRevision===Number.MAX_SAFE_INTEGER||!positive(now))return fail('invalid-input');
+ const collections=['tasks','schedules','taskRefsV1','taskRefsV1Meta','workflowSharedV1','taskDeletionV1'];
+ if(!record(root)||!collections.every(k=>own(root,k)&&(root[k]===null||record(root[k]))))return fail('incomplete-or-invalid-shared-projection');
+ const meta=root.taskRefsV1Meta;
+ if(meta?.version!==1||meta.complete!==true||!['initialTaskCount','initialScheduleCount','initialLinkedSchedules','initialLinkedTaskReferences'].every(k=>integer(meta[k])))return fail('task-reference-index-incomplete');
+ const tasks=root.tasks??{},schedules=root.schedules??{},refs=root.taskRefsV1??{},receipts=root.taskDeletionV1??{};
+ if(!verifyTaskReferenceIndex({tasks,schedules,taskRefsV1:refs}).ok)return fail('task-reference-index-incomplete');
+ if(Object.keys(root.workflowSharedV1??{}).length)return fail('workflow-protected');
+ if(Object.keys(receipts).length>20000||!Object.entries(receipts).every(([key,value])=>safeId(key)&&record(value)))return fail('incomplete-or-invalid-shared-projection');
+ const childPrefix='rec-'+id+'-';
+ if(own(receipts,id)||Object.keys(receipts).some(key=>key.startsWith(childPrefix)&&date(key.slice(childPrefix.length))))return fail('series-protected');
+ const current=own(tasks,id)?tasks[id]:null;
+ if(!record(current)||current.id!==id||current.revision!==expectedRevision)return fail('revision-or-relation-mismatch');
+ if(typeof current.status!=='string'||!current.status||current.status===COMPLETE||!['recurringParentId','nextRecurringTaskId','operationId','duplicateOf'].every(k=>empty(current[k])))return fail('series-protected');
+ const previous=current.recurrence??'none',wasActive=modes.has(previous),active=modes.has(recurrence);
+ if((!wasActive&&previous!=='none')||(!active&&recurrence!=='none')||previous===recurrence)return fail('invalid-input');
+ const oldRule=current.recurrenceRule??{},oldSeries=oldRule.seriesId??'';
+ if((wasActive&&!record(current.recurrenceRule))||!record(oldRule)||(own(oldRule,'generatedCount')&&oldRule.generatedCount!==0)||(wasActive?(oldSeries!==''&&oldSeries!==id):oldSeries!==''))return fail('series-protected');
+ const incoming=refs[id]?.tasks??{};
+ const expectedIncoming=wasActive?{[id]:{recurrenceSeriesId:true}}:{};
+ if(stable(incoming)!==stable(expectedIncoming))return fail('series-protected');
+ // Consume the canonical calendar engine's normalized rule, not a second
+ // occurrence calculator. Only a mode change with an unused counter is allowed.
+ const r=recurrenceRule;
+ const fields=['interval','weekdays','nth','weekday','monthDay','anchorDate','occurrenceDate','seriesId','endMode','count','endDate','generatedCount','selectedDates'];
+ const weekday=v=>integer(v)&&v<=6;
+ if(!record(r)||Object.keys(r).length!==fields.length||!fields.every(k=>own(r,k))||r.generatedCount!==0||!positive(r.interval)||r.interval>36||!positive(r.count)||r.count>200||!positive(r.monthDay)||r.monthDay>31||!weekday(r.weekday)||!['1','2','3','4','5','last'].includes(r.nth)||!Array.isArray(r.weekdays)||r.weekdays.length<1||r.weekdays.length>7||!r.weekdays.every(weekday)||new Set(r.weekdays).size!==r.weekdays.length||!Array.isArray(r.selectedDates)||r.selectedDates.length>200||!r.selectedDates.every(date)||new Set(r.selectedDates).size!==r.selectedDates.length||r.occurrenceDate!=='')return fail('invalid-input');
+ if(active){
+  if(!date(r.anchorDate)||(r.seriesId!==''&&r.seriesId!==id)||!['count','date','unlimited','dates'].includes(r.endMode)||(r.endDate!==''&&!date(r.endDate))||(r.endMode==='date'&&(!date(r.endDate)||r.endDate<r.anchorDate))||(recurrence==='dates'?(r.endMode!=='dates'||r.selectedDates.length===0):(r.endMode==='dates'||r.selectedDates.length!==0)))return fail('invalid-input');
+ }else if(r.seriesId!==''||r.anchorDate!==''||r.endDate!==''||r.endMode!=='count'||r.selectedDates.length!==0)return fail('invalid-input');
+ const seriesId=active?(wasActive?oldSeries:id):'';
+ const next={...structuredClone(current),recurrence,recurrenceRule:{...structuredClone(r),seriesId},revision:expectedRevision+1,updatedAt:now,updatedBy:scope.displayName};
+ const prefix='rooms/'+roomId+'/',patch={[prefix+'tasks/'+id]:next};
+ if(active!==wasActive)patch[prefix+'taskRefsV1/'+id+'/tasks/'+id+'/recurrenceSeriesId']=active?true:null;
+ return {ok:true,patch};
 }
