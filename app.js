@@ -14,6 +14,7 @@ import {
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
+import { commitFormalTaskDelete } from './board-task-delete-v1.mjs';
 import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
@@ -1783,6 +1784,12 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   if (result?.error === 'delete-not-persisted') return toast('共同データ上で削除を確認できなかったため、画面からは削除していません。通信状態を確認して再試行してください。', true);
   if (result?.error === 'transaction-aborted-or-invariant-failure') return toast('保存処理を完了できませんでした。再試行してください。', true);
   if (result?.error === 'write-not-available') return toast('共同データの状態を確認中またはエラーのため保存できません。', true);
+  if (result?.error === 'task-reference-index-incomplete') return toast('タスクの参照情報が完全でないため削除を停止しました。管理者に確認してください。', true);
+  if (result?.error === 'workflow-protected') return toast('ワークフロー上の参照があるため、現在の削除方式では削除できません。', true);
+  if (result?.error === 'series-protected') return toast('繰り返し系列の参照があるため削除できません。先に系列を整理してください。', true);
+  if (result?.error === 'duplicate-protected') return toast('重複統合の参照があるため削除できません。先に統合関係を整理してください。', true);
+  if (result?.error === 'knowledge-ownership') return toast('ナレッジとの紐付けに不整合があるため削除を停止しました。', true);
+  if (result?.error === 'confirmation-changed') return toast('削除確認後に関連情報が変更されました。最新内容を確認してください。', true);
   if (result?.error === 'in-flight') return toast('同じ操作を保存中です。', true);
   return toast(fallback, true);
 }
@@ -1834,7 +1841,7 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       }
       // Existing relationship identities remain immutable in ordinary leaf saves.
       // Only a new independent schedule may link an existing task; Rules prove existence.
-      const linkedKeys = collection === 'tasks' ? ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId']
+      const linkedKeys = collection === 'tasks' ? ['knowledgeId', 'nextRecurringTaskId', 'recurringParentId', 'operationId', 'duplicateOf']
         : collection === 'schedules' ? ['relatedTaskId', 'recurrenceSeriesId', 'recurrenceDate'] : ['taskId'];
       for (const key of linkedKeys) {
         const previous = current?.[key] ?? '';
@@ -1845,6 +1852,16 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
           && /^[A-Za-z0-9_-]{1,128}$/.test(proposed)
           && !['__proto__', 'constructor', 'prototype'].includes(proposed)) continue;
         throw new Error('write-not-available');
+      }
+      if (collection === 'tasks') {
+        const previousRecurrence = current?.recurrence ?? 'none';
+        const proposedRecurrence = next.recurrence ?? 'none';
+        const previousSeriesId = current?.recurrenceRule?.seriesId ?? '';
+        const proposedSeriesId = next.recurrenceRule?.seriesId ?? '';
+        if (!create && (previousRecurrence !== proposedRecurrence || previousSeriesId !== proposedSeriesId))
+          throw new Error('write-not-available');
+        if (create && (proposedSeriesId && proposedSeriesId !== id
+          || (proposedRecurrence === 'none' && proposedSeriesId))) throw new Error('write-not-available');
       }
       return { ...next, revision: expectedRevision + 1 };
     };
@@ -1870,6 +1887,23 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       if (scheduleLink !== undefined) throw new Error('write-not-available');
       // No start-date change. The ordinary task CAS remains authoritative;
       // any concurrent formal start edit also advances the task revision.
+    }
+    // A new recurring root task must create its self-reference index edge
+    // atomically with the task. Child/next-task links remain a separate protected workflow.
+    if (collection === 'tasks' && create) {
+      const next = prepare(null);
+      if ((next.recurrence ?? 'none') !== 'none') {
+        const seriesId = next.recurrenceRule?.seriesId ?? '';
+        if (seriesId && seriesId !== id) throw new Error('write-not-available');
+        const patch = {
+          [path]: next,
+          [`rooms/${ROOM_ID}/taskRefsV1/${id}/tasks/${id}/recurrenceSeriesId`]: true
+        };
+        if (!available()) throw new Error('write-not-available');
+        await update(ref(db), patch);
+        if (!available()) throw new Error('write-not-available');
+        return { committed: true, affectedPaths: Object.keys(patch), mutationKind: collection };
+      }
     }
     // A linked independent creation must commit the record and backlink together.
     // An existing record edit still uses the exact leaf CAS; no extra read.
@@ -11522,11 +11556,21 @@ async function transactionDeleteRoom(base) {
 }
 
 async function deleteTaskV134(id, base, options = {}) {
-  // Formal deletion requires the proven atomic shared-data command.
-  if (accountScope) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const controller = beginDeleteController(id);
   if (!controller) return { ok: false, error: 'in-flight', affectedPaths: [] };
   const result = await executeWrite('task-delete', id, async () => {
+    if (accountScope) {
+      const db = state.db;
+      const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+        && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+        && ['tasks', 'schedules', 'knowledge'].every(name => state.collectionState[name] === 'ready');
+      return commitFormalTaskDelete({
+        scope: accountScope, roomId: ROOM_ID, db, available,
+        confirmationBase: base, now: Date.now(),
+        firebaseModules: { ref, get, update }
+      });
+    }
+
     let attempt = await transactionDeleteRoom(base);
     if (attempt.committed) return attempt;
 
@@ -11544,7 +11588,7 @@ async function deleteTaskV134(id, base, options = {}) {
     if (attempt.committed) return { ...attempt, retried: controller.retryCount === 1 };
     if (attempt.kind === 'already-deleted') {
       applyAlreadyDeletedTask(id, attempt.latestRoot || {});
-      return { alreadyDeleted: true, affectedPaths: [`rooms/${ROOM_ID}/tasks/${id}`] };
+      return { alreadyDeleted: true, affectedPaths: [\`rooms/\${ROOM_ID}/tasks/\${id}\`] };
     }
     return {
       ok: false,
@@ -11557,6 +11601,7 @@ async function deleteTaskV134(id, base, options = {}) {
 
   if (!result.ok) {
     finishDeleteController(controller, 'failed');
+    if (result.error === 'already-deleted' && result.latestRoot) applyAlreadyDeletedTask(id, result.latestRoot);
     if (result.error === 'remote-content-changed') return result;
     if (!options.silent) showWriteFailure(result, '削除できませんでした。');
     return result;
@@ -11566,11 +11611,16 @@ async function deleteTaskV134(id, base, options = {}) {
     if (!options.silent) toast('すでに削除されています。最新状態を確認してください。', true);
     return result;
   }
+  if (accountScope && result.committed) {
+    applyCommittedResult({
+      snapshot: result.snapshot, snapshotScope: 'root',
+      affectedPaths: result.affectedPaths || [], mutationKind: 'task-delete'
+    });
+  }
   finalizeDeletedTask(id);
   if (!options.silent) toast('削除しました。');
   return result;
 }
-
 async function deleteTask(id, options = {}) {
   const base = options.base || captureDeleteBase(id);
   if (!base) return { ok: false, error: 'not-found' };
