@@ -7,16 +7,25 @@ const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.protot
 const invalid=()=>({status:'INVALID_INPUT',counts:{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0},issues:{}});
 
 export function planInitialScheduleTaskRefs(room){
- if(!record(room)||!record(room.meta)||!Array.isArray(room.meta.users)||['tasks','schedules'].some(k=>own(room,k)&&(!record(room[k])||Object.keys(room[k]).length>20000)))return invalid();
- if(own(room,'taskRefsV1')||own(room,'taskDeletionV1'))return {status:'REVIEW',counts:{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0},issues:{initializedTaskPaths:1}};
+ if(!record(room)||!record(room.meta)||!Array.isArray(room.meta.users)
+   ||['tasks','schedules'].some(k=>own(room,k)&&(!record(room[k])||Object.keys(room[k]).length>20000)))return invalid();
+ if(['taskRefsV1','taskRefsV1Meta','taskDeletionV1'].some(key=>own(room,key)))
+  return {status:'REVIEW',counts:{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0},issues:{initializedTaskPaths:1}};
  const result=planTaskReferenceIndex({tasks:room.tasks??{},schedules:room.schedules??{}});
  if(!result.ok)return {status:'REVIEW',counts:result.counts??{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0},issues:result.issues??{invalidTaskReferences:1}};
- return {status:'CLEAR',counts:result.counts,issues:{},taskRefsV1:result.taskRefsV1};
+ const taskRefsV1Meta={
+  version:1,complete:true,
+  initialTaskCount:Object.keys(room.tasks??{}).length,
+  initialScheduleCount:Object.keys(room.schedules??{}).length,
+  initialLinkedSchedules:result.counts.linkedSchedules,
+  initialLinkedTaskReferences:result.counts.linkedTaskReferences
+ };
+ return {status:'CLEAR',counts:result.counts,issues:{},taskRefsV1:result.taskRefsV1,taskRefsV1Meta};
 }
 
 // A staged room must retain source records exactly and contain only the
-// derived backlinks. Empty RTDB collections are absent, not empty objects.
-// Return aggregate diagnostics only; callers never log the derived IDs.
+// derived backlinks and immutable completeness marker. Empty RTDB collections
+// are absent, not empty objects. Reports never disclose business identifiers.
 export function verifyScheduleTaskRefsStage(before,staged){
  const plan=planInitialScheduleTaskRefs(before);
  if(plan.status!=='CLEAR')return {status:plan.status,counts:plan.counts,issues:plan.issues};
@@ -26,6 +35,7 @@ export function verifyScheduleTaskRefsStage(before,staged){
  if(!isDeepStrictEqual(before.schedules,staged.schedules))issues.scheduleContentChanged=1;
  const hasReferences=plan.counts.linkedSchedules>0||plan.counts.linkedTaskReferences>0;
  if(hasReferences?(!own(staged,'taskRefsV1')||!isDeepStrictEqual(plan.taskRefsV1,staged.taskRefsV1)):own(staged,'taskRefsV1'))issues.indexMismatch=1;
+ if(!isDeepStrictEqual(plan.taskRefsV1Meta,staged.taskRefsV1Meta))issues.indexMetaMismatch=1;
  if(own(staged,'taskDeletionV1'))issues.initializedTaskPaths=1;
  return {status:Object.keys(issues).length?'DIFFERENT':'MATCH',counts:plan.counts,issues};
 }
