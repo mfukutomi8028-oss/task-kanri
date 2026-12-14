@@ -535,3 +535,83 @@ test('recurring successor start-date conflict rejects the entire update',async()
  changed.rooms['room-a'].taskStarts[parent.id].revision++;
  await reset(changed);await deny(alice,patch,'stale start revision');
 }));
+
+// Candidate authority for an unused root. History readiness is supplied only
+// by the trusted synthetic fixture; clients may not create or change it.
+const recurrenceHistoryPath=rootPath+'taskRecurrenceHistoryV1';
+const editPath=rootPath+'tasks/b',editEdge=rootPath+'taskRefsV1/b/tasks/b/recurrenceSeriesId';
+function rootEditFixture(mode='none',implicit=false){
+ const initial=structuredClone(seed),room=initial.rooms['room-a'];
+ const original=mode==='none'?{...newTask,id:'b',revision:2}:{...recurringRoot('b',implicit?'':'b'),recurrence:mode,revision:2};
+ room.tasks.b=original;
+ if(mode!=='none'){
+  room.taskRefsV1.b.tasks={b:{recurrenceSeriesId:true}};
+  room.taskRefsV1Meta.initialLinkedTaskReferences++;
+ }
+ room.taskRecurrenceHistoryV1={version:1,complete:true};
+ return initial;
+}
+function rootEditRule(mode){
+ return {...newTask.recurrenceRule,anchorDate:mode==='none'?'':'2026-12-14',seriesId:mode==='none'?'':'b',occurrenceDate:'',selectedDates:[]};
+}
+async function rootEditPatch(initial,mode){
+ const {planFormalRecurringRootEdit}=await import('../board-recurring-task-v1.mjs');
+ const room=initial.rooms['room-a'];
+ const result=planFormalRecurringRootEdit({scope,roomId:scope.roomId,root:projectRoom(room),id:'b',expectedRevision:room.tasks.b.revision,recurrence:mode,recurrenceRule:rootEditRule(mode),now});
+ assert.equal(result.ok,true,JSON.stringify(result));return result.patch;
+}
+function expectedRootEdit(initial,patch){
+ const expected=structuredClone(initial),room=expected.rooms['room-a'];
+ room.tasks.b=structuredClone(patch[editPath]);
+ // RTDB does not retain empty arrays or empty intermediate objects.
+ delete room.tasks.b.recurrenceRule.selectedDates;
+ if(patch[editEdge]===true)room.taskRefsV1.b.tasks={b:{recurrenceSeriesId:true}};
+ if(patch[editEdge]===null)delete room.taskRefsV1.b.tasks;
+ return expected;
+}
+test('recurring root edit authority enables recurrence with the exact self edge',async()=>withRules(async({reset,write,snapshot})=>{
+ const initial=rootEditFixture(),patch=await rootEditPatch(initial,'daily');
+ await reset(initial);await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),expectedRootEdit(initial,patch));
+}));
+test('recurring root edit authority disables and changes unused explicit and implicit roots',async()=>withRules(async({reset,write,snapshot})=>{
+ for(const implicit of [false,true])for(const mode of ['none','weekly']){
+  const initial=rootEditFixture('daily',implicit),patch=await rootEditPatch(initial,mode);
+  await reset(initial);await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),expectedRootEdit(initial,patch));
+ }
+}));
+test('recurring root edit authority requires trusted complete history and rejects protected roots',async()=>withRules(async({reset,alice,who,deny})=>{
+ const initial=rootEditFixture(),patch=await rootEditPatch(initial,'daily');
+ for(const history of [undefined,{version:2,complete:true},{version:1,complete:false},{version:1,complete:true,protected:{b:true}}]){
+  const invalid=structuredClone(initial);if(history===undefined)delete invalid.rooms['room-a'].taskRecurrenceHistoryV1;else invalid.rooms['room-a'].taskRecurrenceHistoryV1=history;
+  await reset(invalid);await deny(alice,patch);
+  await deny(alice,{[recurrenceHistoryPath]:{version:1,complete:true}});
+  await deny(alice,{...patch,[recurrenceHistoryPath]:{version:1,complete:true}});
+ }
+ await reset(initial);for(const uid of ['viewer','revoked','other'])await deny(who(uid),patch);
+ await deny(who('alice',{email_verified:false}),patch);
+}));
+test('recurring root edit authority rejects missing or fabricated edges and malformed mode changes',async()=>withRules(async({reset,alice,deny})=>{
+ const initial=rootEditFixture(),patch=await rootEditPatch(initial,'daily'),next=patch[editPath];
+ await reset(initial);
+ for(const invalid of [{[editPath]:next},{[editEdge]:true},{...patch,[rootPath+'taskRefsV1/a/tasks/b/recurrenceSeriesId']:true},{...patch,[editEdge]:false},{...patch,[editPath]:{...next,revision:2}},{...patch,[editPath]:{...next,recurrence:'unknown'}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,seriesId:'a'}}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,generatedCount:1}}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,interval:0}}},{...patch,[editPath]:{...next,recurrenceRule:{...next.recurrenceRule,anchorDate:''}}},{...patch,[editPath]:{...next,status:'\u5b8c\u4e86'}}])await deny(alice,invalid);
+ const active=rootEditFixture('daily'),off=await rootEditPatch(active,'none');await reset(active);
+ await deny(alice,{[editPath]:off[editPath]});await deny(alice,{[editEdge]:null});
+}));
+test('recurring root edit authority rejects existing successor history and unrelated incoming links',async()=>withRules(async({reset,alice,deny})=>{
+ const initial=rootEditFixture('daily'),patch=await rootEditPatch(initial,'none');
+ for(const mutate of [room=>{room.tasks.b.recurrenceRule.generatedCount=1;},room=>{room.tasks.b.nextRecurringTaskId='child';},room=>{room.tasks.b.recurringParentId='a';},room=>{room.tasks.b.operationId='old';},room=>{room.tasks.b.status='\u5b8c\u4e86';},room=>{room.workflowSharedV1={existing:{value:true}};},room=>{room.taskRefsV1Meta.complete=false;},room=>{room.tasks.other={id:'other',revision:1,duplicateOf:'b'};room.taskRefsV1.b.tasks.other={duplicateOf:true};}]){
+  const invalid=structuredClone(initial);mutate(invalid.rooms['room-a']);await reset(invalid);await deny(alice,patch);
+ }
+}));
+test('recurring root edit authority refuses a stale edit after an atomic successor commit',async()=>withRules(async({reset,alice,deny,snapshot})=>{
+ const initial=rootEditFixture('weekly'),patch=await rootEditPatch(initial,'none'),parent=initial.rooms['room-a'].tasks.b;
+ const {commitFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ await reset(initial);
+ const intent=successorIntent(parent,'2026-12-21');
+ const result=await commitFormalRecurringCompletion({...intent,db:alice,available:()=>true,firebaseModules:{ref,update}});
+ assert.equal(result.committed,true);
+ const expected=structuredClone(initial);applyExpectedSuccessor(expected,intent);assert.deepEqual(await snapshot(),expected);
+ await deny(alice,patch);
+ const fresh={...patch,[editPath]:{...patch[editPath],revision:4}};
+ await deny(alice,fresh);
+}));
