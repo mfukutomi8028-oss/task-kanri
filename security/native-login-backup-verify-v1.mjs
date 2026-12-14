@@ -109,6 +109,7 @@ export function verifyNativeLoginBackupRestore({backup,restored}={}){
   if(!same(backup.access,restored.access))add('accessMismatch');
   for(const k of ['knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1','taskDeletionV1'])if(!same(backup.room[k],restored.room[k]))add('deletionFenceMismatch');
   if(!same(backup.room.taskRefsV1,restored.room.taskRefsV1))add('taskRefsMismatch');
+  if(!same(backup.room.taskRefsV1Meta,restored.room.taskRefsV1Meta))add('taskRefsMetaMismatch');
   const users=new Set([...Object.keys(backup.privateData??{}),...Object.keys(restored.privateData??{})]);
   for(const uid of users){
    const receipts=s=>s.privateData&&own(s.privateData,uid)?s.privateData[uid]?.todoPromotions:undefined;
