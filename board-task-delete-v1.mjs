@@ -3,8 +3,10 @@
 import {
   captureScopedDeleteBase,
   classifyDeleteConflict,
-  prepareScopedDelete
+  prepareScopedDelete,
+  prepareScopedSeriesDelete
 } from './task-delete-v134.js';
+import {captureRecurringDelete} from './recurrence-series-v354.js';
 
 const READ_COLLECTIONS = Object.freeze([
   'tasks',
@@ -99,9 +101,24 @@ export function commitFormalTaskDelete({ confirmationBase, ...args } = {}) {
   return commitFormalTaskBulkDelete({ ...args, confirmationBases: [confirmationBase] });
 }
 
-// Bulk uses exactly the same authoritative core as the single-task route.
-// Recurrence, duplicate and workflow graphs retain the existing fail-closed policy.
-export async function commitFormalTaskBulkDelete({
+// Single, bulk and closed-series deletion share one scoped read and writer.
+// Only the explicitly confirmed all-series route can remove recurrence edges.
+export function commitFormalTaskBulkDelete(args={}) {
+  return commitFormalTaskDeletion(args);
+}
+
+export async function commitFormalTaskSeriesDelete({selection,...args}={}) {
+  if (!isRecord(selection) || selection.kind !== 'task' || !isSafeId(selection.selectedId)
+      || !Array.isArray(selection.memberIds) || !selection.memberIds.includes(selection.selectedId)
+      || !Array.from(selection.memberIds).every(isSafeId) || !isRecord(selection.deleteBases)) {
+    return fail('invalid-input');
+  }
+  const confirmationBases=selection.memberIds.map(id=>Object.hasOwn(selection.deleteBases,id)?selection.deleteBases[id]:null);
+  if (confirmationBases.some((entry,index)=>entry?.id!==selection.memberIds[index])) return fail('invalid-input');
+  return commitFormalTaskDeletion({...args,confirmationBases},selection);
+}
+
+async function commitFormalTaskDeletion({
   scope,
   roomId,
   db,
@@ -109,14 +126,14 @@ export async function commitFormalTaskBulkDelete({
   confirmationBases,
   now,
   firebaseModules
-} = {}) {
+} = {}, seriesSelection=null) {
   if (typeof available !== 'function' || !db || !available()) return fail('write-not-available');
   if (scope?.status !== 'bound' || scope.roomId !== roomId || !isSafeId(roomId)
       || !isSafeId(scope.uid) || !['editor', 'admin'].includes(scope.role)
       || typeof scope.displayName !== 'string' || !scope.displayName || scope.displayName.length > 64) {
     return fail('permission-denied');
   }
-  if (!Array.isArray(confirmationBases) || confirmationBases.length < 1 || confirmationBases.length > 200
+  if (!Array.isArray(confirmationBases) || confirmationBases.length < 1 || confirmationBases.length > (seriesSelection ? 20000 : 200)
       || !Array.from(confirmationBases).every(base => isRecord(base) && isSafeId(base.id) && isRecord(base.task))
       || new Set(confirmationBases.map(base => base.id)).size !== confirmationBases.length
       || !Number.isSafeInteger(now) || now < 1) {
@@ -139,7 +156,15 @@ export async function commitFormalTaskBulkDelete({
   // Plan every selected task against the same authoritative projection, before
   // dispatching anything. A failed or stale member must abort the entire batch.
   const updates = {};
-  for (const confirmationBase of confirmationBases) {
+  if (seriesSelection) {
+    const latest=captureRecurringDelete('task',root,seriesSelection.selectedId);
+    if (!latest || latest.memberIds.join('\n')!==seriesSelection.memberIds.join('\n')) {
+      return fail('revision-or-relation-mismatch',{latestRoot:root});
+    }
+    const prepared=prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,now});
+    if (!prepared.ok) return fail(plannerError(prepared.reason),{latestRoot:root});
+    Object.assign(updates,prepared.updates);
+  } else for (const confirmationBase of confirmationBases) {
     // Preserve the user's original confirmation. A revision-only or content
     // change requires a fresh confirmation; it must not silently widen the plan.
     const conflict = classifyDeleteConflict(confirmationBase, root);
@@ -195,6 +220,7 @@ export async function commitFormalTaskBulkDelete({
     committed: true,
     snapshot,
     affectedPaths,
-    cleanupWarnings: []
+    cleanupWarnings: [],
+    ...(seriesSelection?{deletedIds:confirmationBases.map(base=>base.id),createdTaskId:''}:{})
   };
 }

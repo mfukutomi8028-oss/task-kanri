@@ -176,28 +176,40 @@ function scopedDeleteProjection(root){
     ||!['initialTaskCount','initialScheduleCount','initialLinkedSchedules','initialLinkedTaskReferences'].every(key=>scopedDeleteInteger(meta[key])))return null;
   return projection;
 }
-function scopedDeleteCapture({scope,roomId,id,root}={}){
+// The series context is private and may only be supplied after checking the
+// complete reference index. Each edge must remain inside the deletion set.
+function recurringDeleteLinks(task,id){
+  const recurrence=task.recurrence??'none',seriesId=task.recurrenceRule?.seriesId??'';
+  if(typeof recurrence!=='string'||typeof seriesId!=='string')return null;
+  const links=[['nextRecurringTaskId',task.nextRecurringTaskId??''],['recurringParentId',task.recurringParentId??''],
+    ['recurrenceSeriesId',seriesId||(recurrence&&recurrence!=='none'?id:'')]];
+  if(links.some(([,target])=>target!==''&&!scopedDeleteId(target)))return null;
+  return links.filter(([,target])=>target!=='');
+}
+function scopedDeleteCapture({scope,roomId,id,root}={},series=null){
   if(!scopedDeleteScope(scope,roomId)||!scopedDeleteId(id))return scopedDeleteFail('scope-or-id');
-  const shared=scopedDeleteProjection(root);
+  const shared=series?.shared??scopedDeleteProjection(root);
   if(!shared)return scopedDeleteFail('incomplete-or-invalid-shared-projection');
   const {tasks,schedules,knowledge,taskStarts,workflowSharedV1,taskRefsV1,taskRefsV1Meta,taskDeletionV1,knowledgeDeletionV1}=shared;
   if(!scopedDeleteOwn(tasks,id))return scopedDeleteFail('missing-task');
   if(scopedDeleteOwn(taskDeletionV1,id))return scopedDeleteFail('task-fenced');
   if(scopedDeleteMap(workflowSharedV1)&&Object.keys(workflowSharedV1).length)return scopedDeleteFail('workflow-protected');
-  const index=verifyTaskReferenceIndex({tasks,schedules,taskRefsV1});
-  if(!index.ok)return scopedDeleteFail('task-reference-index-incomplete');
+  if(!series&&!verifyTaskReferenceIndex({tasks,schedules,taskRefsV1}).ok)return scopedDeleteFail('task-reference-index-incomplete');
   const task=tasks[id];
   if(task.id!==id||!scopedDeleteRevision(task.revision))return scopedDeleteFail('invalid-task');
   const recurrence=task.recurrence??'none';
   const seriesId=task.recurrenceRule?.seriesId??'';
-  if(typeof recurrence!=='string'||typeof seriesId!=='string'
-    ||recurrence!=='none'||seriesId!==''||(task.nextRecurringTaskId??'')!==''||(task.recurringParentId??'')!=='')return scopedDeleteFail('series-protected');
+  const outgoing=series?recurringDeleteLinks(task,id):null;
+  if(series?(!series.ids.has(id)||!outgoing||outgoing.some(([,target])=>!series.ids.has(target)))
+    :(typeof recurrence!=='string'||typeof seriesId!=='string'
+    ||recurrence!=='none'||seriesId!==''||(task.nextRecurringTaskId??'')!==''||(task.recurringParentId??'')!==''))return scopedDeleteFail('series-protected');
   if(typeof (task.duplicateOf??'')!=='string')return scopedDeleteFail('invalid-task');
   if(task.duplicateOf)return scopedDeleteFail('duplicate-protected');
   const incoming=taskRefsV1[id]?.tasks??{};
   if(Object.keys(incoming).length){
     const duplicate=Object.values(incoming).some(fields=>scopedDeleteMap(fields)&&scopedDeleteOwn(fields,'duplicateOf'));
-    return scopedDeleteFail(duplicate?'duplicate-protected':'series-protected');
+    if(duplicate||!series||Object.keys(incoming).some(source=>!series.ids.has(source)))
+      return scopedDeleteFail(duplicate?'duplicate-protected':'series-protected');
   }
   if(typeof (task.knowledgeId??'')!=='string')return scopedDeleteFail('invalid-task');
   const knowledgeId=task.knowledgeId??'';
@@ -218,7 +230,7 @@ function scopedDeleteCapture({scope,roomId,id,root}={}){
   const taskRefs=scopedDeleteOwn(taskRefsV1,id)?taskRefsV1[id]:null;
   const fingerprint=stableJson({task,schedules:relatedSchedules,knowledge:relatedKnowledge,start,taskRefs,taskRefsV1Meta});
   const base={roomId,uid:scope.uid,displayName:scope.displayName,id,fingerprint};
-  return {ok:true,base,shared,start,relatedSchedules,linkedKnowledge,knowledgeId,taskRefs};
+  return {ok:true,base,shared,start,relatedSchedules,linkedKnowledge,knowledgeId,taskRefs,outgoing};
 }
 export function captureScopedDeleteBase(args={}){
   const result=scopedDeleteCapture(args);
@@ -229,7 +241,10 @@ export function prepareScopedDelete({scope,roomId,root,base,now}={}){
   const current=scopedDeleteCapture({scope,roomId,id:base.id,root});
   if(!current.ok)return current;
   if(stableJson(base)!==stableJson(current.base))return scopedDeleteFail('confirmation-changed');
-  const {shared,start,relatedSchedules,linkedKnowledge,knowledgeId}=current,id=base.id,task=shared.tasks[id];
+  return buildScopedDeleteUpdates(current,scope,now);
+}
+function buildScopedDeleteUpdates(current,scope,now){
+  const {base,shared,start,relatedSchedules,linkedKnowledge,knowledgeId,outgoing}=current,id=base.id,task=shared.tasks[id];
   const legacy=planDeleteMutation(captureDeleteBaseFromRoot(id,shared),shared);
   if(legacy.action!=='commit')return scopedDeleteFail(legacy.kind);
   const updates={};
@@ -239,12 +254,42 @@ export function prepareScopedDelete({scope,roomId,root,base,now}={}){
     updates[path]=collection==='schedules'?{...next,updatedAt:now,updatedBy:scope.displayName}:null;
   }
   for(const scheduleId of Object.keys(relatedSchedules))updates['taskRefsV1/'+id+'/schedules/'+scheduleId]=null;
+  for(const [kind,target] of outgoing??[])updates['taskRefsV1/'+target+'/tasks/'+id+'/'+kind]=null;
   if(start!==null)updates['taskStarts/'+id]=null;
   const knowledgeRevision=linkedKnowledge?.revision??0;
   updates['taskDeletionV1/'+id]={actorUid:scope.uid,deletedBy:scope.displayName,deletedAt:now,
     taskRevision:task.revision,startRevision:start?.revision??0,knowledgeId,knowledgeRevision};
   if(linkedKnowledge)updates['knowledgeDeletionV1/'+knowledgeId]={knowledgeRevision,taskId:id,
     taskRevision:task.revision,deletedBy:scope.displayName,deletedAt:now};
+  return {ok:true,requiresAtomicRulesCommit:true,updates};
+}
+
+// Prepare deletion of a closed recurrence component. Keep the existing
+// per-task cleanup/receipt protocol, and remove every outgoing task edge.
+// Partial components cannot use this path; Rules independently enforce closure.
+export function prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,now}={}){
+  if(!scopedDeleteScope(scope,roomId))return scopedDeleteFail('scope-or-id');
+  if(!scopedDeleteInteger(now)||now===0||!Array.isArray(confirmationBases)
+    ||confirmationBases.length<1||confirmationBases.length>20000
+    ||!Array.from(confirmationBases).every(base=>scopedDeleteMap(base)&&scopedDeleteId(base.id)&&scopedDeleteMap(base.task)))return scopedDeleteFail('invalid-confirmation');
+  const ids=new Set(confirmationBases.map(base=>base.id));
+  if(ids.size!==confirmationBases.length)return scopedDeleteFail('invalid-confirmation');
+  const shared=scopedDeleteProjection(root);
+  if(!shared)return scopedDeleteFail('incomplete-or-invalid-shared-projection');
+  if(!verifyTaskReferenceIndex(shared).ok)return scopedDeleteFail('task-reference-index-incomplete');
+  const updates={};
+  for(const base of confirmationBases){
+    const conflict=classifyDeleteConflict(base,shared);
+    if(conflict.kind!=='ready-to-delete')return scopedDeleteFail(conflict.kind==='stale-local-state'?'confirmation-changed':conflict.kind);
+    const current=scopedDeleteCapture({scope,roomId,id:base.id,root},{ids,shared});
+    if(!current.ok)return current;
+    const result=buildScopedDeleteUpdates(current,scope,now);
+    if(!result.ok)return result;
+    for(const [path,value] of Object.entries(result.updates)){
+      if(Object.hasOwn(updates,path))return scopedDeleteFail('invalid-confirmation');
+      updates[path]=value;
+    }
+  }
   return {ok:true,requiresAtomicRulesCommit:true,updates};
 }
 

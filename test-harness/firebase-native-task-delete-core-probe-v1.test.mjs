@@ -6,7 +6,9 @@ import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
 import {get,ref,set,update} from 'firebase/database';
 import {captureDeleteBaseFromRoot,captureScopedDeleteBase,prepareScopedDelete} from '../task-delete-v134.js';
-import {commitFormalTaskDelete,commitFormalTaskBulkDelete} from '../board-task-delete-v1.mjs';
+import {commitFormalTaskDelete,commitFormalTaskBulkDelete,commitFormalTaskSeriesDelete} from '../board-task-delete-v1.mjs';
+import {prepareScopedSeriesDelete} from '../task-delete-v134.js';
+import {captureRecurringDelete} from '../recurrence-series-v354.js';
 
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
@@ -669,4 +671,79 @@ test('native root proof authority preserves proof through independent deletion a
  assert.equal(room.tasks[nativeProofId],undefined);assert.equal(room.taskDeletionV1[nativeProofId].taskRevision,1);
  assert.equal(room.taskRecurrenceHistoryV1.nativeRoots[nativeProofId],'unused');
  await deny(alice,creation,'reuse deleted identity');await deny(alice,{[nativeProofPath]:null},'erase proof after deletion');
+}));
+
+// A series can be removed only as a closed set. Reuse the existing task
+// receipts, start/knowledge cleanup and related-schedule unlink protocol.
+function wholeSeriesFixture(implicit=false,native=false){
+ let initial,parent;
+ if(native){
+  parent=nativeProofRecord('weekly',implicit);
+  initial=expectedNativeCreation(nativeProofSeed(),parent);
+ }else ({initial,parent}=successorFixture(implicit));
+ const room=initial.rooms['room-a'],rootId=parent.id,ids=[rootId];
+ for(const date of ['2026-12-21','2026-12-28']){
+  const intent=successorIntent(parent,date);applyExpectedSuccessor(initial,intent);parent=intent.child;ids.push(parent.id);
+ }
+ if(native)room.taskRecurrenceHistoryV1.nativeRoots[rootId]='generated';
+ const middle=ids[1];
+ room.tasks[rootId].knowledgeId='series-guide';
+ room.knowledge['series-guide']={...guide,id:'series-guide',taskId:rootId};
+ room.schedules['series-schedule']=schedule('series-schedule',middle);
+ room.taskRefsV1[middle].schedules={'series-schedule':true};
+ room.taskStarts[middle]=structuredClone(startRow);
+ const selection=captureRecurringDelete('task',room,middle);
+ assert.ok(selection);assert.deepEqual(selection.memberIds,ids);
+ return {initial,ids,selection};
+}
+function wholeSeriesPatch(f){
+ const result=prepareScopedSeriesDelete({scope,roomId:scope.roomId,root:projectRoom(f.initial.rooms['room-a']),confirmationBases:f.ids.map(id=>f.selection.deleteBases[id]),now});
+ assert.equal(result.ok,true,JSON.stringify(result));
+ return Object.fromEntries(Object.entries(result.updates).map(([path,value])=>[rootPath+path,value]));
+}
+function wholeSeriesExpected(f){
+ const expected=structuredClone(f.initial),room=expected.rooms['room-a'],rootId=f.ids[0],middle=f.ids[1];
+ room.taskDeletionV1??={};
+ for(const id of f.ids){
+  room.taskDeletionV1[id]={actorUid:'alice',deletedBy:'Alice',deletedAt:now,taskRevision:room.tasks[id].revision,
+   startRevision:id===middle?2:0,knowledgeId:id===rootId?'series-guide':'',knowledgeRevision:id===rootId?3:0};
+  delete room.tasks[id];delete room.taskRefsV1[id];
+ }
+ delete room.taskStarts[middle];delete room.knowledge['series-guide'];
+ room.knowledgeDeletionV1={'series-guide':{knowledgeRevision:3,taskId:rootId,taskRevision:f.initial.rooms['room-a'].tasks[rootId].revision,deletedBy:'Alice',deletedAt:now}};
+ room.schedules['series-schedule']={...room.schedules['series-schedule'],relatedTaskId:'',revision:4,updatedAt:now,updatedBy:'Alice'};
+ return expected;
+}
+test('whole series deletion authority commits closed explicit, implicit and native chains and preserves all unrelated data',async()=>withRules(async({alice,reset,snapshot})=>{
+ for(const [implicit,native] of [[false,false],[true,false],[false,true],[true,true]]){
+  const f=wholeSeriesFixture(implicit,native);await reset(f.initial);
+  const result=await commitFormalTaskSeriesDelete({scope,roomId:scope.roomId,db:alice,available:()=>true,selection:f.selection,now,firebaseModules:{ref,get,update}});
+  assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.committed,true);assert.deepEqual(result.deletedIds,f.ids);assert.equal(result.createdTaskId,'');
+  assert.deepEqual(await snapshot(),wholeSeriesExpected(f));
+ }
+}));
+test('whole series deletion authority denies omitted leaves, partial chains, stale records, outside links and unauthorized writers',async()=>withRules(async({alice,who,reset,deny})=>{
+ const f=wholeSeriesFixture(false,true),patch=wholeSeriesPatch(f);
+ await reset(f.initial);
+ for(const path of Object.keys(patch)){const incomplete={...patch};delete incomplete[path];await deny(alice,incomplete,'omitted '+path);}
+ const rootId=f.ids[0],middle=f.ids[1];
+ await deny(alice,{[rootPath+'taskRefsV1/'+rootId+'/tasks/'+middle+'/recurringParentId']:null});
+ for(const actor of [who('viewer'),who('revoked'),who('other'),who('alice',{email_verified:false})])await deny(actor,patch);
+ for(const mutate of [
+  room=>room.tasks[middle].revision++,
+  room=>room.schedules['series-schedule'].revision++,
+  room=>room.taskStarts[middle].revision++,
+  room=>room.knowledge['series-guide'].revision++,
+  room=>{room.tasks.b.recurringParentId=middle;(room.taskRefsV1[middle].tasks.b??={}).recurringParentId=true;},
+  room=>{room.workflowSharedV1={active:{present:true}};},
+  room=>{room.taskRefsV1Meta.complete=false;}
+ ]){
+  const changed=structuredClone(f.initial);mutate(changed.rooms['room-a']);await reset(changed);await deny(alice,patch);
+ }
+}));
+test('whole series deletion authority preserves permanent proof and prevents deleted identity reuse',async()=>withRules(async({alice,reset,write,deny,snapshot})=>{
+ const f=wholeSeriesFixture(false,true),patch=wholeSeriesPatch(f),id=f.ids[0],proof=rootPath+'taskRecurrenceHistoryV1/nativeRoots/'+id;
+ await reset(f.initial);await deny(alice,{...patch,[proof]:null});await deny(alice,{...patch,[proof]:'unused'});
+ await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),wholeSeriesExpected(f));
+ await deny(alice,{[rootPath+'tasks/'+id]:nativeProofRecord('weekly'),[proof]:'unused',[rootSelfEdge(id)]:true});
 }));

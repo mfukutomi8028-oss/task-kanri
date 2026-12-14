@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -45,7 +45,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     extra.taskRefsV1Meta.initialTaskCount=5;
    }
   }
-  if(recurringOnly){
+  if(recurringOnly||seriesAllDeleteOnly){
    const root=(id,offset,implicit=false)=>{
     const occurrence=day(offset),weekday=new Date(occurrence+'T00:00:00Z').getUTCDay();
     return {...task,id,title:'Synthetic '+id,description:'',requester:'',dueDate:occurrence,dueTime:'',
@@ -117,6 +117,61 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    throw error;
   }
   await waitScheduleIds(Object.keys(schedules));
+  if(seriesAllDeleteOnly){
+   const readRoom=async()=>(await db.ref(room).get()).val();
+   const waitRows=(ids,present)=>page.waitForFunction(({ids,present})=>{
+    const tasks=window.WorkBoardPaletteBridge?.readSnapshot()?.tasks;
+    return tasks&&ids.every(id=>tasks.some(t=>t.id===id)===present);
+   },{ids,present},{timeout:30000});
+   const completeRoot=async id=>{
+    await waitRows([id],true);
+    const record=(await readRoom()).tasks[id];
+    const result=await dispatch({type:'task.update',id,revision:record.revision,title:record.title,assignee:record.assignee,
+     status:'\u5b8c\u4e86',priority:record.priority,category:record.category,dueDate:record.dueDate,description:record.description??'',requester:record.requester??''});
+    assert.equal(result.ok,true,JSON.stringify(result));
+    const current=await readRoom(),child=current.tasks[id].nextRecurringTaskId;
+    assert.ok(child);await waitRows([id,child],true);return [id,child];
+   };
+   const assertDeletion=(before,after,ids)=>{
+    const expected=structuredClone(before),deletedAt=after.taskDeletionV1[ids[0]].deletedAt;
+    assert.ok(Number.isSafeInteger(deletedAt)&&deletedAt>0);expected.taskDeletionV1??={};
+    for(const id of ids){
+     expected.taskDeletionV1[id]={actorUid:uid,deletedBy:name,deletedAt,taskRevision:before.tasks[id].revision,
+      startRevision:before.taskStarts?.[id]?.revision??0,knowledgeId:'',knowledgeRevision:0};
+     delete expected.tasks[id];delete expected.taskRefsV1[id];
+     if(expected.taskStarts)delete expected.taskStarts[id];
+    }
+    if(expected.taskStarts&&!Object.keys(expected.taskStarts).length)delete expected.taskStarts;
+    assert.deepEqual(after,expected);
+   };
+   const classicIds=await completeRoot('classic-root');
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+   await page.locator('[data-task-layout="list"]:visible').first().click();
+   await page.locator('[data-bulk-id="classic-root"]:visible').first().check();
+   await page.locator('[data-bulk-action]:visible').first().selectOption('delete');
+   await page.locator('[data-bulk-apply]:visible').first().click();
+   await waitVisible('#recurringDeleteDialog');
+   await page.locator('input[name="recurringDeleteScope"][value="all"]').check();
+   const before=await readRoom();
+   await page.locator('#confirmRecurringDelete').click();
+   await expect(page.locator('#recurringDeleteDialog')).toBeHidden({timeout:30000});
+   await waitRows(classicIds,false);
+   assertDeletion(before,await readRoom(),classicIds);
+   console.log('Classic whole series deletion preserved unrelated data');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+   await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});await waitVisible('#originSettingsToggle');
+   const originIds=await completeRoot('origin-root'),originBefore=await readRoom(),selected=originBefore.tasks[originIds[1]];
+   const preview=await dispatch({type:'series.preview-delete',kind:'tasks',id:selected.id,revision:selected.revision});
+   assert.equal(preview.ok,true,JSON.stringify(preview));assert.deepEqual(preview.counts,{one:1,following:1,all:2});
+   const removed=await dispatch({type:'series.delete',kind:'tasks',token:preview.token,scope:'all'});
+   assert.equal(removed.ok,true,JSON.stringify(removed));assert.deepEqual(removed.deletedIds,originIds);
+   await waitRows(originIds,false);assertDeletion(originBefore,await readRoom(),originIds);
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin whole series deletion from an implicit-root descendant verified');
+   return;
+  }
   if(nativeEditOnly){
    const id=nativeEditId,readRoom=async()=>(await db.ref(room).get()).val();
    const waitTask=revision=>page.waitForFunction(({id,revision})=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id&&t.revision===revision),{id,revision},{timeout:30000});
@@ -710,3 +765,4 @@ test('formal bulk task deletion uses Classic and Origin shared writer',{timeout:
 test('formal recurring completion uses Classic form and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({recurringOnly:true}));
 test('formal native root creation uses all existing board writers',{timeout:240000},()=>runScheduleIntegration({nativeCreationOnly:true}));
 test('formal native root mode edit uses Classic form and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({nativeEditOnly:true}));
+test('whole series deletion uses Classic scope dialog and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({seriesAllDeleteOnly:true}));

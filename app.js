@@ -14,7 +14,7 @@ import {
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
-import { commitFormalTaskDelete, commitFormalTaskBulkDelete } from './board-task-delete-v1.mjs';
+import { commitFormalTaskDelete, commitFormalTaskBulkDelete, commitFormalTaskSeriesDelete } from './board-task-delete-v1.mjs';
 import { commitFormalRecurringCompletion, commitFormalRecurringRootEdit, createFormalNativeRootId, isFormalNativeRootId, planFormalTaskCreation } from './board-recurring-task-v1.mjs';
 import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
@@ -7304,7 +7304,25 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
 async function commitRecurringDelete(selection, scope) {
   const kind = selection.kind;
   if (accountScope) {
-    // Task deletion still has a distinct graph-wide relation boundary.
+    if (kind === 'task') {
+      // A closed series is the only recurring task deletion scope enabled in
+      // this isolated candidate. Partial deletion needs separate history authority.
+      const db=state.db;
+      const available=()=>boardScopeCurrent()&&state.db===db&&Boolean(db)
+        &&state.connectionMode==='remote-online'&&state.collectionState.formalWrites==='ready'
+        &&['tasks','schedules','knowledge'].every(name=>state.collectionState[name]==='ready');
+      if(!isolatedFormalWritePreview||scope!=='all'||!available())
+        return {ok:false,error:'write-not-available',affectedPaths:[]};
+      const result=await executeWrite('recurring-delete','task:'+selection.selectedId,()=>commitFormalTaskSeriesDelete({
+        scope:accountScope,roomId:ROOM_ID,db,available,selection,now:Date.now(),
+        firebaseModules:{ref,get,update}
+      }));
+      if(result.ok&&result.committed){
+        applyCommittedResult({snapshot:result.snapshot,snapshotScope:'root',affectedPaths:result.affectedPaths,mutationKind:'task-delete'});
+        result.deletedIds.forEach(finalizeDeletedTask);
+      }
+      return result;
+    }
     const db = state.db;
     const available = () => formalScheduleWriteAvailable(db);
     if (kind !== 'schedule' || !available()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
