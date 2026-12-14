@@ -47,7 +47,7 @@ function plannerError(reason) {
     return 'task-reference-index-incomplete';
   }
   if (reason === 'scope-or-id') return 'permission-denied';
-  if (reason === 'missing-task') return 'already-deleted';
+  if (reason === 'missing-task' || reason === 'task-fenced') return 'already-deleted';
   if (reason === 'workflow-protected' || reason === 'series-protected'
       || reason === 'duplicate-protected' || reason === 'knowledge-ownership'
       || reason === 'confirmation-changed') return reason;
@@ -162,6 +162,7 @@ export async function commitFormalTaskDelete({
     // No per-record fallback: task, schedules, knowledge, references, starts,
     // and immutable deletion receipts must either commit together or not at all.
     await update(ref(db), patch);
+    if (!available()) return fail('write-not-available');
   } catch (error) {
     return fail(readErrorCode(error), { latestRoot: root });
   }
