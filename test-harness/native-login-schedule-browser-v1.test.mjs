@@ -6,7 +6,8 @@ import {planLegacyScheduleSeries} from '../security/native-login-legacy-schedule
 import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
 requireNativeLoginPreviewEnvironment();
 const project='demo-task-kanri-native-login',roomId='test-native-login-preview-v1';
-const uid='demo-schedule-editor',name='DemoEditor',email='schedule-editor@example.invalid',password='DemoOnly-Schedule!1';
+// Reuse the synthetic editor explicitly accepted by the isolated preview entry.
+const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',password='DemoOnly-Editor!1';
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
@@ -49,7 +50,24 @@ test('formal schedule copy and series delete use the actual Classic and Origin s
   },ids,{timeout:30000});
   await page.goto(server.url);await waitVisible('#wbNativeLoginForm');
   await page.fill('#wbNativeEmail',email);await page.fill('#wbNativePassword',password);await page.click('#wbNativeSignIn');
+  try{
   await page.waitForFunction(uid=>window.WorkBoardStorageV1?.readScope()?.uid===uid&&window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true&&window.WorkBoardPaletteBridge?.readSnapshot().connectionMode==='remote-online',uid,{timeout:60000});
+  }catch(error){
+   // Emit only synthetic preview readiness indicators, never tokens or record contents.
+   const details=await page.evaluate(uid=>{
+    const scope=window.WorkBoardStorageV1?.readScope();
+    let connectionMode=null;
+    try{connectionMode=window.WorkBoardPaletteBridge?.readSnapshot()?.connectionMode??null;}catch{}
+    return {hasScope:Boolean(scope),expectedScope:scope?.uid===uid,
+      coreReady:window.WORK_BOARD_CORE_READY===true,assetsReady:window.WORK_BOARD_ASSETS_READY===true,
+      firstPaintVersion:document.documentElement.dataset.firstPaintVersion??null,
+      connectionMode,connectionLabel:document.getElementById('connectionPill')?.textContent??null,
+      loginFormHidden:document.getElementById('wbNativeLoginForm')?.hidden??null,
+      bootMessage:document.getElementById('wbBootMessage')?.textContent??null};
+   },uid).catch(()=>null);
+   console.error('Schedule preview startup failed: '+JSON.stringify(details));
+   throw error;
+  }
   await waitScheduleIds(['source','legacy-a','legacy-b']);
   // Actual Classic dialog: copy today's linked source to two different dates.
   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="schedule"]')?.click());
