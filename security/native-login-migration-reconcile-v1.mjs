@@ -6,6 +6,7 @@ import {encodeSharedLabels,encodeSharedColors} from '../board-shared-labels-v1.m
 import {encodeSharedTemplates} from '../board-shared-templates-v1.mjs';
 import {planLegacyScheduleSeries} from './native-login-legacy-schedule-series-v1.mjs';
 import {planInitialScheduleTaskRefs} from './native-login-schedule-task-refs-v1.mjs';
+import {planInitialTaskRecurrenceHistory} from './native-login-task-recurrence-history-v1.mjs';
 
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -20,7 +21,7 @@ const metaFields=['users','userColors','usersUpdatedAt','categories','categories
 const statusFields=['statuses','statusesByUser','statusesUpdatedAt'];
 const inputFields=['sourceBefore','sourceAfter','targetRoom','targetPrivate','mappings'];
 const countFields=['users',...shared,'todos','stickyNotes','dependencies','relations','archives','duplicates','reminders','inbox','savedViews','statusSettings'];
-const reasons=new Set(['invalid-inventory','source-changed','unsupported-source-field','invalid-source-shape','invalid-shared-metadata','invalid-identity-mapping','unmapped-private-owner','legacy-status-review','legacy-schedule-series-review','schedule-task-refs-review','shared-content-mismatch','private-content-mismatch']);
+const reasons=new Set(['invalid-inventory','source-changed','unsupported-source-field','invalid-source-shape','invalid-shared-metadata','invalid-identity-mapping','unmapped-private-owner','legacy-status-review','legacy-schedule-series-review','schedule-task-refs-review','recurrence-history-review','shared-content-mismatch','private-content-mismatch']);
 const reject=reason=>{throw Error(reason);};
 const report=(reason,sourceUnchanged=false,counts)=>({result:'NO_GO',scope:'offline-native-layout-comparison',reason,sourceUnchanged,contentMatched:reason==='content-matched',...(counts?{counts}:{}),productionReady:false});
 
@@ -115,6 +116,9 @@ export function verifyNativeLoginMigration(input){
   if(taskRefs.status!=='CLEAR')reject('schedule-task-refs-review');
   expectedRoom.taskRefsV1Meta=taskRefs.taskRefsV1Meta;
   if(taskRefs.counts.linkedSchedules||taskRefs.counts.linkedTaskReferences)expectedRoom.taskRefsV1=taskRefs.taskRefsV1;
+  const history=planInitialTaskRecurrenceHistory(source);
+  if(history.status!=='CLEAR')reject('recurrence-history-review');
+  expectedRoom.taskRecurrenceHistoryV1=history.taskRecurrenceHistoryV1;
   const sharedWorkflow={};
   for(const [name,origin] of [['dependencies',w148],['relations',w148],['archives',w152],['duplicates',w152]]){
    const rows=group(origin[name]);counts[name]=Object.keys(rows).length;if(nonempty(rows))sharedWorkflow[name]=rows;
@@ -165,7 +169,8 @@ export function verifyNativeLoginRoomExports(input){
   if(own(after,'scheduleLegacySeriesV1'))targetRoom.scheduleLegacySeriesV1=after.scheduleLegacySeriesV1;
   if(own(after,'taskRefsV1'))targetRoom.taskRefsV1=after.taskRefsV1;
   if(own(after,'taskRefsV1Meta'))targetRoom.taskRefsV1Meta=after.taskRefsV1Meta;
-  delete sourceAfter.meta.sharedV1;delete sourceAfter.workflowSharedV1;delete sourceAfter.scheduleLegacySeriesV1;delete sourceAfter.taskRefsV1;delete sourceAfter.taskRefsV1Meta;
+  if(own(after,'taskRecurrenceHistoryV1'))targetRoom.taskRecurrenceHistoryV1=after.taskRecurrenceHistoryV1;
+  delete sourceAfter.meta.sharedV1;delete sourceAfter.workflowSharedV1;delete sourceAfter.scheduleLegacySeriesV1;delete sourceAfter.taskRefsV1;delete sourceAfter.taskRefsV1Meta;delete sourceAfter.taskRecurrenceHistoryV1;
   for(const name of shared)if(own(after,name))targetRoom[name]=after[name];
   return verifyNativeLoginMigration({sourceBefore:before,sourceAfter,targetRoom,targetPrivate:privateAfter===null?{}:privateAfter,mappings});
  }catch{return report('invalid-inventory');}

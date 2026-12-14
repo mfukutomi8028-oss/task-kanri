@@ -9,6 +9,7 @@ import {verifyNativeLoginRoomExports} from './native-login-migration-reconcile-v
 import {auditInitialScheduleBatchNamespace} from '../board-schedule-batch-v1.mjs';
 import {planLegacyScheduleSeries,verifyLegacyScheduleSeriesStage} from './native-login-legacy-schedule-series-v1.mjs';
 import {planInitialScheduleTaskRefs,verifyScheduleTaskRefsStage} from './native-login-schedule-task-refs-v1.mjs';
+import {planInitialTaskRecurrenceHistory,verifyTaskRecurrenceHistoryStage} from './native-login-task-recurrence-history-v1.mjs';
 
 const MAX_BYTES=10000000;
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -17,7 +18,8 @@ const reviewScope='offline-initial-migration-review';
 const prepareScope='offline-legacy-schedule-series-preparation';
 const report=(scope,status,checks={})=>({scope,status,checks,productionReady:false});
 const check=(status,issues={})=>({status,issues});
-const nativePaths=['workflowSharedV1','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
+const nativePaths=['workflowSharedV1','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1','taskRecurrenceHistoryV1'];
+const historySummary=plan=>({status:plan.status,counts:plan.counts,issues:plan.issues,activationReady:plan.activationReady});
 
 export function reviewNativeLoginPreflight(snapshot){
  try{
@@ -30,14 +32,15 @@ export function reviewNativeLoginPreflight(snapshot){
   const legacySeries={status:legacy.status,counts:legacy.counts,issues:legacy.issues};
   const refs=planInitialScheduleTaskRefs(snapshot.room);
   const scheduleTaskRefs={status:refs.status,counts:refs.counts,issues:refs.issues};
+  const recurrenceHistory=historySummary(planInitialTaskRecurrenceHistory(snapshot.room));
   if(!Array.isArray(snapshot.room.meta.users)||!snapshot.room.meta.users.length)issues.missingLegacyUsers=1;
   if(snapshot.privateData!==null&&Object.keys(snapshot.privateData).length)issues.populatedPrivateDestination=1;
   const initialized=Number(own(snapshot.room.meta,'sharedV1'))+nativePaths.filter(k=>own(snapshot.room,k)).length;
   if(initialized)issues.initializedNativePaths=initialized;
   const destination=check(Object.keys(issues).length?'REVIEW':'CLEAR',issues);
-  const status=[shared,scheduleBatchNamespace,legacySeries,scheduleTaskRefs].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
-    [shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
-  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs});
+  const status=[shared,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
+    [shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
+  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory});
  }catch{return report(preflightScope,'INVALID_INPUT');}
 }
 
@@ -66,8 +69,9 @@ export function reviewNativeLoginMigration({before,staged,restored,mappings}={})
   const stagedScheduleBatchNamespace=auditInitialScheduleBatchNamespace(staged.room);
   const legacySeriesStage=verifyLegacyScheduleSeriesStage(before.room,staged.room);
   const scheduleTaskRefsStage=verifyScheduleTaskRefsStage(before.room,staged.room);
-  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,legacySeriesStage,scheduleTaskRefsStage,restore};
-  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&legacySeriesStage.status==='MATCH'&&scheduleTaskRefsStage.status==='MATCH'&&restore.status==='MATCH';
+  const recurrenceHistoryStage=verifyTaskRecurrenceHistoryStage(before.room,staged.room);
+  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,legacySeriesStage,scheduleTaskRefsStage,recurrenceHistoryStage,restore};
+  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&legacySeriesStage.status==='MATCH'&&scheduleTaskRefsStage.status==='MATCH'&&recurrenceHistoryStage.status==='MATCH'&&restore.status==='MATCH';
   return report(reviewScope,clear?'CLEAR':'REVIEW',checks);
  }catch{return report(reviewScope,'INVALID_INPUT');}
 }
@@ -88,11 +92,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    else{
     const plan=planLegacyScheduleSeries(snapshot.room);
     const refs=planInitialScheduleTaskRefs(snapshot.room);
-    if(plan.status!=='CLEAR'||refs.status!=='CLEAR')throw Error('invalid-input');
+    const history=planInitialTaskRecurrenceHistory(snapshot.room);
+    if(plan.status!=='CLEAR'||refs.status!=='CLEAR'||history.status!=='CLEAR')throw Error('invalid-input');
     // Exclusive local output: never replace the source or an existing file.
     // Treat the exported IDs as restricted operational data; never log them.
-    writeFileSync(files[1],JSON.stringify({roomId:snapshot.roomId,scheduleLegacySeriesV1:plan.manifests,taskRefsV1Meta:refs.taskRefsV1Meta,...(refs.counts.linkedSchedules||refs.counts.linkedTaskReferences?{taskRefsV1:refs.taskRefsV1}:{})},null,2)+'\n',{encoding:'utf8',flag:'wx',mode:0o600});
-    result=report(prepareScope,'CLEAR',{legacySeries:{status:plan.status,counts:plan.counts,issues:plan.issues},scheduleTaskRefs:{status:refs.status,counts:refs.counts,issues:refs.issues}});
+    writeFileSync(files[1],JSON.stringify({roomId:snapshot.roomId,scheduleLegacySeriesV1:plan.manifests,taskRefsV1Meta:refs.taskRefsV1Meta,taskRecurrenceHistoryV1:history.taskRecurrenceHistoryV1,...(refs.counts.linkedSchedules||refs.counts.linkedTaskReferences?{taskRefsV1:refs.taskRefsV1}:{})},null,2)+'\n',{encoding:'utf8',flag:'wx',mode:0o600});
+    result=report(prepareScope,'CLEAR',{legacySeries:{status:plan.status,counts:plan.counts,issues:plan.issues},scheduleTaskRefs:{status:refs.status,counts:refs.counts,issues:refs.issues},recurrenceHistory:historySummary(history)});
    }
   }else if(flag==='--verify'&&files.length===4){
    const [before,staged,restored,mappings]=files.map(readLocalJson);
