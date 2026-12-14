@@ -1,5 +1,5 @@
-// Formal single-task deletion. Reads only the scoped room collections required
-// by the deletion planner, then commits the complete cleanup as one RTDB update.
+// Formal task deletion. Read the required scoped collections once, then commit
+// the complete single or bulk cleanup as one RTDB update.
 import {
   captureScopedDeleteBase,
   classifyDeleteConflict,
@@ -95,12 +95,18 @@ function absolutePatch(roomId, updates) {
   ]));
 }
 
-export async function commitFormalTaskDelete({
+export function commitFormalTaskDelete({ confirmationBase, ...args } = {}) {
+  return commitFormalTaskBulkDelete({ ...args, confirmationBases: [confirmationBase] });
+}
+
+// Bulk uses exactly the same authoritative core as the single-task route.
+// Recurrence, duplicate and workflow graphs retain the existing fail-closed policy.
+export async function commitFormalTaskBulkDelete({
   scope,
   roomId,
   db,
   available,
-  confirmationBase,
+  confirmationBases,
   now,
   firebaseModules
 } = {}) {
@@ -110,8 +116,10 @@ export async function commitFormalTaskDelete({
       || typeof scope.displayName !== 'string' || !scope.displayName || scope.displayName.length > 64) {
     return fail('permission-denied');
   }
-  if (!isRecord(confirmationBase) || !isSafeId(confirmationBase.id)
-      || !isRecord(confirmationBase.task) || !Number.isSafeInteger(now) || now < 1) {
+  if (!Array.isArray(confirmationBases) || confirmationBases.length < 1 || confirmationBases.length > 200
+      || !Array.from(confirmationBases).every(base => isRecord(base) && isSafeId(base.id) && isRecord(base.task))
+      || new Set(confirmationBases.map(base => base.id)).size !== confirmationBases.length
+      || !Number.isSafeInteger(now) || now < 1) {
     return fail('invalid-input');
   }
 
@@ -128,31 +136,40 @@ export async function commitFormalTaskDelete({
   }
   if (!available()) return fail('write-not-available');
 
-  // Preserve the user's original confirmation. A revision-only or content
-  // change requires a fresh confirmation; it must not silently widen the plan.
-  const conflict = classifyDeleteConflict(confirmationBase, root);
-  if (conflict.kind === 'already-deleted') {
-    return fail('already-deleted', { latestRoot: root, changes: ['task'] });
-  }
-  if (conflict.kind !== 'ready-to-delete') {
-    return fail(conflict.kind === 'stale-local-state' ? 'remote-content-changed' : conflict.kind,
-      { latestRoot: root, changes: conflict.changes || [] });
-  }
+  // Plan every selected task against the same authoritative projection, before
+  // dispatching anything. A failed or stale member must abort the entire batch.
+  const updates = {};
+  for (const confirmationBase of confirmationBases) {
+    // Preserve the user's original confirmation. A revision-only or content
+    // change requires a fresh confirmation; it must not silently widen the plan.
+    const conflict = classifyDeleteConflict(confirmationBase, root);
+    if (conflict.kind === 'already-deleted') {
+      return fail('already-deleted', { latestRoot: root, changes: ['task'] });
+    }
+    if (conflict.kind !== 'ready-to-delete') {
+      return fail(conflict.kind === 'stale-local-state' ? 'remote-content-changed' : conflict.kind,
+        { latestRoot: root, changes: conflict.changes || [] });
+    }
 
-  const captured = captureScopedDeleteBase({ scope, roomId, id: confirmationBase.id, root });
-  if (!captured.ok) {
-    return fail(plannerError(captured.reason), { latestRoot: root, changes: [] });
-  }
-  const prepared = prepareScopedDelete({ scope, roomId, root, base: captured.base, now });
-  if (!prepared.ok) {
-    return fail(plannerError(prepared.reason), { latestRoot: root, changes: [] });
+    const captured = captureScopedDeleteBase({ scope, roomId, id: confirmationBase.id, root });
+    if (!captured.ok) {
+      return fail(plannerError(captured.reason), { latestRoot: root, changes: [] });
+    }
+    const prepared = prepareScopedDelete({ scope, roomId, root, base: captured.base, now });
+    if (!prepared.ok) {
+      return fail(plannerError(prepared.reason), { latestRoot: root, changes: [] });
+    }
+    for (const [path, value] of Object.entries(prepared.updates)) {
+      if (Object.hasOwn(updates, path)) return fail('transaction-aborted-or-invariant-failure', { latestRoot: root });
+      updates[path] = value;
+    }
   }
 
   let snapshot;
   let patch;
   try {
-    snapshot = applyPlannedUpdates(root, prepared.updates);
-    patch = absolutePatch(roomId, prepared.updates);
+    snapshot = applyPlannedUpdates(root, updates);
+    patch = absolutePatch(roomId, updates);
   } catch {
     return fail('transaction-aborted-or-invariant-failure', { latestRoot: root });
   }
@@ -167,7 +184,7 @@ export async function commitFormalTaskDelete({
     return fail(readErrorCode(error), { latestRoot: root });
   }
 
-  const affectedPaths = Object.keys(prepared.updates)
+  const affectedPaths = Object.keys(updates)
     .filter(path => /^(tasks|schedules|knowledge)\//.test(path))
     .map(path => 'rooms/' + roomId + '/' + path);
 

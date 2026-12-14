@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
 import {get,ref,set,update} from 'firebase/database';
 import {captureDeleteBaseFromRoot,captureScopedDeleteBase,prepareScopedDelete} from '../task-delete-v134.js';
-import {commitFormalTaskDelete} from '../board-task-delete-v1.mjs';
+import {commitFormalTaskDelete,commitFormalTaskBulkDelete} from '../board-task-delete-v1.mjs';
 
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
@@ -244,4 +244,48 @@ test('formal writer fails closed when the immutable completeness marker is missi
   firebaseModules:{ref,get,update}
  });
  assert.equal(result.ok,false);assert.equal(result.error,'task-reference-index-incomplete');
+}));
+
+test('bulk task deletion commits all selected independent tasks with exact room and cross-room preservation',async()=>withRules(async({alice,reset,snapshot})=>{
+ const before=structuredClone(seed);
+ before.rooms['room-a'].tasks.c=task('c');
+ before.rooms['room-a'].taskRefsV1Meta.initialTaskCount=3;
+ await reset(before);
+ const confirmationBases=['a','b'].map(id=>captureDeleteBaseFromRoot(id,before.rooms['room-a']));
+ const result=await commitFormalTaskBulkDelete({
+  scope,roomId:scope.roomId,db:alice,available:()=>true,confirmationBases,now,
+  firebaseModules:{ref,get,update}
+ });
+ assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.committed,true);
+ const expected=expectedAfter(),room=expected.rooms['room-a'];
+ room.tasks={c:before.rooms['room-a'].tasks.c};
+ room.taskRefsV1Meta.initialTaskCount=3;
+ delete room.taskStarts;delete room.taskRefsV1;
+ room.schedules.u={...before.rooms['room-a'].schedules.u,relatedTaskId:'',revision:4,updatedAt:500,updatedBy:'Alice'};
+ room.taskDeletionV1.b={actorUid:'alice',deletedBy:'Alice',deletedAt:500,taskRevision:2,startRevision:1,knowledgeId:'',knowledgeRevision:0};
+ assert.deepEqual(await snapshot(),expected);
+}));
+
+test('bulk task deletion rejects a missing selected task receipt with no partial changes',async()=>withRules(async({alice,reset,deny})=>{
+ await reset();
+ const combined={...complete,...planPatch(seed.rooms['room-a'],'b')};
+ delete combined[rootPath+'taskDeletionV1/b'];
+ await deny(alice,combined,'second selected task receipt omitted');
+}));
+
+test('bulk task deletion rolls back every selected task if a revision changes after reading',async()=>withRules(async({alice,admin,reset,snapshot})=>{
+ await reset();
+ const confirmationBases=['a','b'].map(id=>captureDeleteBaseFromRoot(id,seed.rooms['room-a']));
+ let submitted=0;
+ const result=await commitFormalTaskBulkDelete({
+  scope,roomId:scope.roomId,db:alice,available:()=>true,confirmationBases,now,
+  firebaseModules:{ref,get,update:async(target,patch)=>{
+   submitted++;
+   await admin(db=>set(ref(db,rootPath+'tasks/b/revision'),3));
+   return update(target,patch);
+  }}
+ });
+ assert.equal(submitted,1);assert.equal(result.ok,false);assert.equal(result.error,'permission-denied');
+ const expected=structuredClone(seed);expected.rooms['room-a'].tasks.b.revision=3;
+ assert.deepEqual(await snapshot(),expected);
 }));
