@@ -224,3 +224,32 @@ test('Ver.506 fingerprint records exactly the staged Pages fixture without alter
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+
+test('Pages publishes declared native modules without leaking developer-only modules', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pages-native-modules-'));
+  const stage = path.join(tmp, '.pages-runtime');
+  try {
+    const put = (name, content) => fs.writeFileSync(path.join(tmp, name), content);
+    fs.mkdirSync(path.join(tmp, 'assets'));
+    fs.mkdirSync(path.join(tmp, 'security'));
+    put('index.html', '<script type="module" src="app.js"></script>');
+    put('release-manifest.js', 'requiredAssets: ["index.html","release-manifest.js","app.js","board-task-delete-v1.mjs","task-reference-index-v1.mjs"], optionalAssets: [], dynamicScripts: [], dynamicStyles: [], mobileScripts: []');
+    put('app.js', "import './board-task-delete-v1.mjs';");
+    put('board-task-delete-v1.mjs', "import './task-reference-index-v1.mjs';");
+    put('task-reference-index-v1.mjs', 'export const version = 1;');
+    const excluded = ['playwright.config.mjs','playwright.messaging.config.mjs','board-notification-delivery-v1.mjs','board-workflow-scope-v1.mjs'];
+    for (const name of excluded) put(name, '// source only');
+    put('security/private.json', '{}');
+    const built = buildPages(tmp, stage);
+    for (const name of ['board-task-delete-v1.mjs','task-reference-index-v1.mjs']) {
+      assert.ok(built.files.includes(name));
+      assert.deepEqual(fs.readFileSync(path.join(stage,name)),fs.readFileSync(path.join(tmp,name)));
+    }
+    for (const name of [...excluded,'security']) assert.equal(fs.existsSync(path.join(stage,name)),false);
+    put('unclassified.mjs','export {};');
+    assert.throws(()=>buildPages(tmp,stage),/Unclassified root runtime asset: unclassified\.mjs/);
+    fs.unlinkSync(path.join(tmp,'unclassified.mjs'));
+    put('release-manifest.js', 'requiredAssets: ["index.html","release-manifest.js","app.js","board-task-delete-v1.mjs","task-reference-index-v1.mjs","playwright.config.mjs"], optionalAssets: [], dynamicScripts: [], dynamicStyles: [], mobileScripts: []');
+    assert.throws(()=>buildPages(tmp,stage),/Developer-only asset declared active: playwright\.config\.mjs/);
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});

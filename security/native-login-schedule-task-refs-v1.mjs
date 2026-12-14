@@ -1,7 +1,7 @@
 // Offline initial-cutover reverse references, derived from a complete room
 // export during a write freeze. Never connect to Firebase or alter source data.
 import {isDeepStrictEqual} from 'node:util';
-import {planTaskReferenceIndex} from './task-reference-index-v1.mjs';
+import {planTaskReferenceIndex} from '../task-reference-index-v1.mjs';
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
 const invalid=()=>({status:'INVALID_INPUT',counts:{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0},issues:{}});

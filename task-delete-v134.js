@@ -1,4 +1,4 @@
-import { verifyTaskReferenceIndex } from './security/task-reference-index-v1.mjs';
+import { verifyTaskReferenceIndex } from './task-reference-index-v1.mjs';
 // Ver.134 deletion protocol.  This file has no Firebase or DOM dependency so the
 // non-production harness can exercise exactly the conflict decisions used by app.js.
 

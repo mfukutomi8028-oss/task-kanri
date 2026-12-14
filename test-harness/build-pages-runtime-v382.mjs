@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const STATIC_EXT = new Set(['.html', '.css', '.js']);
+const STATIC_EXT = new Set(['.html', '.css', '.js', '.mjs']);
 // Keep historical CSS request URLs available in Pages without duplicate Git files.
 export const LEGACY_CSS_ALIASES = Object.freeze({
   'activity-dialog-v130.css': 'ui-activity-dialog-v193.css',
@@ -213,7 +213,10 @@ export function buildPages(sourceRoot = ROOT, target = path.join(sourceRoot, '.p
   }
   // Bootstrap files are mandatory even for minimal historical test manifests.
   const bootstrapFiles = new Set(['index.html', 'release-manifest.js']);
-  const developerOnly = new Set(['config.example.js']);
+  const developerOnly = new Set([
+    'config.example.js', 'playwright.config.mjs', 'playwright.messaging.config.mjs',
+    'board-notification-delivery-v1.mjs', 'board-workflow-scope-v1.mjs',
+  ]);
   const rootFiles = fs.readdirSync(root, { withFileTypes: true });
   for (const item of rootFiles) {
     if (!item.isFile()) continue;

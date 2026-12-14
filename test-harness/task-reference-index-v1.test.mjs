@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planTaskReferenceIndex,verifyTaskReferenceIndex} from '../security/task-reference-index-v1.mjs';
+import {planTaskReferenceIndex,verifyTaskReferenceIndex} from '../task-reference-index-v1.mjs';
 const fixture=()=>({tasks:{root:{id:'root',recurrence:'weekly',nextRecurringTaskId:'child',recurrenceRule:{seriesId:'root'}},child:{id:'child',recurringParentId:'root',recurrenceRule:{seriesId:'root'}},duplicate:{id:'duplicate',duplicateOf:'root'}},schedules:{s:{id:'s',relatedTaskId:'root'}}});
 const expected={root:{schedules:{s:true},tasks:{root:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{root:{nextRecurringTaskId:true}}}};
 test('canonical index includes schedule, recurrence and duplicate backlinks',()=>{

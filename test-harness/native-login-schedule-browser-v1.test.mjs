@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -28,8 +28,20 @@ async function runScheduleIntegration({linkedOnly=false}={}){
   const source=row('source',day(0),'','demo-task'),legacyA=row('legacy-a',day(5),'copy-old'),legacyB=row('legacy-b',day(6),'copy-old');
   const task={id:'demo-task',title:'Synthetic task',assignee:name,status:'\u672a\u7740\u624b',priority:'\u4e2d',category:'IT',revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name};
   const schedules={source,'legacy-a':legacyA,'legacy-b':legacyB};
+  const tasks={'demo-task':task},taskRefsV1={'demo-task':{schedules:{source:true}}};
+  const extra={};
+  if(taskDeleteOnly){
+   tasks['demo-task']={...task,knowledgeId:'demo-guide',recurrence:'none'};
+   tasks['origin-task']={...task,id:'origin-task',title:'Synthetic Origin task',knowledgeId:'',recurrence:'none'};
+   tasks['keep-task']={...task,id:'keep-task',title:'Unrelated task',knowledgeId:'',recurrence:'none'};
+   schedules['origin-source']=row('origin-source',day(1),'','origin-task');
+   taskRefsV1['origin-task']={schedules:{'origin-source':true}};
+   extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:4,initialLinkedSchedules:2,initialLinkedTaskReferences:0};
+   extra.knowledge={'demo-guide':{id:'demo-guide',taskId:'demo-task',title:'Synthetic guide',summary:'Summary',symptom:'Symptom',action:'Procedure',checkpoint:'Check',author:name,createdAt:10,revision:1}};
+   extra.taskStarts={'demo-task':{date:day(0),revision:1,updatedAt:10,updatedBy:name}};
+  }
   const inventory=planLegacyScheduleSeries({meta:{users:[name]},schedules});assert.equal(inventory.status,'CLEAR');
-  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks:{'demo-task':task},schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1:{'demo-task':{schedules:{source:true}}}}});
+  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks,schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1,...extra}});
   seeded=true;
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'}),page=await context.newPage(),unexpected=[];
@@ -68,7 +80,60 @@ async function runScheduleIntegration({linkedOnly=false}={}){
    console.error('Schedule preview startup failed: '+JSON.stringify(details));
    throw error;
   }
-  await waitScheduleIds(['source','legacy-a','legacy-b']);
+  await waitScheduleIds(Object.keys(schedules));
+  if(taskDeleteOnly){
+   await page.waitForFunction(()=>{const s=window.WorkBoardPaletteBridge?.readSnapshot();
+    return ['demo-task','origin-task','keep-task'].every(id=>s?.tasks?.some(t=>t.id===id))&&s.knowledge.some(k=>k.id==='demo-guide');
+   },undefined,{timeout:30000});
+   const waitDeleted=async(id,scheduleId)=>{
+    await page.waitForFunction(({id,scheduleId})=>{
+     const s=window.WorkBoardPaletteBridge?.readSnapshot();
+     return s&&!s.tasks.some(t=>t.id===id)&&s.schedules.some(r=>r.id===scheduleId&&r.relatedTaskId===''&&r.revision===2);
+    },{id,scheduleId},{timeout:30000});
+   };
+   const state=async()=>(await db.ref(room).get()).val();
+   const assertDeleted=(data,id,scheduleId,knowledgeId='',startRevision=0)=>{
+    assert.equal(data.tasks[id],undefined);assert.equal(data.taskRefsV1?.[id],undefined);
+    const receipt=data.taskDeletionV1?.[id];
+    assert.ok(receipt?.deletedAt>0);
+    assert.deepEqual(receipt,{actorUid:uid,deletedBy:name,deletedAt:receipt.deletedAt,taskRevision:1,startRevision,knowledgeId,knowledgeRevision:knowledgeId?1:0});
+    assert.deepEqual(data.schedules[scheduleId],{...schedules[scheduleId],relatedTaskId:'',revision:2,updatedBy:name,updatedAt:receipt.deletedAt});
+    assert.deepEqual(data.tasks['keep-task'],tasks['keep-task']);
+    assert.deepEqual(data.schedules['legacy-a'],legacyA);assert.deepEqual(data.schedules['legacy-b'],legacyB);
+    assert.deepEqual(data.scheduleLegacySeriesV1,inventory.manifests);
+    assert.deepEqual(data.taskRefsV1Meta,extra.taskRefsV1Meta);
+   };
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+   await page.locator('[data-task-layout="list"]:visible').first().click();
+   await page.locator('tr[data-task-id="demo-task"]:visible').first().dblclick();
+   await waitVisible('#taskDialog');
+   await expect(page.locator('#taskId')).toHaveValue('demo-task');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.locator('#deleteTask').click();
+   await expect(page.locator('#taskDialog')).toBeHidden({timeout:30000});
+   await waitDeleted('demo-task','source');
+   const classic=await state();assertDeleted(classic,'demo-task','source','demo-guide',1);
+   assert.equal(classic.knowledge?.['demo-guide'],undefined);
+   assert.equal(classic.taskStarts?.['demo-task'],undefined);
+   assert.deepEqual(classic.knowledgeDeletionV1['demo-guide'],{knowledgeRevision:1,taskId:'demo-task',taskRevision:1,deletedBy:name,deletedAt:classic.taskDeletionV1['demo-task'].deletedAt});
+   assert.deepEqual(classic.tasks['origin-task'],tasks['origin-task']);
+   assert.deepEqual(classic.schedules['origin-source'],schedules['origin-source']);
+   console.log('Classic task deletion and database integrity verified');
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await waitVisible('#originSettingsToggle');
+   page.once('dialog',dialog=>dialog.accept());
+   const origin=await dispatch({type:'task.delete',id:'origin-task',revision:1});
+   assert.equal(origin.ok,true,JSON.stringify(origin));
+   await waitDeleted('origin-task','origin-source');
+   const final=await state();assertDeleted(final,'origin-task','origin-source');
+   assertDeleted(final,'demo-task','source','demo-guide',1);
+   assert.deepEqual(final.taskDeletionV1['demo-task'],classic.taskDeletionV1['demo-task']);
+   assert.deepEqual(final.knowledgeDeletionV1,classic.knowledgeDeletionV1);
+   assert.deepEqual(Object.keys(final.tasks),['keep-task']);
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin task deletion command, preserved schedules and immutable receipts verified');
+   return;
+  }
   if(linkedOnly){
    // Exercise only new linked creation, using the same reviewed demo setup.
    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="schedule"]')?.click());
@@ -164,3 +229,5 @@ async function runScheduleIntegration({linkedOnly=false}={}){
 }
 test('formal schedule copy and series delete use the actual Classic and Origin shared writers',{timeout:180000},()=>runScheduleIntegration());
 test('formal linked schedule creation uses Classic and Origin shared writers',{timeout:180000},()=>runScheduleIntegration({linkedOnly:true}));
+
+test('formal task deletion uses Classic and Origin shared writer',{timeout:180000},()=>runScheduleIntegration({taskDeleteOnly:true}));
