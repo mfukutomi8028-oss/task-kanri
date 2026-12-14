@@ -113,7 +113,8 @@ export function verifyNativeLoginMigration(input){
   if(legacySeries.counts.series)expectedRoom.scheduleLegacySeriesV1=legacySeries.manifests;
   const taskRefs=planInitialScheduleTaskRefs(source);
   if(taskRefs.status!=='CLEAR')reject('schedule-task-refs-review');
-  if(taskRefs.counts.linkedSchedules)expectedRoom.taskRefsV1=taskRefs.taskRefsV1;
+  expectedRoom.taskRefsV1Meta=taskRefs.taskRefsV1Meta;
+  if(taskRefs.counts.linkedSchedules||taskRefs.counts.linkedTaskReferences)expectedRoom.taskRefsV1=taskRefs.taskRefsV1;
   const sharedWorkflow={};
   for(const [name,origin] of [['dependencies',w148],['relations',w148],['archives',w152],['duplicates',w152]]){
    const rows=group(origin[name]);counts[name]=Object.keys(rows).length;if(nonempty(rows))sharedWorkflow[name]=rows;
