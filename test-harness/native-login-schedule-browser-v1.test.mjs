@@ -1,8 +1,6 @@
 // New schedule integration only. Real app entry and candidate Rules, demo data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {spawnSync} from 'node:child_process';
 import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
 import {planLegacyScheduleSeries} from '../security/native-login-legacy-schedule-series-v1.mjs';
 import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
@@ -13,60 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-// Diagnostic instrumentation is served only inside the isolated bulk browser test.
-function traceBulkDeleteSource(name,source){
- source=source.replace(/\r\n/g,'\n');
- const event=expression=>`globalThis.__wbBulkDeleteTrace?.push([${expression},Math.round(performance.now())]);`;
- const stage=name=>event(JSON.stringify(name));
- const replace=(text,anchor,replacement)=>{
-  if(text.split(anchor).length!==2)throw Error('Unexpected bulk trace anchor: '+name+' '+anchor.slice(0,80));
-  return text.replace(anchor,()=>replacement);
- };
- const before=(text,anchor,expression)=>replace(text,anchor,expression+'\n'+anchor);
- const after=(text,anchor,expression)=>replace(text,anchor,anchor+'\n'+expression);
- if(name==='app.js'){
-  const start=source.indexOf('async function applyBulkAction(options = null) {');
-  const end=source.indexOf('  const affectedBulkPaths = snapshot => [',start);
-  if(start<0||end<=start)throw Error('Missing canonical bulk UI branch');
-  let bulk=source.slice(start,end);
-  bulk=before(bulk,"  if (action === 'delete' && !confirm(",stage('ui:before-confirm'));
-  bulk=after(bulk,"  if (accountScope && action === 'delete') {",stage('ui:confirmed'));
-  bulk=before(bulk,"    const result = await executeWrite('bulk',",stage('ui:coordinator-start'));
-  bulk=before(bulk,"      return commitFormalTaskBulkDelete({",stage('ui:writer-start'));
-  bulk=before(bulk,'    if (!result.ok || !result.committed) {',event("'ui:coordinator-result:'+String(result.error||result.committed)"));
-  bulk=before(bulk,'    applyCommittedResult({ snapshot: result.snapshot,',stage('ui:apply-commit'));
-  return source.slice(0,start)+bulk+source.slice(end);
- }
- if(name!=='board-task-delete-v1.mjs')throw Error('Unknown bulk trace module');
- let result=source;
- result=replace(result,'const fail = (error, extra = {}) => ({ ok: false, error, affectedPaths: [], ...extra });',
-  'const fail = (error, extra = {}) => {'+event("'writer:fail:'+String(error)")+'return { ok: false, error, affectedPaths: [], ...extra };};');
- result=before(result,"    const snapshot = await get(ref(db, 'rooms/' + roomId + '/' + collection));",event("'read:start:'+collection"));
- result=after(result,"    const snapshot = await get(ref(db, 'rooms/' + roomId + '/' + collection));",event("'read:done:'+collection"));
- result=before(result,'  let root;\n  try {',stage('writer:read-start'));
- result=after(result,'    root = await readScopedRoot({ ref, get, db, roomId });',stage('writer:read-done'));
- result=after(result,'  for (const confirmationBase of confirmationBases) {',stage('writer:plan-start'));
- result=after(result,'    const prepared = prepareScopedDelete({ scope, roomId, root, base: captured.base, now });',event("'writer:plan-result:'+String(prepared.ok)"));
- result=before(result,'    await update(ref(db), patch);',event("'writer:update-start:'+Object.keys(patch).length"));
- result=after(result,'    await update(ref(db), patch);',stage('writer:update-ack'));
- return result;
-}
-function prepareBulkTraceModules(){
- const sources=new Map();
- for(const name of ['app.js','board-task-delete-v1.mjs']){
-  const source=readFileSync(new URL('../'+name,import.meta.url),'utf8');
-  const body=traceBulkDeleteSource(name,source);
-  const check=spawnSync(process.execPath,['--input-type=module','--check'],{input:body,encoding:'utf8',timeout:15000});
-  if(check.error)throw check.error;
-  assert.equal(check.status,0,'Bulk trace module syntax check: '+name+'\n'+(check.stderr||''));
-  sources.set('/'+name,body);
- }
- console.log('Bulk trace preflight passed: app.js and board-task-delete-v1.mjs');
- return sources;
-}
 async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false}={}){
- // Prepare and parse both diagnostic modules before creating any emulator fixture.
- const traceSources=taskBulkDeleteOnly?prepareBulkTraceModules():new Map();
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -105,18 +50,8 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
   seeded=true;
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'}),page=await context.newPage(),unexpected=[];
-  const traceRoutes=new Set();
-  if(taskBulkDeleteOnly)await context.addInitScript(()=>{globalThis.__wbBulkDeleteTrace=[];});
-  await context.route('**/*',async route=>{
+  await context.route('**/*',route=>{
    const u=new URL(route.request().url());
-   if(taskBulkDeleteOnly&&u.origin===new URL(server.url).origin&&traceSources.has(u.pathname)){
-    // Serve the same local files used by the preview server, transformed and
-    // syntax-checked above. No fall-through to uninstrumented code.
-    await route.fulfill({status:200,contentType:'text/javascript; charset=utf-8',
-     headers:{'cache-control':'no-store','x-content-type-options':'nosniff'},body:traceSources.get(u.pathname)});
-    traceRoutes.add(u.pathname);
-    return;
-   }
    if(u.origin===new URL(server.url).origin||['http://127.0.0.1:9097','http://127.0.0.1:9017'].includes(u.origin)||(u.origin==='https://www.gstatic.com'&&u.pathname.startsWith('/firebasejs/10.12.5/')))return route.continue();
    unexpected.push(u.origin);return route.abort();
   });
@@ -152,7 +87,6 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
   }
   await waitScheduleIds(Object.keys(schedules));
   if(taskBulkDeleteOnly){
-   assert.deepEqual([...traceRoutes].sort(),['/app.js','/board-task-delete-v1.mjs'],'Both real runtime modules must carry test-only diagnostics');
    const classicIds=['demo-task','classic-extra'],originIds=['origin-task','origin-extra'];
    await page.waitForFunction(ids=>{
     const s=window.WorkBoardPaletteBridge?.readSnapshot();
@@ -192,7 +126,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
      return {connectionMode:s?.connectionMode??null,taskPresence:ids.map(id=>[id,Boolean(s?.tasks?.some(t=>t.id===id))]),
       schedule:schedule?{relatedTaskId:schedule.relatedTaskId,revision:schedule.revision}:null,
       checkedIds:[...document.querySelectorAll('#listView [data-bulk-id]:checked')].map(node=>node.dataset.bulkId).sort(),
-      notices:window.__bulkDeleteTestNotices??[],trace:globalThis.__wbBulkDeleteTrace??[]};
+      notices:window.__bulkDeleteTestNotices??[]};
     },{ids,scheduleId}).catch(()=>null);
     console.error('Bulk delete diagnostic: '+JSON.stringify({confirmations,errors:errors.slice(-10),ui,db:{
      taskPresence:ids.map(id=>[id,Boolean(persisted?.tasks?.[id])]),

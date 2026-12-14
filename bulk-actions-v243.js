@@ -222,6 +222,9 @@
   // Local-only mode stays app-owned. Remote mode is captured before app.js so
   // the old unsubscribed roomRef transaction is never entered.
   document.addEventListener('click', event => {
+    // Authenticated documents own writes in app.js. Keep the legacy capture
+    // route only for unsigned documents, even when an account scope retires.
+    if (typeof boardStorage().readScope === 'function') return;
     const button = event.target?.closest?.('[data-bulk-apply]');
     if (!button || !canUseRemoteBoundary()) return;
     const root = button.closest('#listView') || document.getElementById('listView');
