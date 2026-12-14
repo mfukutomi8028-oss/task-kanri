@@ -67,9 +67,9 @@ const edgePath=id=>rootPath+'taskRefsV1/a/schedules/'+id;
 function expectedAfter(){
  const expected=structuredClone(seed),room=expected.rooms['room-a'];
  delete room.tasks.a;delete room.knowledge;delete room.taskStarts.a;delete room.taskRefsV1.a;
- room.schedules.s=complete[schedulePath('s')];room.schedules.t=complete[schedulePath('t')];
- room.taskDeletionV1={a:complete[taskFencePath]};
- room.knowledgeDeletionV1={k:complete[knowledgeFencePath]};
+ for(const id of ['s','t'])room.schedules[id]={...room.schedules[id],relatedTaskId:'',revision:4,updatedAt:500,updatedBy:'Alice'};
+ room.taskDeletionV1={a:{actorUid:'alice',deletedBy:'Alice',deletedAt:500,taskRevision:2,startRevision:2,knowledgeId:'k',knowledgeRevision:3}};
+ room.knowledgeDeletionV1={k:{knowledgeRevision:3,taskId:'a',taskRevision:2,deletedBy:'Alice',deletedAt:500}};
  return expected;
 }
 async function withRules(fn){
@@ -79,11 +79,20 @@ async function withRules(fn){
   const claims={email_verified:true,firebase:{sign_in_provider:'password'}};
   const who=(uid,extra={})=>env.authenticatedContext(uid,{...claims,...extra}).database();
   const alice=who('alice');
-  const snapshot=async()=>admin(async db=>(await get(ref(db))).val());
+  // withSecurityRulesDisabled returns void; capture the actual admin read inside its callback.
+  const snapshot=async()=>{
+   let value;
+   await admin(async db=>{value=(await get(ref(db))).val();});
+   assert.ok(value?.rooms?.['room-a']&&value?.rooms?.['room-b'],'Expected seeded emulator root');
+   return value;
+  };
   const reset=(root=seed)=>admin(db=>set(ref(db),root));
   const write=patch=>update(ref(alice),patch);
-  const deny=async(db,patch)=>{
-   const before=await snapshot();await assertFails(update(ref(db),patch));assert.deepEqual(await snapshot(),before);
+  const deny=async(db,patch,label=Object.keys(patch).join(', '))=>{
+   const before=await snapshot();
+   try{await assertFails(update(ref(db),patch));}
+   catch(error){throw new Error('Expected rejection: '+label,{cause:error});}
+   assert.deepEqual(await snapshot(),before,'Rejected update must leave the entire database unchanged: '+label);
   };
   await fn({env,admin,who,alice,snapshot,reset,write,deny});
  }finally{await env.cleanup();}
@@ -138,11 +147,16 @@ test('a newly linked schedule prevents deletion using an older confirmation',asy
 test('schedule content and series identity cannot be changed during task deletion',async()=>withRules(async({alice,reset,deny})=>{
  await reset();
  for(const patch of [
-  {title:'Altered'},{memo:'Altered'},{assignee:'Other'},{recurrenceSeriesId:'another'},
-  {lastChange:{label:'Edit',summary:'Changed'}},{updatedAt:now+1},{relatedTaskId:'b'}
+  {title:'Altered'},{memo:'Altered'},{assignee:'Other'},{category:'Other'},{location:'Other'},
+  {startAt:'2026-12-14T00:30:00.000Z'},{endAt:'2026-12-14T03:00:00.000Z'},
+  {recurrenceSeriesId:'another'},{recurrenceDate:'2026-12-15'},
+  {lastChange:{label:'Edit',summary:'Changed',details:['Keep detail']}},
+  {lastChange:{label:'Edit',summary:'Prior edit',details:['Changed detail']}},
+  {lastChange:null},{updatedAt:now+1},{relatedTaskId:'b'}
  ]){
-  await deny(alice,{...complete,[schedulePath('t')]:{...complete[schedulePath('t')],...patch}});
+  await deny(alice,{...complete,[schedulePath('t')]:{...complete[schedulePath('t')],...patch}},'schedule '+Object.keys(patch).join(','));
  }
+ await deny(alice,{...complete,[schedulePath('s')]:null,[rootPath+'scheduleDeletionV1/s']:{scheduleRevision:3,deletedBy:'Alice',deletedAt:now}},'linked schedule must not be deleted');
 }));
 
 test('task without knowledge, start or schedules can be deleted but its ID remains fenced',async()=>withRules(async({alice,reset,write,snapshot,deny})=>{
@@ -157,8 +171,10 @@ test('task without knowledge, start or schedules can be deleted but its ID remai
  });
  assert.equal(result.ok,true,JSON.stringify(result));
  const after=await snapshot();
- assert.equal(after.rooms['room-a'].tasks.fresh,undefined);
- assert.equal(after.rooms['room-a'].taskDeletionV1.fresh.taskRevision,1);
+ const expected=structuredClone(before);
+ delete expected.rooms['room-a'].tasks.fresh;
+ expected.rooms['room-a'].taskDeletionV1={fresh:{actorUid:'alice',deletedBy:'Alice',deletedAt:500,taskRevision:1,startRevision:0,knowledgeId:'',knowledgeRevision:0}};
+ assert.deepEqual(after,expected);
  await deny(alice,{[freshPath]:newTask});
 }));
 
@@ -190,11 +206,18 @@ test('recurring root tasks and any workflow graph are not eligible for single-ta
  await reset(workflow);await deny(alice,complete);
 }));
 
-test('task deletion fences and initial reference metadata are immutable',async()=>withRules(async({alice,reset,deny})=>{
+test('task deletion fences and initial reference metadata are immutable',async()=>withRules(async({alice,reset,deny,write,snapshot})=>{
  await reset();
  await deny(alice,{[rootPath+'taskRefsV1Meta/complete']:false});
  await deny(alice,{[taskFencePath]:{...complete[taskFencePath],deletedAt:now+1}});
  await deny(alice,{[rootPath+'taskRefsV1/a/tasks/b']:{duplicateOf:true}});
+ await assertSucceeds(write(complete));
+ assert.deepEqual(await snapshot(),expectedAfter());
+ await deny(alice,{[taskFencePath]:null});
+ await deny(alice,{[taskFencePath+'/deletedAt']:now+1});
+ await deny(alice,{[knowledgeFencePath]:null});
+ await deny(alice,{[knowledgeFencePath+'/deletedAt']:now+1});
+ await deny(alice,{[taskPath]:{...newTask,id:'a'}});
 }));
 
 test('unauthorized users cannot read or delete indexed task data',async()=>withRules(async({env,who,alice,reset,deny})=>{
