@@ -289,3 +289,101 @@ test('bulk task deletion rolls back every selected task if a revision changes af
  const expected=structuredClone(seed);expected.rooms['room-a'].tasks.b.revision=3;
  assert.deepEqual(await snapshot(),expected);
 }));
+
+function recurringRoot(id,seriesId=id){
+ return {...newTask,id,recurrence:'weekly',dueDate:'2026-12-14',
+  recurrenceRule:{...newTask.recurrenceRule,seriesId,anchorDate:'2026-12-14',occurrenceDate:'2026-12-14'}};
+}
+const rootSelfEdge=id=>rootPath+'taskRefsV1/'+id+'/tasks/'+id+'/recurrenceSeriesId';
+
+test('recurring root creation commits the exact self edge for explicit and implicit series identity',async()=>withRules(async({reset,write,snapshot})=>{
+ await reset();
+ const expected=structuredClone(seed),room=expected.rooms['room-a'];
+ for(const [id,seriesId] of [['weekly-root','weekly-root'],['implicit-root','']]){
+  const record=recurringRoot(id,seriesId);
+  await assertSucceeds(write({[rootPath+'tasks/'+id]:record,[rootSelfEdge(id)]:true}));
+  room.tasks[id]=record;
+  room.taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
+  assert.deepEqual(await snapshot(),expected);
+ }
+ const {verifyTaskReferenceIndex}=await import('../task-reference-index-v1.mjs');
+ assert.equal(verifyTaskReferenceIndex(room).ok,true);
+}));
+
+test('recurring root creation supports the actual start-date and schedule promotion writer',async()=>withRules(async({alice,reset,snapshot})=>{
+ const initial=structuredClone(seed);
+ const room=initial.rooms['room-a'];
+ room.schedules.free=schedule('free','');
+ room.taskRefsV1Meta.initialScheduleCount++;
+ await reset(initial);
+ const {runInNewContext}=await import('node:vm');
+ const context={window:{}};
+ runInNewContext(readFileSync(new URL('../workspace-start-date-v548.js',import.meta.url),'utf8'),context);
+ const task=recurringRoot('promoted-root');
+ const source=room.schedules.free;
+ const result=await context.window.WorkBoardStartDatePersistenceV548.commitFormalTaskStart({
+  scope,roomId:scope.roomId,currentTask:null,currentStart:null,nextTask:task,create:true,
+  date:'2026-12-13',expectedStartRevision:0,now,db:alice,available:()=>true,
+  firebaseModules:{ref,update},scheduleLink:{currentSchedule:source,expectedRevision:source.revision}
+ });
+ assert.equal(result.committed,true);
+ room.tasks[task.id]=task;
+ room.schedules.free={...source,relatedTaskId:task.id,revision:source.revision+1,updatedBy:'Alice',updatedAt:now};
+ room.taskStarts[task.id]={date:'2026-12-13',revision:1,updatedBy:'Alice',updatedAt:now};
+ room.taskRefsV1[task.id]={schedules:{free:true},tasks:{[task.id]:{recurrenceSeriesId:true}}};
+ assert.deepEqual(await snapshot(),initial);
+ const {verifyTaskReferenceIndex}=await import('../task-reference-index-v1.mjs');
+ assert.equal(verifyTaskReferenceIndex(room).ok,true);
+}));
+
+test('recurring root creation rejects missing, fabricated and cross-task edges atomically',async()=>withRules(async({alice,reset,deny,who})=>{
+ await reset();
+ const id='new-root',path=rootPath+'tasks/'+id,edge=rootSelfEdge(id),record=recurringRoot(id);
+ const patch={[path]:record,[edge]:true};
+ for(const invalid of [
+  {[path]:record},
+  {[edge]:true},
+  {[path]:record,[rootPath+'taskRefsV1/a/tasks/'+id+'/recurrenceSeriesId']:true},
+  {...patch,[rootPath+'taskRefsV1/'+id+'/tasks/a/recurrenceSeriesId']:true},
+  {...patch,[path]:recurringRoot(id,'a')},
+  {...patch,[path]:{...newTask,id}},
+  {...patch,[edge]:false},
+  {...patch,[rootPath+'taskRefsV1/'+id+'/tasks/'+id+'/nextRecurringTaskId']:true}
+ ])await deny(alice,invalid);
+ for(const uid of ['viewer','revoked','other'])await deny(who(uid),patch);
+ const unverified=who('alice',{email_verified:false});
+ await deny(unverified,patch);
+}));
+
+test('recurring root creation requires the completed versioned reference index',async()=>withRules(async({alice,reset,deny})=>{
+ const id='unready-root',patch={[rootPath+'tasks/'+id]:recurringRoot(id),[rootSelfEdge(id)]:true};
+ for(const mode of ['absent','incomplete','unknown-version']){
+  const initial=structuredClone(seed),room=initial.rooms['room-a'];
+  if(mode==='absent')delete room.taskRefsV1Meta;
+  if(mode==='incomplete')room.taskRefsV1Meta.complete=false;
+  if(mode==='unknown-version')room.taskRefsV1Meta.version=2;
+  await reset(initial);
+  await deny(alice,patch,mode);
+ }
+}));
+
+test('recurring root creation preserves existing graph during later ordinary edits',async()=>withRules(async({alice,reset,write,deny,snapshot})=>{
+ const id='editable-root',path=rootPath+'tasks/'+id,edge=rootSelfEdge(id),record=recurringRoot(id);
+ await reset();
+ await assertSucceeds(write({[path]:record,[edge]:true}));
+ const edited={...record,title:'Edited root',revision:2,updatedAt:now,
+  recurrenceRule:{...record.recurrenceRule,interval:2}};
+ await assertSucceeds(write({[path]:edited}));
+ const expected=structuredClone(seed),room=expected.rooms['room-a'];
+ room.tasks[id]=edited;room.taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
+ assert.deepEqual(await snapshot(),expected);
+ const next={...edited,revision:3};
+ for(const invalid of [
+  {[edge]:null},
+  {[path]:{...next,recurrence:'none',recurrenceRule:{...next.recurrenceRule,seriesId:''}},[edge]:null},
+  {[path]:{...next,recurrence:'daily'}},
+  {[path]:{...next,recurrenceRule:{...next.recurrenceRule,seriesId:'a'}}},
+  {[path]:{...next,duplicateOf:'a'}},
+  {[rootPath+'tasks/a']:{...room.tasks.a,recurrence:'weekly',revision:3,updatedBy:'Alice'},[rootSelfEdge('a')]:true}
+ ])await deny(alice,invalid);
+}));
