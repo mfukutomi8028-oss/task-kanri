@@ -127,3 +127,36 @@ test('initial cutover prepares the exact local legacy series inventory without m
   assert.equal(run(invalidOutput).status,2);assert.throws(()=>readFileSync(invalidOutput),/ENOENT/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+function linkedScheduleMigrationFixture(){
+ const f=fixture(),row={id:'s',title:'Synthetic linked schedule',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'t',recurrenceSeriesId:'',recurrenceDate:'',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
+ for(const s of [f.before,f.staged])s.room.schedules={s:structuredClone(row)};
+ f.staged.room.taskRefsV1={t:{schedules:{s:true}}};f.restored=structuredClone(f.staged);
+ return f;
+}
+test('initial schedule backlinks are required by exact migration and restore checks',()=>{
+ const good=linkedScheduleMigrationFixture(),original=structuredClone(good);
+ const ready=inspect(good);assert.equal(ready.status,'CLEAR');assert.equal(ready.productionReady,false);
+ assert.deepEqual(ready.checks.preflight.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,referencedTasks:1},issues:{}});
+ assert.equal(ready.checks.scheduleTaskRefsStage.status,'MATCH');assert.equal(ready.checks.migration.contentMatched,true);assert.equal(ready.checks.restore.status,'MATCH');assert.deepEqual(good,original);noLeak(ready);
+ for(const mutate of [r=>{delete r.taskRefsV1;},r=>{r.taskRefsV1.t.schedules.extra=true;},r=>{r.taskRefsV1.t.schedules.s=false;},r=>{r.taskRefsV1.t.schedules.s=null;},r=>{r.taskDeletionV1={};}]){
+  const f=linkedScheduleMigrationFixture();mutate(f.staged.room);f.restored=structuredClone(f.staged);
+  const result=inspect(f);assert.equal(result.status,'REVIEW');assert.equal(result.checks.scheduleTaskRefsStage.status,'DIFFERENT');assert.equal(result.checks.migration.contentMatched,false);assert.equal(result.checks.restore.status,'MATCH');noLeak(result);
+ }
+ const lost=linkedScheduleMigrationFixture();delete lost.restored.room.taskRefsV1;
+ const mismatch=inspect(lost);assert.equal(mismatch.status,'REVIEW');assert.equal(mismatch.checks.restore.status,'DIFFERENT');assert.equal(mismatch.checks.restore.issues.taskRefsMismatch,1);noLeak(mismatch);
+ const occupied=linkedScheduleMigrationFixture();occupied.before.room.taskRefsV1={};
+ const rejected=preflight(occupied.before);assert.equal(rejected.status,'REVIEW');assert.equal(rejected.checks.scheduleTaskRefs.issues.initializedTaskPaths,1);noLeak(rejected);
+});
+test('initial schedule backlinks are prepared in the existing exclusive local output',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-task-refs-'));
+ try{
+  const f=linkedScheduleMigrationFixture(),input=join(dir,'source.json'),output=join(dir,'inventory.json');
+  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
+  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
+  const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
+  const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,referencedTasks:1},issues:{}});noLeak(report);
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',scheduleLegacySeriesV1:{},taskRefsV1:{t:{schedules:{s:true}}}});assert.deepEqual(readFileSync(input),original);
+  const previous=readFileSync(output);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),previous);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

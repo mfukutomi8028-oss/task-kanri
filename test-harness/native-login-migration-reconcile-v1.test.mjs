@@ -13,6 +13,7 @@ function fixture(){
     meta:{users:['Alice','Bob'],categories:['IT'],userColors:{Alice:'#123456'},roomName:'Synthetic room',usersUpdatedAt:99,_revisions:{users:2},statusesByUser:{Alice:['Open','\u5b8c\u4e86'],Bob:['Open','\u5b8c\u4e86']},statuses:['Open','\u5b8c\u4e86'],statusesUpdatedAt:88}
   };
   const targetRoom={
+    taskRefsV1:{a:{schedules:{s:true}}},
     tasks:structuredClone(sourceBefore.tasks),schedules:structuredClone(sourceBefore.schedules),knowledge:structuredClone(sourceBefore.knowledge),businessMemos:structuredClone(sourceBefore.businessMemos),taskStarts:structuredClone(sourceBefore.taskStarts),
     meta:{sharedV1:{users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}},userColors:{n_alice:{name:'Alice',color:'#123456'}},roomName:'Synthetic room',usersUpdatedAt:99,_revisions:{users:2}}},
     workflowSharedV1:{dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'}},duplicates:{b:{targetId:'a'}}}
@@ -75,11 +76,12 @@ test('canonical templates use the existing stable-key codec and preserve every f
 });
 
 // Exports of the actual same-room layout: the old paths are retained until
-// cutover, and only the two new target paths are excluded from source comparison.
+// cutover, and only the explicit derived target paths are excluded from source comparison.
 function exportsFixture(){
  const f=fixture(),after=structuredClone(f.sourceAfter);
  after.meta.sharedV1=structuredClone(f.targetRoom.meta.sharedV1);
  after.workflowSharedV1=structuredClone(f.targetRoom.workflowSharedV1);
+ after.taskRefsV1=structuredClone(f.targetRoom.taskRefsV1);
  return {before:f.sourceBefore,after,privateAfter:f.targetPrivate,mappings:f.mappings};
 }
 const exportsInspect=input=>{assert.equal(typeof migration.verifyNativeLoginRoomExports,'function','raw export verifier missing');return migration.verifyNativeLoginRoomExports(input);};

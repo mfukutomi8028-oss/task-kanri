@@ -10,7 +10,7 @@
 
 **Spec:** docs/superpowers/specs/2026-12-11-firebase-native-login-design.md
 
-**Status:** Proposed architecture only; approval required before modifying shared data layout or implementing the new production write contract.
+**Status:** Owner directed continuation after the architecture proposal on 2026-12-14 JST; selective reverse-index development approved within the feature branch. No production cutover, live migration, new server, paid service or broader task graph write grant authorized. Actual writer and Rules adoption remain proof-gated.
 
 ## Evidence and decision boundary
 
@@ -82,4 +82,11 @@ Files: recurrence-series-v354.js, app.js applyTaskDraft/commitRecurringDelete an
 4. Legacy asymmetric relations, missing reciprocal knowledge or a missing series root must not be silently repaired or lost.
 5. Another UID's reminders, inbox or private receipts must never be exposed/modified by a shared deletion.
 
-**Recommendation:** approve further development of approach A as a bounded shared-metadata schema extension, subject to actual migration/Rules/performance proof. Keep fallback B and all production operations unapproved. No implementation or deployment is authorized by this document alone.
+**Decision:** develop approach A on the feature branch, subject to actual migration/Rules/performance proof. Keep fallback B and all production operations unapproved. The next runtime adoption remains proof-gated.
+
+## 2026-12-14 checkpoint — schedule index initial inventory and real-schema probe
+
+- Implemented security/native-login-schedule-task-refs-v1.mjs with exact initial forward/backlink generation and staged equality check. Seven new unit tests: RED 0/7 pass (missing exports), GREEN 7/7 pass on Node v22.16.0, zero skipped. Exact uploaded hashes match locally tested source 3af8d1459b4d45346dd454c6eafbb8cbacad8de6 and unit file 48d6beb673a629d928308e806ba80c18f542fd8a.
+- Integrated this check into existing migration reconcile, preflight, local legacy-series preparation and stage/restore review. Existing preparation command produces the additional taskRefsV1 only when nonempty; initial taskRefsV1/taskDeletionV1 occupancy rejected, original task and schedule records preserved, backup difference report includes taskRefsMismatch and task-deletion fence differences. Existing linked reconciliation fixture updated to include the required new destination. Two new migration/CLI integration tests authored, not executed here (full checkout not accessible to local runtime). Actual migration/export/restore not performed.
+- Added candidate-derived isolated probe test-harness/firebase-native-schedule-task-refs-probe-v1.test.mjs (b3ec43b45af543f592f240c5073a105d74d2e570). Conjoins actual candidate schedule write rules with final valid backlink and old backlink release conditions, adds exact index-leaf grant using existing editor authorization. Test-only update adapter exercises actual batch, start-date/linked-task, independent and native/legacy series delete writers. Direct SDK single creation and unchanged-link editing, exact root readback, forged/omitted edges and unauthorized operations included. No runtime writer adoption, candidate Rules modification, parent read/write grant, or task deletion authorization. Probe node --check passed; actual node --test stopped at ERR_MODULE_NOT_FOUND @firebase/rules-unit-testing, so Rules compilation and integration are unverified here. Test adapter is not production code.
+- One focused operator command: npm run test:native-login:schedule-task-refs. Runs 7 new unit cases, two new migration review cases, and new actual candidate-derived emulator proof. No older suite or CI, browser install, live data or deployment. After actual pass, replace the test adapter with a canonical production maintenance helper, convert only linked independent creation to atomic multi-location update and integrate existing reference-changing writers; maintain ordinary unchanged-link leaf editing and current task-delete gate. No approval of new backend. Independent review outstanding.
