@@ -91,7 +91,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     if(plan.status!=='CLEAR'||refs.status!=='CLEAR')throw Error('invalid-input');
     // Exclusive local output: never replace the source or an existing file.
     // Treat the exported IDs as restricted operational data; never log them.
-    writeFileSync(files[1],JSON.stringify({roomId:snapshot.roomId,scheduleLegacySeriesV1:plan.manifests,...(refs.counts.linkedSchedules?{taskRefsV1:refs.taskRefsV1}:{})},null,2)+'\n',{encoding:'utf8',flag:'wx',mode:0o600});
+    writeFileSync(files[1],JSON.stringify({roomId:snapshot.roomId,scheduleLegacySeriesV1:plan.manifests,taskRefsV1Meta:refs.taskRefsV1Meta,...(refs.counts.linkedSchedules||refs.counts.linkedTaskReferences?{taskRefsV1:refs.taskRefsV1}:{})},null,2)+'\n',{encoding:'utf8',flag:'wx',mode:0o600});
     result=report(prepareScope,'CLEAR',{legacySeries:{status:plan.status,counts:plan.counts,issues:plan.issues},scheduleTaskRefs:{status:refs.status,counts:refs.counts,issues:refs.issues}});
    }
   }else if(flag==='--verify'&&files.length===4){
