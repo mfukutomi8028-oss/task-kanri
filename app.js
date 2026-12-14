@@ -1819,7 +1819,7 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       if (!available()) throw new Error('write-not-available');
       if (create ? current !== null : (!current || current.id !== id || current.revision !== expectedRevision))
         throw new Error('revision-or-relation-mismatch');
-      const next = nextRecord(current);
+      let next = nextRecord(current);
       if (!next || typeof next !== 'object' || Array.isArray(next) || next.id !== id) {
         throw new Error('write-not-available');
       }
@@ -1859,8 +1859,15 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
         const proposedRecurrence = next.recurrence ?? 'none';
         const previousSeriesId = current?.recurrenceRule?.seriesId ?? '';
         const proposedSeriesId = next.recurrenceRule?.seriesId ?? '';
-        if (!create && (previousRecurrence !== proposedRecurrence || previousSeriesId !== proposedSeriesId))
+        // The view normalizes an implicit root's series ID to its own task ID.
+        // Preserve its stored empty identity; never re-anchor an existing series.
+        const normalizedImplicitRoot = !create && previousRecurrence === proposedRecurrence
+          && typeof previousRecurrence === 'string' && previousRecurrence !== '' && previousRecurrence !== 'none'
+          && (current.recurringParentId ?? '') === '' && previousSeriesId === '' && proposedSeriesId === id;
+        if (!create && (previousRecurrence !== proposedRecurrence
+          || (previousSeriesId !== proposedSeriesId && !normalizedImplicitRoot)))
           throw new Error('write-not-available');
+        if (normalizedImplicitRoot) next = { ...next, recurrenceRule: { ...next.recurrenceRule, seriesId: previousSeriesId } };
         if (create && (proposedSeriesId && proposedSeriesId !== id
           || (proposedRecurrence === 'none' && proposedSeriesId))) throw new Error('write-not-available');
       }
