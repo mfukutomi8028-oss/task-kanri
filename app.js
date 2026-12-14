@@ -11588,7 +11588,7 @@ async function deleteTaskV134(id, base, options = {}) {
     if (attempt.committed) return { ...attempt, retried: controller.retryCount === 1 };
     if (attempt.kind === 'already-deleted') {
       applyAlreadyDeletedTask(id, attempt.latestRoot || {});
-      return { alreadyDeleted: true, affectedPaths: [\`rooms/\${ROOM_ID}/tasks/\${id}\`] };
+      return { alreadyDeleted: true, affectedPaths: ['rooms/' + ROOM_ID + '/tasks/' + id] };
     }
     return {
       ok: false,
