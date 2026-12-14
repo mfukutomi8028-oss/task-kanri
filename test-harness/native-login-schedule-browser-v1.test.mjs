@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -44,6 +44,20 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     tasks['origin-extra']={...task,id:'origin-extra',title:'Synthetic Origin extra',knowledgeId:'',recurrence:'none'};
     extra.taskRefsV1Meta.initialTaskCount=5;
    }
+  }
+  if(recurringOnly){
+   const root=(id,offset,implicit=false)=>{
+    const occurrence=day(offset),weekday=new Date(occurrence+'T00:00:00Z').getUTCDay();
+    return {...task,id,title:'Synthetic '+id,description:'',requester:'',dueDate:occurrence,dueTime:'',
+     recurrence:'daily',recurrenceRule:{interval:2,weekdays:[weekday],nth:'1',weekday,monthDay:Number(occurrence.slice(-2)),
+      anchorDate:occurrence,occurrenceDate:occurrence,seriesId:implicit?'':id,endMode:'count',count:1,endDate:'',generatedCount:0},
+     pinned:false,completedAt:0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:'',recurringParentId:'',operationId:''};
+   };
+   tasks['classic-root']=root('classic-root',3);
+   tasks['origin-root']=root('origin-root',7,true);
+   for(const id of ['classic-root','origin-root'])taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
+   extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:3,initialLinkedSchedules:1,initialLinkedTaskReferences:2};
+   extra.taskStarts={'classic-root':{date:day(0),revision:1,updatedAt:10,updatedBy:name}};
   }
   const inventory=planLegacyScheduleSeries({meta:{users:[name]},schedules});assert.equal(inventory.status,'CLEAR');
   await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks,schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1,...extra}});
@@ -86,6 +100,117 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    throw error;
   }
   await waitScheduleIds(Object.keys(schedules));
+  if(recurringOnly){
+   const readRoom=async()=>(await db.ref(room).get()).val();
+   const complete='\u5b8c\u4e86',open='\u672a\u7740\u624b';
+   const classicId='classic-root',originId='origin-root';
+   const classicChild='rec-'+classicId+'-'+day(5),originChild='rec-'+originId+'-'+day(9);
+   const waitTask=(id,revision,status)=>page.waitForFunction(({id,revision,status})=>{
+    const task=window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.find(t=>t.id===id);
+    return task?.revision===revision&&(status===undefined||task.status===status);
+   },{id,revision,status},{timeout:30000});
+   const notices=[];
+   page.on('pageerror',error=>notices.push({kind:'pageerror',message:String(error.message).slice(0,240)}));
+   page.on('console',message=>{if(/Write failed:|permission_denied|PERMISSION_DENIED|render failed/.test(message.text()))notices.push({kind:message.type(),message:message.text().slice(0,240)});});
+   const assertSuccessor=(before,after,id,childId,occurrence,startDate)=>{
+    const old=before.tasks[id],parent=after.tasks[id],child=after.tasks[childId];
+    assert.ok(child,'Missing successor '+childId);
+    assert.equal(parent.status,complete);assert.equal(parent.revision,old.revision+1);
+    assert.ok(parent.completedAt>0);assert.equal(parent.nextRecurringTaskId,childId);
+    assert.equal(parent.recurrenceRule.seriesId,old.recurrenceRule.seriesId,'Preserve raw explicit/implicit identity');
+    assert.equal(parent.recurrenceRule.generatedCount,1);
+    assert.equal(parent.recurrenceRule.occurrenceDate,old.recurrenceRule.occurrenceDate);
+    assert.equal(parent.recurrenceRule.anchorDate,old.recurrenceRule.anchorDate);
+    assert.equal(child.id,childId);assert.equal(child.status,open);assert.equal(child.revision,1);
+    assert.equal(child.recurringParentId,id);assert.equal(child.operationId,childId);
+    assert.equal(child.nextRecurringTaskId,'');assert.equal(child.recurrenceRule.seriesId,id);
+    assert.equal(child.recurrenceRule.generatedCount,1);assert.equal(child.recurrenceRule.occurrenceDate,occurrence);
+    assert.equal(child.recurrenceRule.interval,2);assert.equal(child.dueDate,occurrence);
+    assert.equal(child.completedAt,0);assert.equal(child.knowledgeId,'');
+    const expected=structuredClone(before);
+    expected.tasks[id]=parent;expected.tasks[childId]=child;
+    expected.taskRefsV1[childId]={tasks:{[id]:{nextRecurringTaskId:true}}};
+    expected.taskRefsV1[id].tasks[childId]={recurringParentId:true,recurrenceSeriesId:true};
+    const start=after.taskStarts?.[id];
+    assert.deepEqual(start,{date:startDate,revision:(before.taskStarts?.[id]?.revision??0)+1,updatedAt:start?.updatedAt,updatedBy:name});
+    assert.ok(Number.isSafeInteger(start.updatedAt)&&start.updatedAt>0);
+    expected.taskStarts??={};expected.taskStarts[id]=start;
+    assert.deepEqual(after,expected,'Only the parent, successor, three edges and start row may change');
+   };
+   const assertLeaf=(before,after,id,status,revision)=>{
+    const old=before.tasks[id],saved=after.tasks[id];
+    assert.equal(saved.status,status);assert.equal(saved.revision,revision);
+    assert.equal(saved.nextRecurringTaskId,old.nextRecurringTaskId);
+    assert.equal(saved.recurrenceRule.generatedCount,old.recurrenceRule.generatedCount);
+    const expected=structuredClone(before);expected.tasks[id]=saved;
+    assert.deepEqual(after,expected,'No additional occurrence, start row or relationship may change');
+   };
+   const commandFor=(record,status,start)=>({type:'task.update',id:record.id,revision:record.revision,
+    title:record.title,assignee:record.assignee,status,priority:record.priority,category:record.category,
+    dueDate:record.dueDate,dueTime:record.dueTime??'',description:record.description??'',requester:record.requester??'',
+    ...(start??{})});
+   const submit=async command=>{const result=await dispatch(command);assert.equal(result.ok,true,JSON.stringify(result));return result;};
+   let step='fixture';
+   try{
+    for(const id of Object.keys(tasks))await waitTask(id,1,open);
+    step='Classic completion with changed start date';
+    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+    await page.locator('[data-task-layout="list"]:visible').first().click();
+    await page.locator('tr[data-task-id="'+classicId+'"]:visible').first().dblclick();
+    await waitVisible('#taskDialog');await expect(page.locator('#taskId')).toHaveValue(classicId);
+    const startInput=page.locator('#taskStartDateV167');
+    await expect(startInput).toBeEnabled();await expect(startInput).toHaveValue(day(0));
+    // Use the visible segmented control if installed, otherwise the native date input.
+    const nextStart=day(1),parts=nextStart.split('-');
+    const startGroup=page.locator('#taskStartDateV167').locator('..');
+    if(await startGroup.locator('.date-segment-year-v127').count()){
+     for(const [index,suffix] of ['\u5e74','\u6708','\u65e5'].entries())
+      await startGroup.getByRole('textbox',{name:'\u958b\u59cb\u65e5 '+suffix,exact:true}).fill(parts[index]);
+     await startGroup.getByRole('textbox',{name:'\u958b\u59cb\u65e5 \u65e5',exact:true}).press('Tab');
+    }else await startInput.fill(nextStart);
+    await expect(startInput).toHaveValue(nextStart);
+    await page.locator('#taskStatus').selectOption(complete);
+    const before=await readRoom();
+    await page.locator('#taskForm [type="submit"]').click();
+    await expect(page.locator('#taskDialog')).toBeHidden({timeout:30000});
+    await waitTask(classicId,2,complete);await waitTask(classicChild,1,open);
+    let saved=await readRoom();assertSuccessor(before,saved,classicId,classicChild,day(5),nextStart);
+    console.log('Classic recurring completion, changed start date and all inverse edges verified');
+    step='Origin completion of implicit root';
+    await page.locator('.sidebar').hover({position:{x:20,y:20}});
+    const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+    await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
+    await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});await waitVisible('#originSettingsToggle');
+    const originBefore=saved,originCommand=commandFor(saved.tasks[originId],complete,{startDate:day(2),startRevision:0});
+    const origin=await submit(originCommand);assert.equal(origin.startHandled,true);
+    await waitTask(originId,2,complete);await waitTask(originChild,1,open);
+    saved=await readRoom();assertSuccessor(originBefore,saved,originId,originChild,day(9),day(2));
+    const stale=await dispatch(originCommand);assert.equal(stale.ok,false);assert.equal(stale.error,'revision-or-relation-mismatch');
+    assert.deepEqual(await readRoom(),saved,'Repeated stale completion must be rejected without writes');
+    console.log('Origin recurring completion, implicit series identity and stale replay rejection verified');
+    step='Reopen and recomplete explicit root';
+    let previous=saved;
+    await submit(commandFor(saved.tasks[classicId],open));await waitTask(classicId,3,open);
+    saved=await readRoom();assertLeaf(previous,saved,classicId,open,3);
+    previous=saved;
+    await submit(commandFor(saved.tasks[classicId],complete));await waitTask(classicId,4,complete);
+    saved=await readRoom();assertLeaf(previous,saved,classicId,complete,4);
+    step='Complete ended series child';
+    previous=saved;
+    await submit(commandFor(saved.tasks[originChild],complete));await waitTask(originChild,2,complete);
+    saved=await readRoom();assertLeaf(previous,saved,originChild,complete,2);
+    assert.deepEqual(unexpected,[]);
+    console.log('Reopened task did not duplicate its successor; ended series stopped at its committed count');
+   }catch(error){
+    const current=await readRoom().catch(()=>null);
+    const ui=await page.evaluate(()=>({dialogOpen:document.getElementById('taskDialog')?.open??null,
+     taskId:document.getElementById('taskId')?.value??null,status:document.getElementById('taskStatus')?.value??null,
+     startDate:document.getElementById('taskStartDateV167')?.value??null,toast:document.getElementById('toast')?.textContent??null})).catch(()=>null);
+    console.error('Recurring browser diagnostic: '+JSON.stringify({step,ui,notices:notices.slice(-8),tasks:Object.values(current?.tasks??{}).map(t=>({id:t.id,status:t.status,revision:t.revision,next:t.nextRecurringTaskId??'',generated:t.recurrenceRule?.generatedCount??null})),taskStarts:current?.taskStarts??{}}));
+    throw error;
+   }
+   return;
+  }
   if(taskBulkDeleteOnly){
    const classicIds=['demo-task','classic-extra'],originIds=['origin-task','origin-extra'];
    await page.waitForFunction(ids=>{
@@ -371,3 +496,4 @@ test('formal linked schedule creation uses Classic and Origin shared writers',{t
 test('formal task deletion uses Classic and Origin shared writer',{timeout:180000},()=>runScheduleIntegration({taskDeleteOnly:true}));
 
 test('formal bulk task deletion uses Classic and Origin shared writer',{timeout:180000},()=>runScheduleIntegration({taskBulkDeleteOnly:true}));
+test('formal recurring completion uses Classic form and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({recurringOnly:true}));
