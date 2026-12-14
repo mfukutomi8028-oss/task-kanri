@@ -1,6 +1,8 @@
 // New schedule integration only. Real app entry and candidate Rules, demo data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
 import {planLegacyScheduleSeries} from '../security/native-login-legacy-schedule-series-v1.mjs';
 import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
@@ -13,6 +15,7 @@ const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10)
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
 // Diagnostic instrumentation is served only inside the isolated bulk browser test.
 function traceBulkDeleteSource(name,source){
+ source=source.replace(/\r\n/g,'\n');
  const event=expression=>`globalThis.__wbBulkDeleteTrace?.push([${expression},Math.round(performance.now())]);`;
  const stage=name=>event(JSON.stringify(name));
  const replace=(text,anchor,replacement)=>{
@@ -48,7 +51,22 @@ function traceBulkDeleteSource(name,source){
  result=after(result,'    await update(ref(db), patch);',stage('writer:update-ack'));
  return result;
 }
+function prepareBulkTraceModules(){
+ const sources=new Map();
+ for(const name of ['app.js','board-task-delete-v1.mjs']){
+  const source=readFileSync(new URL('../'+name,import.meta.url),'utf8');
+  const body=traceBulkDeleteSource(name,source);
+  const check=spawnSync(process.execPath,['--input-type=module','--check'],{input:body,encoding:'utf8',timeout:15000});
+  if(check.error)throw check.error;
+  assert.equal(check.status,0,'Bulk trace module syntax check: '+name+'\n'+(check.stderr||''));
+  sources.set('/'+name,body);
+ }
+ console.log('Bulk trace preflight passed: app.js and board-task-delete-v1.mjs');
+ return sources;
+}
 async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false}={}){
+ // Prepare and parse both diagnostic modules before creating any emulator fixture.
+ const traceSources=taskBulkDeleteOnly?prepareBulkTraceModules():new Map();
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -91,17 +109,12 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
   if(taskBulkDeleteOnly)await context.addInitScript(()=>{globalThis.__wbBulkDeleteTrace=[];});
   await context.route('**/*',async route=>{
    const u=new URL(route.request().url());
-   if(taskBulkDeleteOnly&&u.origin===new URL(server.url).origin&&['/app.js','/board-task-delete-v1.mjs'].includes(u.pathname)){
-    try{
-     const response=await route.fetch();
-     assert.ok(response.ok(),'Cannot load reviewed trace module: '+u.pathname);
-     const body=traceBulkDeleteSource(u.pathname.slice(1),await response.text());
-     traceRoutes.add(u.pathname);
-     await route.fulfill({response,body});
-    }catch(error){
-     console.error('Bulk trace setup failed: '+error.message);
-     await route.abort();
-    }
+   if(taskBulkDeleteOnly&&u.origin===new URL(server.url).origin&&traceSources.has(u.pathname)){
+    // Serve the same local files used by the preview server, transformed and
+    // syntax-checked above. No fall-through to uninstrumented code.
+    await route.fulfill({status:200,contentType:'text/javascript; charset=utf-8',
+     headers:{'cache-control':'no-store','x-content-type-options':'nosniff'},body:traceSources.get(u.pathname)});
+    traceRoutes.add(u.pathname);
     return;
    }
    if(u.origin===new URL(server.url).origin||['http://127.0.0.1:9097','http://127.0.0.1:9017'].includes(u.origin)||(u.origin==='https://www.gstatic.com'&&u.pathname.startsWith('/firebasejs/10.12.5/')))return route.continue();
