@@ -58,3 +58,48 @@ test('scope revocation prevents dispatch and a denied update is not retried or r
  const root=fixture();const revoked=harness(root,{revoke:true});assert.equal((await invoke(revoked.args,bases(root))).ok,false);assert.deepEqual(revoked.writes,[]);
  const denied=harness(root,{reject:true});const result=await invoke(denied.args,bases(root));assert.equal(result.ok,false);assert.equal(result.error,'permission-denied');assert.equal(denied.writes.length,1);assert.deepEqual(result.affectedPaths,[]);
 });
+
+// Exercise the formal branch of the actual shared UI caller. Only the DOM and
+// transport boundaries are simulated; the confirmed-delete writer is real.
+import {readFileSync} from 'node:fs';
+import {normalizeRevision} from '../task-delete-v134.js';
+function formalUi(root=fixture(),{ids=['a','b'],confirmed=true,ready=true,role='editor',reject=false,remote=root}={}){
+ const h=harness(remote,{reject}),applied=[],closed=[],failures=[],notices=[];
+ let confirmations=0,seriesOpened=0;
+ const state={tasks:Object.values(root.tasks),db:h.args.db,connectionMode:'remote-online',collectionState:{formalWrites:ready?'ready':'blocked',tasks:'ready',schedules:'ready',knowledge:'ready'}};
+ const dependencies={state,accountScope:{...scope,role},ROOM_ID:'room-a',selectedBulkIds:()=>ids,
+  elements:{listView:{querySelector:selector=>({value:selector==='[data-bulk-action]'?'delete':''})}},
+  normalizeRevision,isRecurringDeleteCandidate:(_kind,t)=>Boolean(t.recurrence&&t.recurrence!=='none'||t.recurringParentId||t.nextRecurringTaskId||t.recurrenceRule?.seriesId),
+  requestDeleteWithSeries:()=>{seriesOpened++;return {ok:false,pending:true};},captureDeleteBase:id=>captureDeleteBaseFromRoot(id,root),
+  confirm:()=>{confirmations++;return confirmed;},toast:(message,error)=>{notices.push({message,error});},showWriteFailure:r=>failures.push(r.error),
+  boardScopeCurrent:()=>true,executeWrite:async(_kind,_id,fn)=>fn(),commitFormalTaskBulkDelete:writer.commitFormalTaskBulkDelete,
+  ...h.args.firebaseModules,applyCommittedResult:result=>applied.push(result),finalizeDeletedTask:id=>closed.push(id)};
+ const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
+ const start=source.indexOf('async function applyBulkAction(options = null) {'),end=source.indexOf('  const affectedBulkPaths = snapshot => [',start);
+ assert.ok(start>=0&&end>start,'shared formal bulk UI entry must exist');
+ const fn=new Function(...Object.keys(dependencies),source.slice(start,end)+'\nthrow Error("formal deletion must not enter legacy writer");\n}\nreturn applyBulkAction;')(...Object.values(dependencies));
+ return {...h,applied,closed,failures,notices,get confirmations(){return confirmations;},get seriesOpened(){return seriesOpened;},
+  run:origin=>fn(origin?{source:'origin',ids,action:'delete',expectedRevisions:Object.fromEntries(ids.map(id=>[id,root.tasks[id]?.revision]))}:null)};
+}
+test('formal bulk UI Classic and Origin commit through one writer and apply only acknowledged deletes',async()=>{
+ for(const origin of [false,true]){
+  const root=fixture(),f=formalUi(root),result=await f.run(origin);
+  if(origin)assert.equal(result?.ok,true);assert.equal(f.confirmations,1);assert.equal(f.writes.length,1);assert.equal(f.reads.length,9);
+  assert.equal(f.writes[0]['rooms/room-a/tasks/a'],null);assert.equal(f.writes[0]['rooms/room-a/tasks/b'],null);
+  assert.equal(f.applied.length,1);assert.equal(f.applied[0].mutationKind,'task-delete');assert.deepEqual(f.applied[0].snapshot.tasks,{c:root.tasks.c});
+  assert.deepEqual(f.closed,['a','b']);assert.deepEqual(f.failures,[]);
+ }
+});
+test('formal bulk UI cancellation, unavailable scope and rejected writes do not apply or close records',async()=>{
+ for(const options of [{confirmed:false},{ready:false},{role:'viewer'},{reject:true}]){
+  const f=formalUi(fixture(),options),result=await f.run(true);assert.equal(result?.ok,false);
+  assert.equal(f.writes.length,options.reject?1:0);assert.deepEqual(f.applied,[]);assert.deepEqual(f.closed,[]);
+  if(options.confirmed===false)assert.equal(result.error,'cancelled');
+ }
+});
+test('formal bulk UI preserves recurring-task selection guard and rejects mixed deletes',async()=>{
+ const root=fixture();root.tasks.b.recurrence='weekly';root.taskRefsV1.b.tasks={b:{recurrenceSeriesId:true}};
+ const mixed=formalUi(root),result=await mixed.run(true);assert.equal(result.error,'recurring-series-requires-individual-delete');
+ assert.equal(mixed.confirmations,0);assert.deepEqual(mixed.writes,[]);
+ const single=formalUi(root,{ids:['b']});assert.equal((await single.run(true)).pending,true);assert.equal(single.seriesOpened,1);assert.deepEqual(single.writes,[]);
+});

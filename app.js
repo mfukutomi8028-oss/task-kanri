@@ -14,7 +14,7 @@ import {
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
-import { commitFormalTaskDelete } from './board-task-delete-v1.mjs';
+import { commitFormalTaskDelete, commitFormalTaskBulkDelete } from './board-task-delete-v1.mjs';
 import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
@@ -1748,7 +1748,7 @@ function setOperationDisabled(key, disabled) {
   const button = kind.startsWith('schedule')
     ? elements.scheduleForm?.querySelector('[type="submit"]')
     : (kind.startsWith('task') || ['recurring', 'bulk'].includes(kind))
-      ? (kind === 'bulk' ? elements.listView?.querySelector('[data-apply-bulk]') : elements.taskForm?.querySelector('[type="submit"]'))
+      ? (kind === 'bulk' ? elements.listView?.querySelector('[data-bulk-apply]') : elements.taskForm?.querySelector('[type="submit"]'))
       : null;
   if (button) {
     button.disabled = disabled;
@@ -10408,10 +10408,10 @@ async function applyBulkAction(options = null) {
     return toast("タスクを選択してください", true);
   }
   if (!action) return toast("操作を選択してください", true);
-  if (accountScope && action === 'delete') {
-    const unavailable = { ok: false, error: 'write-not-available', affectedPaths: [] };
-    showWriteFailure(unavailable, '認証版の一括削除は安全な削除処理が整うまで利用できません。個別削除も現在は停止しています。');
-    return fromOrigin ? unavailable : undefined;
+  if (accountScope && action === 'delete' && (ids.length > 200 || new Set(ids).size !== ids.length)) {
+    const invalid = { ok: false, error: 'invalid-bulk-selection', affectedPaths: [] };
+    showWriteFailure(invalid, '一度に削除できるタスクは200件までです。選択し直してください。');
+    return fromOrigin ? invalid : undefined;
   }
   if (accountScope && !['editor', 'admin'].includes(accountScope.role)) {
     const denied = { ok: false, error: 'permission-denied', affectedPaths: [] };
@@ -10439,11 +10439,39 @@ async function applyBulkAction(options = null) {
   // Continue using the current canonical conflict check and one transaction.
   const deleteBases = action === 'delete'
     ? new Map(ids.map(id => [id, captureDeleteBase(id)])) : null;
-  if (deleteBases && [...deleteBases.values()].some(base => !base))
+  if (deleteBases && [...deleteBases.values()].some(base => !base || (accountScope && !base.task)))
     return fromOrigin ? { ok: false, error: 'revision-or-relation-mismatch' }
       : toast("削除対象が変わりました。再読込して選び直してください", true);
   if (action === 'delete' && !confirm(ids.length + "件のタスクを削除しますか？"))
     return fromOrigin ? { ok: false, error: 'cancelled' } : undefined;
+  if (accountScope && action === 'delete') {
+    // Share the proven indexed writer with single deletion. Never fall back
+    // to a room transaction or a loop of individual commits in formal mode.
+    const db = state.db;
+    const available = () => boardScopeCurrent() && state.db === db && Boolean(db)
+      && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
+      && ['tasks', 'schedules', 'knowledge'].every(name => state.collectionState[name] === 'ready');
+    const result = await executeWrite('bulk', [...ids].sort().join(','), async () => {
+      if (!available()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
+      return commitFormalTaskBulkDelete({
+        scope: accountScope, roomId: ROOM_ID, db, available,
+        confirmationBases: [...deleteBases.values()], now: Date.now(),
+        firebaseModules: { ref, get, update }
+      });
+    });
+    if (!result.ok || !result.committed) {
+      const failure = { ...result, ok: false,
+        error: result.error === 'already-deleted' ? 'revision-or-relation-mismatch'
+          : (result.error || 'transaction-aborted-or-invariant-failure') };
+      showWriteFailure(failure, '一括削除できませんでした。最新内容を確認してやり直してください。');
+      return fromOrigin ? failure : undefined;
+    }
+    applyCommittedResult({ snapshot: result.snapshot, snapshotScope: 'root',
+      affectedPaths: result.affectedPaths || [], mutationKind: 'task-delete' });
+    ids.forEach(finalizeDeletedTask);
+    toast('一括削除しました');
+    return fromOrigin ? { ok: true } : undefined;
+  }
   const affectedBulkPaths = snapshot => [
     ...ids.map(id => `rooms/${ROOM_ID}/tasks/${id}`),
     ...(deleteBases

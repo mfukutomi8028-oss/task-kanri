@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -30,7 +30,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false}={}
   const schedules={source,'legacy-a':legacyA,'legacy-b':legacyB};
   const tasks={'demo-task':task},taskRefsV1={'demo-task':{schedules:{source:true}}};
   const extra={};
-  if(taskDeleteOnly){
+  if(taskDeleteOnly||taskBulkDeleteOnly){
    tasks['demo-task']={...task,knowledgeId:'demo-guide',recurrence:'none'};
    tasks['origin-task']={...task,id:'origin-task',title:'Synthetic Origin task',knowledgeId:'',recurrence:'none'};
    tasks['keep-task']={...task,id:'keep-task',title:'Unrelated task',knowledgeId:'',recurrence:'none'};
@@ -39,6 +39,11 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false}={}
    extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:4,initialLinkedSchedules:2,initialLinkedTaskReferences:0};
    extra.knowledge={'demo-guide':{id:'demo-guide',taskId:'demo-task',title:'Synthetic guide',summary:'Summary',symptom:'Symptom',action:'Procedure',checkpoint:'Check',author:name,createdAt:10,revision:1}};
    extra.taskStarts={'demo-task':{date:day(0),revision:1,updatedAt:10,updatedBy:name}};
+   if(taskBulkDeleteOnly){
+    tasks['classic-extra']={...task,id:'classic-extra',title:'Synthetic Classic extra',knowledgeId:'',recurrence:'none'};
+    tasks['origin-extra']={...task,id:'origin-extra',title:'Synthetic Origin extra',knowledgeId:'',recurrence:'none'};
+    extra.taskRefsV1Meta.initialTaskCount=5;
+   }
   }
   const inventory=planLegacyScheduleSeries({meta:{users:[name]},schedules});assert.equal(inventory.status,'CLEAR');
   await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks,schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1,...extra}});
@@ -81,6 +86,77 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false}={}
    throw error;
   }
   await waitScheduleIds(Object.keys(schedules));
+  if(taskBulkDeleteOnly){
+   const classicIds=['demo-task','classic-extra'],originIds=['origin-task','origin-extra'];
+   await page.waitForFunction(ids=>{
+    const s=window.WorkBoardPaletteBridge?.readSnapshot();
+    return ids.every(id=>s?.tasks?.some(t=>t.id===id))&&s.knowledge.some(k=>k.id==='demo-guide');
+   },Object.keys(tasks),{timeout:30000});
+   const readRoom=async()=>(await db.ref(room).get()).val();
+   const waitDeleted=(ids,scheduleId)=>page.waitForFunction(({ids,scheduleId})=>{
+    const s=window.WorkBoardPaletteBridge?.readSnapshot();
+    return s&&ids.every(id=>!s.tasks.some(t=>t.id===id))&&s.schedules.some(r=>r.id===scheduleId&&r.relatedTaskId===''&&r.revision===2);
+   },{ids,scheduleId},{timeout:30000});
+   const answerConfirm=accept=>page.waitForEvent('dialog',{timeout:15000}).then(dialog=>{
+    assert.equal(dialog.type(),'confirm');
+    return accept?dialog.accept():dialog.dismiss();
+   });
+   // Independent expected state: retain every non-selected record, unlink only
+   // its schedule, remove owned knowledge/start date and require both receipts.
+   const assertBatch=(before,after,ids,scheduleId,knowledgeId='')=>{
+    const expected=structuredClone(before);
+    const deletedAt=after.taskDeletionV1?.[ids[0]]?.deletedAt;
+    assert.ok(Number.isSafeInteger(deletedAt)&&deletedAt>0);
+    expected.taskDeletionV1??={};
+    for(const id of ids){
+     delete expected.tasks[id];
+     const ownsKnowledge=Boolean(knowledgeId&&id===ids[0]);
+     expected.taskDeletionV1[id]={actorUid:uid,deletedBy:name,deletedAt,taskRevision:1,
+      startRevision:ownsKnowledge?1:0,knowledgeId:ownsKnowledge?knowledgeId:'',knowledgeRevision:ownsKnowledge?1:0};
+    }
+    delete expected.taskRefsV1[ids[0]];
+    if(!Object.keys(expected.taskRefsV1).length)delete expected.taskRefsV1;
+    expected.schedules[scheduleId]={...before.schedules[scheduleId],relatedTaskId:'',revision:2,updatedBy:name,updatedAt:deletedAt};
+    if(knowledgeId){
+     delete expected.knowledge;
+     delete expected.taskStarts;
+     expected.knowledgeDeletionV1={...expected.knowledgeDeletionV1,[knowledgeId]:{
+      knowledgeRevision:1,taskId:ids[0],taskRevision:1,deletedBy:name,deletedAt}};
+    }
+    assert.deepEqual(after,expected);
+   };
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+   await page.locator('[data-task-layout="list"]:visible').first().click();
+   for(const id of classicIds)await page.locator('[data-bulk-id="'+id+'"]:visible').first().check();
+   const action=page.locator('[data-bulk-action]:visible').first(),apply=page.locator('[data-bulk-apply]:visible').first();
+   await action.selectOption('delete');
+   const before=await readRoom();
+   await Promise.all([answerConfirm(false),apply.click()]);
+   assert.deepEqual(await readRoom(),before,'cancelled Classic batch must not modify the room');
+   for(const id of classicIds)await page.locator('[data-bulk-id="'+id+'"]:visible').first().check();
+   await action.selectOption('delete');
+   await Promise.all([answerConfirm(true),apply.click()]);
+   await waitDeleted(classicIds,'source');
+   const classic=await readRoom();assertBatch(before,classic,classicIds,'source','demo-guide');
+   console.log('Classic bulk task deletion and cancellation verified');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+   await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   const command={type:'task.bulk.update',action:'delete',items:originIds.map(id=>({id,revision:1}))};
+   const stale=await dispatch({...command,items:[command.items[0],{id:originIds[1],revision:0}]});
+   assert.equal(stale.ok,false);assert.equal(stale.error,'revision-or-relation-mismatch');
+   assert.deepEqual(await readRoom(),classic,'stale Origin selection must leave the room unchanged');
+   const [,result]=await Promise.all([answerConfirm(true),dispatch(command)]);
+   assert.equal(result.ok,true,JSON.stringify(result));
+   await waitDeleted(originIds,'origin-source');
+   const final=await readRoom();assertBatch(classic,final,originIds,'origin-source');
+   assert.deepEqual(final.tasks,{'keep-task':tasks['keep-task']});
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin bulk task deletion, stale revision rejection and preserved receipts verified');
+   return;
+  }
   if(taskDeleteOnly){
    await page.waitForFunction(()=>{const s=window.WorkBoardPaletteBridge?.readSnapshot();
     return ['demo-task','origin-task','keep-task'].every(id=>s?.tasks?.some(t=>t.id===id))&&s.knowledge.some(k=>k.id==='demo-guide');
@@ -237,3 +313,5 @@ test('formal schedule copy and series delete use the actual Classic and Origin s
 test('formal linked schedule creation uses Classic and Origin shared writers',{timeout:180000},()=>runScheduleIntegration({linkedOnly:true}));
 
 test('formal task deletion uses Classic and Origin shared writer',{timeout:180000},()=>runScheduleIntegration({taskDeleteOnly:true}));
+
+test('formal bulk task deletion uses Classic and Origin shared writer',{timeout:180000},()=>runScheduleIntegration({taskBulkDeleteOnly:true}));
