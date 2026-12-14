@@ -178,13 +178,28 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     const copied=await submit({type:'task.duplicate',id:origin.id,revision:1});
     const copy=await waitTask('\u30b3\u30d4\u30fc\uff1a'+title);assert.equal(copy.id,copied.id);assert.notEqual(copy.id,origin.id);await assertCreated(copy,true);
     step='Complete new native root';
+    const beforeCompletion=await readRoom();
     await submit({type:'task.update',id:origin.id,revision:1,title,assignee:name,status:complete,priority,category:'IT',dueDate:origin.dueDate,
      dueTime:origin.dueTime??'',description:origin.description??'',requester:origin.requester??''});
-    const completed=await waitTask(title,2);current=await readRoom();
+    // Recurring successors intentionally inherit their parent's title.
+    // Wait for the known parent identity, not a unique title.
+    await page.waitForFunction(({id,revision})=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id&&t.revision===revision),{id:origin.id,revision:2},{timeout:30000});
+    current=await readRoom();
+    const completed=current.tasks[origin.id];
+    assert.ok(completed);assert.equal(completed.revision,2);
     assert.equal(completed.status,complete);assert.equal(current.taskRecurrenceHistoryV1.nativeRoots[origin.id],'generated');
     const child=current.tasks[completed.nextRecurringTaskId];
     assert.ok(child);assert.equal(child.recurringParentId,origin.id);assert.equal(child.recurrenceRule.seriesId,origin.id);
+    assert.equal(child.id,completed.nextRecurringTaskId);assert.equal(child.id,'rec-'+origin.id+'-'+child.recurrenceRule.occurrenceDate);
+    assert.equal(child.title,title);assert.equal(child.status,open);
     assert.equal(child.revision,1);assert.equal(child.recurrenceRule.generatedCount,1);
+    assert.deepEqual(Object.values(current.tasks).filter(t=>t.title===title).map(t=>t.id).sort(),[origin.id,child.id].sort());
+    const expected=structuredClone(beforeCompletion);
+    expected.tasks[origin.id]=completed;expected.tasks[child.id]=child;
+    expected.taskRecurrenceHistoryV1.nativeRoots[origin.id]='generated';
+    expected.taskRefsV1[child.id]={tasks:{[origin.id]:{nextRecurringTaskId:true}}};
+    expected.taskRefsV1[origin.id].tasks[child.id]={recurringParentId:true,recurrenceSeriesId:true};
+    assert.deepEqual(current,expected,'Only the parent, successor, three inverse edges and native proof may change');
     assert.equal(current.taskRecurrenceHistoryV1.nativeRoots[copy.id],'unused');
     assert.deepEqual(current.tasks['demo-task'],task);
     for(const id of ['source','legacy-a','legacy-b'])assert.deepEqual(current.schedules[id],schedules[id]);
