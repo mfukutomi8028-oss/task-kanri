@@ -93,13 +93,67 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     return ids.every(id=>s?.tasks?.some(t=>t.id===id))&&s.knowledge.some(k=>k.id==='demo-guide');
    },Object.keys(tasks),{timeout:30000});
    const readRoom=async()=>(await db.ref(room).get()).val();
-   const waitDeleted=(ids,scheduleId)=>page.waitForFunction(({ids,scheduleId})=>{
-    const s=window.WorkBoardPaletteBridge?.readSnapshot();
-    return s&&ids.every(id=>!s.tasks.some(t=>t.id===id))&&s.schedules.some(r=>r.id===scheduleId&&r.relatedTaskId===''&&r.revision===2);
-   },{ids,scheduleId},{timeout:30000});
-   const answerConfirm=accept=>page.waitForEvent('dialog',{timeout:15000}).then(dialog=>{
-    assert.equal(dialog.type(),'confirm');
-    return accept?dialog.accept():dialog.dismiss();
+   // Keep the real writer and assertion untouched. Collect only synthetic
+   // fixture IDs, revisions and UI outcomes before emulator teardown.
+   const errors=[],confirmations=[];
+   page.on('pageerror',error=>errors.push({kind:'pageerror',name:error.name,message:String(error.message).slice(0,240)}));
+   page.on('console',message=>{
+    const text=message.text();
+    if(/Write failed: bulk:|permission_denied|PERMISSION_DENIED|render failed/.test(text)){
+     errors.push({kind:message.type(),message:text.slice(0,240)});
+    }
+   });
+   await page.evaluate(()=>{
+    const notices=[];
+    const toast=document.getElementById('toast');
+    if(!toast)throw Error('Missing shared toast element');
+    const capture=()=>{
+     if(toast.hidden)return;
+     const item={error:toast.classList.contains('is-error'),message:toast.textContent.trim()};
+     if(item.message&&JSON.stringify(item)!==JSON.stringify(notices.at(-1)))notices.push(item);
+    };
+    new MutationObserver(capture).observe(toast,{attributes:true,childList:true,subtree:true,characterData:true});
+    window.__bulkDeleteTestNotices=notices;
+   });
+   const checkedIds=()=>page.locator('#listView [data-bulk-id]:checked').evaluateAll(nodes=>nodes.map(node=>node.dataset.bulkId).sort());
+   const assertClassicSelection=async()=>assert.deepEqual(await checkedIds(),[...classicIds].sort(),'Classic selection before confirmation');
+   const diagnostics=async(ids,scheduleId)=>{
+    const persisted=await readRoom();
+    const stored=persisted?.schedules?.[scheduleId];
+    const ui=await page.evaluate(({ids,scheduleId})=>{
+     const s=window.WorkBoardPaletteBridge?.readSnapshot();
+     const schedule=s?.schedules?.find(row=>row.id===scheduleId);
+     return {connectionMode:s?.connectionMode??null,taskPresence:ids.map(id=>[id,Boolean(s?.tasks?.some(t=>t.id===id))]),
+      schedule:schedule?{relatedTaskId:schedule.relatedTaskId,revision:schedule.revision}:null,
+      checkedIds:[...document.querySelectorAll('#listView [data-bulk-id]:checked')].map(node=>node.dataset.bulkId).sort(),
+      notices:window.__bulkDeleteTestNotices??[]};
+    },{ids,scheduleId}).catch(()=>null);
+    console.error('Bulk delete diagnostic: '+JSON.stringify({confirmations,errors:errors.slice(-10),ui,db:{
+     taskPresence:ids.map(id=>[id,Boolean(persisted?.tasks?.[id])]),
+     receiptPresence:ids.map(id=>[id,Boolean(persisted?.taskDeletionV1?.[id])]),
+     schedule:stored?{relatedTaskId:stored.relatedTaskId,revision:stored.revision}:null,
+     guidePresent:Boolean(persisted?.knowledge?.['demo-guide']),
+     startPresent:Boolean(persisted?.taskStarts?.['demo-task'])
+    }}));
+   };
+   const waitDeleted=async(ids,scheduleId)=>{
+    try{
+     await page.waitForFunction(({ids,scheduleId})=>{
+      const s=window.WorkBoardPaletteBridge?.readSnapshot();
+      return s&&ids.every(id=>!s.tasks.some(t=>t.id===id))&&s.schedules.some(r=>r.id===scheduleId&&r.relatedTaskId===''&&r.revision===2);
+     },{ids,scheduleId},{timeout:30000});
+    }catch(error){
+     await diagnostics(ids,scheduleId).catch(e=>console.error('Bulk diagnostic failed: '+e.name));
+     throw error;
+    }
+   };
+   const answerConfirm=accept=>page.waitForEvent('dialog',{timeout:15000}).then(async dialog=>{
+    const item={type:dialog.type(),message:dialog.message(),accept};
+    confirmations.push(item);
+    const expected=item.type==='confirm'&&item.message==='2\u4ef6\u306e\u30bf\u30b9\u30af\u3092\u524a\u9664\u3057\u307e\u3059\u304b\uff1f';
+    // Never approve a different selection or an unexpected prompt.
+    if(accept&&expected)await dialog.accept();else await dialog.dismiss();
+    assert.ok(expected,'Expected a two-task confirmation: '+JSON.stringify(item));
    });
    // Independent expected state: retain every non-selected record, unlink only
    // its schedule, remove owned knowledge/start date and require both receipts.
@@ -130,11 +184,13 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    for(const id of classicIds)await page.locator('[data-bulk-id="'+id+'"]:visible').first().check();
    const action=page.locator('[data-bulk-action]:visible').first(),apply=page.locator('[data-bulk-apply]:visible').first();
    await action.selectOption('delete');
+   await assertClassicSelection();
    const before=await readRoom();
    await Promise.all([answerConfirm(false),apply.click()]);
    assert.deepEqual(await readRoom(),before,'cancelled Classic batch must not modify the room');
    for(const id of classicIds)await page.locator('[data-bulk-id="'+id+'"]:visible').first().check();
    await action.selectOption('delete');
+   await assertClassicSelection();
    await Promise.all([answerConfirm(true),apply.click()]);
    await waitDeleted(classicIds,'source');
    const classic=await readRoom();assertBatch(before,classic,classicIds,'source','demo-guide');
