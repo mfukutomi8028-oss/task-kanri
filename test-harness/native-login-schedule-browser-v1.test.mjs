@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -59,8 +59,14 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:3,initialLinkedSchedules:1,initialLinkedTaskReferences:2};
    extra.taskStarts={'classic-root':{date:day(0),revision:1,updatedAt:10,updatedBy:name}};
   }
+  if(nativeCreationOnly){
+   schedules.free=row('free',day(0));
+   extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:1,initialScheduleCount:4,initialLinkedSchedules:1,initialLinkedTaskReferences:0};
+   extra.taskRecurrenceHistoryV1={version:1,complete:false,protected:{'demo-task':true}};
+  }
   const inventory=planLegacyScheduleSeries({meta:{users:[name]},schedules});assert.equal(inventory.status,'CLEAR');
-  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks,schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1,...extra}});
+  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:{meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic schedule integration'}},tasks,schedules,scheduleLegacySeriesV1:inventory.manifests,taskRefsV1,...extra},
+   ...(nativeCreationOnly?{[privatePath]:{[uid]:{todos:{'todo-native':{id:'todo-native',owner:name,text:'Synthetic native promotion',memo:'',completed:false,completedAt:0,order:0,revision:1,createdAt:10,updatedAt:10}}}}}:{})});
   seeded=true;
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'}),page=await context.newPage(),unexpected=[];
@@ -100,6 +106,97 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    throw error;
   }
   await waitScheduleIds(Object.keys(schedules));
+  if(nativeCreationOnly){
+   const readRoom=async()=>(await db.ref(room).get()).val();
+   const waitTask=async(title,revision=1)=>{
+    await page.waitForFunction(({title,revision})=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.title===title&&t.revision===revision),{title,revision},{timeout:30000});
+    const current=await readRoom();
+    const matches=Object.values(current.tasks).filter(t=>t.title===title);
+    assert.equal(matches.length,1,'Unique synthetic task: '+title);
+    assert.equal(matches[0].revision,revision);
+    return matches[0];
+   };
+   const assertCreated=async(task,active=false)=>{
+    assert.match(task.id,/^native-task-v1-[0-9a-f]{32}$/);
+    const current=await readRoom();
+    assert.equal(current.taskRecurrenceHistoryV1.nativeRoots[task.id],'unused');
+    assert.equal(current.taskRecurrenceHistoryV1.complete,false);
+    assert.equal(current.taskRecurrenceHistoryV1.protected['demo-task'],true);
+    assert.equal(current.taskRefsV1?.[task.id]?.tasks?.[task.id]?.recurrenceSeriesId,active?true:undefined);
+    assert.equal(task.recurrenceRule.generatedCount,0);
+    assert.equal(task.recurrenceRule.seriesId,active?task.id:'');
+   };
+   const saveForm=async title=>{
+    await waitVisible('#taskDialog');
+    await page.locator('#taskTitle').fill(title);
+    await expect(page.locator('#taskStartDateV167')).toBeEnabled();
+    await page.locator('#taskForm [type="submit"]').click();
+    await expect(page.locator('#taskDialog')).toBeHidden({timeout:30000});
+    return waitTask(title);
+   };
+   const submit=async command=>{const result=await dispatch(command);assert.equal(result.ok,true,JSON.stringify(result));return result;};
+   let step='Classic creation';
+   try{
+    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+    await page.locator('#newTask').click();
+    const classic=await saveForm('Synthetic native Classic');
+    await assertCreated(classic);
+    step='ToDo promotion';
+    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="todos"]')?.click());
+    await page.locator('[data-todo-id="todo-native"] .todo-promote-button').click({timeout:30000});
+    const promoted=await saveForm('Synthetic native promotion');
+    await assertCreated(promoted);
+    const privateRows=(await db.ref(privatePath+'/'+uid).get()).val();
+    assert.equal(privateRows.todos['todo-native'].completed,true);
+    assert.equal(privateRows.todos['todo-native'].revision,2);
+    assert.equal(privateRows.todoPromotions['todo-native']['1'].taskId,promoted.id);
+    assert.equal(privateRows.todoPromotions['todo-native']['1'].sourceRevision,1);
+    step='Schedule to task';
+    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="schedule"]')?.click());
+    await waitVisible('#scheduleView');
+    await page.locator('[data-schedule-id="free"]:visible').first().click();
+    await waitVisible('#scheduleDialog');
+    await page.locator('#createTaskFromSchedule').click();
+    const linked=await saveForm('Synthetic native linked');
+    await assertCreated(linked);
+    let current=await readRoom();
+    assert.equal(current.schedules.free.relatedTaskId,linked.id);
+    assert.equal(current.schedules.free.revision,2);
+    assert.equal(current.taskRefsV1[linked.id].schedules.free,true);
+    step='Origin recurring root with start';
+    await page.locator('.sidebar').hover({position:{x:20,y:20}});
+    const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+    await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
+    await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});await waitVisible('#originSettingsToggle');
+    const title='Synthetic native Origin';
+    const open='\u672a\u7740\u624b',complete='\u5b8c\u4e86',priority='\u4e2d';
+    const created=await submit({type:'task.create',revision:0,title,assignee:name,status:open,priority,category:'IT',dueDate:day(8),
+     startDate:day(1),startRevision:0,recurrence:'daily',recurrenceRule:{anchorDate:day(8),interval:2,weekdays:[new Date(day(8)+'T00:00:00Z').getUTCDay()],endMode:'count',count:2,selectedDates:[]}});
+    const origin=await waitTask(title);assert.equal(created.id,origin.id);await assertCreated(origin,true);
+    current=await readRoom();assert.equal(current.taskStarts[origin.id].date,day(1));assert.equal(current.taskStarts[origin.id].revision,1);
+    step='Independent duplicate';
+    const copied=await submit({type:'task.duplicate',id:origin.id,revision:1});
+    const copy=await waitTask('\u30b3\u30d4\u30fc\uff1a'+title);assert.equal(copy.id,copied.id);assert.notEqual(copy.id,origin.id);await assertCreated(copy,true);
+    step='Complete new native root';
+    await submit({type:'task.update',id:origin.id,revision:1,title,assignee:name,status:complete,priority,category:'IT',dueDate:origin.dueDate,
+     dueTime:origin.dueTime??'',description:origin.description??'',requester:origin.requester??''});
+    const completed=await waitTask(title,2);current=await readRoom();
+    assert.equal(completed.status,complete);assert.equal(current.taskRecurrenceHistoryV1.nativeRoots[origin.id],'generated');
+    const child=current.tasks[completed.nextRecurringTaskId];
+    assert.ok(child);assert.equal(child.recurringParentId,origin.id);assert.equal(child.recurrenceRule.seriesId,origin.id);
+    assert.equal(child.revision,1);assert.equal(child.recurrenceRule.generatedCount,1);
+    assert.equal(current.taskRecurrenceHistoryV1.nativeRoots[copy.id],'unused');
+    assert.deepEqual(current.tasks['demo-task'],task);
+    for(const id of ['source','legacy-a','legacy-b'])assert.deepEqual(current.schedules[id],schedules[id]);
+    assert.equal(Object.keys(current.tasks).length,7);
+    assert.deepEqual(unexpected,[]);
+    console.log('Native root creation, ToDo receipt, schedule backlink, start date, independent duplicate and first successor verified');
+   }catch(error){
+    console.error('Native creation integration failed at: '+step);
+    throw error;
+   }
+   return;
+  }
   if(recurringOnly){
    const readRoom=async()=>(await db.ref(room).get()).val();
    const complete='\u5b8c\u4e86',open='\u672a\u7740\u624b';
@@ -513,3 +610,4 @@ test('formal task deletion uses Classic and Origin shared writer',{timeout:18000
 
 test('formal bulk task deletion uses Classic and Origin shared writer',{timeout:180000},()=>runScheduleIntegration({taskBulkDeleteOnly:true}));
 test('formal recurring completion uses Classic form and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({recurringOnly:true}));
+test('formal native root creation uses all existing board writers',{timeout:240000},()=>runScheduleIntegration({nativeCreationOnly:true}));

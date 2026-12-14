@@ -36,6 +36,28 @@ export function planFormalNativeRootCreation({scope,roomId,task}={}){
  return {ok:true,patch};
 }
 
+// Only task-root creators use this namespace; comments, schedules and issued
+// messaging IDs keep their existing identity contracts.
+export function createFormalNativeRootId(randomUUID=()=>globalThis.crypto.randomUUID()){
+ let value;
+ try{value=randomUUID();}catch{throw Error('write-not-available');}
+ if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value))throw Error('write-not-available');
+ return 'native-task-v1-'+value.replace(/-/g,'');
+}
+
+// Canonical atomic root-creation patch, shared by the existing task, start
+// date and ToDo-promotion writers. Legacy externally issued IDs stay valid.
+export function planFormalTaskCreation({scope,roomId,task}={}){
+ if(isFormalNativeRootId(task?.id))return planFormalNativeRootCreation({scope,roomId,task});
+ if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
+ if(!record(task)||!safeId(task.id)||task.id.startsWith('native-task-v1-')||task.id.startsWith('rec-native-task-v1-')||task.revision!==1||task.createdBy!==scope.displayName||task.updatedBy!==scope.displayName||!['recurringParentId','nextRecurringTaskId','operationId','duplicateOf'].every(k=>empty(task[k])))return fail('invalid-input');
+ const recurrence=task.recurrence??'none',series=task.recurrenceRule?.seriesId??'';
+ if((recurrence==='none'&&series!=='')||(recurrence!=='none'&&(!modes.has(recurrence)||(series!==''&&series!==task.id))))return fail('invalid-input');
+ const prefix='rooms/'+roomId+'/',id=task.id,patch={[prefix+'tasks/'+id]:structuredClone(task)};
+ if(recurrence!=='none')patch[prefix+'taskRefsV1/'+id+'/tasks/'+id+'/recurrenceSeriesId']=true;
+ return {ok:true,patch};
+}
+
 export function planFormalRecurringCompletion({scope,roomId,currentParent,completedParent,child,startChange}={}){
  if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))return fail('permission-denied');
  const p=currentParent,n=completedParent,c=child;

@@ -9,7 +9,7 @@
   // payload. Start-date edits and schedule-to-task creation share one atomic
   // write; the candidate Rules check revisions, links and post-write dates.
   async function commitFormalTaskStart({ scope, roomId, currentTask, currentStart,
-    nextTask, create, date, expectedStartRevision, now, db, available, firebaseModules, scheduleLink }) {
+    nextTask, create, date, expectedStartRevision, now, db, available, firebaseModules, scheduleLink, planTaskCreation }) {
     if (typeof available !== 'function' || !available() || !db) throw new Error('write-not-available');
     if (scope?.status !== 'bound' || scope.roomId !== roomId
       || !['admin', 'editor'].includes(scope.role) || !scope.displayName
@@ -52,8 +52,14 @@
     if (date === previous && !hasScheduleLink) return null;
     const taskPath = `rooms/${roomId}/tasks/${id}`;
     const startPath = `rooms/${roomId}/taskStarts/${id}`;
-    const patch = { [taskPath]: JSON.parse(JSON.stringify(nextTask)) };
-    if (create && recurrence(nextTask) !== 'none')
+    // The existing form owns the shared native root creation plan. Historical
+    // callers retain the previous legacy-ID behavior and never issue native proofs.
+    const creation = create && typeof planTaskCreation === 'function'
+      ? planTaskCreation({ scope, roomId, task: nextTask }) : null;
+    if (creation && !creation.ok) throw new Error(creation.error);
+    if (create && id.startsWith('native-task-v1-') && !creation) conflict();
+    const patch = creation ? creation.patch : { [taskPath]: JSON.parse(JSON.stringify(nextTask)) };
+    if (!creation && create && recurrence(nextTask) !== 'none')
       patch[`rooms/${roomId}/taskRefsV1/${id}/tasks/${id}/recurrenceSeriesId`] = true;
     if (date !== previous) patch[startPath] = { date, revision: expectedStartRevision + 1,
       updatedBy: scope.displayName, updatedAt: now };

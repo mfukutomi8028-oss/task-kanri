@@ -1,5 +1,7 @@
 // Ver.137 ToDo protocol. This module deliberately has no DOM/Firebase imports so
 // listener ordering and promotion boundaries can be unit-tested in Node.
+import {planFormalTaskCreation} from './board-recurring-task-v1.mjs';
+
 export const TODO_MAX_LENGTH = 100;
 export const TODO_MEMO_MAX_LENGTH = 1000;
 const STALE_SNAPSHOT_LIMIT = 2;
@@ -214,6 +216,13 @@ export function planScopedTodoPromotion({scope,roomId,source,context,task,existi
     if (date !== '') patch[`rooms/${roomId}/taskStarts/${task.id}`] = {
       date,revision:1,updatedBy:scope.displayName,updatedAt:now
     };
+  }
+  // Keep the receipt's established third-path identity for recovery. Add
+  // only the new root's marker and self-edge from the common creation plan.
+  const creation = planFormalTaskCreation({scope,roomId,task:planned.task});
+  if (!creation.ok) throw new Error(creation.error);
+  for (const [path,value] of Object.entries(creation.patch)) {
+    if (path !== taskPath) patch[path] = value;
   }
   return {patch,affectedPaths:Object.keys(patch)};
 }

@@ -15,7 +15,7 @@ import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { commitFormalKnowledgeLink, commitFormalKnowledgeDelete } from './board-knowledge-link-v1.mjs';
 import { commitFormalScheduleDelete } from './board-schedule-delete-v1.mjs';
 import { commitFormalTaskDelete, commitFormalTaskBulkDelete } from './board-task-delete-v1.mjs';
-import { commitFormalRecurringCompletion } from './board-recurring-task-v1.mjs';
+import { commitFormalRecurringCompletion, createFormalNativeRootId, isFormalNativeRootId, planFormalTaskCreation } from './board-recurring-task-v1.mjs';
 import { FORMAL_SCHEDULE_SERIES_PREFIX, commitFormalScheduleBatch, scheduleTaskRefPatch } from './board-schedule-batch-v1.mjs';
 import { readFormalScheduleSeriesReceipt, commitFormalScheduleSeriesDelete } from './board-schedule-series-delete-v1.mjs';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
@@ -146,7 +146,7 @@ const state = {
   todoRaw: {},
   todoBarriers: {},
   todoPromotionContext: null,
-  formalPromotionReady: false,
+  formalPromotionReady: isolatedFormalWritePreview,
   scheduleReminderTimer: null,
   favoriteTaskIds: [],
   users: loadUsers(),
@@ -1890,23 +1890,21 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       const result = await writer({ scope: accountScope, roomId: ROOM_ID, currentTask: current,
         currentStart: start.record, nextTask: prepare(current), create, date: startIntent.date,
         expectedStartRevision: startIntent.revision, now: Date.now(), db, available,
-        firebaseModules: { ref, update }, scheduleLink: sourceLink });
+        firebaseModules: { ref, update }, scheduleLink: sourceLink,
+        ...(create ? { planTaskCreation: planFormalTaskCreation } : {}) });
       if (result !== null) return result;
       if (scheduleLink !== undefined) throw new Error('write-not-available');
       // No start-date change. The ordinary task CAS remains authoritative;
       // any concurrent formal start edit also advances the task revision.
     }
-    // A new recurring root task must create its self-reference index edge
-    // atomically with the task. Child/next-task links remain a separate protected workflow.
+    // New native roots require their lifecycle marker and any recurrence
+    // self-edge in the same atomic write. Retain the issued legacy ID path.
     if (collection === 'tasks' && create) {
       const next = prepare(null);
-      if ((next.recurrence ?? 'none') !== 'none') {
-        const seriesId = next.recurrenceRule?.seriesId ?? '';
-        if (seriesId && seriesId !== id) throw new Error('write-not-available');
-        const patch = {
-          [path]: next,
-          [`rooms/${ROOM_ID}/taskRefsV1/${id}/tasks/${id}/recurrenceSeriesId`]: true
-        };
+      if (isFormalNativeRootId(id) || (next.recurrence ?? 'none') !== 'none') {
+        const creation = planFormalTaskCreation({ scope: accountScope, roomId: ROOM_ID, task: next });
+        if (!creation.ok) throw new Error(creation.error);
+        const patch = creation.patch;
         if (!available()) throw new Error('write-not-available');
         await update(ref(db), patch);
         if (!available()) throw new Error('write-not-available');
@@ -2246,7 +2244,7 @@ async function duplicateTask(id) {
   const now = Date.now();
   const copy = normalizeTask({
     ...source,
-    id: generateId(),
+    id: generateTaskId(),
     // A new record must start at revision zero. Inheriting the source's
     // revision makes transactionRecord reject it as an update to a missing ID.
     revision: 0,
@@ -2412,7 +2410,7 @@ function promoteTodo(todo) {
     return { ok: false, error: 'in-flight' };
   }
   openTaskDialogWithSeed({ title: current.text, description: current.memo || '' });
-  state.todoPromotionContext = { todoId: current.id, owner: current.owner, baseRevision: current.revision, ...(accountScope ? { taskId:generateId() } : {}) };
+  state.todoPromotionContext = { todoId: current.id, owner: current.owner, baseRevision: current.revision, ...(accountScope ? { taskId:generateTaskId() } : {}) };
   return { ok: true, pending: true };
 }
 
@@ -11021,7 +11019,7 @@ async function saveTaskFromForm() {
   const formId = $("taskId").value;
   let id = formId || (accountScope ? state.todoPromotionContext?.taskId : null);
   if (!id) {
-    if (accountScope) id = elements.taskDialog.dataset.formalCreateId ||= generateId();
+    if (accountScope) id = elements.taskDialog.dataset.formalCreateId ||= generateTaskId();
     else id = generateId();
   }
   const baseSnapshot = readTaskDialogBase(id);
@@ -13896,6 +13894,10 @@ function normalizeText(value) {
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
 }
+// Only new board task roots need the formal lifecycle identity.
+function generateTaskId() {
+  return accountScope ? createFormalNativeRootId() : generateId();
+}
 function generateId() {
   if (state.firebaseReady && state.dbApi) return push(state.tasksRef).key;
   return `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`;
@@ -14242,7 +14244,7 @@ async function savePaletteNextTaskV370(command) {
   if (String(command.ownerRoom || '') !== ROOM_ID
     || String(command.ownerUser || '') !== getCurrentUser())
     return { ok: false, error: 'owner-mismatch' };
-  let id = editing ? String(command.id || '') : generateId();
+  let id = editing ? String(command.id || '') : generateTaskId();
   const existing = editing ? state.tasks.find(item => item.id === id) : null;
   if (editing && !existing) return { ok: false, error: 'not-found' };
   if (!editing && command.id) return { ok: false, error: 'invalid-id' };
