@@ -838,3 +838,45 @@ test('partial recurrence authority removes generated root and permits existing d
  assert.equal(final.tasks[intent.child.id].recurrenceRule.seriesId,root);
  assert.deepEqual(final.taskDeletionV1[root],after.taskDeletionV1[root]);
 }));
+
+// New skip authority: a pending occurrence is removed and exactly one
+// canonical successor is created. The deleted parent's outgoing edge is absent.
+test('skip recurrence authority binds the successor and native proof atomically',async()=>withRules(async({alice,who,reset,deny,snapshot,write})=>{
+ const {prepareScopedPartialSeriesDelete}=await import('../task-delete-v134.js');
+ const {planFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ for(const [native,implicit] of [[false,false],[false,true],[true,false],[true,true]]){
+  const parent=native?nativeProofRecord('weekly',implicit):successorFixture(implicit).parent;
+  const initial=native?expectedNativeCreation(nativeProofSeed(),parent):successorFixture(implicit).initial;
+  const room=initial.rooms['room-a'];
+  room.taskRecurrenceHistoryV1??={version:1,complete:false};
+  room.taskRecurrenceHistoryV1.partialDeleteGuardComplete=true;
+  const selection=captureRecurringDelete('task',room,parent.id),intent=successorIntent(parent,'2026-12-21'),child=intent.child;
+  const planned=prepareScopedPartialSeriesDelete({scope,roomId:scope.roomId,root:projectRoom(room),selectedId:parent.id,
+   confirmationBases:[selection.deleteBases[parent.id]],now,successor:child});
+  assert.equal(planned.ok,true,JSON.stringify(planned));
+  const patch=Object.fromEntries(Object.entries(planned.updates).map(([path,value])=>[rootPath+path,value]));
+  const receipt=rootPath+'taskDeletionV1/'+parent.id,childPath=rootPath+'tasks/'+child.id;
+  await reset(initial);
+  for(const path of Object.keys(patch)){const incomplete={...patch};delete incomplete[path];await deny(alice,incomplete,'omit '+path);}
+  const noSuccessor={...patch[receipt]};delete noSuccessor.successorId;
+  await deny(alice,{...patch,[receipt]:noSuccessor},'missing successor identity');
+  await deny(alice,{...patch,[receipt]:{...patch[receipt],successorId:'forged'}},'forged successor identity');
+  await deny(alice,{...patch,[childPath]:{...child,recurrenceRule:{...child.recurrenceRule,generatedCount:99}}},'invalid counter');
+  await deny(alice,{...patch,[rootPath+'taskRefsV1/'+child.id+'/tasks/'+parent.id+'/nextRecurringTaskId']:true},'deleted parent edge');
+  for(const actor of [who('viewer'),who('revoked'),who('other')])await deny(actor,patch);
+  const result=await commitFormalTaskSeriesDelete({scope,roomId:scope.roomId,db:alice,available:()=>true,
+   selection,deleteScope:'one',allowSuccessor:true,makeNextTask:()=>({id:child.id,task:child}),now,firebaseModules:{ref,get,update}});
+  assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(result.deletedIds,[parent.id]);assert.equal(result.createdTaskId,child.id);
+  const after=(await snapshot()).rooms['room-a'];
+  assert.equal(after.tasks[parent.id],undefined);assert.deepEqual(after.tasks[child.id],child);
+  assert.equal(after.taskDeletionV1[parent.id].successorId,child.id);
+  assert.deepEqual(after.taskRefsV1[parent.id],{tasks:{[child.id]:{recurringParentId:true,recurrenceSeriesId:true}}});
+  assert.equal(after.taskRefsV1[child.id],undefined);
+  if(native)assert.equal(after.taskRecurrenceHistoryV1.nativeRoots[parent.id],'generated');
+  await deny(alice,patch,'retry cannot reuse deleted parent');
+  const following=successorIntent(after.tasks[child.id],'2026-12-28'),next=planFormalRecurringCompletion(following);
+  assert.equal(next.ok,true,JSON.stringify(next));await assertSucceeds(write(next.patch));
+  const final=(await snapshot()).rooms['room-a'];assert.equal(final.tasks[following.child.id].recurrenceRule.seriesId,parent.id);
+  assert.deepEqual(final.taskDeletionV1[parent.id],after.taskDeletionV1[parent.id]);
+ }
+}));

@@ -28,7 +28,8 @@ const PATCH_COLLECTIONS = new Set([
   'taskStarts',
   'taskRefsV1',
   'taskDeletionV1',
-  'knowledgeDeletionV1'
+  'knowledgeDeletionV1',
+  'taskRecurrenceHistoryV1'
 ]);
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -108,7 +109,7 @@ export function commitFormalTaskBulkDelete(args={}) {
   return commitFormalTaskDeletion(args);
 }
 
-export async function commitFormalTaskSeriesDelete({selection,deleteScope='all',makeNextTask,...args}={}) {
+export async function commitFormalTaskSeriesDelete({selection,deleteScope='all',makeNextTask,allowSuccessor=false,...args}={}) {
   if (!isRecord(selection) || selection.kind !== 'task' || !isSafeId(selection.selectedId)
       || !Array.isArray(selection.memberIds) || !selection.memberIds.includes(selection.selectedId)
       || !Array.from(selection.memberIds).every(isSafeId) || !isRecord(selection.deleteBases)) {
@@ -118,7 +119,7 @@ export async function commitFormalTaskSeriesDelete({selection,deleteScope='all',
   const targets=recurringDeleteTargets(selection,deleteScope);
   const confirmationBases=targets.map(id=>Object.hasOwn(selection.deleteBases,id)?selection.deleteBases[id]:null);
   if (confirmationBases.some((entry,index)=>entry?.id!==targets[index])) return fail('invalid-input');
-  return commitFormalTaskDeletion({...args,confirmationBases},selection,deleteScope,makeNextTask);
+  return commitFormalTaskDeletion({...args,confirmationBases},selection,deleteScope,makeNextTask,allowSuccessor);
 }
 
 async function commitFormalTaskDeletion({
@@ -129,7 +130,7 @@ async function commitFormalTaskDeletion({
   confirmationBases,
   now,
   firebaseModules
-} = {}, seriesSelection=null, deleteScope='all', makeNextTask=null) {
+} = {}, seriesSelection=null, deleteScope='all', makeNextTask=null, allowSuccessor=false) {
   if (typeof available !== 'function' || !db || !available()) return fail('write-not-available');
   if (scope?.status !== 'bound' || scope.roomId !== roomId || !isSafeId(roomId)
       || !isSafeId(scope.uid) || !['editor', 'admin'].includes(scope.role)
@@ -159,6 +160,7 @@ async function commitFormalTaskDeletion({
   // Plan every selected task against the same authoritative projection, before
   // dispatching anything. A failed or stale member must abort the entire batch.
   const updates = {};
+  let successor=null;
   if (seriesSelection) {
     const latest=captureRecurringDelete('task',root,seriesSelection.selectedId);
     if (!latest || latest.memberIds.join('\n')!==seriesSelection.memberIds.join('\n')) {
@@ -179,10 +181,13 @@ async function commitFormalTaskDeletion({
         return fail('series-successor-required',{latestRoot:root});
       const mutation=planRecurringDelete(seriesSelection,deleteScope,root,makeNextTask);
       if(mutation.action!=='commit')return fail(mutation.reason,{latestRoot:root});
-      if(mutation.createdTaskId)return fail('series-successor-required',{latestRoot:root});
+      if(mutation.createdTaskId){
+        if(allowSuccessor!==true)return fail('series-successor-required',{latestRoot:root});
+        successor=mutation.nextRoot.tasks[mutation.createdTaskId];
+      }
     }
     const prepared=historicalRoute
-      ?prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId:seriesSelection.selectedId,now})
+      ?prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId:seriesSelection.selectedId,now,successor})
       :prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,now});
     if (!prepared.ok) return fail(plannerError(prepared.reason),{latestRoot:root});
     Object.assign(updates,prepared.updates);
@@ -243,6 +248,6 @@ async function commitFormalTaskDeletion({
     snapshot,
     affectedPaths,
     cleanupWarnings: [],
-    ...(seriesSelection?{deletedIds:confirmationBases.map(base=>base.id),createdTaskId:''}:{})
+    ...(seriesSelection?{deletedIds:confirmationBases.map(base=>base.id),createdTaskId:successor?.id??''}:{})
   };
 }

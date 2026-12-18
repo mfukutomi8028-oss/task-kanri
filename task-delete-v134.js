@@ -1,3 +1,4 @@
+import { planFormalRecurringCompletion } from './board-recurring-task-v1.mjs';
 import { verifyHistoricalTaskReferenceIndex, projectRecurringDeleteReferences, sourceSeries } from './task-reference-index-v1.mjs';
 // Ver.134 deletion protocol.  This file has no Firebase or DOM dependency so the
 // non-production harness can exercise exactly the conflict decisions used by app.js.
@@ -296,7 +297,7 @@ export function prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,n
 // Candidate for a confirmed partial series deletion without creating a new
 // occurrence. No authorization is inferred from this client projection:
 // the Rules independently check the immutable migration guard and receipts.
-export function prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId,now}={}){
+export function prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId,now,successor=null}={}){
   if(!scopedDeleteScope(scope,roomId))return scopedDeleteFail('scope-or-id');
   if(!scopedDeleteInteger(now)||now===0||!scopedDeleteId(selectedId)
     ||!Array.isArray(confirmationBases)||confirmationBases.length<1||confirmationBases.length>20000
@@ -326,7 +327,28 @@ export function prepareScopedPartialSeriesDelete({scope,roomId,root,confirmation
     if(legacy.action!=='commit')return scopedDeleteFail(legacy.kind);
     after=legacy.nextRoot;
   }
-  const projected=projectRecurringDeleteReferences({before:shared,after,deletedIds:[...ids],selectedId,historicalBaseline:true});
+  // Reuse the completion authority for the successor, but never persist a
+  // fictitious completed parent or its outgoing edge: that parent is deleted.
+  if(successor!==null){
+    if(ids.size!==1||!scopedDeleteMap(successor)||Object.hasOwn(shared.tasks,successor.id))return scopedDeleteFail('invalid-successor');
+    const parent=shared.tasks[selectedId];
+    const completedParent={...parent,status:'完了',completedAt:now,updatedAt:now,
+      updatedBy:scope.displayName,revision:parent.revision+1,nextRecurringTaskId:successor.id,
+      recurrenceRule:{...parent.recurrenceRule,generatedCount:(parent.recurrenceRule?.generatedCount??0)+1}};
+    const planned=planFormalRecurringCompletion({scope,roomId,currentParent:parent,completedParent,child:successor});
+    if(!planned.ok)return scopedDeleteFail(planned.error);
+    const prefix='rooms/'+roomId+'/';
+    for(const [absolute,value] of Object.entries(planned.patch)){
+      const path=absolute.slice(prefix.length);
+      if(path==='tasks/'+selectedId||path==='taskRefsV1/'+successor.id+'/tasks/'+selectedId+'/nextRecurringTaskId')continue;
+      if(Object.hasOwn(updates,path))return scopedDeleteFail('invalid-successor');
+      updates[path]=value;
+    }
+    updates['taskDeletionV1/'+selectedId].successorId=successor.id;
+    after={...after,tasks:{...after.tasks,[successor.id]:successor}};
+  }
+  const projected=projectRecurringDeleteReferences({before:shared,after,deletedIds:[...ids],selectedId,
+    createdTaskId:successor?.id??'',historicalBaseline:true});
   if(!projected.ok)return scopedDeleteFail(projected.reason);
   return {ok:true,requiresAtomicRulesCommit:true,updates};
 }
