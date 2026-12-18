@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {planInitialTaskRecurrenceHistory,verifyTaskRecurrenceHistoryStage} from '../security/native-login-task-recurrence-history-v1.mjs';
 
 const source=()=>({meta:{users:['Synthetic']},tasks:{plain:{id:'plain',title:'Synthetic title'},root:{id:'root',recurrence:'weekly',recurrenceRule:{seriesId:'root',generatedCount:0},nextRecurringTaskId:'child'},child:{id:'child',recurringParentId:'root',recurrenceRule:{seriesId:'root'}}},schedules:{linked:{id:'linked',relatedTaskId:'plain'}}});
-const expected={version:1,complete:false,protected:{child:true,plain:true,root:true}};
+const expected={version:1,complete:false,duplicateGuardComplete:true,protected:{child:true,plain:true,root:true}};
 function stagedRoom(before){return {...structuredClone(before),taskRecurrenceHistoryV1:structuredClone(expected)};}
 
 test('initial recurrence history protects every pre-cutover task including ambiguous ordinary tasks',()=>{
@@ -13,7 +13,7 @@ test('initial recurrence history protects every pre-cutover task including ambig
 });
 test('initial recurrence history never marks an empty source as activation ready',()=>{
  const result=planInitialTaskRecurrenceHistory({meta:{users:['Synthetic']}});
- assert.deepEqual(result.taskRecurrenceHistoryV1,{version:1,complete:false});
+ assert.deepEqual(result.taskRecurrenceHistoryV1,{version:1,complete:false,duplicateGuardComplete:true});
  assert.deepEqual(result.counts,{initialTasks:0,protectedTasks:0});assert.equal(result.activationReady,false);
 });
 test('initial recurrence history refuses preinitialized metadata and deletion receipts',()=>{
@@ -40,5 +40,20 @@ test('initial recurrence history stage compares exact protective metadata withou
 test('initial recurrence history stage refuses changed tasks or schedules even when metadata matches',()=>{
  const before=source();for(const [change,key] of [[r=>{r.tasks.plain.title='changed';},'taskContentChanged'],[r=>{r.schedules.linked.relatedTaskId='root';},'scheduleContentChanged']]){
   const staged=stagedRoom(before);change(staged);const result=verifyTaskRecurrenceHistoryStage(before,staged);assert.equal(result.status,'DIFFERENT');assert.equal(result.issues[key],1);
+ }
+});
+
+test('new duplicate guard protects both endpoints and rejects omitted or forged staged guard',()=>{
+ const before=source();before.tasks.copy={id:'copy',duplicateOf:'plain'};
+ const result=planInitialTaskRecurrenceHistory(before);
+ assert.equal(result.status,'CLEAR');
+ assert.deepEqual(result.taskRecurrenceHistoryV1.duplicateProtected,{copy:true,plain:true});
+ assert.equal(result.taskRecurrenceHistoryV1.duplicateGuardComplete,true);
+ assert.equal(result.activationReady,false);
+ const staged={...structuredClone(before),taskRecurrenceHistoryV1:structuredClone(result.taskRecurrenceHistoryV1)};
+ assert.equal(verifyTaskRecurrenceHistoryStage(before,staged).status,'MATCH');
+ for(const change of [r=>delete r.duplicateGuardComplete,r=>delete r.duplicateProtected.plain,r=>{r.duplicateProtected.root=true;}]){
+  const changed=structuredClone(staged);change(changed.taskRecurrenceHistoryV1);
+  assert.equal(verifyTaskRecurrenceHistoryStage(before,changed).status,'DIFFERENT');
  }
 });

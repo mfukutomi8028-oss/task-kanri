@@ -196,13 +196,13 @@ export function planRecurringDelete(selection, scope, root, makeNextTask = null)
 // Pure candidate for the subsequent formal authority design. Reuse the
 // existing scope/membership/conflict and successor logic, but return only a
 // reference projection, never a Firebase patch or a commit-ready root.
-export function planPartialRecurringDeleteReferenceProjection({root,selection,scope,makeNextTask}={}){
+export function planPartialRecurringDeleteReferenceProjection({root,selection,scope,makeNextTask,historicalBaseline=false}={}){
   if(selection?.kind!=='task'||!['one','following'].includes(scope)
     ||(scope==='one'&&typeof makeNextTask!=='function'))return {ok:false,reason:'invalid-scope'};
   const mutation=planRecurringDelete(selection,scope,root,makeNextTask);
   if(mutation.action!=='commit')return {ok:false,reason:mutation.reason};
   const references=projectRecurringDeleteReferences({before:root,after:mutation.nextRoot,
-    deletedIds:mutation.deletedIds,selectedId:selection.selectedId,createdTaskId:mutation.createdTaskId});
+    deletedIds:mutation.deletedIds,selectedId:selection.selectedId,createdTaskId:mutation.createdTaskId,historicalBaseline});
   if(!references.ok)return references;
   return {...references,deletedIds:mutation.deletedIds,createdTaskId:mutation.createdTaskId};
 }

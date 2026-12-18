@@ -17,7 +17,17 @@ export function planInitialTaskRecurrenceHistory(room){
  const reservedNativeTaskIds=ids.filter(id=>id.startsWith('native-task-v1-')||id.startsWith('rec-native-task-v1-')).length;
  if(reservedNativeTaskIds)return report('REVIEW',undefined,{reservedNativeTaskIds});
  const counts={initialTasks:ids.length,protectedTasks:ids.length};
- const taskRecurrenceHistoryV1={version:1,complete:false};
+ // Formal Rules freeze existing duplicateOf values and do not grant new
+ // duplicate edges. This offline guard therefore records both endpoints of
+ // every valid pre-cutover duplicate relation, not every task.
+ const duplicateProtected=new Set();
+ for(const [target,group] of Object.entries(refs.taskRefsV1)){
+  for(const [source,fields] of Object.entries(group.tasks??{})){
+   if(fields.duplicateOf===true){duplicateProtected.add(target);duplicateProtected.add(source);}
+  }
+ }
+ const taskRecurrenceHistoryV1={version:1,complete:false,duplicateGuardComplete:true};
+ if(duplicateProtected.size)taskRecurrenceHistoryV1.duplicateProtected=Object.fromEntries([...duplicateProtected].sort().map(id=>[id,true]));
  // Do not emit an empty RTDB map: it would disappear when staged.
  if(ids.length)taskRecurrenceHistoryV1.protected=Object.fromEntries(ids.map(id=>[id,true]));
  return {...report('CLEAR',counts),taskRecurrenceHistoryV1};

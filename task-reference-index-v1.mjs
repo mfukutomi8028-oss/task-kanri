@@ -70,18 +70,55 @@ export function verifyTaskReferenceIndex({tasks={},schedules={},taskRefsV1}={}){
  return {ok:true,counts:plan.counts,taskRefsV1:plan.taskRefsV1};
 }
 
+// A historical target is not an ordinary missing task. Its immutable
+// deletion receipt must carry the same canonical recurrence identity.
+// This checker verifies coherent snapshots only; it cannot prove admission
+// of a new edge. The eventual Rules must prove the transition independently.
+function receiptSeries(receipt){
+ return map(receipt)&&safeId(receipt.actorUid)&&typeof receipt.deletedBy==='string'&&receipt.deletedBy.length>0
+  &&Number.isSafeInteger(receipt.deletedAt)&&receipt.deletedAt>0
+  &&Number.isSafeInteger(receipt.taskRevision)&&receipt.taskRevision>0
+  &&Number.isSafeInteger(receipt.startRevision)&&receipt.startRevision>=0
+  &&(receipt.knowledgeId===''||safeId(receipt.knowledgeId))
+  &&Number.isSafeInteger(receipt.knowledgeRevision)&&receipt.knowledgeRevision>=0
+  &&safeId(receipt.recurrenceSeriesId)?receipt.recurrenceSeriesId:'';
+}
+function sourceSeries(row,id){
+ const series=row?.recurrenceRule?.seriesId;
+ return safeId(series)?series:((series===undefined||series==='')&&typeof row?.recurrence==='string'&&row.recurrence!==''&&row.recurrence!=='none'?id:'');
+}
+export function verifyHistoricalTaskReferenceIndex({tasks={},schedules={},taskRefsV1,taskDeletionV1={}}={}){
+ if(!map(tasks)||!map(taskDeletionV1)||Object.keys(tasks).some(id=>own(taskDeletionV1,id)))return {ok:false,reason:'invalid-history-baseline'};
+ const historicalReferences=[];
+ const live=deriveTaskReferenceIndex({tasks,schedules},(target,source,kind)=>{
+  if(kind==='duplicateOf'||!own(taskDeletionV1,target))return false;
+  const series=receiptSeries(taskDeletionV1[target]);
+  if(!series||sourceSeries(tasks[source],source)!==series||(kind==='recurrenceSeriesId'&&target!==series))return false;
+  historicalReferences.push({target,source,kind});return true;
+ });
+ if(!live.ok)return live;
+ const combined=structuredClone(live.taskRefsV1);
+ for(const {target,source,kind} of historicalReferences){
+  const group=combined[target]??={tasks:{}};
+  ((group.tasks??={})[source]??={})[kind]=true;
+ }
+ if(!map(taskRefsV1??{})||stable(taskRefsV1??{})!==stable(combined))return {ok:false,reason:'task-reference-index-mismatch'};
+ historicalReferences.sort((a,b)=>a.target.localeCompare(b.target)||a.source.localeCompare(b.source)||a.kind.localeCompare(b.kind));
+ return {ok:true,taskRefsV1:combined,liveTaskRefsV1:live.taskRefsV1,historicalReferences};
+}
+
 // Candidate-only transition projection for partial recurring deletion. A
 // historical edge is NOT a grant to write a dangling reference. Its source
 // must either retain an existing verified edge or be the planned successor
 // of the selected deleted occurrence. Current index validation stays strict.
-export function projectRecurringDeleteReferences({before,after,deletedIds,selectedId,createdTaskId=''}={}){
+export function projectRecurringDeleteReferences({before,after,deletedIds,selectedId,createdTaskId='',historicalBaseline=false}={}){
  const fail=reason=>({ok:false,reason});
  if(!map(before)||!map(after)||!map(before.tasks)||!map(after.tasks)
   ||!map(before.taskDeletionV1)||!map(before.workflowSharedV1)
   ||!Array.isArray(deletedIds)||!deletedIds.length||!deletedIds.every(safeId)
   ||!safeId(selectedId)||!deletedIds.includes(selectedId)
   ||(createdTaskId!==''&&!safeId(createdTaskId)))return fail('invalid-transition');
- const verified=verifyTaskReferenceIndex(before);
+ const verified=historicalBaseline===true?verifyHistoricalTaskReferenceIndex(before):verifyTaskReferenceIndex(before);
  if(!verified.ok)return verified;
  if(Object.keys(before.workflowSharedV1).length)return fail('workflow-protected');
  const deleted=new Set(deletedIds);
@@ -107,7 +144,9 @@ export function projectRecurringDeleteReferences({before,after,deletedIds,select
  }
  const historicalReferences=[];
  const projected=deriveTaskReferenceIndex(after,(target,source,kind)=>{
-  if(!deleted.has(target)||kind==='duplicateOf')return false;
+  if(kind==='duplicateOf'||(!deleted.has(target)&&!(historicalBaseline===true&&own(before.taskDeletionV1,target))))return false;
+  const targetSeries=deleted.has(target)?sourceSeries(before.tasks[target],target):receiptSeries(before.taskDeletionV1[target]);
+  if(!targetSeries||sourceSeries(after.tasks[source],source)!==targetSeries||(kind==='recurrenceSeriesId'&&target!==targetSeries))return false;
   const retained=own(before.tasks,source)&&verified.taskRefsV1[target]?.tasks?.[source]?.[kind]===true;
   const successor=source===createdTaskId&&((kind==='recurringParentId'&&target===selectedId)
    ||(kind==='recurrenceSeriesId'&&target===series));

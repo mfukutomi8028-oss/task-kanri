@@ -747,3 +747,37 @@ test('whole series deletion authority preserves permanent proof and prevents del
  await assertSucceeds(write(patch));assert.deepEqual(await snapshot(),wholeSeriesExpected(f));
  await deny(alice,{[rootPath+'tasks/'+id]:nativeProofRecord('weekly'),[proof]:'unused',[rootSelfEdge(id)]:true});
 }));
+
+// New proof only: existing complete deletion authority stays closed. The
+// optional receipt field records the old canonical series identity and is
+// immutable; it does not yet authorize dangling references or partial deletes.
+test('recurrence receipt authority binds explicit implicit and native series identity on deletion',async()=>withRules(async({alice,reset,write,deny,snapshot})=>{
+ for(const [implicit,native] of [[false,false],[true,false],[false,true],[true,true]]){
+  const f=wholeSeriesFixture(implicit,native),patch=wholeSeriesPatch(f),series=f.ids[0];
+  for(const id of f.ids){const path=rootPath+'taskDeletionV1/'+id;patch[path]={...patch[path],recurrenceSeriesId:series};}
+  const path=rootPath+'taskDeletionV1/'+series;
+  await reset(f.initial);
+  for(const wrong of ['wrong','',123,'__proto__']){
+   await deny(alice,{...patch,[path]:{...patch[path],recurrenceSeriesId:wrong}},'forged series receipt');
+  }
+  await deny(alice,{[path]:patch[path]},'receipt without deletion');
+  await assertSucceeds(write(patch));
+  const expected=wholeSeriesExpected(f);
+  for(const id of f.ids)expected.rooms['room-a'].taskDeletionV1[id].recurrenceSeriesId=series;
+  assert.deepEqual(await snapshot(),expected);
+  await deny(alice,{[path+'/recurrenceSeriesId']:'wrong'},'rewrite receipt proof');
+  await deny(alice,{[path+'/recurrenceSeriesId']:null},'erase receipt proof');
+ }
+}));
+test('recurrence receipt authority rejects ordinary task proof and client mutation of offline duplicate guard',async()=>withRules(async({alice,reset,deny})=>{
+ const initial=structuredClone(seed),room=initial.rooms['room-a'];
+ room.taskRecurrenceHistoryV1={version:1,complete:false,duplicateGuardComplete:true,duplicateProtected:{b:true}};
+ await reset(initial);
+ await deny(alice,{...complete,[taskFencePath]:{...complete[taskFencePath],recurrenceSeriesId:'a'}},'ordinary task has no series');
+ for(const patch of [
+  {[rootPath+'taskRecurrenceHistoryV1/duplicateGuardComplete']:false},
+  {[rootPath+'taskRecurrenceHistoryV1/duplicateProtected/b']:null},
+  {[rootPath+'taskRecurrenceHistoryV1/duplicateProtected/a']:true},
+  {[rootPath+'tasks/fresh']:{...newTask,duplicateOf:'a'},[rootPath+'taskRefsV1/a/tasks/fresh/duplicateOf']:true}
+ ])await deny(alice,patch);
+}));

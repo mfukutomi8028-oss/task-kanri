@@ -15,7 +15,7 @@ function fixture(){
   const targetRoom={
     taskRefsV1:{a:{schedules:{s:true}}},
     taskRefsV1Meta:{version:1,complete:true,initialTaskCount:2,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:0},
-    taskRecurrenceHistoryV1:{version:1,complete:false,protected:{a:true,b:true}},
+    taskRecurrenceHistoryV1:{version:1,complete:false,duplicateGuardComplete:true,protected:{a:true,b:true}},
     tasks:structuredClone(sourceBefore.tasks),schedules:structuredClone(sourceBefore.schedules),knowledge:structuredClone(sourceBefore.knowledge),businessMemos:structuredClone(sourceBefore.businessMemos),taskStarts:structuredClone(sourceBefore.taskStarts),
     meta:{sharedV1:{users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}},userColors:{n_alice:{name:'Alice',color:'#123456'}},roomName:'Synthetic room',usersUpdatedAt:99,_revisions:{users:2}}},
     workflowSharedV1:{dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'}},duplicates:{b:{targetId:'a'}}}
