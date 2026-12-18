@@ -771,13 +771,70 @@ test('recurrence receipt authority binds explicit implicit and native series ide
 }));
 test('recurrence receipt authority rejects ordinary task proof and client mutation of offline duplicate guard',async()=>withRules(async({alice,reset,deny})=>{
  const initial=structuredClone(seed),room=initial.rooms['room-a'];
- room.taskRecurrenceHistoryV1={version:1,complete:false,duplicateGuardComplete:true,duplicateProtected:{b:true}};
+ room.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{b:true}};
  await reset(initial);
  await deny(alice,{...complete,[taskFencePath]:{...complete[taskFencePath],recurrenceSeriesId:'a'}},'ordinary task has no series');
  for(const patch of [
-  {[rootPath+'taskRecurrenceHistoryV1/duplicateGuardComplete']:false},
-  {[rootPath+'taskRecurrenceHistoryV1/duplicateProtected/b']:null},
-  {[rootPath+'taskRecurrenceHistoryV1/duplicateProtected/a']:true},
+  {[rootPath+'taskRecurrenceHistoryV1/partialDeleteGuardComplete']:false},
+  {[rootPath+'taskRecurrenceHistoryV1/partialDeleteProtected/b']:null},
+  {[rootPath+'taskRecurrenceHistoryV1/partialDeleteProtected/a']:true},
   {[rootPath+'tasks/fresh']:{...newTask,duplicateOf:'a'},[rootPath+'taskRefsV1/a/tasks/fresh/duplicateOf']:true}
  ])await deny(alice,patch);
+}));
+
+function partialAuthorityFixture(){
+ const f=wholeSeriesFixture(false,true);
+ f.initial.rooms['room-a'].taskRecurrenceHistoryV1.partialDeleteGuardComplete=true;
+ return f;
+}
+async function partialAuthorityPatch(f,selectedId,deleteScope){
+ const room=f.initial.rooms['room-a'],selection=captureRecurringDelete('task',room,selectedId);
+ const {recurringDeleteTargets}=await import('../recurrence-series-v354.js');
+ const {prepareScopedPartialSeriesDelete}=await import('../task-delete-v134.js');
+ const result=prepareScopedPartialSeriesDelete({scope,roomId:scope.roomId,root:projectRoom(room),selectedId,
+  confirmationBases:recurringDeleteTargets(selection,deleteScope).map(id=>selection.deleteBases[id]),now});
+ assert.equal(result.ok,true,JSON.stringify(result));
+ return {selection,patch:Object.fromEntries(Object.entries(result.updates).map(([path,value])=>[rootPath+path,value]))};
+}
+test('partial recurrence authority deletes suffix atomically and preserves the preceding task and reference',async()=>withRules(async({alice,who,reset,deny,snapshot})=>{
+ const f=partialAuthorityFixture(),[root,middle,leaf]=f.ids,{selection,patch}=await partialAuthorityPatch(f,middle,'following');
+ await reset(f.initial);
+ for(const path of Object.keys(patch)){const incomplete={...patch};delete incomplete[path];await deny(alice,incomplete,'omit '+path);}
+ for(const actor of [who('viewer'),who('revoked'),who('other')])await deny(actor,patch);
+ for(const change of [r=>delete r.taskRecurrenceHistoryV1.partialDeleteGuardComplete,r=>{r.taskRecurrenceHistoryV1.partialDeleteProtected={[middle]:true};},r=>{r.tasks[middle].revision++;}]){
+  const invalid=structuredClone(f.initial);change(invalid.rooms['room-a']);await reset(invalid);await deny(alice,patch);
+ }
+ await reset(f.initial);
+ const result=await commitFormalTaskSeriesDelete({scope,roomId:scope.roomId,db:alice,available:()=>true,selection,deleteScope:'following',now,firebaseModules:{ref,get,update}});
+ assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(result.deletedIds,[middle,leaf]);
+ const room=(await snapshot()).rooms['room-a'],before=f.initial.rooms['room-a'];
+ assert.deepEqual(room.tasks[root],before.tasks[root]);assert.deepEqual(room.tasks.b,before.tasks.b);
+ assert.equal(room.tasks[middle],undefined);assert.equal(room.tasks[leaf],undefined);
+ assert.deepEqual(room.taskRefsV1[middle],{tasks:{[root]:{nextRecurringTaskId:true}}});
+ assert.equal(room.taskDeletionV1[middle].recurrenceSeriesId,root);
+ assert.equal(room.schedules['series-schedule'].relatedTaskId,'');
+ assert.deepEqual(room.schedules.u,before.schedules.u);
+ assert.deepEqual(room.taskRecurrenceHistoryV1,before.taskRecurrenceHistoryV1);
+}));
+test('partial recurrence authority removes generated root and permits existing descendant completion with historical series identity',async()=>withRules(async({alice,reset,deny,snapshot,write})=>{
+ const f=partialAuthorityFixture(),[root,middle,leaf]=f.ids,{selection,patch}=await partialAuthorityPatch(f,root,'one');
+ await reset(f.initial);
+ await deny(alice,{...patch,[rootPath+'taskRefsV1/'+root+'/tasks/'+middle+'/recurringParentId']:null},'remove surviving edge');
+ const result=await commitFormalTaskSeriesDelete({scope,roomId:scope.roomId,db:alice,available:()=>true,selection,deleteScope:'one',now,firebaseModules:{ref,get,update}});
+ assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(result.deletedIds,[root]);
+ const after=(await snapshot()).rooms['room-a'],before=f.initial.rooms['room-a'];
+ assert.equal(after.tasks[root],undefined);assert.deepEqual(after.tasks[middle],before.tasks[middle]);assert.deepEqual(after.tasks[leaf],before.tasks[leaf]);
+ assert.equal(after.taskRefsV1[root].tasks[middle].recurringParentId,true);
+ assert.equal(after.taskRefsV1[root].tasks[middle].recurrenceSeriesId,true);
+ assert.equal(after.taskDeletionV1[root].recurrenceSeriesId,root);
+ assert.equal(after.knowledge['series-guide'],undefined);
+ const {planFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ const intent=successorIntent(after.tasks[leaf],'2027-01-04'),planned=planFormalRecurringCompletion(intent);
+ assert.equal(planned.ok,true,JSON.stringify(planned));
+ const edge=rootPath+'taskRefsV1/'+root+'/tasks/'+intent.child.id+'/recurrenceSeriesId';
+ const missing={...planned.patch};delete missing[edge];await deny(alice,missing,'missing historical series edge');
+ await assertSucceeds(write(planned.patch));
+ const final=(await snapshot()).rooms['room-a'];assert.equal(final.taskRefsV1[root].tasks[intent.child.id].recurrenceSeriesId,true);
+ assert.equal(final.tasks[intent.child.id].recurrenceRule.seriesId,root);
+ assert.deepEqual(final.taskDeletionV1[root],after.taskDeletionV1[root]);
 }));

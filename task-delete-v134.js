@@ -1,4 +1,4 @@
-import { verifyTaskReferenceIndex } from './task-reference-index-v1.mjs';
+import { verifyTaskReferenceIndex, verifyHistoricalTaskReferenceIndex, projectRecurringDeleteReferences, sourceSeries } from './task-reference-index-v1.mjs';
 // Ver.134 deletion protocol.  This file has no Firebase or DOM dependency so the
 // non-production harness can exercise exactly the conflict decisions used by app.js.
 
@@ -200,7 +200,7 @@ function scopedDeleteCapture({scope,roomId,id,root}={},series=null){
   const recurrence=task.recurrence??'none';
   const seriesId=task.recurrenceRule?.seriesId??'';
   const outgoing=series?recurringDeleteLinks(task,id):null;
-  if(series?(!series.ids.has(id)||!outgoing||outgoing.some(([,target])=>!series.ids.has(target)))
+  if(series?(!series.ids.has(id)||!outgoing||(!series.partial&&outgoing.some(([,target])=>!series.ids.has(target))))
     :(typeof recurrence!=='string'||typeof seriesId!=='string'
     ||recurrence!=='none'||seriesId!==''||(task.nextRecurringTaskId??'')!==''||(task.recurringParentId??'')!==''))return scopedDeleteFail('series-protected');
   if(typeof (task.duplicateOf??'')!=='string')return scopedDeleteFail('invalid-task');
@@ -208,7 +208,7 @@ function scopedDeleteCapture({scope,roomId,id,root}={},series=null){
   const incoming=taskRefsV1[id]?.tasks??{};
   if(Object.keys(incoming).length){
     const duplicate=Object.values(incoming).some(fields=>scopedDeleteMap(fields)&&scopedDeleteOwn(fields,'duplicateOf'));
-    if(duplicate||!series||Object.keys(incoming).some(source=>!series.ids.has(source)))
+    if(duplicate||!series||(!series.partial&&Object.keys(incoming).some(source=>!series.ids.has(source))))
       return scopedDeleteFail(duplicate?'duplicate-protected':'series-protected');
   }
   if(typeof (task.knowledgeId??'')!=='string')return scopedDeleteFail('invalid-task');
@@ -290,6 +290,44 @@ export function prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,n
       updates[path]=value;
     }
   }
+  return {ok:true,requiresAtomicRulesCommit:true,updates};
+}
+
+// Candidate for a confirmed partial series deletion without creating a new
+// occurrence. No authorization is inferred from this client projection:
+// the Rules independently check the immutable migration guard and receipts.
+export function prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId,now}={}){
+  if(!scopedDeleteScope(scope,roomId))return scopedDeleteFail('scope-or-id');
+  if(!scopedDeleteInteger(now)||now===0||!scopedDeleteId(selectedId)
+    ||!Array.isArray(confirmationBases)||confirmationBases.length<1||confirmationBases.length>20000
+    ||!Array.from(confirmationBases).every(base=>scopedDeleteMap(base)&&scopedDeleteId(base.id)&&scopedDeleteMap(base.task)))return scopedDeleteFail('invalid-confirmation');
+  const ids=new Set(confirmationBases.map(base=>base.id));
+  if(ids.size!==confirmationBases.length||!ids.has(selectedId))return scopedDeleteFail('invalid-confirmation');
+  const shared=scopedDeleteProjection(root);
+  if(!shared)return scopedDeleteFail('incomplete-or-invalid-shared-projection');
+  if(!verifyHistoricalTaskReferenceIndex(shared).ok)return scopedDeleteFail('task-reference-index-incomplete');
+  const seriesId=sourceSeries(shared.tasks[selectedId],selectedId);
+  if(!seriesId||[...ids].some(id=>sourceSeries(shared.tasks[id],id)!==seriesId))return scopedDeleteFail('series-protected');
+  const updates={};
+  let after=shared;
+  for(const base of confirmationBases){
+    const conflict=classifyDeleteConflict(base,shared);
+    if(conflict.kind!=='ready-to-delete')return scopedDeleteFail(conflict.kind==='stale-local-state'?'confirmation-changed':conflict.kind);
+    const current=scopedDeleteCapture({scope,roomId,id:base.id,root},{ids,shared,partial:true});
+    if(!current.ok)return current;
+    const result=buildScopedDeleteUpdates(current,scope,now);
+    if(!result.ok)return result;
+    result.updates['taskDeletionV1/'+base.id].recurrenceSeriesId=seriesId;
+    for(const [path,value] of Object.entries(result.updates)){
+      if(Object.hasOwn(updates,path))return scopedDeleteFail('invalid-confirmation');
+      updates[path]=value;
+    }
+    const legacy=planDeleteMutation(base,after);
+    if(legacy.action!=='commit')return scopedDeleteFail(legacy.kind);
+    after=legacy.nextRoot;
+  }
+  const projected=projectRecurringDeleteReferences({before:shared,after,deletedIds:[...ids],selectedId,historicalBaseline:true});
+  if(!projected.ok)return scopedDeleteFail(projected.reason);
   return {ok:true,requiresAtomicRulesCommit:true,updates};
 }
 

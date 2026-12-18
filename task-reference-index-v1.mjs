@@ -83,7 +83,7 @@ function receiptSeries(receipt){
   &&Number.isSafeInteger(receipt.knowledgeRevision)&&receipt.knowledgeRevision>=0
   &&safeId(receipt.recurrenceSeriesId)?receipt.recurrenceSeriesId:'';
 }
-function sourceSeries(row,id){
+export function sourceSeries(row,id){
  const series=row?.recurrenceRule?.seriesId;
  return safeId(series)?series:((series===undefined||series==='')&&typeof row?.recurrence==='string'&&row.recurrence!==''&&row.recurrence!=='none'?id:'');
 }

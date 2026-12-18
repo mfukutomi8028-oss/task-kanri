@@ -2,6 +2,7 @@
 // previously deleted successors. Protect every pre-cutover task and keep the
 // activation gate closed until trusted history maintenance is implemented.
 import {isDeepStrictEqual} from 'node:util';
+import {sourceSeries} from '../task-reference-index-v1.mjs';
 import {planInitialScheduleTaskRefs} from './native-login-schedule-task-refs-v1.mjs';
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
@@ -17,17 +18,20 @@ export function planInitialTaskRecurrenceHistory(room){
  const reservedNativeTaskIds=ids.filter(id=>id.startsWith('native-task-v1-')||id.startsWith('rec-native-task-v1-')).length;
  if(reservedNativeTaskIds)return report('REVIEW',undefined,{reservedNativeTaskIds});
  const counts={initialTasks:ids.length,protectedTasks:ids.length};
- // Formal Rules freeze existing duplicateOf values and do not grant new
- // duplicate edges. This offline guard therefore records both endpoints of
- // every valid pre-cutover duplicate relation, not every task.
- const duplicateProtected=new Set();
+ // Protect both endpoints of hard duplicate links and pre-cutover
+ // recurrence links that cannot establish one canonical series. The current
+ // Rules freeze duplicateOf and admit only validated new recurrence links.
+ const partialDeleteProtected=new Set();
  for(const [target,group] of Object.entries(refs.taskRefsV1)){
   for(const [source,fields] of Object.entries(group.tasks??{})){
-   if(fields.duplicateOf===true){duplicateProtected.add(target);duplicateProtected.add(source);}
+   const src=sourceSeries(room.tasks[source],source),dst=sourceSeries(room.tasks[target],target);
+   if(fields.duplicateOf===true||!src||src!==dst||(fields.recurrenceSeriesId===true&&target!==src)){
+    partialDeleteProtected.add(target);partialDeleteProtected.add(source);
+   }
   }
  }
- const taskRecurrenceHistoryV1={version:1,complete:false,duplicateGuardComplete:true};
- if(duplicateProtected.size)taskRecurrenceHistoryV1.duplicateProtected=Object.fromEntries([...duplicateProtected].sort().map(id=>[id,true]));
+ const taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true};
+ if(partialDeleteProtected.size)taskRecurrenceHistoryV1.partialDeleteProtected=Object.fromEntries([...partialDeleteProtected].sort().map(id=>[id,true]));
  // Do not emit an empty RTDB map: it would disappear when staged.
  if(ids.length)taskRecurrenceHistoryV1.protected=Object.fromEntries(ids.map(id=>[id,true]));
  return {...report('CLEAR',counts),taskRecurrenceHistoryV1};
