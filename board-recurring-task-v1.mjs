@@ -1,7 +1,7 @@
 // Scoped planner/writer for completing a recurring task and creating its successor.
 // The existing recurrence engine chooses the next date and builds the two records.
 // Rules must independently authorize every leaf, revision and relationship.
-import {verifyTaskReferenceIndex} from './task-reference-index-v1.mjs';
+import {verifyHistoricalTaskReferenceIndex} from './task-reference-index-v1.mjs';
 
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -138,7 +138,7 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
  const meta=root.taskRefsV1Meta;
  if(meta?.version!==1||meta.complete!==true||!['initialTaskCount','initialScheduleCount','initialLinkedSchedules','initialLinkedTaskReferences'].every(k=>integer(meta[k])))return fail('task-reference-index-incomplete');
  const tasks=root.tasks??{},schedules=root.schedules??{},refs=root.taskRefsV1??{},receipts=root.taskDeletionV1??{};
- if(!verifyTaskReferenceIndex({tasks,schedules,taskRefsV1:refs}).ok)return fail('task-reference-index-incomplete');
+ if(!verifyHistoricalTaskReferenceIndex({tasks,schedules,taskRefsV1:refs,taskDeletionV1:receipts}).ok)return fail('task-reference-index-incomplete');
  if(Object.keys(root.workflowSharedV1??{}).length)return fail('workflow-protected');
  if(Object.keys(receipts).length>20000||!Object.entries(receipts).every(([key,value])=>safeId(key)&&record(value)))return fail('incomplete-or-invalid-shared-projection');
  const childPrefix='rec-'+id+'-';

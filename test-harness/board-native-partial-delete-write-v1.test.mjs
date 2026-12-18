@@ -37,3 +37,24 @@ test('new partial writer removes generated root only and refuses pending skip or
  const selected=captureRecurringDelete('task',root,b);root.tasks[a].revision++;
  const stale=run(root,b,'following',selected);assert.equal((await stale.promise).ok,false);assert.equal(stale.writes.length,0);
 });
+
+function historicalRoot(){
+ const root=fixture();delete root.tasks[a];delete root.taskRefsV1[a].tasks[a];
+ delete root.taskRefsV1[b].tasks[a];
+ root.taskDeletionV1[a]={actorUid:'alice',deletedBy:'Alice',deletedAt:1,taskRevision:2,startRevision:0,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:a};
+ return root;
+}
+test('new history-compatible writers permit independent deletion and all remaining series after partial deletion',async()=>{
+ const root=historicalRoot();
+ const {commitFormalTaskDelete}=await import('../board-task-delete-v1.mjs');
+ const {captureDeleteBaseFromRoot}=await import('../task-delete-v134.js');
+ const writes=[],result=await commitFormalTaskDelete({scope,roomId:scope.roomId,db:{},available:()=>true,
+  confirmationBase:captureDeleteBaseFromRoot('other',root),now:500,firebaseModules:{ref:(_,path='')=>path,get:async path=>({val:()=>root[path.split('/').at(-1)]??null}),update:async(_,patch)=>{writes.push(patch);}}});
+ assert.equal(result.ok,true,JSON.stringify(result));assert.equal(writes.length,1);
+ assert.equal(writes[0]['rooms/room-a/tasks/other'],null);assert.equal(Object.hasOwn(writes[0],'rooms/room-a/taskDeletionV1/a'),false);
+ const whole=run(root,b,'all'),remaining=await whole.promise;
+ assert.equal(remaining.ok,true,JSON.stringify(remaining));assert.deepEqual(remaining.deletedIds,[b,c]);assert.equal(whole.writes.length,1);
+ assert.equal(whole.writes[0]['rooms/room-a/taskRefsV1/a/tasks/'+b+'/recurrenceSeriesId'],null);
+ assert.equal(whole.writes[0]['rooms/room-a/taskRefsV1/a/tasks/'+c+'/recurrenceSeriesId'],null);
+ assert.equal(Object.hasOwn(whole.writes[0],'rooms/room-a/taskDeletionV1/a'),false);
+});

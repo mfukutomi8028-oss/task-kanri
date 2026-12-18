@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false,seriesPartialDeleteOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -45,7 +45,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     extra.taskRefsV1Meta.initialTaskCount=5;
    }
   }
-  if(recurringOnly||seriesAllDeleteOnly){
+  if(recurringOnly||seriesAllDeleteOnly||seriesPartialDeleteOnly){
    const root=(id,offset,implicit=false)=>{
     const occurrence=day(offset),weekday=new Date(occurrence+'T00:00:00Z').getUTCDay();
     return {...task,id,title:'Synthetic '+id,description:'',requester:'',dueDate:occurrence,dueTime:'',
@@ -58,6 +58,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    for(const id of ['classic-root','origin-root'])taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
    extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:3,initialLinkedSchedules:1,initialLinkedTaskReferences:2};
    extra.taskStarts={'classic-root':{date:day(0),revision:1,updatedAt:10,updatedBy:name}};
+   if(seriesPartialDeleteOnly)extra.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,protected:{'demo-task':true,'classic-root':true,'origin-root':true}};
   }
   if(nativeCreationOnly){
    schedules.free=row('free',day(0));
@@ -117,7 +118,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    throw error;
   }
   await waitScheduleIds(Object.keys(schedules));
-  if(seriesAllDeleteOnly){
+  if(seriesAllDeleteOnly||seriesPartialDeleteOnly){
    const readRoom=async()=>(await db.ref(room).get()).val();
    const waitRows=(ids,present)=>page.waitForFunction(({ids,present})=>{
     const tasks=window.WorkBoardPaletteBridge?.readSnapshot()?.tasks;
@@ -140,6 +141,21 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
       startRevision:before.taskStarts?.[id]?.revision??0,knowledgeId:'',knowledgeRevision:0};
      delete expected.tasks[id];delete expected.taskRefsV1[id];
      if(expected.taskStarts)delete expected.taskStarts[id];
+    }
+    if(expected.taskStarts&&!Object.keys(expected.taskStarts).length)delete expected.taskStarts;
+    assert.deepEqual(after,expected);
+   };
+   const assertPartial=(before,after,ids,series)=>{
+    const expected=structuredClone(before),deletedAt=after.taskDeletionV1[ids[0]].deletedAt;
+    assert.ok(Number.isSafeInteger(deletedAt)&&deletedAt>0);expected.taskDeletionV1??={};
+    for(const id of ids){
+     expected.taskDeletionV1[id]={actorUid:uid,deletedBy:name,deletedAt,taskRevision:before.tasks[id].revision,
+      startRevision:before.taskStarts?.[id]?.revision??0,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:series};
+     delete expected.tasks[id];if(expected.taskStarts)delete expected.taskStarts[id];
+     for(const [target,group] of Object.entries(expected.taskRefsV1)){
+      if(group.tasks){delete group.tasks[id];if(!Object.keys(group.tasks).length)delete group.tasks;}
+      if(!Object.keys(group).length)delete expected.taskRefsV1[target];
+     }
     }
     if(expected.taskStarts&&!Object.keys(expected.taskStarts).length)delete expected.taskStarts;
     assert.deepEqual(after,expected);
@@ -168,13 +184,18 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    await page.locator('[data-bulk-action]:visible').first().selectOption('delete');
    await page.locator('[data-bulk-apply]:visible').first().click();
    await waitVisible('#recurringDeleteDialog');
-   await page.locator('input[name="recurringDeleteScope"][value="all"]').check();
+   await page.locator('input[name="recurringDeleteScope"][value="'+(seriesPartialDeleteOnly?'one':'all')+'"]').check();
    const before=await readRoom();
    await page.locator('#confirmRecurringDelete').click();
    await expect(page.locator('#recurringDeleteDialog')).toBeHidden({timeout:30000});
-   await waitRows(classicIds,false);
-   assertDeletion(before,await readRoom(),classicIds);
-   console.log('Classic whole series deletion preserved unrelated data');
+   if(seriesPartialDeleteOnly){
+    await waitRows([classicIds[0]],false);await waitRows([classicIds[1]],true);
+    assertPartial(before,await readRoom(),[classicIds[0]],classicIds[0]);
+    console.log('Classic single occurrence deletion preserved generated successor');
+   }else{
+    await waitRows(classicIds,false);assertDeletion(before,await readRoom(),classicIds);
+    console.log('Classic whole series deletion preserved unrelated data');
+   }
    await doneFilter.evaluate(button=>{if(button.getAttribute('aria-pressed')==='true')button.click();});
    await expect(doneFilter).toHaveAttribute('aria-pressed','false');
    await page.locator('.sidebar').hover({position:{x:20,y:20}});
@@ -184,11 +205,32 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    const originIds=await completeRoot('origin-root'),originBefore=await readRoom(),selected=originBefore.tasks[originIds[1]];
    const preview=await dispatch({type:'series.preview-delete',kind:'tasks',id:selected.id,revision:selected.revision});
    assert.equal(preview.ok,true,JSON.stringify(preview));assert.deepEqual(preview.counts,{one:1,following:1,all:2});
-   const removed=await dispatch({type:'series.delete',kind:'tasks',token:preview.token,scope:'all'});
-   assert.equal(removed.ok,true,JSON.stringify(removed));assert.deepEqual(removed.deletedIds,originIds);
-   await waitRows(originIds,false);assertDeletion(originBefore,await readRoom(),originIds);
+   const removed=await dispatch({type:'series.delete',kind:'tasks',token:preview.token,scope:seriesPartialDeleteOnly?'following':'all'});
+   assert.equal(removed.ok,true,JSON.stringify(removed));
+   if(seriesPartialDeleteOnly){
+    assert.deepEqual(removed.deletedIds,[originIds[1]]);await waitRows([originIds[1]],false);await waitRows([originIds[0]],true);
+    assertPartial(originBefore,await readRoom(),[originIds[1]],originIds[0]);
+    const historyBefore=await readRoom(),history=historyBefore.tasks[classicIds[1]];
+    const historyPreview=await dispatch({type:'series.preview-delete',kind:'tasks',id:history.id,revision:history.revision});
+    assert.equal(historyPreview.ok,true,JSON.stringify(historyPreview));
+    assert.deepEqual(historyPreview.counts,{one:1,following:1,all:1});
+    const historyDelete=await dispatch({type:'series.delete',kind:'tasks',token:historyPreview.token,scope:'all'});
+    assert.equal(historyDelete.ok,true,JSON.stringify(historyDelete));await waitRows([history.id],false);
+    assertPartial(historyBefore,await readRoom(),[history.id],classicIds[0]);
+    const normalBefore=await readRoom();
+    page.once('dialog',dialog=>dialog.accept());
+    const normal=await dispatch({type:'task.delete',id:'demo-task',revision:normalBefore.tasks['demo-task'].revision});
+    assert.equal(normal.ok,true,JSON.stringify(normal));await waitRows(['demo-task'],false);
+    const final=await readRoom();
+    assert.deepEqual(final.tasks[originIds[0]],normalBefore.tasks[originIds[0]]);
+    assert.equal(final.schedules.source.relatedTaskId,'');assert.equal(final.taskRefsV1['demo-task'],undefined);
+    for(const id of [...classicIds,originIds[1]])assert.deepEqual(final.taskDeletionV1[id],normalBefore.taskDeletionV1[id]);
+    console.log('Origin following, remaining historical series and ordinary deletion verified');
+   }else{
+    assert.deepEqual(removed.deletedIds,originIds);await waitRows(originIds,false);assertDeletion(originBefore,await readRoom(),originIds);
+   }
    assert.deepEqual(unexpected,[]);
-   console.log('Origin whole series deletion from an implicit-root descendant verified');
+   if(!seriesPartialDeleteOnly)console.log('Origin whole series deletion from an implicit-root descendant verified');
    return;
   }
   if(nativeEditOnly){
@@ -785,3 +827,5 @@ test('formal recurring completion uses Classic form and Origin shared writer',{t
 test('formal native root creation uses all existing board writers',{timeout:240000},()=>runScheduleIntegration({nativeCreationOnly:true}));
 test('formal native root mode edit uses Classic form and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({nativeEditOnly:true}));
 test('whole series deletion uses Classic scope dialog and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({seriesAllDeleteOnly:true}));
+
+test('partial series deletion uses Classic scope dialog and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({seriesPartialDeleteOnly:true}));

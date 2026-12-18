@@ -49,3 +49,14 @@ test('refuses malformed scope, modes, rules, foreign identities and non-graph ed
   const input=fixture();change(input);assert.equal(plan(input).ok,false);
  }
 });
+
+test('new root edit accepts an independently verified historical reference elsewhere in the room',()=>{
+ const input=fixture(),root=input.root;
+ root.tasks['rec-old-2026-12-15']={id:'rec-old-2026-12-15',revision:1,recurrence:'daily',recurrenceRule:{seriesId:'old'},recurringParentId:'old'};
+ root.taskRefsV1.old={tasks:{'rec-old-2026-12-15':{recurringParentId:true,recurrenceSeriesId:true}}};
+ root.taskDeletionV1={old:{actorUid:'alice',deletedBy:'Alice',deletedAt:1,taskRevision:2,startRevision:0,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:'old'}};
+ const result=plan(input);assert.equal(result.ok,true,JSON.stringify(result));
+ assert.deepEqual(Object.keys(result.patch).sort(),[path,edge].sort());
+ const invalid=structuredClone(input);invalid.root.taskDeletionV1.old.recurrenceSeriesId='foreign';
+ assert.equal(plan(invalid).ok,false);
+});

@@ -1,4 +1,4 @@
-import { verifyTaskReferenceIndex, verifyHistoricalTaskReferenceIndex, projectRecurringDeleteReferences, sourceSeries } from './task-reference-index-v1.mjs';
+import { verifyHistoricalTaskReferenceIndex, projectRecurringDeleteReferences, sourceSeries } from './task-reference-index-v1.mjs';
 // Ver.134 deletion protocol.  This file has no Firebase or DOM dependency so the
 // non-production harness can exercise exactly the conflict decisions used by app.js.
 
@@ -194,7 +194,7 @@ function scopedDeleteCapture({scope,roomId,id,root}={},series=null){
   if(!scopedDeleteOwn(tasks,id))return scopedDeleteFail('missing-task');
   if(scopedDeleteOwn(taskDeletionV1,id))return scopedDeleteFail('task-fenced');
   if(scopedDeleteMap(workflowSharedV1)&&Object.keys(workflowSharedV1).length)return scopedDeleteFail('workflow-protected');
-  if(!series&&!verifyTaskReferenceIndex({tasks,schedules,taskRefsV1}).ok)return scopedDeleteFail('task-reference-index-incomplete');
+  if(!series&&!verifyHistoricalTaskReferenceIndex({tasks,schedules,taskRefsV1,taskDeletionV1}).ok)return scopedDeleteFail('task-reference-index-incomplete');
   const task=tasks[id];
   if(task.id!==id||!scopedDeleteRevision(task.revision))return scopedDeleteFail('invalid-task');
   const recurrence=task.recurrence??'none';
@@ -276,7 +276,7 @@ export function prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,n
   if(ids.size!==confirmationBases.length)return scopedDeleteFail('invalid-confirmation');
   const shared=scopedDeleteProjection(root);
   if(!shared)return scopedDeleteFail('incomplete-or-invalid-shared-projection');
-  if(!verifyTaskReferenceIndex(shared).ok)return scopedDeleteFail('task-reference-index-incomplete');
+  if(!verifyHistoricalTaskReferenceIndex(shared).ok)return scopedDeleteFail('task-reference-index-incomplete');
   const updates={};
   for(const base of confirmationBases){
     const conflict=classifyDeleteConflict(base,shared);

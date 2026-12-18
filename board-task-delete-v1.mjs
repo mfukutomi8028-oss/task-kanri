@@ -108,7 +108,7 @@ export function commitFormalTaskBulkDelete(args={}) {
   return commitFormalTaskDeletion(args);
 }
 
-export async function commitFormalTaskSeriesDelete({selection,deleteScope='all',...args}={}) {
+export async function commitFormalTaskSeriesDelete({selection,deleteScope='all',makeNextTask,...args}={}) {
   if (!isRecord(selection) || selection.kind !== 'task' || !isSafeId(selection.selectedId)
       || !Array.isArray(selection.memberIds) || !selection.memberIds.includes(selection.selectedId)
       || !Array.from(selection.memberIds).every(isSafeId) || !isRecord(selection.deleteBases)) {
@@ -118,7 +118,7 @@ export async function commitFormalTaskSeriesDelete({selection,deleteScope='all',
   const targets=recurringDeleteTargets(selection,deleteScope);
   const confirmationBases=targets.map(id=>Object.hasOwn(selection.deleteBases,id)?selection.deleteBases[id]:null);
   if (confirmationBases.some((entry,index)=>entry?.id!==targets[index])) return fail('invalid-input');
-  return commitFormalTaskDeletion({...args,confirmationBases},selection,deleteScope);
+  return commitFormalTaskDeletion({...args,confirmationBases},selection,deleteScope,makeNextTask);
 }
 
 async function commitFormalTaskDeletion({
@@ -129,7 +129,7 @@ async function commitFormalTaskDeletion({
   confirmationBases,
   now,
   firebaseModules
-} = {}, seriesSelection=null, deleteScope='all') {
+} = {}, seriesSelection=null, deleteScope='all', makeNextTask=null) {
   if (typeof available !== 'function' || !db || !available()) return fail('write-not-available');
   if (scope?.status !== 'bound' || scope.roomId !== roomId || !isSafeId(roomId)
       || !isSafeId(scope.uid) || !['editor', 'admin'].includes(scope.role)
@@ -164,17 +164,26 @@ async function commitFormalTaskDeletion({
     if (!latest || latest.memberIds.join('\n')!==seriesSelection.memberIds.join('\n')) {
       return fail('revision-or-relation-mismatch',{latestRoot:root});
     }
-    // Revalidate the whole series confirmation, including surviving members.
-    // The single-occurrence skip that needs a new child stays disabled.
-    if(deleteScope==='one'&&!root.tasks?.[seriesSelection.selectedId]?.nextRecurringTaskId)
-      return fail('series-successor-required',{latestRoot:root});
-    if(deleteScope!=='all'){
-      const mutation=planRecurringDelete(seriesSelection,deleteScope,root);
+    // A historical series can be deleted in full using the same guarded
+    // receipt path. Do not fall back to it after a denied write.
+    const hasHistoricalTarget=confirmationBases.some(({id})=>{
+      const task=root.tasks?.[id];
+      return [task?.nextRecurringTaskId,task?.recurringParentId,task?.recurrenceRule?.seriesId]
+        .some(target=>target&&Object.hasOwn(root.taskDeletionV1??{},target));
+    });
+    const historicalRoute=deleteScope!=='all'||hasHistoricalTarget;
+    if(historicalRoute){
+      // Revalidate the complete confirmation, including surviving members.
+      const selected=root.tasks?.[seriesSelection.selectedId];
+      if(deleteScope==='one'&&!selected?.nextRecurringTaskId&&selected?.status!=='完了'&&typeof makeNextTask!=='function')
+        return fail('series-successor-required',{latestRoot:root});
+      const mutation=planRecurringDelete(seriesSelection,deleteScope,root,makeNextTask);
       if(mutation.action!=='commit')return fail(mutation.reason,{latestRoot:root});
+      if(mutation.createdTaskId)return fail('series-successor-required',{latestRoot:root});
     }
-    const prepared=deleteScope==='all'
-      ?prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,now})
-      :prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId:seriesSelection.selectedId,now});
+    const prepared=historicalRoute
+      ?prepareScopedPartialSeriesDelete({scope,roomId,root,confirmationBases,selectedId:seriesSelection.selectedId,now})
+      :prepareScopedSeriesDelete({scope,roomId,root,confirmationBases,now});
     if (!prepared.ok) return fail(plannerError(prepared.reason),{latestRoot:root});
     Object.assign(updates,prepared.updates);
   } else for (const confirmationBase of confirmationBases) {
