@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false,seriesPartialDeleteOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false,seriesPartialDeleteOnly=false,seriesSkipOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -45,7 +45,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     extra.taskRefsV1Meta.initialTaskCount=5;
    }
   }
-  if(recurringOnly||seriesAllDeleteOnly||seriesPartialDeleteOnly){
+  if(recurringOnly||seriesAllDeleteOnly||seriesPartialDeleteOnly||seriesSkipOnly){
    const root=(id,offset,implicit=false)=>{
     const occurrence=day(offset),weekday=new Date(occurrence+'T00:00:00Z').getUTCDay();
     return {...task,id,title:'Synthetic '+id,description:'',requester:'',dueDate:occurrence,dueTime:'',
@@ -58,6 +58,14 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    for(const id of ['classic-root','origin-root'])taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
    extra.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:3,initialLinkedSchedules:1,initialLinkedTaskReferences:2};
    extra.taskStarts={'classic-root':{date:day(0),revision:1,updatedAt:10,updatedBy:name}};
+   if(seriesSkipOnly){
+    const id='native-task-v1-0123456789abcdef0123456789abcdef';
+    tasks[id]=root(id,3);delete tasks['classic-root'];
+    taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};delete taskRefsV1['classic-root'];
+    extra.taskStarts={[id]:extra.taskStarts['classic-root']};
+    extra.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,
+     protected:{'demo-task':true,'origin-root':true},nativeRoots:{[id]:'unused'}};
+   }
    if(seriesPartialDeleteOnly)extra.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,protected:{'demo-task':true,'classic-root':true,'origin-root':true}};
   }
   if(nativeCreationOnly){
@@ -118,6 +126,65 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    throw error;
   }
   await waitScheduleIds(Object.keys(schedules));
+  if(seriesSkipOnly){
+   const classicId='native-task-v1-0123456789abcdef0123456789abcdef',originId='origin-root';
+   const classicChild='rec-'+classicId+'-'+day(5),originChild='rec-'+originId+'-'+day(9);
+   const readRoom=async()=>(await db.ref(room).get()).val();
+   const waitSkip=(id,childId)=>page.waitForFunction(({id,childId})=>{
+    const rows=window.WorkBoardPaletteBridge?.readSnapshot()?.tasks;
+    return rows&&!rows.some(t=>t.id===id)&&rows.some(t=>t.id===childId&&t.revision===1);
+   },{id,childId},{timeout:30000});
+   const assertSkip=(before,after,id,childId,occurrence,native)=>{
+    const old=before.tasks[id],child=after.tasks[childId],receipt=after.taskDeletionV1[id];
+    assert.ok(child);assert.equal(child.id,childId);assert.equal(child.title,old.title);
+    assert.equal(child.status,old.status);assert.equal(child.createdBy,name);assert.equal(child.updatedBy,name);
+    assert.equal(child.revision,1);assert.equal(child.recurringParentId,id);assert.equal(child.operationId,childId);
+    assert.equal(child.nextRecurringTaskId,'');assert.equal(child.dueDate,occurrence);assert.equal(child.completedAt,0);
+    assert.deepEqual(child.recurrenceRule,{...old.recurrenceRule,seriesId:id,occurrenceDate:occurrence,generatedCount:1});
+    assert.ok(Number.isSafeInteger(receipt.deletedAt)&&receipt.deletedAt>0);
+    assert.deepEqual(receipt,{actorUid:uid,deletedBy:name,deletedAt:receipt.deletedAt,taskRevision:old.revision,
+     startRevision:before.taskStarts?.[id]?.revision??0,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:id,successorId:childId});
+    const expected=structuredClone(before);
+    delete expected.tasks[id];expected.tasks[childId]=child;
+    expected.taskDeletionV1??={};expected.taskDeletionV1[id]=receipt;
+    expected.taskRefsV1[id]={tasks:{[childId]:{recurringParentId:true,recurrenceSeriesId:true}}};
+    if(expected.taskStarts){delete expected.taskStarts[id];if(!Object.keys(expected.taskStarts).length)delete expected.taskStarts;}
+    if(native)expected.taskRecurrenceHistoryV1.nativeRoots[id]='generated';
+    assert.deepEqual(after,expected,'Only skipped task, successor, references, proof, start and receipt may change');
+   };
+   await page.waitForFunction(id=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id),classicId,{timeout:30000});
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+   await page.locator('[data-task-layout="list"]:visible').first().click();
+   await page.locator('tr[data-task-id="'+classicId+'"]:visible').first().dblclick();
+   await waitVisible('#taskDialog');await expect(page.locator('#taskId')).toHaveValue(classicId);
+   await page.locator('#deleteTask').click();
+   await waitVisible('#recurringDeleteDialog');
+   await page.locator('input[name="recurringDeleteScope"][value="one"]').check();
+   await expect(page.locator('#recurringDeleteNote')).toContainText(day(5));
+   await expect(page.locator('#confirmRecurringDelete')).toBeEnabled();
+   const before=await readRoom();
+   await page.locator('#confirmRecurringDelete').click();
+   await expect(page.locator('#recurringDeleteDialog')).toBeHidden({timeout:30000});
+   await waitSkip(classicId,classicChild);
+   const classic=await readRoom();assertSkip(before,classic,classicId,classicChild,day(5),true);
+   console.log('Classic pending native root skip and successor proof verified');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+   await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});await waitVisible('#originSettingsToggle');
+   const originBefore=await readRoom(),record=originBefore.tasks[originId];
+   const preview=await dispatch({type:'series.preview-delete',kind:'tasks',id:originId,revision:record.revision});
+   assert.equal(preview.ok,true,JSON.stringify(preview));assert.deepEqual(preview.counts,{one:1,following:1,all:1});
+   const command={type:'series.delete',kind:'tasks',token:preview.token,scope:'one'};
+   const result=await dispatch(command);
+   assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(result.deletedIds,[originId]);assert.equal(result.createdTaskId,originChild);
+   await waitSkip(originId,originChild);
+   const final=await readRoom();assertSkip(originBefore,final,originId,originChild,day(9),false);
+   assert.equal((await dispatch(command)).ok,false,'Consumed token must reject replay');
+   assert.deepEqual(await readRoom(),final);assert.deepEqual(unexpected,[]);
+   console.log('Origin pending implicit root skip and replay prevention verified');
+   return;
+  }
   if(seriesAllDeleteOnly||seriesPartialDeleteOnly){
    const readRoom=async()=>(await db.ref(room).get()).val();
    const waitRows=(ids,present)=>page.waitForFunction(({ids,present})=>{
@@ -829,3 +896,5 @@ test('formal native root mode edit uses Classic form and Origin shared writer',{
 test('whole series deletion uses Classic scope dialog and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({seriesAllDeleteOnly:true}));
 
 test('partial series deletion uses Classic scope dialog and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({seriesPartialDeleteOnly:true}));
+
+test('skip series deletion generates the next task through Classic and Origin',{timeout:240000},()=>runScheduleIntegration({seriesSkipOnly:true}));

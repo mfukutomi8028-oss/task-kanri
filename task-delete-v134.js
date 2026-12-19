@@ -382,6 +382,13 @@ function isAcknowledged(entry, value) {
     return (String(value.relatedTaskId || '') === '' && receivedRevision >= expectedRevision)
       || receivedRevision > expectedRevision;
   }
+  // An atomic skip creates a deterministic successor with an immutable
+  // operation ID. RTDB elides empty fields and may deliver a later revision
+  // before the first listener acknowledgement; do not pin the local snapshot.
+  if (entry.collection === 'tasks' && entry.expected.operationId === entry.id) {
+    return Boolean(value) && value.id === entry.id && value.operationId === entry.id
+      && normalizeRevision(value.revision) >= normalizeRevision(entry.expected.revision);
+  }
   return Boolean(value) && stableJson(value) === stableJson(entry.expected);
 }
 

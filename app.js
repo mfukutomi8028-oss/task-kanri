@@ -1787,7 +1787,7 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   if (result?.error === 'write-not-available') return toast('共同データの状態を確認中またはエラーのため保存できません。', true);
   if (result?.error === 'task-reference-index-incomplete') return toast('タスクの参照情報が完全でないため削除を停止しました。管理者に確認してください。', true);
   if (result?.error === 'workflow-protected') return toast('ワークフロー上の参照があるため、現在の削除方式では削除できません。', true);
-  if (result?.error === 'series-successor-required') return toast('次回タスクの自動生成を伴う削除は現在の検証版では未対応です。', true);
+  if (result?.error === 'series-successor-required') return toast('次回タスクの生成条件を確認できないため、削除を停止しました。', true);
   if (result?.error === 'series-protected') return toast('繰り返し系列の参照があるため削除できません。先に系列を整理してください。', true);
   if (result?.error === 'duplicate-protected') return toast('重複統合の参照があるため削除できません。先に統合関係を整理してください。', true);
   if (result?.error === 'knowledge-ownership') return toast('ナレッジとの紐付けに不整合があるため削除を停止しました。', true);
@@ -7261,7 +7261,6 @@ function updateRecurringDeleteDialog() {
   $("recurringDeleteImpact").textContent =
     `選択範囲：${targets.length}件の${noun}を削除します。`;
   const note = $("recurringDeleteNote");
-  let successorBlocked = false;
   if (selection.kind === "schedule") {
     note.textContent = "このコピー操作で作成された予定のみが対象です。関連タスクは削除されません。" +
       " 元のコピー元や別のコピー操作で作成した予定は削除しません。削除は元に戻せません。";
@@ -7269,10 +7268,7 @@ function updateRecurringDeleteDialog() {
     const selected = state.tasks.find(task => task.id === selection.selectedId);
     const next = selected && !isCompletedStatus(selected.status) && !selected.nextRecurringTaskId
       ? nextRecurringChild(selected) : null;
-    successorBlocked = Boolean(next && accountScope && isolatedFormalWritePreview);
-    note.textContent = successorBlocked
-      ? '次回タスクの自動生成を伴う削除は現在の検証版では未対応です。'
-      : next
+    note.textContent = next
       ? `選択した1件を飛ばし、次の繰り返し日（${next.repeatDate}）のタスクを作成して継続します。関連予定は残し、参照を解除します。削除は元に戻せません。`
       : "ほかのタスクは残ります。すでに後続タスクがある場合、重複作成しません。関連予定は残し、参照を解除します。削除は元に戻せません。";
   } else {
@@ -7282,7 +7278,7 @@ function updateRecurringDeleteDialog() {
   }
   const button = $("confirmRecurringDelete");
   button.textContent = `${targets.length}件を削除する`;
-  button.disabled = targets.length === 0 || successorBlocked;
+  button.disabled = targets.length === 0;
 }
 
 async function requestDeleteWithSeries(kind, id, options = {}) {
@@ -7311,13 +7307,20 @@ async function commitRecurringDelete(selection, scope) {
   const createNext = kind === "task" ? current => {
     const task = normalizeTask({ id: selection.selectedId, ...current });
     // A completed occurrence never creates a new child merely by being deleted.
-    return isCompletedStatus(task.status) || task.nextRecurringTaskId
-      ? null : nextRecurringChild(task);
+    if (isCompletedStatus(task.status) || task.nextRecurringTaskId) return null;
+    const next = nextRecurringChild(task);
+    // RTDB omits empty arrays. Preserve the raw rule shape for the formal
+    // planner's exact comparison; genuinely different rules still fail closed.
+    if (accountScope && next && !Object.hasOwn(current.recurrenceRule ?? {}, 'selectedDates')
+      && next.task.recurrenceRule.selectedDates.length === 0) {
+      delete next.task.recurrenceRule.selectedDates;
+    }
+    return next;
   } : null;
   if (accountScope) {
     if (kind === 'task') {
-      // Use the verified partial and closed-series writer only in the isolated
-      // demo preview. A skip that would create a successor remains blocked.
+      // All verified series scopes, including atomic skip generation, use
+      // the same writer within the isolated demo preview only.
       const db=state.db;
       const available=()=>boardScopeCurrent()&&state.db===db&&Boolean(db)
         &&state.connectionMode==='remote-online'&&state.collectionState.formalWrites==='ready'
@@ -7325,7 +7328,7 @@ async function commitRecurringDelete(selection, scope) {
       if(!isolatedFormalWritePreview||!available())
         return {ok:false,error:'write-not-available',affectedPaths:[]};
       const result=await executeWrite('recurring-delete','task:'+selection.selectedId,()=>commitFormalTaskSeriesDelete({
-        scope:accountScope,roomId:ROOM_ID,db,available,selection,deleteScope:scope,makeNextTask:createNext,now:Date.now(),
+        scope:accountScope,roomId:ROOM_ID,db,available,selection,deleteScope:scope,makeNextTask:createNext,allowSuccessor:true,now:Date.now(),
         firebaseModules:{ref,get,update}
       }));
       if(result.ok&&result.committed){

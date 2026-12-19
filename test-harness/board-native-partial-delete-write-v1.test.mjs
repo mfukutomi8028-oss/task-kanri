@@ -1,3 +1,4 @@
+import {reduceDeleteSync} from '../task-delete-v134.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planTaskReferenceIndex} from '../task-reference-index-v1.mjs';
@@ -57,4 +58,21 @@ test('new history-compatible writers permit independent deletion and all remaini
  assert.equal(whole.writes[0]['rooms/room-a/taskRefsV1/a/tasks/'+b+'/recurrenceSeriesId'],null);
  assert.equal(whole.writes[0]['rooms/room-a/taskRefsV1/a/tasks/'+c+'/recurrenceSeriesId'],null);
  assert.equal(Object.hasOwn(whole.writes[0],'rooms/room-a/taskDeletionV1/a'),false);
+});
+
+test('new skip successor sync acknowledges Firebase elision and later revision without pinning the record',()=>{
+ const roomId='room-a',id='rec-root-2027-01-01',parent='root';
+ const old={id:parent,revision:2},child={id,revision:1,operationId:id,comments:[],lastChange:null};
+ for(const revision of [1,2]){
+  const before={roomId,collections:{tasks:{[parent]:old},schedules:{},knowledge:{}}};
+  const committed=reduceDeleteSync(before,{type:'apply-delete-commit',roomId,snapshot:{tasks:{[id]:child}},
+   affectedPaths:['rooms/'+roomId+'/tasks/'+parent,'rooms/'+roomId+'/tasks/'+id]});
+  const stale=reduceDeleteSync(committed,{type:'receive-subscription',roomId,collection:'tasks',value:{[parent]:old}});
+  assert.equal(stale.collections.tasks[parent],undefined);
+  assert.deepEqual(stale.collections.tasks[id],child);
+  const received={id,revision,operationId:id};
+  const acknowledged=reduceDeleteSync(stale,{type:'receive-subscription',roomId,collection:'tasks',value:{[id]:received}});
+  assert.equal(acknowledged.barrier.phase,'acknowledged');
+  assert.deepEqual(acknowledged.collections.tasks,{[id]:received});
+ }
 });
