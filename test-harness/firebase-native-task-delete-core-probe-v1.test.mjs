@@ -880,3 +880,32 @@ test('skip recurrence authority binds the successor and native proof atomically'
   assert.deepEqual(final.taskDeletionV1[parent.id],after.taskDeletionV1[parent.id]);
  }
 }));
+
+test('established recurrence mode authority preserves series and historical occurrence',async()=>withRules(async({alice,who,reset,deny,snapshot,write})=>{
+ const {commitFormalRecurringRootEdit,planFormalRecurringRootEdit,planFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ for(const [legacy,implicit] of [[true,false],[true,true],[false,false],[false,true]]){
+  const f=legacy?successorFixture(implicit):wholeSeriesFixture(implicit,true);
+  const initial=f.initial,room=initial.rooms['room-a'],id=legacy?f.parent.id:f.ids.at(-1),old=room.tasks[id];
+  const nextTask={...old,revision:old.revision+1,updatedAt:now,updatedBy:'Alice',recurrence:'daily',
+   recurrenceRule:{...old.recurrenceRule,interval:2,selectedDates:[]}};
+  const input={scope,roomId:scope.roomId,root:projectRoom(room),id,expectedRevision:old.revision,now,
+   recurrence:nextTask.recurrence,recurrenceRule:nextTask.recurrenceRule,nextTask};
+  const planned=planFormalRecurringRootEdit(input);assert.equal(planned.ok,true,JSON.stringify(planned));
+  const path=rootPath+'tasks/'+id,patch=planned.patch;
+  assert.deepEqual(Object.keys(patch),[path]);
+  await reset(initial);
+  for(const rule of [{seriesId:'foreign'},{generatedCount:99},{occurrenceDate:'2025-01-01'}])
+   await deny(alice,{[path]:{...patch[path],recurrenceRule:{...patch[path].recurrenceRule,...rule}}},'changed series identity or history');
+  await deny(alice,{[path]:{...patch[path],status:'完了'}},'status change');
+  for(const actor of [who('viewer'),who('revoked'),who('other')])await deny(actor,patch);
+  const committed=await commitFormalRecurringRootEdit({scope,roomId:scope.roomId,db:alice,available:()=>true,tasks:room.tasks,schedules:room.schedules,id,expectedRevision:old.revision,nextTask,now,firebaseModules:{ref,get,update}});
+  assert.equal(committed.committed,true);
+  const after=await snapshot(),expected=structuredClone(initial);
+  expected.rooms['room-a'].tasks[id]=structuredClone(patch[path]);delete expected.rooms['room-a'].tasks[id].recurrenceRule.selectedDates;
+  assert.deepEqual(after,expected);
+  const saved=after.rooms['room-a'].tasks[id],intent=successorIntent(saved,'2027-01-04'),completion=planFormalRecurringCompletion(intent);
+  assert.equal(completion.ok,true,JSON.stringify(completion));await assertSucceeds(write(completion.patch));
+  const final=(await snapshot()).rooms['room-a'];assert.equal(final.tasks[intent.child.id].recurrence,saved.recurrence);
+  assert.equal(final.tasks[intent.child.id].recurrenceRule.generatedCount,old.recurrenceRule.generatedCount+1);
+ }
+}));

@@ -142,25 +142,41 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
  if(Object.keys(root.workflowSharedV1??{}).length)return fail('workflow-protected');
  if(Object.keys(receipts).length>20000||!Object.entries(receipts).every(([key,value])=>safeId(key)&&record(value)))return fail('incomplete-or-invalid-shared-projection');
  const childPrefix='rec-'+id+'-';
- if(own(receipts,id)||Object.keys(receipts).some(key=>key.startsWith(childPrefix)&&date(key.slice(childPrefix.length))))return fail('series-protected');
+ if(own(receipts,id))return fail('series-protected');
  const current=own(tasks,id)?tasks[id]:null;
  if(!record(current)||current.id!==id||current.revision!==expectedRevision)return fail('revision-or-relation-mismatch');
- if(typeof current.status!=='string'||!current.status||current.status===COMPLETE||!['recurringParentId','nextRecurringTaskId','operationId','duplicateOf'].every(k=>empty(current[k])))return fail('series-protected');
- const previous=current.recurrence??'none',wasActive=modes.has(previous),active=modes.has(recurrence);
+ if(typeof current.status!=='string'||!current.status||current.status===COMPLETE||!['nextRecurringTaskId','duplicateOf'].every(k=>empty(current[k])))return fail('series-protected');
+ const previous=current.recurrence??'none',wasActive=modes.has(previous),active=modes.has(recurrence),stableActive=wasActive&&active;
  if((!wasActive&&previous!=='none')||(!active&&recurrence!=='none')||previous===recurrence)return fail('invalid-input');
  const oldRule=current.recurrenceRule??{},oldSeries=oldRule.seriesId??'';
- if((wasActive&&!record(current.recurrenceRule))||!record(oldRule)||(own(oldRule,'generatedCount')&&oldRule.generatedCount!==0)||(wasActive?(oldSeries!==''&&oldSeries!==id):oldSeries!==''))return fail('series-protected');
+ if((wasActive&&!record(current.recurrenceRule))||!record(oldRule))return fail('series-protected');
  const incoming=refs[id]?.tasks??{};
  const expectedIncoming=wasActive?{[id]:{recurrenceSeriesId:true}}:{};
- if(stable(incoming)!==stable(expectedIncoming))return fail('series-protected');
+ if(stableActive){
+  // Editing an active pending occurrence changes only future cadence. Keep
+  // the original identity, counter and occurrence even for historical roots.
+  if(typeof oldRule.seriesId!=='string'||!integer(oldRule.generatedCount)||!(oldRule.occurrenceDate===''||date(oldRule.occurrenceDate)))return fail('series-protected');
+  const series=oldSeries||id,descendant=!empty(current.recurringParentId);
+  if(!safeId(series)||(descendant
+   ?(!safeId(current.recurringParentId)||!safeId(oldSeries)||!date(oldRule.occurrenceDate)||id!=='rec-'+series+'-'+oldRule.occurrenceDate||current.operationId!==id)
+   :(!empty(current.operationId)||(oldSeries!==''&&oldSeries!==id))))return fail('series-protected');
+  if(refs[series]?.tasks?.[id]?.recurrenceSeriesId!==true||Object.values(incoming).some(kinds=>kinds.recurringParentId||kinds.duplicateOf))return fail('series-protected');
+  if(!descendant&&stable(incoming)!==stable(expectedIncoming))return fail('series-protected');
+ }else{
+  // Adding or removing recurrence edges still requires positive unused-root
+  // authority. The server proves the marker independently of this projection.
+  if(Object.keys(receipts).some(key=>key.startsWith(childPrefix)&&date(key.slice(childPrefix.length)))||!['recurringParentId','operationId'].every(k=>empty(current[k])))return fail('series-protected');
+  if((own(oldRule,'generatedCount')&&oldRule.generatedCount!==0)||(wasActive?(oldSeries!==''&&oldSeries!==id):oldSeries!==''))return fail('series-protected');
+  if(stable(incoming)!==stable(expectedIncoming))return fail('series-protected');
+ }
  // Consume the canonical calendar engine's normalized rule, not a second
- // occurrence calculator. Only a mode change with an unused counter is allowed.
+ // occurrence calculator. Never reset an established counter or date.
  const r=recurrenceRule;
  const fields=['interval','weekdays','nth','weekday','monthDay','anchorDate','occurrenceDate','seriesId','endMode','count','endDate','generatedCount','selectedDates'];
  const weekday=v=>integer(v)&&v<=6;
- if(!record(r)||Object.keys(r).length!==fields.length||!fields.every(k=>own(r,k))||r.generatedCount!==0||!positive(r.interval)||r.interval>36||!positive(r.count)||r.count>200||!positive(r.monthDay)||r.monthDay>31||!weekday(r.weekday)||!['1','2','3','4','5','last'].includes(r.nth)||!Array.isArray(r.weekdays)||r.weekdays.length<1||r.weekdays.length>7||!r.weekdays.every(weekday)||new Set(r.weekdays).size!==r.weekdays.length||!Array.isArray(r.selectedDates)||r.selectedDates.length>200||!r.selectedDates.every(date)||new Set(r.selectedDates).size!==r.selectedDates.length||r.occurrenceDate!=='')return fail('invalid-input');
+ if(!record(r)||Object.keys(r).length!==fields.length||!fields.every(k=>own(r,k))||r.generatedCount!==(stableActive?oldRule.generatedCount:0)||!positive(r.interval)||r.interval>36||!positive(r.count)||r.count>200||!positive(r.monthDay)||r.monthDay>31||!weekday(r.weekday)||!['1','2','3','4','5','last'].includes(r.nth)||!Array.isArray(r.weekdays)||r.weekdays.length<1||r.weekdays.length>7||!r.weekdays.every(weekday)||new Set(r.weekdays).size!==r.weekdays.length||!Array.isArray(r.selectedDates)||r.selectedDates.length>200||!r.selectedDates.every(date)||new Set(r.selectedDates).size!==r.selectedDates.length||r.occurrenceDate!==(stableActive?oldRule.occurrenceDate:''))return fail('invalid-input');
  if(active){
-  if(!date(r.anchorDate)||(r.seriesId!==''&&r.seriesId!==id)||!['count','date','unlimited','dates'].includes(r.endMode)||(r.endDate!==''&&!date(r.endDate))||(r.endMode==='date'&&(!date(r.endDate)||r.endDate<r.anchorDate))||(recurrence==='dates'?(r.endMode!=='dates'||r.selectedDates.length===0):(r.endMode==='dates'||r.selectedDates.length!==0)))return fail('invalid-input');
+  if(!date(r.anchorDate)||(r.seriesId!==''&&r.seriesId!==(stableActive?(oldSeries||id):id))||!['count','date','unlimited','dates'].includes(r.endMode)||(r.endDate!==''&&!date(r.endDate))||(r.endMode==='date'&&(!date(r.endDate)||r.endDate<r.anchorDate))||(recurrence==='dates'?(r.endMode!=='dates'||r.selectedDates.length===0):(r.endMode==='dates'||r.selectedDates.length!==0)))return fail('invalid-input');
  }else if(r.seriesId!==''||r.anchorDate!==''||r.endDate!==''||r.endMode!=='count'||r.selectedDates.length!==0)return fail('invalid-input');
  // Ordinary form fields may be edited together, but this route cannot change
  // the status, creation metadata or any other relationship identity.
@@ -173,7 +189,7 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
   if(!record(startChange))return fail('invalid-input');
   const {currentStart,expectedRevision:expectedStart,date:nextStart}=startChange;
   if(!integer(expectedStart)||expectedStart===Number.MAX_SAFE_INTEGER||(currentStart===null?expectedStart!==0:!record(currentStart)||!positive(currentStart.revision)||currentStart.revision!==expectedStart))return fail('revision-or-relation-mismatch');
-  const previousStart=currentStart===null?'':currentStart.date,due=next.dueDate??'';
+  const previousStart=currentStart===null?(current.recurringParentId?(oldRule.occurrenceDate??''):''):currentStart.date,due=next.dueDate??'';
   if(![previousStart,nextStart,due].every(value=>value===''||date(value))||(nextStart&&due&&nextStart>due))return fail('invalid-input');
   if(nextStart!==previousStart)patch[prefix+'taskStarts/'+id]={date:nextStart,revision:expectedStart+1,updatedAt:now,updatedBy:scope.displayName};
  }
@@ -186,8 +202,8 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
 export async function commitFormalRecurringRootEdit({db,available,firebaseModules,tasks,schedules,scope,roomId,id,expectedRevision,nextTask,startChange,now}={}){
  if(!db||typeof available!=='function'||!available())throw Error('write-not-available');
  if(scope?.status!=='bound'||scope.roomId!==roomId||!safeRoom(roomId)||!safeId(scope.uid)||!safeName(scope.displayName)||!['editor','admin'].includes(scope.role))throw Error('permission-denied');
- if(!isFormalNativeRootId(id))throw Error('series-protected');
  if(!record(tasks)||!record(schedules)||!record(nextTask))throw Error('invalid-input');
+ if(!isFormalNativeRootId(id)&&!(modes.has(tasks[id]?.recurrence)&&modes.has(nextTask.recurrence)))throw Error('series-protected');
  const {ref,get,update}=firebaseModules??{};
  if(typeof ref!=='function'||typeof get!=='function'||typeof update!=='function')throw Error('write-not-available');
  const prefix='rooms/'+roomId+'/',root={tasks,schedules};

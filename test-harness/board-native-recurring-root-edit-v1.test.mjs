@@ -60,3 +60,34 @@ test('new root edit accepts an independently verified historical reference elsew
  const invalid=structuredClone(input);invalid.root.taskDeletionV1.old.recurrenceSeriesId='foreign';
  assert.equal(plan(invalid).ok,false);
 });
+
+test('new active recurrence mode editing preserves a legacy root or established leaf identity, counter and date',()=>{
+ for(const variant of ['root','descendant','historical']){
+  const descendant=variant!=='root';
+  const input=fixture('daily',!descendant),root=input.root;
+  let id='root';
+  if(descendant){
+   const parent=root.tasks.root;parent.status='完了';parent.nextRecurringTaskId='rec-root-2026-12-21';parent.recurrenceRule.generatedCount=1;
+   id=parent.nextRecurringTaskId;
+   root.tasks[id]={...parent,id,status:'Open',revision:1,recurringParentId:'root',operationId:id,nextRecurringTaskId:'',recurrenceRule:{...parent.recurrenceRule,occurrenceDate:'2026-12-21'}};
+   rebuild(root);
+   if(variant==='historical'){
+    delete root.tasks.root;delete root.schedules.schedule;
+    delete root.taskRefsV1.root.schedules;delete root.taskRefsV1.root.tasks.root;
+    delete root.taskRefsV1[id].tasks.root;delete root.taskRefsV1[id];
+    root.taskDeletionV1={root:{actorUid:'alice',deletedBy:'Alice',deletedAt:1,taskRevision:2,startRevision:0,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:'root'}};
+   }
+  }
+  const task=root.tasks[id];input.id=id;input.expectedRevision=task.revision;
+  input.recurrence='weekly';input.recurrenceRule={...rule('weekly'),occurrenceDate:task.recurrenceRule.occurrenceDate,generatedCount:task.recurrenceRule.generatedCount};
+  const before=structuredClone(input),result=plan(input);
+  assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(input,before);
+  assert.deepEqual(Object.keys(result.patch),[prefix+'tasks/'+id]);
+  const next=result.patch[prefix+'tasks/'+id];
+  assert.deepEqual(next.recurrenceRule,{...input.recurrenceRule,seriesId:task.recurrenceRule.seriesId});
+  assert.equal(next.operationId,task.operationId);assert.equal(next.recurringParentId,task.recurringParentId);
+  for(const changes of [{generatedCount:99},{occurrenceDate:'2026-12-01'},{seriesId:'foreign'}]){
+   assert.equal(plan({...input,recurrenceRule:{...input.recurrenceRule,...changes}}).ok,false);
+  }
+ }
+});
