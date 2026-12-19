@@ -11254,8 +11254,8 @@ async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {
     const intent = JSON.parse(JSON.stringify(draft));
     const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
     return executeWrite(kind, base.id, async () => {
-      // The existing ordinary leaf route intentionally cannot change the
-      // recurrence identity. Use the proven atomic native-root mode edit.
+      // Mode changes use the proven atomic recurrence writer. It preserves
+      // established series identity; adding/removing edges still needs an unused native root.
       if ((base.recurrence ?? 'none') !== (intent.recurrence ?? 'none')) {
         if (!isolatedFormalWritePreview) throw new Error('write-not-available');
         const db = state.db;
@@ -11263,7 +11263,8 @@ async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {
           && state.connectionMode === 'remote-online' && state.collectionState.formalWrites === 'ready'
           && ['tasks','schedules'].every(name => state.collectionState[name] === 'ready');
         if (!available()) throw new Error('write-not-available');
-        if (!isFormalNativeRootId(base.id)) throw new Error('series-protected');
+        const stableActive = (base.recurrence ?? 'none') !== 'none' && (intent.recurrence ?? 'none') !== 'none';
+        if (!stableActive && !isFormalNativeRootId(base.id)) throw new Error('series-protected');
         const tasks = state.deleteBaseRoot.tasks || {};
         const schedules = state.deleteBaseRoot.schedules || {};
         const current = Object.hasOwn(tasks, base.id) ? tasks[base.id] : null;
@@ -13545,17 +13546,21 @@ function taskRecurrenceRuleFromValues(recurrence, rule, existing, existingId) {
   const selectedDates = rule.selectedDates || [];
   const previous = normalizeRecurrenceRule(recurrence, existing?.recurrenceRule || {},
     existing?.recurrenceRule?.anchorDate || anchorDate);
-  // End-mode/count edits do not reset the cycle or previously generated count.
-  // Changing the actual calendar cadence starts a new independent series.
-  const sameSettings = Boolean(existing) && normalizeRecurrence(existing.recurrence) === recurrence
+  // End-mode/count edits retain the cycle. The isolated formal mode writer
+  // also preserves committed series history across active-to-active mode changes.
+  // Keep the legacy/non-formal cadence semantics unchanged.
+  const previousMode = normalizeRecurrence(existing?.recurrence);
+  const sameSettings = Boolean(existing) && previousMode === recurrence
     && ["interval", "nth", "weekday", "monthDay", "anchorDate"].every(key => String(previous[key]) === String(rule[key]))
     && JSON.stringify([...(previous.weekdays || [])].sort()) === JSON.stringify([...rule.weekdays].sort())
     && JSON.stringify(previous.selectedDates || []) === JSON.stringify(selectedDates);
+  const preserveHistory = sameSettings || (isolatedFormalWritePreview && Boolean(existing)
+    && previousMode !== "none" && recurrence !== "none" && previousMode !== recurrence);
   return normalizeRecurrenceRule(recurrence, {
     ...rule,
-    occurrenceDate: sameSettings ? previous.occurrenceDate : "",
-    seriesId: sameSettings ? previous.seriesId || existingId : existingId,
-    generatedCount: sameSettings ? previous.generatedCount : 0
+    occurrenceDate: preserveHistory ? previous.occurrenceDate : "",
+    seriesId: preserveHistory ? previous.seriesId || existingId : existingId,
+    generatedCount: preserveHistory ? previous.generatedCount : 0
   }, anchorDate);
 }
 

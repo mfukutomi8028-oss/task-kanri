@@ -11,7 +11,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const tokyoClock=Date.now()+9*3600000;
 const day=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
 const row=(id,date,series='',link='')=>({id,title:'Synthetic '+id,startAt:new Date(date+'T09:00:00+09:00').toISOString(),endAt:new Date(date+'T10:00:00+09:00').toISOString(),assignee:name,category:'IT',location:'',memo:'',relatedTaskId:link,recurrenceSeriesId:series,recurrenceDate:series?date:'',createdBy:name,updatedBy:name,createdAt:10,updatedAt:10,revision:1});
-async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false,seriesPartialDeleteOnly=false,seriesSkipOnly=false}={}){
+async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,taskBulkDeleteOnly=false,recurringOnly=false,nativeCreationOnly=false,nativeEditOnly=false,seriesAllDeleteOnly=false,seriesPartialDeleteOnly=false,seriesSkipOnly=false,establishedEditOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -45,7 +45,7 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
     extra.taskRefsV1Meta.initialTaskCount=5;
    }
   }
-  if(recurringOnly||seriesAllDeleteOnly||seriesPartialDeleteOnly||seriesSkipOnly){
+  if(recurringOnly||seriesAllDeleteOnly||seriesPartialDeleteOnly||seriesSkipOnly||establishedEditOnly){
    const root=(id,offset,implicit=false)=>{
     const occurrence=day(offset),weekday=new Date(occurrence+'T00:00:00Z').getUTCDay();
     return {...task,id,title:'Synthetic '+id,description:'',requester:'',dueDate:occurrence,dueTime:'',
@@ -67,6 +67,19 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
      protected:{'demo-task':true,'origin-root':true},nativeRoots:{[id]:'unused'}};
    }
    if(seriesPartialDeleteOnly)extra.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,protected:{'demo-task':true,'classic-root':true,'origin-root':true}};
+   if(establishedEditOnly){
+    tasks['classic-root'].recurrenceRule.seriesId='';
+    const parent=tasks['origin-root'],childId='rec-origin-root-'+day(9);
+    parent.status='完了';parent.completedAt=10;parent.nextRecurringTaskId=childId;
+    parent.recurrenceRule={...parent.recurrenceRule,count:4,generatedCount:1};
+    tasks[childId]={...root(childId,9),recurringParentId:parent.id,operationId:childId,
+     recurrenceRule:{...parent.recurrenceRule,seriesId:parent.id,occurrenceDate:day(9)}};
+    taskRefsV1[parent.id].tasks[childId]={recurringParentId:true,recurrenceSeriesId:true};
+    taskRefsV1[childId]={tasks:{[parent.id]:{nextRecurringTaskId:true}}};
+    extra.taskRefsV1Meta={...extra.taskRefsV1Meta,initialTaskCount:4,initialLinkedTaskReferences:5};
+    extra.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,
+     protected:Object.fromEntries(Object.keys(tasks).map(id=>[id,true]))};
+   }
   }
   if(nativeCreationOnly){
    schedules.free=row('free',day(0));
@@ -298,6 +311,49 @@ async function runScheduleIntegration({linkedOnly=false,taskDeleteOnly=false,tas
    }
    assert.deepEqual(unexpected,[]);
    if(!seriesPartialDeleteOnly)console.log('Origin whole series deletion from an implicit-root descendant verified');
+   return;
+  }
+  if(establishedEditOnly){
+   const classicId='classic-root',childId='rec-origin-root-'+day(9);
+   const readRoom=async()=>(await db.ref(room).get()).val();
+   const waitTask=(id,revision)=>page.waitForFunction(({id,revision})=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id&&t.revision===revision),{id,revision},{timeout:30000});
+   const check=async(before,id,mode)=>{
+    const old=before.tasks[id];await waitTask(id,old.revision+1);
+    const after=await readRoom(),saved=after.tasks[id];
+    assert.equal(saved.recurrence,mode);assert.equal(saved.revision,old.revision+1);
+    for(const key of ['seriesId','generatedCount','occurrenceDate'])assert.equal(saved.recurrenceRule[key],old.recurrenceRule[key]);
+    for(const key of ['status','createdAt','createdBy','nextRecurringTaskId','recurringParentId','operationId','dueDate'])assert.equal(saved[key],old[key]);
+    const expected=structuredClone(before);expected.tasks[id]=saved;
+    assert.deepEqual(after,expected,'Only the selected task may change, not historical tasks, proof, starts, or references');
+    return after;
+   };
+   await waitTask(classicId,1);await waitTask(childId,1);
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+   await page.locator('[data-task-layout="list"]:visible').first().click();
+   await page.locator('tr[data-task-id="'+classicId+'"]:visible').first().dblclick();
+   await waitVisible('#taskDialog');await expect(page.locator('#taskId')).toHaveValue(classicId);
+   await page.locator('#taskRecurrence').selectOption('weekly');
+   const before=await readRoom();
+   await page.locator('#taskForm [type="submit"]').click();
+   await expect(page.locator('#taskDialog')).toBeHidden({timeout:30000});
+   let current=await check(before,classicId,'weekly');
+   console.log('Classic legacy implicit root mode changed without resetting historical identity');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   const originChoice=page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]');
+   await expect(originChoice).toBeVisible({timeout:30000});await originChoice.click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});await waitVisible('#originSettingsToggle');
+   const record=current.tasks[childId];
+   const command={type:'task.update',id:record.id,revision:record.revision,title:record.title,
+    assignee:record.assignee,status:record.status,priority:record.priority,category:record.category,dueDate:record.dueDate,dueTime:record.dueTime??'',
+    description:record.description??'',requester:record.requester??'',recurrence:'monthlyDay',
+    recurrenceRule:{...record.recurrenceRule,monthDay:Number(day(7).slice(-2)),interval:2,selectedDates:[]}};
+   const changed=await dispatch(command);assert.equal(changed.ok,true,JSON.stringify(changed));
+   current=await check(current,childId,'monthlyDay');
+   assert.equal(current.tasks[childId].recurrenceRule.interval,2);
+   const stale=await dispatch(command);assert.equal(stale.ok,false);assert.equal(stale.error,'revision-or-relation-mismatch');
+   assert.deepEqual(await readRoom(),current);
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin descendant mode changed; parent, generated count, current occurrence, and replay protection verified');
    return;
   }
   if(nativeEditOnly){
@@ -898,3 +954,5 @@ test('whole series deletion uses Classic scope dialog and Origin shared writer',
 test('partial series deletion uses Classic scope dialog and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({seriesPartialDeleteOnly:true}));
 
 test('skip series deletion generates the next task through Classic and Origin',{timeout:240000},()=>runScheduleIntegration({seriesSkipOnly:true}));
+
+test('established recurrence mode edit uses Classic form and Origin shared writer',{timeout:240000},()=>runScheduleIntegration({establishedEditOnly:true}));
