@@ -16,6 +16,53 @@ const base=()=>({meta:{users:[actor]},tasks:{t:{...stamps,id:'t',title:'PRIVATE-
  taskStarts:{t:{date:'2026-12-16',revision:1,updatedAt:20,updatedBy:actor}}});
 const check=input=>audit.auditNativeLoginRoomReadiness(input);
 
+function workflowReferenceFixture(){
+ const room=base();
+ for(const id of ['u','v','w'])room.tasks[id]={...room.tasks.t,id,knowledgeId:''};
+ room.tasks.v.duplicateOf='u';
+ room.workflowV148={dependencies:{t:{u:true},w:{u:true}},relations:{u:{t:true},t:{u:true}},reminders:{private:{t:{note:'PRIVATE-REMINDER'}}}};
+ room.workflowV152={archives:{v:{archivedAt:30,archivedBy:actor,reason:'duplicate'}},duplicates:{v:{targetId:'u',mergedAt:30,mergedBy:actor}},inbox:{private:{message:{taskId:'t'}}}};
+ return room;
+}
+function workflowStage(room,plan){
+ const staged=structuredClone(room);
+ for(const key of ['workflowSharedV1','workflowTaskRefsV1'])if(Object.keys(plan[key]).length)staged[key]=structuredClone(plan[key]);
+ return staged;
+}
+test('workflow reference candidate derives exact directed reverse links and excludes private data',()=>{
+ const room=workflowReferenceFixture(),snapshot=JSON.stringify(room),p=audit.planInitialWorkflowTaskRefs(room);
+ assert.equal(p.status,'CLEAR');assert.equal(p.productionReady,false);assert.deepEqual(p.counts,{dependencies:2,relations:2,duplicates:1,referencedTasks:2});
+ assert.deepEqual(p.workflowTaskRefsV1,{t:{relations:{u:true}},u:{dependencies:{t:true,w:true},duplicates:{v:true},relations:{t:true}}});
+ assert.deepEqual(p.workflowSharedV1,{dependencies:room.workflowV148.dependencies,relations:room.workflowV148.relations,archives:room.workflowV152.archives,duplicates:room.workflowV152.duplicates});
+ assert.doesNotMatch(JSON.stringify(p.workflowTaskRefsV1),/PRIVATE|note|title/);assert.doesNotMatch(JSON.stringify(p.workflowSharedV1),/REMINDER|inbox|message/);
+ p.workflowSharedV1.dependencies.t.u=false;assert.equal(JSON.stringify(room),snapshot);
+});
+test('workflow reference candidate stage rejects omitted, forged, wrong-kind and extra backlinks',()=>{
+ const room=workflowReferenceFixture(),plan=audit.planInitialWorkflowTaskRefs(room),stage=workflowStage(room,plan),verify=staged=>audit.verifyWorkflowTaskRefsStage(room,staged);
+ const good=verify(stage);assert.equal(good.status,'MATCH');assert.equal(good.productionReady,false);assert.doesNotMatch(JSON.stringify(good),/PRIVATE|REMINDER/);
+ for(const mutate of [s=>delete s.workflowTaskRefsV1,s=>delete s.workflowTaskRefsV1.u.dependencies.w,s=>s.workflowTaskRefsV1.u.dependencies.v=true,s=>s.workflowTaskRefsV1.t.relations.u=false,s=>s.workflowTaskRefsV1.u.archives={v:true},s=>s.workflowTaskRefsV1.w={dependencies:{t:true}}]){
+  const changed=structuredClone(stage);mutate(changed);const r=verify(changed);assert.equal(r.status,'DIFFERENT');assert.equal(r.issues.workflowIndexMismatch,1);assert.doesNotMatch(JSON.stringify(r),/PRIVATE|REMINDER/);
+ }
+ for(const [mutate,code] of [[s=>s.workflowSharedV1.dependencies.t.u=false,'sharedWorkflowMismatch'],[s=>s.tasks.t.title='changed','taskContentChanged'],[s=>s.workflowV148.reminders.private.t.note='changed','legacyWorkflowChanged'],[s=>s.meta.users=['other'],'legacyMetadataChanged']]){
+  const changed=structuredClone(stage);mutate(changed);assert.equal(verify(changed).issues[code],1);
+ }
+});
+test('workflow reference candidate rejects invalid or already staged graphs with no materialization',()=>{
+ for(const mutate of [s=>s.workflowV148.dependencies.u={t:true},s=>delete s.tasks.u,s=>delete s.workflowV148.relations.u,s=>s.workflowV152.duplicates.v.targetId='w',s=>s.workflowTaskRefsV1={},s=>s.workflowSharedV1={},s=>s.meta.sharedV1={},s=>s.tasks.u.id='wrong']){
+  const room=workflowReferenceFixture();mutate(room);const p=audit.planInitialWorkflowTaskRefs(room);assert.equal(p.status,'REVIEW');assert.equal(p.productionReady,false);assert.equal(Object.hasOwn(p,'workflowTaskRefsV1'),false);assert.equal(Object.hasOwn(p,'workflowSharedV1'),false);assert.doesNotMatch(JSON.stringify(p),/PRIVATE|REMINDER/);
+ }
+});
+test('workflow reference candidate uses absent empty collections and rejects malformed input',()=>{
+ const room=base(),p=audit.planInitialWorkflowTaskRefs(room);
+ assert.equal(p.status,'CLEAR');assert.deepEqual(p.workflowTaskRefsV1,{});assert.deepEqual(p.workflowSharedV1,{});
+ assert.equal(audit.verifyWorkflowTaskRefsStage(room,structuredClone(room)).status,'MATCH');
+ for(const key of ['workflowTaskRefsV1','workflowSharedV1'])assert.equal(audit.verifyWorkflowTaskRefsStage(room,{...structuredClone(room),[key]:{}}).status,'DIFFERENT');
+ for(const input of [null,{}, {...base(),tasks:[]},{meta:{users:[]},tasks:{a:{id:'a',self:null}}}]){
+  if(input?.tasks?.a)input.tasks.a.self=input.tasks.a;
+  assert.equal(audit.planInitialWorkflowTaskRefs(input).status,'INVALID_INPUT');
+ }
+});
+
 test('workflow inventory accepts canonical legacy and scoped graphs without changing records',()=>{
  const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:''};room.tasks.v={...room.tasks.t,id:'v',knowledgeId:'',duplicateOf:'u'};
  const graph={dependencies:{t:{u:true}},relations:{t:{u:true},u:{t:true}},archives:{v:{archivedAt:30,archivedBy:actor,reason:'duplicate'}},duplicates:{v:{targetId:'u',mergedAt:30,mergedBy:actor}}};
