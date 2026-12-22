@@ -40,6 +40,67 @@ function boundedJson(value){
  return true;
 }
 
+// Inspect the original graph rather than the UI's normalized projection:
+// normalization may hide invalid flags, missing reverse edges or orphan rows.
+// A review finding never repairs or deletes a record.
+function auditWorkflow(input,tasks,add){
+ const sources=[];
+ const readMap=(parent,name)=>{
+  if(!own(parent,name))return {};
+  if(!record(parent[name])){add('invalidWorkflowCollection');return {};}
+  return parent[name];
+ };
+ if(own(input,'workflowV148')||own(input,'workflowV152')){
+  const graph=readMap(input,'workflowV148'),history=readMap(input,'workflowV152');
+  sources.push({dependencies:readMap(graph,'dependencies'),relations:readMap(graph,'relations'),archives:readMap(history,'archives'),duplicates:readMap(history,'duplicates')});
+ }
+ if(own(input,'workflowSharedV1')){
+  const graph=readMap(input,'workflowSharedV1');
+  sources.push(Object.fromEntries(['dependencies','relations','archives','duplicates'].map(name=>[name,readMap(graph,name)])));
+ }
+ if(!sources.length)sources.push({dependencies:{},relations:{},archives:{},duplicates:{}});
+ const live=key=>id(key)&&Boolean(get(tasks,key));
+ for(const {dependencies,relations,archives,duplicates} of sources){
+  const graph=new Map(),indegree=new Map();
+  for(const [kind,rows] of [['dependencies',dependencies],['relations',relations]])for(const [source,peers] of Object.entries(rows)){
+   if(!id(source)||!record(peers)||!Object.keys(peers).length){add('invalidWorkflowGraph');continue;}
+   if(!live(source))add('orphanWorkflowSource');
+   for(const [target,flag] of Object.entries(peers)){
+    if(!id(target)||source===target||flag!==true){add('invalidWorkflowEdge');continue;}
+    if(!live(target))add('orphanWorkflowTarget');
+    if(kind==='relations'){
+     if(get(rows,target)?.[source]!==true)add('asymmetricWorkflowRelation');
+    }else{
+     if(!graph.has(source))graph.set(source,[]);
+     if(!graph.has(target))graph.set(target,[]);
+     graph.get(source).push(target);
+     if(!indegree.has(source))indegree.set(source,0);
+     indegree.set(target,(indegree.get(target)??0)+1);
+    }
+   }
+  }
+  // Iterative topological traversal avoids recursive stack overflow and does
+  // not count downstream nodes as separate cycles. One finding per graph.
+  const queue=[...indegree].filter(([,degree])=>degree===0).map(([key])=>key);
+  for(let i=0;i<queue.length;i++)for(const target of graph.get(queue[i])??[]){
+   const degree=indegree.get(target)-1;indegree.set(target,degree);if(!degree)queue.push(target);
+  }
+  if(queue.length!==indegree.size)add('workflowDependencyCycle');
+  for(const [key,row] of Object.entries(archives)){
+   if(!live(key))add('orphanWorkflowArchive');
+   if(!record(row)||Object.keys(row).length!==3||!int(row.archivedAt,1)||!str(row.archivedBy,1,64)||!['manual','auto','duplicate'].includes(row.reason)){add('invalidWorkflowArchive');continue;}
+   if(row.reason==='duplicate'&&!get(duplicates,key))add('workflowDuplicateMismatch');
+  }
+  for(const [key,row] of Object.entries(duplicates)){
+   if(!record(row)||Object.keys(row).length!==3||!id(row.targetId)||key===row.targetId||!int(row.mergedAt,1)||!str(row.mergedBy,1,64)){add('invalidWorkflowDuplicate');continue;}
+   if(!live(key)||!live(row.targetId))add('orphanWorkflowDuplicate');
+   if(get(tasks,key)?.duplicateOf!==row.targetId||get(archives,key)?.reason!=='duplicate')add('workflowDuplicateMismatch');
+   if(own(duplicates,row.targetId)||get(tasks,row.targetId)?.duplicateOf)add('workflowDuplicateChain');
+  }
+  for(const [key,row] of Object.entries(tasks))if(record(row)&&row.duplicateOf&&get(duplicates,key)?.targetId!==row.duplicateOf)add('workflowDuplicateMismatch');
+ }
+}
+
 export function auditNativeLoginRoomReadiness(input){
  try{
   // A room export must have its room metadata, not a database-root or bare
@@ -100,6 +161,7 @@ export function auditNativeLoginRoomReadiness(input){
       (name==='knowledgeDeletionV1'&&(!link(row.taskId)||!int(row.taskRevision,0,Number.MAX_SAFE_INTEGER-1)||(row.taskId===''&&row.taskRevision!==0))))add('invalidFence');
    if(own(rows[live],key))add('fenceCollision');
   }
+  auditWorkflow(input,tasks,add);
   return result(Object.keys(issues).length?'REVIEW':'CLEAR',counts,issues);
  }catch{return result('INVALID_INPUT');}
 }
