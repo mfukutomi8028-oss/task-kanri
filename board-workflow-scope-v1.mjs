@@ -2,10 +2,11 @@
 // strictly separated subtrees. This is a client boundary, not a Rules grant.
 const map=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const safeSegment=value=>typeof value==='string'&&value.length>0&&!/[.#$/\[\]\x00-\x1f\x7f]/.test(value)&&!['__proto__','constructor','prototype'].includes(value);
-const allowed={shared:new Set(['dependencies','relations','archives','duplicates']),personal:new Set(['reminders','inbox','savedView'])};
+const allowed={shared:new Set(['dependencies','relations','relationRevision','archives','duplicates']),personal:new Set(['reminders','inbox','savedView'])};
 function partition(value,kind){
   if(value===null)return {};
-  if(!map(value)||Object.keys(value).some(key=>!allowed[kind].has(key))||Object.values(value).some(item=>!map(item)))throw Error('invalid-workflow-partition');
+  if(!map(value)||Object.entries(value).some(([key,item])=>!allowed[kind].has(key)||
+    (key==='relationRevision'?(!Number.isSafeInteger(item)||item<1||!map(value.relations)||!Object.keys(value.relations).length):!map(item))))throw Error('invalid-workflow-partition');
   return value;
 }
 export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
@@ -111,10 +112,8 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(!sameSavedView(previous,base))return fail('revision-or-relation-mismatch',true);
     return transact(paths.personal+'/savedView',copySavedView(base),copySavedView(view),sameSavedView);
   }
-  // Both graph mutations use a whole-subtree CAS. An unrelated graph change
-  // can require retry, but two individually valid edits cannot create a cycle
-  // or overwrite reciprocal edges by racing this candidate writer.
-  // This is client-side consistency, not server authorization.
+  // Dependency mutations retain their existing whole-subtree CAS pending
+  // a separate server cycle proof. Relations use the scoped revision protocol.
   const ownRow=(graph,id)=>graph&&Object.hasOwn(graph,id)?graph[id]:{};
   const idList=(ids,self)=>Array.isArray(ids)&&ids.every(id=>key(id)&&id!==self)&&new Set(ids).size===ids.length;
   const sameList=(left,right)=>left.length===right.length&&left.every(id=>right.includes(id));
@@ -136,37 +135,84 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   }
   const graphCopy=graph=>Object.fromEntries(Object.entries(graph||{}).map(([id,row])=>[id,{...row}]));
   const setRow=(graph,id,ids)=>{if(ids.length)graph[id]=Object.fromEntries(ids.map(peer=>[peer,true]));else delete graph[id];};
-  async function writeGraph(kind,id,ids,expected){
+  async function writeDependencies(id,ids,expected){
     if(!available()||!['editor','admin'].includes(scope.role))return fail('write-not-available');
     if(!key(id)||!idList(ids,id))return fail('invalid-workflow-graph');
-    const current=values.shared[kind]??null;
+    const current=values.shared.dependencies??null;
     if(!validGraph(current))return fail('invalid-workflow-graph');
     const previous=Object.keys(ownRow(current,id)),base=expected===undefined?previous:expected;
     if(!idList(base,id))return fail('invalid-workflow-graph');
     if(!sameList(previous,base))return fail('revision-or-relation-mismatch',true);
     const desired=[...ids],next=graphCopy(current),old=graphCopy(current);
     setRow(next,id,desired);
-    const added=desired.filter(peer=>!previous.includes(peer)||(kind==='relations'&&!Object.hasOwn(ownRow(current,peer),id)));
+    const added=desired.filter(peer=>!previous.includes(peer));
     if(added.length){
       let known;
       try{known=readTaskIds();}catch{return fail('task-inventory-unavailable');}
       if(!(known instanceof Set)||!known.has(id)||added.some(peer=>!known.has(peer)))return fail('unknown-task-reference');
     }
-    if(kind==='dependencies'){
-      if(added.some(peer=>reaches(next,peer,id)))return fail('dependency-cycle');
-    }else{
-      // Repair/remove the edited task's reverse-only legacy edges as well.
-      const peers=new Set([...previous,...desired,...Object.keys(old).filter(peer=>Object.hasOwn(ownRow(old,peer),id))]);
-      for(const peer of peers){
-        const row=new Set(Object.keys(ownRow(next,peer)));
-        if(desired.includes(peer))row.add(id);else row.delete(id);
-        setRow(next,peer,[...row]);
-      }
-    }
-    return transact(paths.shared+'/'+kind,current===null?null:old,Object.keys(next).length?next:null,sameGraph);
+    if(added.some(peer=>reaches(next,peer,id)))return fail('dependency-cycle');
+    return transact(paths.shared+'/dependencies',current===null?null:old,Object.keys(next).length?next:null,sameGraph);
   }
-  const writeDependencies=(id,ids,expected)=>writeGraph('dependencies',id,ids,expected);
-  const writeRelations=(id,ids,expected)=>writeGraph('relations',id,ids,expected);
+  // The revision mirrored inside a nonempty shared graph is delivered in the
+  // same onValue snapshot as the graph. Do not bind an old cached graph to a
+  // newly fetched revision. Only an initial/empty graph needs one marker read;
+  // its durable emptiness flag and the server CAS prevent stale writes.
+  const relationId=value=>safeSegment(value)&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+  const markerPath=`rooms/${scope.roomId}/workflowRelationRevisionV1`;
+  const validMarker=value=>map(value)&&Object.keys(value).length===5&&integer(value.revision)&&value.revision>0&&relationId(value.taskId)&&relationId(value.peerId)&&value.taskId!==value.peerId&&typeof value.linked==='boolean'&&typeof value.empty==='boolean';
+  const relationGraphValid=graph=>validGraph(graph)&&(graph===null||Object.entries(graph).every(([from,row])=>relationId(from)&&Object.keys(row).every(to=>relationId(to)&&ownRow(graph,to)[from]===true)));
+  async function writeRelations(id,ids,expected){
+    if(!available()||!['editor','admin'].includes(scope.role)||typeof sdk.get!=='function'||typeof sdk.update!=='function')return fail('write-not-available');
+    if(!relationId(id)||!idList(ids,id)||!ids.every(relationId))return fail('invalid-workflow-graph');
+    const current=values.shared.relations??null,mirror=values.shared.relationRevision??null;
+    if(!relationGraphValid(current))return fail('invalid-workflow-graph');
+    const previous=Object.keys(ownRow(current,id)),base=expected===undefined?previous:expected;
+    if(!idList(base,id)||!base.every(relationId))return fail('invalid-workflow-graph');
+    if(!sameList(previous,base))return fail('revision-or-relation-mismatch',true);
+    const desired=new Set(ids),old=new Set(previous);
+    const changed=[...new Set([...previous,...ids])].filter(peer=>old.has(peer)!==desired.has(peer));
+    if(!changed.length)return {ok:true,noChange:true};
+    let known;
+    try{known=readTaskIds();}catch{return fail('task-inventory-unavailable');}
+    if(!(known instanceof Set)||!known.has(id)||changed.some(peer=>!known.has(peer)))return fail('unknown-task-reference');
+    let version=mirror;
+    try{
+      if(version===null){
+        const marker=(await sdk.get(sdk.ref(db,markerPath))).val();
+        if(!available())return fail('write-not-available');
+        if(marker!==null&&!validMarker(marker))return fail('invalid-workflow-revision');
+        if(marker!==null&&(current!==null||!marker.empty))return fail('revision-or-relation-mismatch',true);
+        version=marker?.revision??0;
+      }
+      if(!integer(version)||version===Number.MAX_SAFE_INTEGER)return fail('invalid-workflow-revision');
+      if(!available())return fail('write-not-available');
+      // An atomic shared subscription update after the capture invalidates the
+      // intent before sending. The server revision still guards later races.
+      if((values.shared.relationRevision??null)!==mirror||!sameGraph(values.shared.relations??null,current))return fail('revision-or-relation-mismatch',true);
+      const revision=version+1,empty=Object.values(current??{}).reduce((count,row)=>count+Object.keys(row).length,0)+changed.reduce((count,peer)=>count+(desired.has(peer)?2:-2),0)===0;
+      const patch={};
+      for(const peer of changed){
+        const value=desired.has(peer)?true:null;
+        patch[paths.shared+'/relations/'+id+'/'+peer]=value;
+        patch[paths.shared+'/relations/'+peer+'/'+id]=value;
+      }
+      patch[markerPath]={revision,taskId:id,peerId:changed[0],linked:desired.has(changed[0]),empty};
+      patch[paths.shared+'/relationRevision']=empty?null:revision;
+      await sdk.update(sdk.ref(db),patch);
+      if(!available())return fail('write-not-available');
+      return {ok:true};
+    }catch(error){
+      if(!available())return fail('write-not-available');
+      // Resolve a rejected stale CAS as a conflict, without automatic retry.
+      if(integer(version))try{
+        const marker=(await sdk.get(sdk.ref(db,markerPath))).val();
+        if(!available())return fail('write-not-available');
+        if(validMarker(marker)&&marker.revision!==version)return fail('revision-or-relation-mismatch',true);
+      }catch{/* Keep the original failure if the scope no longer permits a read. */}
+      return fail(active()?String(error?.code||error?.message||'write-failed'):'write-not-available');
+    }
+  }
   // Ordinary archives only modify their own leaf. Duplicate archives belong
   // to the atomic merge, never this independent writer. Server-time checks of
   // task existence, status and duplicate membership remain a release gate.
