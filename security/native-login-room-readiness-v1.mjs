@@ -2,6 +2,7 @@
 // Never changes a snapshot, authenticates, connects to Firebase or grants release.
 import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 
 const collections=['tasks','schedules','knowledge','businessMemos','taskStarts','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
 const fences=[['knowledgeDeletionV1','knowledge','knowledgeRevision'],['scheduleDeletionV1','schedules','scheduleRevision'],['memoDeletionV1','businessMemos','memoRevision']];
@@ -43,7 +44,7 @@ function boundedJson(value){
 // Inspect the original graph rather than the UI's normalized projection:
 // normalization may hide invalid flags, missing reverse edges or orphan rows.
 // A review finding never repairs or deletes a record.
-function auditWorkflow(input,tasks,add){
+function auditWorkflow(input,tasks,add,onReference){
  const sources=[];
  const readMap=(parent,name)=>{
   if(!own(parent,name))return {};
@@ -59,7 +60,7 @@ function auditWorkflow(input,tasks,add){
   sources.push(Object.fromEntries(['dependencies','relations','archives','duplicates'].map(name=>[name,readMap(graph,name)])));
  }
  if(!sources.length)sources.push({dependencies:{},relations:{},archives:{},duplicates:{}});
- const live=key=>id(key)&&Boolean(get(tasks,key));
+ const live=key=>id(key)&&get(tasks,key)?.id===key;
  for(const {dependencies,relations,archives,duplicates} of sources){
   const graph=new Map(),indegree=new Map();
   for(const [kind,rows] of [['dependencies',dependencies],['relations',relations]])for(const [source,peers] of Object.entries(rows)){
@@ -68,6 +69,7 @@ function auditWorkflow(input,tasks,add){
    for(const [target,flag] of Object.entries(peers)){
     if(!id(target)||source===target||flag!==true){add('invalidWorkflowEdge');continue;}
     if(!live(target))add('orphanWorkflowTarget');
+    if(onReference&&live(source)&&live(target))onReference(target,kind,source);
     if(kind==='relations'){
      if(get(rows,target)?.[source]!==true)add('asymmetricWorkflowRelation');
     }else{
@@ -94,11 +96,62 @@ function auditWorkflow(input,tasks,add){
   for(const [key,row] of Object.entries(duplicates)){
    if(!record(row)||Object.keys(row).length!==3||!id(row.targetId)||key===row.targetId||!int(row.mergedAt,1)||!str(row.mergedBy,1,64)){add('invalidWorkflowDuplicate');continue;}
    if(!live(key)||!live(row.targetId))add('orphanWorkflowDuplicate');
+   else if(onReference)onReference(row.targetId,'duplicates',key);
    if(get(tasks,key)?.duplicateOf!==row.targetId||get(archives,key)?.reason!=='duplicate')add('workflowDuplicateMismatch');
    if(own(duplicates,row.targetId)||get(tasks,row.targetId)?.duplicateOf)add('workflowDuplicateChain');
   }
   for(const [key,row] of Object.entries(tasks))if(record(row)&&row.duplicateOf&&get(duplicates,key)?.targetId!==row.duplicateOf)add('workflowDuplicateMismatch');
  }
+ return sources;
+}
+
+// Candidate-only materialization for a complete, frozen *legacy* room.
+// Incoming dependencies, relation edges and duplicate targets need a bounded
+// lookup at deletion time. Archive and duplicate-source rows are already keyed
+// by task ID. No private workflow or task content is copied into the index.
+// A successful offline plan is not a server-enforced completeness proof.
+export function planInitialWorkflowTaskRefs(room){
+ const invalid=()=>result('INVALID_INPUT');
+ if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)||
+    (own(room,'tasks')&&!record(room.tasks)))return invalid();
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ const tasks=room.tasks??{},issues={},counts={dependencies:0,relations:0,duplicates:0,referencedTasks:0};
+ const add=code=>{issues[code]=(issues[code]??0)+1;};
+ for(const [key,row] of Object.entries(tasks))if(!id(key)||!record(row)||row.id!==key)add('invalidWorkflowTaskRecord');
+ const incoming=new Map();
+ const [source]=auditWorkflow(room,tasks,add,(target,kind,from)=>{
+  if(!incoming.has(target))incoming.set(target,{});
+  const group=incoming.get(target);
+  (group[kind]??={})[from]=true;
+  counts[kind]++;
+ });
+ counts.referencedTasks=incoming.size;
+ if(Object.keys(issues).length)return result('REVIEW',counts,issues);
+ const sorted=object=>Object.fromEntries(Object.entries(object).sort(([a],[b])=>a.localeCompare(b)));
+ const workflowTaskRefsV1=sorted(Object.fromEntries([...incoming].map(([target,group])=>
+  [target,sorted(Object.fromEntries(Object.entries(group).map(([kind,refs])=>[kind,sorted(refs)])))])));
+ const workflowSharedV1=structuredClone(Object.fromEntries(Object.entries(source).filter(([,rows])=>Object.keys(rows).length)));
+ return {...result('CLEAR',counts),workflowSharedV1,workflowTaskRefsV1};
+}
+
+// The staged room must retain the complete legacy task/workflow inputs and
+// reproduce exactly the shared projection and derived inverse edges. Reports
+// intentionally contain aggregate counts only, even on failure. Empty maps
+// cannot be staged as RTDB collections; absence is the canonical representation.
+export function verifyWorkflowTaskRefsStage(before,staged){
+ const plan=planInitialWorkflowTaskRefs(before);
+ if(plan.status!=='CLEAR')return result(plan.status,plan.counts,plan.issues);
+ if(!record(staged)||!boundedJson(staged)||!record(staged.meta))return result('INVALID_INPUT');
+ const issues={};
+ if(!isDeepStrictEqual(before.tasks,staged.tasks))issues.taskContentChanged=1;
+ const {sharedV1:ignored,...legacyMeta}=staged.meta;
+ if(!isDeepStrictEqual(before.meta,legacyMeta))issues.legacyMetadataChanged=1;
+ for(const name of ['workflowV148','workflowV152'])if(!isDeepStrictEqual(before[name],staged[name]))issues.legacyWorkflowChanged=(issues.legacyWorkflowChanged??0)+1;
+ for(const [name,code] of [['workflowSharedV1','sharedWorkflowMismatch'],['workflowTaskRefsV1','workflowIndexMismatch']]){
+  const expected=plan[name];
+  if(Object.keys(expected).length?(!own(staged,name)||!isDeepStrictEqual(staged[name],expected)):own(staged,name))issues[code]=1;
+ }
+ return result(Object.keys(issues).length?'DIFFERENT':'MATCH',plan.counts,issues);
 }
 
 export function auditNativeLoginRoomReadiness(input){
