@@ -16,6 +16,26 @@ const base=()=>({meta:{users:[actor]},tasks:{t:{...stamps,id:'t',title:'PRIVATE-
  taskStarts:{t:{date:'2026-12-16',revision:1,updatedAt:20,updatedBy:actor}}});
 const check=input=>audit.auditNativeLoginRoomReadiness(input);
 
+test('workflow inventory accepts canonical legacy and scoped graphs without changing records',()=>{
+ const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:''};room.tasks.v={...room.tasks.t,id:'v',knowledgeId:'',duplicateOf:'u'};
+ const graph={dependencies:{t:{u:true}},relations:{t:{u:true},u:{t:true}},archives:{v:{archivedAt:30,archivedBy:actor,reason:'duplicate'}},duplicates:{v:{targetId:'u',mergedAt:30,mergedBy:actor}}};
+ room.workflowV148={dependencies:graph.dependencies,relations:graph.relations};room.workflowV152={archives:graph.archives,duplicates:graph.duplicates};
+ for(const candidate of [room,{...base(),tasks:room.tasks,workflowSharedV1:graph}]){
+  const input=JSON.parse(JSON.stringify(candidate)),snapshot=JSON.stringify(input),r=check(input);assert.equal(r.status,'CLEAR');assert.equal(r.productionReady,false);assert.deepEqual(r.issues,{});assert.equal(JSON.stringify(input),snapshot);
+ }
+});
+test('workflow inventory detects cycles, asymmetry, orphan references and malformed edges',()=>{
+ const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:''};
+ room.workflowV148={dependencies:{t:{u:true,missing:true},u:{t:true},ghost:{t:true}},relations:{t:{u:true,t:true,ghost:false}}};
+ const r=check(room);assert.equal(r.status,'REVIEW');assert.equal(r.issues.workflowDependencyCycle,1);assert.equal(r.issues.asymmetricWorkflowRelation,1);assert.equal(r.issues.orphanWorkflowSource,1);assert.equal(r.issues.orphanWorkflowTarget,1);assert.equal(r.issues.invalidWorkflowEdge,2);
+ assert.doesNotMatch(JSON.stringify(r),/PRIVATE|ghost|missing/);
+});
+test('workflow inventory reviews broken duplicate metadata and invalid archive claims',()=>{
+ const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:'',duplicateOf:'t'};room.tasks.v={...room.tasks.t,id:'v',knowledgeId:'',duplicateOf:'u'};
+ room.workflowSharedV1={dependencies:[],duplicates:{u:{targetId:'t',mergedAt:30,mergedBy:actor},v:{targetId:'u',mergedAt:30,mergedBy:actor}},archives:{u:{archivedAt:30,archivedBy:actor,reason:'manual'},v:{archivedAt:30,archivedBy:actor,reason:'duplicate'},ghost:{archivedAt:0,archivedBy:actor,reason:'manual'}}};
+ const r=check(room);assert.equal(r.status,'REVIEW');assert.equal(r.issues.invalidWorkflowCollection,1);assert.equal(r.issues.workflowDuplicateMismatch,1);assert.equal(r.issues.workflowDuplicateChain,1);assert.equal(r.issues.orphanWorkflowArchive,1);assert.equal(r.issues.invalidWorkflowArchive,1);assert.equal(check({...base(),workflowSharedV1:{archives:{t:{reason:'duplicate',archivedAt:30,archivedBy:actor}}}}).issues.workflowDuplicateMismatch,1);
+});
+
 test('consistent room reports clear selected checks but never authorizes production',()=>{
  const room=base(),before=JSON.stringify(room),result=check(room);
  assert.equal(result.status,'CLEAR');assert.equal(result.productionReady,false);assert.deepEqual(result.issues,{});
