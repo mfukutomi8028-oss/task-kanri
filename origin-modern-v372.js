@@ -3125,15 +3125,19 @@ function openOriginRelatedDetail(kind,id){
  if(!panelOpen||panelMode!=='detail'||!id||!['tasks','events'].includes(kind))return;
  const target=findItem(kind,id);
  if(!target){notify('関連情報が見つかりません。内容を更新してから開き直してください。');return}
+ const workflow=window.WorkBoardWorkflowV152;
  const linked=panelKind==='tasks'&&kind==='events'&&target.relatedTaskId===panelId
-  ||panelKind==='events'&&kind==='tasks'&&findItem('events',panelId)?.relatedTaskId===id;
+  ||panelKind==='events'&&kind==='tasks'&&findItem('events',panelId)?.relatedTaskId===id
+  ||panelKind==='tasks'&&kind==='tasks'&&id!==panelId&&workflow?.dependencyStateReady?.()===true
+    &&(workflow.relationIds(panelId).includes(id)||workflow.depIds(panelId).includes(id));
  if(!linked)return notify('関連付けが変更されました。詳細を開き直してください。');
  if(detailTrail.length>=8)return notify('関連情報を戻りながら確認してください。');
  const previous={kind:panelKind,id:panelId,
   sequence:detailSequence?{...detailSequence,ids:[...detailSequence.ids]}:null,
   scrollTop:$('#sheet .sheet-body')?.scrollTop||0,
   relatedExpanded:Boolean($('#sheet .origin-related-more')?.open),
-  relatedPastExpanded:Boolean($('#sheet .origin-related-past')?.open)};
+  relatedPastExpanded:Boolean($('#sheet .origin-related-past')?.open),
+  workflowExpanded:Boolean($('#sheet #originWorkflow')?.open)};
  detailTrail.push(previous);
  detailSequence=null;
  panelShow(kind,id,false);
@@ -3152,6 +3156,8 @@ function backOriginRelatedDetail(){
   if(relatedMore&&previous.relatedExpanded)relatedMore.open=true;
   const pastMore=$('#sheet .origin-related-past');
   if(pastMore&&previous.relatedPastExpanded)pastMore.open=true;
+  const workflow=$('#sheet #originWorkflow');
+  if(workflow&&previous.workflowExpanded)workflow.open=true;
   if(body)body.scrollTop=previous.scrollTop;
   const button=Array.from($('#sheet').querySelectorAll('[data-action="related-open"]'))
    .find(x=>x.dataset.kind===from.kind&&x.dataset.id===from.id);

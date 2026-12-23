@@ -55,9 +55,29 @@ function auditWorkflow(input,tasks,add,onReference){
   const graph=readMap(input,'workflowV148'),history=readMap(input,'workflowV152');
   sources.push({dependencies:readMap(graph,'dependencies'),relations:readMap(graph,'relations'),archives:readMap(history,'archives'),duplicates:readMap(history,'duplicates')});
  }
+ const shared=own(input,'workflowSharedV1')?readMap(input,'workflowSharedV1'):{};
  if(own(input,'workflowSharedV1')){
-  const graph=readMap(input,'workflowSharedV1');
-  sources.push(Object.fromEntries(['dependencies','relations','archives','duplicates'].map(name=>[name,readMap(graph,name)])));
+  const families=['dependencies','relations','archives','duplicates'];
+  if(Object.keys(shared).some(name=>!families.includes(name)&&name!=='relationRevision'))add('unknownSharedWorkflowCollection');
+  sources.push(Object.fromEntries(families.map(name=>[name,readMap(shared,name)])));
+ }
+ // A restored or staged room must not pair a stale graph with a newer CAS
+ // witness. An initial migrated graph has neither marker nor mirror; an
+ // empty versioned graph retains only its historical marker outside shared.
+ const markerPresent=own(input,'workflowRelationRevisionV1'),mirrorPresent=own(shared,'relationRevision');
+ if(!markerPresent){
+  if(mirrorPresent)add('workflowRelationRevisionMismatch');
+ }else{
+  const marker=input.workflowRelationRevisionV1,relations=record(shared.relations)?shared.relations:{};
+  const empty=Object.keys(relations).length===0;
+  if(!record(marker)||Object.keys(marker).length!==5||!int(marker.revision,1)
+    ||!id(marker.taskId)||!id(marker.peerId)||marker.taskId===marker.peerId
+    ||typeof marker.linked!=='boolean'||typeof marker.empty!=='boolean')add('invalidWorkflowRelationWitness');
+  else{
+   if(marker.empty!==empty||(empty?mirrorPresent:!mirrorPresent||shared.relationRevision!==marker.revision))add('workflowRelationRevisionMismatch');
+   const forward=get(relations,marker.taskId)?.[marker.peerId],reverse=get(relations,marker.peerId)?.[marker.taskId];
+   if(marker.linked?(forward!==true||reverse!==true):(forward!==undefined||reverse!==undefined))add('workflowRelationWitnessMismatch');
+  }
  }
  if(!sources.length)sources.push({dependencies:{},relations:{},archives:{},duplicates:{}});
  const live=key=>id(key)&&get(tasks,key)?.id===key;

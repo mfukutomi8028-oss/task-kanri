@@ -1,0 +1,149 @@
+// New isolated visible UI proof. Never run against a live room or Auth project.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
+import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
+
+requireNativeLoginPreviewEnvironment();
+const project='demo-task-kanri-native-login',roomId='test-native-login-preview-v1';
+const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',password='DemoOnly-Editor!1';
+const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
+ revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
+
+test('formal relations use visible Classic and Origin controls without changing recurrence history',{timeout:180000},async()=>{
+ const {initializeApp,deleteApp}=await import('firebase-admin/app');
+ const {getAuth}=await import('firebase-admin/auth');
+ const {getDatabase}=await import('firebase-admin/database');
+ const {chromium,expect}=await import('@playwright/test');
+ const {initializeTestEnvironment,assertFails}=await import('@firebase/rules-unit-testing');
+ const {ref,get}=await import('firebase/database');
+ const channel=process.env.TASK_KANRI_TEST_BROWSER_CHANNEL??'chromium';
+ if(!['chromium','chrome','msedge'].includes(channel))throw Error('Unsupported browser channel');
+ const executablePath=process.env.TASK_KANRI_TEST_CHROMIUM_EXECUTABLE;
+ const sdkDir=process.env.TASK_KANRI_TEST_PINNED_SDK_DIR;
+ const sdkFiles=new Set(['firebase-app.js','firebase-auth.js','firebase-database.js']);
+ const app=initializeApp({projectId:project,databaseURL:'https://'+project+'.firebaseio.com'},'native-login-workflow-browser');
+ const auth=getAuth(app),db=getDatabase(app),access='boardAccessV1/'+roomId,room='rooms/'+roomId,privatePath='boardPrivateV1/'+roomId;
+ let created=false,seeded=false,browser,server,rulesEnv;
+ try{
+  // The CLI default instance may differ from the preview's explicit namespace.
+  // Load the actual candidate into that exact demo namespace before any app access.
+  rulesEnv=await initializeTestEnvironment({projectId:project,database:{host:'127.0.0.1',port:9017,
+   rules:readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8')}});
+  browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{channel})});
+  for(const path of [access,room,privatePath])assert.equal((await db.ref(path).get()).exists(),false,'Dedicated demo fixture must be empty');
+  await auth.createUser({uid,email,password,emailVerified:true});created=true;
+  // Exercise an active occurrence; future-start tasks intentionally stay
+  // out of both ordinary task lists until their start date.
+  const tokyoClock=Date.now()+9*3600000;
+  const dateAt=offset=>new Date(tokyoClock+offset*86400000).toISOString().slice(0,10);
+  const day=dateAt(0),anchorDate=dateAt(-2),weekday=new Date(anchorDate+'T00:00:00Z').getUTCDay();
+  const rootId='root-task',childId='rec-'+rootId+'-'+day,peer='peer-task';
+  const rule={interval:2,weekdays:[weekday],nth:'1',weekday,monthDay:Number(anchorDate.slice(-2)),anchorDate,
+   occurrenceDate:anchorDate,seriesId:rootId,endMode:'count',count:4,endDate:'',generatedCount:1};
+  const initial={
+   meta:{sharedV1:{users:encodeSharedLabels([name],'users'),categories:encodeSharedLabels(['IT'],'categories'),roomName:'Synthetic workflow integration'}},
+   tasks:{
+    [rootId]:task(rootId,{status:'完了',completedAt:20,recurrence:'daily',dueDate:rule.occurrenceDate,recurrenceRule:rule,nextRecurringTaskId:childId}),
+    [childId]:task(childId,{recurrence:'daily',dueDate:day,recurrenceRule:{...rule,occurrenceDate:day},recurringParentId:rootId,operationId:childId}),
+    [peer]:task(peer),other:task('other')
+   },
+   taskRefsV1:{[rootId]:{tasks:{[rootId]:{recurrenceSeriesId:true},[childId]:{recurringParentId:true,recurrenceSeriesId:true}}},
+    [childId]:{tasks:{[rootId]:{nextRecurringTaskId:true}}}},
+   taskRefsV1Meta:{version:1,complete:true,initialTaskCount:4,initialScheduleCount:0,initialLinkedSchedules:0,initialLinkedTaskReferences:4},
+   taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{[rootId]:true,[childId]:true,[peer]:true,other:true}},
+   taskStarts:{[childId]:{date:dateAt(-1),revision:1,updatedAt:10,updatedBy:name}}
+  };
+  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:initial});seeded=true;
+  await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
+  server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'});
+  const page=await context.newPage(),unexpected=[];
+  await context.route('**/*',route=>{
+   const u=new URL(route.request().url());
+   if(u.origin===new URL(server.url).origin||['http://127.0.0.1:9097','http://127.0.0.1:9017'].includes(u.origin))return route.continue();
+   if(u.origin==='https://www.gstatic.com'&&u.pathname.startsWith('/firebasejs/10.12.5/')){
+    const file=u.pathname.split('/').pop();
+    if(sdkDir&&sdkFiles.has(file))return route.fulfill({status:200,contentType:'text/javascript',body:readFileSync(resolve(sdkDir,file))});
+    return route.continue();
+   }
+   unexpected.push(u.origin);return route.abort();
+  });
+  const waitVisible=selector=>page.locator(selector).waitFor({state:'visible',timeout:30000});
+  const roomRead=async()=>(await db.ref(room).get()).val();
+  const assertState=async(revision,from,to,linked)=>{
+   const expected=structuredClone(initial);
+   expected.workflowRelationRevisionV1={revision,taskId:from,peerId:to,linked,empty:!linked};
+   if(linked)expected.workflowSharedV1={relations:{[from]:{[to]:true},[to]:{[from]:true}},relationRevision:revision};
+   // Wait for the actual acknowledged server state, not merely optimistically painted UI.
+   await expect.poll(async()=>await roomRead(),{timeout:15000}).toEqual(expected);
+   assert.deepEqual(await roomRead(),expected,'Recurrence, references, starts and unrelated tasks must remain unchanged');
+   assert.equal((await db.ref(privatePath).get()).exists(),false);
+  };
+  await page.goto(server.url);await waitVisible('#wbNativeLoginForm');
+  await page.fill('#wbNativeEmail',email);await page.fill('#wbNativePassword',password);await page.click('#wbNativeSignIn');
+  await page.waitForFunction(uid=>window.WorkBoardStorageV1?.readScope()?.uid===uid&&window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true&&window.WorkBoardPaletteBridge?.readSnapshot()?.connectionMode==='remote-online'&&window.WorkBoardWorkflowV152?.dependencyStateReady(),uid,{timeout:60000});
+  await page.waitForFunction(id=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id),childId,{timeout:30000});
+  assert.deepEqual(await roomRead(),initial);
+  await expect(page.locator('html')).toHaveAttribute('data-wb-display','classic');
+  // Use the existing navigation activation (as in the isolated schedule
+  // harness), not the unrelated animated sidebar pointer transition.
+  await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+  await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
+  await page.locator('[data-task-layout="list"]').press('Enter');
+  await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  await page.locator('tr[data-task-id="'+childId+'"]:visible').first().press('Enter');
+  await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+  const classic=page.locator('#detailBody .workflow-relations-v152');
+  await expect(classic).toBeVisible();
+  await classic.locator('[data-related-select-v152]').selectOption(peer);
+  await classic.locator('[data-add-related-v152]').click();
+  await assertState(1,childId,peer,true);
+  await expect(classic.locator('[data-open-related-v152="'+peer+'"]')).toBeVisible();
+  // Open the reciprocal side through its visible related-task link, then remove.
+  await classic.locator('[data-open-related-v152="'+peer+'"]').click();
+  await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+  await expect(classic.locator('[data-open-related-v152="'+childId+'"]')).toBeVisible();
+  await classic.locator('[data-remove-related-v152="'+childId+'"]').click();
+  await assertState(2,peer,childId,false);
+  await expect(classic.locator('[data-open-related-v152="'+childId+'"]')).toHaveCount(0);
+  console.log('Classic visible creation and reciprocal removal verified');
+  await page.locator('.sidebar').hover({position:{x:20,y:20}});
+  await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+  await waitVisible('#originSettingsToggle');
+  await page.locator('#desktopNav [data-route="tasks"]').click();
+  await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="'+childId+'"]').click();
+  const workflow=page.locator('#originWorkflow');
+  await workflow.locator('summary').click();
+  const related=workflow.locator('[data-origin-workflow-kind="relations"]');
+  await expect(related).toBeVisible();
+  await related.locator('select').selectOption(peer);
+  await related.locator('[data-action="workflow-add"]').click();
+  await assertState(3,childId,peer,true);
+  await expect(related.locator('[data-action="related-open"][data-id="'+peer+'"]')).toBeVisible();
+  await related.locator('[data-action="related-open"][data-id="'+peer+'"]').click();
+  await expect(workflow).toHaveAttribute('data-id',peer);
+  // Returning to the source must keep its workflow section expanded.
+  await page.locator('[data-action="related-back"]').click();
+  await expect(workflow).toHaveAttribute('data-id',childId);
+  await expect(related.locator('[data-action="related-open"][data-id="'+peer+'"]')).toBeVisible();
+  await related.locator('[data-action="related-open"][data-id="'+peer+'"]').click();
+  await expect(workflow).toHaveAttribute('data-id',peer);
+  if(!await related.isVisible())await workflow.locator('summary').click();
+  await expect(related.locator('[data-action="related-open"][data-id="'+childId+'"]')).toBeVisible();
+  await related.locator('[data-action="workflow-remove"][data-value="'+childId+'"]').click();
+  await assertState(4,peer,childId,false);
+  await expect(related.locator('[data-action="workflow-remove"]')).toHaveCount(0);
+  assert.deepEqual(unexpected,[]);
+  console.log('Origin visible creation and reciprocal removal verified; recurrence records unchanged');
+ }finally{
+  await browser?.close();await server?.close();
+  if(seeded)await db.ref().update({[access]:null,[room]:null,[privatePath]:null});
+  if(created)await auth.deleteUser(uid);
+  await rulesEnv?.cleanup();
+  await deleteApp(app);
+ }
+});

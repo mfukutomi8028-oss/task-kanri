@@ -135,3 +135,45 @@ test('read-only CLI returns counts and safe exit codes, never raw content or fil
   for(const r of [good,review,bad,run('--audit-room',file+'-missing'),run('--unexpected',file)])assert.doesNotMatch(r.stdout+r.stderr,/PRIVATE|wb-room-audit-/);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('workflow relation witness inventory accepts migrated, live and historical empty states',()=>{
+ const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:''};room.tasks.v={...room.tasks.t,id:'v',knowledgeId:''};
+ const shared={relations:{t:{u:true},u:{t:true}}};
+ const witness={revision:2,taskId:'t',peerId:'u',linked:true,empty:false};
+ for(const state of [
+  {workflowSharedV1:shared},
+  {workflowSharedV1:{...shared,relationRevision:2},workflowRelationRevisionV1:witness},
+  {workflowSharedV1:{...shared,relationRevision:3},workflowRelationRevisionV1:{...witness,revision:3,peerId:'v',linked:false}},
+  {workflowRelationRevisionV1:{...witness,linked:false,empty:true}}
+ ]){
+  const input={...structuredClone(room),...structuredClone(state)},before=JSON.stringify(input),r=check(input);
+  assert.equal(r.status,'CLEAR',JSON.stringify(r.issues));assert.equal(r.productionReady,false);
+  assert.equal(JSON.stringify(input),before);
+ }
+ // The last unlink witness is historical rather than a live task reference.
+ const historical={...room,workflowRelationRevisionV1:{revision:3,taskId:'deleted-a',peerId:'deleted-b',linked:false,empty:true}};
+ assert.equal(check(historical).status,'CLEAR');
+});
+
+test('workflow relation witness inventory detects stale, forged and malformed restored state',()=>{
+ const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:''};
+ room.workflowSharedV1={relations:{t:{u:true},u:{t:true}},relationRevision:2};
+ room.workflowRelationRevisionV1={revision:2,taskId:'t',peerId:'u',linked:true,empty:false};
+ for(const [mutate,code] of [
+  [s=>delete s.workflowRelationRevisionV1,'workflowRelationRevisionMismatch'],
+  [s=>delete s.workflowSharedV1.relationRevision,'workflowRelationRevisionMismatch'],
+  [s=>s.workflowSharedV1.relationRevision=1,'workflowRelationRevisionMismatch'],
+  [s=>s.workflowRelationRevisionV1.empty=true,'workflowRelationRevisionMismatch'],
+  [s=>s.workflowRelationRevisionV1.linked=false,'workflowRelationWitnessMismatch'],
+  [s=>s.workflowRelationRevisionV1.peerId='missing','workflowRelationWitnessMismatch'],
+  [s=>s.workflowRelationRevisionV1.revision=1.5,'invalidWorkflowRelationWitness'],
+  [s=>s.workflowRelationRevisionV1.extra=true,'invalidWorkflowRelationWitness'],
+  [s=>s.workflowSharedV1.unknown={private:'SECRET'},'unknownSharedWorkflowCollection'],
+  [s=>delete s.workflowSharedV1.relations,'workflowRelationRevisionMismatch']
+ ]){
+  const input=structuredClone(room);mutate(input);const before=JSON.stringify(input),r=check(input);
+  assert.equal(r.status,'REVIEW');assert.equal(r.issues[code],1,JSON.stringify(r.issues));
+  assert.equal(r.productionReady,false);assert.equal(JSON.stringify(input),before);
+  assert.doesNotMatch(JSON.stringify(r),/SECRET|missing/);
+ }
+});

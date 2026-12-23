@@ -7,7 +7,7 @@ import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/ru
 import {get,ref,set,update} from 'firebase/database';
 import {captureDeleteBaseFromRoot,captureScopedDeleteBase,prepareScopedDelete} from '../task-delete-v134.js';
 import {commitFormalTaskDelete,commitFormalTaskBulkDelete,commitFormalTaskSeriesDelete} from '../board-task-delete-v1.mjs';
-import {prepareScopedSeriesDelete} from '../task-delete-v134.js';
+import {prepareScopedSeriesDelete,prepareScopedPartialSeriesDelete} from '../task-delete-v134.js';
 import {captureRecurringDelete} from '../recurrence-series-v354.js';
 
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
@@ -74,8 +74,8 @@ function expectedAfter(){
  room.knowledgeDeletionV1={k:{knowledgeRevision:3,taskId:'a',taskRevision:2,deletedBy:'Alice',deletedAt:500}};
  return expected;
 }
-async function withRules(fn){
- const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
+async function withRules(fn,activeRules=rules){
+ const env=await initializeTestEnvironment({projectId,database:{host,port,rules:activeRules}});
  try{
   const admin=callback=>env.withSecurityRulesDisabled(context=>callback(context.database()));
   const claims={email_verified:true,firebase:{sign_in_provider:'password'}};
@@ -909,3 +909,85 @@ test('established recurrence mode authority preserves series and historical occu
   assert.equal(final.tasks[intent.child.id].recurrenceRule.generatedCount,old.recurrenceRule.generatedCount+1);
  }
 }));
+
+// Isolated next-step proof only. The actual candidate, migration schema and
+// product planner retain the global workflow fence until this proof is adopted.
+function relationScopedDeletionRules(){
+ const candidate=JSON.parse(rules),room=candidate.rules.rooms.$roomId,receipt=room.taskDeletionV1.$taskId;
+ const before="root.child('rooms/'+$roomId)",after="newData.parent().parent()";
+ const old="!root.child('rooms/'+$roomId+'/workflowSharedV1').exists()&&!newData.parent().parent().child('workflowSharedV1').exists()";
+ assert.equal(receipt['.write'].split(old).length,2);
+ const absent=side=>[
+  "relations/'+$taskId", "dependencies'", "archives'", "duplicates'"
+ ].map(segment=>"!"+side+".child('workflowSharedV1/"+segment+").exists()").join('&&');
+ const guard="("+old+"||("+before+".child('workflowRelationGuardV1').val()===true&&"+absent(before)+"&&"+absent(after)+"))";
+ receipt['.write']=receipt['.write'].replace(old,guard);
+ // Reuse exactly equivalent literal/wildcard paths to stay under the existing
+ // Rules budget; never change another authorization predicate.
+ const arg="(?:'[A-Za-z0-9_/-]+'|\\$[A-Za-z0-9_]+)(?:\\+(?:'[A-Za-z0-9_/-]+'|\\$[A-Za-z0-9_]+))*";
+ const paths=new RegExp("\\.child\\(("+arg+")\\)\\.child\\(("+arg+")\\)",'g');
+ const compact=expression=>expression.replace(paths,(match,a,b)=>{
+  if(a.endsWith("'")&&b.startsWith("'"))return ".child("+a.slice(0,-1)+"/"+b.slice(1)+")";
+  if(a.endsWith("'"))return ".child("+a.slice(0,-1)+"/'+"+b+")";
+  if(b.startsWith("'"))return ".child("+a+"+'/"+b.slice(1)+")";
+  return match;
+ });
+ function visit(value){for(const [k,v] of Object.entries(value))if(typeof v==='string')value[k]=compact(v);else if(v&&typeof v==='object')visit(v);}
+ visit(candidate);
+ const derived=JSON.stringify(candidate);
+ assert.ok(Buffer.byteLength(derived)<=262144,'Derived scoped Rules exceed budget: '+Buffer.byteLength(derived));
+ console.log('Relation-scoped deletion proof Rules bytes: '+Buffer.byteLength(derived));
+ return derived;
+}
+
+test('relation scoped recurrence deletion authority preserves unrelated workflow and fences linked targets',async()=>withRules(async({alice,who,reset,deny,snapshot,write})=>{
+ const {initial,parent}=successorFixture(false),room=initial.rooms['room-a'];
+ room.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true};
+ const selection=captureRecurringDelete('task',room,parent.id),child=successorIntent(parent,'2026-12-21').child;
+ const planned=prepareScopedPartialSeriesDelete({scope,roomId:scope.roomId,root:projectRoom(room),selectedId:parent.id,
+  confirmationBases:[selection.deleteBases[parent.id]],now,successor:child});
+ assert.equal(planned.ok,true,JSON.stringify(planned));
+ const patch=Object.fromEntries(Object.entries(planned.updates).map(([path,value])=>[rootPath+path,value]));
+ const shared=room.workflowSharedV1={relations:{a:{b:true},b:{a:true}},relationRevision:1};
+ room.workflowRelationRevisionV1={revision:1,taskId:'a',peerId:'b',linked:true,empty:false};
+ room.workflowRelationGuardV1=true; // Test-only trusted, frozen migration witness; no client write grant.
+ await reset(initial);
+ for(const actor of [who('viewer'),who('revoked'),who('other')])await deny(actor,patch);
+ await deny(alice,{[rootPath+'workflowRelationGuardV1']:false},'client cannot change migration witness');
+ for(const mutate of [
+  r=>delete r.workflowRelationGuardV1,
+  r=>r.workflowRelationGuardV1=false,
+  r=>r.workflowSharedV1.dependencies={a:{b:true}},
+  r=>r.workflowSharedV1.archives={a:{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
+  r=>r.workflowSharedV1.duplicates={a:{targetId:'b',mergedAt:20,mergedBy:'Alice'}},
+  r=>{r.workflowSharedV1.relations[parent.id]={a:true};r.workflowSharedV1.relations.a[parent.id]=true;}
+ ]){
+  const alternate=structuredClone(initial);mutate(alternate.rooms['room-a']);await reset(alternate);
+  await deny(alice,patch,'missing proof, another workflow family, or linked deletion target');
+ }
+ const edge=(from,to)=>rootPath+'workflowSharedV1/relations/'+from+'/'+to;
+ const link={
+  [edge(parent.id,'a')]:true,[edge('a',parent.id)]:true,
+  [rootPath+'workflowRelationRevisionV1']:{revision:2,taskId:parent.id,peerId:'a',linked:true,empty:false},
+  [rootPath+'workflowSharedV1/relationRevision']:2
+ };
+ await reset(initial);
+ await deny(alice,{...patch,...link},'new relation to deleted task');
+ await assertSucceeds(write(patch));
+ const saved=await snapshot(),after=saved.rooms['room-a'];
+ assert.deepEqual(after.workflowSharedV1,shared);
+ assert.deepEqual(after.workflowRelationRevisionV1,room.workflowRelationRevisionV1);
+ assert.equal(after.workflowRelationGuardV1,true);
+ assert.equal(after.tasks[parent.id],undefined);assert.deepEqual(after.tasks[child.id],child);
+ assert.deepEqual(after.taskRefsV1[parent.id],{tasks:{[child.id]:{recurringParentId:true,recurrenceSeriesId:true}}});
+ assert.equal(after.taskDeletionV1[parent.id].successorId,child.id);
+ assert.deepEqual(after.tasks.a,room.tasks.a);assert.deepEqual(after.tasks.b,room.tasks.b);
+ assert.deepEqual(saved.rooms['room-b'],initial.rooms['room-b']);assert.deepEqual(saved.boardPrivateV1,initial.boardPrivateV1);
+ await deny(alice,link,'deleted target cannot be related');
+ await reset(initial);
+ const results=await Promise.allSettled([write(patch),update(ref(who('alice')),link)]);
+ assert.equal(results.filter(v=>v.status==='fulfilled').length,1,'Exactly one conflicting write must commit');
+ const final=(await snapshot()).rooms['room-a'];
+ assert.equal(Boolean(final.tasks[parent.id]),Boolean(final.workflowSharedV1.relations[parent.id]?.a));
+ assert.notEqual(Boolean(final.tasks[parent.id]),Boolean(final.tasks[child.id]));
+},relationScopedDeletionRules()));
