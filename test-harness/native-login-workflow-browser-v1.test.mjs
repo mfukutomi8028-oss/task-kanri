@@ -12,7 +12,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -57,7 +57,7 @@ async function runWorkflowIntegration({deletionOnly=false}={}){
    taskStarts:{[childId]:{date:dateAt(-1),revision:1,updatedAt:10,updatedBy:name}}
   };
   const originRoot='origin-root',originChild='rec-'+originRoot+'-'+day;
-  if(deletionOnly){
+  if(deletionOnly||modeOnly){
    for(const [source,id] of [[rootId,originRoot],[childId,originChild]]){
     const row=structuredClone(initial.tasks[source]);row.id=id;row.title='Synthetic '+id;
     row.recurrenceRule.seriesId=originRoot;
@@ -71,6 +71,12 @@ async function runWorkflowIntegration({deletionOnly=false}={}){
    initial.workflowSharedV1={relations:{[peer]:{other:true},other:{[peer]:true}},relationRevision:1};
    initial.workflowRelationRevisionV1={revision:1,taskId:peer,peerId:'other',linked:true,empty:false};
    initial.workflowRelationGuardV1=true;
+   // Actual form saves carry the canonical ordinary fields. Seed them only
+   // for the new mode-edit scenario, not the accepted deletion fixture.
+   if(modeOnly)for(const id of [rootId,childId,originRoot,originChild]){
+    const row=initial.tasks[id];
+    Object.assign(row,{description:'',requester:'',dueTime:'',pinned:false,completedAt:row.completedAt??0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:row.nextRecurringTaskId??'',recurringParentId:row.recurringParentId??'',operationId:row.operationId??''});
+   }
   }
   await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:initial});seeded=true;
   await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
@@ -110,6 +116,43 @@ async function runWorkflowIntegration({deletionOnly=false}={}){
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(modeOnly){
+   const assertMode=async(before,id,mode)=>{
+    const old=before.tasks[id];
+    await expect.poll(async()=>(await roomRead()).tasks[id]?.revision,{timeout:15000}).toBe(old.revision+1);
+    const savedRoom=await roomRead(),saved=savedRoom.tasks[id];
+    assert.equal(saved.recurrence,mode);
+    for(const key of ['seriesId','generatedCount','occurrenceDate'])assert.equal(saved.recurrenceRule[key],old.recurrenceRule[key]);
+    for(const key of ['id','title','status','createdAt','createdBy','nextRecurringTaskId','recurringParentId','operationId','dueDate','knowledgeId'])assert.equal(saved[key],old[key]);
+    const expected=structuredClone(before);expected.tasks[id]=saved;
+    assert.deepEqual(savedRoom,expected,'Only the selected task may change');
+    assert.equal((await db.ref(privatePath).get()).exists(),false);
+    await page.waitForFunction(({id,revision})=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id&&t.revision===revision),{id,revision:saved.revision});
+    return savedRoom;
+   };
+   await page.locator('tr[data-task-id="'+childId+'"]:visible').first().dblclick();
+   await waitVisible('#taskDialog');
+   await expect(page.locator('#taskId')).toHaveValue(childId);
+   await page.locator('#taskRecurrence').selectOption('weekly');
+   const beforeClassic=await roomRead();
+   await page.locator('#taskForm [type="submit"]').click();
+   await expect(page.locator('#taskDialog')).toBeHidden({timeout:30000});
+   const beforeOrigin=await assertMode(beforeClassic,childId,'weekly');
+   console.log('Classic visible mode edit preserved unrelated relations and established occurrence');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="'+originChild+'"]').click();
+   await page.locator('#sheet [data-action="edit"][data-id="'+originChild+'"]').click();
+   await page.locator('#editForm select[name="recurrence"]').selectOption('weekly');
+   await page.locator('#sheet button[type="submit"][form="editForm"]').click();
+   await assertMode(beforeOrigin,originChild,'weekly');
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin visible mode edit preserved unrelated relations and established occurrence');
+   return;
+  }
   if(deletionOnly){
    const assertDeletion=async(before,ids,seriesId='')=>{
     await expect.poll(async()=>Boolean((await roomRead()).taskDeletionV1?.[ids[0]]),{timeout:15000}).toBe(true);
@@ -212,3 +255,4 @@ async function runWorkflowIntegration({deletionOnly=false}={}){
 }
 test('formal relations use visible Classic and Origin controls without changing recurrence history',{timeout:180000},()=>runWorkflowIntegration());
 test('formal scoped recurrence deletion uses visible Classic and Origin controls while preserving unrelated relations',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true}));
+test('formal scoped recurrence mode edit uses visible Classic and Origin controls while preserving unrelated relations',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true}));
