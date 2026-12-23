@@ -56,3 +56,19 @@ test('foreign user, invalid id, malformed input and readiness block before dispa
 test('late retired scope cannot acknowledge a write or reveal prior private data',async()=>{
   const f=fixture({after:({retire})=>retire()});assert.equal((await f.api.writeReminder('task-a',null,'Alice',reminder)).ok,false);assert.deepEqual(f.api.read().personal,{});assert.equal(f.listeners.size,0);
 });
+const notice={taskId:'task-a',type:'assign',title:'Assigned',body:'Task',actor:'Bob',createdAt:20};
+test('own notice is create-only, normalized and never replaces an existing read state',async()=>{
+  const f=fixture();assert.equal((await f.api.createInboxEvent('new',{...notice,title:'t'.repeat(130),body:'b'.repeat(400),createdAt:Date.now()+9e9,extra:true},'Alice')).ok,true);
+  const saved=f.remote.inbox.new;assert.deepEqual(Object.keys(saved).sort(),['actor','body','createdAt','readAt','taskId','title','type']);
+  assert.equal(saved.title.length,120);assert.equal(saved.body.length,300);assert.equal(saved.readAt,0);assert.ok(saved.createdAt<=Date.now());
+  assert.deepEqual(f.calls,[{path:own+'/inbox/new',options:{applyLocally:false}}]);
+  assert.equal((await f.api.createInboxEvent('event-a',notice,'Alice')).conflict,true);assert.equal(f.calls.length,1);
+  const g=fixture({before:({remote})=>{remote.inbox.raced={...event,readAt:9};}});
+  assert.equal((await g.api.createInboxEvent('raced',notice,'Alice')).conflict,true);assert.equal(g.remote.inbox.raced.readAt,9);
+});
+test('own notice rejects another recipient, malformed data and an unavailable account',async()=>{
+  const f=fixture();
+  for(const [id,value,user] of [['n',notice,'Bob'],['bad/id',notice,'Alice'],['x'.repeat(181),notice,'Alice'],['n',{...notice,taskId:'a/b'},'Alice'],['n',{...notice,type:'update'},'Alice'],['n',{...notice,title:''},'Alice'],['n',{...notice,actor:''},'Alice'],['n',{...notice,createdAt:0},'Alice'],['n',{...notice,createdAt:NaN},'Alice'],['n',null,'Alice']])
+    assert.equal((await f.api.createInboxEvent(id,value,user)).ok,false);
+  f.block();assert.equal((await f.api.createInboxEvent('n',notice,'Alice')).error,'write-not-available');assert.equal(f.calls.length,0);
+});

@@ -112,7 +112,11 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
   function sync(){if(disposed)return;const enabled=usable(),key=scopeKey();if(draftKey!==null&&draftKey!==key){draftKey=null;draftOwner.clear();}trigger.hidden=!enabled;if(!enabled||openingKey!==null&&openingKey!==key){if(suspended)board.closeMessagingDraft?.();close(false,true);}if(!enabled||board.readSnapshot()?.connectionMode!=='remote-online'){warmAttemptKey=null;return;}warm();}
   trigger.addEventListener('click',()=>void open());dismiss.addEventListener('click',()=>close());dialog.addEventListener('cancel',event=>{if(event.target===dialog){event.preventDefault();close();}});dialog.addEventListener('close',()=>{if(!dialog.open&&!suspended&&workspaceOpen)close();});
   const stop=board.subscribe(sync);sync();
-  return Object.freeze({open,close,resume,sync,
+  // A retired board account must not keep message listeners, drafts or a badge
+  // alive behind the reload notice, nor ask to keep an unsent draft there.
+  function dispose(){if(disposed)return;close(false,true);draftOwner.clear();disposed=true;window.removeEventListener('workboard:account-retired',dispose);window.removeEventListener('beforeunload',beforeUnload);stop?.();trigger.remove();dialog.remove();link.remove();style.remove();}
+  window.addEventListener('workboard:account-retired',dispose,{once:true});
+  return Object.freeze({open,close,resume,sync,dispose,
     // Server-issued ids for a create-from-message draft (links already attached).
     reserveRecordIds:request=>launcher.getHandle()?.reserveRecordIds?.(request)??Promise.resolve({status:'none'}),
     finishRecordDraft:()=>launcher.getHandle()?.finishRecordDraft?.(),
@@ -129,6 +133,5 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
       if(!usable()||await board.canReadRecord(ref,{roomId:ref.roomId})!==true)return false;
       if(await open()!==true||!current()||!dialog.open)return false;
       return launcher.getHandle()?.share?.(ref)??false;
-    },
-    dispose(){if(disposed)return;close(false,true);draftOwner.clear();disposed=true;window.removeEventListener('beforeunload',beforeUnload);stop?.();trigger.remove();dialog.remove();link.remove();style.remove();}});
+    }});
 }

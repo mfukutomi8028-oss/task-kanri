@@ -721,6 +721,7 @@ function markCollectionReady(name) {
   if (Object.values(state.collectionState).every(value => value === "ready")) {
     state.firebaseReady = true;
     setConnectionMode("remote-online");
+    announceTaskRecords();
   } else if (accountScope && state.collectionState.formalWrites === "blocked"
       && Object.entries(state.collectionState).every(([key, value]) => key === "formalWrites" || value === "ready")) {
     state.firebaseReady = false;
@@ -728,6 +729,11 @@ function markCollectionReady(name) {
   } else if (state.connectionMode !== "remote-degraded") {
     setConnectionMode("remote-loading");
   }
+}
+
+// The own-inbox observer reuses this subscription instead of opening another.
+function announceTaskRecords() {
+  if (accountScope && state.connectionMode === "remote-online") window.dispatchEvent(new Event('workboard:tasks-received'));
 }
 
 function markCollectionError(name, error) {

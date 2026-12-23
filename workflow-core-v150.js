@@ -84,7 +84,7 @@
         if(!scopeCurrent())return null;
         // The proven shared commands and the UID-owned personal commands are enabled only in the isolated demo.
         // The bridge checks the same bound account, database and online state;
-        // inbox event creation has no scoped command and stays disabled.
+        // inbox events are created only by their recipient in its own subtree.
         const isolatedDemo=()=>window.WORK_BOARD_TEST?.emulator===true;
         const canWritePersonal=()=>isolatedDemo()&&window.WorkBoardPaletteBridge?.canWritePersonalFeature?.(accountScope,db)===true;
         const canWriteShared=()=>isolatedDemo()&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true;
@@ -162,7 +162,7 @@
   // A trailing options object only selects which refusals the caller explains itself.
   async function writeScopedPersonal(kind,...args){
     if(!formal||!scopeCurrent()||!scopedReader)return {ok:false,error:'write-not-available'};
-    const command=kind==='reminder'?scopedReader.writeReminder:kind==='inbox-read'?scopedReader.markInboxRead:kind==='saved-view'?scopedReader.writeSavedView:null;
+    const command=kind==='reminder'?scopedReader.writeReminder:kind==='inbox-read'?scopedReader.markInboxRead:kind==='inbox-event'?scopedReader.createInboxEvent:kind==='saved-view'?scopedReader.writeSavedView:null;
     if(!command)return {ok:false,error:'write-not-available'};
     const arity=kind==='saved-view'?3:4,options=args[arity]||{};
     const result=await command(...args.slice(0,arity));

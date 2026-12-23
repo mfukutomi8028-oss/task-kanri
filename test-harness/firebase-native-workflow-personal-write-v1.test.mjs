@@ -37,6 +37,20 @@ test('personal workflow candidate writes are confined to the approved owner',{ti
       await assertFails(update(at(alice,own),{'inbox/event-a/readAt':50,'inbox/event-a/title':'Changed'}));
       assert.deepEqual((await get(at(alice,own+'/inbox/event-a'))).val(),event);
     });
+    await t.test('recipient alone creates a complete own notice for an existing task and can never replace it',async()=>{
+      await seed();await admin(db=>set(ref(db,'rooms/room-a/tasks/task-a'),{id:'task-a',title:'Synthetic'}));
+      const notice={taskId:'task-a',type:'assign',title:'Assigned',body:'',actor:'Bob',createdAt:20,readAt:0},path=own+'/inbox/assign_task-a_h1';
+      for(const ctx of [who('bob'),who('chief'),who('retired'),who('alice',{email_verified:false}),who('alice',{firebase:{sign_in_provider:'anonymous'}}),env.unauthenticatedContext()])await assertFails(set(at(ctx,path),notice));
+      await assertFails(set(at(alice,other+'/inbox/assign_task-a_h1'),notice));
+      const {body,...partial}=notice;
+      for(const value of [partial,{...notice,extra:true},{...notice,taskId:'missing'},{...notice,taskId:'task-a/title'},{...notice,type:'update'},{...notice,title:''},{...notice,title:'x'.repeat(121)},{...notice,body:'x'.repeat(301)},{...notice,body:{nested:'x'}},{...notice,actor:''},{...notice,createdAt:0},{...notice,createdAt:1.5},{...notice,readAt:1}])await assertFails(set(at(alice,path),value));
+      await assertFails(set(at(alice,own+'/inbox/'+'x'.repeat(181)),notice));await assertFails(set(at(alice,own+'/inbox'),{n:notice}));
+      const tx=await assertSucceeds(runTransaction(at(alice,path),current=>current===null?notice:undefined,{applyLocally:false}));assert.equal(tx.committed,true);
+      await assertSucceeds(set(at(alice,path+'/readAt'),50));
+      for(const value of [notice,{...notice,title:'Changed'},null])await assertFails(set(at(alice,path),value));
+      for(const key of ['title','extra'])await assertFails(set(at(alice,path+'/'+key),'x'));
+      assert.deepEqual((await get(at(alice,path))).val(),{...notice,readAt:50});
+    });
     await t.test('transactions preserve expected-base semantics at the permitted paths',async()=>{
       await seed();await assertSucceeds(get(at(alice,own)));
       const tx=await assertSucceeds(runTransaction(at(alice,reminderPath),current=>current?.updatedAt===10?{...reminder,at:2000,updatedAt:11}:current===null?null:undefined,{applyLocally:false}));assert.equal(tx.committed,true);assert.equal(tx.snapshot.val()?.at,2000);

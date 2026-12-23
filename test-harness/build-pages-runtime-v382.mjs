@@ -215,7 +215,7 @@ export function buildPages(sourceRoot = ROOT, target = path.join(sourceRoot, '.p
   const bootstrapFiles = new Set(['index.html', 'release-manifest.js']);
   const developerOnly = new Set([
     'config.example.js', 'playwright.config.mjs', 'playwright.messaging.config.mjs',
-    'board-notification-delivery-v1.mjs', 'board-workflow-scope-v1.mjs',
+    'board-workflow-scope-v1.mjs',
   ]);
   const rootFiles = fs.readdirSync(root, { withFileTypes: true });
   for (const item of rootFiles) {

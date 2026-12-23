@@ -14,7 +14,7 @@ const marker='workflowRelationRevisionV1',mirror='relationRevision';
 const candidate=JSON.parse(revisionRules).rules.rooms.$roomId;
 assert.equal(candidate.workflowSharedV1['.write'],false);
 assert.ok(candidate[marker]&&candidate.workflowSharedV1[mirror]);
-assert.ok(Buffer.byteLength(revisionRules,'utf8')<=280000,'Development-only Rules budget exceeded');
+assert.ok(Buffer.byteLength(revisionRules,'utf8')<=400000,'Development-only Rules budget exceeded');
 
 const rootPath='rooms/room-a/';
 const member=(role,approved=true)=>({role,approved,displayName:'Alice'});

@@ -1,9 +1,9 @@
 // Ver.254 inbox event generation. Directed notifications keep deterministic ids and failed fallback deliveries survive reconnect/reload without cross-tab aggregate overwrites.
 (function installInboxEventsV183(){
   const W=window.WorkBoardWorkflowV152;if(!W)return;
-  // Formal delivery must use UID-bound authoritative events, not the old
-  // display-name observer, room-wide localStorage queue or polling fallback.
-  if(typeof window.WorkBoardStorageV1?.readScope==='function')return;
+  // Formal accounts use startOwnInbox below. They never enter the old observer,
+  // which writes to other users, its room-wide localStorage queue or its polling.
+  const formal=typeof window.WorkBoardStorageV1?.readScope==='function';
   let previous=null,pollTimer=0,flushPromise=null,remoteReady=false;
   const legacyPendingStorageKey=`work-board-inbox-pending-v253:${W.ROOM_ID}`;
   const pendingStoragePrefix=`work-board-inbox-pending-v254:${W.ROOM_ID}:`;
@@ -88,6 +88,26 @@
     source.forEach(value=>{const user=String(value||'').normalize('NFKC').replace(/\s+/g,'').slice(0,12);if(user&&!out.includes(user))out.push(user)});
     return out;
   }
+  // Shared wording and recipients for one comment, used by both observers.
+  function commentNotices(task,comment,commentMap,author){
+    const id=String(task?.id||''),cid=String(comment?.id||'');
+    const reply=replyInfo(comment),mentioned=mentions(reply.text),recipients=new Set(mentioned),assignee=String(task?.assignee||'');
+    if(!reply.replyTo&&assignee)recipients.add(assignee);
+    const replyAuthor=String((reply.replyTo?commentMap.get(reply.replyTo):null)?.author||'');
+    if(replyAuthor)recipients.add(replyAuthor);
+    const out=[];
+    for(const recipient of recipients){
+      if(!recipient||recipient===author)continue;
+      const kind=reply.replyTo&&recipient===replyAuthor?'reply':mentioned.includes(recipient)?'mention':'comment';
+      const title=kind==='reply'?'コメントに返信がありました':kind==='mention'?'@メンションされました':'コメントが追加されました';
+      out.push({recipient,id:eventId(kind,id,cid,recipient),event:{taskId:id,type:kind,title,body:`${author||'ユーザー'}：${short(reply.text,100)}`,actor:author,createdAt:Number(comment.createdAt||task.updatedAt||Date.now())}});
+    }
+    return out;
+  }
+  function reactionNotice(task,comment,emoji,reactor,id){
+    const text=short(replyInfo(comment).text,72);
+    return{recipient:String(comment?.author||''),id,event:{taskId:String(task?.id||''),type:'reaction',title:'コメントにリアクションがありました',body:`${reactor}：${emoji}${text?`「${text}」`:''}`,actor:reactor,createdAt:Date.now()}};
+  }
   function queueReactionAdditions(jobs,taskId,before,next,nextRevision){
     const beforeComments=new Map((Array.isArray(before?.comments)?before.comments:[]).map(comment=>[String(comment?.id||''),comment]));
     for(const comment of Array.isArray(next?.comments)?next.comments:[]){
@@ -98,12 +118,8 @@
         const oldUsers=new Set(reactionUsers(old,emoji));
         for(const reactor of reactionUsers(comment,emoji)){
           if(oldUsers.has(reactor)||reactor===recipient)continue;
-          const bodyText=short(replyInfo(comment).text,72);
-          jobs.push(deliver(recipient,eventId('reaction',taskId,cid,emoji,reactor,nextRevision),{
-            taskId,type:'reaction',title:'コメントにリアクションがありました',
-            body:`${reactor}：${emoji}${bodyText?`「${bodyText}」`:''}`,
-            actor:reactor,createdAt:Date.now()
-          }));
+          const notice=reactionNotice({id:taskId},comment,emoji,reactor,eventId('reaction',taskId,cid,emoji,reactor,nextRevision));
+          jobs.push(deliver(notice.recipient,notice.id,notice.event));
         }
       }
     }
@@ -134,18 +150,7 @@
       const commentMap=new Map(nextComments.map(c=>[String(c?.id||''),c]));
       for(const comment of nextComments){
         const cid=String(comment?.id||'');if(!cid||oldIds.has(cid))continue;
-        const author=String(comment.author||actor||''),reply=replyInfo(comment),mentioned=mentions(reply.text),recipients=new Set(mentioned),assignee=String(next.assignee||'');
-        if(!reply.replyTo&&assignee)recipients.add(assignee);
-        const parent=reply.replyTo?commentMap.get(reply.replyTo):null;
-        const replyAuthor=String(parent?.author||'');
-        if(replyAuthor)recipients.add(replyAuthor);
-        for(const recipient of recipients){
-          if(!recipient||recipient===author)continue;
-          const isMention=mentioned.includes(recipient),isReply=Boolean(reply.replyTo&&recipient===replyAuthor);
-          const kind=isReply?'reply':isMention?'mention':'comment';
-          const title=isReply?'コメントに返信がありました':isMention?'@メンションされました':'コメントが追加されました';
-          jobs.push(deliver(recipient,eventId(kind,id,cid,recipient),{taskId:id,type:kind,title,body:`${author||'ユーザー'}：${short(reply.text,100)}`,actor:author,createdAt:Number(comment.createdAt||next.updatedAt||Date.now())}));
-        }
+        for(const notice of commentNotices({...next,id},comment,commentMap,String(comment.author||actor||'')))jobs.push(deliver(notice.recipient,notice.id,notice.event));
       }
       queueReactionAdditions(jobs,id,before,next,Number(next.revision||0));
     }
@@ -157,5 +162,82 @@
     if(r){remoteReady=true;await flushPending();const ref=r.ref(r.db,`rooms/${W.ROOM_ID}/tasks`);r.onValue(ref,s=>{remoteReady=true;processSnapshot(s.val()||{})},e=>{remoteReady=false;console.warn('Ver.183 inbox watcher failed',e)});return}
     remoteReady=false;let prevSig='';pollTimer=setInterval(()=>{const map=Object.fromEntries([...W.taskMap().entries()]),sig=JSON.stringify([...W.taskMap().values()].map(t=>[t.id,t.revision]));if(sig!==prevSig){prevSig=sig;processSnapshot(map)}},1500);
   }
-  bindRemote();
+  // Formal login: every account derives only its own notices, from the task
+  // records it already receives, and stores them only under its own UID. Nobody
+  // needs a UID roster or a grant on another inbox. Missed changes are found
+  // again from the timestamped comments and history after a reload or on another
+  // device; fixed ids and create-only writes keep one record and its read state.
+  const ASSIGNED=/^(?:タスクを作成しました。|「.*」を複製して作成しました。|定期タスクとして「.*」から作成されました|一括操作で担当者を変更しました。|タスクを編集しました（(?:期限: [^、]* → [^、]*、)?担当: )/;
+  const STATUS_FROM_TO=/^(?:タスクを編集しました（(?:期限: [^、]* → [^、]*、)?|(?:ドラッグ操作|タイムライン移動ボタン)で)状態: (.+?) → (.+?)(?:、|）。|しました。)|^状態を「([^」]*)」から「([^」]*)」へ変更しました。/;
+  const STATUS_ONLY=/^一括操作で(?:状態を変更|完了)しました。/;
+  function ownNotices(task,me,inbox,since,seenReactions){
+    const id=String(task?.id||''),out=[];if(!id)return out;
+    const ids=Object.keys(inbox),recent=item=>Number(item?.createdAt)>=since;
+    if(String(task.assignee||'')===me){
+      const history=(Array.isArray(task.history)?task.history:[]).filter(item=>item?.id&&typeof item.text==='string');
+      // Only the latest assignment explains why this task is mine now. Earlier
+      // status changes belonged to the previous assignee.
+      const assigned=history.findLastIndex(item=>ASSIGNED.test(item.text));
+      const changes=history.slice(assigned+1).map(item=>[item,item.text.match(STATUS_FROM_TO),STATUS_ONLY.test(item.text)]).filter(([,match,bulk])=>match||bulk);
+      const rows=changes.map(([item,match])=>['status','状態が変更されました',item,match?`${match[1]??match[3]} → ${match[2]??match[4]}｜${task.title||''}`:`${task.status||'--'}｜${task.title||''}`]);
+      if(assigned>=0)rows.unshift(['assign','担当になりました',history[assigned],task.title||'']);
+      for(const [type,title,item,body] of rows){
+        const actor=String(item.author||'');if(!actor||actor===me||!recent(item))continue;
+        // A migrated notice of the same change carries a task revision instead of a history id.
+        const migrated=ids.some(key=>key.startsWith(`${eventId(type,id)}_`)&&/_\d{1,13}$/.test(key)&&Math.abs(Number(inbox[key]?.createdAt)-Number(item.createdAt))<5000);
+        if(!migrated)out.push({recipient:me,id:eventId(type,id,item.id),event:{taskId:id,type,title,body,actor,createdAt:Number(item.createdAt)}});
+      }
+    }
+    const comments=(Array.isArray(task.comments)?task.comments:[]).filter(comment=>comment?.id),commentMap=new Map(comments.map(comment=>[String(comment.id),comment]));
+    for(const comment of comments){
+      const cid=String(comment.id),author=String(comment.author||'');
+      if(author===me){
+        for(const emoji of Object.keys(comment.reactions&&typeof comment.reactions==='object'?comment.reactions:{}))for(const reactor of reactionUsers(comment,emoji)){
+          const mark=cleanId(`_${cid}_${emoji}_${reactor}`);
+          // Reactions have no timestamp: accept one that appeared while open, or one on a recent comment.
+          if(reactor===me||ids.some(key=>key.startsWith('reaction_')&&key.includes(mark))||!(recent(comment)||seenReactions&&!seenReactions.has(mark)))continue;
+          out.push(reactionNotice(task,comment,emoji,reactor,eventId('reaction',id,cid,emoji,reactor)));
+        }
+      }else if(author&&recent(comment)&&!ids.some(key=>key.endsWith(cleanId(`_${cid}_${me}`))))out.push(...commentNotices(task,comment,commentMap,author).filter(notice=>notice.recipient===me));
+    }
+    return out;
+  }
+  function startOwnInbox(){
+    const settled=new Set(),revisions=new Map();
+    let timer=0,running=false,again=false,received=false,retired=false,seenReactions=null;
+    function retire(){
+      if(retired)return;retired=true;clearTimeout(timer);settled.clear();revisions.clear();seenReactions=null;
+      window.removeEventListener('workboard:tasks-received',receive);window.removeEventListener('workflow-v152-update',schedule);window.removeEventListener('workboard:account-retired',retire);
+    }
+    const current=()=>{if(!retired&&W.scopeCurrent?.()!==true)retire();return!retired};
+    function schedule(){if(current()&&received&&!timer)timer=setTimeout(()=>{timer=0;void run()},300)}
+    function receive(){received=true;schedule()}
+    async function run(){
+      if(!current()||W.v152State!=='ready')return;
+      if(running){again=true;return}
+      running=true;
+      try{
+        const me=W.currentUser(),inbox=W.inboxFor(me),since=Date.now()-PENDING_MAX_AGE,reactions=new Set(),pending=[],tasks=W.tasks();
+        for(const task of tasks){
+          for(const comment of Array.isArray(task?.comments)?task.comments:[])if(String(comment?.author||'')===me)for(const emoji of Object.keys(comment.reactions||{}))for(const reactor of reactionUsers(comment,emoji))reactions.add(cleanId(`_${comment.id}_${emoji}_${reactor}`));
+          if(revisions.get(task?.id)===task?.revision)continue;
+          pending.push(...ownNotices(task,me,inbox,since,seenReactions).filter(notice=>!Object.hasOwn(inbox,notice.id)&&!settled.has(notice.id)));
+        }
+        // As with the old queue, only the newest 200 notices are kept.
+        pending.sort((a,b)=>b.event.createdAt-a.event.createdAt);
+        for(const {id,event} of pending.slice(0,PENDING_LIMIT)){
+          const result=await W.writeInboxEvent(me,id,event);
+          if(!current())return;
+          // Not writable yet: keep every task pending until the next snapshot.
+          if(result?.error==='write-not-available')return;
+          // Created, already created by another device, or refused by Rules.
+          settled.add(id);
+        }
+        for(const task of tasks)revisions.set(task?.id,task?.revision);
+        seenReactions=reactions;
+      }finally{running=false;if(again){again=false;schedule()}}
+    }
+    window.addEventListener('workboard:tasks-received',receive);window.addEventListener('workflow-v152-update',schedule);window.addEventListener('workboard:account-retired',retire,{once:true});
+  }
+  if(formal)startOwnInbox();else bindRemote();
 })();

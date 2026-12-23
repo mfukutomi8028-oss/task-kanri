@@ -39,21 +39,20 @@ test('retains existing native branches without mutating either input',()=>{
  assert.equal(at(result.rules,room+'messages/$conversationId/.write'),false);
  assert.equal(at(result.rules,room+'personal/$personId/$conversationId/$epoch/preferences/favorite/.validate'),'newData.isBoolean()');
 });
-test('every existing protected data grant is narrowed and neither old server-only write is enabled',()=>{
- const result=compose(fixture());
- for(const path of serverWrites)assert.equal(at(result.rules,path),false);
- for(const path of grants.filter(p=>p.startsWith(room)&&!serverWrites.includes(p))){
-  const rule=at(result.rules,path);
-  assert.ok(rule.includes("auth.token.email_verified === true"));
-  assert.ok(rule.includes("auth.token.firebase.sign_in_provider === 'password'"));
-  assert.ok(rule.includes("auth.token.workboardMessageMutationV1 !== true"));
-  assert.ok(rule.includes("auth.token.workboardConversationMutationV1 !== true"));
+const claims=["auth.token.workboardMessageMutationV1 === true && auth.token.workboardConversationMutationV1 !== true","auth.token.workboardConversationMutationV1 === true && auth.token.workboardMessageMutationV1 !== true"];
+test('every protected grant requires current membership, binding and roster; only exact server rows accept a server claim',()=>{
+ const result=compose(fixture()),serverRows=[...serverWrites,...serverWrites.map(path=>path.replace('.write','.read'))];
+ for(const path of grants.filter(p=>p.startsWith(room))){
+  const rule=at(result.rules,path),write=serverWrites.includes(path);
+  assert.equal(rule.includes("auth.token.email_verified === true"),!write,path);
+  assert.equal(rule.includes("auth.token.firebase.sign_in_provider === 'password'"),!write,path);
+  assert.equal(rule.includes("auth.token.workboardMessageMutationV1 !== true && auth.token.workboardConversationMutationV1 !== true"),!write,path);
+  for(const claim of claims)assert.equal(rule.includes(claim),serverRows.includes(path),path);
   assert.ok(rule.includes("root.child('boardAccessV1').child($roomId).child(auth.uid).child('approved').val() === true"));
   assert.ok(rule.includes("root.child('messagingRosterV1').child($roomId).child('people')"));
   assert.ok(rule.includes("root.child('messagingAccessV1').child($roomId).child(auth.uid).child('active').val() === true"));
   assert.ok(rule.endsWith(' && ('+original+')'));
  }
- assert.equal(typeof at(result.rules,dataRead),'string');assert.equal(typeof at(result.rules,favorite),'string');
 });
 test('approval details are own-leaf only and can be read before a messaging binding exists',()=>{
  const result=compose(fixture()),rule=at(result.rules,'messagingAccessV1/$roomId/$uid/.read');

@@ -260,6 +260,17 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(base!==item.readAt)return fail('revision-or-relation-mismatch',true);
     return transact(paths.personal+'/inbox/'+id+'/readAt',base,isRead?Date.now():0,(a,b)=>a===b);
   }
+  // Create-only: an existing notice, including its read state, always wins.
+  const inboxTypes=['assign','status','comment','mention','reply','reaction'];
+  const sameInboxEvent=(a,b)=>a===null||b===null?a===b:map(a)&&map(b)&&Object.keys(b).every(k=>a[k]===b[k]);
+  async function createInboxEvent(id,event,user=scope.displayName){
+    if(!available()||user!==scope.displayName)return fail('write-not-available');
+    const text=(value,max)=>typeof value==='string'?value.slice(0,max):'';
+    const item={taskId:event?.taskId,type:event?.type,title:text(event?.title,120),body:text(event?.body,300),actor:text(event?.actor,64),createdAt:Math.min(event?.createdAt,Date.now()),readAt:0};
+    if(!key(id)||id.length>180||!relationId(item.taskId)||!inboxTypes.includes(item.type)||!item.title||!item.actor||!integer(item.createdAt)||item.createdAt===0)return fail('invalid-inbox-event');
+    if(Object.hasOwn(values.personal.inbox??{},id))return fail('revision-or-relation-mismatch',true);
+    return transact(paths.personal+'/inbox/'+id,null,item,sameInboxEvent);
+  }
   // The UID-owned view is a single complete preference, never a shared map.
   const sortKeys=['due','priority','updated','assignee','title'];
   const directions=['asc','desc'];
@@ -460,5 +471,5 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   }
   const archiveTask=(id,reason='manual',expected)=>writeArchive(id,reason,expected,false);
   const unarchiveTask=(id,expected)=>writeArchive(id,null,expected,true);
-  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView,writeDependencies,writeRelations,mergeDuplicate,archiveTask,unarchiveTask});
+  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,createInboxEvent,writeSavedView,writeDependencies,writeRelations,mergeDuplicate,archiveTask,unarchiveTask});
 }

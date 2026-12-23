@@ -237,7 +237,7 @@ test('Pages publishes declared native modules without leaking developer-only mod
     put('app.js', "import './board-task-delete-v1.mjs';");
     put('board-task-delete-v1.mjs', "import './task-reference-index-v1.mjs';");
     put('task-reference-index-v1.mjs', 'export const version = 1;');
-    const excluded = ['playwright.config.mjs','playwright.messaging.config.mjs','board-notification-delivery-v1.mjs','board-workflow-scope-v1.mjs'];
+    const excluded = ['playwright.config.mjs','playwright.messaging.config.mjs','board-workflow-scope-v1.mjs'];
     for (const name of excluded) put(name, '// source only');
     put('security/private.json', '{}');
     const built = buildPages(tmp, stage);

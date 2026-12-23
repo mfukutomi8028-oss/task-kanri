@@ -106,7 +106,7 @@ test('Ver.250 notification audit remains valid in later releases while reply wri
   assert.ok(release >= 249, `notification idempotency audit must remain valid in release >= 249, got ${release}`);
   assert.match(interaction, /cleanEventId\('reply', taskId, replyId, recipient\)/);
   assert.match(observer, /eventId\(kind,id,cid,recipient\)/);
-  assert.match(observer, /const kind=isReply\?'reply':isMention\?'mention':'comment'/);
+  assert.match(observer, /const kind=reply\.replyTo&&recipient===replyAuthor\?'reply':mentioned\.includes\(recipient\)\?'mention':'comment'/);
 });
 
 test('Ver.250 audit keeps reaction writer and observer on the same revision-scoped event id shape', () => {
@@ -136,7 +136,11 @@ const responsibilities = JSON.parse(responsibilityText);
 test('Ver.333 audit: local-only inbox generation still owns the 1500ms snapshot poll', () => {
   assert.match(inboxEvents, /pollTimer=setInterval\(\(\)=>\{[\s\S]*?W\.taskMap\(\)[\s\S]*?processSnapshot\(map\)[\s\S]*?\},1500\)/);
   assert.match(inboxEvents, /r\.onValue\(ref,s=>\{remoteReady=true;processSnapshot\(s\.val\(\)\|\|\{\}\)\}/);
-  assert.doesNotMatch(inboxEvents, /addEventListener\(['"]workflow-v1(?:48|49|50|52)-update/);
+  // The formal-login observer below this marker is event-driven and never polls.
+  const [legacy, own] = inboxEvents.split('// Formal login: every account derives only its own notices');
+  assert.ok(own);
+  assert.doesNotMatch(legacy, /addEventListener\(['"]workflow-v1(?:48|49|50|52)-update/);
+  assert.doesNotMatch(own, /setInterval|localStorage|onValue\(/);
 });
 
 test('Ver.333 audit: browser test suppresses only the inbox-owned timer and manually proves its detection role', () => {

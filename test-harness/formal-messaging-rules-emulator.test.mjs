@@ -6,6 +6,10 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
 import {get,ref,set,runTransaction} from 'firebase/database';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getDatabase} from 'firebase-admin/database';
+import {createFirebaseMessagingMutationService} from '../security/messaging-mutation-service.mjs';
+import {createFirebaseMessagingConversationService} from '../security/messaging-conversation-service.mjs';
 import {composeFormalMessagingRules} from '../security/compose-formal-messaging-rules.mjs';
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated native-login demo emulator required');
@@ -18,7 +22,7 @@ function pinned(path,expected){
  return JSON.parse(bytes.toString('utf8'));
 }
 const rules=JSON.stringify(composeFormalMessagingRules(
- pinned('../security/database.rules.firebase-native-login-v1.candidate.json','0c44e787e8bc469516271880a25a8229f83eb1f5'),
+ pinned('../security/database.rules.firebase-native-login-v1.candidate.json','0e0629404b4231bf90836514267e77d7e46e5ec3'),
  pinned('../security/database.rules.messaging.candidate.json','25d5366747c24b3411cafa5982e03611e685ef5e')));
 const room='room-a',p='p_'+'1'.repeat(32),q='p_'+'2'.repeat(32),g='group_g_'+'3'.repeat(32),msg='msg_'+p+'_q_'+'4'.repeat(32);
 const root='messagingV1/'+room,access='messagingAccessV1/'+room,board='boardAccessV1/'+room,roster='messagingRosterV1/'+room;
@@ -28,7 +32,7 @@ const binding=(uid,personId,displayName)=>({uid,roomId:room,personId,displayName
 const body={id:msg,senderId:p,createdAt:2000,revision:1,body:'Synthetic message',sendDigest:'a'.repeat(64)};
 const group={id:g,roomId:room,kind:'group',status:'active',revision:1,createdAt:1000,updatedAt:1000,title:'Synthetic group',members:{[p]:{active:true,joinedAt:1000,role:'owner'},[q]:{active:true,joinedAt:1000,role:'member'}}};
 const seed={messagingControlV1:{enabled:true},boardAccessV1:{[room]:{alice:member('Alice'),bob:member('Bob','editor'),unbound:member('Unbound'),stale:member('Alice'),outsider:member('Outside')}},messagingRosterV1:{[room]:{revision:1,people:{[p]:{displayName:'Alice'},[q]:{displayName:'Bob'}}}},messagingAccessV1:{[room]:{alice:binding('alice',p,'Alice'),bob:binding('bob',q,'Bob'),stale:binding('stale',p,'Alice'),outsider:binding('outsider',q,'Bob')}},messagingV1:{[room]:{control:{[g]:group},messages:{[g]:{[msg]:body}},personal:{[p]:{[g]:{'1000':{preferences:{favorite:false}}}}}}}};
-test('formal messaging direct Rules candidate; server mutations remain closed',{timeout:120000},async t=>{
+test('formal messaging direct Rules candidate; server commits are bound to current membership',{timeout:120000},async t=>{
  const env=await initializeTestEnvironment({projectId,database:{host,port,rules}});
  try{
   const admin=fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.database()));
@@ -55,15 +59,68 @@ test('formal messaging direct Rules candidate; server mutations remain closed',{
     await assertFails(get(at(a,message)));await assertFails(set(at(a,personal),false));
    }
   });
-  await t.test('ordinary and existing server-scoped tokens cannot commit protected message or control mutations in this stage',async()=>{
+  const messageClaim={workboardMessageMutationV1:true,roomId:room,conversationId:g,personId:p,joinedAt:1000,messageId:msg};
+  const controlClaim={workboardConversationMutationV1:true,roomId:room,conversationId:g,personId:p,rosterRevision:1};
+  const edited={...body,revision:2,body:'Edited'},renamed={...group,revision:2,updatedAt:2000};
+  // Same namespace as the Rules environment; this demo URL reaches only loopback.
+  const options={projectId,databaseURL:'http://'+host+':'+port+'?ns='+projectId};let serial=0;
+  async function withServer(override,operation){
+   const app=initializeApp({...options,...(override?{databaseAuthVariableOverride:override}:{})},'formal-messaging-'+ ++serial);
+   try{return await operation(getDatabase(app));}finally{await deleteApp(app);}
+  }
+  const as=(uid,token)=>operation=>withServer({uid,token},operation);
+  const denied=promise=>assert.rejects(promise,/permission.denied/i);
+  await t.test('no browser token can commit a message or conversation, even if it carries a mutation claim',async()=>{
    await reset();
-   const oldMessage={workboardMessageMutationV1:true,roomId:room,conversationId:g,personId:p,joinedAt:1000,messageId:msg};
-   const oldConversation={workboardConversationMutationV1:true,roomId:room,conversationId:g,personId:p,rosterRevision:1};
-   const candidates=[a,env.authenticatedContext('alice',oldMessage),env.authenticatedContext('alice',oldConversation),formal('alice',oldMessage),formal('alice',oldConversation)];
-   for(const ctx of candidates){await assertFails(set(at(ctx,message),{...body,revision:2,body:'Edited'}));await assertFails(set(at(ctx,control),{...group,revision:2,updatedAt:2000}));}
-   for(const ctx of candidates.slice(1)){await assertFails(get(at(ctx,message)));await assertFails(get(at(ctx,control)));}
-   await assertFails(runTransaction(at(a,message),()=>({...body,revision:2,body:'Edited'}),{applyLocally:false}));
+   for(const ctx of [a,b,formal('alice',messageClaim),formal('alice',controlClaim),env.authenticatedContext('alice',messageClaim),env.authenticatedContext('alice',controlClaim)]){
+    await assertFails(set(at(ctx,message),edited));await assertFails(set(at(ctx,control),renamed));
+   }
+   await assertFails(runTransaction(at(a,message),()=>edited,{applyLocally:false}));
    await admin(async db=>{assert.deepEqual((await get(ref(db,message))).val(),body);assert.deepEqual((await get(ref(db,control))).val(),group);});
+  });
+  await t.test('a server claim commits only its own exact message or conversation row',async()=>{
+   await reset();
+   await as('alice',messageClaim)(async db=>{
+    await denied(db.ref(control).set(renamed));await denied(db.ref(personal).set(true));await denied(db.ref(access+'/alice').get());await denied(db.ref(message.replace(msg,'msg_'+p+'_q_'+'5'.repeat(32))).set(body));
+    await db.ref(message).set(edited);
+   });
+   await as('alice',controlClaim)(async db=>{await denied(db.ref(message).set({...edited,revision:3}));await db.ref(control).set(renamed);});
+   await as('bob',messageClaim)(db=>denied(db.ref(message).set({...edited,revision:3})));
+   await as('alice',{...messageClaim,...controlClaim})(db=>denied(db.ref(message).set({...edited,revision:3})));
+  });
+  await t.test('every revocation is enforced at the commit itself, not only before it',async()=>{
+   await as('alice',messageClaim)(m=>as('alice',controlClaim)(async c=>{
+    for(const [path,value] of [[board+'/alice',null],[board+'/alice/approved',false],[board+'/alice/role','unknown'],[board+'/alice/displayName','Other'],[access+'/alice/active',false],[access+'/alice/approved',false],[access+'/alice/personId',q],[access+'/alice/displayName','Other'],[roster+'/people/'+p,null],[roster+'/people/'+p+'/displayName','Other'],['messagingControlV1/enabled',false]]){
+     await reset();await patch(path,value);await denied(m.ref(message).set(edited));await denied(c.ref(control).set(renamed));await denied(m.ref(message).get());
+    }
+    for(const [path,value] of [[control+'/members/'+p+'/active',false],[control+'/members/'+p+'/joinedAt',1500],[control+'/status','archived']]){await reset();await patch(path,value);await denied(m.ref(message).set(edited));}
+    await reset();await patch(roster+'/revision',2);await denied(c.ref(control).set(renamed));
+   }));
+  });
+  await t.test('real message and conversation services commit through the scoped Admin SDK and stop on revocation in flight',async()=>{
+   let beforeCommit=async()=>{};
+   const withActorDatabase=(override,operation)=>withServer(override,async db=>{await beforeCommit();return operation(db);});
+   const auth={verifyIdToken:async()=>({uid:'alice'})};
+   const saved=path=>admin(db=>get(ref(db,path)).then(snapshot=>{stored=snapshot.val();}));let stored;
+   await withServer(null,async database=>{
+    const mutation=createFirebaseMessagingMutationService({auth,database,withActorDatabase,digestKey:new Uint8Array(32).fill(7)});
+    const request=command=>mutation.mutate({token:'synthetic',roomId:room,conversationId:g,expectedPersonId:p,command});
+    const input=text=>({body:text,refs:[],attachmentIds:[],replyTo:null});
+    await reset();const sent=await request({type:'send',requestId:'q_'+'a'.repeat(32),input:input('Formal message')});assert.equal(sent.status,'sent',JSON.stringify(sent));
+    const row=root+'/messages/'+g+'/'+sent.id;assert.equal((await get(at(b,row))).val().body,'Formal message');
+    assert.equal((await request({type:'edit',messageId:sent.id,expectedRevision:1,input:input('Corrected')})).status,'ok');await saved(row);assert.equal(stored.body,'Corrected');
+    assert.equal((await request({type:'remove',messageId:sent.id,expectedRevision:2})).status,'ok');await saved(row);assert.equal(stored.body,undefined);assert.ok(stored.deletedAt>0);
+    // Approval is withdrawn after the service's own check, right before its commit.
+    beforeCommit=()=>patch(board+'/alice/approved',false);
+    assert.equal((await request({type:'send',requestId:'q_'+'b'.repeat(32),input:input('Must not be stored')})).status,'forbidden');
+    await saved(root+'/messages/'+g+'/msg_'+p+'_q_'+'b'.repeat(32));assert.equal(stored,null);
+    beforeCommit=async()=>{};await reset();
+    const conversations=createFirebaseMessagingConversationService({auth,database,withActorDatabase}),own='self_'+p;
+    const open=()=>conversations.execute({token:'synthetic',roomId:room,conversationId:own,expectedPersonId:p,command:{type:'openSelf'}});
+    const opened=await open();assert.equal(opened.status,'ok',JSON.stringify(opened));await saved(root+'/control/'+own);assert.equal(stored.kind,'self');
+    await patch(root+'/control/'+own,null);beforeCommit=()=>patch(board+'/alice/displayName','Other');
+    assert.equal((await open()).status,'forbidden');await saved(root+'/control/'+own);assert.equal(stored,null);
+   });
   });
  }finally{await env.cleanup();}
 });

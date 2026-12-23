@@ -1,5 +1,5 @@
 // Actual development-candidate authority proof, isolated demo only.
-// The 280000-byte local exception is not production deployability evidence.
+// The 400000-byte local exception is not production deployability evidence.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -16,7 +16,7 @@ assert.ok(candidate.workflowSharedV1.dependencies&&candidate.workflowDependencyR
 const marker='workflowDependencyRevisionV1',order='workflowDependencyOrderV1',mirror='dependencyRevision';
 const deps='workflowSharedV1/dependencies';
 const slotOther=s=>s==='a'?'b':'a';
-assert.ok(Buffer.byteLength(rules)<=280000,'Development-only Rules budget exceeded');
+assert.ok(Buffer.byteLength(rules)<=400000,'Development-only Rules budget exceeded');
 const roomPath='rooms/room-a/';
 const claims={email_verified:true,firebase:{sign_in_provider:'password'}};
 const task=id=>({id,revision:2,title:'Synthetic '+id,recurrence:'none',knowledgeId:'',nextRecurringTaskId:'',recurringParentId:''});

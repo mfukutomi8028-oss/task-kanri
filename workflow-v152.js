@@ -109,7 +109,9 @@
     log:(...args)=>console.warn(...args)
   });
   async function writeInboxEvent(recipient,eventId,event){
-    if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};
+    if(!scopeCurrent())return {ok:false,error:'write-not-available'};
+    // An account may create notices only in its own inbox, never for a colleague.
+    if(formal)return recipient===currentUser()?Base.writeScopedPersonal('inbox-event',eventId,event,recipient,null,{silent:true}):{ok:false,error:'recipient-derived'};
     return inboxEventPersistence.write(recipient,eventId,event);
   }
   // The v152 sidecar stays the sole inbox cache, subscription and bulk reader.

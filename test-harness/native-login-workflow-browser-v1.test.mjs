@@ -194,6 +194,24 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
    assert.deepEqual((await ownFlow()).inbox.notice,inboxEvent);
    await drawer.locator('button[data-close-inbox-v153]').click();
    console.log('Classic visible inbox read state persisted');
+   // A colleague's change arrives through the existing task subscription. This
+   // viewer alone derives and stores the notices; no colleague writes here.
+   const notices=async()=>Object.entries((await ownFlow()).inbox).filter(([id])=>id!=='notice').map(([id,e])=>[id,e.actor,e.body,e.readAt>0]).sort();
+   const colleagueChange=async patch=>{initial.tasks[peer]={...initial.tasks[peer],...patch,revision:initial.tasks[peer].revision+1};await db.ref(room+'/tasks/'+peer).set(initial.tasks[peer]);};
+   const at=Date.now(),statusRow={id:'h-status',author:'Other',text:'状態を「未着手」から「対応中」へ変更しました。',createdAt:at},commentRow={id:'c-other',author:'Other',type:'作業メモ',text:'@'+name+' 確認をお願いします',createdAt:at+1};
+   await colleagueChange({status:'対応中',updatedAt:at,history:[statusRow],comments:[commentRow]});
+   const first=[['mention_'+peer+'_c-other_'+name,'Other','Other：'+commentRow.text,false],['status_'+peer+'_h-status','Other','未着手 → 対応中｜Synthetic '+peer,false]];
+   await expect.poll(notices,{timeout:15000}).toEqual(first);
+   await page.locator('#todayView [data-open-personal-inbox-v153]').click();
+   await drawer.locator('[data-inbox-read-v153="'+first[0][0]+'"]').click();
+   await expect.poll(notices,{timeout:15000}).toEqual([[...first[0].slice(0,3),true],first[1]]);
+   await drawer.locator('[data-inbox-read-v153="'+first[1][0]+'"]').click();
+   const bothRead=first.map(row=>[...row.slice(0,3),true]);await expect.poll(notices,{timeout:15000}).toEqual(bothRead);
+   await drawer.locator('button[data-close-inbox-v153]').click();
+   // An unrelated later change must not recreate or reopen a read notice.
+   await colleagueChange({priority:'高'});await page.waitForTimeout(1500);assert.deepEqual(await notices(),bothRead);
+   await assertIsolated();
+   console.log('Own notices were derived once from a colleague change and kept their read state');
    // Classic ToDo.
    await page.evaluate(()=>document.querySelector('.nav-item[data-layout="todos"]')?.click());
    const todoForm=page.locator('#todoView [data-todo-form]');
@@ -246,8 +264,14 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
    await expect(page.locator('#originTaskSort')).toHaveValue('priority');
    const restored=await page.evaluate(id=>({note:window.WorkBoardWorkflowV152.reminderFor(id)?.note,unread:window.WorkBoardWorkflowV152.unreadCount(),statuses:window.WorkBoardPaletteBridge.readSnapshot().statuses}),childId);
    assert.equal(restored.note,'Origin note');assert.equal(restored.unread,0);
-   // Completing the task elsewhere clears this user's own reminder automatically.
    assert.deepEqual(await ownRead(),saved,'Reloading must not rewrite personal records');
+   // A change made while this user is away is announced on return, exactly once.
+   await page.goto('about:blank');
+   await colleagueChange({comments:[commentRow,{id:'c-away',author:'Other',type:'作業メモ',text:'不在中の連絡',createdAt:Date.now()}]});
+   await page.goto(server.url);await waitReady();
+   await expect.poll(notices,{timeout:15000}).toEqual([['comment_'+peer+'_c-away_'+name,'Other','Other：不在中の連絡',false],...bothRead]);
+   console.log('A change made while away was announced on return');
+   // Completing the task elsewhere clears this user's own reminder automatically.
    await db.ref(room+'/tasks/'+childId).update({status:'完了',completedAt:Date.now()});
    await expect.poll(async()=>(await ownFlow()).reminders??null,{timeout:15000}).toBe(null);
    assert.deepEqual((await db.ref(privatePath+'/other-uid').get()).val(),colleague);
