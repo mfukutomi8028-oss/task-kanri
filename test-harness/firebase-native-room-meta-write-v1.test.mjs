@@ -29,7 +29,7 @@ test('native shared room-name write contract with revision pairs and role isolat
       rooms:{'room-a':{meta:{sharedV1:seed,statusesByUser:{Bob:['Private']}},tasks:{t1:{title:'Keep'}}},'room-b':{meta:{sharedV1:seed}}},
       boardPrivateV1:{'room-a':{alice:{statusSettings:{statuses:['Private'],revision:1,updatedAt:10}}}}
     }));
-    const readShared=()=>privileged(async db=>(await get(ref(db,shared))).val());
+    const readShared=async()=>{let value;await privileged(async db=>{value=(await get(ref(db,shared))).val();});return value;};
     await t.test('only verified approved room admin may advance the complete revision pair',async()=>{
       await restore();
       for(const ctx of denied)await assertFails(update(at(ctx,shared),first));

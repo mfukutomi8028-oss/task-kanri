@@ -86,9 +86,9 @@
     notify:(...args)=>Base.notify(...args),
     log:(...args)=>console.warn(...args)
   });
-  async function writeReminder(taskId,item,user=currentUser(),expectedReminder){
+  async function writeReminder(taskId,item,user=currentUser(),expectedReminder,options){
     if(!scopeCurrent())return {ok:false,error:'write-not-available'};
-    if(formal)return Base.writeScopedPersonal('reminder',taskId,item,user,expectedReminder);
+    if(formal)return Base.writeScopedPersonal('reminder',taskId,item,user,expectedReminder,options);
     return reminderPersistence.write(taskId, item, userKey(user), expectedReminder, arguments.length >= 4);
   }
   Base.writeReminder=writeReminder;

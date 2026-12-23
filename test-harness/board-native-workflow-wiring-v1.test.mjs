@@ -11,8 +11,8 @@ function extract(source,name){
   const e=source.slice(m.index+1).search(/\n  (?:(?:async )?function |const |let |load\(\)|Base\.writeReminder|window\.|Object\.defineProperties)/);
   return source.slice(m.index,e<0?source.length:m.index+1+e).trimEnd();
 }
-const coreNames=['scopeCurrent','currentUser','userKey','reminderFor','remindersFor','applyScopedWorkflowSnapshot','readScopedV152','initFirebase','ensureRemote','dependencyState','dependencyStateReady','emit','load','stageSavedView'];
-const sideNames=['scopeCurrent','initRemote','ensureRemote','inboxFor','currentUser','users','emit','load','writeReminder','writeInboxEvent','markInboxRead','markAllInboxRead','archiveTask','unarchiveTask','markDuplicate'];
+const coreNames=['retireScopedWorkflow','scopeCurrent','currentUser','userKey','reminderFor','remindersFor','applyScopedWorkflowSnapshot','readScopedV152','initFirebase','ensureRemote','dependencyState','dependencyStateReady','emit','load','stageSavedView','writeScopedShared','writeScopedPersonal'];
+const sideNames=['retireScopedSidecar','scopeCurrent','initRemote','ensureRemote','inboxFor','currentUser','users','emit','load','writeReminder','writeInboxEvent','markInboxRead','markAllInboxRead','archiveTask','unarchiveTask','markDuplicate'];
 const coreCode=coreNames.map(n=>extract(coreSource,n)).join('\n').replaceAll('await import(','await loadModule(');
 const sideCode=sideNames.map(n=>extract(sideSource,n)).join('\n');
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -29,11 +29,11 @@ function fixture({formal=true,config=true}={}){
   const customEvent=class{constructor(type){this.type=type;}};
   const normalizeCore=value=>({dependencies:value.dependencies||{},relations:value.relations||{},savedViews:value.savedViews||{},reminders:value.reminders||{}});
   const normalizeSide=value=>({inbox:value.inbox||{},archives:value.archives||{},duplicates:value.duplicates||{}});
-  const common={formal,formalStore:formal?store:undefined,accountScope:formal?scope:null,window:win,ROOM_ID:'room-a',boardStorage:()=>win.WorkBoardStorageV1||store,CustomEvent:customEvent,safeJson:(v,f)=>{try{return JSON.parse(v)}catch{return f;}},console:{warn:()=>{}},remote:null,remoteState:'loading',initPromise:null};
-  const core=vm.createContext({...common,scopedReader:null,workflow:normalizeCore({}),normalize:normalizeCore,cacheKey:'core-cache',persist:()=>persisted.push('core'),sanitize:v=>String(v||'default'),normalizeSavedViewValue:v=>v,hasRemoteConfig:()=>config,
+  const common={formal,formalStore:formal?store:undefined,accountScope:formal?scope:null,window:win,ROOM_ID:'room-a',boardStorage:()=>win.WorkBoardStorageV1||store,CustomEvent:customEvent,safeJson:(v,f)=>{try{return JSON.parse(v)}catch{return f;}},console:{warn:()=>{}},remote:null,remoteState:'loading',initPromise:null,scopedRetired:false,stopScopedSync:null,document:{getElementById:()=>null}};
+  const core=vm.createContext({...common,scopedReader:null,notify:()=>{},workflow:normalizeCore({}),normalize:normalizeCore,cacheKey:'core-cache',persist:()=>persisted.push('core'),sanitize:v=>String(v||'default'),normalizeSavedViewValue:v=>v,hasRemoteConfig:()=>config,
     loadModule:async path=>path.includes('connection')?{connectBoardFirebaseV1:async()=>({db:{},sdk})}:{createScopedWorkflowReader}});
   vm.runInContext(coreCode,core);core.load();
-  const Base={ensureRemote:core.ensureRemote,dependencyState:core.dependencyState,currentUser:core.currentUser,userKey:core.userKey,scopeCurrent:core.scopeCurrent,readScopedV152:core.readScopedV152};
+  const Base={ensureRemote:core.ensureRemote,dependencyState:core.dependencyState,currentUser:core.currentUser,userKey:core.userKey,scopeCurrent:core.scopeCurrent,readScopedV152:core.readScopedV152,writeScopedShared:core.writeScopedShared,writeScopedPersonal:core.writeScopedPersonal};
   const adapter={write:async()=>{writes.push('legacy');return {ok:true};},archive:async()=>{writes.push('legacy');return {ok:true};},restore:async()=>{writes.push('legacy');return {ok:true};}};
   const side=vm.createContext({...common,Base,data:normalizeSide({}),normalize:normalizeSide,cacheKey:'side-cache',persist:()=>persisted.push('side'),userKey:core.userKey,normalizeReadAt:v=>Number(v||0),reminderPersistence:adapter,inboxEventPersistence:adapter,inboxReadPersistence:adapter,archivePersistence:adapter,duplicateMetadata:adapter});
   vm.runInContext(sideCode,side);side.load();
@@ -50,7 +50,7 @@ test('formal denied/missing configuration cannot recover mixed cache or enable l
   const f=fixture({config:false});assert.deepEqual(plain(f.core.workflow.reminders),{});assert.deepEqual(plain(f.side.data.inbox),{});await f.start();assert.equal(f.core.dependencyState(),'error');assert.equal(f.side.remoteState,'error');assert.equal(f.core.dependencyStateReady(),false);assert.equal(f.subs.size,0);
 });
 test('formal writer entry points are closed without optimistic local/cache writes or legacy network adapters',async()=>{
-  const f=fixture();await f.start();const before=f.persisted.length;assert.equal(f.core.stageSavedView('origin-alice-uid',{taskLayout:'list'}),false);
+  const f=fixture();await f.start();f.emit(sharedPath,{});f.emit(ownPath,{inbox:{i1:{taskId:'t1',readAt:0}}});const before=f.persisted.length;assert.equal(f.core.stageSavedView('origin-alice-uid',{taskLayout:'list'}),false);
   for(const result of [await f.side.writeReminder('t1',{at:10}),await f.side.writeInboxEvent('Bob','i1',{}),await f.side.markInboxRead('i1'),await f.side.markAllInboxRead(),await f.side.archiveTask('t1'),await f.side.unarchiveTask('t1'),await f.side.markDuplicate('t1','t2')])assert.equal(result.ok,false);
   assert.equal(f.persisted.length,before);assert.deepEqual(f.writes,[]);
 });
@@ -59,4 +59,18 @@ test('permission error clears personal data and retirement blocks late callbacks
 });
 test('unsigned board retains original two subscriptions, display label keys and legacy writer',async()=>{
   const f=fixture({formal:false});await f.start();assert.deepEqual([...f.subs.keys()],[oldCore,oldSide]);assert.equal(f.core.userKey(),'Alice');assert.equal((await f.side.writeReminder('t1',{at:10})).ok,true);assert.deepEqual(f.writes,['legacy']);
+});
+test('personal refusals stay visible unless the caller explains the exact refusal itself',async()=>{
+  for(const [kind,args,result,shown] of [
+    ['reminder',['t1',null,'Alice',null],{ok:false,error:'permission-denied'},1],
+    ['reminder',['t1',null,'Alice',null,{silent:true}],{ok:false,error:'permission-denied'},0],
+    ['saved-view',[{},'Alice',null,{silentConflict:true}],{ok:false,conflict:true},0],
+    ['saved-view',[{},'Alice',null,{silentConflict:true}],{ok:false,error:'permission-denied'},1]]){
+    const f=fixture(),received=[],shownMessages=[];await f.start();
+    const command=async(...values)=>{received.push(values);return result;};
+    f.core.scopedReader={writeReminder:command,writeSavedView:command,dispose:()=>{}};f.core.notify=message=>shownMessages.push(message);
+    assert.deepEqual(plain(await f.core.writeScopedPersonal(kind,...args)),result);
+    assert.equal(received[0].length,kind==='saved-view'?3:4,'Presentation options never reach the database command');
+    assert.equal(shownMessages.length,shown);
+  }
 });

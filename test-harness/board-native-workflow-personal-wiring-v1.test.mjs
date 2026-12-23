@@ -21,7 +21,7 @@ function fixture(formal=true){
   return {calls,legacy,ctx,retire:()=>{active=false;}};
 }
 test('formal reminder and read operations route through the exact scoped command',async()=>{
-  const f=fixture();const draft={at:2000,note:'New'};assert.equal((await f.ctx.writeReminder('task-a',draft,'Alice',null)).ok,true);assert.equal((await f.ctx.markInboxRead('a',true,'Alice',0)).ok,true);assert.deepEqual(f.calls,[['reminder','task-a',draft,'Alice',null],['inbox-read','a',true,'Alice',0]]);assert.deepEqual(f.legacy,[]);
+  const f=fixture();const draft={at:2000,note:'New'};assert.equal((await f.ctx.writeReminder('task-a',draft,'Alice',null)).ok,true);assert.equal((await f.ctx.markInboxRead('a',true,'Alice',0)).ok,true);assert.deepEqual(f.calls,[['reminder','task-a',draft,'Alice',null,null],['inbox-read','a',true,'Alice',0]]);assert.deepEqual(f.legacy,[]);
 });
 test('bulk read uses only current user and existing unread IDs',async()=>{
   const f=fixture();assert.equal((await f.ctx.markAllInboxRead('Bob')).ok,false);assert.equal(f.calls.length,0);const result=await f.ctx.markAllInboxRead();assert.equal(result.ok,true);assert.equal(result.count,2);assert.deepEqual(f.calls,[['inbox-read','a',true,'Alice',0],['inbox-read','c',true,'Alice',0]]);

@@ -13,7 +13,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false,duplicateScoped=false,mergeOnly=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false,duplicateScoped=false,mergeOnly=false,personalOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -115,7 +115,11 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
    // The source is related to a live recurring occurrence, which must survive.
    for(const [a,b] of [[source,childId],[childId,source]])(initial.workflowSharedV1.relations[a]??={})[b]=true;
   }
-  await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:initial});seeded=true;
+  // Personal records must work for the least-privileged approved role.
+  const own=privatePath+'/'+uid,inboxEvent={taskId:peer,type:'assign',title:'Synthetic notice',body:'Synthetic body',actor:'Other',createdAt:Date.now()-60000,readAt:0};
+  const colleague={workflowV1:{reminders:{[peer]:{at:1000,note:'Other user',updatedAt:10}}}};
+  await db.ref().update({[access]:{[uid]:{approved:true,role:personalOnly?'viewer':'editor',displayName:name}},[room]:initial,
+   ...(personalOnly?{[privatePath]:{[uid]:{workflowV1:{inbox:{notice:inboxEvent}}},'other-uid':colleague}}:{})});seeded=true;
   await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'});
@@ -153,6 +157,104 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(personalOnly){
+   const ownRead=async()=>(await db.ref(own).get()).val()??{};
+   const ownFlow=async()=>(await ownRead()).workflowV1??{};
+   const openDetail=id=>page.locator('tr[data-task-id="'+id+'"]:visible').first().press('Enter');
+   const waitReady=()=>page.waitForFunction(uid=>window.WorkBoardStorageV1?.readScope()?.uid===uid&&window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true&&window.WorkBoardPaletteBridge?.readSnapshot()?.connectionMode==='remote-online'&&window.WorkBoardWorkflowV152?.dependencyStateReady(),uid,{timeout:60000});
+   // Nothing outside the signed-in user's own subtree may ever change.
+   const assertIsolated=async()=>{
+    assert.deepEqual(await roomRead(),initial,'Shared room records must stay unchanged');
+    assert.deepEqual((await db.ref(privatePath+'/other-uid').get()).val(),colleague,'Another user\'s records must stay unchanged');
+   };
+   // Classic reminder: create, then clear.
+   await openDetail(childId);
+   await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+   const reminder=page.locator('#detailBody .workflow-reminder-v152');
+   await expect(reminder).toBeVisible();
+   await reminder.locator('[data-reminder-at-v152]').fill(dateAt(1)+'T10:30');
+   await reminder.locator('[data-reminder-note-v152]').fill('Classic note');
+   await reminder.locator('[data-save-reminder-v152]').click();
+   await expect.poll(async()=>(await ownFlow()).reminders?.[childId]?.note,{timeout:15000}).toBe('Classic note');
+   assert.equal((await ownFlow()).reminders[childId].at,Date.parse(dateAt(1)+'T10:30:00+09:00'));
+   await reminder.locator('[data-clear-reminder-v152]').click();
+   await expect.poll(async()=>(await ownFlow()).reminders??null,{timeout:15000}).toBe(null);
+   await assertIsolated();
+   console.log('Classic visible reminder create/clear persisted for the viewer only');
+   // Classic inbox: read, then unread.
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="today"]')?.click());
+   await page.locator('#todayView [data-open-personal-inbox-v153]').click();
+   const drawer=page.locator('.workflow-inbox-shell-v153');await expect(drawer).toBeVisible();
+   await drawer.locator('[data-inbox-filter-v153="all"]').click();
+   for(const read of [true,false]){
+    await drawer.locator('[data-inbox-read-v153="notice"]').click();
+    await expect.poll(async()=>(await ownFlow()).inbox.notice.readAt>0,{timeout:15000}).toBe(read);
+    await expect(drawer.locator('.workflow-inbox-item-v152')).toHaveClass(read?/is-read/:/is-unread/);
+   }
+   assert.deepEqual((await ownFlow()).inbox.notice,inboxEvent);
+   await drawer.locator('button[data-close-inbox-v153]').click();
+   console.log('Classic visible inbox read state persisted');
+   // Classic ToDo.
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="todos"]')?.click());
+   const todoForm=page.locator('#todoView [data-todo-form]');
+   await todoForm.locator('input').first().fill('Synthetic own todo');await todoForm.locator('button[type="submit"]').click();
+   await expect.poll(async()=>Object.values((await ownRead()).todos??{}).map(t=>[t.text,t.owner,t.revision]),{timeout:15000}).toEqual([['Synthetic own todo',name,1]]);
+   await page.evaluate(()=>document.querySelector('.nav-item[data-layout="tasks"]')?.click());
+   // Classic personal status list.
+   await page.locator('[data-task-layout="board"]').press('Enter');
+   await page.locator('#boardView [data-add-status]').click({timeout:10000});
+   await page.locator('#newStatusName').fill('返信待ち');
+   await page.locator('#statusManageDialog button[type="submit"]').click();
+   await expect.poll(async()=>(await ownRead()).statusSettings?.statuses?.includes('返信待ち'),{timeout:15000}).toBe(true);
+   await page.locator('#closeStatusManage').click();
+   await assertIsolated();
+   console.log('Classic visible personal status saved');
+   // The personal gate must not open any shared command for a viewer.
+   assert.deepEqual(await page.evaluate(async([id,other])=>{
+    const w=window.WorkBoardWorkflowV152;
+    return [await w.writeDependencies(id,[other],[]),await w.writeRelations(id,[other],[]),await w.archiveTask(other)].map(r=>r.error);
+   },[childId,peer]),Array(3).fill('write-not-available'));
+   await assertIsolated();
+   // Origin reminder, inbox and task view.
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   await page.locator('#originInboxButton').click();
+   const row=page.locator('[data-inbox-id="notice"]');
+   await row.locator('[data-action="origin-inbox-read"]').click();
+   await expect.poll(async()=>(await ownFlow()).inbox.notice.readAt>0,{timeout:15000}).toBe(true);
+   await page.keyboard.press('Escape');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await page.locator('#groupSelect').selectOption('assignee');
+   await page.locator('#originTaskSort').selectOption('priority');
+   await expect.poll(async()=>{const v=(await ownFlow()).savedView;return [v?.taskGrouping,v?.columnSort?.key];},{timeout:15000}).toEqual(['assignee','priority']);
+   await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="'+childId+'"]').click();
+   const workflow=page.locator('#originWorkflow');await workflow.locator('summary').click();
+   const section=workflow.locator('[data-origin-workflow-kind="reminder"]');
+   await section.locator('[name="reminderAt"]').fill(dateAt(2)+'T09:15');
+   await section.locator('[name="reminderNote"]').fill('Origin note');
+   await section.locator('[data-action="workflow-reminder"]').click();
+   await expect.poll(async()=>(await ownFlow()).reminders?.[childId]?.note,{timeout:15000}).toBe('Origin note');
+   await assertIsolated();
+   const saved=await ownRead();
+   console.log('Origin visible reminder, inbox and task view persisted');
+   // A reload must restore the stored choices and must not write anything.
+   await page.reload();await waitReady();await waitVisible('#originSettingsToggle');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await expect(page.locator('#groupSelect')).toHaveValue('assignee');
+   await expect(page.locator('#originTaskSort')).toHaveValue('priority');
+   const restored=await page.evaluate(id=>({note:window.WorkBoardWorkflowV152.reminderFor(id)?.note,unread:window.WorkBoardWorkflowV152.unreadCount(),statuses:window.WorkBoardPaletteBridge.readSnapshot().statuses}),childId);
+   assert.equal(restored.note,'Origin note');assert.equal(restored.unread,0);
+   // Completing the task elsewhere clears this user's own reminder automatically.
+   assert.deepEqual(await ownRead(),saved,'Reloading must not rewrite personal records');
+   await db.ref(room+'/tasks/'+childId).update({status:'完了',completedAt:Date.now()});
+   await expect.poll(async()=>(await ownFlow()).reminders??null,{timeout:15000}).toBe(null);
+   assert.deepEqual((await db.ref(privatePath+'/other-uid').get()).val(),colleague);
+   assert.deepEqual(unexpected,[]);
+   console.log('Reload restored personal choices; completion cleared only the own reminder');
+   return;
+  }
   if(mergeOnly){
    globalThis.window??={};await import('../workspace-duplicate-atomic-v544.js');
    const buildMergedRecords=globalThis.window.WorkBoardDuplicateAtomicV544.buildMergedRecords,dialogs=[];
@@ -446,3 +548,5 @@ test('formal archive scoped authority allows visible mode changes with unrelated
 test('formal duplicate scoped authority uses Classic and Origin merge controls and preserves recurring history',{timeout:180000},()=>runWorkflowIntegration({mergeOnly:true}));
 test('formal duplicate scoped authority allows visible series deletion with an unrelated merge present',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true,dependencyScoped:true,duplicateScoped:true}));
 test('formal duplicate scoped authority allows visible mode changes with an unrelated merge present',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true,duplicateScoped:true}));
+// Viewer role: UID-owned records only; shared records and other users stay byte-identical.
+test('formal personal settings persist through visible Classic and Origin controls for a viewer',{timeout:180000},()=>runWorkflowIntegration({personalOnly:true}));

@@ -14489,14 +14489,19 @@ window.WorkBoardJournalNavigation = Object.freeze({
   }
 });
 
+// Sidecar write readiness only; actual authorization remains in Firebase Rules.
+// No snapshot cloning, new Auth observer, or network call. UID-owned records are
+// writable by every approved role, including viewers; shared records are not.
+function canWritePersonalFeature(scope, database) {
+  return Boolean(accountScope && scope === accountScope && boardScopeCurrent()
+    && database && database === state.db && state.connectionMode === 'remote-online'
+    && state.collectionState.formalWrites === 'ready');
+}
 window.WorkBoardPaletteBridge = Object.freeze({
   readSnapshot: paletteNextSnapshot,
-  // Sidecar write readiness only; actual authorization remains in Firebase Rules.
-  // No snapshot cloning, new Auth observer, or network call.
+  canWritePersonalFeature,
   canWriteSharedFeature(scope, database) {
-    return Boolean(accountScope && scope === accountScope && boardScopeCurrent()
-      && database && database === state.db && state.connectionMode === 'remote-online'
-      && state.collectionState.formalWrites === 'ready' && ['admin', 'editor'].includes(accountScope.role));
+    return canWritePersonalFeature(scope, database) && ['admin', 'editor'].includes(accountScope.role);
   },
   // Messaging uses the already initialized Firebase app; the legacy board does
   // not import Auth or create an anonymous user during its ordinary startup.

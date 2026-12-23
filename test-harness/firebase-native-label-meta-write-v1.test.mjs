@@ -20,7 +20,7 @@ test('stable label records enforce role, identity, deletion and revision boundar
     const who=(uid,claims={})=>env.authenticatedContext(uid,{email_verified:true,firebase:{sign_in_provider:'password'},...claims});
     const alice=who('alice'),chief=who('chief');
     const at=(ctx,p=path)=>ref(ctx.database(),p);
-    const read=()=>privileged(async db=>(await get(ref(db,path))).val());
+    const read=async()=>{let value;await privileged(async db=>{value=(await get(ref(db,path))).val();});return value;};
     const restore=()=>privileged(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),bob:member('Bob','viewer'),chief:member('Chief','admin'),revoked:member('Revoked','admin',false)},'room-b':{chief:member('Chief','viewer')}},rooms:{'room-a':{meta:{sharedV1:seed,statusesByUser:{Bob:['private']}}},'room-b':{meta:{sharedV1:seed}}}}));
     const addCat={...cat,'categories/n_web%252fhp':{name:'Web%2FHP',position:2},'categories/n_pc/position':1,'categories/n_web%2Fhp/position':0};
     const addUser={...roster,'users/n_10':{name:'10',position:3},'userColors/n_10':{name:'10',color:'#abc'}};

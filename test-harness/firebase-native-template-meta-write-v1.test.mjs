@@ -21,7 +21,7 @@ test('stable template records use scoped role and revision checks',{timeout:1200
     const who=(uid,claims={})=>env.authenticatedContext(uid,{email_verified:true,firebase:{sign_in_provider:'password'},...claims});
     const alice=who('alice'),chief=who('chief');
     const at=(ctx,p=path)=>ref(ctx.database(),p);
-    const read=()=>privileged(async db=>(await get(ref(db,path))).val());
+    const read=async()=>{let value;await privileged(async db=>{value=(await get(ref(db,path))).val();});return value;};
     const restore=()=>privileged(db=>set(ref(db),{boardAccessV1:{'room-a':{alice:member('Alice','editor'),bob:member('Bob','viewer'),chief:member('Chief','admin'),revoked:member('Revoked','editor',false)},'room-b':{alice:member('Alice','viewer')}},rooms:{'room-a':{meta:{sharedV1:seed,statusesByUser:{Bob:['private']}}},'room-b':{meta:{sharedV1:seed}}}}));
     await t.test('only approved editor or admin can create, edit and remove a template with revision pair',async()=>{
       await restore();

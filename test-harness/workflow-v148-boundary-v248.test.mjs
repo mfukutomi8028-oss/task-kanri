@@ -193,7 +193,7 @@ test('Ver.245 product: reminder UI passes the rendered reminder as the expected 
     'detail save must compare against the reminder rendered into the form');
   assert.match(ui, /clearOne\(id,e\.currentTarget,item\)/,
     'detail clear must compare against the reminder rendered into the form');
-  assert.match(ui, /clearOne\(id,null,item\)/,
+  assert.match(ui, /clearOne\(id,null,item,\{silent:true\}\)/,
     'completed-task cleanup must retain the item it inspected as its expected base');
   assert.match(ui, /items\.find\(x=>x\.id===id\)\?\.item\|\|null/,
     'Today acknowledgement must retain the rendered reminder as its expected base');

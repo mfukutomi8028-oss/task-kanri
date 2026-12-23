@@ -82,14 +82,15 @@
       if(formal){
         const {createScopedWorkflowReader}=await import('./board-workflow-scope-v1.mjs');
         if(!scopeCurrent())return null;
-        // Only the proven shared dependency/relation/archive/merge commands are enabled in the isolated demo.
+        // The proven shared commands and the UID-owned personal commands are enabled only in the isolated demo.
         // The bridge checks the same bound account, database and online state;
-        // all other formal workflow writes keep their default disabled gate.
+        // inbox event creation has no scoped command and stays disabled.
+        const isolatedDemo=()=>window.WORK_BOARD_TEST?.emulator===true;
+        const canWritePersonal=()=>isolatedDemo()&&window.WorkBoardPaletteBridge?.canWritePersonalFeature?.(accountScope,db)===true;
+        const canWriteShared=()=>isolatedDemo()&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true;
         scopedReader=createScopedWorkflowReader({scope:accountScope,readScope:()=>scopeCurrent()?accountScope:null,db,sdk:d,onChange:applyScopedWorkflowSnapshot,
-          canWriteDependencies:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
-          canWriteRelations:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
-          canWriteArchives:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
-          canWriteDuplicates:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
+          canWrite:canWritePersonal,canWriteDependencies:canWriteShared,canWriteRelations:canWriteShared,
+          canWriteArchives:canWriteShared,canWriteDuplicates:canWriteShared,
           // One canonical merged-record builder is shared with the legacy transaction.
           buildMergedRecords:(...args)=>window.WorkBoardDuplicateAtomicV544.buildMergedRecords(...args),
           readTaskIds:()=>new Set(taskMap().keys()),readTaskRecord:id=>taskMap().get(id)||null});
@@ -125,7 +126,7 @@
     if(!scopeCurrent())return {ok:false,error:'write-not-available'};
     if(formal){
       if(id!=='origin-'+accountScope.uid)return {ok:false,error:'write-not-available'};
-      return writeScopedPersonal('saved-view',view,accountScope.displayName,expectedView);
+      return writeScopedPersonal('saved-view',view,accountScope.displayName,expectedView,arguments[3]);
     }
     const options=arguments[3]||{};
     const key=String(id),previous=normalizeSavedViewValue(workflow.savedViews?.[key]),expected=arguments.length>=3?normalizeSavedViewValue(expectedView):previous,next=normalizeSavedViewValue(view);if(!next)return{ok:false};applySavedViewLocal(key,next);const r=await ensureRemote();if(!r){if(remoteState==='local-only')return{ok:true,localOnly:true};applySavedViewLocal(key,previous);notify('表示形式の共有保存に失敗しました。',true);return{ok:false}}
@@ -158,18 +159,19 @@
     return result;
   }
   // Formal writes reuse the scoped reader's exact leaf transaction command.
-  // canWrite defaults to false; do not activate until the release gate is proven.
+  // A trailing options object only selects which refusals the caller explains itself.
   async function writeScopedPersonal(kind,...args){
     if(!formal||!scopeCurrent()||!scopedReader)return {ok:false,error:'write-not-available'};
     const command=kind==='reminder'?scopedReader.writeReminder:kind==='inbox-read'?scopedReader.markInboxRead:kind==='saved-view'?scopedReader.writeSavedView:null;
     if(!command)return {ok:false,error:'write-not-available'};
-    const result=await command(...args);
+    const arity=kind==='saved-view'?3:4,options=args[arity]||{};
+    const result=await command(...args.slice(0,arity));
     if(!scopeCurrent())return {ok:false,error:'write-not-available'};
-    if(!result.ok)notify(result.conflict?'別の端末で更新されています。最新の内容を確認してください。':'個人設定を保存できませんでした。',true);
+    if(!result.ok&&options.silent!==true&&!(result.conflict&&options.silentConflict===true))notify(result.conflict?'別の端末で更新されています。最新の内容を確認してください。':'個人設定を保存できませんでした。',true);
     return result;
   }
-  async function writeReminder(taskId,item,user=currentUser(),expectedReminder){
-    if(formal)return writeScopedPersonal('reminder',taskId,item,user,expectedReminder);
+  async function writeReminder(taskId,item,user=currentUser(),expectedReminder,options){
+    if(formal)return writeScopedPersonal('reminder',taskId,item,user,expectedReminder,options);
     if(formal||!scopeCurrent())return {ok:false,error:'write-not-available'};const u=userKey(user),id=String(taskId),next=item&&Number(item.at)>0?{at:Number(item.at),note:String(item.note||'').slice(0,240),updatedAt:Date.now()}:null;workflow.reminders[u]||={};if(next)workflow.reminders[u][id]=next;else delete workflow.reminders[u][id];if(!Object.keys(workflow.reminders[u]).length)delete workflow.reminders[u];emit();const r=await ensureRemote();if(!r){if(remoteState==='local-only')return{ok:true,localOnly:true};notify('リマインダーを共同データへ保存できませんでした。',true);return{ok:false}}try{const target=r.ref(r.db,`rooms/${ROOM_ID}/workflowV148/reminders/${u}/${id}`);const tx=await r.runTransaction(target,()=>next,{applyLocally:false});if(!tx.committed&&next)throw new Error('aborted');return{ok:true}}catch(e){console.warn(e);notify('リマインダーを保存できませんでした。',true);return{ok:false}}}
   load();
   const api={ROOM_ID,cacheKey,taskKey,get workflow(){return scopeCurrent()?workflow:normalize({})},scopeCurrent,readScopedV152,writeScopedPersonal,writeScopedShared,tasks,taskMap,isCompleted,depIds,activeBlockers,relationIds,reminderFor,remindersFor,currentUser,userKey,notify,writeDependencies,writeSavedView,writeRelations,writeReminder,stageSavedView,safeJson,dependencyState,dependencyStateReady,ensureRemote};

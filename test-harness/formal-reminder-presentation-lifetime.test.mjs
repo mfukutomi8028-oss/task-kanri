@@ -67,3 +67,14 @@ test('unsigned mode preserves existing reminder delivery and wakeup ownership',(
   const x=setup({formal:false});x.retire();assert.equal(x.notices[0].closed,false);
   assert.equal(x.timers.size,1);x.window.dispatchEvent(new Event('focus'));assert.equal(x.frames.size,1);
 });
+test('automatic completed clearing is quiet, stops after a refusal and waits out an unavailable connection',async()=>{
+  for(const [error,expected] of [['permission-denied',1],['write-not-available',3]]){
+    const calls=[],x=setup({completed:true,due:false,write:async(...args)=>{calls.push(args);return {ok:false,error}}});
+    for(let i=0;i<2;i++){
+      await new Promise(setImmediate);x.window.dispatchEvent(new Event('focus'));
+      const [{fn}]=x.frames.values();x.frames.clear();fn();
+    }
+    await new Promise(setImmediate);
+    assert.equal(calls.length,expected,error);assert.equal(calls[0][4].silent,true);assert.deepEqual(x.messages,[]);
+  }
+});
