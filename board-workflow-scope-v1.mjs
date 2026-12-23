@@ -9,6 +9,27 @@ function partition(value,kind){
     (key==='relationRevision'?(!Number.isSafeInteger(item)||item<1||!map(value.relations)||!Object.keys(value.relations).length):!map(item))))throw Error('invalid-workflow-partition');
   return value;
 }
+// This invariant is shared by the relation writer, frozen migration review
+// and deletion planning. A null graph is the canonical empty RTDB value.
+const relationId=value=>safeSegment(value)&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+export function validReciprocalWorkflowRelations(graph,taskExists=()=>true){
+  return graph===null||map(graph)&&Object.keys(graph).length>0&&Object.entries(graph).every(([from,row])=>
+    relationId(from)&&taskExists(from)&&map(row)&&Object.keys(row).length>0&&Object.entries(row).every(([to,flag])=>
+      relationId(to)&&from!==to&&flag===true&&taskExists(to)&&Object.hasOwn(graph,to)&&map(graph[to])&&Object.hasOwn(graph[to],from)&&graph[to][from]===true));
+}
+
+// Return the linked target set only when the complete relation-only graph is
+// safe to inspect. null means block every mutation. The immutable migration
+// witness is read on explicit actions; server Rules independently fence races.
+export function scopedWorkflowMutationTargets(shared,guard,tasks){
+  if(shared===null||map(shared)&&Object.keys(shared).length===0)return new Set();
+  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision'].includes(k)))return null;
+  const graph=shared.relations;
+  if(!map(graph)||!validReciprocalWorkflowRelations(graph,id=>Object.hasOwn(tasks,id)&&tasks[id]?.id===id))return null;
+  if(Object.hasOwn(shared,'relationRevision')&&(!Number.isSafeInteger(shared.relationRevision)||shared.relationRevision<1))return null;
+  return new Set(Object.keys(graph));
+}
+
 export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
@@ -158,16 +179,14 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   // same onValue snapshot as the graph. Do not bind an old cached graph to a
   // newly fetched revision. Only an initial/empty graph needs one marker read;
   // its durable emptiness flag and the server CAS prevent stale writes.
-  const relationId=value=>safeSegment(value)&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
   const markerPath=`rooms/${scope.roomId}/workflowRelationRevisionV1`;
   const validMarker=value=>map(value)&&Object.keys(value).length===5&&integer(value.revision)&&value.revision>0&&relationId(value.taskId)&&relationId(value.peerId)&&value.taskId!==value.peerId&&typeof value.linked==='boolean'&&typeof value.empty==='boolean';
-  const relationGraphValid=graph=>validGraph(graph)&&(graph===null||Object.entries(graph).every(([from,row])=>relationId(from)&&Object.keys(row).every(to=>relationId(to)&&ownRow(graph,to)[from]===true)));
   const relationsAvailable=()=>active()&&canWriteRelations()===true&&read().state==='ready';
   async function writeRelations(id,ids,expected){
     if(!relationsAvailable()||!['editor','admin'].includes(scope.role)||typeof sdk.get!=='function'||typeof sdk.update!=='function')return fail('write-not-available');
     if(!relationId(id)||!idList(ids,id)||!ids.every(relationId))return fail('invalid-workflow-graph');
     const current=values.shared.relations??null,mirror=values.shared.relationRevision??null;
-    if(!relationGraphValid(current))return fail('invalid-workflow-graph');
+    if(!validReciprocalWorkflowRelations(current))return fail('invalid-workflow-graph');
     const previous=Object.keys(ownRow(current,id)),base=expected===undefined?previous:expected;
     if(!idList(base,id)||!base.every(relationId))return fail('invalid-workflow-graph');
     if(!sameList(previous,base))return fail('revision-or-relation-mismatch',true);

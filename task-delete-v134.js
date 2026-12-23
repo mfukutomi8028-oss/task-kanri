@@ -1,3 +1,4 @@
+import { scopedWorkflowMutationTargets } from './board-workflow-scope-v1.mjs';
 import { planFormalRecurringCompletion } from './board-recurring-task-v1.mjs';
 import { verifyHistoricalTaskReferenceIndex, projectRecurringDeleteReferences, sourceSeries } from './task-reference-index-v1.mjs';
 // Ver.134 deletion protocol.  This file has no Firebase or DOM dependency so the
@@ -166,10 +167,14 @@ function scopedDeleteRecordMap(value){
   return scopedDeleteMap(value)&&Object.entries(value).every(([id,record])=>scopedDeleteId(id)&&scopedDeleteMap(record));
 }
 function scopedDeleteProjection(root){
-  if(!scopedDeleteMap(root)||Object.keys(root).length!==scopedDeleteCollections.length
+  // The guard is optional only when there is no shared workflow to protect.
+  // It is a scalar, not a collection; the graph may also have a revision mirror.
+  if(!scopedDeleteMap(root)||Object.keys(root).some(key=>!scopedDeleteCollections.includes(key)&&key!=='workflowRelationGuardV1')
     ||!scopedDeleteCollections.every(key=>scopedDeleteOwn(root,key)
-      &&(root[key]===null||(key==='taskRefsV1Meta'?scopedDeleteMap(root[key]):scopedDeleteRecordMap(root[key])))))return null;
+      &&(root[key]===null||(['taskRefsV1Meta','workflowSharedV1'].includes(key)?scopedDeleteMap(root[key]):scopedDeleteRecordMap(root[key])))))return null;
   const projection=Object.fromEntries(scopedDeleteCollections.map(key=>[key,root[key]??{}]));
+  projection.workflowRelationGuardV1=root.workflowRelationGuardV1??null;
+  projection.workflowMutationTargets=scopedWorkflowMutationTargets(root.workflowSharedV1,root.workflowRelationGuardV1,projection.tasks);
   const meta=projection.taskRefsV1Meta;
   const metaFields=['version','complete','initialTaskCount','initialScheduleCount','initialLinkedSchedules','initialLinkedTaskReferences'];
   if(Object.keys(meta).length!==metaFields.length||!metaFields.every(key=>scopedDeleteOwn(meta,key))
@@ -191,10 +196,10 @@ function scopedDeleteCapture({scope,roomId,id,root}={},series=null){
   if(!scopedDeleteScope(scope,roomId)||!scopedDeleteId(id))return scopedDeleteFail('scope-or-id');
   const shared=series?.shared??scopedDeleteProjection(root);
   if(!shared)return scopedDeleteFail('incomplete-or-invalid-shared-projection');
-  const {tasks,schedules,knowledge,taskStarts,workflowSharedV1,taskRefsV1,taskRefsV1Meta,taskDeletionV1,knowledgeDeletionV1}=shared;
+  const {tasks,schedules,knowledge,taskStarts,workflowMutationTargets,taskRefsV1,taskRefsV1Meta,taskDeletionV1,knowledgeDeletionV1}=shared;
   if(!scopedDeleteOwn(tasks,id))return scopedDeleteFail('missing-task');
   if(scopedDeleteOwn(taskDeletionV1,id))return scopedDeleteFail('task-fenced');
-  if(scopedDeleteMap(workflowSharedV1)&&Object.keys(workflowSharedV1).length)return scopedDeleteFail('workflow-protected');
+  if(workflowMutationTargets===null||workflowMutationTargets.has(id))return scopedDeleteFail('workflow-protected');
   if(!series&&!verifyHistoricalTaskReferenceIndex({tasks,schedules,taskRefsV1,taskDeletionV1}).ok)return scopedDeleteFail('task-reference-index-incomplete');
   const task=tasks[id];
   if(task.id!==id||!scopedDeleteRevision(task.revision))return scopedDeleteFail('invalid-task');

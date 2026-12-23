@@ -13,6 +13,7 @@ function fixture(){
     meta:{users:['Alice','Bob'],categories:['IT'],userColors:{Alice:'#123456'},roomName:'Synthetic room',usersUpdatedAt:99,_revisions:{users:2},statusesByUser:{Alice:['Open','\u5b8c\u4e86'],Bob:['Open','\u5b8c\u4e86']},statuses:['Open','\u5b8c\u4e86'],statusesUpdatedAt:88}
   };
   const targetRoom={
+    workflowRelationGuardV1:true,
     taskRefsV1:{a:{schedules:{s:true}}},
     taskRefsV1Meta:{version:1,complete:true,initialTaskCount:2,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:0},
     taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{a:true,b:true}},
@@ -83,6 +84,7 @@ function exportsFixture(){
  const f=fixture(),after=structuredClone(f.sourceAfter);
  after.meta.sharedV1=structuredClone(f.targetRoom.meta.sharedV1);
  after.workflowSharedV1=structuredClone(f.targetRoom.workflowSharedV1);
+ after.workflowRelationGuardV1=f.targetRoom.workflowRelationGuardV1;
  after.taskRefsV1=structuredClone(f.targetRoom.taskRefsV1);after.taskRefsV1Meta=structuredClone(f.targetRoom.taskRefsV1Meta);after.taskRecurrenceHistoryV1=structuredClone(f.targetRoom.taskRecurrenceHistoryV1);
  return {before:f.sourceBefore,after,privateAfter:f.targetPrivate,mappings:f.mappings};
 }

@@ -65,7 +65,13 @@ async function readScopedRoot({ ref, get, db, roomId }) {
     if (!snapshot || typeof snapshot.val !== 'function') throw new Error('network-or-read-failure');
     return [collection, snapshot.val() ?? null];
   }));
-  return Object.fromEntries(entries);
+  const root=Object.fromEntries(entries);
+  if(isRecord(root.workflowSharedV1)&&Object.keys(root.workflowSharedV1).length){
+    const snapshot=await get(ref(db,'rooms/'+roomId+'/workflowRelationGuardV1'));
+    if(!snapshot||typeof snapshot.val!=='function')throw Error('network-or-read-failure');
+    root.workflowRelationGuardV1=snapshot.val()??null;
+  }
+  return root;
 }
 
 function cloneJson(value) {

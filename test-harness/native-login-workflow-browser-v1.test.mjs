@@ -12,7 +12,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-test('formal relations use visible Classic and Origin controls without changing recurrence history',{timeout:180000},async()=>{
+async function runWorkflowIntegration({deletionOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -56,6 +56,22 @@ test('formal relations use visible Classic and Origin controls without changing 
    taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{[rootId]:true,[childId]:true,[peer]:true,other:true}},
    taskStarts:{[childId]:{date:dateAt(-1),revision:1,updatedAt:10,updatedBy:name}}
   };
+  const originRoot='origin-root',originChild='rec-'+originRoot+'-'+day;
+  if(deletionOnly){
+   for(const [source,id] of [[rootId,originRoot],[childId,originChild]]){
+    const row=structuredClone(initial.tasks[source]);row.id=id;row.title='Synthetic '+id;
+    row.recurrenceRule.seriesId=originRoot;
+    if(source===rootId)row.nextRecurringTaskId=originChild;
+    else{row.recurringParentId=originRoot;row.operationId=originChild;}
+    initial.tasks[id]=row;initial.taskRecurrenceHistoryV1.protected[id]=true;
+   }
+   initial.taskRefsV1[originRoot]={tasks:{[originRoot]:{recurrenceSeriesId:true},[originChild]:{recurringParentId:true,recurrenceSeriesId:true}}};
+   initial.taskRefsV1[originChild]={tasks:{[originRoot]:{nextRecurringTaskId:true}}};
+   initial.taskRefsV1Meta.initialTaskCount+=2;initial.taskRefsV1Meta.initialLinkedTaskReferences+=4;
+   initial.workflowSharedV1={relations:{[peer]:{other:true},other:{[peer]:true}},relationRevision:1};
+   initial.workflowRelationRevisionV1={revision:1,taskId:peer,peerId:'other',linked:true,empty:false};
+   initial.workflowRelationGuardV1=true;
+  }
   await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:initial});seeded=true;
   await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
@@ -94,6 +110,53 @@ test('formal relations use visible Classic and Origin controls without changing 
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(deletionOnly){
+   const assertDeletion=async(before,ids,seriesId='')=>{
+    await expect.poll(async()=>Boolean((await roomRead()).taskDeletionV1?.[ids[0]]),{timeout:15000}).toBe(true);
+    const saved=await roomRead(),expected=structuredClone(before),deletedAt=saved.taskDeletionV1[ids[0]].deletedAt;
+    expected.taskDeletionV1??={};
+    for(const id of ids){
+     expected.taskDeletionV1[id]={actorUid:uid,deletedBy:name,deletedAt,taskRevision:before.tasks[id].revision,
+      startRevision:before.taskStarts?.[id]?.revision??0,knowledgeId:'',knowledgeRevision:0,...(seriesId?{recurrenceSeriesId:seriesId}:{})};
+     delete expected.tasks[id];
+     if(expected.taskStarts)delete expected.taskStarts[id];
+     for(const [target,group] of Object.entries(expected.taskRefsV1)){
+      if(group.tasks){delete group.tasks[id];if(!Object.keys(group.tasks).length)delete group.tasks;}
+      if(!Object.keys(group).length)delete expected.taskRefsV1[target];
+     }
+    }
+    if(expected.taskStarts&&!Object.keys(expected.taskStarts).length)delete expected.taskStarts;
+    assert.deepEqual(saved,expected);
+    await page.waitForFunction(ids=>!window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>ids.includes(t.id)),ids);
+    assert.equal((await db.ref(privatePath).get()).exists(),false);
+   };
+   const beforeClassic=await roomRead();
+   await page.locator('#listView [data-bulk-id="'+childId+'"]:visible').first().check();
+   await page.locator('[data-bulk-action]:visible').first().selectOption('delete');
+   await page.locator('[data-bulk-apply]:visible').first().click();
+   await waitVisible('#recurringDeleteDialog');
+   await page.locator('input[name="recurringDeleteScope"][value="all"]').check();
+   await page.locator('#confirmRecurringDelete').click();
+   await expect(page.locator('#recurringDeleteDialog')).toBeHidden({timeout:30000});
+   await assertDeletion(beforeClassic,[rootId,childId]);
+   console.log('Classic visible whole-series deletion preserved unrelated relations');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="'+originChild+'"]').click();
+   await page.locator('#sheet [data-action="edit"][data-id="'+originChild+'"]').click();
+   await page.locator('#sheet [data-action="delete"][data-id="'+originChild+'"]').click();
+   const section=page.locator('.origin-series-delete');await expect(section).toBeVisible();
+   await section.locator('input[name="deleteScope"][value="following"]').check();
+   const beforeOrigin=await roomRead();
+   await section.locator('[data-action="series-delete-confirm"]').click();
+   await assertDeletion(beforeOrigin,[originChild],originRoot);
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin visible suffix deletion preserved preceding occurrence and unrelated relations');
+   return;
+  }
   await page.locator('tr[data-task-id="'+childId+'"]:visible').first().press('Enter');
   await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
   const classic=page.locator('#detailBody .workflow-relations-v152');
@@ -146,4 +209,6 @@ test('formal relations use visible Classic and Origin controls without changing 
   await rulesEnv?.cleanup();
   await deleteApp(app);
  }
-});
+}
+test('formal relations use visible Classic and Origin controls without changing recurrence history',{timeout:180000},()=>runWorkflowIntegration());
+test('formal scoped recurrence deletion uses visible Classic and Origin controls while preserving unrelated relations',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true}));

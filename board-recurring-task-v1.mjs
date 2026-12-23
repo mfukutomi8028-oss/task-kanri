@@ -2,6 +2,7 @@
 // The existing recurrence engine chooses the next date and builds the two records.
 // Rules must independently authorize every leaf, revision and relationship.
 import {verifyHistoricalTaskReferenceIndex} from './task-reference-index-v1.mjs';
+import {scopedWorkflowMutationTargets} from './board-workflow-scope-v1.mjs';
 
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -139,7 +140,8 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
  if(meta?.version!==1||meta.complete!==true||!['initialTaskCount','initialScheduleCount','initialLinkedSchedules','initialLinkedTaskReferences'].every(k=>integer(meta[k])))return fail('task-reference-index-incomplete');
  const tasks=root.tasks??{},schedules=root.schedules??{},refs=root.taskRefsV1??{},receipts=root.taskDeletionV1??{};
  if(!verifyHistoricalTaskReferenceIndex({tasks,schedules,taskRefsV1:refs,taskDeletionV1:receipts}).ok)return fail('task-reference-index-incomplete');
- if(Object.keys(root.workflowSharedV1??{}).length)return fail('workflow-protected');
+ const relationTargets=scopedWorkflowMutationTargets(root.workflowSharedV1,root.workflowRelationGuardV1,tasks);
+ if(relationTargets===null||relationTargets.has(id))return fail('workflow-protected');
  if(Object.keys(receipts).length>20000||!Object.entries(receipts).every(([key,value])=>safeId(key)&&record(value)))return fail('incomplete-or-invalid-shared-projection');
  const childPrefix='rec-'+id+'-';
  if(own(receipts,id))return fail('series-protected');
@@ -197,7 +199,7 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
 }
 
 // Reuse the existing subscribed task/schedule snapshots. Read the four
-// supporting collections only for an explicit mode change, never on ordinary
+// supporting collections (and the guard if workflow exists) only for an explicit mode change, never on ordinary
 // saves or in the background. Rules check the current proof and exact revisions.
 export async function commitFormalRecurringRootEdit({db,available,firebaseModules,tasks,schedules,scope,roomId,id,expectedRevision,nextTask,startChange,now}={}){
  if(!db||typeof available!=='function'||!available())throw Error('write-not-available');
@@ -214,6 +216,11 @@ export async function commitFormalRecurringRootEdit({db,available,firebaseModule
   return [key,snapshot.val()??null];
  }));
  Object.assign(root,Object.fromEntries(entries));
+ if(record(root.workflowSharedV1)&&Object.keys(root.workflowSharedV1).length){
+  const snapshot=await get(ref(db,prefix+'workflowRelationGuardV1'));
+  if(!snapshot||typeof snapshot.val!=='function')throw Error('network-or-read-failure');
+  root.workflowRelationGuardV1=snapshot.val()??null;
+ }
  if(!available())throw Error('write-not-available');
  const result=planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevision,recurrence:nextTask.recurrence,recurrenceRule:nextTask.recurrenceRule,now,nextTask,startChange});
  if(!result.ok)throw Error(result.error);

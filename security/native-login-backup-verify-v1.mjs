@@ -111,6 +111,7 @@ export function verifyNativeLoginBackupRestore({backup,restored}={}){
   if(!same(backup.room.taskRefsV1,restored.room.taskRefsV1))add('taskRefsMismatch');
   if(!same(backup.room.taskRefsV1Meta,restored.room.taskRefsV1Meta))add('taskRefsMetaMismatch');
   if(!same(backup.room.taskRecurrenceHistoryV1,restored.room.taskRecurrenceHistoryV1))add('taskRecurrenceHistoryMismatch');
+  if(!same(backup.room.workflowRelationGuardV1,restored.room.workflowRelationGuardV1))add('workflowRelationGuardMismatch');
   if(!same(backup.room.workflowRelationRevisionV1,restored.room.workflowRelationRevisionV1))add('workflowRelationRevisionMismatch');
   if(!same(backup.room.workflowSharedV1?.relationRevision,restored.room.workflowSharedV1?.relationRevision))add('workflowRelationMirrorMismatch');
   const users=new Set([...Object.keys(backup.privateData??{}),...Object.keys(restored.privateData??{})]);

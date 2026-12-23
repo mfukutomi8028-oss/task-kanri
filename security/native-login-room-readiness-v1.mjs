@@ -3,6 +3,7 @@
 import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
+import {validReciprocalWorkflowRelations} from '../board-workflow-scope-v1.mjs';
 
 const collections=['tasks','schedules','knowledge','businessMemos','taskStarts','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
 const fences=[['knowledgeDeletionV1','knowledge','knowledgeRevision'],['scheduleDeletionV1','schedules','scheduleRevision'],['memoDeletionV1','businessMemos','memoRevision']];
@@ -64,6 +65,7 @@ function auditWorkflow(input,tasks,add,onReference){
  // A restored or staged room must not pair a stale graph with a newer CAS
  // witness. An initial migrated graph has neither marker nor mirror; an
  // empty versioned graph retains only its historical marker outside shared.
+ if(own(input,'workflowRelationGuardV1')&&input.workflowRelationGuardV1!==true)add('invalidWorkflowRelationGuard');
  const markerPresent=own(input,'workflowRelationRevisionV1'),mirrorPresent=own(shared,'relationRevision');
  if(!markerPresent){
   if(mirrorPresent)add('workflowRelationRevisionMismatch');
@@ -134,7 +136,7 @@ export function planInitialWorkflowTaskRefs(room){
  const invalid=()=>result('INVALID_INPUT');
  if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)||
     (own(room,'tasks')&&!record(room.tasks)))return invalid();
- if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
  const tasks=room.tasks??{},issues={},counts={dependencies:0,relations:0,duplicates:0,referencedTasks:0};
  const add=code=>{issues[code]=(issues[code]??0)+1;};
  for(const [key,row] of Object.entries(tasks))if(!id(key)||!record(row)||row.id!==key)add('invalidWorkflowTaskRecord');
@@ -152,6 +154,36 @@ export function planInitialWorkflowTaskRefs(room){
   [target,sorted(Object.fromEntries(Object.entries(group).map(([kind,refs])=>[kind,sorted(refs)])))])));
  const workflowSharedV1=structuredClone(Object.fromEntries(Object.entries(source).filter(([,rows])=>Object.keys(rows).length)));
  return {...result('CLEAR',counts),workflowSharedV1,workflowTaskRefsV1};
+}
+
+// Certify only the relation invariant needed by the narrow deletion fence.
+// The complete migration review independently checks every shared/private
+// family and exact frozen source/target content. A local plan alone is not
+// permission to set the server-owned marker or perform the cutover.
+export function planInitialWorkflowRelationGuard(room){
+ if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)
+   ||(own(room,'tasks')&&!record(room.tasks))||(own(room,'workflowV148')&&!record(room.workflowV148))||(own(room,'workflowV152')&&!record(room.workflowV152)))return result('INVALID_INPUT');
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ if(Object.keys(room.workflowV148??{}).some(k=>!['dependencies','relations','reminders','savedViews'].includes(k))
+   ||Object.keys(room.workflowV152??{}).some(k=>!['archives','duplicates','inbox'].includes(k)))return result('REVIEW',{}, {unknownLegacyWorkflowCollection:1});
+ const tasks=room.tasks??{},graph=room.workflowV148?.relations;
+ if(Object.entries(tasks).some(([key,row])=>!id(key)||!record(row)||row.id!==key))return result('REVIEW',{}, {invalidWorkflowTaskRecord:1});
+ if(graph!==undefined&&(!record(graph)||Object.keys(graph).length&&!validReciprocalWorkflowRelations(graph,key=>own(tasks,key))))return result('REVIEW',{}, {invalidWorkflowRelationGraph:1});
+ return {...result('CLEAR'),workflowRelationGuardV1:true};
+}
+
+// Compare to the frozen baseline, not only the marker itself. This is an
+// additional check, not a replacement for exact room and private comparison.
+export function verifyInitialWorkflowRelationGuardStage(before,staged){
+ const plan=planInitialWorkflowRelationGuard(before);
+ if(plan.status!=='CLEAR')return result(plan.status,plan.counts,plan.issues);
+ if(!record(staged)||!boundedJson(staged))return result('INVALID_INPUT');
+ const issues={};
+ if(staged.workflowRelationGuardV1!==true)issues.workflowRelationGuardMismatch=1;
+ const expected=before.workflowV148?.relations??{},actual=staged.workflowSharedV1?.relations;
+ if(Object.keys(expected).length?!isDeepStrictEqual(expected,actual):actual!==undefined)issues.workflowRelationGraphMismatch=1;
+ if(!isDeepStrictEqual(before.tasks,staged.tasks))issues.taskContentChanged=1;
+ return result(Object.keys(issues).length?'DIFFERENT':'MATCH',{},issues);
 }
 
 // At initial migration, neither the durable relation operation witness nor

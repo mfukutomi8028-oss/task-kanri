@@ -19,6 +19,7 @@ function fixture(){
  const before={roomId:'room-a',room,privateData:null,access:{uidA:member('Alice'),old:member('Former',false)}};
  const staged=structuredClone(before);
  staged.room.meta.sharedV1={users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}}};
+ staged.room.workflowRelationGuardV1=true;
  staged.room.workflowSharedV1={archives:{t:{archivedAt:20,archivedBy:'Alice',reason:'manual'}}};
  staged.room.taskRefsV1Meta={version:1,complete:true,initialTaskCount:1,initialScheduleCount:0,initialLinkedSchedules:0,initialLinkedTaskReferences:0};
  staged.room.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,protected:{t:true}};
@@ -121,7 +122,7 @@ test('initial cutover prepares the exact local legacy series inventory without m
   const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
   const run=(target)=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
   const good=run(output);assert.equal(good.status,0);assert.equal(good.stderr,'');const report=JSON.parse(good.stdout);assert.equal(report.status,'CLEAR');assert.equal(report.productionReady,false);noLeak(report);
-  const expected={roomId:'room-a',scheduleLegacySeriesV1:{'copy-old':{seriesId:'copy-old',firstId:'s',secondId:'',items:{s:{slot:'s0',date:'2026-12-13'}},slots:{s0:'s'},days:{'2026-12-13':'s'}}},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:1,initialScheduleCount:1,initialLinkedSchedules:0,initialLinkedTaskReferences:0},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{t:true}}};
+  const expected={roomId:'room-a',workflowRelationGuardV1:true,scheduleLegacySeriesV1:{'copy-old':{seriesId:'copy-old',firstId:'s',secondId:'',items:{s:{slot:'s0',date:'2026-12-13'}},slots:{s0:'s'},days:{'2026-12-13':'s'}}},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:1,initialScheduleCount:1,initialLinkedSchedules:0,initialLinkedTaskReferences:0},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{t:true}}};
   assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),expected);assert.deepEqual(readFileSync(input),original);
   const saved=readFileSync(output);assert.equal(run(output).status,2);assert.deepEqual(readFileSync(output),saved);
   assert.equal(run(input).status,2);assert.deepEqual(readFileSync(input),original);
@@ -166,7 +167,7 @@ test('initial schedule backlinks are prepared in the existing exclusive local ou
   const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
   const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
   const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});noLeak(report);
-  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',scheduleLegacySeriesV1:{},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{duplicate:true,t:true},protected:{t:true,child:true,duplicate:true}},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',workflowRelationGuardV1:true,scheduleLegacySeriesV1:{},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{duplicate:true,t:true},protected:{t:true,child:true,duplicate:true}},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
   const previous=readFileSync(output);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),previous);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -214,4 +215,60 @@ test('relation revision cutover requires pristine marker and mirror at source an
   const f=fixture();change(f.staged.room);f.restored=structuredClone(f.staged);
   const r=inspect(f);assert.equal(r.status,'REVIEW');assert.equal(r.checks.relationRevisionStage.status,'REVIEW');assert.equal(r.checks.restore.status,'MATCH');noLeak(r);
  }
+});
+
+
+function guardedRelationFixture(){
+ const f=fixture();
+ const peer={...f.before.room.tasks.t,id:'u',title:'Synthetic peer'};
+ for(const snapshot of [f.before,f.staged]){
+  snapshot.room.tasks.u=structuredClone(peer);
+  snapshot.room.workflowV148.relations={t:{u:true},u:{t:true}};
+ }
+ f.staged.room.workflowSharedV1.relations={t:{u:true},u:{t:true}};
+ f.staged.room.taskRefsV1Meta.initialTaskCount=2;
+ f.staged.room.taskRecurrenceHistoryV1.protected.u=true;
+ f.restored=structuredClone(f.staged);
+ return f;
+}
+test('relation deletion guard migration certifies only a matching frozen reciprocal graph',()=>{
+ const f=guardedRelationFixture(),original=structuredClone(f),r=inspect(f);
+ assert.equal(r.status,'CLEAR',JSON.stringify(r));assert.equal(r.checks.relationGuardStage.status,'MATCH');
+ assert.equal(r.checks.preflight.checks.relationGuard.status,'CLEAR');assert.deepEqual(f,original);
+ for(const change of [
+  room=>delete room.workflowRelationGuardV1,
+  room=>room.workflowRelationGuardV1=false,
+  room=>room.workflowRelationGuardV1='true',
+  room=>delete room.workflowSharedV1.relations.u,
+  room=>room.workflowSharedV1.relations.u.t=false
+ ]){
+  const invalid=guardedRelationFixture();change(invalid.staged.room);invalid.restored=structuredClone(invalid.staged);
+  const review=inspect(invalid);assert.equal(review.status,'REVIEW');assert.equal(review.checks.relationGuardStage.status,'DIFFERENT');
+  assert.equal(review.checks.migration.contentMatched,false);noLeak(review);
+ }
+ for(const change of [
+  room=>room.workflowRelationGuardV1=true,
+  room=>delete room.workflowV148.relations.u,
+  room=>delete room.tasks.u,
+  room=>room.workflowV148.relations.t.u=false,
+  room=>room.workflowV148.unknown={}
+ ]){
+  const invalid=guardedRelationFixture();change(invalid.before.room);
+  const r=preflight(invalid.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks.relationGuard.status,'REVIEW');noLeak(r);
+ }
+ const lost=guardedRelationFixture();delete lost.restored.room.workflowRelationGuardV1;
+ const review=inspect(lost);assert.equal(review.status,'REVIEW');assert.equal(review.checks.restore.issues.workflowRelationGuardMismatch,1);
+});
+test('relation deletion guard migration preparation emits only the validated immutable witness',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'workflow-guard-'));
+ try{
+  const f=guardedRelationFixture(),input=join(dir,'input.json'),output=join(dir,'staged.json');
+  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
+  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
+  const run=target=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
+  const result=run(output);assert.equal(result.status,0,result.stdout);assert.equal(JSON.parse(readFileSync(output)).workflowRelationGuardV1,true);
+  assert.deepEqual(readFileSync(input),original);
+  delete f.before.room.workflowV148.relations.u;writeFileSync(input,JSON.stringify(f.before));
+  const bad=run(join(dir,'rejected.json'));assert.equal(bad.status,2);assert.equal(JSON.parse(bad.stdout).status,'REVIEW');
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

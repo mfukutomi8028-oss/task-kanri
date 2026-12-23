@@ -1,5 +1,6 @@
 // Browser-safe canonical relationship index validator shared by migration and
 // the task deletion planner. It derives only IDs and relationship kinds.
+import {scopedWorkflowMutationTargets} from './board-workflow-scope-v1.mjs';
 const own=(o,k)=>Object.hasOwn(o,k);
 const map=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
@@ -120,7 +121,9 @@ export function projectRecurringDeleteReferences({before,after,deletedIds,select
   ||(createdTaskId!==''&&!safeId(createdTaskId)))return fail('invalid-transition');
  const verified=historicalBaseline===true?verifyHistoricalTaskReferenceIndex(before):verifyTaskReferenceIndex(before);
  if(!verified.ok)return verified;
- if(Object.keys(before.workflowSharedV1).length)return fail('workflow-protected');
+ const relationTargets=scopedWorkflowMutationTargets(before.workflowSharedV1,before.workflowRelationGuardV1,before.tasks);
+ if(relationTargets===null||deletedIds.some(id=>relationTargets.has(id)))return fail('workflow-protected');
+ if(stable(before.workflowSharedV1)!==stable(after.workflowSharedV1)||before.workflowRelationGuardV1!==after.workflowRelationGuardV1)return fail('workflow-changed');
  const deleted=new Set(deletedIds);
  if(deleted.size!==deletedIds.length||deletedIds.some(id=>!own(before.tasks,id)||own(after.tasks,id)||own(before.taskDeletionV1,id)))return fail('invalid-deletion-set');
  for(const id of deleted){
