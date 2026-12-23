@@ -82,10 +82,11 @@
       if(formal){
         const {createScopedWorkflowReader}=await import('./board-workflow-scope-v1.mjs');
         if(!scopeCurrent())return null;
-        // Only the proven relation command is enabled for the isolated demo.
+        // Only the proven dependency/relation commands are enabled in the isolated demo.
         // The bridge checks the same bound account, database and online state;
         // all other formal workflow writes keep their default disabled gate.
         scopedReader=createScopedWorkflowReader({scope:accountScope,readScope:()=>scopeCurrent()?accountScope:null,db,sdk:d,onChange:applyScopedWorkflowSnapshot,
+          canWriteDependencies:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
           canWriteRelations:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
           readTaskIds:()=>new Set(taskMap().keys()),readTaskRecord:id=>taskMap().get(id)||null});
         scopedReader.start();

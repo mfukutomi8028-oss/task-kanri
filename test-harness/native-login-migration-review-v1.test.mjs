@@ -272,3 +272,57 @@ test('relation deletion guard migration preparation emits only the validated imm
   const bad=run(join(dir,'rejected.json'));assert.equal(bad.status,2);assert.equal(JSON.parse(bad.stdout).status,'REVIEW');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+function dependencyCertificateFixture(){
+ const f=guardedRelationFixture();
+ for(const snapshot of [f.before,f.staged])snapshot.room.workflowV148.dependencies={t:{u:true}};
+ Object.assign(f.staged.room.workflowSharedV1,{dependencies:{t:{u:true}},dependencyRevision:0});
+ f.staged.room.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
+ f.staged.room.workflowDependencyOrderV1={b:{incoming:{u:{t:true}},ranks:{t:0,u:1}}};
+ f.restored=structuredClone(f.staged);
+ return f;
+}
+test('initial dependency certificate migration and exact restore correspondence',()=>{
+ const f=dependencyCertificateFixture(),original=structuredClone(f),r=inspect(f);
+ assert.equal(r.status,'CLEAR',JSON.stringify(r));assert.equal(r.checks.dependencyOrderStage.status,'MATCH');
+ assert.equal(r.checks.preflight.checks.dependencyOrder.status,'CLEAR');assert.deepEqual(f,original);
+ for(const change of [
+  room=>delete room.workflowDependencyOrderV1,
+  room=>delete room.workflowDependencyRevisionV1,
+  room=>delete room.workflowSharedV1.dependencyRevision,
+  room=>room.workflowDependencyOrderV1.b.ranks.u=0,
+  room=>room.workflowDependencyOrderV1.b.ranks.u=2,
+  room=>room.workflowDependencyOrderV1.b.incoming.u.t=false,
+  room=>room.workflowDependencyOrderV1.a={ranks:{u:1},incoming:{u:{t:true}}},
+  room=>room.workflowSharedV1.dependencies.t.u=false
+ ]){
+  const invalid=dependencyCertificateFixture();change(invalid.staged.room);invalid.restored=structuredClone(invalid.staged);
+  const review=inspect(invalid);assert.equal(review.status,'REVIEW');assert.equal(review.checks.dependencyOrderStage.status,'DIFFERENT');
+  assert.equal(review.checks.migration.contentMatched,false);noLeak(review);
+ }
+ for(const change of [
+  room=>room.workflowDependencyOrderV1={},
+  room=>room.workflowV148.dependencies.u={t:true},
+  room=>room.workflowV148.dependencies.t={missing:true}
+ ]){
+  const invalid=dependencyCertificateFixture();change(invalid.before.room);
+  const r=preflight(invalid.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks.dependencyOrder.status,'REVIEW');noLeak(r);
+ }
+ const lost=dependencyCertificateFixture();delete lost.restored.room.workflowDependencyOrderV1;
+ const bad=inspect(lost);assert.equal(bad.status,'REVIEW');assert.equal(bad.checks.restore.issues.workflowDependencyOrderMismatch,1);
+});
+test('initial dependency certificate migration CLI emits the complete shared graph only for a frozen valid source',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'workflow-deps-'));
+ try{
+  const f=dependencyCertificateFixture(),input=join(dir,'input.json'),output=join(dir,'staged.json');
+  writeFileSync(input,JSON.stringify(f.before));const raw=readFileSync(input);
+  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
+  const run=target=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
+  const ok=run(output);assert.equal(ok.status,0,ok.stdout);
+  const plan=JSON.parse(readFileSync(output,'utf8'));
+  for(const key of ['workflowSharedV1','workflowDependencyOrderV1','workflowDependencyRevisionV1'])assert.deepEqual(plan[key],f.staged.room[key]);
+  assert.deepEqual(readFileSync(input),raw);assert.equal(run(output).status,2);
+  f.before.room.workflowV148.dependencies.u={t:true};writeFileSync(input,JSON.stringify(f.before));
+  const bad=run(join(dir,'rejected.json'));assert.equal(bad.status,2);assert.equal(JSON.parse(bad.stdout).status,'REVIEW');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

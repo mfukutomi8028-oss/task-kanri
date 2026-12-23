@@ -2,11 +2,11 @@
 // strictly separated subtrees. This is a client boundary, not a Rules grant.
 const map=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const safeSegment=value=>typeof value==='string'&&value.length>0&&!/[.#$/\[\]\x00-\x1f\x7f]/.test(value)&&!['__proto__','constructor','prototype'].includes(value);
-const allowed={shared:new Set(['dependencies','relations','relationRevision','archives','duplicates']),personal:new Set(['reminders','inbox','savedView'])};
+const allowed={shared:new Set(['dependencies','dependencyRevision','relations','relationRevision','archives','duplicates']),personal:new Set(['reminders','inbox','savedView'])};
 function partition(value,kind){
   if(value===null)return {};
   if(!map(value)||Object.entries(value).some(([key,item])=>!allowed[kind].has(key)||
-    (key==='relationRevision'?(!Number.isSafeInteger(item)||item<1||!map(value.relations)||!Object.keys(value.relations).length):!map(item))))throw Error('invalid-workflow-partition');
+    (key==='relationRevision'?(!Number.isSafeInteger(item)||item<1||!map(value.relations)||!Object.keys(value.relations).length):key==='dependencyRevision'?(!Number.isSafeInteger(item)||item<0||!map(value.dependencies)||!Object.keys(value.dependencies).length):!map(item))))throw Error('invalid-workflow-partition');
   return value;
 }
 // This invariant is shared by the relation writer, frozen migration review
@@ -50,6 +50,30 @@ export function buildWorkflowDependencyOrder(graph,taskExists=()=>true){
   return {incoming,ranks};
 }
 
+// Construct the entire next certificate and the exact selected-row delta
+// from one coherent graph revision. The server independently checks every
+// changed edge and retires the old slot; no parent/whole-room write is granted.
+export function planWorkflowDependencyUpdate({roomId,graph,revision,id,ids,taskExists=()=>true}){
+  if(!safeSegment(roomId)||roomId.length>60||!Number.isSafeInteger(revision)||revision<0||revision===Number.MAX_SAFE_INTEGER||
+    !relationId(id)||!taskExists(id)||!Array.isArray(ids)||ids.some(peer=>!relationId(peer)||peer===id||!taskExists(peer))||new Set(ids).size!==ids.length)throw Error('invalid-workflow-graph');
+  const before=buildWorkflowDependencyOrder(graph,taskExists);
+  const previous=Object.hasOwn(graph??{},id)?Object.keys(graph[id]):[],desired=new Set(ids),old=new Set(previous);
+  const changed=[...new Set([...previous,...ids])].filter(peer=>old.has(peer)!==desired.has(peer));
+  if(!changed.length)return {patch:{},graph:graph??{}};
+  const next=Object.fromEntries(Object.entries(graph??{}).map(([key,row])=>[key,{...row}]));
+  if(ids.length)next[id]=Object.fromEntries(ids.map(peer=>[peer,true]));else delete next[id];
+  const after=buildWorkflowDependencyOrder(next,taskExists),version=revision+1,slot=version%2?'a':'b',prior=slot==='a'?'b':'a';
+  const root='rooms/'+roomId+'/',shared=root+'workflowSharedV1/',order=root+'workflowDependencyOrderV1/',patch={};
+  for(const [to,row] of Object.entries(before.incoming))for(const from of Object.keys(row))patch[order+prior+'/incoming/'+to+'/'+from]=null;
+  for(const key of Object.keys(before.ranks))patch[order+prior+'/ranks/'+key]=null;
+  for(const [to,row] of Object.entries(after.incoming))for(const from of Object.keys(row))patch[order+slot+'/incoming/'+to+'/'+from]=true;
+  for(const [key,rank] of Object.entries(after.ranks))patch[order+slot+'/ranks/'+key]=rank;
+  for(const peer of changed)patch[shared+'dependencies/'+id+'/'+peer]=desired.has(peer)?true:null;
+  patch[root+'workflowDependencyRevisionV1']={revision:version,slot,taskId:id,peerId:changed[0],linked:desired.has(changed[0])};
+  patch[shared+'dependencyRevision']=Object.keys(next).length?version:null;
+  return {patch,graph:next};
+}
+
 // Return the linked target set only when the complete relation-only graph is
 // safe to inspect. null means block every mutation. The immutable migration
 // witness is read on explicit actions; server Rules independently fence races.
@@ -62,7 +86,7 @@ export function scopedWorkflowMutationTargets(shared,guard,tasks){
   return new Set(Object.keys(graph));
 }
 
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,canWriteDependencies=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -165,8 +189,8 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(!sameSavedView(previous,base))return fail('revision-or-relation-mismatch',true);
     return transact(paths.personal+'/savedView',copySavedView(base),copySavedView(view),sameSavedView);
   }
-  // Dependency mutations retain their existing whole-subtree CAS pending
-  // a separate server cycle proof. Relations use the scoped revision protocol.
+  // Both shared graph writers use coherent subscription revisions and
+  // acknowledged atomic updates, with independent server witnesses.
   const ownRow=(graph,id)=>graph&&Object.hasOwn(graph,id)?graph[id]:{};
   const idList=(ids,self)=>Array.isArray(ids)&&ids.every(id=>key(id)&&id!==self)&&new Set(ids).size===ids.length;
   const sameList=(left,right)=>left.length===right.length&&left.every(id=>right.includes(id));
@@ -177,35 +201,52 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(a===null||b===null)return a===b;
     return validGraph(a)&&validGraph(b)&&Object.keys(a).length===Object.keys(b).length&&Object.entries(a).every(([id,row])=>Object.hasOwn(b,id)&&sameList(Object.keys(row),Object.keys(b[id])));
   }
-  function reaches(graph,start,target){
-    const pending=[start],seen=new Set();
-    while(pending.length){
-      const id=pending.pop();if(id===target)return true;
-      if(seen.has(id))continue;seen.add(id);
-      for(const peer of Object.keys(ownRow(graph,id)))if(!seen.has(peer))pending.push(peer);
-    }
-    return false;
-  }
-  const graphCopy=graph=>Object.fromEntries(Object.entries(graph||{}).map(([id,row])=>[id,{...row}]));
-  const setRow=(graph,id,ids)=>{if(ids.length)graph[id]=Object.fromEntries(ids.map(peer=>[peer,true]));else delete graph[id];};
+  const dependencyMarkerPath='rooms/'+scope.roomId+'/workflowDependencyRevisionV1';
+  const validDependencyMarker=value=>map(value)&&Object.keys(value).length===5&&integer(value.revision)&&value.revision>0&&value.slot===(value.revision%2?'a':'b')&&relationId(value.taskId)&&relationId(value.peerId)&&value.taskId!==value.peerId&&typeof value.linked==='boolean';
+  const dependenciesAvailable=()=>active()&&canWriteDependencies()===true&&read().state==='ready';
   async function writeDependencies(id,ids,expected){
-    if(!available()||!['editor','admin'].includes(scope.role))return fail('write-not-available');
-    if(!key(id)||!idList(ids,id))return fail('invalid-workflow-graph');
-    const current=values.shared.dependencies??null;
+    if(!dependenciesAvailable()||!['editor','admin'].includes(scope.role)||typeof sdk.get!=='function'||typeof sdk.update!=='function')return fail('write-not-available');
+    if(!relationId(id)||!idList(ids,id)||!ids.every(relationId))return fail('invalid-workflow-graph');
+    const current=values.shared.dependencies??null,mirror=values.shared.dependencyRevision??null;
     if(!validGraph(current))return fail('invalid-workflow-graph');
     const previous=Object.keys(ownRow(current,id)),base=expected===undefined?previous:expected;
-    if(!idList(base,id))return fail('invalid-workflow-graph');
+    if(!idList(base,id)||!base.every(relationId))return fail('invalid-workflow-graph');
     if(!sameList(previous,base))return fail('revision-or-relation-mismatch',true);
-    const desired=[...ids],next=graphCopy(current),old=graphCopy(current);
-    setRow(next,id,desired);
-    const added=desired.filter(peer=>!previous.includes(peer));
-    if(added.length){
-      let known;
-      try{known=readTaskIds();}catch{return fail('task-inventory-unavailable');}
-      if(!(known instanceof Set)||!known.has(id)||added.some(peer=>!known.has(peer)))return fail('unknown-task-reference');
+    if(sameList(previous,ids))return {ok:true,noChange:true};
+    let known;
+    try{known=readTaskIds();}catch{return fail('task-inventory-unavailable');}
+    if(!(known instanceof Set)||!known.has(id)||[...previous,...ids].some(peer=>!known.has(peer)))return fail('unknown-task-reference');
+    // A nonempty graph with no revision is not a certified migrated graph.
+    if(current!==null&&!integer(mirror))return fail('invalid-workflow-revision');
+    let version=mirror;
+    try{
+      if(version===null){
+        const marker=(await sdk.get(sdk.ref(db,dependencyMarkerPath))).val();
+        if(!dependenciesAvailable())return fail('write-not-available');
+        if(marker!==null&&!validDependencyMarker(marker))return fail('invalid-workflow-revision');
+        version=marker?.revision??0;
+      }
+      if(!integer(version)||version===Number.MAX_SAFE_INTEGER)return fail('invalid-workflow-revision');
+      if(!dependenciesAvailable())return fail('write-not-available');
+      if((values.shared.dependencyRevision??null)!==mirror||!sameGraph(values.shared.dependencies??null,current))return fail('revision-or-relation-mismatch',true);
+      let plan;
+      try{plan=planWorkflowDependencyUpdate({roomId:scope.roomId,graph:current,revision:version,id,ids,taskExists:key=>known.has(key)});}
+      catch(error){return fail(error?.message==='dependency-cycle'?'dependency-cycle':'invalid-workflow-graph');}
+      await sdk.update(sdk.ref(db),plan.patch);
+      if(!dependenciesAvailable())return fail('write-not-available');
+      return {ok:true};
+    }catch(error){
+      if(!dependenciesAvailable())return fail('write-not-available');
+      // For a cached empty graph a newer nonempty marker is not enough to
+      // commit: server Rules require the actual previous slot to disappear.
+      // On denial read the marker once; never silently retry.
+      if(integer(version))try{
+        const marker=(await sdk.get(sdk.ref(db,dependencyMarkerPath))).val();
+        if(!dependenciesAvailable())return fail('write-not-available');
+        if(validDependencyMarker(marker)&&marker.revision!==version)return fail('revision-or-relation-mismatch',true);
+      }catch{/* Keep the original failure. */}
+      return fail(active()?String(error?.code||error?.message||'write-failed'):'write-not-available');
     }
-    if(added.some(peer=>reaches(next,peer,id)))return fail('dependency-cycle');
-    return transact(paths.shared+'/dependencies',current===null?null:old,Object.keys(next).length?next:null,sameGraph);
   }
   // The revision mirrored inside a nonempty shared graph is delivered in the
   // same onValue snapshot as the graph. Do not bind an old cached graph to a

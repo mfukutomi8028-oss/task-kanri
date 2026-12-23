@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
 import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
+import {buildWorkflowDependencyOrder} from '../board-workflow-scope-v1.mjs';
 
 requireNativeLoginPreviewEnvironment();
 const project='demo-task-kanri-native-login',roomId='test-native-login-preview-v1';
@@ -12,7 +13,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false,modeOnly=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -78,6 +79,14 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false}={}){
     Object.assign(row,{description:'',requester:'',dueTime:'',pinned:false,completedAt:row.completedAt??0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:row.nextRecurringTaskId??'',recurringParentId:row.recurringParentId??'',operationId:row.operationId??''});
    }
   }
+  if(dependencyOnly){
+   const graph={[peer]:{other:true}};
+   initial.workflowSharedV1={dependencies:graph,dependencyRevision:0,relations:{[peer]:{other:true},other:{[peer]:true}},relationRevision:1};
+   initial.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
+   initial.workflowDependencyOrderV1={b:buildWorkflowDependencyOrder(graph)};
+   initial.workflowRelationRevisionV1={revision:1,taskId:peer,peerId:'other',linked:true,empty:false};
+   initial.workflowRelationGuardV1=true;
+  }
   await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:initial});seeded=true;
   await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
@@ -116,6 +125,51 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false}={}){
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(dependencyOnly){
+   const assertDependency=async(revision,linked)=>{
+    const expected=structuredClone(initial),graph=expected.workflowSharedV1.dependencies,slot=revision%2?'a':'b';
+    if(linked)graph[childId]={[peer]:true};
+    expected.workflowSharedV1.dependencyRevision=revision;
+    expected.workflowDependencyRevisionV1={revision,slot,taskId:childId,peerId:peer,linked};
+    expected.workflowDependencyOrderV1={[slot]:buildWorkflowDependencyOrder(graph)};
+    await expect.poll(async()=>await roomRead(),{timeout:15000}).toEqual(expected);
+    assert.deepEqual(await roomRead(),expected);
+    assert.equal((await db.ref(privatePath).get()).exists(),false);
+   };
+   await page.locator('tr[data-task-id="'+childId+'"]:visible').first().press('Enter');
+   await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+   const classic=page.locator('#detailBody .workflow-dependencies-v149');
+   await expect(classic).toBeVisible();
+   await classic.locator('[data-dependency-select-v149]').selectOption(peer);
+   await classic.locator('[data-add-dependency-v149]').click();
+   await assertDependency(1,true);
+   await expect(classic.locator('[data-remove-dependency-v149="'+peer+'"]')).toBeVisible();
+   // The existing completion guard must remain active for the pending occurrence.
+   await expect(page.locator('#detailBody [data-action="done"]')).toHaveAttribute('aria-disabled','true');
+   await classic.locator('[data-remove-dependency-v149="'+peer+'"]').click();
+   await assertDependency(2,false);
+   await expect(classic.locator('[data-remove-dependency-v149="'+peer+'"]')).toHaveCount(0);
+   console.log('Classic visible dependency add/remove preserved recurrence and unrelated graphs');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="'+childId+'"]').click();
+   const workflow=page.locator('#originWorkflow');await workflow.locator('summary').click();
+   const section=workflow.locator('[data-origin-workflow-kind="dependencies"]');
+   await expect(section).toBeVisible();
+   await section.locator('select').selectOption(peer);
+   await section.locator('[data-action="workflow-add"]').click();
+   await assertDependency(3,true);
+   await expect(section.locator('[data-action="related-open"][data-id="'+peer+'"]')).toBeVisible();
+   await section.locator('[data-action="workflow-remove"][data-value="'+peer+'"]').click();
+   await assertDependency(4,false);
+   await expect(section.locator('[data-action="workflow-remove"]')).toHaveCount(0);
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin visible dependency add/remove preserved recurrence and unrelated graphs');
+   return;
+  }
   if(modeOnly){
    const assertMode=async(before,id,mode)=>{
     const old=before.tasks[id];
@@ -256,3 +310,5 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false}={}){
 test('formal relations use visible Classic and Origin controls without changing recurrence history',{timeout:180000},()=>runWorkflowIntegration());
 test('formal scoped recurrence deletion uses visible Classic and Origin controls while preserving unrelated relations',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true}));
 test('formal scoped recurrence mode edit uses visible Classic and Origin controls while preserving unrelated relations',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true}));
+
+test('formal scoped dependency editing uses visible Classic and Origin controls and preserves recurrence',{timeout:180000},()=>runWorkflowIntegration({dependencyOnly:true}));

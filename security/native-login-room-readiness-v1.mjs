@@ -59,7 +59,7 @@ function auditWorkflow(input,tasks,add,onReference){
  const shared=own(input,'workflowSharedV1')?readMap(input,'workflowSharedV1'):{};
  if(own(input,'workflowSharedV1')){
   const families=['dependencies','relations','archives','duplicates'];
-  if(Object.keys(shared).some(name=>!families.includes(name)&&name!=='relationRevision'))add('unknownSharedWorkflowCollection');
+  if(Object.keys(shared).some(name=>!families.includes(name)&&!['relationRevision','dependencyRevision'].includes(name)))add('unknownSharedWorkflowCollection');
   sources.push(Object.fromEntries(families.map(name=>[name,readMap(shared,name)])));
  }
  // A restored or staged room must not pair a stale graph with a newer CAS
@@ -80,6 +80,10 @@ function auditWorkflow(input,tasks,add,onReference){
    const forward=get(relations,marker.taskId)?.[marker.peerId],reverse=get(relations,marker.peerId)?.[marker.taskId];
    if(marker.linked?(forward!==true||reverse!==true):(forward!==undefined||reverse!==undefined))add('workflowRelationWitnessMismatch');
   }
+ }
+ if(own(shared,'dependencies')||own(shared,'dependencyRevision')||own(input,'workflowDependencyRevisionV1')||own(input,'workflowDependencyOrderV1')){
+  const proof=auditWorkflowDependencyOrder(input);
+  for(const code of Object.keys(proof.issues))add(code);
  }
  if(!sources.length)sources.push({dependencies:{},relations:{},archives:{},duplicates:{}});
  const live=key=>id(key)&&get(tasks,key)?.id===key;
@@ -131,7 +135,7 @@ export function planInitialWorkflowTaskRefs(room){
  const invalid=()=>result('INVALID_INPUT');
  if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)||
     (own(room,'tasks')&&!record(room.tasks)))return invalid();
- if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
  const tasks=room.tasks??{},issues={},counts={dependencies:0,relations:0,duplicates:0,referencedTasks:0};
  const add=code=>{issues[code]=(issues[code]??0)+1;};
  for(const [key,row] of Object.entries(tasks))if(!id(key)||!record(row)||row.id!==key)add('invalidWorkflowTaskRecord');
@@ -151,6 +155,70 @@ export function planInitialWorkflowTaskRefs(room){
  return {...result('CLEAR',counts),workflowSharedV1,workflowTaskRefsV1};
 }
 
+// A dependency certificate is a derived projection, not authorization to
+// write to a real room. Only a frozen, uninitialized legacy graph can seed
+// revision zero. Empty RTDB graphs must have no proof or mirror at all.
+export function planInitialWorkflowDependencyOrder(room){
+ if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)
+   ||(own(room,'tasks')&&!record(room.tasks))||(own(room,'workflowV148')&&!record(room.workflowV148)))return result('INVALID_INPUT');
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedDependencyPaths:1});
+ const tasks=room.tasks??{},graph=room.workflowV148?.dependencies??{};
+ if(Object.entries(tasks).some(([key,row])=>!id(key)||!record(row)||row.id!==key))return result('REVIEW',{}, {invalidWorkflowTaskRecord:1});
+ if(!record(graph)||own(room.workflowV148??{},'dependencies')&&room.workflowV148.dependencies===null)return result('REVIEW',{}, {invalidWorkflowDependencyGraph:1});
+ let certificate;
+ try{certificate=buildWorkflowDependencyOrder(graph,key=>own(tasks,key)&&tasks[key]?.id===key);}
+ catch(error){return result('REVIEW',{}, {[error.message==='dependency-cycle'?'workflowDependencyCycle':'invalidWorkflowDependencyGraph']:1});}
+ const counts={edges:Object.values(certificate.incoming).reduce((sum,row)=>sum+Object.keys(row).length,0),vertices:Object.keys(certificate.ranks).length};
+ if(!counts.edges)return result('CLEAR',counts);
+ return {...result('CLEAR',counts),dependencyRevision:0,
+  workflowDependencyRevisionV1:{revision:0,slot:'b',taskId:'',peerId:'',linked:false},
+  workflowDependencyOrderV1:{b:certificate}};
+}
+export function verifyInitialWorkflowDependencyOrderStage(before,staged){
+ const plan=planInitialWorkflowDependencyOrder(before);
+ if(plan.status!=='CLEAR')return result(plan.status,plan.counts,plan.issues);
+ if(!record(staged)||!boundedJson(staged))return result('INVALID_INPUT');
+ const issues={},expected=before.workflowV148?.dependencies??{},shared=staged.workflowSharedV1??{};
+ if(Object.keys(expected).length?!isDeepStrictEqual(expected,shared.dependencies):own(shared,'dependencies'))issues.workflowDependencyGraphMismatch=1;
+ for(const [field,code] of [['workflowDependencyRevisionV1','workflowDependencyMarkerMismatch'],['workflowDependencyOrderV1','workflowDependencyOrderMismatch']]){
+  if(own(plan,field)?!isDeepStrictEqual(plan[field],staged[field]):own(staged,field))issues[code]=1;
+ }
+ if(own(plan,'dependencyRevision')?shared.dependencyRevision!==plan.dependencyRevision:own(shared,'dependencyRevision'))issues.workflowDependencyMirrorMismatch=1;
+ if(!isDeepStrictEqual(before.tasks,staged.tasks))issues.taskContentChanged=1;
+ return result(Object.keys(issues).length?'DIFFERENT':'MATCH',plan.counts,issues);
+}
+// For existing formal exports verify both directions and rank inequalities.
+// The initial-stage checker above additionally compares deterministic ranks
+// to the exact original graph. Later valid ranks need not be canonical.
+function auditWorkflowDependencyOrder(room){
+ const shared=room.workflowSharedV1??{},marker=room.workflowDependencyRevisionV1,proof=room.workflowDependencyOrderV1;
+ const issues={},graph=shared.dependencies??null,tasks=room.tasks??{};
+ let cert;
+ try{cert=buildWorkflowDependencyOrder(graph,key=>get(tasks,key)?.id===key);}
+ catch{return result('REVIEW',{}, {invalidWorkflowDependencyGraph:1});}
+ const empty=!Object.keys(cert.ranks).length;
+ if(!record(marker)||Object.keys(marker).length!==5||!int(marker.revision)||marker.slot!==(marker.revision%2?'a':'b')||
+    (marker.revision===0?(empty||marker.taskId!==''||marker.peerId!==''||marker.linked!==false):
+     (!id(marker.taskId)||!id(marker.peerId)||marker.taskId===marker.peerId||typeof marker.linked!=='boolean'))){
+  return result('REVIEW',{}, {invalidWorkflowDependencyMarker:1});
+ }
+ if(marker.revision>0){
+  const edge=get(graph??{},marker.taskId)?.[marker.peerId];
+  if(marker.linked?edge!==true:edge!==undefined)issues.workflowDependencyWitnessMismatch=1;
+ }
+ if(empty){
+  if(own(shared,'dependencies')||own(shared,'dependencyRevision')||own(room,'workflowDependencyOrderV1'))issues.workflowDependencyOrderMismatch=1;
+ }else{
+  if(shared.dependencyRevision!==marker.revision)issues.workflowDependencyMirrorMismatch=1;
+  const slot=record(proof)&&Object.keys(proof).length===1?proof[marker.slot]:null;
+  if(!record(slot)||Object.keys(slot).length!==2||!isDeepStrictEqual(slot.incoming,cert.incoming)||!record(slot.ranks)
+    ||Object.keys(slot.ranks).length!==Object.keys(cert.ranks).length
+    ||Object.keys(cert.ranks).some(k=>!own(slot.ranks,k)||!int(slot.ranks[k]))
+    ||Object.entries(graph).some(([from,row])=>Object.keys(row).some(to=>slot.ranks[from]>=slot.ranks[to])))issues.workflowDependencyOrderMismatch=1;
+ }
+ return result(Object.keys(issues).length?'REVIEW':'CLEAR',{},issues);
+}
+
 // Certify only the relation invariant needed by the narrow deletion fence.
 // The complete migration review independently checks every shared/private
 // family and exact frozen source/target content. A local plan alone is not
@@ -158,7 +226,7 @@ export function planInitialWorkflowTaskRefs(room){
 export function planInitialWorkflowRelationGuard(room){
  if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)
    ||(own(room,'tasks')&&!record(room.tasks))||(own(room,'workflowV148')&&!record(room.workflowV148))||(own(room,'workflowV152')&&!record(room.workflowV152)))return result('INVALID_INPUT');
- if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
  if(Object.keys(room.workflowV148??{}).some(k=>!['dependencies','relations','reminders','savedViews'].includes(k))
    ||Object.keys(room.workflowV152??{}).some(k=>!['archives','duplicates','inbox'].includes(k)))return result('REVIEW',{}, {unknownLegacyWorkflowCollection:1});
  const tasks=room.tasks??{},graph=room.workflowV148?.relations;

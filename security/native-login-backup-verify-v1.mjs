@@ -114,6 +114,9 @@ export function verifyNativeLoginBackupRestore({backup,restored}={}){
   if(!same(backup.room.workflowRelationGuardV1,restored.room.workflowRelationGuardV1))add('workflowRelationGuardMismatch');
   if(!same(backup.room.workflowRelationRevisionV1,restored.room.workflowRelationRevisionV1))add('workflowRelationRevisionMismatch');
   if(!same(backup.room.workflowSharedV1?.relationRevision,restored.room.workflowSharedV1?.relationRevision))add('workflowRelationMirrorMismatch');
+  if(!same(backup.room.workflowDependencyRevisionV1,restored.room.workflowDependencyRevisionV1))add('workflowDependencyMarkerMismatch');
+  if(!same(backup.room.workflowDependencyOrderV1,restored.room.workflowDependencyOrderV1))add('workflowDependencyOrderMismatch');
+  if(!same(backup.room.workflowSharedV1?.dependencyRevision,restored.room.workflowSharedV1?.dependencyRevision))add('workflowDependencyMirrorMismatch');
   const users=new Set([...Object.keys(backup.privateData??{}),...Object.keys(restored.privateData??{})]);
   for(const uid of users){
    const receipts=s=>s.privateData&&own(s.privateData,uid)?s.privateData[uid]?.todoPromotions:undefined;

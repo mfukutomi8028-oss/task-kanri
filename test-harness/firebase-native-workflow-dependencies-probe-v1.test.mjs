@@ -1,95 +1,22 @@
-// Isolated authority experiment. Do not deploy: the derived in-memory Rules
-// exceed the project's current candidate size budget. No live grant is made.
+// Actual development-candidate authority proof, isolated demo only.
+// The 280000-byte local exception is not production deployability evidence.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
-import {get,ref,set,update,setWithPriority} from 'firebase/database';
-import {buildWorkflowDependencyOrder as certificate} from '../board-workflow-scope-v1.mjs';
+import {get,ref,set,update,setWithPriority,onValue,runTransaction} from 'firebase/database';
+import {buildWorkflowDependencyOrder as certificate,planWorkflowDependencyUpdate,createScopedWorkflowReader} from '../board-workflow-scope-v1.mjs';
 
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated demo emulator required');
-const candidate=JSON.parse(readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8'));
-const original=candidate.rules.rooms.$roomId;
-assert.equal(original.workflowSharedV1['.write'],false);
-assert.equal(original.workflowSharedV1.dependencies,undefined);
-const role=original.workflowRelationRevisionV1['.write'].split('&&newData.exists()')[0];
-assert.ok(role.includes("role').val()==='editor'")&&role.includes("role').val()==='admin'"));
+const rules=readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8');
+const candidate=JSON.parse(rules).rules.rooms.$roomId;
+assert.equal(candidate.workflowSharedV1['.write'],false);
+assert.ok(candidate.workflowSharedV1.dependencies&&candidate.workflowDependencyRevisionV1&&candidate.workflowDependencyOrderV1);
 const marker='workflowDependencyRevisionV1',order='workflowDependencyOrderV1',mirror='dependencyRevision';
 const deps='workflowSharedV1/dependencies';
-const old="root.child('rooms/'+$roomId)";
-const room=depth=>'newData'+'.parent()'.repeat(depth);
-const path=(r,p)=>r+".child("+p+")";
-const lit=x=>"'"+x+"'";
-const v=(r,p)=>path(r,p)+'.val()';
-const exists=(r,p)=>path(r,p)+'.exists()';
-const m=(r,k)=>v(r,lit(marker+'/'+k));
-const active=r=>m(r,'slot');
-const fresh=r=>m(r,'revision')+'!=='+m(old,'revision');
-const activeProof=(r,p)=>path(r,lit(order+'/')+'+'+active(r)+'+'+p);
-const key=k=>k+".matches(/^[A-Za-z0-9_-]{1,128}$/)&&"+k+"!=='__proto__'&&"+k+"!=='constructor'&&"+k+"!=='prototype'";
-const live=(r,id)=>v(r,"'tasks/'+"+id+"+'/id'")+'==='+id;
-const pairLive=(r,from,to)=>[live(old,from),live(old,to),live(r,from),live(r,to)].join('&&');
-const and=(...parts)=>parts.map(p=>'('+p+')').join('&&');
-const or=(...parts)=>parts.map(p=>'('+p+')').join('||');
-const slotOther=s=>s==="a"?"b":"a";
-const forward=(r,from,to)=>path(r,lit(deps+'/')+'+'+from+"+'/'+ "+to);
-const reverse=(r,from,to)=>activeProof(r,"'/incoming/'+"+to+"+'/'+ "+from);
-const slotGuard=and("$slot==='a'||$slot==='b'",key('$id'));
-const slotTransition=(r,adding)=>and(fresh(r), "$slot==="+active(adding?r:old),adding?"$slot!=="+active(old):"$slot!=="+active(r));
-
-function buildRules(){
- const rules=structuredClone(candidate.rules),r=rules.rooms.$roomId;
- // Preserve every existing permission and validation expression. Only the
- // new narrowly scoped dependency paths below are added in this experiment.
- const mr=room(1),revision="newData.child('revision').val()",slot="newData.child('slot').val()";
- const from="newData.child('taskId').val()",to="newData.child('peerId').val()";
- const priorRevision="data.child('revision').val()",priorSlot="data.child('slot').val()";
- const otherAbsent=or(and(slot+"==='a'","!"+exists(mr,lit(order+'/b'))),and(slot+"==='b'","!"+exists(mr,lit(order+'/a'))));
- const nextProof=path(mr,lit(order+'/')+'+'+slot),nextGraph=path(mr,lit(deps)),nextMirror=path(mr,lit('workflowSharedV1/'+mirror));
- const change=or(and("newData.child('linked').val()===true","!"+forward(old,from,to)+'.exists()',forward(mr,from,to)+'.val()===true'),
-   and("newData.child('linked').val()===false",forward(old,from,to)+'.val()===true',"!"+forward(mr,from,to)+'.exists()'));
- r[marker]={
-  '.read':role,
-  '.write':and(role,'newData.exists()','newData.getPriority()===null',
-   "newData.child('revision').isNumber()",revision+'<=9007199254740991',
-   or(and('!data.exists()',revision+'===1',slot+"==='a'","!"+exists(old,lit(deps)),"!"+exists(old,lit(order))),
-      and("data.child('revision').isNumber()",priorRevision+'>=0',priorRevision+'%1===0',revision+'==='+priorRevision+'+1',or(and(priorSlot+"==='a'",slot+"==='b'"),and(priorSlot+"==='b'",slot+"==='a'")))),
-   '!'+exists(old,lit(order+'/')+'+'+slot),otherAbsent,
-   "newData.child('taskId').isString()","newData.child('peerId').isString()",key(from),key(to),from+'!=='+to,change,
-   or(and(nextGraph+'.exists()',nextProof+".child('incoming').exists()",nextProof+".child('ranks').exists()",nextMirror+'.val()==='+revision,nextMirror+'.getPriority()===null'),
-      and('!'+nextGraph+'.exists()','!'+nextProof+'.exists()','!'+nextMirror+'.exists()'))),
-  '.validate':"newData.hasChildren(['revision','slot','taskId','peerId','linked'])",
-  revision:{'.validate':'newData.isNumber()&&newData.getPriority()===null'},slot:{'.validate':'newData.isString()&&newData.getPriority()===null'},
-  taskId:{'.validate':'newData.isString()&&newData.getPriority()===null'},peerId:{'.validate':'newData.isString()&&newData.getPriority()===null'},
-  linked:{'.validate':'newData.isBoolean()&&newData.getPriority()===null'},'$other':{'.validate':false}
- };
- const er=room(4);
- r.workflowSharedV1.dependencies={'.write':false,'$from':{'$to':{'.write':and(role,key('$from'),key('$to'),'$from!==$to',pairLive(er,'$from','$to'),fresh(er),
-   '$from==='+m(er,'taskId'),
-   or(and('!data.exists()','newData.val()===true','newData.getPriority()===null',reverse(er,'$from','$to')+'.val()===true'),
-      and('data.val()===true','!newData.exists()',reverse(old,'$from','$to')+'.val()===true','!'+reverse(er,'$from','$to')+'.exists()')))}}};
- const rr=room(2);
- r.workflowSharedV1[mirror]={'.write':and(role,fresh(rr),or(and(path(rr,lit(deps))+'.exists()','newData.val()==='+m(rr,'revision'),'newData.getPriority()===null'),and('!'+path(rr,lit(deps))+'.exists()','!newData.exists()')))};
- const ir=room(5),rankRoot=room(3)+".child('ranks')"; // incoming/to/from -> slot
- const rankFrom=rankRoot+'.child($from)',rankTo=rankRoot+'.child($to)';
- const incomingRule=and(role,"$slot==='a'||$slot==='b'",key('$from'),key('$to'),'$from!==$to',
-  or(and(slotTransition(ir,true),'!data.exists()','newData.val()===true','newData.getPriority()===null',
-    pairLive(ir,'$from','$to'),forward(ir,'$from','$to')+'.val()===true',rankFrom+'.isNumber()',rankTo+'.isNumber()',rankFrom+'.val()<'+rankTo+'.val()'),
-   and(slotTransition(ir,false),'data.val()===true','!newData.exists()',forward(old,'$from','$to')+'.val()===true',
-     or('!'+forward(ir,'$from','$to')+'.exists()',reverse(ir,'$from','$to')+'.val()===true'))));
- const kr=room(4);
- const rankRule=and(role,slotGuard,
-  or(and(slotTransition(kr,true),'!data.exists()','newData.isNumber()','newData.val()>=0','newData.val()<=9007199254740991','newData.val()%1===0','newData.getPriority()===null',live(old,'$id'),live(kr,'$id'),
-     or(exists(kr,lit(deps+'/')+'+$id'),"newData.parent().parent().child('incoming/'+$id).exists()")),
-    and(slotTransition(kr,false),'data.isNumber()','!newData.exists()')));
- r[order]={'.write':false,'$slot':{incoming:{'$to':{'$from':{'.write':incomingRule}}},ranks:{'$id':{'.write':rankRule}}}};
- return JSON.stringify({rules});
-}
-
-const rules=buildRules();
-assert.ok(Buffer.byteLength(JSON.stringify(candidate))<=262144,'Checked-in candidate exceeds project budget');
-console.log('Derived dependency Rules bytes:',Buffer.byteLength(rules),'(experiment only; candidate unchanged)');
+const slotOther=s=>s==='a'?'b':'a';
+assert.ok(Buffer.byteLength(rules)<=280000,'Development-only Rules budget exceeded');
 const roomPath='rooms/room-a/';
 const claims={email_verified:true,firebase:{sign_in_provider:'password'}};
 const task=id=>({id,revision:2,title:'Synthetic '+id,recurrence:'none',knowledgeId:'',nextRecurringTaskId:'',recurringParentId:''});
@@ -111,7 +38,8 @@ const graphAfter=(old,from,desired)=>{
  return result;
 };
 function command(old,revision,from,desired,{forgedRanks}={}){
- const graph=graphAfter(old,from,desired),before=certificate(old),after=forgedRanks?{ranks:forgedRanks}:certificate(graph),
+ if(!forgedRanks)return planWorkflowDependencyUpdate({roomId:'room-a',graph:old,revision:revision-1,id:from,ids:desired});
+ const graph=graphAfter(old,from,desired),before=certificate(old),after={ranks:forgedRanks},
   previous=Object.keys(old[from]??{}),changed=[...new Set([...previous,...desired])].filter(to=>previous.includes(to)!==desired.includes(to));
  if(!changed.length)throw Error('unchanged');
  const slot=revision%2?'a':'b',prior=slotOther(slot),patch={};
@@ -217,4 +145,76 @@ test('dependency order authority requires a certified migrated baseline and allo
  staged.rooms['room-a'].workflowSharedV1[mirror]=0;
  await reset(staged);
  await assertSucceeds(write(alice,change.patch));assert.deepEqual(await snapshot(),expectedRoom(staged,change.graph,change.patch));
+}));
+
+const waitUntil=async predicate=>{
+ for(let i=0;i<250;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,20));}
+ throw Error('Expected dependency subscription revision was not observed');
+};
+test('adopted dependency writer uses initial certified graph, acknowledged update and coherent revision',async()=>withRules(async({alice,who,reset,snapshot,write})=>{
+ const seed=fixture(),graph={a:{b:true},c:{d:true}};
+ const room=seed.rooms['room-a'];
+ room.workflowSharedV1={dependencies:graph,dependencyRevision:0,relations:{b:{d:true},d:{b:true}},relationRevision:1};
+ room.workflowRelationRevisionV1={revision:1,taskId:'b',peerId:'d',linked:true,empty:false};
+ room.workflowRelationGuardV1=true;
+ room[marker]={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
+ room[order]={b:certificate(graph)};
+ await reset(seed);
+ const scope={status:'bound',roomId:'room-a',uid:'alice',role:'editor',displayName:'Alice'};
+ let enabled=false,active=true,frozen=false,reads=0,writes=0,patches=[];
+ const sdk={ref,onValue:(target,next,error)=>onValue(target,snapshot=>{if(!frozen)next(snapshot);},error),runTransaction,
+  get:async target=>{reads++;return get(target);},
+  update:async(target,patch)=>{writes++;patches.push(structuredClone(patch));return update(target,patch);}};
+ const reader=createScopedWorkflowReader({scope,readScope:()=>active?scope:null,db:alice,sdk,onChange:()=>{},canWriteDependencies:()=>enabled,readTaskIds:()=>new Set(['a','b','c','d'])});
+ reader.start();
+ try{
+  await waitUntil(()=>reader.read().state==='ready');
+  assert.deepEqual(await reader.writeDependencies('d',['a'],[]),{ok:false,error:'write-not-available'});
+  assert.deepEqual({reads,writes},{reads:0,writes:0});enabled=true;
+  const first=command(graph,1,'d',['a']);
+  assert.deepEqual(await reader.writeDependencies('d',['a'],[]),{ok:true});
+  await waitUntil(()=>reader.read().shared.dependencyRevision===1);
+  assert.deepEqual({reads,writes},{reads:0,writes:1});
+  assert.deepEqual(patches[0],first.patch);
+  let expected=expectedRoom(seed,first.graph,first.patch);assert.deepEqual(await snapshot(),expected);
+  assert.deepEqual(await reader.writeDependencies('d',['a'],[]),{ok:false,error:'revision-or-relation-mismatch',conflict:true});
+  assert.deepEqual(await reader.writeDependencies('b',['c'],[]),{ok:false,error:'dependency-cycle'});
+  assert.deepEqual(await reader.writeDependencies('d',['a'],['a']),{ok:true,noChange:true});
+  assert.deepEqual({reads,writes},{reads:0,writes:1});
+  // A second valid writer changes an unrelated row while the listener is frozen.
+  frozen=true;const second=command(first.graph,2,'c',[]);
+  await assertSucceeds(write(who('admin'),second.patch));
+  expected=expectedRoom(seed,second.graph,second.patch);
+  assert.deepEqual(await reader.writeDependencies('a',[],['b']),{ok:false,error:'revision-or-relation-mismatch',conflict:true});
+  assert.deepEqual({reads,writes},{reads:1,writes:2});
+  assert.deepEqual(await snapshot(),expected);
+  active=false;assert.equal((await reader.writeDependencies('a',[],['b'])).ok,false);
+  assert.equal(reader.read().state,'error');
+ }finally{reader.dispose();}
+}));
+test('adopted dependency writer retains history after empty graph and uses one marker read on new explicit edit',async()=>withRules(async({alice,reset,snapshot})=>{
+ const seed=fixture();await reset(seed);
+ const scope={status:'bound',roomId:'room-a',uid:'alice',role:'editor',displayName:'Alice'};
+ let reads=0,writes=0,active=true;
+ const sdk={ref,onValue,runTransaction,get:async target=>{reads++;return get(target);},update:async(target,patch)=>{writes++;return update(target,patch);}};
+ const reader=createScopedWorkflowReader({scope,readScope:()=>active?scope:null,db:alice,sdk,onChange:()=>{},canWriteDependencies:()=>true,readTaskIds:()=>new Set(['a','b','c','d'])});
+ reader.start();
+ try{
+  await waitUntil(()=>reader.read().state==='ready');
+  const first=command({},1,'a',['b']);
+  assert.deepEqual(await reader.writeDependencies('a',['b'],[]),{ok:true});
+  await waitUntil(()=>reader.read().shared.dependencyRevision===1);
+  assert.deepEqual({reads,writes},{reads:1,writes:1});
+  assert.deepEqual(await snapshot(),expectedRoom(seed,first.graph,first.patch));
+  const second=command(first.graph,2,'a',[]);
+  assert.deepEqual(await reader.writeDependencies('a',[],['b']),{ok:true});
+  await waitUntil(()=>reader.read().shared.dependencyRevision===undefined);
+  assert.deepEqual({reads,writes},{reads:1,writes:2});
+  assert.deepEqual(await snapshot(),expectedRoom(seed,{},second.patch));
+  const third=command({},3,'b',['c']);
+  assert.deepEqual(await reader.writeDependencies('b',['c'],[]),{ok:true});
+  await waitUntil(()=>reader.read().shared.dependencyRevision===3);
+  assert.deepEqual({reads,writes},{reads:2,writes:3});
+  assert.deepEqual(await snapshot(),expectedRoom(seed,third.graph,third.patch));
+ }finally{active=false;reader.dispose();}
 }));

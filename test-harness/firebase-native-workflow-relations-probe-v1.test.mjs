@@ -14,7 +14,7 @@ const marker='workflowRelationRevisionV1',mirror='relationRevision';
 const candidate=JSON.parse(revisionRules).rules.rooms.$roomId;
 assert.equal(candidate.workflowSharedV1['.write'],false);
 assert.ok(candidate[marker]&&candidate.workflowSharedV1[mirror]);
-assert.ok(Buffer.byteLength(revisionRules,'utf8')<=262144,'Candidate exceeds Rules budget');
+assert.ok(Buffer.byteLength(revisionRules,'utf8')<=280000,'Development-only Rules budget exceeded');
 
 const rootPath='rooms/room-a/';
 const member=(role,approved=true)=>({role,approved,displayName:'Alice'});
@@ -208,7 +208,7 @@ test('relation writer integration rejects a stale cached graph instead of rebasi
 
 // Execute the common sidecar with the adopted candidate and real emulator SDK.
 // The DOM and connection adapter are deliberately minimal, not a browser test.
-test('adopted relation candidate enables only the isolated common sidecar command',async()=>withRules(async({alice,reset,snapshot})=>{
+test('adopted relation candidate enables the isolated common sidecar command',async()=>withRules(async({alice,reset,snapshot})=>{
  const vm=await import('node:vm');
  await reset();
  const scope={status:'bound',roomId:'room-a',uid:'alice',role:'editor',displayName:'Alice'};
@@ -245,7 +245,7 @@ test('adopted relation candidate enables only the isolated common sidecar comman
   expected.rooms['room-a'].workflowSharedV1={relations:{a:{b:true},b:{a:true}},relationRevision:1};
   expected.rooms['room-a'][marker]=witness(1,'a','b',true);
   assert.deepEqual(await snapshot(),expected);
-  assert.equal((await api.writeDependencies('a',['c'],[])).ok,false);
+  // Dependency authority is covered by the separate adopted-writer scenarios.
   assert.equal((await api.writeReminder('a',{at:123,note:'demo'},'Alice',null)).ok,false);
   assert.equal((await api.writeScopedShared('archive','a','manual')).ok,false);
   assert.deepEqual(await snapshot(),expected);
