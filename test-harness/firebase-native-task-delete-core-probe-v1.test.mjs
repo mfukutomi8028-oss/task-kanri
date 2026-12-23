@@ -1092,3 +1092,143 @@ test('relation scoped recurrence mode edit authority preserves unrelated pairs a
   }
  }
 }));
+
+// Dependency proof gives a bounded incoming lookup but only a validated
+// migration seed or the adopted atomic writer establishes its completeness.
+function seedDependencyCertificate(room,graph,certificate){
+ room.workflowSharedV1.dependencies=graph;room.workflowSharedV1.dependencyRevision=0;
+ room.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
+ room.workflowDependencyOrderV1={b:certificate(graph)};
+}
+function expectedFromPatch(before,patch){
+ const expected=structuredClone(before);
+ for(const [path,value] of Object.entries(patch)){
+  const parts=path.split('/');let parent=expected;
+  for(const key of parts.slice(0,-1))parent=parent[key]??={};
+  if(value===null)delete parent[parts.at(-1)];else parent[parts.at(-1)]=structuredClone(value);
+ }
+ const canonical=value=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,canonical(v)]).filter(([,v])=>!(v&&typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length))):value;
+ return canonical(expected);
+}
+test('dependency scoped recurrence deletion authority skips an unrelated occurrence and denies incoming outgoing and forged proofs',async()=>withRules(async({alice,who,reset,deny,snapshot,write})=>{
+ const {buildWorkflowDependencyOrder:certificate,planWorkflowDependencyUpdate}=await import('../board-workflow-scope-v1.mjs');
+ const {initial,parent}=successorFixture(false),room=addUnrelatedRelations(initial);
+ room.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true};
+ const graph={'relation-a':{'relation-b':true}};
+ seedDependencyCertificate(room,structuredClone(graph),certificate);
+ const selection=captureRecurringDelete('task',room,parent.id),child=successorIntent(parent,'2026-12-21').child;
+ const planned=prepareScopedPartialSeriesDelete({scope,roomId:scope.roomId,root:projectRoom(room),selectedId:parent.id,
+  confirmationBases:[selection.deleteBases[parent.id]],now,successor:child});
+ assert.equal(planned.ok,true,JSON.stringify(planned));
+ const patch=Object.fromEntries(Object.entries(planned.updates).map(([key,value])=>[rootPath+key,value]));
+ const command=()=>commitFormalTaskSeriesDelete({scope,roomId:scope.roomId,db:alice,available:()=>true,selection,deleteScope:'one',allowSuccessor:true,makeNextTask:()=>({id:child.id,task:child}),now,firebaseModules:{ref,get,update}});
+ await reset(initial);
+ for(const actor of [who('viewer'),who('revoked'),who('other')])await deny(actor,patch);
+ for(const change of [
+  r=>delete r.workflowRelationGuardV1,
+  r=>delete r.workflowSharedV1.dependencyRevision,
+  r=>delete r.workflowDependencyRevisionV1,
+  r=>delete r.workflowDependencyOrderV1,
+  r=>r.workflowDependencyRevisionV1.revision=1,
+  r=>r.workflowDependencyRevisionV1.slot='a',
+  r=>{r.workflowSharedV1.archives={'relation-a':{archivedAt:20,archivedBy:'Alice',reason:'manual'}};},
+  r=>{r.workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}};},
+  r=>seedDependencyCertificate(r,{...graph,[parent.id]:{'relation-a':true}},certificate),
+  r=>seedDependencyCertificate(r,{...graph,'relation-b':{[parent.id]:true}},certificate)
+ ]){
+  const invalid=structuredClone(initial);change(invalid.rooms['room-a']);await reset(invalid);
+  await deny(alice,patch,'missing certificate, another family, or incident dependency');
+  const rejected=await command();assert.equal(rejected.ok,false,JSON.stringify(rejected));assert.deepEqual(await snapshot(),invalid);
+ }
+ await reset(initial);
+ const link=planWorkflowDependencyUpdate({roomId:scope.roomId,graph,revision:0,id:'relation-b',ids:[parent.id]}).patch;
+ const unrelated=planWorkflowDependencyUpdate({roomId:scope.roomId,graph,revision:0,id:'relation-b',ids:['a']}).patch;
+ await deny(alice,{...patch,...link},'combined link and deletion');
+ await deny(alice,{...patch,...unrelated},'combined unrelated graph revision and deletion');
+ // The old incoming reference cannot disappear in the same delete request.
+ const linked=structuredClone(initial),linkedGraph={...graph,'relation-b':{[parent.id]:true}};
+ seedDependencyCertificate(linked.rooms['room-a'],linkedGraph,certificate);await reset(linked);
+ const unlink=planWorkflowDependencyUpdate({roomId:scope.roomId,graph:linkedGraph,revision:0,id:'relation-b',ids:[]}).patch;
+ await deny(alice,{...patch,...unlink},'combined unlink and deletion');
+ await reset(initial);
+ const committed=await command();assert.equal(committed.ok,true,JSON.stringify(committed));assert.equal(committed.createdTaskId,child.id);
+ assert.deepEqual(await snapshot(),expectedFromPatch(initial,patch));
+ await deny(alice,link,'deleted endpoint cannot be linked');
+ await reset(initial);
+ const results=await Promise.allSettled([write(patch),update(ref(who('alice')),link)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ const after=await snapshot();assert.deepEqual(after,expectedFromPatch(initial,results[0].status==='fulfilled'?patch:link));
+}));
+test('dependency scoped recurrence deletion authority retains ordinary bulk whole suffix and single occurrence writers',async()=>withRules(async({alice,reset,snapshot,deny})=>{
+ const {buildWorkflowDependencyOrder:certificate}=await import('../board-workflow-scope-v1.mjs');
+ const graph={'relation-a':{'relation-b':true}};
+ const initial=structuredClone(seed),room=addUnrelatedRelations(initial);
+ seedDependencyCertificate(room,structuredClone(graph),certificate);
+ await reset(initial);
+ const common={scope,roomId:scope.roomId,db:alice,available:()=>true,now,firebaseModules:{ref,get,update}};
+ const ordinary=await commitFormalTaskDelete({...common,confirmationBase:captureDeleteBaseFromRoot('a',room)});
+ assert.equal(ordinary.ok,true,JSON.stringify(ordinary));
+ const expected=expectedAfter(),er=expected.rooms['room-a'];
+ for(const key of ['workflowSharedV1','workflowRelationRevisionV1','workflowRelationGuardV1','workflowDependencyOrderV1','workflowDependencyRevisionV1','taskRefsV1Meta'])er[key]=structuredClone(room[key]);
+ er.tasks['relation-a']=room.tasks['relation-a'];er.tasks['relation-b']=room.tasks['relation-b'];
+ assert.deepEqual(await snapshot(),expected);
+ const blocked=await commitFormalTaskBulkDelete({...common,confirmationBases:['b','relation-b'].map(id=>captureDeleteBaseFromRoot(id,er))});
+ assert.equal(blocked.error,'workflow-protected');assert.deepEqual(await snapshot(),expected);
+ for(const kind of ['all','following','one']){
+  const f=kind==='all'?wholeSeriesFixture(false,true):partialAuthorityFixture(),r=addUnrelatedRelations(f.initial);
+  seedDependencyCertificate(r,structuredClone(graph),certificate);
+  const selected=kind==='one'?f.ids[0]:f.ids[1];
+  const {selection,patch}=kind==='all'?{selection:f.selection,patch:wholeSeriesPatch(f)}:await partialAuthorityPatch(f,selected,kind);
+  const linked=structuredClone(f.initial);
+  seedDependencyCertificate(linked.rooms['room-a'],{...graph,'relation-b':{[selected]:true}},certificate);
+  await reset(linked);await deny(alice,patch,'incoming reference protects selected member');
+  await reset(f.initial);
+  const result=await commitFormalTaskSeriesDelete({...common,selection,deleteScope:kind});
+  assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,patch));
+ }
+}));
+test('dependency scoped recurrence mode edit authority preserves established history and denies linked and mixed updates',async()=>withRules(async({alice,who,reset,deny,snapshot,write})=>{
+ const {buildWorkflowDependencyOrder:certificate,planWorkflowDependencyUpdate}=await import('../board-workflow-scope-v1.mjs');
+ const {commitFormalRecurringRootEdit,planFormalRecurringRootEdit,planFormalRecurringCompletion}=await import('../board-recurring-task-v1.mjs');
+ const graph={'relation-a':{'relation-b':true}};
+ for(const kind of ['legacy-implicit','established-child','native-unused']){
+  const f=kind==='legacy-implicit'?successorFixture(true):kind==='established-child'?wholeSeriesFixture(false,true):null;
+  const initial=f?.initial??expectedNativeCreation(nativeProofSeed(),nativeProofRecord());
+  const room=addUnrelatedRelations(initial),id=kind==='legacy-implicit'?f.parent.id:kind==='established-child'?f.ids.at(-1):nativeProofId,old=room.tasks[id];
+  seedDependencyCertificate(room,structuredClone(graph),certificate);
+  let nextTask;
+  if(kind==='native-unused'){
+   const p=await nativeProofEditPatch(initial,'daily');nextTask={...p[nativeProofTaskPath],recurrenceRule:{...p[nativeProofTaskPath].recurrenceRule,selectedDates:[]}};
+  }else nextTask={...old,revision:old.revision+1,updatedAt:now,updatedBy:'Alice',recurrence:'daily',recurrenceRule:{...old.recurrenceRule,interval:2,selectedDates:[]}};
+  const planned=planFormalRecurringRootEdit({scope,roomId:scope.roomId,root:projectRoom(room),id,expectedRevision:old.revision,now,
+    recurrence:nextTask.recurrence,recurrenceRule:nextTask.recurrenceRule,nextTask});
+  assert.equal(planned.ok,true,JSON.stringify(planned));const patch=planned.patch;
+  await reset(initial);
+  for(const actor of [who('viewer'),who('revoked'),who('other')])await deny(actor,patch);
+  for(const change of [
+   r=>delete r.workflowDependencyOrderV1,
+   r=>delete r.workflowSharedV1.dependencyRevision,
+   r=>seedDependencyCertificate(r,{...graph,[id]:{'relation-a':true}},certificate),
+   r=>seedDependencyCertificate(r,{...graph,'relation-b':{[id]:true}},certificate)
+  ]){
+   const invalid=structuredClone(initial);change(invalid.rooms['room-a']);await reset(invalid);await deny(alice,patch);
+  }
+  await reset(initial);
+  const link=planWorkflowDependencyUpdate({roomId:scope.roomId,graph,revision:0,id:'relation-b',ids:[id]}).patch;
+  const unrelated=planWorkflowDependencyUpdate({roomId:scope.roomId,graph,revision:0,id:'relation-b',ids:['a']}).patch;
+  await deny(alice,{...patch,...link},'link with mode edit');await deny(alice,{...patch,...unrelated},'unrelated graph revision with mode edit');
+  const commit=await commitFormalRecurringRootEdit({scope,roomId:scope.roomId,db:alice,available:()=>true,tasks:room.tasks,schedules:room.schedules,id,expectedRevision:old.revision,nextTask,now,firebaseModules:{ref,get,update}});
+  assert.equal(commit.committed,true);
+  const saved=await snapshot(),expected=structuredClone(patch);delete expected[rootPath+'tasks/'+id].recurrenceRule.selectedDates;
+  assert.deepEqual(saved,expectedFromPatch(initial,expected));
+  if(kind==='native-unused'){
+   const disabled=await nativeProofEditPatch(saved,'none'),next={...disabled[nativeProofTaskPath],recurrenceRule:{...disabled[nativeProofTaskPath].recurrenceRule,selectedDates:[]}};
+   const off=await commitFormalRecurringRootEdit({scope,roomId:scope.roomId,db:alice,available:()=>true,tasks:saved.rooms['room-a'].tasks,schedules:room.schedules,id,expectedRevision:saved.rooms['room-a'].tasks[id].revision,nextTask:next,now,firebaseModules:{ref,get,update}});
+   assert.equal(off.committed,true);assert.deepEqual(await snapshot(),expectedNativeEdit(saved,disabled));
+  }else{
+   const intent=successorIntent(saved.rooms['room-a'].tasks[id],'2027-01-04'),completion=planFormalRecurringCompletion(intent);
+   assert.equal(completion.ok,true,JSON.stringify(completion));await assertSucceeds(write(completion.patch));
+   assert.deepEqual(await snapshot(),expectedFromPatch(saved,completion.patch));
+  }
+ }
+}));

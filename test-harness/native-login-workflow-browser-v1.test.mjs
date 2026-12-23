@@ -13,7 +13,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -72,6 +72,13 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
    initial.workflowSharedV1={relations:{[peer]:{other:true},other:{[peer]:true}},relationRevision:1};
    initial.workflowRelationRevisionV1={revision:1,taskId:peer,peerId:'other',linked:true,empty:false};
    initial.workflowRelationGuardV1=true;
+   if(dependencyScoped){
+    const graph={[peer]:{other:true}};
+    initial.workflowSharedV1.dependencies=graph;
+    initial.workflowSharedV1.dependencyRevision=0;
+    initial.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
+    initial.workflowDependencyOrderV1={b:buildWorkflowDependencyOrder(graph)};
+   }
    // Actual form saves carry the canonical ordinary fields. Seed them only
    // for the new mode-edit scenario, not the accepted deletion fixture.
    if(modeOnly)for(const id of [rootId,childId,originRoot,originChild]){
@@ -312,3 +319,6 @@ test('formal scoped recurrence deletion uses visible Classic and Origin controls
 test('formal scoped recurrence mode edit uses visible Classic and Origin controls while preserving unrelated relations',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true}));
 
 test('formal scoped dependency editing uses visible Classic and Origin controls and preserves recurrence',{timeout:180000},()=>runWorkflowIntegration({dependencyOnly:true}));
+
+test('formal dependency scoped recurrence deletion preserves certified unrelated dependencies in Classic and Origin',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true,dependencyScoped:true}));
+test('formal dependency scoped recurrence mode edit preserves certified unrelated dependencies in Classic and Origin',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true}));

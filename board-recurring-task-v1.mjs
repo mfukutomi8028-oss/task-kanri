@@ -140,8 +140,8 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
  if(meta?.version!==1||meta.complete!==true||!['initialTaskCount','initialScheduleCount','initialLinkedSchedules','initialLinkedTaskReferences'].every(k=>integer(meta[k])))return fail('task-reference-index-incomplete');
  const tasks=root.tasks??{},schedules=root.schedules??{},refs=root.taskRefsV1??{},receipts=root.taskDeletionV1??{};
  if(!verifyHistoricalTaskReferenceIndex({tasks,schedules,taskRefsV1:refs,taskDeletionV1:receipts}).ok)return fail('task-reference-index-incomplete');
- const relationTargets=scopedWorkflowMutationTargets(root.workflowSharedV1,root.workflowRelationGuardV1,tasks);
- if(relationTargets===null||relationTargets.has(id))return fail('workflow-protected');
+ const workflowTargets=scopedWorkflowMutationTargets(root.workflowSharedV1,root.workflowRelationGuardV1,tasks);
+ if(workflowTargets===null||workflowTargets.has(id))return fail('workflow-protected');
  if(Object.keys(receipts).length>20000||!Object.entries(receipts).every(([key,value])=>safeId(key)&&record(value)))return fail('incomplete-or-invalid-shared-projection');
  const childPrefix='rec-'+id+'-';
  if(own(receipts,id))return fail('series-protected');

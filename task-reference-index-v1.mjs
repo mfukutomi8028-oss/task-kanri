@@ -121,8 +121,8 @@ export function projectRecurringDeleteReferences({before,after,deletedIds,select
   ||(createdTaskId!==''&&!safeId(createdTaskId)))return fail('invalid-transition');
  const verified=historicalBaseline===true?verifyHistoricalTaskReferenceIndex(before):verifyTaskReferenceIndex(before);
  if(!verified.ok)return verified;
- const relationTargets=scopedWorkflowMutationTargets(before.workflowSharedV1,before.workflowRelationGuardV1,before.tasks);
- if(relationTargets===null||deletedIds.some(id=>relationTargets.has(id)))return fail('workflow-protected');
+ const workflowTargets=scopedWorkflowMutationTargets(before.workflowSharedV1,before.workflowRelationGuardV1,before.tasks);
+ if(workflowTargets===null||deletedIds.some(id=>workflowTargets.has(id)))return fail('workflow-protected');
  if(stable(before.workflowSharedV1)!==stable(after.workflowSharedV1)||before.workflowRelationGuardV1!==after.workflowRelationGuardV1)return fail('workflow-changed');
  const deleted=new Set(deletedIds);
  if(deleted.size!==deletedIds.length||deletedIds.some(id=>!own(before.tasks,id)||own(after.tasks,id)||own(before.taskDeletionV1,id)))return fail('invalid-deletion-set');

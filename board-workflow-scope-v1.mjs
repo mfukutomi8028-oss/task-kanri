@@ -74,16 +74,25 @@ export function planWorkflowDependencyUpdate({roomId,graph,revision,id,ids,taskE
   return {patch,graph:next};
 }
 
-// Return the linked target set only when the complete relation-only graph is
-// safe to inspect. null means block every mutation. The immutable migration
-// witness is read on explicit actions; server Rules independently fence races.
+// Return all incident task IDs only from an inspected shared snapshot.
+// The immutable migration guard and the coherent dependency revision are
+// required for nonempty graphs. Server Rules independently check the actual
+// active inverse index and endpoints, including races after this read.
 export function scopedWorkflowMutationTargets(shared,guard,tasks){
   if(shared===null||map(shared)&&Object.keys(shared).length===0)return new Set();
-  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision'].includes(k)))return null;
-  const graph=shared.relations;
-  if(!map(graph)||!validReciprocalWorkflowRelations(graph,id=>Object.hasOwn(tasks,id)&&tasks[id]?.id===id))return null;
+  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision','dependencies','dependencyRevision'].includes(k)))return null;
+  const live=id=>Object.hasOwn(tasks,id)&&tasks[id]?.id===id,targets=new Set();
+  if(Object.hasOwn(shared,'relations')){
+    if(!map(shared.relations)||!validReciprocalWorkflowRelations(shared.relations,live))return null;
+    for(const id of Object.keys(shared.relations))targets.add(id);
+  }else if(Object.hasOwn(shared,'relationRevision'))return null;
   if(Object.hasOwn(shared,'relationRevision')&&(!Number.isSafeInteger(shared.relationRevision)||shared.relationRevision<1))return null;
-  return new Set(Object.keys(graph));
+  if(Object.hasOwn(shared,'dependencies')){
+    if(!map(shared.dependencies)||!Object.keys(shared.dependencies).length||!Number.isSafeInteger(shared.dependencyRevision)||shared.dependencyRevision<0)return null;
+    try{for(const id of Object.keys(buildWorkflowDependencyOrder(shared.dependencies,live).ranks))targets.add(id);}
+    catch{return null;}
+  }else if(Object.hasOwn(shared,'dependencyRevision'))return null;
+  return targets.size?targets:null;
 }
 
 export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,canWriteDependencies=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
