@@ -937,7 +937,7 @@ test('relation scoped recurrence deletion authority uses actual candidate and sk
   r=>delete r.workflowRelationGuardV1,
   r=>r.workflowRelationGuardV1=false,
   r=>r.workflowSharedV1.dependencies={a:{b:true}},
-  r=>r.workflowSharedV1.archives={a:{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
+  r=>r.workflowSharedV1.archives={[parent.id]:{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
   r=>r.workflowSharedV1.duplicates={a:{targetId:'b',mergedAt:20,mergedBy:'Alice'}},
   r=>{r.workflowSharedV1.relations[parent.id]={a:true};r.workflowSharedV1.relations.a[parent.id]=true;}
  ]){
@@ -1051,7 +1051,7 @@ test('relation scoped recurrence mode edit authority preserves unrelated pairs a
    r=>delete r.workflowRelationGuardV1,
    r=>r.workflowRelationGuardV1=false,
    r=>r.workflowSharedV1.dependencies={'relation-a':{'relation-b':true}},
-   r=>r.workflowSharedV1.archives={'relation-a':{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
+   r=>r.workflowSharedV1.archives={[id]:{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
    r=>r.workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}},
    r=>{r.workflowSharedV1.relations[id]={'relation-a':true};r.workflowSharedV1.relations['relation-a'][id]=true;}
   ]){
@@ -1131,7 +1131,7 @@ test('dependency scoped recurrence deletion authority skips an unrelated occurre
   r=>delete r.workflowDependencyOrderV1,
   r=>r.workflowDependencyRevisionV1.revision=1,
   r=>r.workflowDependencyRevisionV1.slot='a',
-  r=>{r.workflowSharedV1.archives={'relation-a':{archivedAt:20,archivedBy:'Alice',reason:'manual'}};},
+  r=>{r.workflowSharedV1.archives={[parent.id]:{archivedAt:20,archivedBy:'Alice',reason:'manual'}};},
   r=>{r.workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}};},
   r=>seedDependencyCertificate(r,{...graph,[parent.id]:{'relation-a':true}},certificate),
   r=>seedDependencyCertificate(r,{...graph,'relation-b':{[parent.id]:true}},certificate)
@@ -1231,4 +1231,79 @@ test('dependency scoped recurrence mode edit authority preserves established his
    assert.deepEqual(await snapshot(),expectedFromPatch(saved,completion.patch));
   }
  }
+}));
+
+// Isolated archive authority: reuse the current leaf CAS. No duplicate merge,
+// broad room write or personal workflow permission is introduced.
+test('archive scoped authority actual CAS create restore and server eligibility',async()=>withRules(async({alice,who,reset,deny,snapshot,write,env})=>{
+ const {onValue,runTransaction}=await import('firebase/database');
+ const {createScopedWorkflowReader}=await import('../board-workflow-scope-v1.mjs');
+ const initial=structuredClone(seed),room=initial.rooms['room-a'];
+ const done={...newTask,id:'archive-task',status:'完了',completedAt:Date.now()-91*86400000,revision:2};
+ const recent={...done,id:'recent-task',completedAt:Date.now()},duplicate={...done,id:'duplicate-task',duplicateOf:'archive-task'};
+ Object.assign(room.tasks,{'archive-task':done,'recent-task':recent,'duplicate-task':duplicate,'open-task':{...newTask,id:'open-task'}});
+ room.workflowRelationGuardV1=true;
+ const archived={archivedAt:20,archivedBy:'Alice',reason:'manual'},duplicateArchive={...archived,reason:'duplicate'};
+ room.workflowSharedV1={archives:{'duplicate-task':duplicateArchive},duplicates:{'duplicate-task':{targetId:done.id,mergedAt:20,mergedBy:'Alice'}}};
+ const path=id=>rootPath+'workflowSharedV1/archives/'+id;
+ const row={...archived,archivedAt:Date.now()};
+ await reset(initial);
+ for(const actor of [who('viewer'),who('revoked'),who('other'),who('alice',{email_verified:false}),env.unauthenticatedContext().database()])await deny(actor,{[path(done.id)]:row});
+ for(const [id,value] of [[done.id,{...row,archivedBy:'Forged'}],[done.id,{...row,extra:true}],[done.id,{...row,archivedAt:0}],[done.id,{...row,reason:'duplicate'}],['missing',row],['open-task',row],[recent.id,{...row,reason:'auto'}],[duplicate.id,null],[duplicate.id,row]])await deny(alice,{[path(id)]:value});
+ const noGuard=structuredClone(initial);delete noGuard.rooms['room-a'].workflowRelationGuardV1;await reset(noGuard);await deny(alice,{[path(done.id)]:row});await reset(initial);
+ let enabled=false,transactions=0;
+ const reader=createScopedWorkflowReader({scope,readScope:()=>scope,db:alice,sdk:{ref,onValue,runTransaction:(...args)=>{transactions++;return runTransaction(...args);}},onChange:()=>{},canWriteArchives:()=>enabled,readTaskRecord:id=>room.tasks[id]??null});
+ const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await new Promise(r=>setTimeout(r,25));}throw Error('archive listener timeout');};
+ reader.start();
+ try{
+  await wait(()=>reader.read().state==='ready');
+  assert.equal((await reader.archiveTask(done.id,'manual',null)).ok,false);assert.equal(transactions,0);enabled=true;
+  assert.deepEqual(await reader.archiveTask(done.id,'manual',null),{ok:true});
+  await wait(()=>reader.read().shared.archives?.[done.id]?.reason==='manual');
+  const stored=reader.read().shared.archives[done.id];assert.equal(stored.archivedBy,'Alice');
+  const expected=expectedFromPatch(initial,{[path(done.id)]:stored});assert.deepEqual(await snapshot(),expected);
+  await deny(alice,{[path(done.id)]:{...row,archivedAt:stored.archivedAt+1}},'archive cannot be overwritten');
+  const reopen={...done,status:'Open',completedAt:0,revision:done.revision+1,updatedBy:'Alice',updatedAt:now};
+  await deny(alice,{[rootPath+'tasks/'+done.id]:reopen},'archived task cannot be reopened');
+  assert.equal((await reader.unarchiveTask(done.id,{...stored,archivedAt:stored.archivedAt+1})).conflict,true);
+  assert.deepEqual(await reader.unarchiveTask(done.id,stored),{ok:true});await wait(()=>!reader.read().shared.archives?.[done.id]);
+  assert.deepEqual(await snapshot(),initial);
+  assert.deepEqual(await reader.archiveTask(done.id,'auto',null),{ok:true});await wait(()=>reader.read().shared.archives?.[done.id]?.reason==='auto');
+  const auto=reader.read().shared.archives[done.id];assert.deepEqual(await reader.unarchiveTask(done.id,auto),{ok:true});
+  await wait(()=>!reader.read().shared.archives?.[done.id]);assert.deepEqual(await snapshot(),initial);
+  assert.equal(transactions,4);
+  await assertSucceeds(write({[rootPath+'tasks/'+done.id]:reopen}));assert.deepEqual(await snapshot(),expectedFromPatch(initial,{[rootPath+'tasks/'+done.id]:reopen}));
+  await deny(alice,{[path(done.id)]:row},'stale completed snapshot cannot archive reopened task');
+ }finally{reader.dispose();}
+}));
+test('archive scoped authority preserves unrelated archived records during series deletion and denies mixed removal',async()=>withRules(async({alice,reset,deny,snapshot})=>{
+ const f=wholeSeriesFixture(false,true),room=addUnrelatedRelations(f.initial);
+ const {buildWorkflowDependencyOrder}=await import('../board-workflow-scope-v1.mjs');
+ seedDependencyCertificate(room,{'relation-a':{'relation-b':true}},buildWorkflowDependencyOrder);
+ room.tasks['relation-a']={...room.tasks['relation-a'],status:'完了',completedAt:20};
+ const archive={archivedAt:30,archivedBy:'Alice',reason:'manual'};
+ room.workflowSharedV1.archives={'relation-a':archive};
+ const patch=wholeSeriesPatch(f),root=f.ids[0],path=rootPath+'workflowSharedV1/archives/'+root;
+ const protectedRoot=structuredClone(f.initial);protectedRoot.rooms['room-a'].workflowSharedV1.archives[root]=archive;
+ await reset(protectedRoot);await deny(alice,patch);await deny(alice,{...patch,[path]:null},'restore and delete cannot be combined');
+ const args={scope,roomId:scope.roomId,db:alice,available:()=>true,selection:f.selection,now,firebaseModules:{ref,get,update}};
+ assert.equal((await commitFormalTaskSeriesDelete(args)).ok,false);
+ await reset(f.initial);await deny(alice,{...patch,[path]:archive},'archive and delete cannot be combined');
+ const result=await commitFormalTaskSeriesDelete(args);assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,patch));
+}));
+test('archive scoped authority preserves independent archive during recurring mode edit and retains duplicate fence',async()=>withRules(async({alice,reset,deny,snapshot})=>{
+ const {commitFormalRecurringRootEdit,planFormalRecurringRootEdit}=await import('../board-recurring-task-v1.mjs');
+ const f=wholeSeriesFixture(false,true),room=addUnrelatedRelations(f.initial),id=f.ids.at(-1),old=room.tasks[id];
+ room.tasks['relation-a']={...room.tasks['relation-a'],status:'完了',completedAt:20};
+ const archive={archivedAt:30,archivedBy:'Alice',reason:'manual'};room.workflowSharedV1.archives={'relation-a':archive};
+ const nextTask={...old,revision:old.revision+1,updatedAt:now,updatedBy:'Alice',recurrence:'daily',recurrenceRule:{...old.recurrenceRule,interval:2,selectedDates:[]}};
+ const args={scope,roomId:scope.roomId,db:alice,available:()=>true,tasks:room.tasks,schedules:room.schedules,id,expectedRevision:old.revision,nextTask,now,firebaseModules:{ref,get,update}};
+ const planned=planFormalRecurringRootEdit({...args,root:projectRoom(room),recurrence:nextTask.recurrence,recurrenceRule:nextTask.recurrenceRule});
+ assert.equal(planned.ok,true,JSON.stringify(planned));const patch=planned.patch;
+ const alternate=structuredClone(f.initial);alternate.rooms['room-a'].workflowSharedV1.archives[id]=archive;
+ await reset(alternate);await deny(alice,patch);await assert.rejects(commitFormalRecurringRootEdit(args),/workflow-protected/);
+ const dup=structuredClone(f.initial);dup.rooms['room-a'].workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}};
+ await reset(dup);await deny(alice,patch);await assert.rejects(commitFormalRecurringRootEdit(args),/workflow-protected/);
+ await reset(f.initial);const result=await commitFormalRecurringRootEdit(args);assert.equal(result.committed,true,JSON.stringify(result));
+ const expected=structuredClone(patch);delete expected[rootPath+'tasks/'+id].recurrenceRule.selectedDates;assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,expected));
 }));

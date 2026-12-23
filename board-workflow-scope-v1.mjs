@@ -12,6 +12,7 @@ function partition(value,kind){
 // This invariant is shared by the relation writer, frozen migration review
 // and deletion planning. A null graph is the canonical empty RTDB value.
 const relationId=value=>safeSegment(value)&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+const validArchive=value=>map(value)&&Object.keys(value).length===3&&Number.isSafeInteger(value.archivedAt)&&value.archivedAt>0&&typeof value.archivedBy==='string'&&value.archivedBy.length>0&&value.archivedBy.length<=64&&['manual','auto','duplicate'].includes(value.reason);
 export function validReciprocalWorkflowRelations(graph,taskExists=()=>true){
   return graph===null||map(graph)&&Object.keys(graph).length>0&&Object.entries(graph).every(([from,row])=>
     relationId(from)&&taskExists(from)&&map(row)&&Object.keys(row).length>0&&Object.entries(row).every(([to,flag])=>
@@ -80,7 +81,7 @@ export function planWorkflowDependencyUpdate({roomId,graph,revision,id,ids,taskE
 // active inverse index and endpoints, including races after this read.
 export function scopedWorkflowMutationTargets(shared,guard,tasks){
   if(shared===null||map(shared)&&Object.keys(shared).length===0)return new Set();
-  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision','dependencies','dependencyRevision'].includes(k)))return null;
+  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision','dependencies','dependencyRevision','archives'].includes(k)))return null;
   const live=id=>Object.hasOwn(tasks,id)&&tasks[id]?.id===id,targets=new Set();
   if(Object.hasOwn(shared,'relations')){
     if(!map(shared.relations)||!validReciprocalWorkflowRelations(shared.relations,live))return null;
@@ -92,10 +93,18 @@ export function scopedWorkflowMutationTargets(shared,guard,tasks){
     try{for(const id of Object.keys(buildWorkflowDependencyOrder(shared.dependencies,live).ranks))targets.add(id);}
     catch{return null;}
   }else if(Object.hasOwn(shared,'dependencyRevision'))return null;
+  if(Object.hasOwn(shared,'archives')){
+    if(!map(shared.archives)||!Object.keys(shared.archives).length)return null;
+    for(const [id,row] of Object.entries(shared.archives)){
+      // Duplicate archive rows still require the protected duplicate family.
+      if(!relationId(id)||!live(id)||!validArchive(row)||row.reason==='duplicate')return null;
+      targets.add(id);
+    }
+  }
   return targets.size?targets:null;
 }
 
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,canWriteDependencies=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,canWriteDependencies=canWrite,canWriteArchives=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -138,20 +147,21 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   const reminder=value=>map(value)&&Object.keys(value).length===3&&integer(value.at)&&value.at>0&&typeof value.note==='string'&&value.note.length<=240&&integer(value.updatedAt);
   const sameReminder=(a,b)=>a===null||b===null?a===b:reminder(a)&&reminder(b)&&a.at===b.at&&a.note===b.note&&a.updatedAt===b.updatedAt;
   const available=()=>active()&&canWrite()===true&&read().state==='ready'&&typeof sdk.runTransaction==='function';
-  async function transact(path,expected,next,same){
-    if(!available())return fail('write-not-available');
+  const archivesAvailable=()=>active()&&canWriteArchives()===true&&read().state==='ready'&&typeof sdk.runTransaction==='function';
+  async function transact(path,expected,next,same,ready=available){
+    if(!ready())return fail('write-not-available');
     let matched=false,cold=false;
     try{
       const result=await sdk.runTransaction(sdk.ref(db,path),current=>{
         matched=false;
-        if(!available())return;
+        if(!ready())return;
         // A cold null may precede the actual server value. A null probe can
         // only acknowledge success if the expected value was also null.
         if(current===null&&expected!==null&&!cold){cold=true;return null;}
         if(!same(current,expected))return;
         matched=true;return next;
       },{applyLocally:false});
-      if(!available())return fail('write-not-available');
+      if(!ready())return fail('write-not-available');
       if(!result.committed||!matched||!same(result.snapshot?.val(),next))return fail('revision-or-relation-mismatch',true);
       return {ok:true};
     }catch(error){return fail(active()?String(error?.code||error?.message||'write-failed'):'write-not-available');}
@@ -316,12 +326,11 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     }
   }
   // Ordinary archives only modify their own leaf. Duplicate archives belong
-  // to the atomic merge, never this independent writer. Server-time checks of
-  // task existence, status and duplicate membership remain a release gate.
-  const validArchive=value=>map(value)&&Object.keys(value).length===3&&integer(value.archivedAt)&&value.archivedAt>0&&typeof value.archivedBy==='string'&&value.archivedBy.length>0&&value.archivedBy.length<=64&&['manual','auto','duplicate'].includes(value.reason);
+  // to the atomic merge, never this independent writer. The candidate Rules
+  // independently check eligibility and concurrent task changes.
   const sameArchive=(a,b)=>a===null||b===null?a===b:validArchive(a)&&validArchive(b)&&a.archivedAt===b.archivedAt&&a.archivedBy===b.archivedBy&&a.reason===b.reason;
   async function writeArchive(id,reason,expected,restore){
-    if(!available()||!['editor','admin'].includes(scope.role))return fail('write-not-available');
+    if(!archivesAvailable()||!['editor','admin'].includes(scope.role))return fail('write-not-available');
     if(!key(id)||(!restore&&!['manual','auto'].includes(reason)))return fail('invalid-archive');
     let task;
     try{task=readTaskRecord(id);}catch{return fail('task-inventory-unavailable');}
@@ -334,14 +343,14 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     if(previous?.reason==='duplicate')return fail('duplicate-archive-protected');
     if(restore){
       if(previous===null)return fail('archive-missing',true);
-      return transact(paths.shared+'/archives/'+id,{...base},null,sameArchive);
+      return transact(paths.shared+'/archives/'+id,{...base},null,sameArchive,archivesAvailable);
     }
     if(previous!==null)return fail('already-archived',true);
     const now=Date.now();
     if(task.status!=='\u5b8c\u4e86'||(reason==='auto'&&(!integer(task.completedAt)||task.completedAt===0||task.completedAt>=now-90*86400000)))return fail('archive-task-not-eligible');
     const next={archivedAt:now,archivedBy:scope.displayName,reason};
     if(!validArchive(next))return fail('invalid-archive');
-    return transact(paths.shared+'/archives/'+id,null,next,sameArchive);
+    return transact(paths.shared+'/archives/'+id,null,next,sameArchive,archivesAvailable);
   }
   const archiveTask=(id,reason='manual',expected)=>writeArchive(id,reason,expected,false);
   const unarchiveTask=(id,expected)=>writeArchive(id,null,expected,true);

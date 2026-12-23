@@ -1,7 +1,7 @@
 // Ver.182 archive UI extracted from archive-duplicate-v153.js without changing archive behavior.
 (function installArchiveUiV182(){
   const W=window.WorkBoardWorkflowV152;if(!W)return;
-  const AUTO_ARCHIVE_DAYS=90,DAY=86400000;let frame=0,retired=false,modal=null,context=null,badge=null,search='',kind='all';
+  const AUTO_ARCHIVE_DAYS=90,DAY=86400000;let frame=0,retired=false,modal=null,context=null,badge=null,search='',kind='all',lastModalSignature='';
   const formal=typeof window.WorkBoardStorageV1?.readScope==='function';
   const observers=[],pendingTimers=new Set();
   function scopeCurrent(){
@@ -49,7 +49,7 @@
   }
   function ensureModal(){
     if(modal?.isConnected)return;
-    modal=document.createElement('div');modal.className='workflow-archive-shell-v153';modal.hidden=true;
+    lastModalSignature='';modal=document.createElement('div');modal.className='workflow-archive-shell-v153';modal.hidden=true;
     modal.innerHTML=`<div class="workflow-archive-backdrop-v153" data-close-archive-v153></div><section class="workflow-archive-modal-v153" role="dialog" aria-modal="true" aria-label="アーカイブ済みタスク"><header><div><small>COMPLETED TASK ARCHIVE</small><h3>アーカイブ済みタスク</h3><p>完了タスクを整理した保管場所です。削除ではないため、必要なタスクはいつでも復元できます。</p></div><button type="button" class="icon-button" data-close-archive-v153 aria-label="閉じる">×</button></header><div class="workflow-archive-tools-v153"><input type="search" placeholder="件名・内容で検索" data-archive-search-v153><div class="workflow-archive-tabs-v153" role="group" aria-label="アーカイブ種別"><button type="button" data-archive-kind-v153="all" class="active">すべて</button><button type="button" data-archive-kind-v153="archive">通常</button><button type="button" data-archive-kind-v153="duplicate">重複統合</button></div></div><div class="workflow-archive-summary-v153" data-archive-summary-v153></div><div class="workflow-archive-list-v152 workflow-archive-list-v153" data-archive-list-v153></div></section>`;
     document.body.appendChild(modal);
     modal.querySelectorAll('[data-close-archive-v153]').forEach(x=>x.addEventListener('click',closeModal));
@@ -64,13 +64,17 @@
     const entries=all.filter(x=>kind==='all'||(kind==='duplicate'?Boolean(x.dup):!x.dup)).filter(x=>{if(!search)return true;const s=`${x.task.title||''} ${x.task.description||''} ${x.task.completedMemo||''}`.normalize('NFKC').toLowerCase();return s.includes(search)}).sort((a,b)=>Number(b.info.archivedAt)-Number(a.info.archivedAt));
     const list=modal.querySelector('[data-archive-list-v153]'),summary=modal.querySelector('[data-archive-summary-v153]');
     modal.querySelectorAll('[data-archive-kind-v153]').forEach(x=>x.classList.toggle('active',x.dataset.archiveKindV153===kind));
-    if(summary)summary.textContent=`アーカイブ ${all.length}件 ／ 表示 ${entries.length}件`;
-    if(!entries.length){list.innerHTML='<div class="workflow-inbox-empty-v152"><strong>該当するアーカイブはありません</strong><span>検索条件または種別を変更してください。</span></div>';return}
-    list.innerHTML=entries.map(({id,info,task,dup})=>`<article class="workflow-archive-item-v152"><div><span class="workflow-archive-kind-v152 ${dup?'is-duplicate':''}">${dup?'重複統合':'アーカイブ'}</span><strong>${esc(task.title||'名称未設定')}</strong><small>${esc(task.completedAt?new Date(task.completedAt).toLocaleDateString('ja-JP'):'完了日不明')} · ${esc(info.archivedBy||'')}</small>${dup?`<em>統合先：${esc(map.get(dup.targetId)?.title||'タスク')}</em>`:''}</div><div class="workflow-archive-actions-v152">${dup?`<button type="button" class="ghost-button" data-open-canonical-v153="${esc(dup.targetId)}">統合先を見る</button>`:`<button type="button" class="ghost-button" data-restore-archive-v153="${esc(id)}">復元</button>`}</div></article>`).join('');
+    const summaryText=`アーカイブ ${all.length}件 ／ 表示 ${entries.length}件`;if(summary&&summary.textContent!==summaryText)summary.textContent=summaryText;
+    const markup=entries.length?entries.map(({id,info,task,dup})=>`<article class="workflow-archive-item-v152"><div><span class="workflow-archive-kind-v152 ${dup?'is-duplicate':''}">${dup?'重複統合':'アーカイブ'}</span><strong>${esc(task.title||'名称未設定')}</strong><small>${esc(task.completedAt?new Date(task.completedAt).toLocaleDateString('ja-JP'):'完了日不明')} · ${esc(info.archivedBy||'')}</small>${dup?`<em>統合先：${esc(map.get(dup.targetId)?.title||'タスク')}</em>`:''}</div><div class="workflow-archive-actions-v152">${dup?`<button type="button" class="ghost-button" data-open-canonical-v153="${esc(dup.targetId)}">統合先を見る</button>`:`<button type="button" class="ghost-button" data-restore-archive-v153="${esc(id)}">復元</button>`}</div></article>`).join(''):'<div class="workflow-inbox-empty-v152"><strong>該当するアーカイブはありません</strong><span>検索条件または種別を変更してください。</span></div>';
+    // Do not replace a focused/clicked button during unrelated render cycles.
+    // Include the exact CAS base even if a changed timestamp is not displayed.
+    const signature=JSON.stringify([markup,entries.map(({id,info})=>[id,info])]);
+    if(signature===lastModalSignature)return;
+    lastModalSignature=signature;list.innerHTML=markup;
     list.querySelectorAll('[data-restore-archive-v153]').forEach(b=>b.addEventListener('click',async()=>{if(!scopeCurrent())return;const id=b.dataset.restoreArchiveV153,expected=entries.find(x=>x.id===id)?.info||null,r=await W.unarchiveTask(id,expected);if(!scopeCurrent())return;if(r?.ok){W.notify('タスクをアーカイブから復元しました。');renderAll()}}));
     list.querySelectorAll('[data-open-canonical-v153]').forEach(b=>b.addEventListener('click',()=>openTask(b.dataset.openCanonicalV153)));
   }
-  function patchVisibility(){const hidden=hiddenIds();document.querySelectorAll('[data-task-id]').forEach(node=>{const id=String(node.dataset.taskId||'');if(!id)return;const hide=hidden.has(id);node.classList.toggle('workflow-task-archived-v152',hide);node.hidden=hide});document.querySelectorAll('.board-column').forEach(col=>{const count=[...col.querySelectorAll('.task-card[data-task-id]')].filter(x=>!x.hidden).length,em=col.querySelector('.column-head em');if(em&&em.textContent!==String(count))em.textContent=String(count)})}
+  function patchVisibility(){const hidden=hiddenIds();document.querySelectorAll('[data-task-id]').forEach(node=>{const id=String(node.dataset.taskId||'');if(!id)return;const hide=hidden.has(id);node.classList.toggle('workflow-task-archived-v152',hide);if(node.hidden!==hide)node.hidden=hide});document.querySelectorAll('.board-column').forEach(col=>{const count=[...col.querySelectorAll('.task-card[data-task-id]')].filter(x=>!x.hidden).length,em=col.querySelector('.column-head em');if(em&&em.textContent!==String(count))em.textContent=String(count)})}
   function patchDetail(){
     const detail=document.getElementById('detailBody');if(!detail||detail.classList.contains('empty'))return;
     const id=detailId(detail),task=W.taskMap().get(id);if(!task)return;
@@ -86,7 +90,7 @@
   function renderAll(){
     if(!scopeCurrent())return;
     removeLegacyNav();ensureContext();ensureModal();patchVisibility();patchDetail();
-    const count=archivedIds().length;if(badge)badge.textContent=String(count);if(context)context.hidden=!isCompletedTaskContext();
+    const count=String(archivedIds().length);if(badge&&badge.textContent!==count)badge.textContent=count;if(context){const hidden=!isCompletedTaskContext();if(context.hidden!==hidden)context.hidden=hidden;}
     if(modal&&!modal.hidden)renderModal();
   }
   function schedule(){if(!scopeCurrent()||frame)return;frame=requestAnimationFrame(()=>{frame=0;renderAll()})}
@@ -100,6 +104,7 @@
   function onKeydown(e){if(e.key==='Escape'&&modal&&!modal.hidden)closeModal()}
   document.addEventListener('keydown',onKeydown);
   renderAll();
-  // Formal preview has no approved automatic archive writer. Keep the legacy schedule unsigned only.
+  // Keep the automatic schedule unsigned only. Formal preview supports
+  // explicit archive/restore, not automatic background writes.
   if(!formal){setTimeout(autoArchive,2500);setInterval(autoArchive,6*60*60*1000)}
 })();

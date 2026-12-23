@@ -60,8 +60,11 @@
     const pinned=Boolean(task.pinned);if(!pinPending.has(taskId)){button.dataset.pinned=pinned?'true':'false';button.classList.toggle('is-pinned',pinned);button.textContent=pinned?'固定解除':'固定';button.title=pinned?'固定表示を解除する':'このタスクを固定表示する'}
   }
   function patchArchiveExplanation(){
-    document.querySelectorAll('.workflow-archive-context-copy-v153 span').forEach(node=>{node.textContent='完了から90日経過したタスクは自動でアーカイブされます。完了タスクは「関連・整理」から手動でアーカイブすることもでき、ここから確認・復元できます。'});
-    document.querySelectorAll('.workflow-archive-modal-v153>header p').forEach(node=>{node.textContent='完了タスクの保管場所です。完了から90日で自動アーカイブされるほか、手動で整理したタスクもここに入ります。削除ではないため、通常アーカイブはいつでも復元できます。'});
+    const formal=typeof window.WorkBoardStorageV1?.readScope==='function';
+    const contextCopy=formal?'完了タスクは「関連・整理」からアーカイブでき、ここから確認・復元できます。':'完了から90日経過したタスクは自動でアーカイブされます。完了タスクは「関連・整理」から手動でアーカイブすることもでき、ここから確認・復元できます。';
+    const modalCopy=formal?'完了タスクの保管場所です。削除ではないため、通常アーカイブはいつでも復元できます。':'完了タスクの保管場所です。完了から90日で自動アーカイブされるほか、手動で整理したタスクもここに入ります。削除ではないため、通常アーカイブはいつでも復元できます。';
+    document.querySelectorAll('.workflow-archive-context-copy-v153 span').forEach(node=>{if(node.textContent!==contextCopy)node.textContent=contextCopy});
+    document.querySelectorAll('.workflow-archive-modal-v153>header p').forEach(node=>{if(node.textContent!==modalCopy)node.textContent=modalCopy});
   }
   function ensureDialogUxStyles(){
     if(document.getElementById('taskDialogUxV320Styles'))return;

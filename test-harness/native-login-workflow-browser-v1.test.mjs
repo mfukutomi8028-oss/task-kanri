@@ -13,7 +13,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -79,6 +79,10 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
     initial.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
     initial.workflowDependencyOrderV1={b:buildWorkflowDependencyOrder(graph)};
    }
+   if(archiveScoped){
+    initial.tasks[peer].status='完了';initial.tasks[peer].completedAt=20;
+    initial.workflowSharedV1.archives={[peer]:{archivedAt:30,archivedBy:name,reason:'manual'}};
+   }
    // Actual form saves carry the canonical ordinary fields. Seed them only
    // for the new mode-edit scenario, not the accepted deletion fixture.
    if(modeOnly)for(const id of [rootId,childId,originRoot,originChild]){
@@ -86,7 +90,7 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
     Object.assign(row,{description:'',requester:'',dueTime:'',pinned:false,completedAt:row.completedAt??0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:row.nextRecurringTaskId??'',recurringParentId:row.recurringParentId??'',operationId:row.operationId??''});
    }
   }
-  if(dependencyOnly){
+  if(dependencyOnly||archiveOnly){
    const graph={[peer]:{other:true}};
    initial.workflowSharedV1={dependencies:graph,dependencyRevision:0,relations:{[peer]:{other:true},other:{[peer]:true}},relationRevision:1};
    initial.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
@@ -132,6 +136,50 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(archiveOnly){
+   const assertArchived=async()=>{
+    await expect.poll(async()=>(await roomRead()).workflowSharedV1.archives?.[rootId]?.reason,{timeout:15000}).toBe('manual');
+    const saved=await roomRead(),row=saved.workflowSharedV1.archives[rootId],expected=structuredClone(initial);
+    assert.equal(row.archivedBy,name);assert.ok(row.archivedAt>0);
+    expected.workflowSharedV1.archives={[rootId]:row};
+    assert.deepEqual(saved,expected);
+    await page.waitForFunction(id=>window.WorkBoardWorkflowV152?.isArchived(id)===true,rootId);
+   };
+   const assertRestored=async()=>{
+    await expect.poll(async()=>(await roomRead()).workflowSharedV1.archives??null,{timeout:15000}).toBe(null);
+    assert.deepEqual(await roomRead(),initial);
+    await page.waitForFunction(id=>window.WorkBoardWorkflowV152?.isArchived(id)===false,rootId);
+   };
+   await page.evaluate(()=>document.querySelector('.nav-filter[data-filter="done"]')?.click());
+   await page.locator('tr[data-task-id="'+rootId+'"]:visible').first().press('Enter');
+   await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+   await page.locator('#detailBody .workflow-archive-task-v152').click();
+   await assertArchived();
+   await page.locator('[data-open-archive-v153]').click();
+   await expect(page.locator('.workflow-archive-modal-v153')).toBeVisible();
+   await page.locator('[data-restore-archive-v153="'+rootId+'"]').click();
+   await assertRestored();
+   await page.locator('.workflow-archive-modal-v153 [data-close-archive-v153]').click();
+   console.log('Classic visible archive and restore preserved recurring history');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await page.locator('[data-action="task-filter"][data-value="done"]').click();
+   await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="'+rootId+'"]').click();
+   await page.locator('#sheet .origin-task-more-actions summary').click();
+   await page.locator('#sheet [data-action="task-archive"][data-id="'+rootId+'"]').click();
+   await assertArchived();
+   await page.locator('#desktopNav [data-route="tools"]').click();
+   await page.locator('[data-action="tool-tab"][data-value="archive"]').click();
+   await page.locator('[data-action="archive-restore"][data-id="'+rootId+'"]').click();
+   await assertRestored();
+   assert.equal((await db.ref(privatePath).get()).exists(),false);
+   assert.deepEqual(unexpected,[]);
+   console.log('Origin visible archive and restore preserved recurring history');
+   return;
+  }
   if(dependencyOnly){
    const assertDependency=async(revision,linked)=>{
     const expected=structuredClone(initial),graph=expected.workflowSharedV1.dependencies,slot=revision%2?'a':'b';
@@ -322,3 +370,7 @@ test('formal scoped dependency editing uses visible Classic and Origin controls 
 
 test('formal dependency scoped recurrence deletion preserves certified unrelated dependencies in Classic and Origin',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true,dependencyScoped:true}));
 test('formal dependency scoped recurrence mode edit preserves certified unrelated dependencies in Classic and Origin',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true}));
+
+test('formal archive scoped authority uses Classic and Origin archive restore controls without changing recurring history',{timeout:180000},()=>runWorkflowIntegration({archiveOnly:true}));
+test('formal archive scoped authority allows visible series deletion with unrelated archive present',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true,dependencyScoped:true,archiveScoped:true}));
+test('formal archive scoped authority allows visible mode changes with unrelated archive present',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true,archiveScoped:true}));
