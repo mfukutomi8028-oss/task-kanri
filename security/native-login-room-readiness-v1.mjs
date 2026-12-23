@@ -114,7 +114,7 @@ export function planInitialWorkflowTaskRefs(room){
  const invalid=()=>result('INVALID_INPUT');
  if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)||
     (own(room,'tasks')&&!record(room.tasks)))return invalid();
- if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
  const tasks=room.tasks??{},issues={},counts={dependencies:0,relations:0,duplicates:0,referencedTasks:0};
  const add=code=>{issues[code]=(issues[code]??0)+1;};
  for(const [key,row] of Object.entries(tasks))if(!id(key)||!record(row)||row.id!==key)add('invalidWorkflowTaskRecord');
@@ -132,6 +132,18 @@ export function planInitialWorkflowTaskRefs(room){
   [target,sorted(Object.fromEntries(Object.entries(group).map(([kind,refs])=>[kind,sorted(refs)])))])));
  const workflowSharedV1=structuredClone(Object.fromEntries(Object.entries(source).filter(([,rows])=>Object.keys(rows).length)));
  return {...result('CLEAR',counts),workflowSharedV1,workflowTaskRefsV1};
+}
+
+// At initial migration, neither the durable relation operation witness nor
+// the snapshot mirror may exist. The first authorized edit creates them.
+// Never invent a revision from legacy task relationships or a data export.
+export function auditInitialWorkflowRelationRevision(room){
+ if(!record(room))return result('INVALID_INPUT');
+ if(own(room,'workflowSharedV1')&&!record(room.workflowSharedV1))return result('INVALID_INPUT');
+ const issues={};
+ if(own(room,'workflowRelationRevisionV1'))issues.initializedRelationMarker=1;
+ if(own(room.workflowSharedV1??{},'relationRevision'))issues.initializedRelationMirror=1;
+ return result(Object.keys(issues).length?'REVIEW':'CLEAR',{},issues);
 }
 
 // The staged room must retain the complete legacy task/workflow inputs and

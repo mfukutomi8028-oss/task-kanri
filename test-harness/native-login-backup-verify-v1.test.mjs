@@ -67,3 +67,14 @@ test('an unmapped approved member is flagged even without private records; inact
  f.access.uidC.approved=false;assert.equal(audit(f).status,'CLEAR');
  const restored=structuredClone(f);delete restored.access.uidC;assert.equal(compare(f,restored).issues.accessMismatch,1);
 });
+
+test('relation revision restore compares durable marker and shared mirror independently',()=>{
+ const backup=fixture();
+ backup.room.workflowRelationRevisionV1={revision:3,taskId:'t',peerId:'former',linked:true,empty:false};
+ backup.room.workflowSharedV1={relations:{t:{former:true},former:{t:true}},relationRevision:3};
+ assert.equal(compare(backup,structuredClone(backup)).status,'MATCH');
+ for(const [mutate,code] of [[r=>delete r.room.workflowRelationRevisionV1,'workflowRelationRevisionMismatch'],[r=>r.room.workflowSharedV1.relationRevision=2,'workflowRelationMirrorMismatch']]){
+  const restored=structuredClone(backup);mutate(restored);const r=compare(backup,restored);
+  assert.equal(r.status,'DIFFERENT');assert.equal(r.issues[code],1);assert.equal(r.issues.roomMismatch,1);assert.doesNotMatch(JSON.stringify(r),/PRIVATE|former|uidA/);
+ }
+});

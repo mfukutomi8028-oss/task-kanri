@@ -9,7 +9,7 @@ function partition(value,kind){
     (key==='relationRevision'?(!Number.isSafeInteger(item)||item<1||!map(value.relations)||!Object.keys(value.relations).length):!map(item))))throw Error('invalid-workflow-partition');
   return value;
 }
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -162,8 +162,9 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   const markerPath=`rooms/${scope.roomId}/workflowRelationRevisionV1`;
   const validMarker=value=>map(value)&&Object.keys(value).length===5&&integer(value.revision)&&value.revision>0&&relationId(value.taskId)&&relationId(value.peerId)&&value.taskId!==value.peerId&&typeof value.linked==='boolean'&&typeof value.empty==='boolean';
   const relationGraphValid=graph=>validGraph(graph)&&(graph===null||Object.entries(graph).every(([from,row])=>relationId(from)&&Object.keys(row).every(to=>relationId(to)&&ownRow(graph,to)[from]===true)));
+  const relationsAvailable=()=>active()&&canWriteRelations()===true&&read().state==='ready';
   async function writeRelations(id,ids,expected){
-    if(!available()||!['editor','admin'].includes(scope.role)||typeof sdk.get!=='function'||typeof sdk.update!=='function')return fail('write-not-available');
+    if(!relationsAvailable()||!['editor','admin'].includes(scope.role)||typeof sdk.get!=='function'||typeof sdk.update!=='function')return fail('write-not-available');
     if(!relationId(id)||!idList(ids,id)||!ids.every(relationId))return fail('invalid-workflow-graph');
     const current=values.shared.relations??null,mirror=values.shared.relationRevision??null;
     if(!relationGraphValid(current))return fail('invalid-workflow-graph');
@@ -180,13 +181,13 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
     try{
       if(version===null){
         const marker=(await sdk.get(sdk.ref(db,markerPath))).val();
-        if(!available())return fail('write-not-available');
+        if(!relationsAvailable())return fail('write-not-available');
         if(marker!==null&&!validMarker(marker))return fail('invalid-workflow-revision');
         if(marker!==null&&(current!==null||!marker.empty))return fail('revision-or-relation-mismatch',true);
         version=marker?.revision??0;
       }
       if(!integer(version)||version===Number.MAX_SAFE_INTEGER)return fail('invalid-workflow-revision');
-      if(!available())return fail('write-not-available');
+      if(!relationsAvailable())return fail('write-not-available');
       // An atomic shared subscription update after the capture invalidates the
       // intent before sending. The server revision still guards later races.
       if((values.shared.relationRevision??null)!==mirror||!sameGraph(values.shared.relations??null,current))return fail('revision-or-relation-mismatch',true);
@@ -200,14 +201,14 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
       patch[markerPath]={revision,taskId:id,peerId:changed[0],linked:desired.has(changed[0]),empty};
       patch[paths.shared+'/relationRevision']=empty?null:revision;
       await sdk.update(sdk.ref(db),patch);
-      if(!available())return fail('write-not-available');
+      if(!relationsAvailable())return fail('write-not-available');
       return {ok:true};
     }catch(error){
-      if(!available())return fail('write-not-available');
+      if(!relationsAvailable())return fail('write-not-available');
       // Resolve a rejected stale CAS as a conflict, without automatic retry.
       if(integer(version))try{
         const marker=(await sdk.get(sdk.ref(db,markerPath))).val();
-        if(!available())return fail('write-not-available');
+        if(!relationsAvailable())return fail('write-not-available');
         if(validMarker(marker)&&marker.revision!==version)return fail('revision-or-relation-mismatch',true);
       }catch{/* Keep the original failure if the scope no longer permits a read. */}
       return fail(active()?String(error?.code||error?.message||'write-failed'):'write-not-available');

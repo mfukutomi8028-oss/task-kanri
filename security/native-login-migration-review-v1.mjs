@@ -3,7 +3,7 @@
 import {readFileSync,statSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
-import {auditNativeLoginRoomReadiness} from './native-login-room-readiness-v1.mjs';
+import {auditNativeLoginRoomReadiness,auditInitialWorkflowRelationRevision} from './native-login-room-readiness-v1.mjs';
 import {auditNativeLoginPrivateReadiness,verifyNativeLoginBackupRestore} from './native-login-backup-verify-v1.mjs';
 import {verifyNativeLoginRoomExports} from './native-login-migration-reconcile-v1.mjs';
 import {auditInitialScheduleBatchNamespace} from '../board-schedule-batch-v1.mjs';
@@ -18,7 +18,7 @@ const reviewScope='offline-initial-migration-review';
 const prepareScope='offline-legacy-schedule-series-preparation';
 const report=(scope,status,checks={})=>({scope,status,checks,productionReady:false});
 const check=(status,issues={})=>({status,issues});
-const nativePaths=['workflowSharedV1','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1','taskRecurrenceHistoryV1'];
+const nativePaths=['workflowSharedV1','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1','taskRecurrenceHistoryV1','workflowRelationRevisionV1'];
 const historySummary=plan=>({status:plan.status,counts:plan.counts,issues:plan.issues,activationReady:plan.activationReady});
 
 export function reviewNativeLoginPreflight(snapshot){
@@ -33,14 +33,15 @@ export function reviewNativeLoginPreflight(snapshot){
   const refs=planInitialScheduleTaskRefs(snapshot.room);
   const scheduleTaskRefs={status:refs.status,counts:refs.counts,issues:refs.issues};
   const recurrenceHistory=historySummary(planInitialTaskRecurrenceHistory(snapshot.room));
+  const relationRevision=auditInitialWorkflowRelationRevision(snapshot.room);
   if(!Array.isArray(snapshot.room.meta.users)||!snapshot.room.meta.users.length)issues.missingLegacyUsers=1;
   if(snapshot.privateData!==null&&Object.keys(snapshot.privateData).length)issues.populatedPrivateDestination=1;
   const initialized=Number(own(snapshot.room.meta,'sharedV1'))+nativePaths.filter(k=>own(snapshot.room,k)).length;
   if(initialized)issues.initializedNativePaths=initialized;
   const destination=check(Object.keys(issues).length?'REVIEW':'CLEAR',issues);
-  const status=[shared,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
-    [shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
-  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory});
+  const status=[shared,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory,relationRevision].some(c=>c.status==='INVALID_INPUT')?'INVALID_INPUT':
+    [shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory,relationRevision].every(c=>c.status==='CLEAR')?'CLEAR':'REVIEW';
+  return report(preflightScope,status,{shared,destination,scheduleBatchNamespace,legacySeries,scheduleTaskRefs,recurrenceHistory,relationRevision});
  }catch{return report(preflightScope,'INVALID_INPUT');}
 }
 
@@ -70,8 +71,9 @@ export function reviewNativeLoginMigration({before,staged,restored,mappings}={})
   const legacySeriesStage=verifyLegacyScheduleSeriesStage(before.room,staged.room);
   const scheduleTaskRefsStage=verifyScheduleTaskRefsStage(before.room,staged.room);
   const recurrenceHistoryStage=verifyTaskRecurrenceHistoryStage(before.room,staged.room);
-  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,legacySeriesStage,scheduleTaskRefsStage,recurrenceHistoryStage,restore};
-  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&legacySeriesStage.status==='MATCH'&&scheduleTaskRefsStage.status==='MATCH'&&recurrenceHistoryStage.status==='MATCH'&&restore.status==='MATCH';
+  const relationRevisionStage=auditInitialWorkflowRelationRevision(staged.room);
+  const checks={preflight,roomIdentity,accessPreservation,migration,stagedShared,stagedPrivate,stagedScheduleBatchNamespace,legacySeriesStage,scheduleTaskRefsStage,recurrenceHistoryStage,relationRevisionStage,restore};
+  const clear=preflight.status==='CLEAR'&&roomIdentity.status==='MATCH'&&accessPreservation.status==='MATCH'&&migration.contentMatched===true&&stagedShared.status==='CLEAR'&&stagedPrivate.status==='CLEAR'&&stagedScheduleBatchNamespace.status==='CLEAR'&&legacySeriesStage.status==='MATCH'&&scheduleTaskRefsStage.status==='MATCH'&&recurrenceHistoryStage.status==='MATCH'&&relationRevisionStage.status==='CLEAR'&&restore.status==='MATCH';
   return report(reviewScope,clear?'CLEAR':'REVIEW',checks);
  }catch{return report(reviewScope,'INVALID_INPUT');}
 }

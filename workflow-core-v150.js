@@ -82,7 +82,12 @@
       if(formal){
         const {createScopedWorkflowReader}=await import('./board-workflow-scope-v1.mjs');
         if(!scopeCurrent())return null;
-        scopedReader=createScopedWorkflowReader({scope:accountScope,readScope:()=>scopeCurrent()?accountScope:null,db,sdk:d,onChange:applyScopedWorkflowSnapshot,readTaskIds:()=>new Set(taskMap().keys()),readTaskRecord:id=>taskMap().get(id)||null});
+        // Only the proven relation command is enabled for the isolated demo.
+        // The bridge checks the same bound account, database and online state;
+        // all other formal workflow writes keep their default disabled gate.
+        scopedReader=createScopedWorkflowReader({scope:accountScope,readScope:()=>scopeCurrent()?accountScope:null,db,sdk:d,onChange:applyScopedWorkflowSnapshot,
+          canWriteRelations:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
+          readTaskIds:()=>new Set(taskMap().keys()),readTaskRecord:id=>taskMap().get(id)||null});
         scopedReader.start();
         // Never expose the legacy writer connection to a formal caller.
         return null;
@@ -132,7 +137,7 @@
     const id=String(taskId),clean=normalizeIdList(ids,id),previous=normalizeIdList(workflow.relations?.[id],id),expected=arguments.length>=3?normalizeIdList(expectedIds,id):previous;applyRelationsLocal(id,clean);const r=await ensureRemote();if(!r){if(remoteState==='local-only')return{ok:true,localOnly:true};applyRelationsLocal(id,previous);notify('関連タスクを共同データへ保存できませんでした。',true);return{ok:false}}
     try{const target=r.ref(r.db,`rooms/${ROOM_ID}/workflowV148/relations`);let conflict=false;const tx=await r.runTransaction(target,current=>{const next=current&&typeof current==='object'?JSON.parse(JSON.stringify(current)):{};const direct=normalizeIdList(next[id],id);if(!sameIdList(direct,expected,id)){conflict=true;return}const all=new Set([...direct,...clean,...Object.entries(next).filter(([other,map])=>other!==id&&map&&typeof map==='object'&&map[id]===true).map(([other])=>String(other))]);for(const other of all){const peer=next[other]&&typeof next[other]==='object'?{...next[other]}:{};if(clean.includes(other))peer[id]=true;else delete peer[id];if(Object.keys(peer).length)next[other]=peer;else delete next[other]}if(clean.length)next[id]=idMap(clean,id);else delete next[id];return next},{applyLocally:false});if(!tx.committed){const latestRoot=tx.snapshot?.val?.()||{},latest=normalizeIdList(latestRoot?.[id],id);applyRelationsLocal(id,latest);if(conflict){notify('別の端末で関連タスク設定が更新されています。最新の内容を反映しました。',true);return{ok:false,conflict:true}}throw new Error('relation-transaction-aborted')}const committed=tx.snapshot?.val?.()||{};applyRelationsLocal(id,normalizeIdList(committed?.[id],id));return{ok:true}}catch(e){console.warn('Ver.248 relation write failed',e);applyRelationsLocal(id,previous);notify('関連タスクを共同データへ保存できませんでした。',true);return{ok:false,error:String(e?.message||e)}}
   }
-  // Shared graph/archive candidates remain disabled until server-side invariants are proven.
+  // Only the isolated relation command has a readiness gate; other shared writers stay blocked.
   async function writeScopedShared(kind,...args){
     if(!formal||!scopeCurrent()||!scopedReader)return {ok:false,error:'write-not-available'};
     const command=kind==='dependencies'?scopedReader.writeDependencies:kind==='relations'?scopedReader.writeRelations:kind==='archive'?scopedReader.archiveTask:kind==='restore-archive'?scopedReader.unarchiveTask:null;
