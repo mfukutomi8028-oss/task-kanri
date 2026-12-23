@@ -3,7 +3,7 @@
 import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
-import {validReciprocalWorkflowRelations} from '../board-workflow-scope-v1.mjs';
+import {buildWorkflowDependencyOrder,validReciprocalWorkflowRelations} from '../board-workflow-scope-v1.mjs';
 
 const collections=['tasks','schedules','knowledge','businessMemos','taskStarts','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
 const fences=[['knowledgeDeletionV1','knowledge','knowledgeRevision'],['scheduleDeletionV1','schedules','scheduleRevision'],['memoDeletionV1','businessMemos','memoRevision']];
@@ -84,7 +84,7 @@ function auditWorkflow(input,tasks,add,onReference){
  if(!sources.length)sources.push({dependencies:{},relations:{},archives:{},duplicates:{}});
  const live=key=>id(key)&&get(tasks,key)?.id===key;
  for(const {dependencies,relations,archives,duplicates} of sources){
-  const graph=new Map(),indegree=new Map();
+  const graph={};
   for(const [kind,rows] of [['dependencies',dependencies],['relations',relations]])for(const [source,peers] of Object.entries(rows)){
    if(!id(source)||!record(peers)||!Object.keys(peers).length){add('invalidWorkflowGraph');continue;}
    if(!live(source))add('orphanWorkflowSource');
@@ -95,21 +95,16 @@ function auditWorkflow(input,tasks,add,onReference){
     if(kind==='relations'){
      if(get(rows,target)?.[source]!==true)add('asymmetricWorkflowRelation');
     }else{
-     if(!graph.has(source))graph.set(source,[]);
-     if(!graph.has(target))graph.set(target,[]);
-     graph.get(source).push(target);
-     if(!indegree.has(source))indegree.set(source,0);
-     indegree.set(target,(indegree.get(target)??0)+1);
+     if(!own(graph,source))graph[source]={};
+     graph[source][target]=true;
     }
    }
   }
-  // Iterative topological traversal avoids recursive stack overflow and does
-  // not count downstream nodes as separate cycles. One finding per graph.
-  const queue=[...indegree].filter(([,degree])=>degree===0).map(([key])=>key);
-  for(let i=0;i<queue.length;i++)for(const target of graph.get(queue[i])??[]){
-   const degree=indegree.get(target)-1;indegree.set(target,degree);if(!degree)queue.push(target);
-  }
-  if(queue.length!==indegree.size)add('workflowDependencyCycle');
+  // The shape/endpoint findings above operate on the raw graph. Use the
+  // shared certificate builder only on the valid edges, preserving the
+  // existing single-cycle-finding behavior (including orphan endpoints).
+  try{buildWorkflowDependencyOrder(graph);}
+  catch(error){if(error.message==='dependency-cycle')add('workflowDependencyCycle');else throw error;}
   for(const [key,row] of Object.entries(archives)){
    if(!live(key))add('orphanWorkflowArchive');
    if(!record(row)||Object.keys(row).length!==3||!int(row.archivedAt,1)||!str(row.archivedBy,1,64)||!['manual','auto','duplicate'].includes(row.reason)){add('invalidWorkflowArchive');continue;}

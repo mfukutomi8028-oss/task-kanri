@@ -18,6 +18,38 @@ export function validReciprocalWorkflowRelations(graph,taskExists=()=>true){
       relationId(to)&&from!==to&&flag===true&&taskExists(to)&&Object.hasOwn(graph,to)&&map(graph[to])&&Object.hasOwn(graph[to],from)&&graph[to][from]===true));
 }
 
+// Canonical topological certificate for a directed dependency graph. A
+// forward edge means that the source has the target as a prerequisite. Any
+// strict order along these edges excludes a cycle, regardless of UI ordering.
+// Derive both rank and inverse edge from one graph, without recursive walks.
+export function buildWorkflowDependencyOrder(graph,taskExists=()=>true){
+  const record=value=>map(value)&&[Object.prototype,null].includes(Object.getPrototypeOf(value));
+  if(graph!==null&&!record(graph))throw Error('invalid-workflow-graph');
+  const incoming={},adjacent=new Map(),degree=new Map();
+  for(const [from,row] of Object.entries(graph??{})){
+    if(!relationId(from)||!taskExists(from)||!record(row)||!Object.keys(row).length)throw Error('invalid-workflow-graph');
+    for(const [to,flag] of Object.entries(row)){
+      if(!relationId(to)||from===to||flag!==true||!taskExists(to))throw Error('invalid-workflow-graph');
+      if(!adjacent.has(from))adjacent.set(from,[]);
+      if(!adjacent.has(to))adjacent.set(to,[]);
+      adjacent.get(from).push(to);
+      if(!degree.has(from))degree.set(from,0);
+      degree.set(to,(degree.get(to)??0)+1);
+      if(!Object.hasOwn(incoming,to))incoming[to]={};
+      incoming[to][from]=true;
+    }
+  }
+  const queue=[...degree.keys()].filter(id=>degree.get(id)===0).sort(),ranks={};
+  for(let i=0;i<queue.length;i++){
+    const id=queue[i];ranks[id]=i;
+    for(const to of adjacent.get(id).sort()){
+      const next=degree.get(to)-1;degree.set(to,next);if(next===0)queue.push(to);
+    }
+  }
+  if(queue.length!==degree.size)throw Error('dependency-cycle');
+  return {incoming,ranks};
+}
+
 // Return the linked target set only when the complete relation-only graph is
 // safe to inspect. null means block every mutation. The immutable migration
 // witness is read on explicit actions; server Rules independently fence races.
