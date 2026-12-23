@@ -462,3 +462,11 @@ Current inspection at b2b20cb:
 - Not done: visible browser check of personal stickies and of promoting a ToDo to a task in this stage, simultaneous edits from two real browsers, Windows and other browsers, full regression, GitHub Actions, production Rules or data.
 - Open risk: Firebase documents a 256 KB source and 250 KB compiled limit for Security Rules on a page shared by several products. Whether it covers Realtime Database could not be confirmed here (the official site is not reachable from this environment). The candidate is 272.4 KiB, so acceptance must be proven in a separate non-production project before release. Largest reduction target: rooms/meta (about 68 KB).
 - Next: messaging consistency, migration/backup/restore rehearsal, release checks. Release NO_GO.
+
+### 2026-12-23 — Candidate Rules accepted by a real, separate Realtime Database
+
+- With the owner's approval, a dedicated project (x-rules-probe, no billing account attached by this work, one empty default database in us-central1) was created only for Rules deployment tests. The production project was not read, written or deployed to. No application data was sent.
+- firebase-tools 15.30.0 deployed a deny-all control and then candidate blob 367cef2a1703fb10d583fe8600a83d7bb8e563ba (278922 bytes). The Rules read back were deeply equal to the candidate at the same byte length. Anonymous reads of the root, a room and a private path, and an anonymous task write, all returned 401.
+- Headroom check: the candidate plus one, two and three copies of its rooms section (523395, 767868 and 1012341 bytes) was accepted each time. No larger size was tried, so the actual limit is unknown but was above 1012341 bytes here. This closes the open risk in the previous checkpoint: the shared-page 256 KB / 250 KB figures did not apply to this database.
+- The database was returned to deny-all Rules and the CLI account was signed out. The project is kept, empty and closed, for a repeat check of the final release candidate.
+- Not covered: signed-in behaviour on the real service, evaluation speed, the production region and a production deployment. The 280000-byte figure stays the internal budget until the owner changes it. Release NO_GO.
