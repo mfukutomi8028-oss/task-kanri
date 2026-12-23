@@ -82,13 +82,16 @@
       if(formal){
         const {createScopedWorkflowReader}=await import('./board-workflow-scope-v1.mjs');
         if(!scopeCurrent())return null;
-        // Only the proven shared dependency/relation/archive commands are enabled in the isolated demo.
+        // Only the proven shared dependency/relation/archive/merge commands are enabled in the isolated demo.
         // The bridge checks the same bound account, database and online state;
         // all other formal workflow writes keep their default disabled gate.
         scopedReader=createScopedWorkflowReader({scope:accountScope,readScope:()=>scopeCurrent()?accountScope:null,db,sdk:d,onChange:applyScopedWorkflowSnapshot,
           canWriteDependencies:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
           canWriteRelations:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
           canWriteArchives:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
+          canWriteDuplicates:()=>window.WORK_BOARD_TEST?.emulator===true&&window.WorkBoardPaletteBridge?.canWriteSharedFeature?.(accountScope,db)===true,
+          // One canonical merged-record builder is shared with the legacy transaction.
+          buildMergedRecords:(...args)=>window.WorkBoardDuplicateAtomicV544.buildMergedRecords(...args),
           readTaskIds:()=>new Set(taskMap().keys()),readTaskRecord:id=>taskMap().get(id)||null});
         scopedReader.start();
         // Never expose the legacy writer connection to a formal caller.
@@ -142,12 +145,13 @@
   // Only the isolated relation command has a readiness gate; other shared writers stay blocked.
   async function writeScopedShared(kind,...args){
     if(!formal||!scopeCurrent()||!scopedReader)return {ok:false,error:'write-not-available'};
-    const command=kind==='dependencies'?scopedReader.writeDependencies:kind==='relations'?scopedReader.writeRelations:kind==='archive'?scopedReader.archiveTask:kind==='restore-archive'?scopedReader.unarchiveTask:null;
+    const command=kind==='dependencies'?scopedReader.writeDependencies:kind==='relations'?scopedReader.writeRelations:kind==='archive'?scopedReader.archiveTask:kind==='restore-archive'?scopedReader.unarchiveTask:kind==='merge-duplicate'?scopedReader.mergeDuplicate:null;
     if(!command)return {ok:false,error:'write-not-available'};
     const result=await command(...args);
     if(!scopeCurrent())return {ok:false,error:'write-not-available'};
     // The existing automatic archive pass must not emit a toast per skipped task.
-    if(!result.ok&&!(kind==='archive'&&args[1]==='auto')){
+    // The merge owner explains its own refusals.
+    if(!result.ok&&kind!=='merge-duplicate'&&!(kind==='archive'&&args[1]==='auto')){
       const archive=kind==='archive'||kind==='restore-archive';
       notify(archive?(result.conflict?'別の端末でアーカイブ状態が更新されています。最新の内容を確認してください。':'アーカイブ設定を保存できませんでした。'):(result.conflict?'別の端末で前提・関連タスク設定が更新されています。最新の内容を確認してください。':result.error==='dependency-cycle'?'循環する前提タスク関係は設定できません。':'前提・関連タスク設定を保存できませんでした。'),true);
     }

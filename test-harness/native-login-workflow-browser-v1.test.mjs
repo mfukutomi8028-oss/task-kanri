@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
 import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
-import {buildWorkflowDependencyOrder} from '../board-workflow-scope-v1.mjs';
+import {buildWorkflowDependencyOrder,planWorkflowDuplicateMerge,validWorkflowDuplicates} from '../board-workflow-scope-v1.mjs';
 
 requireNativeLoginPreviewEnvironment();
 const project='demo-task-kanri-native-login',roomId='test-native-login-preview-v1';
@@ -13,7 +13,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false,duplicateScoped=false,mergeOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -90,13 +90,30 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
     Object.assign(row,{description:'',requester:'',dueTime:'',pinned:false,completedAt:row.completedAt??0,completedMemo:'',knowledgeId:'',nextRecurringTaskId:row.nextRecurringTaskId??'',recurringParentId:row.recurringParentId??'',operationId:row.operationId??''});
    }
   }
-  if(dependencyOnly||archiveOnly){
+  if(dependencyOnly||archiveOnly||mergeOnly){
    const graph={[peer]:{other:true}};
    initial.workflowSharedV1={dependencies:graph,dependencyRevision:0,relations:{[peer]:{other:true},other:{[peer]:true}},relationRevision:1};
    initial.workflowDependencyRevisionV1={revision:0,slot:'b',taskId:'',peerId:'',linked:false};
    initial.workflowDependencyOrderV1={b:buildWorkflowDependencyOrder(graph)};
    initial.workflowRelationRevisionV1={revision:1,taskId:peer,peerId:'other',linked:true,empty:false};
    initial.workflowRelationGuardV1=true;
+  }
+  if(duplicateScoped){
+   // One completed merge between two ordinary tasks, outside every series.
+   Object.assign(initial.tasks,{'old-source':task('old-source',{status:'完了',completedAt:20,duplicateOf:'old-target'}),'old-target':task('old-target')});
+   initial.taskRefsV1['old-target']={duplicates:{'old-source':true}};
+   initial.taskRefsV1Meta.initialTaskCount+=2;initial.taskRefsV1Meta.initialLinkedTaskReferences+=1;
+   Object.assign(initial.taskRecurrenceHistoryV1.protected,{'old-source':true,'old-target':true});
+   initial.workflowSharedV1.duplicates={'old-source':{targetId:'old-target',mergedAt:30,mergedBy:name}};
+   initial.workflowSharedV1.archives={...initial.workflowSharedV1.archives,'old-source':{archivedAt:30,archivedBy:name,reason:'duplicate'}};
+  }
+  if(mergeOnly)for(const [source,target] of [['classic-source','classic-target'],['origin-source','origin-target']]){
+   initial.tasks[source]=task(source,{description:'Source text',tags:['source'],comments:[{id:'c1',author:name,text:'Source comment',createdAt:11}]});
+   initial.tasks[target]=task(target,{description:'Target text',tags:['target']});
+   for(const id of [source,target])initial.taskRecurrenceHistoryV1.protected[id]=true;
+   initial.taskRefsV1Meta.initialTaskCount+=2;
+   // The source is related to a live recurring occurrence, which must survive.
+   for(const [a,b] of [[source,childId],[childId,source]])(initial.workflowSharedV1.relations[a]??={})[b]=true;
   }
   await db.ref().update({[access]:{[uid]:{approved:true,role:'editor',displayName:name}},[room]:initial});seeded=true;
   await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
@@ -136,6 +153,57 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(mergeOnly){
+   globalThis.window??={};await import('../workspace-duplicate-atomic-v544.js');
+   const buildMergedRecords=globalThis.window.WorkBoardDuplicateAtomicV544.buildMergedRecords,dialogs=[];
+   page.on('dialog',dialog=>{dialogs.push(dialog.message());return dialog.accept();});
+   let before=structuredClone(initial);
+   const canonical=v=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,canonical(x)]).filter(([,x])=>x!==null&&!(Array.isArray(x)&&!x.length)&&!(typeof x==='object'&&!Array.isArray(x)&&!Object.keys(x).length))):v;
+   const assertMerged=async(source,target)=>{
+    await expect.poll(async()=>(await roomRead()).workflowSharedV1.duplicates?.[source]?.targetId,{timeout:15000}).toBe(target);
+    const saved=await roomRead(),row=saved.workflowSharedV1.duplicates[source];
+    const plan=planWorkflowDuplicateMerge({scope:{status:'bound',uid,roomId,role:'editor',displayName:name},roomId,source,target,sourceTask:before.tasks[source],targetTask:before.tasks[target],expectedSourceRevision:1,expectedTargetRevision:1,
+     shared:before.workflowSharedV1,relationVersion:before.workflowSharedV1.relationRevision,taskExists:id=>Object.hasOwn(before.tasks,id),buildMergedRecords,now:row.mergedAt});
+    assert.equal(plan.ok,true,JSON.stringify(plan));
+    const expected=structuredClone(before);
+    for(const [path,value] of Object.entries(plan.patch)){const parts=path.slice(room.length+1).split('/');let at=expected;for(const key of parts.slice(0,-1))at=at[key]??={};at[parts.at(-1)]=value;}
+    assert.deepEqual(saved,canonical(expected),'Only the two records, their merge rows and moved relations may change');
+    assert.equal(validWorkflowDuplicates(saved.workflowSharedV1,saved.tasks),true);
+    assert.deepEqual(saved.workflowSharedV1.relations[target],{[childId]:true});assert.equal(saved.workflowSharedV1.relations[source],undefined);
+    assert.equal(saved.tasks[target].comments[0].text,'Source comment');assert.deepEqual(saved.tasks[childId],initial.tasks[childId]);
+    await page.waitForFunction(id=>window.WorkBoardWorkflowV152?.isArchived(id)===true,source);
+    before=saved;
+   };
+   // A pending occurrence is refused before confirmation and before any write.
+   await page.locator('tr[data-task-id="'+childId+'"]:visible').first().press('Enter');
+   await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+   await page.locator('#detailBody [data-duplicate-target-v153]').selectOption('classic-target');
+   await page.locator('#detailBody [data-merge-duplicate-v153]').click();
+   await expect(page.getByText('未完了の繰り返しタスクは統合できません',{exact:false}).first()).toBeVisible();
+   assert.equal(dialogs.length,0);assert.deepEqual(await roomRead(),initial);
+   await page.locator('tr[data-task-id="classic-source"]:visible').first().press('Enter');
+   await page.locator('#detailBody .task-detail-tab-v149[data-tab="tools"]').press('Enter');
+   await page.locator('#detailBody [data-duplicate-target-v153]').selectOption('classic-target');
+   await page.locator('#detailBody [data-merge-duplicate-v153]').click();
+   await assertMerged('classic-source','classic-target');assert.equal(dialogs.length,1);
+   console.log('Classic visible merge preserved both records and recurring history');
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   await waitVisible('#originSettingsToggle');
+   await page.locator('#desktopNav [data-route="tasks"]').click();
+   await page.locator('.origin-task-collection .item-name[data-action="open"][data-id="origin-source"]').click();
+   const workflow=page.locator('#sheet #originWorkflow');
+   if(!await workflow.locator('.origin-duplicate select').isVisible())await workflow.locator('summary').first().click();
+   const options=await workflow.locator('.origin-duplicate select option').evaluateAll(rows=>rows.map(x=>x.value));
+   assert.equal(options.includes('classic-source'),false,'A merged source is not offered as a target');
+   await workflow.locator('.origin-duplicate select').selectOption('origin-target');
+   await workflow.locator('[data-action="duplicate-merge"]').click();
+   await assertMerged('origin-source','origin-target');assert.equal(dialogs.length,2);
+   assert.equal((await db.ref(privatePath).get()).exists(),false);assert.deepEqual(unexpected,[]);
+   console.log('Origin visible merge preserved both records and recurring history');
+   return;
+  }
   if(archiveOnly){
    const assertArchived=async()=>{
     await expect.poll(async()=>(await roomRead()).workflowSharedV1.archives?.[rootId]?.reason,{timeout:15000}).toBe('manual');
@@ -374,3 +442,7 @@ test('formal dependency scoped recurrence mode edit preserves certified unrelate
 test('formal archive scoped authority uses Classic and Origin archive restore controls without changing recurring history',{timeout:180000},()=>runWorkflowIntegration({archiveOnly:true}));
 test('formal archive scoped authority allows visible series deletion with unrelated archive present',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true,dependencyScoped:true,archiveScoped:true}));
 test('formal archive scoped authority allows visible mode changes with unrelated archive present',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true,archiveScoped:true}));
+
+test('formal duplicate scoped authority uses Classic and Origin merge controls and preserves recurring history',{timeout:180000},()=>runWorkflowIntegration({mergeOnly:true}));
+test('formal duplicate scoped authority allows visible series deletion with an unrelated merge present',{timeout:180000},()=>runWorkflowIntegration({deletionOnly:true,dependencyScoped:true,duplicateScoped:true}));
+test('formal duplicate scoped authority allows visible mode changes with an unrelated merge present',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true,duplicateScoped:true}));

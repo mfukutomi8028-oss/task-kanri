@@ -3,7 +3,7 @@
 import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
-import {buildWorkflowDependencyOrder,validReciprocalWorkflowRelations} from '../board-workflow-scope-v1.mjs';
+import {buildWorkflowDependencyOrder,validReciprocalWorkflowRelations,validWorkflowDuplicates} from '../board-workflow-scope-v1.mjs';
 
 const collections=['tasks','schedules','knowledge','businessMemos','taskStarts','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
 const fences=[['knowledgeDeletionV1','knowledge','knowledgeRevision'],['scheduleDeletionV1','schedules','scheduleRevision'],['memoDeletionV1','businessMemos','memoRevision']];
@@ -219,7 +219,8 @@ function auditWorkflowDependencyOrder(room){
  return result(Object.keys(issues).length?'REVIEW':'CLEAR',{},issues);
 }
 
-// Certify only the relation invariant needed by the narrow deletion fence.
+// Certify only the relation and duplicate invariants needed by the narrow
+// deletion, cadence and merge fences.
 // The complete migration review independently checks every shared/private
 // family and exact frozen source/target content. A local plan alone is not
 // permission to set the server-owned marker or perform the cutover.
@@ -232,6 +233,8 @@ export function planInitialWorkflowRelationGuard(room){
  const tasks=room.tasks??{},graph=room.workflowV148?.relations;
  if(Object.entries(tasks).some(([key,row])=>!id(key)||!record(row)||row.id!==key))return result('REVIEW',{}, {invalidWorkflowTaskRecord:1});
  if(graph!==undefined&&(!record(graph)||Object.keys(graph).length&&!validReciprocalWorkflowRelations(graph,key=>own(tasks,key))))return result('REVIEW',{}, {invalidWorkflowRelationGraph:1});
+ const history=Object.fromEntries(['archives','duplicates'].filter(k=>own(room.workflowV152??{},k)).map(k=>[k,room.workflowV152[k]]));
+ if(!validWorkflowDuplicates(history,tasks))return result('REVIEW',{}, {invalidWorkflowDuplicates:1});
  return {...result('CLEAR'),workflowRelationGuardV1:true};
 }
 
@@ -245,6 +248,10 @@ export function verifyInitialWorkflowRelationGuardStage(before,staged){
  if(staged.workflowRelationGuardV1!==true)issues.workflowRelationGuardMismatch=1;
  const expected=before.workflowV148?.relations??{},actual=staged.workflowSharedV1?.relations;
  if(Object.keys(expected).length?!isDeepStrictEqual(expected,actual):actual!==undefined)issues.workflowRelationGraphMismatch=1;
+ for(const [name,code] of [['archives','workflowArchiveMismatch'],['duplicates','workflowDuplicateMismatch']]){
+  const rows=before.workflowV152?.[name]??{},stagedRows=staged.workflowSharedV1?.[name];
+  if(Object.keys(rows).length?!isDeepStrictEqual(rows,stagedRows):stagedRows!==undefined)issues[code]=1;
+ }
  if(!isDeepStrictEqual(before.tasks,staged.tasks))issues.taskContentChanged=1;
  return result(Object.keys(issues).length?'DIFFERENT':'MATCH',{},issues);
 }

@@ -19,6 +19,21 @@ export function validReciprocalWorkflowRelations(graph,taskExists=()=>true){
       relationId(to)&&from!==to&&flag===true&&taskExists(to)&&Object.hasOwn(graph,to)&&map(graph[to])&&Object.hasOwn(graph[to],from)&&graph[to][from]===true));
 }
 
+// A merged source has exactly one shared row, one duplicate archive and one
+// immutable task link. Targets are never sources, so no chain can hide the
+// surviving record. Used by migration and by every scoped task planner.
+export function validWorkflowDuplicates(shared,tasks){
+  if(!map(tasks)||['duplicates','archives'].some(key=>Object.hasOwn(shared,key)&&!map(shared[key])))return false;
+  const duplicates=shared.duplicates??{},archives=shared.archives??{};
+  const live=id=>relationId(id)&&Object.hasOwn(tasks,id)&&tasks[id]?.id===id;
+  return Object.entries(duplicates).every(([id,row])=>live(id)&&map(row)&&Object.keys(row).length===3&&row.targetId!==id&&live(row.targetId)
+      &&Number.isSafeInteger(row.mergedAt)&&row.mergedAt>0&&typeof row.mergedBy==='string'&&row.mergedBy.length>0&&row.mergedBy.length<=64
+      &&tasks[id].duplicateOf===row.targetId&&!Object.hasOwn(duplicates,row.targetId)&&!tasks[row.targetId].duplicateOf
+      &&Object.hasOwn(archives,id)&&archives[id]?.reason==='duplicate')
+    &&Object.entries(archives).every(([id,row])=>row?.reason!=='duplicate'||Object.hasOwn(duplicates,id))
+    &&Object.entries(tasks).every(([id,row])=>!row?.duplicateOf||Object.hasOwn(duplicates,id));
+}
+
 // Canonical topological certificate for a directed dependency graph. A
 // forward edge means that the source has the target as a prerequisite. Any
 // strict order along these edges excludes a cycle, regardless of UI ordering.
@@ -75,13 +90,65 @@ export function planWorkflowDependencyUpdate({roomId,graph,revision,id,ids,taskE
   return {patch,graph:next};
 }
 
+// Prepare one complete merge from two raw task records and one coherent shared
+// snapshot. The caller supplies the existing canonical record builder. This
+// is not authorization: Rules independently bind both revisions, the forward
+// and reverse duplicate rows, the archive and every moved relation pair.
+export function planWorkflowDuplicateMerge({scope,roomId,source,target,sourceTask,targetTask,expectedSourceRevision,expectedTargetRevision,shared,relationVersion=0,taskExists=()=>false,buildMergedRecords,now}={}){
+  const fail=error=>({ok:false,error}),integer=value=>Number.isSafeInteger(value)&&value>=0,has=(value,key)=>Object.hasOwn(value,key);
+  if(scope?.status!=='bound'||scope.roomId!==roomId||!safeSegment(roomId)||roomId.length>60||!['editor','admin'].includes(scope.role)||typeof scope.displayName!=='string'||!scope.displayName||scope.displayName.length>12)return fail('permission-denied');
+  if(!relationId(source)||!relationId(target)||source===target||!integer(now)||now===0||typeof buildMergedRecords!=='function')return fail('invalid-duplicate-merge');
+  for(const [id,row] of [[source,sourceTask],[target,targetTask]])if(!map(row)||row.id!==id)return fail('unknown-task-reference');
+  if(![expectedSourceRevision,expectedTargetRevision].every(value=>integer(value)&&value>0&&value<Number.MAX_SAFE_INTEGER)||sourceTask.revision!==expectedSourceRevision||targetTask.revision!==expectedTargetRevision)return fail('revision-or-relation-mismatch');
+  if(!map(shared))return fail('invalid-workflow-graph');
+  const {duplicates={},archives={},dependencies={}}=shared,relations=shared.relations??null;
+  if(![duplicates,archives].every(map)||sourceTask.duplicateOf||targetTask.duplicateOf||[source,target].some(id=>has(duplicates,id))
+    ||Object.values(duplicates).some(row=>row?.targetId===source))return fail('duplicate-chain');
+  if([source,target].some(id=>has(archives,id)))return fail('duplicate-archived');
+  // Finishing a pending occurrence here would end its series without the
+  // existing successor or skip decision. Only its own writer may do that.
+  if((sourceTask.recurrence??'none')!=='none'&&sourceTask.status!=='\u5b8c\u4e86')return fail('duplicate-pending-recurrence');
+  let order;
+  try{order=buildWorkflowDependencyOrder(Object.keys(dependencies).length?dependencies:null,taskExists);}catch{return fail('invalid-workflow-graph');}
+  if(has(order.ranks,source))return fail('duplicate-source-dependency');
+  if(!validReciprocalWorkflowRelations(relations,taskExists))return fail('invalid-workflow-graph');
+  // The builder keeps the newest comments/history and first checklist rows.
+  // Refuse a merge that would exceed retention instead of dropping records.
+  const list=(row,key)=>row[key]??[];
+  if([sourceTask,targetTask].some(row=>['tags','comments','checklist','history'].some(key=>!Array.isArray(list(row,key)))))return fail('duplicate-unsupported-record');
+  if([sourceTask,targetTask].some(row=>list(row,'history').length>=80)||list(sourceTask,'comments').length+list(targetTask,'comments').length>300||list(sourceTask,'checklist').length+list(targetTask,'checklist').length>120)return fail('duplicate-over-capacity');
+  const {sourceNext,targetNext}=buildMergedRecords(sourceTask,targetTask,source,target,now,scope.displayName);
+  const root='rooms/'+roomId+'/',base=root+'workflowSharedV1/',patch={
+    [root+'tasks/'+source]:sourceNext,
+    [root+'tasks/'+target]:targetNext,
+    [root+'taskRefsV1/'+target+'/duplicates/'+source]:true,
+    [base+'duplicates/'+source]:{targetId:target,mergedAt:now,mergedBy:scope.displayName},
+    [base+'archives/'+source]:{archivedAt:now,archivedBy:scope.displayName,reason:'duplicate'}
+  };
+  // Move every source pair in the same relation revision, without rewriting
+  // unrelated pairs or a pair that the target already has.
+  const peers=relations!==null&&has(relations,source)?Object.keys(relations[source]):[];
+  if(peers.length){
+    if(!integer(relationVersion)||relationVersion===Number.MAX_SAFE_INTEGER)return fail('invalid-workflow-revision');
+    const revision=relationVersion+1;let edges=Object.values(relations).reduce((sum,row)=>sum+Object.keys(row).length,0);
+    const pair=(from,to,value)=>{patch[base+'relations/'+from+'/'+to]=value;patch[base+'relations/'+to+'/'+from]=value;edges+=value?2:-2;};
+    for(const peer of peers){
+      pair(source,peer,null);
+      if(peer!==target&&!(has(relations,target)&&has(relations[target],peer)))pair(target,peer,true);
+    }
+    patch[root+'workflowRelationRevisionV1']={revision,taskId:source,peerId:peers[0],linked:false,empty:edges===0};
+    patch[base+'relationRevision']=edges===0?null:revision;
+  }
+  return {ok:true,patch};
+}
+
 // Return all incident task IDs only from an inspected shared snapshot.
 // The immutable migration guard and the coherent dependency revision are
 // required for nonempty graphs. Server Rules independently check the actual
 // active inverse index and endpoints, including races after this read.
 export function scopedWorkflowMutationTargets(shared,guard,tasks){
   if(shared===null||map(shared)&&Object.keys(shared).length===0)return new Set();
-  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision','dependencies','dependencyRevision','archives'].includes(k)))return null;
+  if(guard!==true||!map(shared)||!map(tasks)||Object.keys(shared).some(k=>!['relations','relationRevision','dependencies','dependencyRevision','archives','duplicates'].includes(k)))return null;
   const live=id=>Object.hasOwn(tasks,id)&&tasks[id]?.id===id,targets=new Set();
   if(Object.hasOwn(shared,'relations')){
     if(!map(shared.relations)||!validReciprocalWorkflowRelations(shared.relations,live))return null;
@@ -93,18 +160,23 @@ export function scopedWorkflowMutationTargets(shared,guard,tasks){
     try{for(const id of Object.keys(buildWorkflowDependencyOrder(shared.dependencies,live).ranks))targets.add(id);}
     catch{return null;}
   }else if(Object.hasOwn(shared,'dependencyRevision'))return null;
+  if(!validWorkflowDuplicates(shared,tasks))return null;
   if(Object.hasOwn(shared,'archives')){
-    if(!map(shared.archives)||!Object.keys(shared.archives).length)return null;
+    if(!Object.keys(shared.archives).length)return null;
     for(const [id,row] of Object.entries(shared.archives)){
-      // Duplicate archive rows still require the protected duplicate family.
-      if(!relationId(id)||!live(id)||!validArchive(row)||row.reason==='duplicate')return null;
+      if(!relationId(id)||!live(id)||!validArchive(row))return null;
       targets.add(id);
     }
+  }
+  if(Object.hasOwn(shared,'duplicates')){
+    if(!Object.keys(shared.duplicates).length)return null;
+    // Both endpoints stay fenced: the source row and the surviving target.
+    for(const [id,row] of Object.entries(shared.duplicates)){targets.add(id);targets.add(row.targetId);}
   }
   return targets.size?targets:null;
 }
 
-export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,canWriteDependencies=canWrite,canWriteArchives=canWrite,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
+export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canWrite=()=>false,canWriteRelations=canWrite,canWriteDependencies=canWrite,canWriteArchives=canWrite,canWriteDuplicates=canWrite,buildMergedRecords=null,readTaskIds=()=>null,readTaskRecord=()=>null}={}){
   if(scope?.status!=='bound'||!safeSegment(scope.roomId)||scope.roomId.length>60||!safeSegment(scope.uid)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.uid)||typeof readScope!=='function'||!db||typeof sdk?.ref!=='function'||typeof sdk?.onValue!=='function'||typeof onChange!=='function')throw Error('invalid-workflow-scope');
   const paths={shared:`rooms/${scope.roomId}/workflowSharedV1`,personal:`boardPrivateV1/${scope.roomId}/${scope.uid}/workflowV1`};
   const values={shared:{},personal:{}},states={shared:'loading',personal:'loading'},stops=[];
@@ -325,6 +397,40 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
       return fail(active()?String(error?.code||error?.message||'write-failed'):'write-not-available');
     }
   }
+  // Merge two existing tasks in one acknowledged update. The subscribed view is
+  // normalized, so read both raw records once per explicit command; ordinary
+  // editing gains no read, listener or retry.
+  const duplicatesAvailable=()=>active()&&canWriteDuplicates()===true&&read().state==='ready';
+  async function mergeDuplicate(source,target,expectedSourceRevision,expectedTargetRevision){
+    if(!duplicatesAvailable()||!['editor','admin'].includes(scope.role)||typeof buildMergedRecords!=='function'||typeof sdk.get!=='function'||typeof sdk.update!=='function')return fail('write-not-available');
+    if(!relationId(source)||!relationId(target)||source===target)return fail('invalid-duplicate-merge');
+    const shared=values.shared,tasksPath='rooms/'+scope.roomId+'/tasks/';
+    const value=async path=>(await sdk.get(sdk.ref(db,path))).val();
+    // An initial migrated graph has no mirror; its durable marker is absent too.
+    const needsMarker=Object.hasOwn(shared.relations??{},source)&&!Object.hasOwn(shared,'relationRevision');
+    try{
+      const [sourceTask,targetTask,marker]=await Promise.all([value(tasksPath+source),value(tasksPath+target),needsMarker?value(markerPath):null]);
+      if(!duplicatesAvailable())return fail('write-not-available');
+      if(marker!==null||values.shared!==shared)return fail('revision-or-relation-mismatch',true);
+      let known;
+      try{known=readTaskIds();}catch{return fail('task-inventory-unavailable');}
+      if(!(known instanceof Set))return fail('task-inventory-unavailable');
+      const plan=planWorkflowDuplicateMerge({scope,roomId:scope.roomId,source,target,sourceTask,targetTask,expectedSourceRevision,expectedTargetRevision,shared,relationVersion:shared.relationRevision??0,taskExists:id=>known.has(id),buildMergedRecords,now:Date.now()});
+      if(!plan.ok)return fail(plan.error,plan.error==='revision-or-relation-mismatch');
+      await sdk.update(sdk.ref(db),plan.patch);
+      if(!duplicatesAvailable())return fail('write-not-available');
+      return {ok:true};
+    }catch(error){
+      if(!duplicatesAvailable())return fail('write-not-available');
+      // Distinguish a competing edit from a refusal; never resend the merge.
+      try{
+        const revisions=await Promise.all([value(tasksPath+source+'/revision'),value(tasksPath+target+'/revision')]);
+        if(!duplicatesAvailable())return fail('write-not-available');
+        if(revisions[0]!==expectedSourceRevision||revisions[1]!==expectedTargetRevision||values.shared!==shared)return fail('revision-or-relation-mismatch',true);
+      }catch{/* Keep the original failure. */}
+      return fail(String(error?.code||error?.message||'write-failed'));
+    }
+  }
   // Ordinary archives only modify their own leaf. Duplicate archives belong
   // to the atomic merge, never this independent writer. The candidate Rules
   // independently check eligibility and concurrent task changes.
@@ -354,5 +460,5 @@ export function createScopedWorkflowReader({scope,readScope,db,sdk,onChange,canW
   }
   const archiveTask=(id,reason='manual',expected)=>writeArchive(id,reason,expected,false);
   const unarchiveTask=(id,expected)=>writeArchive(id,null,expected,true);
-  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView,writeDependencies,writeRelations,archiveTask,unarchiveTask});
+  return Object.freeze({start,read,dispose,writeReminder,markInboxRead,writeSavedView,writeDependencies,writeRelations,mergeDuplicate,archiveTask,unarchiveTask});
 }

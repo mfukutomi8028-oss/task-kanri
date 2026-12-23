@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {planInitialScheduleTaskRefs,verifyScheduleTaskRefsStage} from '../security/native-login-schedule-task-refs-v1.mjs';
 
 const room=()=>({meta:{users:['Alice']},tasks:{root:{id:'root',recurrence:'weekly',nextRecurringTaskId:'child',recurrenceRule:{seriesId:'root'}},child:{id:'child',recurringParentId:'root',recurrenceRule:{seriesId:'root'}},duplicate:{id:'duplicate',duplicateOf:'root'}},schedules:{s:{id:'s',relatedTaskId:'root'}}});
-const expected={root:{schedules:{s:true},tasks:{root:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{root:{nextRecurringTaskId:true}}}};
+const expected={root:{schedules:{s:true},tasks:{root:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true}},duplicates:{duplicate:true}},child:{tasks:{root:{nextRecurringTaskId:true}}}};
 
 test('initial index includes incoming recurrence and duplicate task references',()=>{
  const source=room(),before=structuredClone(source),result=planInitialScheduleTaskRefs(source);
@@ -21,9 +21,9 @@ test('initial index rejects missing or unsafe incoming task targets',()=>{
  }
 });
 test('staged index detects omitted or fabricated task reference edges',()=>{
- const source=room(),good={...structuredClone(source),taskRefsV1:expected};
+ const source=room(),good={...structuredClone(source),taskRefsV1:expected,taskRefsV1Meta:planInitialScheduleTaskRefs(source).taskRefsV1Meta};
  assert.equal(verifyScheduleTaskRefsStage(source,good).status,'MATCH');
- for(const mutate of [r=>{delete r.taskRefsV1.root.tasks.child.recurringParentId;},r=>{r.taskRefsV1.root.tasks.extra={duplicateOf:true};},r=>{delete r.taskRefsV1.child;}]){
+ for(const mutate of [r=>{delete r.taskRefsV1.root.tasks.child.recurringParentId;},r=>{r.taskRefsV1.root.duplicates.extra=true;},r=>{delete r.taskRefsV1.root.duplicates;},r=>{r.taskRefsV1.root.tasks.duplicate={duplicateOf:true};},r=>{delete r.taskRefsV1.child;}]){
   const staged=structuredClone(good);mutate(staged);assert.equal(verifyScheduleTaskRefsStage(source,staged).status,'DIFFERENT');
  }
 });

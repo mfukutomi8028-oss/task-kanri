@@ -144,7 +144,7 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
  if(workflowTargets===null||workflowTargets.has(id))return fail('workflow-protected');
  if(Object.keys(receipts).length>20000||!Object.entries(receipts).every(([key,value])=>safeId(key)&&record(value)))return fail('incomplete-or-invalid-shared-projection');
  const childPrefix='rec-'+id+'-';
- if(own(receipts,id))return fail('series-protected');
+ if(own(receipts,id)||own(refs[id]??{},'duplicates'))return fail('series-protected');
  const current=own(tasks,id)?tasks[id]:null;
  if(!record(current)||current.id!==id||current.revision!==expectedRevision)return fail('revision-or-relation-mismatch');
  if(typeof current.status!=='string'||!current.status||current.status===COMPLETE||!['nextRecurringTaskId','duplicateOf'].every(k=>empty(current[k])))return fail('series-protected');
@@ -162,7 +162,7 @@ export function planFormalRecurringRootEdit({scope,roomId,root,id,expectedRevisi
   if(!safeId(series)||(descendant
    ?(!safeId(current.recurringParentId)||!safeId(oldSeries)||!date(oldRule.occurrenceDate)||id!=='rec-'+series+'-'+oldRule.occurrenceDate||current.operationId!==id)
    :(!empty(current.operationId)||(oldSeries!==''&&oldSeries!==id))))return fail('series-protected');
-  if(refs[series]?.tasks?.[id]?.recurrenceSeriesId!==true||Object.values(incoming).some(kinds=>kinds.recurringParentId||kinds.duplicateOf))return fail('series-protected');
+  if(refs[series]?.tasks?.[id]?.recurrenceSeriesId!==true||Object.values(incoming).some(kinds=>kinds.recurringParentId))return fail('series-protected');
   if(!descendant&&stable(incoming)!==stable(expectedIncoming))return fail('series-protected');
  }else{
   // Adding or removing recurrence edges still requires positive unused-root

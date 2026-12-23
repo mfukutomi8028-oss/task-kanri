@@ -88,7 +88,7 @@ test('new historical baseline rejects missing or mismatched receipts, omitted in
   r=>delete r.taskDeletionV1.a,
   r=>r.taskDeletionV1.a.recurrenceSeriesId='other',
   r=>delete r.taskRefsV1.a.tasks[child].recurrenceSeriesId,
-  r=>{r.tasks.other.duplicateOf='a';r.taskRefsV1.a.tasks.other={duplicateOf:true};},
+  r=>{r.tasks.other.duplicateOf='a';r.taskRefsV1.a.duplicates={other:true};},
   r=>{r.schedules.t.relatedTaskId='a';r.taskRefsV1.a.schedules={t:true};},
   r=>{r.tasks.a=task('a');}
  ]){

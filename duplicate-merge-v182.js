@@ -23,14 +23,36 @@
       window.dispatchEvent(new CustomEvent('workflow-v152-update'));
     }catch(_){ }
   }
+  const formalMergeErrors=Object.freeze({
+    'write-not-available':'ログイン版の重複統合は現在利用できません。接続状態と権限を確認してください。',
+    'duplicate-pending-recurrence':'未完了の繰り返しタスクは統合できません。今回分を完了またはスキップしてから統合してください。',
+    'duplicate-source-dependency':'このタスクは前提タスク関係に使われています。前提タスク設定を整理してから重複統合してください。',
+    'duplicate-chain':'すでに重複統合に使われているタスクのため、統合できません。',
+    'duplicate-archived':'アーカイブ済みのタスクは統合できません。復元してから統合してください。',
+    'duplicate-over-capacity':'コメント・チェックリスト・履歴の件数が上限を超えるため、記録を失わずに統合できません。',
+    'unknown-task-reference':'統合対象のタスクが共同データ上に見つかりません。画面を更新して再試行してください。'
+  });
+  async function mergeFormal(source,target,sourceRevision,targetRevision){
+    const result=await W.writeScopedShared('merge-duplicate',source,target,sourceRevision,targetRevision);
+    if(!result.ok){
+      W.notify(result.conflict?'他の利用者による更新を検出しました。最新内容を確認してから再試行してください。':formalMergeErrors[result.error]||'重複統合の保存を確認できませんでした。最新の内容を確認してから再試行してください。',true);
+      return result;
+    }
+    // Existing subscriptions deliver the committed records. A personal reminder
+    // stays with its owner and is already ignored for a completed task.
+    W.notify('重複タスクを統合しました。');document.getElementById('closeDetail')?.click();window.WorkBoardArchiveV182?.renderAll?.();
+    return result;
+  }
   async function mergeDuplicate(sourceId,targetId){
-    // The legacy room-root merge must never run under formal scoped login.
-    // The scoped planner still requires a proven trusted atomic commit.
-    if(typeof boardStorage().readScope==='function'){W.notify('ログイン版の重複統合は安全な保存経路の確認後に利用できます。',true);return{ok:false,error:'write-not-available'};}
     const source=String(sourceId),target=String(targetId);if(!source||!target||source===target)return{ok:false};
     const map=W.taskMap(),s=map.get(source),t=map.get(target);if(!s||!t){W.notify('統合対象のタスクを確認できませんでした。',true);return{ok:false}}
     const deps=dependencyUse(source);if(deps.own||deps.others.length){W.notify('このタスクは前提タスク関係に使われています。誤って作業順序を変えないよう、前提タスク設定を整理してから重複統合してください。',true);return{ok:false}}
+    const formal=typeof boardStorage().readScope==='function';
+    if(formal&&(s.recurrence||'none')!=='none'&&!W.isCompleted(s)){W.notify(formalMergeErrors['duplicate-pending-recurrence'],true);return{ok:false,error:'duplicate-pending-recurrence'}}
     if(!confirm(`「${s.title}」を「${t.title}」へ重複として統合しますか？\n\n元タスクは完了・アーカイブされ、説明・コメント・タグ・チェックリストを統合先へ引き継ぎます。`))return{ok:false,cancelled:true};
+    // The legacy room-root merge must never run under formal scoped login. The
+    // scoped writer commits every leaf, including moved relations, atomically.
+    if(formal)return mergeFormal(source,target,Number(s.revision||0),Number(t.revision||0));
     const r=await W.ensureRemote?.(),now=Date.now(),me=W.currentUser?.()||'';if(!r){W.notify('重複統合は共同編集ONで利用できます。',true);return{ok:false}}
     try{
       const expectedSourceRevision=Number(s.revision||0),expectedTargetRevision=Number(t.revision||0);

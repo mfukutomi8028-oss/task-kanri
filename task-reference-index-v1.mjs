@@ -17,14 +17,18 @@ function deriveTaskReferenceIndex({tasks={},schedules={}}={},acceptHistorical=nu
  if(!map(tasks)||!map(schedules)||Object.keys(tasks).length>20000||Object.keys(schedules).length>20000)return {ok:false,reason:'invalid-collections'};
  const issues={},groups=new Map();let linkedSchedules=0,linkedTaskReferences=0;
  const issue=key=>{issues[key]=(issues[key]??0)+1;};
- const group=target=>{if(!groups.has(target))groups.set(target,{schedules:{},tasks:{}});return groups.get(target);};
+ const group=target=>{if(!groups.has(target))groups.set(target,{schedules:{},tasks:{},duplicates:{}});return groups.get(target);};
  const addTask=(source,target,field,allowSelf=false)=>{
   if(!safeId(target)||(!allowSelf&&target===source)){issue('invalid-task-link');return;}
   if(!own(tasks,target)||!map(tasks[target])||tasks[target].id!==target){
    if(!own(tasks,target)&&acceptHistorical?.(target,source,field))return;
    issue('dangling-task-link');return;
   }
-  (group(target).tasks[source]??={})[field]=true;linkedTaskReferences++;
+  // Keep merge sources outside the recurrence edges. Rules cannot enumerate
+  // tasks/{source}/{kind}, but can test this one group by the target ID.
+  if(field==='duplicateOf')group(target).duplicates[source]=true;
+  else (group(target).tasks[source]??={})[field]=true;
+  linkedTaskReferences++;
  };
  for(const [key,row] of Object.entries(tasks))if(!safeId(key)||!map(row)||row.id!==key)issue('invalid-task-record');
  for(const [key,row] of Object.entries(tasks)){
@@ -59,6 +63,7 @@ function deriveTaskReferenceIndex({tasks={},schedules={}}={},acceptHistorical=nu
   const value={};const scheduleEntries=Object.entries(refs.schedules);const taskEntries=Object.entries(refs.tasks);
   if(scheduleEntries.length)value.schedules=sortedObject(scheduleEntries);
   if(taskEntries.length)value.tasks=sortedObject(taskEntries.map(([source,fields])=>[source,sortedObject(Object.entries(fields))]));
+  if(Object.keys(refs.duplicates).length)value.duplicates=sortedObject(Object.entries(refs.duplicates));
   return [target,value];
  }));
  return {ok:true,counts,taskRefsV1};
@@ -127,7 +132,7 @@ export function projectRecurringDeleteReferences({before,after,deletedIds,select
  const deleted=new Set(deletedIds);
  if(deleted.size!==deletedIds.length||deletedIds.some(id=>!own(before.tasks,id)||own(after.tasks,id)||own(before.taskDeletionV1,id)))return fail('invalid-deletion-set');
  for(const id of deleted){
-  if(before.tasks[id].duplicateOf||Object.values(verified.taskRefsV1[id]?.tasks??{}).some(fields=>own(fields,'duplicateOf')))return fail('duplicate-protected');
+  if(before.tasks[id].duplicateOf||own(verified.taskRefsV1[id]??{},'duplicates'))return fail('duplicate-protected');
  }
  for(const [id,row] of Object.entries(before.tasks)){
   if(!deleted.has(id)&&(!own(after.tasks,id)||stable(after.tasks[id])!==stable(row)))return fail('survivor-changed');

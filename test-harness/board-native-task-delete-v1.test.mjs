@@ -50,12 +50,12 @@ test('incomplete or fabricated reference indexes and missing completeness metada
 });
 test('incoming recurrence, next-task and duplicate references protect the target task',()=>{
  for(const [field,reason] of [['recurringParentId','series-protected'],['nextRecurringTaskId','series-protected'],['duplicateOf','duplicate-protected']]){
-  const root=fixture();root.tasks.b[field]='a';root.taskRefsV1.a.tasks={b:{[field]:true}};
+  const root=fixture();root.tasks.b[field]='a';Object.assign(root.taskRefsV1.a,field==='duplicateOf'?{duplicates:{b:true}}:{tasks:{b:{[field]:true}}});
   assert.equal(capture(root).reason,reason);
  }
  const recurring=fixture();recurring.tasks.a.recurrence='weekly';recurring.taskRefsV1.a.tasks={a:{recurrenceSeriesId:true}};
  assert.equal(capture(recurring).reason,'series-protected');
- const duplicate=fixture();duplicate.tasks.a.duplicateOf='b';duplicate.taskRefsV1.b.tasks={a:{duplicateOf:true}};
+ const duplicate=fixture();duplicate.tasks.a.duplicateOf='b';duplicate.taskRefsV1.b.duplicates={a:true};
  assert.equal(capture(duplicate).reason,'duplicate-protected');
 });
 test('any workflow graph, archive or duplicate metadata remains outside the core deletion contract',()=>{

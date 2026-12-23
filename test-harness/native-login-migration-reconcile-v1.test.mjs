@@ -4,22 +4,23 @@ import * as migration from '../security/native-login-migration-reconcile-v1.mjs'
 
 function fixture(){
   const sourceBefore={
-    tasks:{a:{id:'a',title:'Synthetic task',revision:2,comments:[{body:'Synthetic comment'}],extension:{keep:true}},b:{id:'b',revision:1}},
+    tasks:{a:{id:'a',title:'Synthetic task',revision:2,comments:[{body:'Synthetic comment'}],extension:{keep:true}},b:{id:'b',revision:1,status:'\u5b8c\u4e86',duplicateOf:'a'}},
     schedules:{s:{id:'s',relatedTaskId:'a',revision:1}},knowledge:{k:{id:'k',taskId:'a'}},businessMemos:{m:{id:'m',body:'Synthetic memo'}},taskStarts:{a:{date:'2026-12-01',revision:1}},
     todos:{ta:{id:'ta',owner:'Alice',text:'Synthetic private A'},tb:{id:'tb',owner:'Bob',text:'Synthetic private B'}},
     personalStickyNotes:{u_416c696365:{sa:{id:'sa',body:'Synthetic sticky A'}},u_426f62:{sb:{id:'sb',body:'Synthetic sticky B'}}},
     workflowV148:{dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},reminders:{Alice:{a:{at:100,note:'Synthetic reminder'}}},savedViews:{'origin-Alice':{taskLayout:'board',updatedAt:100}}},
-    workflowV152:{archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'}},duplicates:{b:{targetId:'a'}},inbox:{Bob:{n:{taskId:'a',body:'Synthetic inbox',readAt:50}}}},
+    workflowV152:{archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'},b:{archivedAt:102,archivedBy:'Bob',reason:'duplicate'}},duplicates:{b:{targetId:'a',mergedAt:102,mergedBy:'Bob'}},inbox:{Bob:{n:{taskId:'a',body:'Synthetic inbox',readAt:50}}}},
     meta:{users:['Alice','Bob'],categories:['IT'],userColors:{Alice:'#123456'},roomName:'Synthetic room',usersUpdatedAt:99,_revisions:{users:2},statusesByUser:{Alice:['Open','\u5b8c\u4e86'],Bob:['Open','\u5b8c\u4e86']},statuses:['Open','\u5b8c\u4e86'],statusesUpdatedAt:88}
   };
   const targetRoom={
     workflowRelationGuardV1:true,
-    taskRefsV1:{a:{schedules:{s:true}}},
-    taskRefsV1Meta:{version:1,complete:true,initialTaskCount:2,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:0},
-    taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{a:true,b:true}},
+    taskRefsV1:{a:{schedules:{s:true},duplicates:{b:true}}},
+    taskRefsV1Meta:{version:1,complete:true,initialTaskCount:2,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:1},
+    taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{a:true,b:true},protected:{a:true,b:true}},
     tasks:structuredClone(sourceBefore.tasks),schedules:structuredClone(sourceBefore.schedules),knowledge:structuredClone(sourceBefore.knowledge),businessMemos:structuredClone(sourceBefore.businessMemos),taskStarts:structuredClone(sourceBefore.taskStarts),
     meta:{sharedV1:{users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}},userColors:{n_alice:{name:'Alice',color:'#123456'}},roomName:'Synthetic room',usersUpdatedAt:99,_revisions:{users:2}}},
-    workflowSharedV1:{dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'}},duplicates:{b:{targetId:'a'}}}
+    workflowDependencyRevisionV1:{revision:0,slot:'b',taskId:'',peerId:'',linked:false},workflowDependencyOrderV1:{b:{incoming:{b:{a:true}},ranks:{a:0,b:1}}},
+    workflowSharedV1:{dependencyRevision:0,dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'},b:{archivedAt:102,archivedBy:'Bob',reason:'duplicate'}},duplicates:{b:{targetId:'a',mergedAt:102,mergedBy:'Bob'}}}
   };
   const targetPrivate={uidA:{todos:{ta:structuredClone(sourceBefore.todos.ta)},stickyNotes:{sa:{id:'sa',body:'Synthetic sticky A'}},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:88},workflowV1:{reminders:{a:{at:100,note:'Synthetic reminder'}},savedView:{taskLayout:'board',updatedAt:100}}},uidB:{todos:{tb:structuredClone(sourceBefore.todos.tb)},stickyNotes:{sb:{id:'sb',body:'Synthetic sticky B'}},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:88},workflowV1:{inbox:{n:{taskId:'a',body:'Synthetic inbox',readAt:50}}}}};
   return {sourceBefore,sourceAfter:structuredClone(sourceBefore),targetRoom,targetPrivate,mappings:[{displayName:'Alice',uid:'uidA'},{displayName:'Bob',uid:'uidB'}]};
@@ -30,7 +31,7 @@ function matched(f){const r=inspect(f);assert.equal(r.reason,'content-matched');
 function rejected(f,reason){const r=inspect(f);assert.equal(r.result,'NO_GO');assert.equal(r.contentMatched,false);assert.equal(r.reason,reason);return r;}
 test('reconciles all supported exact record partitions and encoded shared metadata without mutation',()=>{
   const f=fixture(),before=structuredClone(f),r=matched(f);
-  assert.deepEqual(r.counts,{users:2,tasks:2,schedules:1,knowledge:1,businessMemos:1,taskStarts:1,todos:2,stickyNotes:2,dependencies:1,relations:2,archives:1,duplicates:1,reminders:1,inbox:1,savedViews:1,statusSettings:2});
+  assert.deepEqual(r.counts,{users:2,tasks:2,schedules:1,knowledge:1,businessMemos:1,taskStarts:1,todos:2,stickyNotes:2,dependencies:1,relations:2,archives:2,duplicates:1,reminders:1,inbox:1,savedViews:1,statusSettings:2});
   assert.deepEqual(f,before);
 });
 test('checks source stability before accepting target',()=>{
@@ -84,7 +85,7 @@ function exportsFixture(){
  const f=fixture(),after=structuredClone(f.sourceAfter);
  after.meta.sharedV1=structuredClone(f.targetRoom.meta.sharedV1);
  after.workflowSharedV1=structuredClone(f.targetRoom.workflowSharedV1);
- after.workflowRelationGuardV1=f.targetRoom.workflowRelationGuardV1;
+ after.workflowRelationGuardV1=f.targetRoom.workflowRelationGuardV1;for(const key of ['workflowDependencyRevisionV1','workflowDependencyOrderV1'])after[key]=structuredClone(f.targetRoom[key]);
  after.taskRefsV1=structuredClone(f.targetRoom.taskRefsV1);after.taskRefsV1Meta=structuredClone(f.targetRoom.taskRefsV1Meta);after.taskRecurrenceHistoryV1=structuredClone(f.targetRoom.taskRecurrenceHistoryV1);
  return {before:f.sourceBefore,after,privateAfter:f.targetPrivate,mappings:f.mappings};
 }

@@ -187,7 +187,7 @@ test('incoming recurrence and duplicate references are protected by the immutabl
  ]){
   const changed=structuredClone(seed);
   changed.rooms['room-a'].tasks.b[relation.field]='a';
-  changed.rooms['room-a'].taskRefsV1.a.tasks={b:{[relation.edge]:true}};
+  Object.assign(changed.rooms['room-a'].taskRefsV1.a,relation.field==='duplicateOf'?{duplicates:{b:true}}:{tasks:{b:{[relation.edge]:true}}});
   changed.rooms['room-a'].taskRefsV1Meta.initialLinkedTaskReferences=1;
   await reset(changed);
   const captured=captureScopedDeleteBase({scope,roomId:scope.roomId,id:'a',root:projectRoom(changed.rooms['room-a'])});
@@ -212,7 +212,7 @@ test('task deletion fences and initial reference metadata are immutable',async()
  await reset();
  await deny(alice,{[rootPath+'taskRefsV1Meta/complete']:false});
  await deny(alice,{[taskFencePath]:{...complete[taskFencePath],deletedAt:now+1}});
- await deny(alice,{[rootPath+'taskRefsV1/a/tasks/b']:{duplicateOf:true}});
+ await deny(alice,{[rootPath+'taskRefsV1/a/tasks/b']:{duplicateOf:true}});await deny(alice,{[rootPath+'taskRefsV1/a/duplicates/b']:true});
  await assertSucceeds(write(complete));
  assert.deepEqual(await snapshot(),expectedAfter());
  await deny(alice,{[taskFencePath]:null});
@@ -380,10 +380,10 @@ test('recurring root creation preserves existing graph during later ordinary edi
  room.tasks[id]=edited;room.taskRefsV1[id]={tasks:{[id]:{recurrenceSeriesId:true}}};
  assert.deepEqual(await snapshot(),expected);
  const next={...edited,revision:3};
+ // A plain cadence change is covered by the established recurrence mode authority.
  for(const invalid of [
   {[edge]:null},
   {[path]:{...next,recurrence:'none',recurrenceRule:{...next.recurrenceRule,seriesId:''}},[edge]:null},
-  {[path]:{...next,recurrence:'daily'}},
   {[path]:{...next,recurrenceRule:{...next.recurrenceRule,seriesId:'a'}}},
   {[path]:{...next,duplicateOf:'a'}},
   {[rootPath+'tasks/a']:{...room.tasks.a,recurrence:'weekly',revision:3,updatedBy:'Alice'},[rootSelfEdge('a')]:true}
@@ -455,7 +455,7 @@ test('recurring successor rejects each missing record or inverse edge without pa
  }
  for(const path of Object.keys(patch))await deny(alice,{[path]:patch[path]},'single leaf '+path);
  await deny(alice,{...patch,[rootPath+'taskRefsV1/a/tasks/'+intent.child.id+'/recurrenceSeriesId']:true});
- await deny(alice,{...patch,[rootPath+'taskRefsV1/a/tasks/'+intent.child.id+'/duplicateOf']:true});
+ await deny(alice,{...patch,[rootPath+'taskRefsV1/a/duplicates/'+intent.child.id]:true});
 }));
 
 test('recurring successor refuses forged relationships and counters',async()=>withRules(async({alice,reset,deny})=>{
@@ -778,7 +778,7 @@ test('recurrence receipt authority rejects ordinary task proof and client mutati
   {[rootPath+'taskRecurrenceHistoryV1/partialDeleteGuardComplete']:false},
   {[rootPath+'taskRecurrenceHistoryV1/partialDeleteProtected/b']:null},
   {[rootPath+'taskRecurrenceHistoryV1/partialDeleteProtected/a']:true},
-  {[rootPath+'tasks/fresh']:{...newTask,duplicateOf:'a'},[rootPath+'taskRefsV1/a/tasks/fresh/duplicateOf']:true}
+  {[rootPath+'tasks/fresh']:{...newTask,duplicateOf:'a'},[rootPath+'taskRefsV1/a/duplicates/fresh']:true}
  ])await deny(alice,patch);
 }));
 
@@ -938,7 +938,7 @@ test('relation scoped recurrence deletion authority uses actual candidate and sk
   r=>r.workflowRelationGuardV1=false,
   r=>r.workflowSharedV1.dependencies={a:{b:true}},
   r=>r.workflowSharedV1.archives={[parent.id]:{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
-  r=>r.workflowSharedV1.duplicates={a:{targetId:'b',mergedAt:20,mergedBy:'Alice'}},
+  r=>r.workflowSharedV1.duplicates={[parent.id]:{targetId:'b',mergedAt:20,mergedBy:'Alice'}},
   r=>{r.workflowSharedV1.relations[parent.id]={a:true};r.workflowSharedV1.relations.a[parent.id]=true;}
  ]){
   const alternate=structuredClone(initial);mutate(alternate.rooms['room-a']);await reset(alternate);
@@ -1052,7 +1052,7 @@ test('relation scoped recurrence mode edit authority preserves unrelated pairs a
    r=>r.workflowRelationGuardV1=false,
    r=>r.workflowSharedV1.dependencies={'relation-a':{'relation-b':true}},
    r=>r.workflowSharedV1.archives={[id]:{archivedAt:20,archivedBy:'Alice',reason:'manual'}},
-   r=>r.workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}},
+   r=>r.workflowSharedV1.duplicates={[id]:{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}},
    r=>{r.workflowSharedV1.relations[id]={'relation-a':true};r.workflowSharedV1.relations['relation-a'][id]=true;}
   ]){
    const alternative=structuredClone(initial);mutate(alternative.rooms['room-a']);await reset(alternative);
@@ -1132,7 +1132,7 @@ test('dependency scoped recurrence deletion authority skips an unrelated occurre
   r=>r.workflowDependencyRevisionV1.revision=1,
   r=>r.workflowDependencyRevisionV1.slot='a',
   r=>{r.workflowSharedV1.archives={[parent.id]:{archivedAt:20,archivedBy:'Alice',reason:'manual'}};},
-  r=>{r.workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}};},
+  r=>{r.workflowSharedV1.duplicates={[parent.id]:{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}};},
   r=>seedDependencyCertificate(r,{...graph,[parent.id]:{'relation-a':true}},certificate),
   r=>seedDependencyCertificate(r,{...graph,'relation-b':{[parent.id]:true}},certificate)
  ]){
@@ -1291,7 +1291,7 @@ test('archive scoped authority preserves unrelated archived records during serie
  await reset(f.initial);await deny(alice,{...patch,[path]:archive},'archive and delete cannot be combined');
  const result=await commitFormalTaskSeriesDelete(args);assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,patch));
 }));
-test('archive scoped authority preserves independent archive during recurring mode edit and retains duplicate fence',async()=>withRules(async({alice,reset,deny,snapshot})=>{
+test('archive scoped authority preserves independent archive during recurring mode edit and refuses an uncertified duplicate row',async()=>withRules(async({alice,reset,deny,snapshot})=>{
  const {commitFormalRecurringRootEdit,planFormalRecurringRootEdit}=await import('../board-recurring-task-v1.mjs');
  const f=wholeSeriesFixture(false,true),room=addUnrelatedRelations(f.initial),id=f.ids.at(-1),old=room.tasks[id];
  room.tasks['relation-a']={...room.tasks['relation-a'],status:'完了',completedAt:20};
@@ -1302,8 +1302,185 @@ test('archive scoped authority preserves independent archive during recurring mo
  assert.equal(planned.ok,true,JSON.stringify(planned));const patch=planned.patch;
  const alternate=structuredClone(f.initial);alternate.rooms['room-a'].workflowSharedV1.archives[id]=archive;
  await reset(alternate);await deny(alice,patch);await assert.rejects(commitFormalRecurringRootEdit(args),/workflow-protected/);
+ // The formal planner refuses a row without its task link, archive and index.
  const dup=structuredClone(f.initial);dup.rooms['room-a'].workflowSharedV1.duplicates={'relation-a':{targetId:'relation-b',mergedAt:20,mergedBy:'Alice'}};
- await reset(dup);await deny(alice,patch);await assert.rejects(commitFormalRecurringRootEdit(args),/workflow-protected/);
+ await reset(dup);await assert.rejects(commitFormalRecurringRootEdit(args),/workflow-protected/);
  await reset(f.initial);const result=await commitFormalRecurringRootEdit(args);assert.equal(result.committed,true,JSON.stringify(result));
  const expected=structuredClone(patch);delete expected[rootPath+'tasks/'+id].recurrenceRule.selectedDates;assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,expected));
+}));
+
+// One merge per case. The source owns a relation to an outside task, a relation
+// to the surviving task and an overlapping relation, so every move is visible.
+function duplicateMergeFixture({sourceExtra={},relations=true,dependencies=false}={}){
+ const f=wholeSeriesFixture(false,true),room=addUnrelatedRelations(f.initial);
+ room.tasks['dup-s']={...newTask,id:'dup-s',title:'Source',description:'Source text',tags:['s','both'],revision:4,
+  comments:[{id:'cs',author:'Bob',text:'From source',createdAt:11}],checklist:[{id:'ks',text:'Source step',done:true}],history:[{id:'hs',author:'Bob',text:'Old source',createdAt:12}],...sourceExtra};
+ room.tasks['dup-t']={...newTask,id:'dup-t',title:'Target',description:'Target text',tags:['both'],revision:7,
+  comments:[{id:'ct',author:'Alice',text:'From target',createdAt:10}],checklist:[{id:'kt',text:'Target step',done:false}],history:[{id:'ht',author:'Alice',text:'Old target',createdAt:9}]};
+ if(relations){
+  const pairs=[['dup-s','relation-a'],['dup-s','dup-t'],['dup-s','relation-b'],['dup-t','relation-b']];
+  for(const [a,b] of pairs){(room.workflowSharedV1.relations[a]??={})[b]=true;(room.workflowSharedV1.relations[b]??={})[a]=true;}
+ }
+ return {...f,room,dependencies};
+}
+async function duplicateMergeTools(){
+ globalThis.window??={};await import('../workspace-duplicate-atomic-v544.js');
+ const workflow=await import('../board-workflow-scope-v1.mjs');
+ const build=globalThis.window.WorkBoardDuplicateAtomicV544.buildMergedRecords;
+ const plan=(room,extra={})=>workflow.planWorkflowDuplicateMerge({scope,roomId:scope.roomId,source:'dup-s',target:'dup-t',
+  sourceTask:room.tasks['dup-s'],targetTask:room.tasks['dup-t'],expectedSourceRevision:room.tasks['dup-s'].revision,expectedTargetRevision:room.tasks['dup-t'].revision,
+  shared:room.workflowSharedV1??{},relationVersion:room.workflowSharedV1?.relationRevision??0,taskExists:id=>Object.hasOwn(room.tasks,id),buildMergedRecords:build,now,...extra});
+ return {...workflow,build,plan};
+}
+const duplicateRow={targetId:'dup-t',mergedAt:20,mergedBy:'Alice'},duplicateArchiveRow={archivedAt:20,archivedBy:'Alice',reason:'duplicate'};
+// A room that already completed one unrelated merge.
+function withCommittedDuplicate(room,source='relation-a',target='relation-b'){
+ room.tasks[source]={...room.tasks[source],status:'完了',completedAt:20,duplicateOf:target};
+ (room.taskRefsV1[target]??={}).duplicates={[source]:true};
+ room.workflowSharedV1.duplicates={[source]:{...duplicateRow,targetId:target}};
+ room.workflowSharedV1.archives={...room.workflowSharedV1.archives,[source]:duplicateArchiveRow};
+}
+
+test('duplicate scoped authority commits one complete merge and moves every relation with exact room preservation',async()=>withRules(async({alice,who,env,reset,deny,snapshot})=>{
+ const {plan,buildWorkflowDependencyOrder,validWorkflowDuplicates}=await duplicateMergeTools(),shared=rootPath+'workflowSharedV1/';
+ for(const kind of ['relations','plain','dependency']){
+  const f=duplicateMergeFixture({relations:kind!=='plain'}),room=f.room;
+  if(kind==='dependency')seedDependencyCertificate(room,{'dup-t':{'relation-a':true}},buildWorkflowDependencyOrder);
+  const planned=plan(room);assert.equal(planned.ok,true,JSON.stringify(planned));const patch=planned.patch;
+  await reset(f.initial);
+  // Every single leaf is mandatory; none can be omitted or saved alone.
+  for(const path of Object.keys(patch)){
+   const omitted={...patch};delete omitted[path];await deny(alice,omitted,kind+' omitted '+path);
+   if(!path.startsWith(rootPath+'tasks/dup-'))await deny(alice,{[path]:patch[path]},kind+' alone '+path);
+  }
+  await deny(alice,{[rootPath+'tasks/dup-s']:patch[rootPath+'tasks/dup-s']},'task link alone');
+  for(const actor of [who('viewer'),who('revoked'),who('other'),who('alice',{email_verified:false}),env.unauthenticatedContext().database()])await deny(actor,patch,kind+' unauthorized');
+  const change=(path,value)=>({...patch,[path]:value}),source=patch[rootPath+'tasks/dup-s'],target=patch[rootPath+'tasks/dup-t'];
+  for(const [label,forged] of [
+   ['row target',change(shared+'duplicates/dup-s',{...patch[shared+'duplicates/dup-s'],targetId:'relation-b'})],
+   ['row actor',change(shared+'duplicates/dup-s',{...patch[shared+'duplicates/dup-s'],mergedBy:'Bob'})],
+   ['row extra',change(shared+'duplicates/dup-s',{...patch[shared+'duplicates/dup-s'],extra:true})],
+   ['task link',change(rootPath+'tasks/dup-s',{...source,duplicateOf:'relation-b'})],
+   ['archive reason',change(shared+'archives/dup-s',{...patch[shared+'archives/dup-s'],reason:'manual'})],
+   ['stale source',change(rootPath+'tasks/dup-s',{...source,revision:source.revision-1})],
+   ['stale target',change(rootPath+'tasks/dup-t',{...target,revision:target.revision+1})],
+   ['target archived',{...patch,[shared+'archives/dup-t']:{...patch[shared+'archives/dup-s'],reason:'manual'}}],
+   ['source deletion',change(rootPath+'tasks/dup-s',null)],
+   ['extra index row',{...patch,[rootPath+'taskRefsV1/dup-t/duplicates/a']:true}]
+  ])await deny(alice,forged,kind+' forged '+label);
+  if(kind!=='plain'){
+   // Dropping an outside relation, or inventing one at the target, is refused.
+   const lost={...patch};for(const p of [shared+'relations/dup-t/relation-a',shared+'relations/relation-a/dup-t'])delete lost[p];
+   await deny(alice,lost,'relation lost');
+   await deny(alice,{...patch,[shared+'relations/dup-t/a']:true,[shared+'relations/a/dup-t']:true},'relation invented');
+  }
+  const outside={...patch};delete outside[rootPath+'taskRefsV1/dup-t/duplicates/dup-s'];outside[rootPath+'taskRefsV1/a/duplicates/dup-s']=true;await deny(alice,outside,'index at another target');
+  await assertSucceeds(update(ref(alice),patch));
+  const after=await snapshot(),saved=after.rooms['room-a'];
+  // RTDB does not store empty arrays; the fixture writes none in the patch.
+  assert.deepEqual(after,expectedFromPatch(f.initial,patch));
+  assert.equal(validWorkflowDuplicates(saved.workflowSharedV1,saved.tasks),true);
+  assert.equal(saved.tasks['dup-s'].duplicateOf,'dup-t');assert.equal(saved.tasks['dup-s'].description,'Source text');
+  assert.deepEqual(saved.tasks['dup-t'].comments.map(x=>x.id),['ct','cs']);assert.deepEqual(saved.tasks['dup-t'].tags,['both','s']);
+  if(kind!=='plain')assert.deepEqual(saved.workflowSharedV1.relations,{'relation-a':{'relation-b':true,'dup-t':true},'relation-b':{'relation-a':true,'dup-t':true},'dup-t':{'relation-a':true,'relation-b':true}});
+  await deny(alice,patch,'same merge cannot repeat');
+  // No client can undo, redirect or detach the committed record.
+  for(const undo of [{[shared+'duplicates/dup-s']:null},{[shared+'duplicates/dup-s/targetId']:'a'},{[shared+'archives/dup-s']:null},{[rootPath+'taskRefsV1/dup-t/duplicates/dup-s']:null},
+   {[rootPath+'tasks/dup-s']:{...saved.tasks['dup-s'],revision:saved.tasks['dup-s'].revision+1,duplicateOf:''}}])await deny(alice,undo,'committed merge is immutable');
+ }
+}));
+
+test('duplicate scoped authority refuses chains archived endpoints dependencies and a pending recurring source',async()=>withRules(async({alice,reset,deny})=>{
+ const {plan,build,buildWorkflowDependencyOrder}=await duplicateMergeTools();
+ for(const [error,mutate] of [
+  ['duplicate-chain',r=>withCommittedDuplicate(r,'relation-a','dup-s')],
+  ['duplicate-chain',r=>withCommittedDuplicate(r,'dup-t','relation-b')],
+  ['duplicate-archived',r=>{r.tasks['dup-s'].status='完了';r.workflowSharedV1.archives={'dup-s':{...duplicateArchiveRow,reason:'manual'}};}],
+  ['duplicate-archived',r=>{r.tasks['dup-t'].status='完了';r.workflowSharedV1.archives={'dup-t':{...duplicateArchiveRow,reason:'manual'}};}],
+  ['duplicate-source-dependency',r=>seedDependencyCertificate(r,{'dup-s':{'relation-a':true}},buildWorkflowDependencyOrder)],
+  ['duplicate-source-dependency',r=>seedDependencyCertificate(r,{'relation-a':{'dup-s':true}},buildWorkflowDependencyOrder)],
+  ['duplicate-pending-recurrence',r=>{r.tasks['dup-s'].recurrence='weekly';r.tasks['dup-s'].recurrenceRule={...r.tasks['dup-s'].recurrenceRule,seriesId:'dup-s'};(r.taskRefsV1['dup-s']??={}).tasks={'dup-s':{recurrenceSeriesId:true}};}],
+  [null,r=>delete r.workflowRelationGuardV1],[null,r=>delete r.taskRefsV1Meta]
+ ]){
+  const f=duplicateMergeFixture({relations:false}),room=f.room,base=plan(room);assert.equal(base.ok,true,JSON.stringify(base));
+  mutate(room);if(error)assert.equal(plan(room).error,error);
+  // Rebuild only the records so that the server condition itself is exercised.
+  const {sourceNext,targetNext}=build(room.tasks['dup-s'],room.tasks['dup-t'],'dup-s','dup-t',now,'Alice');
+  await reset(f.initial);await deny(alice,{...base.patch,[rootPath+'tasks/dup-s']:sourceNext,[rootPath+'tasks/dup-t']:targetNext},String(error));
+ }
+}));
+
+test('duplicate scoped authority allows unrelated recurring deletion and cadence edits and fences both endpoints',async()=>withRules(async({alice,reset,deny,snapshot})=>{
+ const {commitFormalRecurringRootEdit,planFormalRecurringRootEdit}=await import('../board-recurring-task-v1.mjs');
+ const common={scope,roomId:scope.roomId,db:alice,available:()=>true,now,firebaseModules:{ref,get,update}};
+ // Whole series next to a completed unrelated merge.
+ {
+  const f=wholeSeriesFixture(false,true),room=addUnrelatedRelations(f.initial);withCommittedDuplicate(room);
+  const patch=wholeSeriesPatch(f);await reset(f.initial);
+  const result=await commitFormalTaskSeriesDelete({...common,selection:f.selection});assert.equal(result.ok,true,JSON.stringify(result));
+  assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,patch));
+  for(const [source,target] of [[f.ids[1],'relation-b'],['relation-a',f.ids[1]]]){
+   const g=structuredClone(f.initial),r=g.rooms['room-a'];delete r.tasks['relation-a'].duplicateOf;delete r.taskRefsV1['relation-b'];delete r.workflowSharedV1.archives;
+   withCommittedDuplicate(r,source,target);await reset(g);await deny(alice,patch,'series endpoint '+source+' -> '+target);
+   assert.equal((await commitFormalTaskSeriesDelete({...common,selection:f.selection})).ok,false);assert.deepEqual(await snapshot(),expectedFromPatch(g,{}));
+  }
+ }
+ // Suffix and single occurrence.
+ for(const deleteScope of ['following','one']){
+  const f=partialAuthorityFixture(),room=addUnrelatedRelations(f.initial);withCommittedDuplicate(room);
+  const selected=deleteScope==='following'?f.ids[1]:f.ids[0];
+  const {selection,patch}=await partialAuthorityPatch(f,selected,deleteScope);await reset(f.initial);
+  const result=await commitFormalTaskSeriesDelete({...common,selection,deleteScope});assert.equal(result.ok,true,deleteScope+JSON.stringify(result));
+  assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,patch));
+  const g=structuredClone(f.initial),r=g.rooms['room-a'];r.taskRefsV1[selected]={...r.taskRefsV1[selected],duplicates:{b:true}};
+  await reset(g);await deny(alice,patch,deleteScope+' reverse index alone fences the target');
+ }
+ // Cadence edit of the latest occurrence.
+ const f=wholeSeriesFixture(false,true),room=addUnrelatedRelations(f.initial),id=f.ids.at(-1),old=room.tasks[id];withCommittedDuplicate(room);
+ const nextTask={...old,revision:old.revision+1,updatedAt:now,updatedBy:'Alice',recurrence:'daily',recurrenceRule:{...old.recurrenceRule,interval:2,selectedDates:[]}};
+ const args={...common,tasks:room.tasks,schedules:room.schedules,id,expectedRevision:old.revision,nextTask};
+ const planned=planFormalRecurringRootEdit({...args,root:projectRoom(room),recurrence:nextTask.recurrence,recurrenceRule:nextTask.recurrenceRule});assert.equal(planned.ok,true,JSON.stringify(planned));
+ for(const [source,target] of [[id,'relation-b'],['relation-a',id]]){
+  const g=structuredClone(f.initial),r=g.rooms['room-a'];delete r.tasks['relation-a'].duplicateOf;delete r.taskRefsV1['relation-b'];delete r.workflowSharedV1.archives;
+  withCommittedDuplicate(r,source,target);await reset(g);await deny(alice,planned.patch,'cadence endpoint '+source+' -> '+target);
+  await assert.rejects(commitFormalRecurringRootEdit(args));
+ }
+ await reset(f.initial);assert.equal((await commitFormalRecurringRootEdit(args)).committed,true);
+ const expected=structuredClone(planned.patch);delete expected[rootPath+'tasks/'+id].recurrenceRule.selectedDates;assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,expected));
+}));
+
+test('duplicate scoped authority actual writer is gated single-shot and safe under concurrent changes',async()=>withRules(async({env,alice,who,reset,snapshot,write})=>{
+ const {onValue}=await import('firebase/database'),{build,validWorkflowDuplicates}=await duplicateMergeTools(),{createScopedWorkflowReader}=await import('../board-workflow-scope-v1.mjs');
+ const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await new Promise(r=>setTimeout(r,25));}throw Error('duplicate listener timeout');};
+ const run=async(initial,fn)=>{
+  await reset(initial);let enabled=true,writes=0,before=null;
+  const sdk={ref,onValue,get,update:async(...args)=>{writes++;if(before)await before();return update(...args);}};
+  const reader=createScopedWorkflowReader({scope,readScope:()=>scope,db:alice,sdk,onChange:()=>{},canWriteDuplicates:()=>enabled,buildMergedRecords:build,readTaskIds:()=>new Set(Object.keys(initial.rooms['room-a'].tasks))});
+  reader.start();
+  try{await wait(()=>reader.read().state==='ready');await fn({reader,writes:()=>writes,enable:v=>{enabled=v;},before:v=>{before=v;}});}finally{reader.dispose();}
+ };
+ const f=duplicateMergeFixture(),path=rootPath+'tasks/';
+ await run(f.initial,async({reader,writes,enable})=>{
+  enable(false);assert.equal((await reader.mergeDuplicate('dup-s','dup-t',4,7)).error,'write-not-available');enable(true);
+  assert.equal((await reader.mergeDuplicate('dup-s','dup-t',3,7)).conflict,true);assert.equal(writes(),0);
+  assert.deepEqual(await reader.mergeDuplicate('dup-s','dup-t',4,7),{ok:true});assert.equal(writes(),1);
+  const room=(await snapshot()).rooms['room-a'];assert.equal(validWorkflowDuplicates(room.workflowSharedV1,room.tasks),true);assert.equal(room.workflowRelationRevisionV1.taskId,'dup-s');
+ });
+ // A competing edit between the read and the write wins; nothing is resent.
+ await run(f.initial,async({reader,writes,before})=>{
+  const edited={...f.room.tasks['dup-t'],title:'Edited meanwhile',revision:8,updatedBy:'Alice',updatedAt:now};
+  before(()=>write({[path+'dup-t']:edited}));
+  const result=await reader.mergeDuplicate('dup-s','dup-t',4,7);assert.equal(result.ok,false);assert.equal(result.conflict,true);assert.equal(writes(),1);
+  assert.deepEqual(await snapshot(),expectedFromPatch(f.initial,{[path+'dup-t']:edited}));
+ });
+ // Simultaneous A->B and B->A merges can never both commit.
+ const plain=duplicateMergeFixture({relations:false});
+ const {planWorkflowDuplicateMerge}=await duplicateMergeTools(),r=plain.room;
+ const one=(source,target)=>planWorkflowDuplicateMerge({scope,roomId:scope.roomId,source,target,sourceTask:r.tasks[source],targetTask:r.tasks[target],expectedSourceRevision:r.tasks[source].revision,expectedTargetRevision:r.tasks[target].revision,shared:r.workflowSharedV1,relationVersion:1,taskExists:()=>true,buildMergedRecords:build,now}).patch;
+ for(const [left,right] of [[one('dup-s','dup-t'),one('dup-t','dup-s')],[one('dup-s','dup-t'),one('dup-t','b')],[one('dup-s','dup-t'),one('b','dup-s')]]){
+  await reset(plain.initial);
+  const results=await Promise.allSettled([update(ref(alice),left),update(ref(who('alice')),right)]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  const winner=results[0].status==='fulfilled'?left:right;assert.deepEqual(await snapshot(),expectedFromPatch(plain.initial,winner));
+ }
 }));

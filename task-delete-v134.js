@@ -211,12 +211,10 @@ function scopedDeleteCapture({scope,roomId,id,root}={},series=null){
     ||recurrence!=='none'||seriesId!==''||(task.nextRecurringTaskId??'')!==''||(task.recurringParentId??'')!==''))return scopedDeleteFail('series-protected');
   if(typeof (task.duplicateOf??'')!=='string')return scopedDeleteFail('invalid-task');
   if(task.duplicateOf)return scopedDeleteFail('duplicate-protected');
+  if(scopedDeleteOwn(taskRefsV1[id]??{},'duplicates'))return scopedDeleteFail('duplicate-protected');
   const incoming=taskRefsV1[id]?.tasks??{};
-  if(Object.keys(incoming).length){
-    const duplicate=Object.values(incoming).some(fields=>scopedDeleteMap(fields)&&scopedDeleteOwn(fields,'duplicateOf'));
-    if(duplicate||!series||(!series.partial&&Object.keys(incoming).some(source=>!series.ids.has(source))))
-      return scopedDeleteFail(duplicate?'duplicate-protected':'series-protected');
-  }
+  if(Object.keys(incoming).length&&(!series||(!series.partial&&Object.keys(incoming).some(source=>!series.ids.has(source)))))
+    return scopedDeleteFail('series-protected');
   if(typeof (task.knowledgeId??'')!=='string')return scopedDeleteFail('invalid-task');
   const knowledgeId=task.knowledgeId??'';
   const relatedSchedules=Object.fromEntries(Object.entries(schedules).filter(([,record])=>record.relatedTaskId===id));

@@ -20,12 +20,14 @@ export function planInitialTaskRecurrenceHistory(room){
  const counts={initialTasks:ids.length,protectedTasks:ids.length};
  // Protect both endpoints of hard duplicate links and pre-cutover
  // recurrence links that cannot establish one canonical series. The current
- // Rules freeze duplicateOf and admit only validated new recurrence links.
+ // Rules fence later merges by their own forward/reverse rows and admit only
+ // validated new recurrence links.
  const partialDeleteProtected=new Set();
  for(const [target,group] of Object.entries(refs.taskRefsV1)){
+  for(const source of Object.keys(group.duplicates??{})){partialDeleteProtected.add(target);partialDeleteProtected.add(source);}
   for(const [source,fields] of Object.entries(group.tasks??{})){
    const src=sourceSeries(room.tasks[source],source),dst=sourceSeries(room.tasks[target],target);
-   if(fields.duplicateOf===true||!src||src!==dst||(fields.recurrenceSeriesId===true&&target!==src)){
+   if(!src||src!==dst||(fields.recurrenceSeriesId===true&&target!==src)){
     partialDeleteProtected.add(target);partialDeleteProtected.add(source);
    }
   }

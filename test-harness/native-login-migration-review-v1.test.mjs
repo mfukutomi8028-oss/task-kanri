@@ -43,7 +43,7 @@ test('one staged migration review combines the real source, private, reconciliat
 test('preflight rejects populated or already initialized destinations without treating them as fresh migration',()=>{
  assert.equal(preflight(fixture().before).status,'CLEAR');
  for(const change of [s=>s.privateData={uidA:{todos:{todo:{id:'todo'}}}},s=>s.room.meta.sharedV1={},s=>s.room.workflowSharedV1={},s=>s.room.taskRefsV1Meta={},s=>s.room.knowledgeDeletionV1={old:{}}]){
-  const f=fixture();change(f.before);const r=preflight(f.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks.destination.status,'REVIEW');assert.equal(inspect(f).status,'REVIEW');
+  const f=fixture();change(f.before);const r=preflight(f.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks[Object.hasOwn(f.before.room,'taskRefsV1Meta')?'scheduleTaskRefs':'destination'].status,'REVIEW');assert.equal(inspect(f).status,'REVIEW');
  }
 });
 test('invalid source revision remains a review finding even when every copy is identical',()=>{
@@ -136,10 +136,13 @@ function linkedScheduleMigrationFixture(){
  for(const s of [f.before,f.staged]){
   Object.assign(s.room.tasks.t,{nextRecurringTaskId:'child',recurrenceRule:{seriesId:'t'}});
   s.room.tasks.child={id:'child',title:'Synthetic child',revision:1,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20,recurringParentId:'t',recurrenceRule:{seriesId:'t'}};
-  s.room.tasks.duplicate={id:'duplicate',title:'Synthetic duplicate',revision:1,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20,duplicateOf:'t'};
+  s.room.tasks.duplicate={id:'duplicate',title:'Synthetic duplicate',revision:1,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20,status:'\u5b8c\u4e86',completedAt:20,duplicateOf:'t'};
   s.room.schedules={s:structuredClone(row)};
  }
- f.staged.room.taskRefsV1={t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}};
+ // The source merge is complete: row, task link and archive move together.
+ const merged={archives:{duplicate:{archivedAt:20,archivedBy:'Alice',reason:'duplicate'}},duplicates:{duplicate:{targetId:'t',mergedAt:20,mergedBy:'Alice'}}};
+ f.before.room.workflowV152=structuredClone(merged);f.staged.room.workflowV152=structuredClone(merged);f.staged.room.workflowSharedV1=structuredClone(merged);
+ f.staged.room.taskRefsV1={t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true}},duplicates:{duplicate:true}},child:{tasks:{t:{nextRecurringTaskId:true}}}};
  f.staged.room.taskRefsV1Meta={version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5};
  f.staged.room.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{duplicate:true,t:true},protected:{t:true,child:true,duplicate:true}};
  f.restored=structuredClone(f.staged);
@@ -159,6 +162,18 @@ test('initial schedule backlinks are required by exact migration and restore che
  const occupied=linkedScheduleMigrationFixture();occupied.before.room.taskRefsV1Meta={version:1,complete:true};
  const rejected=preflight(occupied.before);assert.equal(rejected.status,'REVIEW');assert.equal(rejected.checks.scheduleTaskRefs.issues.initializedTaskPaths,1);noLeak(rejected);
 });
+test('incomplete or changed duplicate history blocks migration instead of weakening the merge fence',()=>{
+ for(const mutate of [r=>delete r.workflowV152.duplicates,r=>delete r.workflowV152.archives,r=>delete r.tasks.duplicate.duplicateOf,r=>{r.workflowV152.duplicates.duplicate.targetId='child';},r=>{r.workflowV152.duplicates.t={targetId:'child',mergedAt:20,mergedBy:'Alice'};},r=>{r.workflowV152.archives.duplicate.reason='manual';}]){
+  const f=linkedScheduleMigrationFixture();mutate(f.before.room);const r=preflight(f.before);
+  assert.equal(r.status,'REVIEW',String(mutate));assert.equal(r.checks.relationGuard.issues.invalidWorkflowDuplicates,1);noLeak(r);
+ }
+ for(const [family,code] of [['duplicates','workflowDuplicateMismatch'],['archives','workflowArchiveMismatch']]){
+  const f=linkedScheduleMigrationFixture();delete f.staged.room.workflowSharedV1[family];f.restored=structuredClone(f.staged);
+  const r=inspect(f);assert.equal(r.status,'REVIEW');assert.equal(JSON.stringify(r).includes(code),true);assert.equal(r.checks.migration.contentMatched,false);noLeak(r);
+ }
+ const lost=linkedScheduleMigrationFixture();delete lost.restored.room.taskRefsV1.t.duplicates;
+ assert.equal(inspect(lost).checks.restore.status,'DIFFERENT');
+});
 test('initial schedule backlinks are prepared in the existing exclusive local output',()=>{
  const dir=mkdtempSync(join(tmpdir(),'native-task-refs-'));
  try{
@@ -167,7 +182,7 @@ test('initial schedule backlinks are prepared in the existing exclusive local ou
   const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
   const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
   const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});noLeak(report);
-  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',workflowRelationGuardV1:true,scheduleLegacySeriesV1:{},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{duplicate:true,t:true},protected:{t:true,child:true,duplicate:true}},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true},duplicate:{duplicateOf:true}}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',workflowRelationGuardV1:true,scheduleLegacySeriesV1:{},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{duplicate:true,t:true},protected:{t:true,child:true,duplicate:true}},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true}},duplicates:{duplicate:true}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
   const previous=readFileSync(output);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),previous);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

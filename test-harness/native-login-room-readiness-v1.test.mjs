@@ -67,7 +67,7 @@ test('workflow inventory accepts canonical legacy and scoped graphs without chan
  const room=base();room.tasks.u={...room.tasks.t,id:'u',knowledgeId:''};room.tasks.v={...room.tasks.t,id:'v',knowledgeId:'',duplicateOf:'u'};
  const graph={dependencies:{t:{u:true}},relations:{t:{u:true},u:{t:true}},archives:{v:{archivedAt:30,archivedBy:actor,reason:'duplicate'}},duplicates:{v:{targetId:'u',mergedAt:30,mergedBy:actor}}};
  room.workflowV148={dependencies:graph.dependencies,relations:graph.relations};room.workflowV152={archives:graph.archives,duplicates:graph.duplicates};
- for(const candidate of [room,{...base(),tasks:room.tasks,workflowSharedV1:graph}]){
+ for(const candidate of [room,{...base(),tasks:room.tasks,workflowSharedV1:{...graph,dependencyRevision:0},workflowDependencyRevisionV1:{revision:0,slot:'b',taskId:'',peerId:'',linked:false},workflowDependencyOrderV1:{b:{incoming:{u:{t:true}},ranks:{t:0,u:1}}}}]){
   const input=JSON.parse(JSON.stringify(candidate)),snapshot=JSON.stringify(input),r=check(input);assert.equal(r.status,'CLEAR');assert.equal(r.productionReady,false);assert.deepEqual(r.issues,{});assert.equal(JSON.stringify(input),snapshot);
  }
 });
