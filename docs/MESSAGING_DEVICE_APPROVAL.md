@@ -34,7 +34,7 @@ node security/messaging-device-admin.mjs revoke-device --project task-kanri-2ad1
 
 1. 管理者が別経路で本人、正式アカウントの Firebase UID、対象ルームの承認済み boardAccess、既存の personId を確認する。UID や表示名が一致するだけでは本人確認としない。
 2. 既存の personId と roster の表示名を使い、新しい正式アカウント UID に対して `approve-device` を実行する。最初は必ず dry-run とし、対象ルーム・personId・UID・表示名を読み戻してから `--apply` する。
-3. boardAccess、messagingAccess、messagingRoster の表示名が完全一致しない場合は作業を止める。表示名の自動変更、personId の再発行、履歴のコピーで合わせない。
+3. boardAccess、messagingAccess、messagingRoster の表示名が完全一致しない場合は作業を止める。移行の総合照合（messagingIdentity）は、引き継ぎ漏れ・別人への対応付け・既存の登録、名簿、履歴の変更を検出する。表示名の自動変更、personId の再発行、履歴のコピーで合わせない。
 4. 正式ログインで会話一覧・過去履歴・添付参照を確認してから、旧匿名 UID を使う端末が残っていないか確認する。必要な端末の移行・確認が終わった後に限り、旧 UID を個別に `revoke-device` する。
 5. 正式ログイン候補の Rules/API は匿名 UID を拒否する。旧匿名 binding が残っていても正式ログイン候補で利用可能になるわけではない。旧 binding はロールバック判断が終わるまで保持し、削除・別人への再割当てはしない。
 

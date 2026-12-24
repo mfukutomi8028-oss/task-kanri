@@ -28,12 +28,19 @@ function safeJson(value){
 }
 const canonical=v=>Array.isArray(v)?v.map(canonical):record(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+// The board's room IDs allow Japanese and spaces; only path characters are out.
+const roomKey=v=>typeof v==='string'&&v.length>0&&v.length<=60&&v.trim()===v&&!/[.#$/\[\]\x00-\x1f\x7f]/.test(v);
+const childKey=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=768&&!/[.#$/\[\]\x00-\x1f\x7f]/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
 const roomNames=room=>Array.isArray(room.meta.users)?room.meta.users:record(room.meta.sharedV1?.users)?Object.values(room.meta.sharedV1.users).map(v=>v?.name):null;
+// All database branches of one room. A branch that does not exist is an explicit
+// null, so that a forgotten branch cannot pass as an empty one.
+export const snapshotBranches={room:'rooms',privateData:'boardPrivateV1',access:'boardAccessV1',messagingAccess:'messagingAccessV1',messagingRoster:'messagingRosterV1',messagingContent:'messagingV1'};
+const messagingBranches=['messagingAccess','messagingRoster','messagingContent'];
 function snapshotValid(v){
- return shape(v,['roomId','room','privateData','access'])&&safeJson(v)&&id(v.roomId)&&record(v.room)&&record(v.room.meta)&&Array.isArray(roomNames(v.room))&&(v.privateData===null||record(v.privateData))&&(v.access===null||record(v.access));
+ return shape(v,['roomId',...Object.keys(snapshotBranches)])&&safeJson(v)&&roomKey(v.roomId)&&messagingBranches.every(k=>v[k]===null||record(v[k]))&&record(v.room)&&record(v.room.meta)&&Array.isArray(roomNames(v.room))&&(v.privateData===null||record(v.privateData))&&(v.access===null||record(v.access));
 }
 function validTodo(k,r){
- return id(k)&&shape(r,['id','owner','text','memo','completed','completedAt','order','revision','createdAt','updatedAt'],['ownerUid'])&&r.id===k&&text(r.owner,1,64)&&text(r.text,1,100)&&text(r.memo,0,1000)&&typeof r.completed==='boolean'&&integer(r.completedAt)&&(!r.completed?r.completedAt===0:true)&&Number.isFinite(r.order)&&integer(r.revision,1,MAX_REV-1)&&integer(r.createdAt)&&integer(r.updatedAt);
+ return id(k)&&shape(r,['id','owner','text','memo','completed','completedAt','order','revision','createdAt','updatedAt'],['ownerUid'])&&r.id===k&&text(r.owner,1,64)&&text(r.text,1,100)&&text(r.memo,0,1000)&&typeof r.completed==='boolean'&&integer(r.completedAt)&&(!r.completed?r.completedAt===0:true)&&Number.isFinite(r.order)&&integer(r.revision,0,MAX_REV-1)&&integer(r.createdAt)&&integer(r.updatedAt);
 }
 function validFormat(f,content){
  if(!shape(f,['revision','runs'])||f.revision!==content.revision||!integer(f.revision,1)||!(record(f.runs)||Array.isArray(f.runs)))return false;
@@ -64,14 +71,16 @@ export function auditNativeLoginPrivateReadiness({snapshot,mappings}={}){
  try{
   if(!snapshotValid(snapshot)||!Array.isArray(mappings)||!safeJson(mappings))return report(auditScope,'INVALID_INPUT');
   const {roomId,room,privateData,access}=snapshot,names=roomNames(room),byUid=new Map(),byName=new Set();
-  const issues={},counts={mappedUsers:0,privateUsers:0,todos:0,stickyNotes:0,statusSettings:0,promotionReceipts:0,savedViews:0,reminders:0,inbox:0};
+  const issues={},counts={mappedUsers:0,withoutAccount:0,privateUsers:0,todos:0,stickyNotes:0,statusSettings:0,promotionReceipts:0,savedViews:0,reminders:0,inbox:0};
   const add=k=>{issues[k]=(issues[k]??0)+1;};
-  if(!names.every(n=>text(n,1,64))||new Set(names).size!==names.length||mappings.length!==names.length)add('invalidMapping');
+  if(!names.every(n=>text(n,1,64))||new Set(names).size!==names.length||names.some(n=>!mappings.some(m=>m?.displayName===n)))add('invalidMapping');
   if(Array.isArray(room.meta.users)&&record(room.meta.sharedV1?.users)){
    const shared=Object.values(room.meta.sharedV1.users).map(v=>v?.name);
    if(shared.length!==names.length||new Set(shared).size!==shared.length||shared.some(n=>!names.includes(n)))add('invalidMapping');
   }
   for(const m of mappings){
+   // uid:null records the decision that this person gets no account.
+   if(shape(m,['displayName','uid'])&&m.uid===null&&text(m.displayName,1,64)&&!byName.has(m.displayName)){byName.add(m.displayName);counts.withoutAccount++;continue;}
    if(!shape(m,['displayName','uid'])||!id(m.uid)||!text(m.displayName,1,64)||!names.includes(m.displayName)||byUid.has(m.uid)||byName.has(m.displayName)){add('invalidMapping');continue;}
    byUid.set(m.uid,m.displayName);byName.add(m.displayName);counts.mappedUsers++;
    const member=access&&own(access,m.uid)?access[m.uid]:null;
@@ -93,11 +102,39 @@ export function auditNativeLoginPrivateReadiness({snapshot,mappings}={}){
     if(Object.keys(w).some(k=>!['savedView','reminders','inbox'].includes(k)))add('unknownPrivateField');
     if(own(w,'savedView')){counts.savedViews++;if(!validView(w.savedView))add('invalidSavedView');}
     if(own(w,'reminders'))rows(w.reminders,'reminders',(k,r)=>{if(!id(k)||!shape(r,['at','note','updatedAt'])||!integer(r.at,1)||!text(r.note,0,240)||!integer(r.updatedAt))add('invalidReminder');});
-    if(own(w,'inbox'))rows(w.inbox,'inbox',(k,r)=>{if(!id(k)||!record(r)||!id(r.taskId)||!integer(r.readAt))add('invalidInbox');});
+    if(own(w,'inbox'))rows(w.inbox,'inbox',(k,r)=>{if(!childKey(k)||!record(r)||!id(r.taskId)||!integer(r.readAt))add('invalidInbox');});
    }
   }
   return report(auditScope,Object.keys(issues).length?'REVIEW':'CLEAR',counts,issues);
  }catch{return report(auditScope,'INVALID_INPUT');}
+}
+// The person IDs of the messaging function outlive the login change. Existing
+// rows, the roster and all messages must stay exactly as they were; the operator
+// CLI may only add one binding per mapped account, to the person whose roster
+// label is that account's name. A roster member with an account but without a
+// binding could not open messages, so this is a finding and not a silent gap.
+export function auditMessagingIdentity({before,staged,mappings}={}){
+ const scope='messaging-identity-preservation';
+ try{
+  if(!snapshotValid(before)||!snapshotValid(staged)||!Array.isArray(mappings))return report(scope,'INVALID_INPUT');
+  const issues={},counts={people:0,linked:0,withoutMessagingIdentity:0},add=k=>{issues[k]=(issues[k]??0)+1;};
+  if(!same(before.messagingRoster,staged.messagingRoster))add('rosterChanged');
+  if(!same(before.messagingContent,staged.messagingContent))add('contentChanged');
+  const people=record(staged.messagingRoster?.people)?staged.messagingRoster.people:{},previous=before.messagingAccess??{},next=staged.messagingAccess??{};
+  counts.people=Object.keys(people).length;
+  for(const uid of Object.keys(previous))if(!own(next,uid)||!same(previous[uid],next[uid]))add('existingBindingChanged');
+  const byUid=new Map(mappings.filter(m=>typeof m?.uid==='string').map(m=>[m.uid,m.displayName])),taken=new Set();
+  for(const uid of Object.keys(next))if(!own(previous,uid)&&!byUid.has(uid))add('unmappedBinding');
+  for(const [uid,name] of byUid){
+   const binding=own(next,uid)?next[uid]:null;
+   const registered=Object.values(people).filter(p=>p?.displayName===name).length;
+   if(binding===null){if(registered)add('unlinkedPerson');else counts.withoutMessagingIdentity++;continue;}
+   if(!shape(binding,['uid','roomId','personId','displayName','approved','active'])||binding.uid!==uid||binding.roomId!==staged.roomId||binding.approved!==true||binding.active!==true
+     ||binding.displayName!==name||!own(people,binding.personId)||people[binding.personId]?.displayName!==name||taken.has(binding.personId)){add('invalidBinding');continue;}
+   taken.add(binding.personId);counts.linked++;
+  }
+  return report(scope,Object.keys(issues).length?'REVIEW':'CLEAR',counts,issues);
+ }catch{return report(scope,'INVALID_INPUT');}
 }
 export function verifyNativeLoginBackupRestore({backup,restored}={}){
  try{
@@ -107,6 +144,7 @@ export function verifyNativeLoginBackupRestore({backup,restored}={}){
   if(!same(backup.room,restored.room))add('roomMismatch');
   if(!same(backup.privateData,restored.privateData))add('privateMismatch');
   if(!same(backup.access,restored.access))add('accessMismatch');
+  for(const k of messagingBranches)if(!same(backup[k],restored[k]))add(k+'Mismatch');
   for(const k of ['knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1','taskDeletionV1'])if(!same(backup.room[k],restored.room[k]))add('deletionFenceMismatch');
   if(!same(backup.room.taskRefsV1,restored.room.taskRefsV1))add('taskRefsMismatch');
   if(!same(backup.room.taskRefsV1Meta,restored.room.taskRefsV1Meta))add('taskRefsMetaMismatch');

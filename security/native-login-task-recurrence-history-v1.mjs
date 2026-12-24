@@ -26,7 +26,7 @@ export function planInitialTaskRecurrenceHistory(room){
  for(const [target,group] of Object.entries(refs.taskRefsV1)){
   for(const source of Object.keys(group.duplicates??{})){partialDeleteProtected.add(target);partialDeleteProtected.add(source);}
   for(const [source,fields] of Object.entries(group.tasks??{})){
-   const src=sourceSeries(room.tasks[source],source),dst=sourceSeries(room.tasks[target],target);
+   const src=sourceSeries(room.tasks[source],source),dst=refs.taskDeletionV1[target]?.recurrenceSeriesId??sourceSeries(room.tasks[target],target);
    if(!src||src!==dst||(fields.recurrenceSeriesId===true&&target!==src)){
     partialDeleteProtected.add(target);partialDeleteProtected.add(source);
    }

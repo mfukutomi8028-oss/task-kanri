@@ -4,6 +4,8 @@ import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {buildWorkflowDependencyOrder,validReciprocalWorkflowRelations,validWorkflowDuplicates} from '../board-workflow-scope-v1.mjs';
+import {sourceSeries} from '../task-reference-index-v1.mjs';
+import {legacyDeletionReceipts} from './native-login-schedule-task-refs-v1.mjs';
 
 const collections=['tasks','schedules','knowledge','businessMemos','taskStarts','knowledgeDeletionV1','scheduleDeletionV1','memoDeletionV1'];
 const fences=[['knowledgeDeletionV1','knowledge','knowledgeRevision'],['scheduleDeletionV1','schedules','scheduleRevision'],['memoDeletionV1','businessMemos','memoRevision']];
@@ -42,19 +44,48 @@ function boundedJson(value){
  return true;
 }
 
+// The board before formal login deleted a task without clearing its workflow
+// rows, and never displayed them again. The formal destination takes only the
+// rows of tasks that still exist; the legacy rows stay where they are. Every
+// other irregularity is copied unchanged, so that the checks below report it.
+export function projectLegacyWorkflow(room){
+ const tasks=room.tasks??{},graph=room.workflowV148??{},history=room.workflowV152??{};
+ const gone=key=>id(key)&&!own(tasks,key);
+ let deletedTaskRows=0;
+ const rows=(value,keep)=>record(value)?Object.fromEntries(Object.entries(value).flatMap(([key,row])=>{
+  if(gone(key)){deletedTaskRows++;return [];}
+  const next=keep(row);
+  return next===undefined?[]:[[key,next]];
+ })):value;
+ const edges=row=>{
+  if(!record(row))return row;
+  const next=Object.fromEntries(Object.entries(row).filter(([target])=>!gone(target)));
+  deletedTaskRows+=Object.keys(row).length-Object.keys(next).length;
+  return Object.keys(next).length||!Object.keys(row).length?next:undefined;
+ };
+ const projected={dependencies:rows(graph.dependencies,edges),relations:rows(graph.relations,edges),archives:rows(history.archives,row=>row),duplicates:rows(history.duplicates,row=>row)};
+ const workflow=Object.fromEntries(Object.entries(projected).filter(([,value])=>value!==undefined&&!(record(value)&&!Object.keys(value).length)));
+ return {workflow,deletedTaskRows};
+}
+
 // Inspect the original graph rather than the UI's normalized projection:
 // normalization may hide invalid flags, missing reverse edges or orphan rows.
 // A review finding never repairs or deletes a record.
-function auditWorkflow(input,tasks,add,onReference){
+function auditWorkflow(input,tasks,add){
  const sources=[];
  const readMap=(parent,name)=>{
   if(!own(parent,name))return {};
   if(!record(parent[name])){add('invalidWorkflowCollection');return {};}
   return parent[name];
  };
- if(own(input,'workflowV148')||own(input,'workflowV152')){
-  const graph=readMap(input,'workflowV148'),history=readMap(input,'workflowV152');
-  sources.push({dependencies:readMap(graph,'dependencies'),relations:readMap(graph,'relations'),archives:readMap(history,'archives'),duplicates:readMap(history,'duplicates')});
+ // After the cutover the legacy rows are a frozen copy and no longer describe
+ // the live tasks, so only the shared graph is checked.
+ let deletedTaskRows=0;
+ if(!own(input.meta??{},'sharedV1')&&(own(input,'workflowV148')||own(input,'workflowV152'))){
+  readMap(input,'workflowV148');readMap(input,'workflowV152');
+  const legacy=projectLegacyWorkflow({tasks,workflowV148:record(input.workflowV148)?input.workflowV148:{},workflowV152:record(input.workflowV152)?input.workflowV152:{}});
+  deletedTaskRows=legacy.deletedTaskRows;
+  sources.push(Object.fromEntries(['dependencies','relations','archives','duplicates'].map(name=>[name,readMap(legacy.workflow,name)])));
  }
  const shared=own(input,'workflowSharedV1')?readMap(input,'workflowSharedV1'):{};
  if(own(input,'workflowSharedV1')){
@@ -95,7 +126,6 @@ function auditWorkflow(input,tasks,add,onReference){
    for(const [target,flag] of Object.entries(peers)){
     if(!id(target)||source===target||flag!==true){add('invalidWorkflowEdge');continue;}
     if(!live(target))add('orphanWorkflowTarget');
-    if(onReference&&live(source)&&live(target))onReference(target,kind,source);
     if(kind==='relations'){
      if(get(rows,target)?.[source]!==true)add('asymmetricWorkflowRelation');
     }else{
@@ -117,42 +147,12 @@ function auditWorkflow(input,tasks,add,onReference){
   for(const [key,row] of Object.entries(duplicates)){
    if(!record(row)||Object.keys(row).length!==3||!id(row.targetId)||key===row.targetId||!int(row.mergedAt,1)||!str(row.mergedBy,1,64)){add('invalidWorkflowDuplicate');continue;}
    if(!live(key)||!live(row.targetId))add('orphanWorkflowDuplicate');
-   else if(onReference)onReference(row.targetId,'duplicates',key);
    if(get(tasks,key)?.duplicateOf!==row.targetId||get(archives,key)?.reason!=='duplicate')add('workflowDuplicateMismatch');
    if(own(duplicates,row.targetId)||get(tasks,row.targetId)?.duplicateOf)add('workflowDuplicateChain');
   }
   for(const [key,row] of Object.entries(tasks))if(record(row)&&row.duplicateOf&&get(duplicates,key)?.targetId!==row.duplicateOf)add('workflowDuplicateMismatch');
  }
- return sources;
-}
-
-// Candidate-only materialization for a complete, frozen *legacy* room.
-// Incoming dependencies, relation edges and duplicate targets need a bounded
-// lookup at deletion time. Archive and duplicate-source rows are already keyed
-// by task ID. No private workflow or task content is copied into the index.
-// A successful offline plan is not a server-enforced completeness proof.
-export function planInitialWorkflowTaskRefs(room){
- const invalid=()=>result('INVALID_INPUT');
- if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)||
-    (own(room,'tasks')&&!record(room.tasks)))return invalid();
- if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(key=>own(room,key)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
- const tasks=room.tasks??{},issues={},counts={dependencies:0,relations:0,duplicates:0,referencedTasks:0};
- const add=code=>{issues[code]=(issues[code]??0)+1;};
- for(const [key,row] of Object.entries(tasks))if(!id(key)||!record(row)||row.id!==key)add('invalidWorkflowTaskRecord');
- const incoming=new Map();
- const [source]=auditWorkflow(room,tasks,add,(target,kind,from)=>{
-  if(!incoming.has(target))incoming.set(target,{});
-  const group=incoming.get(target);
-  (group[kind]??={})[from]=true;
-  counts[kind]++;
- });
- counts.referencedTasks=incoming.size;
- if(Object.keys(issues).length)return result('REVIEW',counts,issues);
- const sorted=object=>Object.fromEntries(Object.entries(object).sort(([a],[b])=>a.localeCompare(b)));
- const workflowTaskRefsV1=sorted(Object.fromEntries([...incoming].map(([target,group])=>
-  [target,sorted(Object.fromEntries(Object.entries(group).map(([kind,refs])=>[kind,sorted(refs)])))])));
- const workflowSharedV1=structuredClone(Object.fromEntries(Object.entries(source).filter(([,rows])=>Object.keys(rows).length)));
- return {...result('CLEAR',counts),workflowSharedV1,workflowTaskRefsV1};
+ return deletedTaskRows;
 }
 
 // A dependency certificate is a derived projection, not authorization to
@@ -162,7 +162,7 @@ export function planInitialWorkflowDependencyOrder(room){
  if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)
    ||(own(room,'tasks')&&!record(room.tasks))||(own(room,'workflowV148')&&!record(room.workflowV148)))return result('INVALID_INPUT');
  if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedDependencyPaths:1});
- const tasks=room.tasks??{},graph=room.workflowV148?.dependencies??{};
+ const tasks=room.tasks??{},graph=projectLegacyWorkflow(room).workflow.dependencies??{};
  if(Object.entries(tasks).some(([key,row])=>!id(key)||!record(row)||row.id!==key))return result('REVIEW',{}, {invalidWorkflowTaskRecord:1});
  if(!record(graph)||own(room.workflowV148??{},'dependencies')&&room.workflowV148.dependencies===null)return result('REVIEW',{}, {invalidWorkflowDependencyGraph:1});
  let certificate;
@@ -178,7 +178,7 @@ export function verifyInitialWorkflowDependencyOrderStage(before,staged){
  const plan=planInitialWorkflowDependencyOrder(before);
  if(plan.status!=='CLEAR')return result(plan.status,plan.counts,plan.issues);
  if(!record(staged)||!boundedJson(staged))return result('INVALID_INPUT');
- const issues={},expected=before.workflowV148?.dependencies??{},shared=staged.workflowSharedV1??{};
+ const issues={},expected=projectLegacyWorkflow(before).workflow.dependencies??{},shared=staged.workflowSharedV1??{};
  if(Object.keys(expected).length?!isDeepStrictEqual(expected,shared.dependencies):own(shared,'dependencies'))issues.workflowDependencyGraphMismatch=1;
  for(const [field,code] of [['workflowDependencyRevisionV1','workflowDependencyMarkerMismatch'],['workflowDependencyOrderV1','workflowDependencyOrderMismatch']]){
   if(own(plan,field)?!isDeepStrictEqual(plan[field],staged[field]):own(staged,field))issues[code]=1;
@@ -227,14 +227,13 @@ function auditWorkflowDependencyOrder(room){
 export function planInitialWorkflowRelationGuard(room){
  if(!record(room)||!boundedJson(room)||!record(room.meta)||!Array.isArray(room.meta.users)
    ||(own(room,'tasks')&&!record(room.tasks))||(own(room,'workflowV148')&&!record(room.workflowV148))||(own(room,'workflowV152')&&!record(room.workflowV152)))return result('INVALID_INPUT');
- if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowTaskRefsV1','workflowRelationRevisionV1','workflowRelationGuardV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
+ if(own(room.meta,'sharedV1')||['workflowSharedV1','workflowRelationRevisionV1','workflowRelationGuardV1','workflowDependencyRevisionV1','workflowDependencyOrderV1'].some(k=>own(room,k)))return result('REVIEW',{}, {initializedWorkflowPaths:1});
  if(Object.keys(room.workflowV148??{}).some(k=>!['dependencies','relations','reminders','savedViews'].includes(k))
    ||Object.keys(room.workflowV152??{}).some(k=>!['archives','duplicates','inbox'].includes(k)))return result('REVIEW',{}, {unknownLegacyWorkflowCollection:1});
- const tasks=room.tasks??{},graph=room.workflowV148?.relations;
+ const tasks=room.tasks??{},workflow=projectLegacyWorkflow(room).workflow,graph=workflow.relations;
  if(Object.entries(tasks).some(([key,row])=>!id(key)||!record(row)||row.id!==key))return result('REVIEW',{}, {invalidWorkflowTaskRecord:1});
  if(graph!==undefined&&(!record(graph)||Object.keys(graph).length&&!validReciprocalWorkflowRelations(graph,key=>own(tasks,key))))return result('REVIEW',{}, {invalidWorkflowRelationGraph:1});
- const history=Object.fromEntries(['archives','duplicates'].filter(k=>own(room.workflowV152??{},k)).map(k=>[k,room.workflowV152[k]]));
- if(!validWorkflowDuplicates(history,tasks))return result('REVIEW',{}, {invalidWorkflowDuplicates:1});
+ if(!validWorkflowDuplicates(workflow,tasks))return result('REVIEW',{}, {invalidWorkflowDuplicates:1});
  return {...result('CLEAR'),workflowRelationGuardV1:true};
 }
 
@@ -246,10 +245,10 @@ export function verifyInitialWorkflowRelationGuardStage(before,staged){
  if(!record(staged)||!boundedJson(staged))return result('INVALID_INPUT');
  const issues={};
  if(staged.workflowRelationGuardV1!==true)issues.workflowRelationGuardMismatch=1;
- const expected=before.workflowV148?.relations??{},actual=staged.workflowSharedV1?.relations;
+ const legacy=projectLegacyWorkflow(before).workflow,expected=legacy.relations??{},actual=staged.workflowSharedV1?.relations;
  if(Object.keys(expected).length?!isDeepStrictEqual(expected,actual):actual!==undefined)issues.workflowRelationGraphMismatch=1;
  for(const [name,code] of [['archives','workflowArchiveMismatch'],['duplicates','workflowDuplicateMismatch']]){
-  const rows=before.workflowV152?.[name]??{},stagedRows=staged.workflowSharedV1?.[name];
+  const rows=legacy[name]??{},stagedRows=staged.workflowSharedV1?.[name];
   if(Object.keys(rows).length?!isDeepStrictEqual(rows,stagedRows):stagedRows!==undefined)issues[code]=1;
  }
  if(!isDeepStrictEqual(before.tasks,staged.tasks))issues.taskContentChanged=1;
@@ -281,7 +280,7 @@ export function verifyWorkflowTaskRefsStage(before,staged){
  const {sharedV1:ignored,...legacyMeta}=staged.meta;
  if(!isDeepStrictEqual(before.meta,legacyMeta))issues.legacyMetadataChanged=1;
  for(const name of ['workflowV148','workflowV152'])if(!isDeepStrictEqual(before[name],staged[name]))issues.legacyWorkflowChanged=(issues.legacyWorkflowChanged??0)+1;
- for(const [name,code] of [['workflowSharedV1','sharedWorkflowMismatch'],['workflowTaskRefsV1','workflowIndexMismatch']]){
+ for(const [name,code] of [['workflowSharedV1','sharedWorkflowMismatch'],['workflowIndexMismatch']]){
   const expected=plan[name];
   if(Object.keys(expected).length?(!own(staged,name)||!isDeepStrictEqual(staged[name],expected)):own(staged,name))issues[code]=1;
  }
@@ -304,7 +303,12 @@ export function auditNativeLoginRoomReadiness(input){
   const tasks=rows.tasks,knowledge=rows.knowledge;
   const taskBacklinks=new Map(),knowledgeBacklinks=new Map();
   const countLink=(map,key)=>map.set(key,(map.get(key)??0)+1);
-  const checkTaskLink=(key,target)=>{if(!link(target))add('invalidLink');else if(target&&(target===key||!get(tasks,target)))add('danglingTaskLink');};
+  // A recurrence link may outlive its task if the deletion left a receipt.
+  // Before the cutover, use the receipts that the migration would record.
+  const receipts=own(input.meta,'sharedV1')?(record(input.taskDeletionV1)?input.taskDeletionV1:{}):legacyDeletionReceipts({tasks,taskStarts:rows.taskStarts});
+  const deletedMember=(row,key,target)=>own(receipts,target)&&receipts[target]?.recurrenceSeriesId===sourceSeries(row,key);
+  const checkTaskLink=(key,target,row)=>{if(!link(target))add('invalidLink');else if(target&&(target===key||!get(tasks,target)&&!(row&&deletedMember(row,key,target))))add('danglingTaskLink');};
+  let deletedTaskStarts=0;
   for(const name of collections.slice(0,5))for(const [key,row] of Object.entries(rows[name])){
    if(!record(row)){add('invalidRecord');continue;}
    if(!id(key)||(name!=='taskStarts'&&row.id!==key))add('invalidId');
@@ -315,9 +319,10 @@ export function auditNativeLoginRoomReadiness(input){
    if(name==='tasks'){
     if(!str(row.title,1,1000)||!validStamps(row))add('requiredShape');
     if(own(row,'dueDate')&&!date(row.dueDate))add('invalidDate');
-    for(const k of ['nextRecurringTaskId','recurringParentId','duplicateOf'])checkTaskLink(key,optionalLink(row,k));
+    for(const k of ['nextRecurringTaskId','recurringParentId'])checkTaskLink(key,optionalLink(row,k),row);
+    checkTaskLink(key,optionalLink(row,'duplicateOf'));
     if(own(row,'recurrenceRule')&&!record(row.recurrenceRule))add('invalidTaskRelation');
-    else {const series=optionalLink(row.recurrenceRule??{},'seriesId')||(row.recurrence&&row.recurrence!=='none'?key:'');if(series&&(!id(series)||!get(tasks,series)))add('danglingTaskLink');}
+    else {const series=optionalLink(row.recurrenceRule??{},'seriesId')||(row.recurrence&&row.recurrence!=='none'?key:'');if(series&&(!id(series)||!get(tasks,series)&&!deletedMember(row,key,series)))add('danglingTaskLink');}
     const target=optionalLink(row,'knowledgeId');
     if(!link(target))add('invalidLink');else if(target){countLink(taskBacklinks,target);if(get(knowledge,target)?.taskId!==key)add('knowledgeMismatch');}
    }else if(name==='schedules'){
@@ -337,7 +342,8 @@ export function auditNativeLoginRoomReadiness(input){
    }else{
     if(!int(row.updatedAt,1)||!str(row.updatedBy,1,64))add('requiredShape');
     if(!date(row.date))add('invalidDate');
-    const task=get(tasks,key);if(!task)add('orphanStart');
+    // The board before formal login kept the start date of a deleted task.
+    const task=get(tasks,key);if(!task)deletedTaskStarts++;
     else if(date(row.date)&&row.date&&date(task.dueDate)&&task.dueDate&&row.date>task.dueDate)add('reversedDate');
    }
   }
@@ -348,7 +354,10 @@ export function auditNativeLoginRoomReadiness(input){
       (name==='knowledgeDeletionV1'&&(!link(row.taskId)||!int(row.taskRevision,0,Number.MAX_SAFE_INTEGER-1)||(row.taskId===''&&row.taskRevision!==0))))add('invalidFence');
    if(own(rows[live],key))add('fenceCollision');
   }
-  auditWorkflow(input,tasks,add);
+  const deletedTaskRows=auditWorkflow(input,tasks,add);
+  // Kept in place and reported, never a reason to edit the source.
+  if(deletedTaskRows)counts.deletedTaskWorkflowRows=deletedTaskRows;
+  if(deletedTaskStarts)counts.deletedTaskStarts=deletedTaskStarts;
   return result(Object.keys(issues).length?'REVIEW':'CLEAR',counts,issues);
  }catch{return result('INVALID_INPUT');}
 }

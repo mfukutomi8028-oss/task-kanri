@@ -6,7 +6,7 @@ function fixture(){
   const sourceBefore={
     tasks:{a:{id:'a',title:'Synthetic task',revision:2,comments:[{body:'Synthetic comment'}],extension:{keep:true}},b:{id:'b',revision:1,status:'\u5b8c\u4e86',duplicateOf:'a'}},
     schedules:{s:{id:'s',relatedTaskId:'a',revision:1}},knowledge:{k:{id:'k',taskId:'a'}},businessMemos:{m:{id:'m',body:'Synthetic memo'}},taskStarts:{a:{date:'2026-12-01',revision:1}},
-    todos:{ta:{id:'ta',owner:'Alice',text:'Synthetic private A'},tb:{id:'tb',owner:'Bob',text:'Synthetic private B'}},
+    todos:{ta:{id:'ta',owner:'Alice',text:'Synthetic private A',memo:'',completed:false,completedAt:0,order:1,revision:1,createdAt:5,updatedAt:6},tb:{id:'tb',owner:'Bob',text:'Synthetic private B',memo:'',completed:false,completedAt:0,order:2,revision:1,createdAt:5,updatedAt:6}},
     personalStickyNotes:{u_416c696365:{sa:{id:'sa',body:'Synthetic sticky A'}},u_426f62:{sb:{id:'sb',body:'Synthetic sticky B'}}},
     workflowV148:{dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},reminders:{Alice:{a:{at:100,note:'Synthetic reminder'}}},savedViews:{'origin-Alice':{taskLayout:'board',updatedAt:100}}},
     workflowV152:{archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'},b:{archivedAt:102,archivedBy:'Bob',reason:'duplicate'}},duplicates:{b:{targetId:'a',mergedAt:102,mergedBy:'Bob'}},inbox:{Bob:{n:{taskId:'a',body:'Synthetic inbox',readAt:50}}}},
@@ -22,7 +22,7 @@ function fixture(){
     workflowDependencyRevisionV1:{revision:0,slot:'b',taskId:'',peerId:'',linked:false},workflowDependencyOrderV1:{b:{incoming:{b:{a:true}},ranks:{a:0,b:1}}},
     workflowSharedV1:{dependencyRevision:0,dependencies:{a:{b:true}},relations:{a:{b:true},b:{a:true}},archives:{a:{archivedAt:101,archivedBy:'Alice',reason:'manual'},b:{archivedAt:102,archivedBy:'Bob',reason:'duplicate'}},duplicates:{b:{targetId:'a',mergedAt:102,mergedBy:'Bob'}}}
   };
-  const targetPrivate={uidA:{todos:{ta:structuredClone(sourceBefore.todos.ta)},stickyNotes:{sa:{id:'sa',body:'Synthetic sticky A'}},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:88},workflowV1:{reminders:{a:{at:100,note:'Synthetic reminder'}},savedView:{taskLayout:'board',updatedAt:100}}},uidB:{todos:{tb:structuredClone(sourceBefore.todos.tb)},stickyNotes:{sb:{id:'sb',body:'Synthetic sticky B'}},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:88},workflowV1:{inbox:{n:{taskId:'a',body:'Synthetic inbox',readAt:50}}}}};
+  const targetPrivate={uidA:{todos:{ta:structuredClone(sourceBefore.todos.ta)},stickyNotes:{sa:{id:'sa',body:'Synthetic sticky A'}},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:88},workflowV1:{reminders:{a:{at:100,note:'Synthetic reminder'}},savedView:{taskLayout:'board',taskGrouping:'status',columnSort:{key:'due',direction:'asc',secondaryKey:'priority',secondaryDirection:'asc'},updatedAt:100}}},uidB:{todos:{tb:structuredClone(sourceBefore.todos.tb)},stickyNotes:{sb:{id:'sb',body:'Synthetic sticky B'}},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:88},workflowV1:{inbox:{n:{taskId:'a',body:'Synthetic inbox',readAt:50}}}}};
   return {sourceBefore,sourceAfter:structuredClone(sourceBefore),targetRoom,targetPrivate,mappings:[{displayName:'Alice',uid:'uidA'},{displayName:'Bob',uid:'uidB'}]};
 }
 const inspect=f=>{assert.equal(typeof migration.verifyNativeLoginMigration,'function','native migration verifier missing');return migration.verifyNativeLoginMigration(f);};
@@ -31,7 +31,7 @@ function matched(f){const r=inspect(f);assert.equal(r.reason,'content-matched');
 function rejected(f,reason){const r=inspect(f);assert.equal(r.result,'NO_GO');assert.equal(r.contentMatched,false);assert.equal(r.reason,reason);return r;}
 test('reconciles all supported exact record partitions and encoded shared metadata without mutation',()=>{
   const f=fixture(),before=structuredClone(f),r=matched(f);
-  assert.deepEqual(r.counts,{users:2,tasks:2,schedules:1,knowledge:1,businessMemos:1,taskStarts:1,todos:2,stickyNotes:2,dependencies:1,relations:2,archives:2,duplicates:1,reminders:1,inbox:1,savedViews:1,statusSettings:2});
+  assert.deepEqual(r.counts,{users:2,tasks:2,schedules:1,knowledge:1,businessMemos:1,taskStarts:1,todos:2,stickyNotes:2,dependencies:1,relations:2,archives:2,duplicates:1,reminders:1,inbox:1,savedViews:1,statusSettings:2,retainedOwners:0,retainedRecords:0,deletedTaskWorkflowRows:0,deletedTaskReceipts:0});
   assert.deepEqual(f,before);
 });
 test('checks source stability before accepting target',()=>{
@@ -47,12 +47,53 @@ test('one-to-one exact explicit mapping is required, not inferred from matching 
   for(const change of [v=>v.pop(),v=>{v[1].uid='uidA';},v=>{v[1].displayName='Alice';},v=>v.push({displayName:'Unknown',uid:'uidC'}),v=>{v[0].uid='a/b';}]){const f=fixture();change(f.mappings);rejected(f,'invalid-identity-mapping');}
 });
 test('does not silently discard unknown source collections, workflow keys or owners',()=>{
-  const cases=[[v=>v.unlisted={x:true},'unsupported-source-field'],[v=>v.workflowV148.otherSettings={x:true},'unsupported-source-field'],[v=>v.meta.extra='value','unsupported-source-field'],[v=>v.todos.ta.owner='Unknown','unmapped-private-owner'],[v=>v.personalStickyNotes.u_556e6b6e6f776e={x:{id:'x'}},'unmapped-private-owner'],[v=>v.workflowV152.inbox.Unknown={x:{id:'x'}},'unmapped-private-owner'],[v=>v.workflowV148.savedViews.custom={x:true},'unmapped-private-owner']];
+  const cases=[[v=>v.unlisted={x:true},'unsupported-source-field'],[v=>v.workflowV148.otherSettings={x:true},'unsupported-source-field'],[v=>v.meta.extra='value','unsupported-source-field'],[v=>v.todos.ta.owner='Unknown','unmapped-private-owner'],[v=>v.personalStickyNotes.u_556e6b6e6f776e={x:{id:'x'}},'unmapped-private-owner'],[v=>v.workflowV152.inbox.Unknown={x:{id:'x'}},'unmapped-private-owner']];
   for(const [change,reason] of cases)rejected(changeSource(fixture(),change),reason);
 });
-test('global status fallback and legacy status revision require explicit review when not losslessly representable',()=>{
-  for(const change of [v=>delete v.meta.statusesByUser.Bob,v=>v.meta.statusesByUser.Bob=['Different','\u5b8c\u4e86'],v=>v.meta._revisions.statusesByUser=4])rejected(changeSource(fixture(),change),'legacy-status-review');
-  const f=changeSource(fixture(),v=>{delete v.meta.statuses;v.meta.statusesByUser.Bob=['Different','\u5b8c\u4e86'];});f.targetPrivate.uidB.statusSettings.statuses=['Different','\u5b8c\u4e86'];matched(f);
+test('statuses follow the published reader: own list first, room-wide list only while no own list exists',()=>{
+  // Every save of the published board writes both lists and their revisions.
+  const saved=changeSource(fixture(),v=>{v.meta.statusesByUser.Bob=['Different','\u5b8c\u4e86'];v.meta.statuses=['Last edited','\u5b8c\u4e86'];Object.assign(v.meta._revisions,{statusesByUser:4,statuses:4,statusesUpdatedAt:4});});
+  saved.targetPrivate.uidB.statusSettings.statuses=['Different','\u5b8c\u4e86'];matched(saved);
+  const onlyAlice=changeSource(fixture(),v=>delete v.meta.statusesByUser.Bob);delete onlyAlice.targetPrivate.uidB.statusSettings;assert.equal(matched(onlyAlice).counts.statusSettings,1);
+  const early=changeSource(fixture(),v=>{delete v.meta.statusesByUser;v.meta.statuses=['Shared','\u5b8c\u4e86'];});
+  for(const uid of ['uidA','uidB'])early.targetPrivate[uid].statusSettings.statuses=['Shared','\u5b8c\u4e86'];matched(early);
+});
+test('a sticky note owned by its name key moves to the UID, and any other owner is reviewed',()=>{
+  const f=changeSource(fixture(),v=>{v.personalStickyNotes.u_416c696365.sa.ownerUid='u_416c696365';});
+  f.targetPrivate.uidA.stickyNotes.sa.ownerUid='uidA';matched(f);
+  assert.equal(f.sourceBefore.personalStickyNotes.u_416c696365.sa.ownerUid,'u_416c696365');
+  for(const other of ['u_426f62','uidB',''])rejected(changeSource(fixture(),v=>{v.personalStickyNotes.u_416c696365.sa.ownerUid=other;}),'sticky-owner-review');
+});
+test('records of a former member need an explicit null decision and stay in the legacy location',()=>{
+  const left=()=>changeSource(fixture(),v=>{v.todos.old={id:'old',owner:'Former',text:'Synthetic old'};v.personalStickyNotes.u_466f726d6572={x:{id:'x'}};v.meta.statusesByUser.Former=['Open','\u5b8c\u4e86'];v.workflowV152.inbox.Former={x:{taskId:'a'}};});
+  rejected(left(),'unmapped-private-owner');
+  const f=left();f.mappings.push({displayName:'Former',uid:null});const r=matched(f);
+  assert.equal(r.counts.retainedOwners,1);assert.equal(r.counts.retainedRecords,4);
+  const account=left();account.mappings.push({displayName:'Former',uid:'uidC'});rejected(account,'invalid-identity-mapping');
+  // A current member may also have no account; their row must still exist.
+  const none=fixture();none.mappings[1].uid=null;delete none.targetPrivate.uidB;assert.equal(matched(none).counts.retainedOwners,1);
+});
+test('unreadable leftovers are counted, and fields that an early version omitted get the reader default',()=>{
+  const f=changeSource(fixture(),v=>{v.workflowV148.savedViews.custom={taskLayout:'list'};v.todos.nobody={id:'nobody',owner:'',text:'Synthetic'};delete v.todos.ta.memo;delete v.todos.ta.revision;});
+  f.targetPrivate.uidA.todos.ta.revision=0;assert.equal(matched(f).counts.retainedRecords,2);
+});
+test('rows and recurrence links of tasks deleted before the cutover do not block or enter the formal destination',()=>{
+  const f=changeSource(fixture(),v=>{
+    Object.assign(v.tasks.a,{recurrence:'weekly',nextRecurringTaskId:'gone',recurrenceRule:{seriesId:'a'}});
+    v.taskStarts.gone={date:'2026-12-02',revision:3};
+    v.workflowV148.relations.a.gone=true;v.workflowV148.relations.gone={a:true};v.workflowV148.dependencies.gone={a:true};v.workflowV152.archives.gone={archivedAt:1,archivedBy:'Bob',reason:'manual'};
+  });
+  Object.assign(f.targetRoom,{tasks:structuredClone(f.sourceBefore.tasks),taskStarts:structuredClone(f.sourceBefore.taskStarts),
+    taskDeletionV1:{gone:{actorUid:'pre-cutover',deletedBy:'\u79fb\u884c\u524d',deletedAt:1,taskRevision:1,startRevision:3,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:'a'}}});
+  f.targetRoom.taskRefsV1.a.tasks={a:{recurrenceSeriesId:true}};f.targetRoom.taskRefsV1.gone={tasks:{a:{nextRecurringTaskId:true}}};
+  f.targetRoom.taskRefsV1Meta.initialLinkedTaskReferences=migration.planNativeLoginStage({room:f.sourceBefore,mappings:f.mappings}).derived.taskRefsV1Meta.initialLinkedTaskReferences;
+  const r=matched(f);assert.equal(r.counts.deletedTaskWorkflowRows,4);assert.equal(r.counts.deletedTaskReceipts,1);
+});
+test('the staging plan adds only formal paths and is accepted by the independent export comparison',()=>{
+  const f=fixture(),before=structuredClone(f.sourceBefore),plan=migration.planNativeLoginStage({room:f.sourceBefore,mappings:f.mappings});
+  assert.deepEqual(f.sourceBefore,before);assert.deepEqual(plan.privateData,f.targetPrivate);
+  const {meta,...rest}=plan.derived;assert.deepEqual(Object.keys(meta),['sharedV1']);assert.equal(Object.keys(rest).every(k=>migration.derivedPaths.includes(k)),true);
+  assert.equal(migration.verifyNativeLoginRoomExports({before,after:plan.room,privateAfter:plan.privateData,mappings:f.mappings}).contentMatched,true);
 });
 test('canonical Japanese owner labels use the original sticky and workflow keys',()=>{
   const f=fixture();changeSource(f,v=>{v.meta.users[0]='\u798f';v.todos.ta.owner='\u798f';delete v.meta.userColors;delete v.meta.statuses;v.meta.statusesByUser['\u798f']=v.meta.statusesByUser.Alice;delete v.meta.statusesByUser.Alice;v.personalStickyNotes.u_e7a68f=v.personalStickyNotes.u_416c696365;delete v.personalStickyNotes.u_416c696365;v.workflowV148.reminders['\u798f']=v.workflowV148.reminders.Alice;delete v.workflowV148.reminders.Alice;v.workflowV148.savedViews['origin-\u798f']=v.workflowV148.savedViews['origin-Alice'];delete v.workflowV148.savedViews['origin-Alice'];});

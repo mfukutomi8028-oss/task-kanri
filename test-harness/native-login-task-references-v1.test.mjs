@@ -10,15 +10,26 @@ test('initial index includes incoming recurrence and duplicate task references',
  assert.equal(result.status,'CLEAR');assert.deepEqual(result.taskRefsV1,expected);
  assert.equal(result.counts.linkedTaskReferences,5);assert.equal(result.counts.referencedTasks,2);assert.deepEqual(source,before);
 });
-test('initial index rejects missing or unsafe incoming task targets',()=>{
+test('initial index rejects unsafe incoming task targets and missing ones that no series explains',()=>{
  for(const mutate of [
-  r=>{r.tasks.child.recurringParentId='missing';},r=>{r.tasks.root.nextRecurringTaskId='root/child';},
-  r=>{r.tasks.duplicate.duplicateOf='__proto__';},r=>{r.tasks.child.recurrenceRule.seriesId='missing';},
+  r=>{delete r.tasks.child.recurrenceRule;r.tasks.child.recurringParentId='missing';},r=>{r.tasks.root.nextRecurringTaskId='root/child';},
+  r=>{r.tasks.duplicate.duplicateOf='__proto__';},r=>{r.tasks.duplicate.duplicateOf='missing';},
+  // Two series claim the same deleted task: neither claim can be proved.
+  r=>{r.tasks.child.nextRecurringTaskId='missing';Object.assign(r.tasks.duplicate,{duplicateOf:'',nextRecurringTaskId:'missing',recurrenceRule:{seriesId:'duplicate'}});},
   r=>{r.tasks.child.recurrenceRule=[];},r=>{r.tasks.child.recurringParentId='child';}
  ]){
   const source=room();mutate(source);const result=planInitialScheduleTaskRefs(source);
   assert.equal(result.status,'REVIEW');assert.equal(Object.hasOwn(result,'taskRefsV1'),false);
  }
+});
+test('a deleted recurring neighbour receives one receipt that names its series',()=>{
+ const source=room();source.tasks.child.nextRecurringTaskId='gone';source.taskStarts={gone:{date:'2026-12-01',revision:4}};
+ const before=structuredClone(source),plan=planInitialScheduleTaskRefs(source);
+ assert.equal(plan.status,'CLEAR');assert.equal(plan.counts.deletedTaskReceipts,1);assert.deepEqual(source,before);
+ assert.deepEqual(plan.taskDeletionV1,{gone:{actorUid:'pre-cutover',deletedBy:'\u79fb\u884c\u524d',deletedAt:1,taskRevision:1,startRevision:4,knowledgeId:'',knowledgeRevision:0,recurrenceSeriesId:'root'}});
+ const good={...structuredClone(source),taskRefsV1:plan.taskRefsV1,taskRefsV1Meta:plan.taskRefsV1Meta,taskDeletionV1:plan.taskDeletionV1};
+ assert.equal(verifyScheduleTaskRefsStage(source,good).status,'MATCH');
+ for(const mutate of [r=>{delete r.taskDeletionV1;},r=>{r.taskDeletionV1.gone.recurrenceSeriesId='child';},r=>{r.taskDeletionV1.extra=r.taskDeletionV1.gone;}]){const staged=structuredClone(good);mutate(staged);assert.equal(verifyScheduleTaskRefsStage(source,staged).issues.deletionReceiptMismatch,1);}
 });
 test('staged index detects omitted or fabricated task reference edges',()=>{
  const source=room(),good={...structuredClone(source),taskRefsV1:expected,taskRefsV1Meta:planInitialScheduleTaskRefs(source).taskRefsV1Meta};

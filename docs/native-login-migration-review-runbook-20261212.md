@@ -1,104 +1,138 @@
-# 正式ログイン移行・復元確認手順（開発候補）
+# 正式ログイン移行・バックアップ・復元手順（開発候補）
 
-2026-12-12 JST / 初回移行用 / 本番公開判定: NO_GO
+2026-12-12 作成 / 2026-12-24 改訂 / 初回移行用 / 本番公開判定: NO_GO
 
 ## 目的・対象
 
-本書の1〜6節は、既存データを失わずに正式ログイン環境へ切り替えるための読み取り専用オフライン確認手順。現在は開発・合成データ検証段階であり、本番移行の実行許可ではない。7節は別系統のローカル管理者CLIの運用設計であり、このオフライン確認コマンドから自動実行されるものではない。移行・復元の書き込みやRulesの公開は含まず、7節のCLIも本番での実行承認を意味しない。
+既存データを失わずに正式ログイン環境へ切り替え、必要なら元に戻すための手順。合成データと隔離Emulatorでの通し確認まで完了している。**本番での実行は、読み取りを含めて未承認。** この文書やコマンドの存在を実行許可とみなさない。
+
+| 道具 | 役割 | 接続 |
+| --- | --- | --- |
+| native-login-migration-review-v1.mjs | 移行前の検査、本人対応表のひな形、移行後の総合照合 | なし（ローカルファイルのみ） |
+| native-login-migration-admin.mjs | 取得（snapshot）、準備（stage）、取消し（unstage）、復元（restore） | 明示した1プロジェクト・1ルーム |
+| native-login-backup-verify-v1.mjs | 運用開始後のバックアップと復元結果の比較 | なし |
+| board-access-admin.mjs / messaging-device-admin.mjs | 利用者の承認、メッセージの本人引継ぎ（7節） | 明示した1プロジェクト |
+
+書き込みを伴う操作は、`--apply` を付けない限り確認だけで終わる。画面に出る結果は件数と固定コードのみで、氏名・本文・UIDは含まない。
 
 ## 1. 事前に確認する事項
 
-- 対象Firebaseプロジェクト、データベース、ルーム、開発候補コミット、公開中のバージョンとRulesを管理者が確認・記録する。実データの作業は正式承認後に限る。
-- 利用者本人とログインUIDの対応を個別に確認し、名前が一致するだけで本人と判断しない。編集者・閲覧者・管理者の権限も承認記録と照合する。承認済み・停止済みの既存アカウントは上書きしない。
-- 実際の移行を行う際は、書き込み停止範囲（古いクライアント、管理者書き込み、関連サービス）を確認し、停止から読み戻しまで同一のデータ境界を維持する。
-- 旧システムへ戻す際に、正式ログイン開始後の新規・更新データを失わない手順を別途確定する。旧Rulesの再公開だけをロールバックとしない。
+- 対象プロジェクト、ルーム、候補コミット、公開中のバージョンとRulesを管理者が確認・記録する。
+- 本人とログインUIDの対応を個別に確認する。名前の一致だけで本人と判断しない。
+- 作業中に止めるもの: 旧画面からの書き込み（候補Rulesの配備で止まる）、管理者による手作業、メッセージ機能のEdge。
 
 ## 2. バックアップの範囲
 
-以下は今後の実作業に必要な保存対象。取得・復元はこのツールの機能ではない。合成データで先に手順を試し、実データを扱う場合は院内で承認された保存場所・アクセス制限・暗号化・保管期限に従う。
-
-| 対象 | 確認事項 |
+| 対象 | 取得方法 |
 | --- | --- |
-| RTDBの共有・旧データ | rooms/{roomId} 全体。旧パス、履歴、関連付け、設定、削除記録を含む |
-| 個人データ | boardPrivateV1/{roomId} 全体。全UID、停止利用者のデータ、ToDo変換の確認記録も含む |
-| 承認情報 | boardAccessV1/{roomId} 全体。承認済み・解除済みの両方 |
-| Firebase Auth | UID、認証方式、アカウント状態と復元可能性。RTDBの承認情報とは別に管理する |
-| Rules・配布物 | 現在のRules、候補Rules、配布コミット、構成・切戻し手順を保全 |
-| メッセージ等の別系統 | 既存のperson/device対応、承認、会話・メッセージ、関連バックエンドのバックアップ・復元を別途確認 |
+| ルームの業務・個人・承認・メッセージの各データ | `snapshot` が次の6か所を1ファイルにまとめる: rooms、boardPrivateV1、boardAccessV1、messagingAccessV1、messagingRosterV1、messagingV1 の各 {roomId} |
+| Firebase Auth | 別途。UIDが変わると個人データと結び付かないため、UIDを維持できる方法で保全する |
+| 現在のRules・候補Rules・配布コミット | 別途保存する |
+| Supabaseの添付ファイルと台帳 | [メッセージ運用手順 4節](messaging-operations.md#4-緊急停止バックアップ復元) |
+| messagingControlV1 | 全ルーム共通の停止スイッチ。含まれないので値を記録しておく |
 
-スナップショットの完全性、取得時点、元のデータベース、暗号化保管、AuthのUID維持、別系統の復元は本ツールで保証しない。RTDBのpriority等、通常JSON出力に含まれない属性も必要に応じ別途保全・比較する。パスワード、ハッシュ、認証キー、サービスアカウント鍵、実際のエクスポートJSONをChat/GitHubへ送信しない。
+`snapshot` は全体を2回読み、途中で変化があれば `writers-active` で中止する。通常のJSONに現れない属性（priority）があれば `priority-present` で中止する。1ファイルの上限は10,000,000バイトで、超える場合は分割せず保留する。
 
-## 3. ローカル入力
+ファイルには業務データと氏名が含まれる。院内で承認された暗号化保管場所に置き、Chat・GitHub・未承認のクラウドへ送らない。ツールは既存ファイルを上書きせず、Git作業フォルダー内への保存を拒否する。
 
-Node.js 22以降。開発候補のローカルチェックアウトで実行。追加ライブラリやFirebase接続は不要。以下の4ファイルを、承認されたローカルの保管領域で用意する。1ファイル10,000,000バイトが上限。超過時は省略・分割して合格扱いにせず、対応を保留する。
+## 3. 入力ファイル
 
-- before.json: 初回移行前
-- staged.json: 旧データを保持した移行直後のスナップショット
-- restored.json: 隔離した復元検証環境から独立に読み戻したスナップショット
-- mappings.json: 管理者が確認した本人とUIDの1対1の対応表
+- before.json: 移行直前の `snapshot`
+- staged.json: 準備と承認が終わった直後の `snapshot`
+- restored.json: 隔離環境へ復元し、そこから読み戻した `snapshot`
+- mappings.json: 本人対応表
 
-3つのスナップショットは同一の論理ルームIDで、以下の4キーだけを持つJSONオブジェクトにする。値を省略せず、privateData/accessが存在しないことを確認した場合のみ明示的にnullとする。
+`snapshot` の形式は roomId と6か所の値（room、privateData、access、messagingAccess、messagingRoster、messagingContent）。存在しない場所は省略せず null になる。
 
-```json
-{
-  "roomId": "synthetic-room",
-  "room": { "meta": { "users": ["Alice"] } },
-  "privateData": null,
-  "access": null
-}
-```
-
-上記は形式説明用の合成例であり、実際のエクスポートでは各対象ブランチの完全な内容が必要。mappings.jsonも次のような配列（合成例）とする。
+本人対応表は、個人データを持つ全員について1行ずつ必要。名簿から外れた元利用者も含む。
 
 ```json
 [
-  { "displayName": "Alice", "uid": "synthetic-uid" }
+  { "displayName": "Alice", "uid": "synthetic-uid" },
+  { "displayName": "Former", "uid": null }
 ]
 ```
 
-## 4. 初回移行前の確認
+`uid: null` は「この人にはアカウントを作らず、個人データは旧保存先に残すだけにする」という管理者の判断を表す。残した件数は retainedRecords に出る。ひな形の `uid: ""` は未記入として拒否される。名簿にいない人へUIDを割り当てることはできない。
 
-Windowsのコマンドプロンプトで、リポジトリのルートから実行する。
+## 4. 移行前の検査
 
-```cmd
-node security/native-login-migration-review-v1.mjs --preflight "C:\ApprovedLocal\before.json" > preflight-summary.json
-```
+Node.js 22以降。追加ライブラリは不要。リポジトリのルートで実行する。
 
-preflightのCLEARは共有データの選択的な互換性確認および移行先が未初期化であることの確認のみ。既存の個人データ、sharedV1、workflowSharedV1、削除記録が移行先に存在する場合はREVIEW。初回移行の再実行や上書きはしない。全所有者の本人確認と移行方式は別途必須。
-
-## 5. 移行・復元の一括照合
-
-現段階では合成データだけで確認する。実際の移行・復元手順の書き込み処理は未承認・未実施。後の隔離環境リハーサルでは、入力ファイルをコピーして「復元後」と見なさず、復元先から独立に読み戻す。実データを未承認の検証クラウドに配置しない。
+Firebaseコンソールで `rooms/（ルーム名）` を開いて書き出したJSONだけでも、問題の有無を先に調べられる。管理者用の鍵は不要。ただし他の5か所は調べないため、バックアップの代わりにはならない。
 
 ```cmd
-node security/native-login-migration-review-v1.mjs --verify "C:\ApprovedLocal\before.json" "C:\ApprovedLocal\staged.json" "C:\ApprovedLocal\restored.json" "C:\ApprovedLocal\mappings.json" > migration-summary.json
+node security/native-login-migration-review-v1.mjs --preflight-export "ルーム名" "C:\ApprovedLocal\export.json"
 ```
 
-一括照合の7項目:
+正式な `snapshot` を取得した後の検査と、本人対応表のひな形の作成:
 
-1. preflight: 移行前の共有互換性と既存移行先の有無。
-2. roomIdentity: 3時点の論理ルームIDが一致しているか。
-3. accessPreservation: 既存承認レコードが削除・変更されず、新規追加が明示した対応表内に収まっているか。
-4. migration: 旧データが不変で、共有・個人の移行内容が既存の厳密な照合方式に一致するか。
-5. stagedShared: 移行直後の共有データに互換性の要確認事項がないか。
-6. stagedPrivate: 個人データの所有者・承認・形式に要確認事項がないか。
-7. restore: 移行直後の全3ブランチと復元後が一致するか。削除記録、ToDo変換確認記録の欠落も区別して報告。
+```cmd
+node security/native-login-migration-review-v1.mjs --preflight "C:\ApprovedLocal\before.json"
+node security/native-login-migration-review-v1.mjs --owner-template "C:\ApprovedLocal\before.json" "C:\ApprovedLocal\mappings.json"
+```
 
-CLEAR（終了コード0）はこの選択的なオフライン確認が一致したことのみ。REVIEW（終了コード2）は要確認・不一致、INVALID_INPUT（終了コード2）は不正な入力または読み取り不能。旧付箋のownerUid等が異なる場合は、データを勝手に修正・削除せず別途移行方式を設計する。どの結果でもproductionReadyはfalse。
+CLEARは「自動で移せない記録が見つからなかった」ことを表し、実行許可ではない。REVIEWの場合は件数の付いた項目を個別に確認し、データを推測で直さない。
 
-この初回移行用コマンドは運用開始後のバックアップ更新を判定するものではない。運用開始後の単純な復元前後比較には既存のnative-login-backup-verify-v1.mjs --compare-backupを利用する。
+旧版が残す次の状態は異常とせず、件数だけを報告する。旧データ側は変更しない。
 
-## 6. 正式公開の前に残る確認
+| 旧版が残す状態 | 移行後 |
+| --- | --- |
+| 削除済みタスクの関連・前提・アーカイブ・開始日 | 新しい保存先には移さない |
+| 削除済みタスクを指す繰り返しのつながり | つながりを保ち、「移行前に削除」の記録（actorUid: pre-cutover、日時不明）を1件作る。系列を特定できない場合はREVIEW |
+| 付箋の所有者が名前由来の値 | 本人のUIDに置き換える。別人の値ならREVIEW |
+| 個人別と共通の両方があるステータス一覧 | 旧画面と同じ規則。個人別があればそれだけを使い、1人分もなければ共通の一覧を全員に渡す |
+| 古い表示設定・ToDoの未保存項目 | 旧画面が補っていた既定値を入れる |
+| 所有者のないToDo、共有の表示設定 | 旧画面でも使われないため旧保存先に残す |
 
-- 実際の承認済み利用者/UIDとの照合、独立した暗号化バックアップと復元リハーサル、旧データ不変と全UIDの照合。
-- 管理者CLI単体11/11・隔離Admin Emulator成功、候補Rules等のEmulator総合107/107、Windows ChromeでClassic画面のログイン・個人ToDo分離・ログアウト・アカウント切替・承認解除を確認済み（2026-12-13、ブラウザー検証時点の候補コミット a4f18f16c7bd134f32130b55b146b4bf11338c15）。本番利用許可ではない。
-- Originの設定画面にも既存の正式ログアウト処理への導線を追加し、正式アカウントでの利用者切替を停止した。縮小した合成画面でのローカルブラウザー検証のみ完了。実際のOrigin/JOURNAL・モバイル表示、正式な本番エントリ、未承認から承認への遷移、保存済みセッション復元・別タブ失効は要確認。
-- 複合操作（個別・一括タスク削除、繰り返し系列、関係グラフ）、予定一括作成・コピーの安全な原子的処理、既存メッセージ認証連携は正式公開前の未完了条件。既存機能を削減して完了扱いにしない。
-- 候補Rulesと実際に配備するRulesの一致、旧クライアントの拒否、権限解除、キャッシュ分離、実機動作と速度。
-- 切替承認、実施担当、復元/ロールバック手順と停止判定を確定する。
+## 5. 切替えの手順
 
-集計結果のみ共有する。実データのJSON、対応表、鍵や個人情報を含むログは共有しない。本番変更は未承認のため実施しない。
+順序を入れ替えない。各段階で結果が ok / CLEAR / MATCH 以外なら止める。
 
+1. メッセージ機能とEdgeを停止し、処理中の要求が終わったことを確認する。
+2. 現在のRulesを保存し、統合済みの候補Rulesを配備する。旧画面からの読み書きはすべて拒否される。boardAccessV1 に承認済みの利用者がいないことも確認し、データを固定する。
+3. before.json を取得し、4節の検査を行う。
+4. `stage` を確認のみで実行し、件数を確かめてから `--apply` で準備する。現在のデータが before.json と完全に一致しなければ書き込まない。旧データは変更せず、新しい保存先だけを1回の更新で追加し、読み戻して照合する。
+5. 利用者を承認し、メッセージの既存 personId を引き継ぐ（7節）。
+6. staged.json を取得する。
+7. 隔離Emulatorへ `restore` し、restored.json を取得する。復元先が空でなければ書き込まない。
+8. 総合照合を行う。
+
+```cmd
+node security/native-login-migration-review-v1.mjs --verify "C:\ApprovedLocal\before.json" "C:\ApprovedLocal\staged.json" "C:\ApprovedLocal\restored.json" "C:\ApprovedLocal\mappings.json"
+```
+
+9. CLEARを確認して新しい画面を公開し、管理者が動作を確認してから利用を開始する。
+
+管理者CLIの形式（`<...>` は置き換える。`snapshot` は読み取りのみ）:
+
+```cmd
+node security/native-login-migration-admin.mjs snapshot --output <新規ファイル> --project <プロジェクト> --room <ルーム>
+node security/native-login-migration-admin.mjs stage --before <before> --mappings <対応表> --project <プロジェクト> --room <ルーム>
+node security/native-login-migration-admin.mjs unstage --before <before> --mappings <対応表> --project <プロジェクト> --room <ルーム>
+node security/native-login-migration-admin.mjs restore --snapshot <ファイル> --project <プロジェクト> --room <ルーム>
+```
+
+`outcome-unknown` と `readback-mismatch` は、書き込みが行われた可能性がある。再実行せず、`snapshot` で現状を確認する。
+
+## 6. 元に戻す方法
+
+| 時点 | 方法 |
+| --- | --- |
+| 利用開始前 | `unstage --apply` で追加分だけを削除し、保存しておいた旧Rulesと旧画面に戻す。旧データは一度も変更していない。承認記録は残るので、必要なら7節の手順で停止する |
+| 利用開始後 | 旧画面へは戻さない。新しい画面での入力は旧保存先に存在せず、戻すと失われる。`unstage` も `formal-data-changed` で拒否する。不具合は新しい画面を修正するか、運用開始後のバックアップから復元する |
+
+運用開始後のバックアップも `snapshot` で取得する。隔離環境へ復元して取得し直し、次で比較する。
+
+```cmd
+node security/native-login-backup-verify-v1.mjs --compare-backup "C:\ApprovedLocal\backup.json" "C:\ApprovedLocal\restored.json"
+```
+
+本番へ書き戻すには、対象ルームの6か所を空にする必要がある。ツールは既存データを消さない。空にする操作は復元対象と手順を個別に承認してから行う。
+
+### 確認済みと未確認
+
+隔離Emulatorで、旧版の保存形式を再現した合成ルームを使い、上記1〜9と利用開始後のバックアップ・復元までを1回の通し試験で確認した（`npm run test:native-login:migration-rehearsal`）。Edgeの停止、Supabase、本番の実データ・Auth・Rules、院内の保管手順は未確認。
 
 ## 7. 管理者によるアカウント発行・ルーム承認（ローカルCLI）
 
@@ -255,13 +289,7 @@ ClassicとOriginの共通予定コピー・系列削除処理を既存app.jsへ�
 
 #### 初回移行（未実施）
 
-完全なルームスナップショット、書き込み停止、復元可能なバックアップを前提とする。既存の予定ID・系列ID・内容を保持する。重複日付、予約ID、200件超、不正revision、既存移行記録を検出した場合は一部だけ移行しない。準備コマンド：
-
-~~~powershell
-node security/native-login-migration-review-v1.mjs --prepare-legacy-series before.json legacy-series.json
-~~~
-
-新規ファイルだけに roomId と scheduleLegacySeriesV1、および関連タスク付き予定がある場合は taskRefsV1 を出力する。taskRefsV1 は完全な同一ルームの元データから生成し、予定からの関連と、繰り返し系列・重複統合等のタスク間参照を保持する。タスク本文・予定本文は複製しない。空の scheduleLegacySeriesV1 はステージングしない。既存の taskRefsV1 / taskDeletionV1 が元データにある場合は初回移行を中断する。候補Rulesと実際の保存経路の検証・採用前は、この出力をFirebaseへ投入しない。出力は業務上のIDを含むためアクセス権を設定したローカル保存場所で取り扱い、共有・添付しない。実際のステージングと復元は未実施。既存の --verify で旧予定内容、所属情報と復元内容の一致を確認する。
+既存の予定ID・系列ID・内容を保持する。重複日付、予約ID、200件超、不正revision、既存移行記録を検出した場合は一部だけ移行しない。系列・逆参照・履歴・関連・前提の各索引は、5節の `stage` がまとめて準備する。
 
 #### 今回の新規ブラウザー統合確認
 
@@ -278,11 +306,11 @@ npm run test:native-login:schedule-browser
 
 ### タスク削除に向けた予定逆参照（2026-12-14）
 
-既存の初回移行 preflight / prepare / verify に予定逆参照とタスク間参照の完全一致確認を追加した。--verify では元データ保持、逆参照の欠落・余分・不一致および復元時の taskRefsV1 の相違を確認する。taskDeletionV1 は初回移行では未作成とし、将来の削除記録を含む復元比較では差異を検出する。ローカル合成データでのみ開発を進め、実際のデータ投入は未承認。本体への保存経路組み込みと候補Rulesの実証は別工程とする。
+既存の初回移行 preflight / prepare / verify に予定逆参照とタスク間参照の完全一致確認を追加した。--verify では元データ保持、逆参照の欠落・余分・不一致および復元時の taskRefsV1 の相違を確認する。taskDeletionV1 は、削除済みタスクを指す繰り返しのつながりがある場合だけ4節の記録を作成し、将来の削除記録を含む復元比較では差異を検出する。ローカル合成データでのみ開発を進め、実際のデータ投入は未承認。本体への保存経路組み込みと候補Rulesの実証は別工程とする。
 
 ### 繰り返し履歴の初期保護（2026-12-14）
 
-既存の --prepare-legacy-series の排他的なローカル出力に taskRecurrenceHistoryV1 を追加する。元の全タスクIDを protected に登録し、version=1、complete=false とする。元データだけでは過去に削除された系列の有無を証明できないため、空のルームも含め complete=true にしない。既に初期化された履歴、参照索引、削除レシートがある場合は新規初期化を拒否する。保護対象IDを含む出力ファイルは従来と同様にローカルで厳重に扱い、ログに出さない。
+移行の準備に taskRecurrenceHistoryV1 を含める。元の全タスクIDを protected に登録し、version=1、complete=false とする。元データだけでは過去に削除された系列の有無を証明できないため、空のルームも含め complete=true にしない。既に初期化された履歴、参照索引、削除レシートがある場合は新規初期化を拒否する。保護対象IDを含む出力ファイルは従来と同様にローカルで厳重に扱い、ログに出さない。
 
 --preflight は履歴初期化可能性、--verify は元タスク・予定の保持、保護索引の完全一致、復元時の履歴索引の欠落を確認する。CLEAR/MATCH はオフライン照合結果であり、activationReady=false、productionReady=false を維持する。履歴の有無を保証する新規作成時の証明と削除履歴の原子的保全が完成するまでは、complete の手動変更、実データへの投入、本番配備を行わない。旧データの保護は暫定であり、既存利用者の操作を恒久的に制限する最終仕様ではない。
 
@@ -303,7 +331,7 @@ recurring-history-proof-output.txt は 87d29c9e343726bc5006448687a5d3751d433727 
 
 ### 2026-12-23: 関連タスクを維持する繰り返し削除・条件変更
 
-凍結した旧ルームから相互関連グラフを検査する。両方向の真値、実在するタスクID、自己参照なしを確認し、既に初期化された共有ワークフロー、関連リビジョン、関連ガードがある場合は初回準備を中断する。既存の排他的なローカル --prepare-legacy-series 出力に workflowRelationGuardV1=true を含める。これは移行用候補であり、単独で書込みや本番稼働を認めるものではない。共有・専用データ全体の移行照合・バックアップと復元比較が必要。--verify は元のタスク内容、旧グラフからの完全な共有グラフ、同ガードの値、復元時の一致を確認する。管理者権限での移行時以外にこの値を作成・変更・削除しない。リビジョンマーカーとミラーは初回移行では未作成。
+凍結した旧ルームから相互関連グラフを検査する。両方向の真値、実在するタスクID、自己参照なしを確認し、既に初期化された共有ワークフロー、関連リビジョン、関連ガードがある場合は初回準備を中断する。移行の準備に workflowRelationGuardV1=true を含める。これは移行用候補であり、単独で書込みや本番稼働を認めるものではない。共有・専用データ全体の移行照合・バックアップと復元比較が必要。--verify は元のタスク内容、旧グラフからの完全な共有グラフ、同ガードの値、復元時の一致を確認する。管理者権限での移行時以外にこの値を作成・変更・削除しない。リビジョンマーカーとミラーは初回移行では未作成。
 
 候補Rulesはガードと元・更新後の対象タスクの関連がないことを確認し、完全な共有索引と既存の履歴・権限判定を維持したまま、無関係な相互関連があるルームでも削除・繰り返し方式変更を許可する。依存・アーカイブ・重複統合がある場合は引き続き保護する。クライアントは明示操作時、共有ワークフローが空でない場合に限りガードを追加で読み取り、相互関連の整合と対象IDを確認する。常時監視や自動再試行を追加しない。ガードは既存の旧データ・本番DBへの単純追加で代替してはならない。
 

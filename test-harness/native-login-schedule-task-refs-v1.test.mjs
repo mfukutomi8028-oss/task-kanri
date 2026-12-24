@@ -11,13 +11,13 @@ const staged=before=>({...structuredClone(before),taskRefsV1:structuredClone(exp
 
 test('initial reference index covers every linked schedule and emits immutable completeness metadata',()=>{
  const room=fixture(),before=structuredClone(room),result=plan(room);
- assert.deepEqual(result,{status:'CLEAR',counts:{linkedSchedules:3,linkedTaskReferences:0,referencedTasks:2},issues:{},taskRefsV1:expected,taskRefsV1Meta:meta(2,4,3)});
+ assert.deepEqual(result,{status:'CLEAR',counts:{linkedSchedules:3,linkedTaskReferences:0,referencedTasks:2,deletedTaskReceipts:0},issues:{},taskRefsV1:expected,taskRefsV1Meta:meta(2,4,3),taskDeletionV1:{}});
  assert.deepEqual(room,before);
 });
 test('zero-reference rooms still receive a completeness marker without an empty RTDB index',()=>{
  for(const room of [{meta:{users:['Alice']}},{meta:{users:['Alice']},tasks:{a:{id:'a'}},schedules:{s:{id:'s',relatedTaskId:''}}}]){
   const result=plan(room);
-  assert.deepEqual(result.counts,{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0});
+  assert.deepEqual(result.counts,{linkedSchedules:0,linkedTaskReferences:0,referencedTasks:0,deletedTaskReceipts:0});
   assert.deepEqual(result.taskRefsV1,{});assert.equal(result.taskRefsV1Meta.complete,true);
   assert.equal(verify(room,{...structuredClone(room),taskRefsV1Meta:result.taskRefsV1Meta}).status,'MATCH');
   assert.equal(verify(room,{...room,taskRefsV1:{},taskRefsV1Meta:result.taskRefsV1Meta}).status,'DIFFERENT');
@@ -36,7 +36,7 @@ test('initial reference index refuses preinitialized index, metadata or deletion
 });
 test('staged index and completeness metadata require exact correspondence',()=>{
  const before=fixture(),good=staged(before);
- assert.deepEqual(verify(before,good),{status:'MATCH',counts:{linkedSchedules:3,linkedTaskReferences:0,referencedTasks:2},issues:{}});
+ assert.deepEqual(verify(before,good),{status:'MATCH',counts:{linkedSchedules:3,linkedTaskReferences:0,referencedTasks:2,deletedTaskReceipts:0},issues:{}});
  for(const change of [r=>{delete r.taskRefsV1;},r=>{delete r.taskRefsV1.a.schedules.s2;},r=>{r.taskRefsV1.a.schedules.extra=true;},r=>{r.taskRefsV1.b.schedules.s1=true;},r=>{r.taskRefsV1.a.schedules.s1=false;},r=>{r.taskRefsV1.a.extra={};},r=>{r.taskRefsV1.c={schedules:{s1:true}};},r=>{r.taskDeletionV1={};},r=>{r.taskRefsV1Meta.complete=false;},r=>{r.taskRefsV1Meta.initialTaskCount++;}]){
   const room=staged(before);change(room);assert.equal(verify(before,room).status,'DIFFERENT');
  }

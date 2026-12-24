@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildWorkflowDependencyOrder} from '../board-workflow-scope-v1.mjs';
-import {planInitialWorkflowTaskRefs} from '../security/native-login-room-readiness-v1.mjs';
+import {planInitialWorkflowDependencyOrder} from '../security/native-login-room-readiness-v1.mjs';
 
 test('new dependency certificate is deterministic, complete, and iterative',()=>{
  const graph={c:{d:true},d:{a:true},a:{b:true}};
@@ -27,10 +27,10 @@ test('new dependency certificate fails closed for malformed, unknown and cyclic 
 });
 test('new shared certificate reports a cycle in the frozen legacy inventory without data changes',()=>{
  const room={meta:{users:['Alice']},tasks:{a:{id:'a'},b:{id:'b'},c:{id:'c'}},workflowV148:{dependencies:{a:{b:true},b:{a:true,c:true}}}};
- const before=JSON.stringify(room),p=planInitialWorkflowTaskRefs(room);
+ const before=JSON.stringify(room),p=planInitialWorkflowDependencyOrder(room);
  assert.equal(p.status,'REVIEW');assert.equal(p.issues.workflowDependencyCycle,1);
- assert.equal(Object.hasOwn(p,'workflowTaskRefsV1'),false);assert.equal(JSON.stringify(room),before);
+ assert.equal(Object.hasOwn(p,'workflowDependencyOrderV1'),false);assert.equal(JSON.stringify(room),before);
  room.workflowV148.dependencies={a:{b:true},b:{c:true}};
- const clear=planInitialWorkflowTaskRefs(room);
- assert.equal(clear.status,'CLEAR');assert.deepEqual(clear.workflowTaskRefsV1,{b:{dependencies:{a:true}},c:{dependencies:{b:true}}});
+ const clear=planInitialWorkflowDependencyOrder(room);
+ assert.equal(clear.status,'CLEAR');assert.deepEqual(clear.workflowDependencyOrderV1,{b:{incoming:{b:{a:true},c:{b:true}},ranks:{a:0,b:1,c:2}}});
 });

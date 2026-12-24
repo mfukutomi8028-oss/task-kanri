@@ -12,18 +12,18 @@ function fixture(){
  const mappings=[{displayName:'Alice',uid:'uidA'},{displayName:'Bob',uid:'uidB'}];
  const todo={id:'todo',owner:'Alice',text:'SYNTHETIC-PRIVATE-TODO',memo:'',completed:false,completedAt:0,order:1,revision:2,createdAt:10,updatedAt:20};
  const part={revision:1,updatedAt:20};
- const sticky={schemaVersion:1,id:'note',ownerUid:'uidB',roomId:'room-a',createdAt:10,updatedAt:20,content:{...part,text:'SYNTHETIC-PRIVATE-NOTE'},appearance:{...part,color:'ivory'},layout:{...part,x:0,y:0,width:220,height:160,zIndex:0},mobile:{...part,order:0}};
+ const sticky={schemaVersion:1,id:'note',ownerUid:'u_426f62',roomId:'room-a',createdAt:10,updatedAt:20,content:{...part,text:'SYNTHETIC-PRIVATE-NOTE'},appearance:{...part,color:'ivory'},layout:{...part,x:0,y:0,width:220,height:160,zIndex:0},mobile:{...part,order:0}};
  const reminder={at:50,note:'SYNTHETIC-REMINDER',updatedAt:20};
  const view={taskLayout:'board',taskGrouping:'status',columnSort:{key:'due',direction:'asc',secondaryKey:'none',secondaryDirection:'asc'},updatedAt:20};
  const room={meta:{users:['Alice','Bob'],categories:['IT'],statusesByUser:{Alice:['Open','\u5b8c\u4e86']},statusesUpdatedAt:20},tasks:{t:{id:'t',title:'SYNTHETIC-TASK',dueDate:'2026-12-20',revision:2,createdBy:'Alice',updatedBy:'Alice',createdAt:10,updatedAt:20}},todos:{todo},personalStickyNotes:{u_426f62:{note:sticky}},workflowV148:{reminders:{Alice:{t:reminder}},savedViews:{'origin-Bob':view}},workflowV152:{archives:{t:{archivedAt:20,archivedBy:'Alice',reason:'manual'}}}};
- const before={roomId:'room-a',room,privateData:null,access:{uidA:member('Alice'),old:member('Former',false)}};
+ const before={roomId:'room-a',messagingAccess:null,messagingRoster:null,messagingContent:null,room,privateData:null,access:{uidA:member('Alice'),old:member('Former',false)}};
  const staged=structuredClone(before);
  staged.room.meta.sharedV1={users:{n_alice:{name:'Alice',position:0},n_bob:{name:'Bob',position:1}},categories:{n_it:{name:'IT',position:0}}};
  staged.room.workflowRelationGuardV1=true;
  staged.room.workflowSharedV1={archives:{t:{archivedAt:20,archivedBy:'Alice',reason:'manual'}}};
  staged.room.taskRefsV1Meta={version:1,complete:true,initialTaskCount:1,initialScheduleCount:0,initialLinkedSchedules:0,initialLinkedTaskReferences:0};
  staged.room.taskRecurrenceHistoryV1={version:1,complete:false,partialDeleteGuardComplete:true,protected:{t:true}};
- staged.privateData={uidA:{todos:{todo:structuredClone(todo)},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:20},workflowV1:{reminders:{t:structuredClone(reminder)}}},uidB:{stickyNotes:{note:structuredClone(sticky)},workflowV1:{savedView:structuredClone(view)}}};
+ staged.privateData={uidA:{todos:{todo:structuredClone(todo)},statusSettings:{statuses:['Open','\u5b8c\u4e86'],revision:1,updatedAt:20},workflowV1:{reminders:{t:structuredClone(reminder)}}},uidB:{stickyNotes:{note:{...structuredClone(sticky),ownerUid:'uidB'}},workflowV1:{savedView:structuredClone(view)}}};
  staged.access.uidB=member('Bob',true,'viewer');
  return {before,staged,restored:JSON.parse(JSON.stringify(staged)),mappings};
 }
@@ -37,7 +37,7 @@ test('one staged migration review combines the real source, private, reconciliat
  assert.equal(result.checks.preflight.status,'CLEAR');assert.equal(result.checks.roomIdentity.status,'MATCH');
  assert.equal(result.checks.accessPreservation.status,'MATCH');assert.equal(result.checks.migration.contentMatched,true);
  assert.equal(result.checks.stagedShared.status,'CLEAR');assert.equal(result.checks.stagedPrivate.status,'CLEAR');assert.equal(result.checks.restore.status,'MATCH');
- assert.deepEqual(result.checks.stagedPrivate.counts,{mappedUsers:2,privateUsers:2,todos:1,stickyNotes:1,statusSettings:1,promotionReceipts:0,savedViews:1,reminders:1,inbox:0});
+ assert.deepEqual(result.checks.stagedPrivate.counts,{mappedUsers:2,withoutAccount:0,privateUsers:2,todos:1,stickyNotes:1,statusSettings:1,promotionReceipts:0,savedViews:1,reminders:1,inbox:0});
  assert.deepEqual(input,original);noLeak(result);
 });
 test('preflight rejects populated or already initialized destinations without treating them as fresh migration',()=>{
@@ -63,9 +63,22 @@ test('existing approved or revoked memberships cannot be silently changed or rem
  const f=fixture();f.staged.access.uidA.role='admin';delete f.staged.access.old;f.staged.access.extra=member('Synthetic extra',false);f.restored=structuredClone(f.staged);const r=inspect(f);
  assert.equal(r.status,'REVIEW');assert.equal(r.checks.accessPreservation.status,'DIFFERENT');assert.deepEqual(r.checks.accessPreservation.issues,{changedExisting:2,unmappedAdded:1});
 });
-test('legacy sticky identity mismatch is reported even when the exact migration comparison passes',()=>{
- const f=fixture();for(const s of [f.before,f.staged,f.restored])s.room.personalStickyNotes.u_426f62.note.ownerUid='legacy-uid';for(const s of [f.staged,f.restored])s.privateData.uidB.stickyNotes.note.ownerUid='legacy-uid';
- const r=inspect(f);assert.equal(r.checks.migration.contentMatched,true);assert.equal(r.checks.stagedPrivate.issues.stickyOwnerMismatch,1);assert.equal(r.status,'REVIEW');
+test('a sticky note with a foreign owner is found by the preflight, before the cutover',()=>{
+ const f=fixture();f.before.room.personalStickyNotes.u_426f62.note.ownerUid='legacy-uid';
+ const r=preflight(f.before);assert.equal(r.status,'REVIEW');assert.deepEqual(r.checks.projection.issues,{'sticky-owner-review':1});noLeak(r);
+});
+test('rows of a task deleted by the published board are counted and do not stop the preflight',()=>{
+ const f=dependencyCertificateFixture();delete f.before.room.tasks.u;f.before.room.taskStarts={u:{date:'2026-12-01',revision:1,updatedAt:20,updatedBy:'Alice'}};
+ const r=preflight(f.before);assert.equal(r.status,'CLEAR',JSON.stringify(r));assert.equal(r.checks.shared.counts.deletedTaskWorkflowRows,3);assert.equal(r.checks.shared.counts.deletedTaskStarts,1);assert.equal(r.checks.projection.counts.deletedTaskWorkflowRows,3);noLeak(r);
+});
+test('one room-wide status list can be given to every member',()=>{
+ const f=fixture();delete f.before.room.meta.statusesByUser;f.before.room.meta.statuses=['Open','\u5b8c\u4e86'];
+ const r=preflight(f.before);assert.equal(r.status,'CLEAR',JSON.stringify(r));assert.equal(r.checks.projection.counts.statusSettings,2);
+});
+test('preflight projects private records with placeholder accounts and never reports them',()=>{
+ const f=fixture();f.before.room.todos.old={...f.before.room.todos.todo,id:'old',owner:'Former'};
+ const r=preflight(f.before);assert.equal(r.status,'CLEAR',JSON.stringify(r));assert.equal(r.checks.projection.counts.retainedOwners,1);assert.equal(r.checks.projection.counts.retainedRecords,1);assert.doesNotMatch(JSON.stringify(r),/preflight-\d/);noLeak(r);
+ f.before.room.todos.todo.text='x'.repeat(101);assert.equal(preflight(f.before).checks.projection.issues.invalidTodo,1);
 });
 test('missing restore data and unexpected deletion fences prevent an all-clear',()=>{
  const f=fixture();delete f.restored.privateData.uidB.stickyNotes;f.restored.room.memoDeletionV1={old:{memoRevision:1,deletedBy:'Alice',deletedAt:30}};
@@ -112,25 +125,6 @@ test('initial cutover rejects reserved series or schedule IDs and preexisting ba
  assert.deepEqual(r.checks.stagedScheduleBatchNamespace,{status:'REVIEW',issues:{initializedReceipts:1}});assert.equal(r.checks.restore.status,'MATCH');noLeak(r);
 });
 
-test('initial cutover prepares the exact local legacy series inventory without modifying the input or overwriting a file',()=>{
- const dir=mkdtempSync(join(tmpdir(),'native-legacy-series-'));
- try{
-  const f=fixture(),row={id:'s',title:'Meeting',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'',recurrenceSeriesId:'copy-old',recurrenceDate:'2026-12-13',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
-  f.before.room.schedules={s:row};
-  const input=join(dir,'SYNTHETIC-before.json'),output=join(dir,'SYNTHETIC-series.json'),invalidOutput=join(dir,'SYNTHETIC-invalid.json');
-  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
-  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
-  const run=(target)=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
-  const good=run(output);assert.equal(good.status,0);assert.equal(good.stderr,'');const report=JSON.parse(good.stdout);assert.equal(report.status,'CLEAR');assert.equal(report.productionReady,false);noLeak(report);
-  const expected={roomId:'room-a',workflowRelationGuardV1:true,scheduleLegacySeriesV1:{'copy-old':{seriesId:'copy-old',firstId:'s',secondId:'',items:{s:{slot:'s0',date:'2026-12-13'}},slots:{s0:'s'},days:{'2026-12-13':'s'}}},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:1,initialScheduleCount:1,initialLinkedSchedules:0,initialLinkedTaskReferences:0},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,protected:{t:true}}};
-  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),expected);assert.deepEqual(readFileSync(input),original);
-  const saved=readFileSync(output);assert.equal(run(output).status,2);assert.deepEqual(readFileSync(output),saved);
-  assert.equal(run(input).status,2);assert.deepEqual(readFileSync(input),original);
-  f.before.room.schedules.s.recurrenceDate='';writeFileSync(input,JSON.stringify(f.before));
-  assert.equal(run(invalidOutput).status,2);assert.throws(()=>readFileSync(invalidOutput),/ENOENT/);
- }finally{rmSync(dir,{recursive:true,force:true});}
-});
-
 function linkedScheduleMigrationFixture(){
  const f=fixture(),row={id:'s',title:'Synthetic linked schedule',startAt:'2026-12-13T01:00:00.000Z',endAt:'2026-12-13T02:00:00.000Z',assignee:'Alice',category:'IT',location:'',memo:'',relatedTaskId:'t',recurrenceSeriesId:'',recurrenceDate:'',createdAt:10,updatedAt:20,createdBy:'Alice',updatedBy:'Alice',revision:1};
  for(const s of [f.before,f.staged]){
@@ -151,7 +145,7 @@ function linkedScheduleMigrationFixture(){
 test('initial schedule backlinks are required by exact migration and restore checks',()=>{
  const good=linkedScheduleMigrationFixture(),original=structuredClone(good);
  const ready=inspect(good);assert.equal(ready.status,'CLEAR');assert.equal(ready.productionReady,false);
- assert.deepEqual(ready.checks.preflight.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});
+ assert.deepEqual(ready.checks.preflight.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2,deletedTaskReceipts:0},issues:{}});
  assert.equal(ready.checks.scheduleTaskRefsStage.status,'MATCH');assert.equal(ready.checks.migration.contentMatched,true);assert.equal(ready.checks.restore.status,'MATCH');assert.deepEqual(good,original);noLeak(ready);
  for(const mutate of [r=>{delete r.taskRefsV1;},r=>{delete r.taskRefsV1Meta;},r=>{r.taskRefsV1Meta.complete=false;},r=>{r.taskRefsV1.t.schedules.extra=true;},r=>{r.taskRefsV1.t.schedules.s=false;},r=>{r.taskRefsV1.t.schedules.s=null;},r=>{r.taskDeletionV1={};}]){
   const f=linkedScheduleMigrationFixture();mutate(f.staged.room);f.restored=structuredClone(f.staged);
@@ -174,19 +168,6 @@ test('incomplete or changed duplicate history blocks migration instead of weaken
  const lost=linkedScheduleMigrationFixture();delete lost.restored.room.taskRefsV1.t.duplicates;
  assert.equal(inspect(lost).checks.restore.status,'DIFFERENT');
 });
-test('initial schedule backlinks are prepared in the existing exclusive local output',()=>{
- const dir=mkdtempSync(join(tmpdir(),'native-task-refs-'));
- try{
-  const f=linkedScheduleMigrationFixture(),input=join(dir,'source.json'),output=join(dir,'inventory.json');
-  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
-  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
-  const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
-  const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);assert.equal(report.productionReady,false);assert.deepEqual(report.checks.scheduleTaskRefs,{status:'CLEAR',counts:{linkedSchedules:1,linkedTaskReferences:5,referencedTasks:2},issues:{}});noLeak(report);
-  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),{roomId:'room-a',workflowRelationGuardV1:true,scheduleLegacySeriesV1:{},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:3,initialScheduleCount:1,initialLinkedSchedules:1,initialLinkedTaskReferences:5},taskRecurrenceHistoryV1:{version:1,complete:false,partialDeleteGuardComplete:true,partialDeleteProtected:{duplicate:true,t:true},protected:{t:true,child:true,duplicate:true}},taskRefsV1:{t:{schedules:{s:true},tasks:{t:{recurrenceSeriesId:true},child:{recurringParentId:true,recurrenceSeriesId:true}},duplicates:{duplicate:true}},child:{tasks:{t:{nextRecurringTaskId:true}}}}});assert.deepEqual(readFileSync(input),original);
-  const previous=readFileSync(output);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),previous);
- }finally{rmSync(dir,{recursive:true,force:true});}
-});
-
 test('initial recurrence history is required by migration and restore checks without granting activation',()=>{
  const good=fixture(),original=structuredClone(good),result=inspect(good);
  assert.equal(result.status,'CLEAR');assert.equal(result.productionReady,false);
@@ -202,20 +183,6 @@ test('initial recurrence history is required by migration and restore checks wit
  const occupied=fixture();occupied.before.room.taskRecurrenceHistoryV1={version:1,complete:false};
  const rejected=preflight(occupied.before);assert.equal(rejected.status,'REVIEW');assert.equal(rejected.checks.recurrenceHistory.issues.initializedHistory,1);noLeak(rejected);
 });
-test('initial recurrence history is generated by the existing exclusive preparation CLI',()=>{
- const dir=mkdtempSync(join(tmpdir(),'native-recurrence-history-'));
- try{
-  const f=fixture(),input=join(dir,'before.json'),output=join(dir,'inventory.json');
-  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
-  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
-  const run=()=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,output],{encoding:'utf8'});
-  const ok=run();assert.equal(ok.status,0);assert.equal(ok.stderr,'');const report=JSON.parse(ok.stdout);
-  assert.equal(report.productionReady,false);assert.equal(report.checks.recurrenceHistory.activationReady,false);noLeak(report);
-  const saved=readFileSync(output);assert.deepEqual(JSON.parse(saved).taskRecurrenceHistoryV1,{version:1,complete:false,partialDeleteGuardComplete:true,protected:{t:true}});
-  assert.deepEqual(readFileSync(input),original);assert.equal(run().status,2);assert.deepEqual(readFileSync(output),saved);
- }finally{rmSync(dir,{recursive:true,force:true});}
-});
-
 test('relation revision cutover requires pristine marker and mirror at source and stage',()=>{
  const initial=fixture();
  const baseline=inspect(initial);
@@ -264,7 +231,6 @@ test('relation deletion guard migration certifies only a matching frozen recipro
  for(const change of [
   room=>room.workflowRelationGuardV1=true,
   room=>delete room.workflowV148.relations.u,
-  room=>delete room.tasks.u,
   room=>room.workflowV148.relations.t.u=false,
   room=>room.workflowV148.unknown={}
  ]){
@@ -274,20 +240,6 @@ test('relation deletion guard migration certifies only a matching frozen recipro
  const lost=guardedRelationFixture();delete lost.restored.room.workflowRelationGuardV1;
  const review=inspect(lost);assert.equal(review.status,'REVIEW');assert.equal(review.checks.restore.issues.workflowRelationGuardMismatch,1);
 });
-test('relation deletion guard migration preparation emits only the validated immutable witness',()=>{
- const dir=mkdtempSync(join(tmpdir(),'workflow-guard-'));
- try{
-  const f=guardedRelationFixture(),input=join(dir,'input.json'),output=join(dir,'staged.json');
-  writeFileSync(input,JSON.stringify(f.before));const original=readFileSync(input);
-  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
-  const run=target=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
-  const result=run(output);assert.equal(result.status,0,result.stdout);assert.equal(JSON.parse(readFileSync(output)).workflowRelationGuardV1,true);
-  assert.deepEqual(readFileSync(input),original);
-  delete f.before.room.workflowV148.relations.u;writeFileSync(input,JSON.stringify(f.before));
-  const bad=run(join(dir,'rejected.json'));assert.equal(bad.status,2);assert.equal(JSON.parse(bad.stdout).status,'REVIEW');
- }finally{rmSync(dir,{recursive:true,force:true});}
-});
-
 function dependencyCertificateFixture(){
  const f=guardedRelationFixture();
  for(const snapshot of [f.before,f.staged])snapshot.room.workflowV148.dependencies={t:{u:true}};
@@ -318,7 +270,7 @@ test('initial dependency certificate migration and exact restore correspondence'
  for(const change of [
   room=>room.workflowDependencyOrderV1={},
   room=>room.workflowV148.dependencies.u={t:true},
-  room=>room.workflowV148.dependencies.t={missing:true}
+  room=>room.workflowV148.dependencies.t={u:'yes'}
  ]){
   const invalid=dependencyCertificateFixture();change(invalid.before.room);
   const r=preflight(invalid.before);assert.equal(r.status,'REVIEW');assert.equal(r.checks.dependencyOrder.status,'REVIEW');noLeak(r);
@@ -326,18 +278,31 @@ test('initial dependency certificate migration and exact restore correspondence'
  const lost=dependencyCertificateFixture();delete lost.restored.room.workflowDependencyOrderV1;
  const bad=inspect(lost);assert.equal(bad.status,'REVIEW');assert.equal(bad.checks.restore.issues.workflowDependencyOrderMismatch,1);
 });
-test('initial dependency certificate migration CLI emits the complete shared graph only for a frozen valid source',()=>{
- const dir=mkdtempSync(join(tmpdir(),'workflow-deps-'));
+test('owner template lists every private owner once, unfilled rows are refused, and no file is created inside the checkout',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-owner-template-'));
  try{
-  const f=dependencyCertificateFixture(),input=join(dir,'input.json'),output=join(dir,'staged.json');
-  writeFileSync(input,JSON.stringify(f.before));const raw=readFileSync(input);
+  const f=fixture();f.before.room.todos.old={...f.before.room.todos.todo,id:'old',owner:'Former'};
+  const input=join(dir,'before.json'),output=join(dir,'owners.json');writeFileSync(input,JSON.stringify(f.before));
   const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url));
-  const run=target=>spawnSync(process.execPath,[entry,'--prepare-legacy-series',input,target],{encoding:'utf8'});
-  const ok=run(output);assert.equal(ok.status,0,ok.stdout);
-  const plan=JSON.parse(readFileSync(output,'utf8'));
-  for(const key of ['workflowSharedV1','workflowDependencyOrderV1','workflowDependencyRevisionV1'])assert.deepEqual(plan[key],f.staged.room[key]);
-  assert.deepEqual(readFileSync(input),raw);assert.equal(run(output).status,2);
-  f.before.room.workflowV148.dependencies.u={t:true};writeFileSync(input,JSON.stringify(f.before));
-  const bad=run(join(dir,'rejected.json'));assert.equal(bad.status,2);assert.equal(JSON.parse(bad.stdout).status,'REVIEW');
+  const run=(...args)=>spawnSync(process.execPath,[entry,...args],{encoding:'utf8'});
+  const ok=run('--owner-template',input,output);assert.equal(ok.status,0,ok.stdout);assert.deepEqual(JSON.parse(ok.stdout).checks,{owners:{total:3,roster:2}});assert.doesNotMatch(ok.stdout,/Alice|Bob|Former|room-a/);
+  assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),['Alice','Bob','Former'].map(displayName=>({displayName,uid:''})));
+  const unfilled=run('--preflight',input,output);assert.equal(unfilled.status,2);assert.deepEqual(JSON.parse(unfilled.stdout).checks.projection.issues,{'invalid-identity-mapping':1});
+  writeFileSync(join(dir,'filled.json'),JSON.stringify([...f.mappings,{displayName:'Former',uid:null}]));assert.equal(run('--preflight',input,join(dir,'filled.json')).status,0);
+  assert.equal(run('--owner-template',input,output).status,2);
+  const inside=fileURLToPath(new URL('../must-not-exist-owner-template.json',import.meta.url));
+  assert.equal(run('--owner-template',input,inside).status,2);assert.throws(()=>readFileSync(inside),/ENOENT/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('a console export of one room can be checked without credentials, and a wrong export level is refused',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-console-export-'));
+ try{
+  const entry=fileURLToPath(new URL('../security/native-login-migration-review-v1.mjs',import.meta.url)),{room}=fixture().before,file=join(dir,'export.json');
+  const run=(roomId,value)=>{writeFileSync(file,JSON.stringify(value));const r=spawnSync(process.execPath,[entry,'--preflight-export',roomId,file],{encoding:'utf8'});noLeak(r.stdout);return {code:r.status,...JSON.parse(r.stdout)};};
+  assert.equal(run('room-a',room).status,'CLEAR');assert.equal(run('room-a',room).code,0);
+  // Exported at rooms/ or at the database root instead of at one room.
+  for(const value of [{'room-a':room},{rooms:{'room-a':room}},null])assert.equal(run('room-a',value).status,'INVALID_INPUT');
+  // The note belongs to another room, so the entered room name is wrong.
+  assert.equal(run('room-b',room).checks.projection.issues.stickyOwnerMismatch,1);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -93,7 +93,9 @@ export function sourceSeries(row,id){
  const series=row?.recurrenceRule?.seriesId;
  return safeId(series)?series:((series===undefined||series==='')&&typeof row?.recurrence==='string'&&row.recurrence!==''&&row.recurrence!=='none'?id:'');
 }
-export function verifyHistoricalTaskReferenceIndex({tasks={},schedules={},taskRefsV1,taskDeletionV1={}}={}){
+// Live edges plus the edges whose deleted target left a matching receipt.
+// The initial migration and the runtime verifier derive the same index.
+export function planHistoricalTaskReferenceIndex({tasks={},schedules={},taskDeletionV1={}}={}){
  if(!map(tasks)||!map(taskDeletionV1)||Object.keys(tasks).some(id=>own(taskDeletionV1,id)))return {ok:false,reason:'invalid-history-baseline'};
  const historicalReferences=[];
  const live=deriveTaskReferenceIndex({tasks,schedules},(target,source,kind)=>{
@@ -108,9 +110,13 @@ export function verifyHistoricalTaskReferenceIndex({tasks={},schedules={},taskRe
   const group=combined[target]??={tasks:{}};
   ((group.tasks??={})[source]??={})[kind]=true;
  }
- if(!map(taskRefsV1??{})||stable(taskRefsV1??{})!==stable(combined))return {ok:false,reason:'task-reference-index-mismatch'};
  historicalReferences.sort((a,b)=>a.target.localeCompare(b.target)||a.source.localeCompare(b.source)||a.kind.localeCompare(b.kind));
- return {ok:true,taskRefsV1:combined,liveTaskRefsV1:live.taskRefsV1,historicalReferences};
+ return {ok:true,counts:live.counts,taskRefsV1:combined,liveTaskRefsV1:live.taskRefsV1,historicalReferences};
+}
+export function verifyHistoricalTaskReferenceIndex({tasks={},schedules={},taskRefsV1,taskDeletionV1={}}={}){
+ const plan=planHistoricalTaskReferenceIndex({tasks,schedules,taskDeletionV1});if(!plan.ok)return plan;
+ if(!map(taskRefsV1??{})||stable(taskRefsV1??{})!==stable(plan.taskRefsV1))return {ok:false,reason:'task-reference-index-mismatch'};
+ const {counts:ignored,...verified}=plan;return verified;
 }
 
 // Candidate-only transition projection for partial recurring deletion. A
