@@ -5,11 +5,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {get,ref,set,runTransaction} from 'firebase/database';
+import {get,ref,set,update,runTransaction,serverTimestamp} from 'firebase/database';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createFirebaseMessagingMutationService} from '../security/messaging-mutation-service.mjs';
 import {createFirebaseMessagingConversationService} from '../security/messaging-conversation-service.mjs';
+import {createFormalNativeRootId,planFormalTaskCreation} from '../board-recurring-task-v1.mjs';
+import {planFormalScheduleBatch} from '../board-schedule-batch-v1.mjs';
 import {composeFormalMessagingRules} from '../security/compose-formal-messaging-rules.mjs';
 const projectId='demo-task-kanri-native-login',host='127.0.0.1',port=9017;
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host+':'+port||process.env.GCLOUD_PROJECT!==projectId)throw Error('Dedicated native-login demo emulator required');
@@ -23,7 +25,7 @@ function pinned(path,expected){
 }
 const rules=JSON.stringify(composeFormalMessagingRules(
  pinned('../security/database.rules.firebase-native-login-v1.candidate.json','0e0629404b4231bf90836514267e77d7e46e5ec3'),
- pinned('../security/database.rules.messaging.candidate.json','25d5366747c24b3411cafa5982e03611e685ef5e')));
+ pinned('../security/database.rules.messaging.candidate.json','520f2bb8755d45017e64b46f4b6eddb3cf23e2aa')));
 const room='room-a',p='p_'+'1'.repeat(32),q='p_'+'2'.repeat(32),g='group_g_'+'3'.repeat(32),msg='msg_'+p+'_q_'+'4'.repeat(32);
 const root='messagingV1/'+room,access='messagingAccessV1/'+room,board='boardAccessV1/'+room,roster='messagingRosterV1/'+room;
 const control=root+'/control/'+g,message=root+'/messages/'+g+'/'+msg,personal=root+'/personal/'+p+'/'+g+'/1000/preferences/favorite';
@@ -121,6 +123,48 @@ test('formal messaging direct Rules candidate; server commits are bound to curre
     await patch(root+'/control/'+own,null);beforeCommit=()=>patch(board+'/alice/displayName','Other');
     assert.equal((await open()).status,'forbidden');await saved(root+'/control/'+own);assert.equal(stored,null);
    });
+  });
+  // Bob is an editor and a member of the group; a link needs a brand-new own record.
+  const links=root+'/recordLinks/',link=(extra={})=>({conversationId:g,messageId:msg,createdBy:q,createdAt:serverTimestamp(),...extra});
+  const scope={status:'bound',role:'editor',roomId:room,uid:'bob',displayName:'Bob'};
+  const newTask=(id,extra={})=>({id,title:'Synthetic '+id,assignee:'Bob',status:'未着手',priority:'中',category:'IT',recurrence:'none',recurrenceRule:{interval:1,nth:'1',weekday:0,monthDay:1,anchorDate:'',occurrenceDate:'',seriesId:'',endMode:'count',count:4,endDate:'',generatedCount:0},pinned:false,completedAt:0,revision:1,createdAt:3000,updatedAt:3000,createdBy:'Bob',updatedBy:'Bob',...extra});
+  const taskPatch=id=>{const plan=planFormalTaskCreation({scope,roomId:room,task:newTask(id)});assert.equal(plan.ok,true,plan.error);return plan.patch;};
+  const shared=async()=>{await reset();await patch('rooms/'+room,{tasks:{existing:newTask('existing')},taskRecurrenceHistoryV1:{version:1},taskRefsV1Meta:{version:1,complete:true,initialTaskCount:1,initialScheduleCount:0,initialLinkedSchedules:0,initialLinkedTaskReferences:0}});};
+  await t.test('a record link is created only together with the own new record',async()=>{
+   await shared();const id=createFormalNativeRootId(),own=links+'task/'+id;
+   await assertFails(set(at(b,own),link()));await assertFails(set(at(b,links+'task/existing'),link()));
+   await assertFails(update(at(b),{...taskPatch(createFormalNativeRootId()),[own]:link()}));
+   await assertSucceeds(update(at(b),{...taskPatch(id),[own]:link()}));
+   const stored=(await get(at(a,own))).val();assert.deepEqual({...stored,createdAt:0},{conversationId:g,messageId:msg,createdBy:q,createdAt:0});assert.ok(Number.isSafeInteger(stored.createdAt));
+   for(const value of [null,link(),link({messageId:msg.replace(/4/g,'5')})])await assertFails(set(at(b,own),value));
+   await assertFails(get(at(u,own)));
+  });
+  await t.test('a refused link stores neither the link nor the record',async()=>{
+   const id=createFormalNativeRootId(),attempt=(ctx,value,type='task')=>assertFails(update(at(ctx),{...taskPatch(id),[links+type+'/'+id]:value}));
+   await shared();
+   for(const value of [link({createdBy:p}),link({createdAt:3000}),link({extra:true}),link({messageId:msg.replace(/4/g,'5')}),link({conversationId:'self_'+p}),link({conversationId:g+'/members'}),{conversationId:g,messageId:msg,createdBy:q}])await attempt(b,value);
+   await attempt(b,link(),'memo');await attempt(b,link(),'schedule');await attempt(a,link({createdBy:p}));await attempt(u,link());
+   for(const [path,value] of [[control+'/members/'+q+'/active',false],[control+'/members/'+q+'/joinedAt',2000],[control+'/status','archived'],[message,{...body,body:null,deletedAt:2500}],[access+'/bob/active',false],[roster+'/people/'+q+'/displayName','Other'],['messagingControlV1/enabled',false]]){await shared();await patch(path,value);await attempt(b,link());
+    // Control: only the link was refused; the same record saves without it.
+    await assertSucceeds(update(at(b),taskPatch(id)));}
+   await shared();
+   await attempt(b,link({createdBy:p}));
+   await admin(async db=>{assert.equal((await get(ref(db,'rooms/'+room+'/tasks/'+id))).exists(),false);assert.equal((await get(ref(db,links+'task'))).exists(),false);});
+  });
+  await t.test('a schedule batch and all its links commit together, up to the batch limit',async()=>{
+   const plan=count=>{
+    const series='native-batch-v1-series'+count,base={title:'Synthetic',assignee:'Bob',category:'IT',location:'',memo:'',relatedTaskId:''};
+    const day=i=>new Date(Date.UTC(2027,0,1+i)).toISOString().slice(0,10);
+    const items=Array.from({length:count},(_,i)=>({...base,id:'s-'+count+'-'+i,startAt:day(i)+'T01:00:00.000Z',endAt:day(i)+'T02:00:00.000Z',revision:0,recurrenceSeriesId:series,recurrenceDate:day(i),createdBy:'Bob',updatedBy:'Bob',createdAt:3000+i,updatedAt:3000+i}));
+    const result=planFormalScheduleBatch({scope,sourceIsDraft:true,source:{...base,id:'draft-source',revision:0,startAt:day(0)+'T01:00:00.000Z',endAt:day(0)+'T02:00:00.000Z'},items});assert.equal(result.ok,true,result.error);
+    return {patch:result.patch,links:Object.fromEntries(items.map(item=>[links+'schedule/'+item.id,link()]))};
+   };
+   await shared();const three=plan(3),[first,...rest]=Object.keys(three.links);
+   await assertFails(update(at(b),{...three.patch,...three.links,[first]:link({createdBy:p})}));
+   await admin(async db=>assert.equal((await get(ref(db,'rooms/'+room+'/schedules'))).exists(),false));
+   await assertSucceeds(update(at(b),{...three.patch,...three.links}));assert.equal(rest.length,2);
+   const full=plan(200);await assertSucceeds(update(at(b),{...full.patch,...full.links}));
+   await admin(async db=>assert.equal((await get(ref(db,links+'schedule'))).size,203));
   });
  }finally{await env.cleanup();}
 });

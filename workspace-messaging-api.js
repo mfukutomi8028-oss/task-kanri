@@ -58,7 +58,6 @@ export function createMessagingApiTransport({endpoint,session,getToken,fetchImpl
       if(value.status==='ok'&&action==='unread'&&value.conversationId!==payload.conversationId)return fail('unavailable');
       if(action==='attachmentUpload'&&value.status==='ok'&&(!isMessagingAttachmentId(value.attachmentId)||value.filename!==payload.filename||value.mime!==payload.mime||value.bytes!==payload.declaredBytes))return fail('unavailable');
       if(action==='attachmentUsage'&&value.status==='ok'&&!['globalBytes','personBytes','conversationBytes','dailyBytes','limitBytes','warnBytes','cleanupBytes','dailyLimitBytes'].every(key=>Number.isSafeInteger(value[key])&&value[key]>=0))return fail('unavailable');
-      if(action==='recordReserve'&&value.status==='ok'&&(value.requestId!==payload.requestId||value.recordType!==payload.recordType||!Array.isArray(value.ids)||value.ids.length!==payload.count||new Set(value.ids).size!==value.ids.length||!value.ids.every(id=>typeof id==='string'&&/^-[0-9A-Za-z_-]{19}$/.test(id))))return fail('unavailable');
       return value;
     }catch(_){return fail(current()?'unavailable':'locked');}finally{clearTimeout(timeout);active.delete(controller);}
   }
@@ -72,7 +71,6 @@ export function createMessagingApiTransport({endpoint,session,getToken,fetchImpl
     downloadAttachment:({roomId,conversationId,messageId,attachmentId}={})=>isConversationId(conversationId)&&isMessageId(messageId)&&isMessagingAttachmentId(attachmentId)?invoke('attachmentDownload',{roomId,conversationId,messageId,attachmentId}):Promise.resolve(fail('invalid')),
     readHistory:({roomId,conversationId,before=null,limit=50,around=null,after=null,from=null}={})=>invoke('history',around!==null?{roomId,conversationId,around}:after!==null?{roomId,conversationId,after,limit}:from!==null?{roomId,conversationId,from,limit}:{roomId,conversationId,before,limit}),
     // Record links: the server issues record ids for one source message and links only those.
-    reserveRecords:({roomId,conversationId,messageId,requestId,recordType,count}={})=>isConversationId(conversationId)&&isMessageId(messageId)&&/^q_[0-9a-f]{32}$/.test(requestId??'')&&['task','schedule'].includes(recordType)&&Number.isInteger(count)&&count>=1&&count<=200?invoke('recordReserve',{roomId,conversationId,messageId,requestId,recordType,count}):Promise.resolve(fail('invalid')),
     send:({roomId,conversationId,requestId,input}={})=>invoke('message',{roomId,conversationId,command:{type:'send',requestId,input}}),
     edit:({roomId,conversationId,messageId,expectedRevision,input}={})=>invoke('message',{roomId,conversationId,command:{type:'edit',messageId,expectedRevision,input}}),
     remove:({roomId,conversationId,messageId,expectedRevision}={})=>invoke('message',{roomId,conversationId,command:{type:'remove',messageId,expectedRevision}}),

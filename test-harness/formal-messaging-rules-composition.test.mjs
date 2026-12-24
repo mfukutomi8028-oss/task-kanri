@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as candidate from '../security/compose-formal-messaging-rules.mjs';
 
 const original="root.child('messagingControlV1').child('enabled').val() === true && auth != null";
@@ -23,12 +24,14 @@ function fixture(){
  for(const path of grants)assign(messaging.rules,path,path==='messagingControlV1/enabled/.read'?'auth != null':original);
  assign(messaging.rules,room+'messages/$conversationId/.read',false);
  assign(messaging.rules,room+'messages/$conversationId/.write',false);
+ assign(messaging.rules,linkWrite,false);
  assign(messaging.rules,room+'personal/$personId/$conversationId/$epoch/preferences/favorite/.validate','newData.isBoolean()');
  return {base,messaging};
 }
 const compose=({base,messaging})=>{assert.equal(typeof candidate.composeFormalMessagingRules,'function','missing composition');return candidate.composeFormalMessagingRules(base,messaging);};
 const dataRead=room+'messages/$conversationId/$messageId/.read';
 const favorite=room+'personal/$personId/$conversationId/$epoch/preferences/favorite/.write';
+const linkWrite=room+'recordLinks/$type/$recordId/.write';
 const serverWrites=[room+'control/$conversationId/.write',room+'messages/$conversationId/$messageId/.write'];
 
 test('retains existing native branches without mutating either input',()=>{
@@ -80,4 +83,14 @@ test('rejects root grants, wildcard, overlapping namespaces and changed membersh
  for(const change of [f=>{f.base.rules['.read']=true;},f=>{f.messaging.rules['.write']='true';},f=>{f.base.rules.$any={};},f=>{f.base.rules.messagingV1={};},f=>{f.base.rules.boardAccessV1.$roomId.$uid['.write']=true;},f=>{f.base.rules.boardAccessV1.$roomId['.write']=true;},f=>{f.messaging.rules.rooms={};}]){
   const f=fixture();change(f);assert.throws(()=>compose(f));
  }
+});
+test('a record link opens for direct members only and needs its reviewed closed boundary',()=>{
+ const rule=at(compose(fixture()).rules,linkWrite);
+ for(const part of ["root.child('messagingControlV1').child('enabled').val() === true","auth.token.email_verified === true","auth.token.workboardMessageMutationV1 !== true","child('messagingRosterV1')",'!data.exists()'])assert.ok(rule.includes(part),part);
+ for(const value of [undefined,true,original]){const f=fixture();assign(f.messaging.rules,linkWrite,value);assert.throws(()=>compose(f));}
+});
+test('the composed candidate stays within the approved 400000-byte development budget',()=>{
+ const [native,messaging]=['firebase-native-login-v1','messaging'].map(name=>JSON.parse(readFileSync(new URL('../security/database.rules.'+name+'.candidate.json',import.meta.url),'utf8')));
+ const bytes=Buffer.byteLength(JSON.stringify(candidate.composeFormalMessagingRules(native,messaging)));
+ assert.ok(bytes<=400000,'composed Rules are '+bytes+' bytes');
 });

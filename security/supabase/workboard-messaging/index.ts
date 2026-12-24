@@ -3,7 +3,7 @@
 // accepting anonymous application requests. Runtime configuration is deny-first.
 import { cert, initializeApp, deleteApp } from 'npm:firebase-admin@14.5.0/app';
 import { getAuth } from 'npm:firebase-admin@14.5.0/auth';
-import { getDatabase, ServerValue } from 'npm:firebase-admin@14.5.0/database';
+import { getDatabase } from 'npm:firebase-admin@14.5.0/database';
 import { createClient } from 'npm:@supabase/supabase-js@2.95.0';
 import { createMessagingRuntime } from '../../messaging-runtime.mjs';
 import { createCachedTokenVerifier } from '../../messaging-token-cache.mjs';
@@ -13,7 +13,6 @@ import { createFirebaseMessagingDirectoryServices } from '../../messaging-direct
 import { createFirebaseMessagingConversationService } from '../../messaging-conversation-service.mjs';
 import { createMessagingApiHandler } from '../../messaging-api-handler.mjs';
 import { createFirebaseSupabaseAttachmentUploadService } from '../../messaging-attachment-storage.mjs';
-import { createFirebaseMessagingRecordOriginService } from '../../messaging-record-origin-service.mjs';
 
 // Option shapes come from the trusted service factories themselves, so the
 // adapters passed by the runtime stay checked against each service contract.
@@ -26,7 +25,6 @@ type MutationOptions = SharedAdmin & {
   claimAttachments?: unknown;
   acquireAttachmentLease?: unknown;
 };
-type RecordOriginOptions = SharedAdmin;
 
 Deno.serve(createMessagingRuntime({
   getEnv: (name: string) => Deno.env.get(name),
@@ -53,6 +51,4 @@ Deno.serve(createMessagingRuntime({
   }),
   createSupabase: (url: string, key: string) => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }),
   createAttachments: createFirebaseSupabaseAttachmentUploadService,
-  // Deferred feature: wired only when WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED is 'true'.
-  createRecordOrigins: (options: RecordOriginOptions) => createFirebaseMessagingRecordOriginService({...options, serverTimestamp: ServerValue.TIMESTAMP}),
 }));

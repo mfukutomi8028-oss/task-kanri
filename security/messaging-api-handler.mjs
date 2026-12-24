@@ -22,7 +22,6 @@ function workUnits(action,payload){
   // A target-centred window is one page (at most 50 messages), however old the target is.
   if(action==='history')return payload.around?8+50:8+bounded(payload.limit,50);
   // Every request stays within the per-request budget cap (304 units).
-  if(action==='recordReserve')return 24+bounded(payload.count,200);
   if(action==='attachmentMetadata')return 10+3*bounded(payload.items?.length,20);
   if(action==='attachmentUsage')return 12;
   if(action==='unread')return 130;
@@ -30,7 +29,7 @@ function workUnits(action,payload){
   if(action==='attachmentUpload'||action==='attachmentDownload')return 64;
   return 24;
 }
-export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
+export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
   if(!Array.isArray(allowedOrigins)||!allowedOrigins.length||allowedOrigins.some(origin=>{try{const url=new URL(origin);return url.protocol!=='https:'||url.origin!==origin;}catch(_){return true;}}))throw new TypeError('Explicit HTTPS origins required');
   if(checkAvailable!==null&&typeof checkAvailable!=='function')throw new TypeError('Invalid messaging stop control');
   if(authorizeRequest!==null&&typeof authorizeRequest!=='function')throw new TypeError('Invalid messaging request authorization');
@@ -47,7 +46,7 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
   }
   const origins=new Set(allowedOrigins);
   const attachmentHttp=attachments===null?null:createMessagingAttachmentHttp({attachments});
-  const operations={history:history?.readHistory,message:mutation?.mutate,directory:directory?.readDirectory,unread:directory?.readUnread,people:conversations?.readPeople,conversation:conversations?.execute,...(typeof attachments?.metadata==='function'?{attachmentMetadata:attachments.metadata}:{}),...(typeof attachments?.usage==='function'?{attachmentUsage:attachments.usage}:{}),...(recordOrigins?{recordReserve:recordOrigins.reserve}:{})};
+  const operations={history:history?.readHistory,message:mutation?.mutate,directory:directory?.readDirectory,unread:directory?.readUnread,people:conversations?.readPeople,conversation:conversations?.execute,...(typeof attachments?.metadata==='function'?{attachmentMetadata:attachments.metadata}:{}),...(typeof attachments?.usage==='function'?{attachmentUsage:attachments.usage}:{})};
   if(Object.values(operations).some(fn=>typeof fn!=='function'))throw new TypeError('Messaging services required');
   return async function handle(request){
     const origin=request.headers.get('Origin'),allowed=origins.has(origin);

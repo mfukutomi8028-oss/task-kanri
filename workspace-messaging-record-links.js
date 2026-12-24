@@ -1,7 +1,7 @@
 // Read-only access to the shared link from a task/schedule to the message it was
-// created from. Links are written only by the messaging server, for record ids
-// it issued for one authorized source message (see
-// security/messaging-record-origin-service.mjs); the browser never writes them.
+// created from. A link is written only in the atomic update that creates the
+// record in formal login (app.js), where Rules check the source message; it can
+// never be added, changed or removed later, and never through this module.
 // Rules check the reader's own binding and membership on each link, so a parent
 // read can never bypass them. Records are keyed by stable personId-free ids, so
 // a future account login keeps every link unchanged.
@@ -15,7 +15,7 @@ function pathOf({roomId,personId},ref){
   return isMessagingRoomId(roomId)&&isPersonId(personId)&&key&&ref.roomId===roomId?['messagingV1',roomId,'recordLinks',key].join('/'):null;
 }
 // Earlier candidates kept unsaved link intents (record and message ids) in this
-// browser. Links are now issued by the server, so those entries are removed.
+// browser. Links are now saved together with the record, so those entries are removed.
 const LEGACY_PENDING_PREFIX='wb-messaging-pending-links-v1|';
 export function removeLegacyPendingLinks(storage){
   try{

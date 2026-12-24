@@ -1802,7 +1802,7 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   return toast(fallback, true);
 }
 
-async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false, startIntent, scheduleLink } = {}) {
+async function transactionRecord(collection, id, expectedRevision, nextRecord, { create = false, startIntent, scheduleLink, messageLink } = {}) {
   const path = `rooms/${ROOM_ID}/${collection}/${id}`;
   if (accountScope) {
     // Formal writes use the current account and exact record paths.
@@ -1814,6 +1814,8 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       && (scheduleLink === undefined || state.collectionState.schedules === 'ready');
     if (scheduleLink !== undefined && (!scheduleLink || collection !== 'tasks'
       || !create || startIntent === undefined)) throw new Error('invalid-input');
+    if (messageLink && !create) throw new Error('invalid-input');
+    const commit = messageLink ? (target, patch) => update(target, { ...patch, ...messageLinkPatch(collection, [id], messageLink) }) : update;
     if (!['tasks', 'schedules', 'knowledge'].includes(collection) || !available()
       || (collection === 'knowledge' && create)) throw new Error('write-not-available');
     if (!['admin', 'editor'].includes(accountScope.role)) throw new Error('permission-denied');
@@ -1897,7 +1899,7 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
       const result = await writer({ scope: accountScope, roomId: ROOM_ID, currentTask: current,
         currentStart: start.record, nextTask: prepare(current), create, date: startIntent.date,
         expectedStartRevision: startIntent.revision, now: Date.now(), db, available,
-        firebaseModules: { ref, update }, scheduleLink: sourceLink,
+        firebaseModules: { ref, update: commit }, scheduleLink: sourceLink,
         ...(create ? { planTaskCreation: planFormalTaskCreation } : {}) });
       if (result !== null) return result;
       if (scheduleLink !== undefined) throw new Error('write-not-available');
@@ -1908,12 +1910,12 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
     // self-edge in the same atomic write. Retain the issued legacy ID path.
     if (collection === 'tasks' && create) {
       const next = prepare(null);
-      if (isFormalNativeRootId(id) || (next.recurrence ?? 'none') !== 'none') {
+      if (messageLink || isFormalNativeRootId(id) || (next.recurrence ?? 'none') !== 'none') {
         const creation = planFormalTaskCreation({ scope: accountScope, roomId: ROOM_ID, task: next });
         if (!creation.ok) throw new Error(creation.error);
         const patch = creation.patch;
         if (!available()) throw new Error('write-not-available');
-        await update(ref(db), patch);
+        await commit(ref(db), patch);
         if (!available()) throw new Error('write-not-available');
         return { committed: true, affectedPaths: Object.keys(patch), mutationKind: collection };
       }
@@ -1922,12 +1924,12 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord, {
     // An existing record edit still uses the exact leaf CAS; no extra read.
     if (collection === 'schedules' && create) {
       const next = prepare(null);
-      if (next.relatedTaskId) {
+      if (next.relatedTaskId || messageLink) {
         const raw = state.deleteBaseRoot.schedules || {};
         if (Object.hasOwn(raw, id)) throw new Error('revision-or-relation-mismatch');
-        const patch = { [path]: next, ...scheduleTaskRefPatch(ROOM_ID, id, '', next.relatedTaskId) };
+        const patch = { [path]: next, ...scheduleTaskRefPatch(ROOM_ID, id, '', next.relatedTaskId || '') };
         if (!available()) throw new Error('write-not-available');
-        await update(ref(db), patch);
+        await commit(ref(db), patch);
         if (!available()) throw new Error('write-not-available');
         return { committed: true, affectedPaths: Object.keys(patch), mutationKind: collection };
       }
@@ -6732,29 +6734,25 @@ function formalScheduleWriteAvailable(database) {
     && state.collectionState.schedules === 'ready' && ['editor','admin'].includes(accountScope.role));
 }
 
-async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, issuedIds = null) {
+async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, messageLink) {
   const db = state.db;
   const available = () => formalScheduleWriteAvailable(db);
   if (accountScope && !available()) return { ok: false, error: 'write-not-available', affectedPaths: [] };
   // Existing-task links on new drafts are validated by the batch planner and Rules.
-  // Message-issued IDs retain their separate release gate.
-  if (accountScope && issuedIds)
-    return { ok: false, error: 'write-not-available', affectedPaths: [] };
   const timestamp = Date.now();
   // Each batch gets a unique identity, never inferred from matching titles.
   // Single-occurrence copies remain ordinary independent schedules.
   const seriesId = dates.length > 1 ? (accountScope ? FORMAL_SCHEDULE_SERIES_PREFIX : "copy-") + generateScheduleId() : "";
   const items = dates.map((date, index) =>
-    scheduleCopyDraftForDate(source, date, generateScheduleId(), timestamp + index, seriesId)).filter(Boolean)
-    // Ids issued by the messaging server for a create-from-message keep their link.
-    .map((item, index) => issuedIds ? { ...item, id: issuedIds[index] } : item);
+    scheduleCopyDraftForDate(source, date, generateScheduleId(), timestamp + index, seriesId)).filter(Boolean);
   if (items.length !== dates.length || (accountScope && items.some((item, index) => scheduleLocalDate(item) !== dates[index]))) return { ok: false, error: "invalid-copy-date" };
   const affectedPaths = items.map(item => `rooms/${ROOM_ID}/schedules/${item.id}`);
 
   const outcome = await executeWrite("schedule-copy", source.id, async () => {
     if (accountScope) return commitFormalScheduleBatch({
       scope: accountScope, roomId: ROOM_ID, source, sourceIsDraft, items,
-      db, available, firebaseModules: { ref, update }
+      db, available, firebaseModules: { ref, update: messageLink
+        ? (target, patch) => update(target, { ...patch, ...messageLinkPatch('schedules', items.map(item => item.id), messageLink) }) : update }
     });
     if (state.connectionMode === "local-only") {
       return transactionRoom(root => {
@@ -7172,10 +7170,10 @@ function normalizeSchedule(schedule) {
   };
 }
 
-async function persistSchedule(schedule, { create = false } = {}) {
+async function persistSchedule(schedule, { create = false, messageLink } = {}) {
   if (accountScope) {
     const intent = JSON.parse(JSON.stringify(schedule));
-    return executeWrite('schedule', intent.id, () => transactionRecord('schedules', intent.id, intent.revision, () => intent, { create }));
+    return executeWrite('schedule', intent.id, () => transactionRecord('schedules', intent.id, intent.revision, () => intent, { create, messageLink }));
   }
   const expectedRevision = normalizeRevision(schedule.revision);
   return executeWrite('schedule', schedule.id, () => transactionRecord('schedules', schedule.id, expectedRevision, () => schedule));
@@ -11353,11 +11351,11 @@ async function commitTaskDraft(kind, original, draft, { startIntent } = {}) {
   });
 }
 
-async function persistTask(task, { create = false, startIntent } = {}) {
+async function persistTask(task, { create = false, startIntent, messageLink } = {}) {
   if (accountScope) {
     const intent = JSON.parse(JSON.stringify(task));
     const start = startIntent === undefined ? undefined : JSON.parse(JSON.stringify(startIntent));
-    return executeWrite('task', intent.id, () => transactionRecord('tasks', intent.id, intent.revision, () => intent, { create, startIntent: start }));
+    return executeWrite('task', intent.id, () => transactionRecord('tasks', intent.id, intent.revision, () => intent, { create, startIntent: start, messageLink }));
   }
   const expectedRevision = normalizeRevision(task.revision);
   return executeWrite('task', task.id, () => transactionRecord('tasks', task.id, expectedRevision, () => task));
@@ -14193,40 +14191,31 @@ function previewPaletteScheduleCopyV372(command) {
   };
 }
 
-// Create-from-message: after every local check and confirmation, ask the
-// messaging server for fresh record ids that already carry the source link.
-// Without a reservation the record is saved exactly as before, without a link.
-const ORIGIN_ISSUED_ID = /^-[0-9A-Za-z_-]{19}$/;
-async function reserveOriginRecordIdsV372(command, count) {
-  if (typeof command.reserveRecordIds !== "function") return { ids: null, linkStatus: "none" };
-  try {
-    const reserved = await command.reserveRecordIds(count);
-    const ids = reserved?.ids;
-    if (Array.isArray(ids) && ids.length === count && new Set(ids).size === count
-      && ids.every(id => typeof id === "string" && ORIGIN_ISSUED_ID.test(id))) return { ids, linkStatus: "linked" };
-    return originLinkFallbackV372(["forbidden", "locked", "full", "limit"].includes(reserved?.status) ? reserved.status : "unavailable");
-  } catch (_) { return originLinkFallbackV372("unavailable"); }
+// Create-from-message (formal login only): the new record and the link to its
+// source message are one atomic write. Rules check at that moment that this
+// person can see the message, so a refused link never leaves a partial record.
+function messageLinkPatch(collection, ids, source) {
+  const type = { tasks: 'task', schedules: 'schedule' }[collection];
+  if (!type || !source.conversationId || !source.messageId || !source.personId) throw new Error('invalid-input');
+  return Object.fromEntries(ids.map(id => [`messagingV1/${ROOM_ID}/recordLinks/${type}/${id}`,
+    { conversationId: source.conversationId, messageId: source.messageId, createdBy: source.personId, createdAt: serverTimestamp() }]));
 }
-// The person decides: save without the link, or keep the input and retry later.
-function originLinkFallbackV372(status) {
-  const reason = status === "full" ? "元メッセージへのリンクの予約が上限（7日間で50件）に達しています。"
-    : status === "limit" ? "メッセージ機能の利用上限に達しています。"
-    : status === "forbidden" || status === "locked" ? "元メッセージを参照できないか、この端末がメッセージに接続できません。"
-    : "メッセージに接続できません。";
-  if (!confirm(reason + "\n元メッセージへのリンクを付けられません。リンクなしで保存しますか？\n（キャンセルすると入力内容を保持したまま保存を中止します）"))
-    return { ids: null, linkStatus: status, abort: true };
-  return { ids: null, linkStatus: status };
-}
-// After an unknown save result, a retry with the same issued id finds the record
-// it already created instead of creating a second one.
-async function originIssuedRecordsExistV372(collection, ids) {
-  try {
-    for (const id of ids) {
-      const value = (await get(ref(state.db, `rooms/${ROOM_ID}/${collection}/${id}`))).val();
-      if (!value || value.createdBy !== getCurrentUser()) return false;
-    }
-    return true;
-  } catch (_) { return false; }
+async function saveWithMessageLinkV372(command, save) {
+  const source = accountScope && typeof command.readMessageSource === 'function' ? command.readMessageSource() : null;
+  if (!source || source.status === 'none') return { ...await save(), linkStatus: 'none' };
+  let linkStatus = 'unavailable';
+  if (source.status === 'ok') {
+    const result = await save(source);
+    if (result.ok) return { ...result, linkStatus: 'linked' };
+    if (!/permission.denied/i.test(String(result.error))) return { ...result, linkStatus: 'none' };
+    linkStatus = 'forbidden';
+  }
+  // Nothing has been saved. The person decides: save without the link, or keep
+  // the input and retry later.
+  if (!confirm((linkStatus === 'forbidden' ? "元メッセージを参照できないか、保存する権限がありません。" : "メッセージに接続できません。")
+    + "\n元メッセージへのリンクを付けられません。リンクなしで保存しますか？\n（キャンセルすると入力内容を保持したまま保存を中止します）"))
+    return { ok: false, error: 'origin-link-unavailable', linkStatus };
+  return { ...await save(), linkStatus };
 }
 
 async function writePaletteScheduleV372(command) {
@@ -14260,20 +14249,17 @@ async function writePaletteScheduleV372(command) {
   if (!paletteScheduleOwnerV372(command)
     || (editing && normalizeRevision(state.schedules.find(item=>item.id===id)?.revision) !== revision))
     return { ok:false, error:"revision-or-relation-mismatch" };
-  const origin = editing ? { ids:null, linkStatus:"none" } : await reserveOriginRecordIdsV372(command, 1);
-  if (origin.abort) return { ok:false, error:"origin-link-unavailable", linkStatus:origin.linkStatus };
-  const savedId = origin.ids ? origin.ids[0] : id;
-  if (origin.ids) schedule.id = savedId;
   schedule.lastChange = makeScheduleChangeInfo(existing, schedule);
-  const result = await persistSchedule(schedule, { create: !editing });
-  if (result.ok) return { ok:true, id:savedId, linkStatus:origin.linkStatus };
-  if (origin.ids && result.error === "revision-or-relation-mismatch" && await originIssuedRecordsExistV372("schedules", origin.ids))
-    return { ok:true, id:savedId, linkStatus:origin.linkStatus, existed:true };
-  return result;
+  if (editing) {
+    const updated = await persistSchedule(schedule);
+    return updated.ok ? { ok:true, id, linkStatus:"none" } : updated;
+  }
+  const result = await saveWithMessageLinkV372(command, messageLink => persistSchedule(schedule, { create: true, messageLink }));
+  return result.ok ? { ok:true, id, linkStatus:result.linkStatus } : result;
 }
 
 async function copyPaletteScheduleV372(command) {
-  if (accountScope && (!formalScheduleWriteAvailable(state.db) || typeof command.reserveRecordIds === "function"))
+  if (accountScope && !formalScheduleWriteAvailable(state.db))
     return { ok: false, error: 'write-not-available' };
   const preview = previewPaletteScheduleCopyV372({
     ...command,
@@ -14295,12 +14281,10 @@ async function copyPaletteScheduleV372(command) {
   });
   if (parsed.error) return {ok:false,error:parsed.error};
   if (!paletteScheduleOwnerV372(command)) return {ok:false,error:"owner-mismatch"};
-  const origin = command.type === "schedule.batch" ? await reserveOriginRecordIdsV372(command, preview.dates.length) : { ids:null, linkStatus:"none" };
-  if (origin.abort) return { ok:false, error:"origin-link-unavailable", linkStatus:origin.linkStatus };
-  const result = await copyScheduleOccurrences(parsed.source, preview.dates, parsed.sourceIsDraft, origin.ids);
-  if (result.ok) return {ok:true,count:preview.count,ids:result.createdIds||[],linkStatus:origin.linkStatus};
-  if (origin.ids && result.error === "revision-or-relation-mismatch" && await originIssuedRecordsExistV372("schedules", origin.ids))
-    return {ok:true,count:preview.count,ids:origin.ids,linkStatus:origin.linkStatus,existed:true};
+  // Only a new batch can come from a message; a copy keeps no source link.
+  const result = await saveWithMessageLinkV372(command.type === "schedule.batch" ? command : {},
+    messageLink => copyScheduleOccurrences(parsed.source, preview.dates, parsed.sourceIsDraft, messageLink));
+  if (result.ok) return {ok:true,count:preview.count,ids:result.createdIds||[],linkStatus:result.linkStatus};
   return result;
 }
 
@@ -14311,7 +14295,7 @@ async function savePaletteNextTaskV370(command) {
   if (String(command.ownerRoom || '') !== ROOM_ID
     || String(command.ownerUser || '') !== getCurrentUser())
     return { ok: false, error: 'owner-mismatch' };
-  let id = editing ? String(command.id || '') : generateTaskId();
+  const id = editing ? String(command.id || '') : generateTaskId();
   const existing = editing ? state.tasks.find(item => item.id === id) : null;
   if (editing && !existing) return { ok: false, error: 'not-found' };
   if (!editing && command.id) return { ok: false, error: 'invalid-id' };
@@ -14358,16 +14342,6 @@ async function savePaletteNextTaskV370(command) {
       return { ok: false, error: 'invalid-input' };
     startIntent = { date: command.startDate, revision: command.startRevision };
     if (startIntent.date && dueDate && startIntent.date > dueDate) return { ok: false, error: 'invalid-input' };
-    // Source-message link reservation is a separate operation contract.
-    if (!editing && typeof command.reserveRecordIds === 'function')
-      return { ok: false, error: 'write-not-available' };
-  }
-  const origin = editing ? { ids:null, linkStatus:"none" } : await reserveOriginRecordIdsV372(command, 1);
-  if (origin.abort) return { ok:false, error:'origin-link-unavailable', linkStatus:origin.linkStatus };
-  if (origin.ids) {
-    id = origin.ids[0];
-    // A retry after an unknown result: the issued id was already created here.
-    if (state.tasks.some(item => item.id === id)) return { ok:true, id, linkStatus:origin.linkStatus, existed:true };
   }
   const now = Date.now();
   const draft = normalizeTask({
@@ -14394,10 +14368,8 @@ async function savePaletteNextTaskV370(command) {
       : 'タスクを作成しました。');
   const result = editing
     ? await commitTaskDraft('task-form', existing, draft, { startIntent })
-    : await persistTask(draft, { create: true, startIntent });
-  if (result.ok) return { ok: true, id, linkStatus: origin.linkStatus, ...(startIntent ? { startHandled: true } : {}) };
-  if (origin.ids && result.error === 'revision-or-relation-mismatch' && await originIssuedRecordsExistV372('tasks', origin.ids))
-    return { ok: true, id, linkStatus: origin.linkStatus, existed: true };
+    : await saveWithMessageLinkV372(command, messageLink => persistTask(draft, { create: true, startIntent, messageLink }));
+  if (result.ok) return { ok: true, id, linkStatus: result.linkStatus || 'none', ...(startIntent ? { startHandled: true } : {}) };
   return result;
 }
 

@@ -808,15 +808,13 @@ async function send(command,label,{close=false,returnToTask=false}={}){
  const previousScheduleDate=command.type==='schedule.update'&&view==='calendar'
    ?data.events.find(event=>event.id===command.id)?.date||'':'';
  if(savingPanel)markOriginEditorSaving(true,command);
- // Create from a message: the board asks the messaging server for record ids
- // that already carry the source link, after its own checks and confirmations.
- // A retried save reuses the same request, so it receives the same ids.
- // Record links are deferred (first release): unless explicitly enabled, a create
- // from a message is an ordinary create, with no reservation, prompt or notice.
+ // Create from a message: in formal login the board saves the record and its
+ // source link in one write. Record links are off until explicitly enabled; then
+ // this is an ordinary create, with no prompt or notice.
  const createFromMessage=returnToMessaging&&['task.create','schedule.create','schedule.batch'].includes(command.type);
- const linkType=createFromMessage&&originRecordLinksEnabled()?{'task.create':'task','schedule.create':'schedule','schedule.batch':'schedule'}[command.type]:null;
- const dispatched=linkType&&typeof originMessagingEntry?.reserveRecordIds==='function'
-   ?{...command,reserveRecordIds:count=>originMessagingEntry.reserveRecordIds({roomId:snapshot.roomId,type:linkType,count})}:command;
+ const linkSource=createFromMessage&&originRecordLinksEnabled();
+ const dispatched=linkSource&&typeof originMessagingEntry?.readRecordSource==='function'
+   ?{...command,readMessageSource:()=>originMessagingEntry.readRecordSource({roomId:snapshot.roomId})}:command;
  try{
    const result=command.type.startsWith('comment.')
      ?await window.WorkBoardOriginCommentBridge?.dispatch(command):command.type.startsWith('memo.')
@@ -824,7 +822,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
    if(result?.ok){
      let linkNotice='';
      if(createFromMessage)originMessagingEntry?.finishRecordDraft?.();
-     if(linkType){
+     if(linkSource){
        if(result.linkStatus!=='linked')linkNotice=label+'。元メッセージへのリンクは付けずに保存しました。';
      }
      if(command.type.startsWith('task.')&&command.startDate!==undefined&&result.startHandled!==true){

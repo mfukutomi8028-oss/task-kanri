@@ -44,7 +44,7 @@ test('Origin creates a canonical task and shares its reference from the detail',
         window.__startupConnections++;
         const getSnapshot=path=>({val:()=>path==='.info/connected'?connected:path==='messagingControlV1/enabled'?enabled:path==='messagingAccessV1/'+roomId+'/'+uid?binding():path.endsWith('/members/'+personId)?{active:true,joinedAt:1000,role:'member'}:path.endsWith('/'+message.id)?message:null});
         const sdk={db:{},ref:(_,path)=>path,get:async path=>getSnapshot(path),onValue(path,fn){const set=watchers.get(path)??new Set();watchers.set(path,set);set.add(fn);queueMicrotask(()=>{if(set.has(fn))fn(getSnapshot(path));});return ()=>set.delete(fn);},set(){throw Error('Unexpected write');},update(){throw Error('Unexpected write');},runTransaction(_path,update){return Promise.resolve({committed:true,snapshot:{val:()=>update(null)}});},serverTimestamp:()=>({})};
-        const user={uid,getIdToken:async()=> 'synthetic-id-token'};
+        const user={uid,isAnonymous:false,getIdToken:async()=> 'synthetic-id-token'};
         return {app:{},sdk,authSdk:{getAuth:()=>({currentUser:user,authStateReady:async()=>{}}),signInAnonymously(){throw Error('Unexpected sign-in');},onAuthStateChanged(_auth,fn){queueMicrotask(fn);return ()=>{};}}};
       }};
     const realFetch=window.fetch;
@@ -57,13 +57,6 @@ test('Origin creates a canonical task and shares its reference from the detail',
         if(action==='directory')return Promise.resolve(Response.json({...scope,conversations:[{id:conversationId,kind:'self',status:'active',role:'member',memberCount:1,joinedAt:1000,revision:1,controlUpdatedAt:1000}],invites:[],hasMore:false,nextCursor:null}));
         if(action==='unread')return Promise.resolve(Response.json({...scope,conversationId,joinedAt:1000,unread:0,complete:true,muted:false,latestIncoming:null}));
         if(action==='history')return Promise.resolve(Response.json({status:'ok',joinedAt:1000,messages:sentMessage?[message,sentMessage]:[message],nextCursor:null,hasMore:false}));
-        // The server issues a fresh record id for a create from this message.
-        if(action==='recordReserve'){
-          const {payload}=JSON.parse(options.body);
-          const chars='-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
-          const ids=Array.from({length:payload.count},()=>'-'+Array.from(crypto.getRandomValues(new Uint8Array(19)),b=>chars[b%64]).join(''));
-          return Promise.resolve(Response.json({status:'ok',requestId:payload.requestId,recordType:payload.recordType,ids}));
-        }
         if(action==='message'){
           const {payload}=JSON.parse(options.body);
           window.__businessTest.requests.push(payload.command);

@@ -14,8 +14,7 @@ window.firebaseConfig = {
 // Initial Origin release candidate: merge only after exact-head release and live authorization checks.
 // recordLinksEnabled: links from tasks/schedules to their source message are
 // deferred to the formal-login release (docs/messaging-record-origin-design.md).
-// Keep false; enable only together with WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED
-// on the Edge function, after review findings I1-I3 are resolved.
+// Keep false; enable only together with formal login and the composed Rules.
 window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-messaging', attachmentsEnabled: true, recordLinksEnabled: false, region: 'us-east-1' });
 
 // Ver.241: CSSは宣言順を保ったまま並列読込し、JSは依存順を守って逐次読込する。

@@ -5,6 +5,12 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {requireNativeLoginPreviewEnvironment,startNativeLoginPreviewServer} from './native-login-preview-server-v1.mjs';
 import {encodeSharedLabels} from '../board-shared-labels-v1.mjs';
+import {composeFormalMessagingRules} from '../security/compose-formal-messaging-rules.mjs';
+import {createFirebaseMessagingConversationService} from '../security/messaging-conversation-service.mjs';
+import {createFirebaseMessagingMutationService} from '../security/messaging-mutation-service.mjs';
+import {createFirebaseMessagingHistoryService} from '../security/messaging-history-service.mjs';
+import {createFirebaseMessagingDirectoryServices} from '../security/messaging-directory-service.mjs';
+import {createMessagingApiHandler} from '../security/messaging-api-handler.mjs';
 import {buildWorkflowDependencyOrder,planWorkflowDuplicateMerge,validWorkflowDuplicates} from '../board-workflow-scope-v1.mjs';
 
 requireNativeLoginPreviewEnvironment();
@@ -13,7 +19,7 @@ const uid='demo-editor',name='DemoEditor',email='editor@example.invalid',passwor
 const task=(id,extra={})=>({id,title:'Synthetic '+id,assignee:name,status:'未着手',priority:'中',category:'IT',
  revision:1,createdAt:10,updatedAt:10,createdBy:name,updatedBy:name,recurrence:'none',...extra});
 
-async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false,duplicateScoped=false,mergeOnly=false,personalOnly=false}={}){
+async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,dependencyOnly=false,dependencyScoped=false,archiveScoped=false,archiveOnly=false,duplicateScoped=false,mergeOnly=false,personalOnly=false,messageLinkOnly=false}={}){
  const {initializeApp,deleteApp}=await import('firebase-admin/app');
  const {getAuth}=await import('firebase-admin/auth');
  const {getDatabase}=await import('firebase-admin/database');
@@ -27,14 +33,16 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
  const sdkFiles=new Set(['firebase-app.js','firebase-auth.js','firebase-database.js']);
  const app=initializeApp({projectId:project,databaseURL:'https://'+project+'.firebaseio.com'},'native-login-workflow-browser');
  const auth=getAuth(app),db=getDatabase(app),access='boardAccessV1/'+roomId,room='rooms/'+roomId,privatePath='boardPrivateV1/'+roomId;
+ const candidate=name=>JSON.parse(readFileSync(new URL('../security/database.rules.'+name+'.candidate.json',import.meta.url),'utf8'));
+ const messagingRoots=['messagingControlV1','messagingAccessV1','messagingRosterV1','messagingV1'];
  let created=false,seeded=false,browser,server,rulesEnv;
  try{
   // The CLI default instance may differ from the preview's explicit namespace.
   // Load the actual candidate into that exact demo namespace before any app access.
   rulesEnv=await initializeTestEnvironment({projectId:project,database:{host:'127.0.0.1',port:9017,
-   rules:readFileSync(new URL('../security/database.rules.firebase-native-login-v1.candidate.json',import.meta.url),'utf8')}});
+   rules:JSON.stringify(messageLinkOnly?composeFormalMessagingRules(candidate('firebase-native-login-v1'),candidate('messaging')):candidate('firebase-native-login-v1'))}});
   browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{channel})});
-  for(const path of [access,room,privatePath])assert.equal((await db.ref(path).get()).exists(),false,'Dedicated demo fixture must be empty');
+  for(const path of [access,room,privatePath,...messagingRoots])assert.equal((await db.ref(path).get()).exists(),false,'Dedicated demo fixture must be empty');
   await auth.createUser({uid,email,password,emailVerified:true});created=true;
   // Exercise an active occurrence; future-start tasks intentionally stay
   // out of both ordinary task lists until their start date.
@@ -122,7 +130,9 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
    ...(personalOnly?{[privatePath]:{[uid]:{workflowV1:{inbox:{notice:inboxEvent}}},'other-uid':colleague}}:{})});seeded=true;
   await assertFails(get(ref(rulesEnv.unauthenticatedContext().database(),room+'/tasks')));
   server=await startNativeLoginPreviewServer({port:0,enableFormalWrites:true});
-  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo'});
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:900},timezoneId:'Asia/Tokyo',
+   // The preview's own policy has no messaging endpoint; that request is answered below, never sent.
+   ...(messageLinkOnly?{bypassCSP:true}:{})});
   const page=await context.newPage(),unexpected=[];
   await context.route('**/*',route=>{
    const u=new URL(route.request().url());
@@ -145,7 +155,35 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
    assert.deepEqual(await roomRead(),expected,'Recurrence, references, starts and unrelated tasks must remain unchanged');
    assert.equal((await db.ref(privatePath).get()).exists(),false);
   };
+  const endpoint='https://abcdefghijklmnopqrst.supabase.co/functions/v1/workboard-messaging';
+  const person='p_'+'1'.repeat(32),selfId='self_'+person,sourceTitle='Synthetic task from a message';let sourceId;
+  if(messageLinkOnly){
+   await db.ref().update({'messagingControlV1/enabled':true,['messagingRosterV1/'+roomId]:{revision:1,people:{[person]:{displayName:name}}},
+    ['messagingAccessV1/'+roomId+'/'+uid]:{uid,roomId,personId:person,displayName:name,approved:true,active:true}});
+   // The real server services run in this process against the demo emulator,
+   // with the same scoped Admin override as the Edge Function.
+   let serial=0;
+   const withActorDatabase=async(override,operation)=>{
+    const actor=initializeApp({projectId:project,databaseURL:'https://'+project+'.firebaseio.com',databaseAuthVariableOverride:override},'message-link-'+ ++serial);
+    try{return await operation(getDatabase(actor));}finally{await deleteApp(actor);}
+   };
+   const services=auth=>({history:createFirebaseMessagingHistoryService({auth,database:db}),mutation:createFirebaseMessagingMutationService({auth,database:db,withActorDatabase,digestKey:new Uint8Array(32).fill(7)}),
+    directory:createFirebaseMessagingDirectoryServices({auth,database:db}).directory,conversations:createFirebaseMessagingConversationService({auth,database:db,withActorDatabase})});
+   const seed=services({verifyIdToken:async()=>({uid})}),request={token:'synthetic',roomId,conversationId:selfId,expectedPersonId:person};
+   assert.equal((await seed.conversations.execute({...request,command:{type:'openSelf'}})).status,'ok');
+   const sent=await seed.mutation.mutate({...request,command:{type:'send',requestId:'q_'+'a'.repeat(32),input:{body:sourceTitle+'\nReview summary',refs:[],attachmentIds:[],replyTo:null}}});
+   assert.equal(sent.status,'sent');sourceId=sent.id;
+   const handler=createMessagingApiHandler({allowedOrigins:['https://origin.example'],...services(auth)}),pageOrigin=new URL(server.url).origin;
+   await context.route(endpoint,async route=>{
+    const incoming=route.request(),cors={'access-control-allow-origin':pageOrigin,'access-control-allow-headers':'authorization,content-type,x-region','access-control-allow-methods':'POST'};
+    if(incoming.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+    const answer=await handler(new Request(endpoint,{method:'POST',headers:{Origin:'https://origin.example',Authorization:incoming.headers().authorization??'','Content-Type':'application/json'},body:incoming.postData()}));
+    return route.fulfill({status:answer.status,headers:{...cors,'content-type':'application/json'},body:await answer.text()});
+   });
+  }
   await page.goto(server.url);await waitVisible('#wbNativeLoginForm');
+  // The preview starts with messaging off; this case turns it on before sign-in.
+  if(messageLinkOnly)await page.evaluate(endpoint=>{window.WORK_BOARD_MESSAGING=Object.freeze({enabled:true,endpoint,attachmentsEnabled:false,recordLinksEnabled:true});},endpoint);
   await page.fill('#wbNativeEmail',email);await page.fill('#wbNativePassword',password);await page.click('#wbNativeSignIn');
   await page.waitForFunction(uid=>window.WorkBoardStorageV1?.readScope()?.uid===uid&&window.WORK_BOARD_CORE_READY===true&&window.WORK_BOARD_ASSETS_READY===true&&window.WorkBoardPaletteBridge?.readSnapshot()?.connectionMode==='remote-online'&&window.WorkBoardWorkflowV152?.dependencyStateReady(),uid,{timeout:60000});
   await page.waitForFunction(id=>window.WorkBoardPaletteBridge?.readSnapshot()?.tasks?.some(t=>t.id===id),childId,{timeout:30000});
@@ -157,6 +195,65 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
   await expect(page.locator('.nav-item[data-layout="tasks"]')).toHaveAttribute('aria-current','page');
   await page.locator('[data-task-layout="list"]').press('Enter');
   await expect(page.locator('[data-task-layout="list"]')).toHaveAttribute('aria-pressed','true');
+  if(messageLinkOnly){
+   // The product refuses messaging on an emulator board; lift that only here.
+   await page.evaluate(()=>{const base=window.WorkBoardPaletteBridge;window.WorkBoardPaletteBridge={...base,getMessagingConnection(){
+    const test=window.WORK_BOARD_TEST;window.WORK_BOARD_TEST=undefined;try{return base.getMessagingConnection();}finally{window.WORK_BOARD_TEST=test;}}};});
+   await page.locator('.sidebar').hover({position:{x:20,y:20}});
+   await page.locator('#wbDisplayChoiceV356 [data-wb-display-choice="modern"]').click();
+   await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern',{timeout:30000});
+   const root=page.locator('#modernOriginRoot'),dialog=root.locator('dialog.origin-message-host'),submit=root.locator('#sheet button[form=editForm]');
+   const source=dialog.locator('.om-message[data-message-id="'+sourceId+'"]');
+   const startDraft=async kind=>{
+    if(!await dialog.evaluate(el=>el.open))await root.locator('.origin-message-trigger').click();
+    await dialog.getByRole('button',{name:/^自分宛てメッセージ/}).first().click();
+    await source.locator('.om-message-body').click({button:'right'});
+    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
+    await dialog.getByRole('button',{name:kind==='tasks'?'タスクを作成':'予定を作成',exact:true}).click();
+    const form=root.locator('#editForm[data-kind="'+kind+'"]');await expect(form.locator('[name=title]')).toHaveValue(sourceTitle);return form;
+   };
+   const rows=async collection=>Object.values((await db.ref(room+'/'+collection).get()).val()??{}).filter(row=>row.title===sourceTitle);
+   const count=(collection,n)=>expect.poll(async()=>(await rows(collection)).length,{timeout:15000}).toBe(n);
+   const links=async type=>(await db.ref('messagingV1/'+roomId+'/recordLinks/'+type).get()).val()??{};
+   const assertLinked=async(type,collection)=>{
+    const stored=await links(type);assert.deepEqual(Object.keys(stored).sort(),(await rows(collection)).map(row=>row.id).sort());
+    for(const row of Object.values(stored))assert.deepEqual({...row,createdAt:Number.isSafeInteger(row.createdAt)},{conversationId:selfId,messageId:sourceId,createdBy:person,createdAt:true});
+   };
+   const prompts=[];let answer=true;page.on('dialog',d=>{prompts.push(d.message());void (answer?d.accept():d.dismiss());});
+   // A plain task, a task with a start date, one schedule and a three-day batch.
+   await startDraft('tasks');await submit.click();await count('tasks',1);await assertLinked('task','tasks');
+   await (await startDraft('tasks')).locator('[name=startDate]').fill(dateAt(0));await submit.click();await count('tasks',2);await assertLinked('task','tasks');
+   const started=(await rows('tasks')).map(row=>row.id);
+   assert.equal(Object.keys((await db.ref(room+'/taskStarts').get()).val()).filter(id=>started.includes(id)).length,1);
+   await startDraft('events');await submit.click();await count('schedules',1);await assertLinked('schedule','schedules');
+   const batch=await startDraft('events');
+   await batch.locator('.origin-batch-options summary').click();await batch.locator('[name=batchEnabled]').check();await batch.locator('[name=batchCount]').fill('3');
+   await batch.getByRole('button',{name:'作成日を確認'}).click();await expect(batch.locator('#originBatchReview')).toContainText('3件の作成日');
+   await submit.click();await count('schedules',4);await assertLinked('schedule','schedules');
+   assert.equal(prompts.some(text=>text.includes('リンク')),false);
+   // The detail opens the source message.
+   if(await dialog.evaluate(el=>el.open))await dialog.getByRole('button',{name:'メッセージを閉じる',exact:true}).click();
+   await root.locator('#desktopNav [data-route=tasks]').click();
+   await root.locator('.origin-task-collection .item-name',{hasText:sourceTitle}).first().click();
+   await root.locator('#sheet .origin-message-link').click();await expect(source).toBeFocused();
+   // The source disappears while the editor is open: nothing is half-saved.
+   await startDraft('tasks');const message='messagingV1/'+roomId+'/messages/'+selfId+'/'+sourceId,stored=(await db.ref(message).get()).val();
+   await db.ref(message).set({id:stored.id,senderId:stored.senderId,createdAt:stored.createdAt,revision:stored.revision+1,deletedAt:Date.now()});
+   answer=false;await submit.click();
+   await expect(root.getByText('元メッセージへのリンクを付けられないため、保存を中止しました。',{exact:false}).first()).toBeVisible();
+   assert.ok(prompts.at(-1).includes('リンクなしで保存しますか'));assert.equal((await rows('tasks')).length,2);
+   await expect(root.locator('#editForm [name=title]')).toHaveValue(sourceTitle);
+   answer=true;await submit.click();await count('tasks',3);
+   await expect(root.getByText('元メッセージへのリンクは付けずに保存しました。',{exact:false}).first()).toBeVisible();
+   assert.equal(Object.keys(await links('task')).length,2);
+   // Losing board approval ends messaging together with the board.
+   await db.ref(access+'/'+uid+'/approved').set(false);
+   await expect(page.locator('dialog.origin-message-host')).toHaveCount(0,{timeout:15000});
+   await expect(page.locator('.origin-message-trigger')).toHaveCount(0);
+   assert.deepEqual(unexpected,[]);
+   console.log('Records and their source links are saved together from visible messaging controls');
+   return;
+  }
   if(personalOnly){
    const ownRead=async()=>(await db.ref(own).get()).val()??{};
    const ownFlow=async()=>(await ownRead()).workflowV1??{};
@@ -550,7 +647,7 @@ async function runWorkflowIntegration({deletionOnly=false,modeOnly=false,depende
   console.log('Origin visible creation and reciprocal removal verified; recurrence records unchanged');
  }finally{
   await browser?.close();await server?.close();
-  if(seeded)await db.ref().update({[access]:null,[room]:null,[privatePath]:null});
+  if(seeded)await db.ref().update({[access]:null,[room]:null,[privatePath]:null,...(messageLinkOnly?Object.fromEntries(messagingRoots.map(key=>[key,null])):{})});
   if(created)await auth.deleteUser(uid);
   await rulesEnv?.cleanup();
   await deleteApp(app);
@@ -574,3 +671,4 @@ test('formal duplicate scoped authority allows visible series deletion with an u
 test('formal duplicate scoped authority allows visible mode changes with an unrelated merge present',{timeout:180000},()=>runWorkflowIntegration({modeOnly:true,dependencyScoped:true,duplicateScoped:true}));
 // Viewer role: UID-owned records only; shared records and other users stay byte-identical.
 test('formal personal settings persist through visible Classic and Origin controls for a viewer',{timeout:180000},()=>runWorkflowIntegration({personalOnly:true}));
+test('formal message link saves a record and its source together from visible Origin controls',{timeout:180000},()=>runWorkflowIntegration({messageLinkOnly:true}));

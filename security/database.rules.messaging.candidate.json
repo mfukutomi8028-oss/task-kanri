@@ -146,10 +146,6 @@
               ".write": false
             }
           }
-        },
-        "recordOrigins": {
-          ".read": false,
-          ".write": false
         }
       }
     },

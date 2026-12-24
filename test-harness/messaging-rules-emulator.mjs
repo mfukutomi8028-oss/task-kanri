@@ -178,18 +178,17 @@ try {
       await set(path(admin,access+'/uidC'),binding('uidC',third));
       await set(path(admin,'rooms/'+room+'/tasks'),{'task-1':{title:'Synthetic task'},'task-2':{title:'Synthetic task 2'},'task-3':{title:'Synthetic task 3'}});
       await set(path(admin,'rooms/'+room+'/schedules'),{'s1':{title:'Synthetic schedule'},'s2':{title:'Synthetic schedule 2'}});
-      // Links as the server writes them.
+      // Links as formal login saves them.
       await set(path(admin,taskLink),{conversationId:personalGroup,messageId:msg(3),createdBy:p,createdAt:2300});
       await set(path(admin,links+'/schedule/s1'),{conversationId:personalGroup,messageId:msg(5),createdBy:p,createdAt:2300});
       await set(path(admin,links+'/schedule/s2'),{conversationId:personalGroup,messageId:msg(5),createdBy:other,createdAt:2300});
-      await set(path(admin,root+'/recordOrigins/'+p+'/q_'+'1'.repeat(32)),{conversationId:personalGroup,messageId:msg(5),recordType:'task',createdAt:1,expiresAt:2,ids:['-AAAAAAAAAAAAAAAAAAA']});
     });
     const outsider=env.authenticatedContext('uidC'),secondDevice=env.authenticatedContext('uidA2');
     assert.deepEqual(await transport(member).readLink(actor,task('task-2')),{status:'missing'});
     assert.deepEqual(await transport(member).readLink(actor,task('task-1')),{status:'ok',conversationId:personalGroup,messageId:msg(3)});
     // Another authorized member (not the creator) can use the shared link.
     assert.deepEqual(await transport(nonmember).readLink({roomId:room,personId:other},task('task-1')),{status:'ok',conversationId:personalGroup,messageId:msg(3)});
-    // No browser can create, rewrite or delete a link, even a fully valid one for
+    // Before formal login no browser can create, rewrite or delete a link, even a fully valid one for
     // an existing record: an approved member cannot attach a message to an
     // unrelated existing business record.
     for(const ctx of [member,nonmember,secondDevice,outsider,unapproved,anon]){
@@ -200,12 +199,6 @@ try {
       await deny(set(path(ctx,links+'/task/-AAAAAAAAAAAAAAAAAAB'),link(5)));
     }
     await deny(set(path(nonmember,links+'/schedule/s3'),link(5,other)));
-    // Reservations are server-only state.
-    for(const ctx of [member,nonmember,outsider,anon]){
-      await deny(get(path(ctx,root+'/recordOrigins')));
-      await deny(get(path(ctx,root+'/recordOrigins/'+p)));
-      await deny(set(path(ctx,root+'/recordOrigins/'+p+'/q_'+'2'.repeat(32)),{recordType:'task'}));
-    }
     // Unapproved, unknown, anonymous and non-member readers learn nothing.
     assert.deepEqual(await transport(outsider).readLink({roomId:room,personId:third},task('task-1')),{status:'forbidden'});
     for(const ctx of [anon,unknown,unapproved,outsider])await deny(get(path(ctx,taskLink)));

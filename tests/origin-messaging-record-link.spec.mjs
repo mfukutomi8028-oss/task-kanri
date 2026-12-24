@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
 // Product-screen flows for record links. Synthetic data only. The fake backend
-// mirrors the reviewed server and Rules outcomes (checked separately with the
-// real Firebase SDK in the emulator): browsers cannot write links; the server
-// issues fresh record ids for one visible source message and links only those;
+// mirrors the reviewed Rules outcomes (checked separately with the real Firebase
+// SDK in the emulator). Links are saved only by formal login, so this screen
+// suite seeds them and covers reading; saving a record with its link is proven
+// in test-harness/native-login-workflow-browser-v1.test.mjs. Here
 // links are readable only by an approved device whose person is a current
 // member, after join, while the message exists.
 const room='origin-messaging-display-test',endpoint='https://abcdefghijklmnopqrst.supabase.co/functions/v1/workboard-messaging';
@@ -37,16 +38,16 @@ async function boot(page,{user='Synthetic Startup',reload=false,width=1366,heigh
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
 }
 // Installs the synthetic messaging backend for one person. Server state (links,
-// reservations, deletion) lives in localStorage so it survives reloads and is
+// deletion) lives in localStorage so it survives reloads and is
 // shared by tabs, like a real database.
-async function install(page,{personId=pA,member=true,approved=true,connected=true,unknownFirstCreate=false}={}){
-  await page.evaluate(({personId,member,approved,connected,unknownFirstCreate,group,sourceId,SERVER,pA,pB,endpoint})=>{
+async function install(page,{personId=pA,member=true,approved=true,connected=true}={}){
+  await page.evaluate(({personId,member,approved,connected,group,sourceId,SERVER,pA,pB,endpoint})=>{
     const base=window.WorkBoardPaletteBridge,roomId=base.readSnapshot().roomId,uid='synthetic-'+personId.slice(2,8);
     const name=base.readSnapshot().currentUser;
     const server=()=>JSON.parse(localStorage.getItem(SERVER)||'{"deleted":false}');
-    // Each link and reservation has its own key: tabs see localStorage changes
+    // Each link has its own key: tabs see localStorage changes
     // asynchronously, so a shared read-modify-write blob would lose updates.
-    const LINK=SERVER+'|link|',ORIGIN_KEY=SERVER+'|origin|';
+    const LINK=SERVER+'|link|';
     const entries=prefix=>Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith(prefix)).map(k=>[k.slice(prefix.length),JSON.parse(localStorage.getItem(k))]));
     const readLink=path=>JSON.parse(localStorage.getItem(LINK+path)||'null');
     const save=value=>localStorage.setItem(SERVER,JSON.stringify(value));
@@ -54,22 +55,20 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
     const newers=Array.from({length:120},(_,i)=>({...message,id:'msg_'+pA+'_q_'+i.toString(16).padStart(32,'c'),createdAt:3000+i,body:'Newer synthetic note '+i}));
     const all=()=>[server().deleted?{id:message.id,senderId:pA,createdAt:2000,revision:2,deletedAt:4000}:message,...newers];
     const denied=()=>Object.assign(Error('PERMISSION_DENIED: synthetic'),{code:'PERMISSION_DENIED'});
-    let state={connected,approved,member,failReserve:false};
+    let state={connected,approved,member};
     const watchers=new Map();
     const notify=(path,value)=>{for(const fn of watchers.get(path)??[])fn({val:()=>value});};
     const binding=()=>({uid,roomId,personId,displayName:name,approved:state.approved,active:true});
-    const t=window.__businessTest={base,personId,reads:[],reserves:[],dispatched:[],clientWrites:[],history:[],connections:0,
+    const t=window.__businessTest={base,personId,reads:[],dispatched:[],clientWrites:[],history:[],connections:0,
       setConnected(v){state.connected=v;notify('.info/connected',v);},
       revoke(){state.approved=false;notify('messagingAccessV1/'+roomId+'/'+uid,binding());},
       leave(){state.member=false;},
-      failReserve(v){state.failReserve=v;},
+      seedLink(path){localStorage.setItem(LINK+path,JSON.stringify({conversationId:group,messageId:sourceId,createdBy:personId,createdAt:5000}));},
       deleteSource(){const s=server();s.deleted=true;save(s);},
-      links:()=>entries(LINK),origins:()=>entries(ORIGIN_KEY)};
+      links:()=>entries(LINK)};
     const linkReadable=()=>state.member&&!server().deleted;
-    const firstCreate={pending:unknownFirstCreate};
     window.WorkBoardPaletteBridge={...base,readSnapshot:()=>({...base.readSnapshot(),connectionMode:'remote-online'}),subscribe:fn=>base.subscribe(s=>fn({...s,connectionMode:'remote-online'})),
-      // Optionally lose the first create's response after the record was saved.
-      async dispatch(command){t.dispatched.push(Object.keys(command));const result=await base.dispatch(command);if(firstCreate.pending&&command.type==='task.create'&&result?.ok){firstCreate.pending=false;return {ok:false,error:'transaction-aborted-or-invariant-failure'};}return result;},
+      async dispatch(command){t.dispatched.push(Object.keys(command));return base.dispatch(command);},
       async getMessagingConnection(){
         t.connections++;
         const read=path=>{
@@ -82,22 +81,20 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
           if(path.endsWith('/'+message.id))return all()[0];
           return null;
         };
-        // Mirrors the Rules: no browser write to links or reservations is allowed.
-        const refuse=path=>{t.clientWrites.push(path);if(path.includes('/recordLinks')||path.includes('/recordOrigins'))throw denied();throw Error('Unexpected write');};
+        // Mirrors the Rules before formal login: no browser write to links is allowed.
+        const refuse=path=>{t.clientWrites.push(path);if(path.includes('/recordLinks'))throw denied();throw Error('Unexpected write');};
         const sdk={db:{},ref:(_,path)=>path,
           get:async path=>{const value=read(path);return {val:()=>value};},
           onValue(path,fn){const set=watchers.get(path)??new Set();watchers.set(path,set);set.add(fn);queueMicrotask(()=>{if(set.has(fn))fn({val:()=>read(path)});});return ()=>set.delete(fn);},
           async set(path){refuse(path);},update(path){refuse(path);},
           runTransaction(_p,update){return Promise.resolve({committed:true,snapshot:{val:()=>update(null)}});},serverTimestamp:()=>({'.sv':'timestamp'})};
-        const user={uid,getIdToken:async()=>'synthetic-id-token'};
+        const user={uid,isAnonymous:false,getIdToken:async()=>'synthetic-id-token'};
         return {app:{},sdk,authSdk:{getAuth:()=>({currentUser:user,authStateReady:async()=>{}}),signInAnonymously(){throw Error('Unexpected sign-in');},onAuthStateChanged(_a,fn){queueMicrotask(fn);return ()=>{};}}};
       }};
     const realFetch=window.fetch;
     const cursorOf=m=>({id:m.id,createdAt:m.createdAt});
     const before=(m,c)=>!c||m.createdAt<c.createdAt||m.createdAt===c.createdAt&&m.id<c.id;
     const after=(m,c)=>m.createdAt>c.createdAt||m.createdAt===c.createdAt&&m.id>c.id;
-    const chars='-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
-    const issue=()=>'-'+Array.from(crypto.getRandomValues(new Uint8Array(19)),b=>chars[b%64]).join('');
     const reply=(value,status=200)=>Promise.resolve(Response.json(value,{status}));
     window.fetch=(url,options)=>{
       if(url!==endpoint)return realFetch.call(window,url,options);
@@ -106,19 +103,6 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
       if(action==='people')return reply({...scope,people:[{personId:pA,displayName:'Synthetic A'},{personId:pB,displayName:'Synthetic B'}].filter((p,i,list)=>list.findIndex(x=>x.personId===p.personId)===i)});
       if(action==='directory')return reply({...scope,conversations:state.member?[{id:group,kind:'group',title:'検証グループ',status:'active',role:'member',memberCount:2,joinedAt:1000,revision:1,controlUpdatedAt:1000}]:[],invites:[],hasMore:false,nextCursor:null});
       if(action==='unread')return reply({...scope,conversationId:payload.conversationId,joinedAt:1000,unread:0,complete:true,muted:false,latestIncoming:null});
-      if(action==='recordReserve'){
-        t.reserves.push(payload);
-        if(state.failReserve)return reply({status:'unavailable'},503);
-        const source=all().find(m=>m.id===payload.messageId);
-        if(!state.member||!source||source.deletedAt||payload.conversationId!==group||Object.keys(payload).some(k=>!['roomId','conversationId','messageId','requestId','recordType','count'].includes(k)))return reply({status:'forbidden'},403);
-        const originKey=ORIGIN_KEY+personId+'|'+payload.requestId;
-        const known=JSON.parse(localStorage.getItem(originKey)||'null');
-        if(known)return known.messageId===payload.messageId&&known.recordType===payload.recordType&&known.ids.length===payload.count?reply({status:'ok',requestId:payload.requestId,recordType:payload.recordType,ids:known.ids}):reply({status:'conflict'},409);
-        const ids=Array.from({length:payload.count},issue);
-        for(const id of ids)localStorage.setItem(LINK+'messagingV1/'+roomId+'/recordLinks/'+payload.recordType+'/'+id,JSON.stringify({conversationId:group,messageId:payload.messageId,createdBy:personId,createdAt:5000}));
-        localStorage.setItem(originKey,JSON.stringify({messageId:payload.messageId,recordType:payload.recordType,ids}));
-        return reply({status:'ok',requestId:payload.requestId,recordType:payload.recordType,ids});
-      }
       if(action==='history'){
         t.history.push(payload);
         if(!state.member)return reply({status:'forbidden'},403);
@@ -139,7 +123,7 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
       }
       return Promise.reject(Error('Unexpected synthetic action '+action));
     };
-  },{personId,member,approved,connected,unknownFirstCreate,group,sourceId,SERVER,pA,pB,endpoint});
+  },{personId,member,approved,connected,group,sourceId,SERVER,pA,pB,endpoint});
   await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
 }
 const ui=page=>{const root=page.locator('#modernOriginRoot');return {root,trigger:root.locator('.origin-message-trigger'),dialog:root.locator('dialog.origin-message-host')};};
@@ -166,8 +150,9 @@ async function openSource(page){
   }
   return dialog.locator('.om-message[data-message-id="'+sourceId+'"]');
 }
-// Creates a task from the source message through the real messaging screen.
-async function createTaskFromMessage(page,{prepare,submit=true}={}){
+// Creates a task from the source message through the real messaging screen,
+// then seeds the link that formal login would have saved with it.
+async function createTaskFromMessage(page,{linked=true}={}){
   const {root,dialog}=ui(page);
   const msg=await openSource(page);
   await msg.locator('.om-message-body').click({button:'right'});
@@ -175,25 +160,20 @@ async function createTaskFromMessage(page,{prepare,submit=true}={}){
   await dialog.getByRole('button',{name:'タスクを作成',exact:true}).click();
   const form=root.locator('#editForm[data-kind="tasks"]');
   await expect(form.locator('[name=title]')).toHaveValue(TITLE);
-  await prepare?.(form);
-  if(submit)await root.locator('#sheet button[form=editForm]').click();
-  return form;
+  await root.locator('#sheet button[form=editForm]').click();
+  await expect.poll(()=>taskIds(page)).toHaveLength(1);
+  if(linked)await page.evaluate(path=>window.__businessTest.seedLink(path),linkPath('task',(await taskIds(page))[0]));
 }
 const taskIds=page=>page.evaluate(title=>window.__businessTest.base.readSnapshot().tasks.filter(t=>t.title===title).map(t=>t.id),TITLE);
 const linkPath=(type,id)=>'messagingV1/'+room+'/recordLinks/'+type+'/'+id;
 const linkKeys=page=>page.evaluate(()=>Object.keys(window.__businessTest.links()).sort());
 
-test('normal launch: a created task carries a server-issued link; the detail checks it only on request and opens the message in a window',async({page})=>{
+test('normal launch: the detail of a linked task checks it only on request and opens the message in a window',async({page})=>{
   test.setTimeout(120000);
   await boot(page);await install(page);
   await createTaskFromMessage(page);
   await expect.poll(()=>taskIds(page)).toHaveLength(1);
   const [taskId]=await taskIds(page);
-  // The record was saved under the id the server issued, which already carries the link.
-  const reserves=await page.evaluate(()=>window.__businessTest.reserves);
-  expect(reserves).toHaveLength(1);
-  expect(Object.keys(reserves[0]).sort()).toEqual(['conversationId','count','messageId','recordType','requestId','roomId']);
-  expect(reserves[0]).toMatchObject({recordType:'task',count:1,messageId:sourceId});
   expect(await linkKeys(page)).toEqual([linkPath('task',taskId)]);
   expect(JSON.stringify(await page.evaluate(()=>window.__businessTest.links()))).not.toContain('Review summary');
   expect(await page.evaluate(()=>window.__businessTest.clientWrites)).toEqual([]);
@@ -315,117 +295,6 @@ test('leaving hides the link, rejoining restores it, deleting the source hides i
   expect(await taskIds(page)).toHaveLength(1);
 });
 
-test('an unknown save result is retried with the same issued id: one task, one link',async({page})=>{
-  test.setTimeout(120000);
-  await boot(page);await install(page,{unknownFirstCreate:true});
-  const {root}=ui(page);
-  await createTaskFromMessage(page);
-  await expect(root.getByText('保存できませんでした。入力内容は保持されています。').first()).toBeVisible();
-  await expect.poll(()=>taskIds(page)).toHaveLength(1);
-  // The person saves again from the kept input.
-  await root.locator('#sheet button[form=editForm]').click();
-  await expect(root.locator('#editForm')).toHaveCount(0);
-  expect(await taskIds(page)).toHaveLength(1);
-  const reserves=await page.evaluate(()=>window.__businessTest.reserves);
-  expect(reserves).toHaveLength(2);expect(reserves[1].requestId).toBe(reserves[0].requestId);
-  const [taskId]=await taskIds(page);
-  expect(await linkKeys(page)).toEqual([linkPath('task',taskId)]);
-});
-
-test('when no link can be reserved the person keeps the input or saves without a link; a later save links normally',async({page})=>{
-  test.setTimeout(120000);
-  await boot(page);await install(page);
-  const {root}=ui(page);
-  await page.evaluate(()=>window.__businessTest.failReserve(true));
-  const answers=['dismiss','accept'],seen=[];
-  page.on('dialog',dialog=>{seen.push(dialog.message());void (answers.shift()==='accept'?dialog.accept():dialog.dismiss());});
-  await createTaskFromMessage(page);
-  await expect(root.getByText('元メッセージへのリンクを付けられないため、保存を中止しました。',{exact:false}).first()).toBeVisible();
-  expect(await taskIds(page)).toHaveLength(0);
-  expect(seen[0]).toContain('リンクなしで保存しますか');
-  // Connection restored: saving again from the kept input attaches the link.
-  await page.evaluate(()=>window.__businessTest.failReserve(false));
-  await root.locator('#sheet button[form=editForm]').click();
-  await expect.poll(()=>taskIds(page)).toHaveLength(1);
-  const [taskId]=await taskIds(page);
-  expect(await linkKeys(page)).toEqual([linkPath('task',taskId)]);
-  // Choosing to save without a link stores the record and says so.
-  await page.evaluate(()=>window.__businessTest.failReserve(true));
-  await createTaskFromMessage(page);
-  await expect(root.getByText('元メッセージへのリンクは付けずに保存しました。',{exact:false}).first()).toBeVisible();
-  await expect.poll(()=>taskIds(page)).toHaveLength(2);
-  expect(await linkKeys(page)).toEqual([linkPath('task',taskId)]);
-});
-
-test('a start-date save failure after the task body keeps the link without duplicating the task',async({page})=>{
-  test.setTimeout(120000);
-  await boot(page);await install(page);
-  await page.evaluate(()=>{const starts=window.WorkBoardOriginStartBridge;let failed=false;window.WorkBoardOriginStartBridge={...starts,async save(value){if(!failed){failed=true;return {ok:false,error:'network'};}return starts.save(value);}};});
-  await createTaskFromMessage(page,{prepare:async form=>{await form.locator('[name=startDate]').fill('2026-12-01');}});
-  const {root}=ui(page);
-  await expect(root.getByText('開始日を保存できませんでした',{exact:false})).toBeVisible();
-  await expect.poll(()=>taskIds(page)).toHaveLength(1);
-  const [taskId]=await taskIds(page);
-  expect(await linkKeys(page)).toEqual([linkPath('task',taskId)]);
-  // Retrying the start date updates the same task; no second task, reservation or link.
-  await root.locator('#sheet button[form=editForm]').click();
-  await expect.poll(()=>page.evaluate(()=>{const id=window.__businessTest.base.readSnapshot().tasks.find(t=>t.title==='Synthetic task from a message')?.id;return window.WorkBoardOriginStartBridge.readSnapshot()?.[id]?.date||'';})).toBe('2026-12-01');
-  expect(await taskIds(page)).toHaveLength(1);
-  expect(await page.evaluate(()=>window.__businessTest.reserves.length)).toBe(1);
-  expect(await linkKeys(page)).toEqual([linkPath('task',taskId)]);
-});
-
-test('single and multi-day schedules created from a message each get their own link',async({page})=>{
-  test.setTimeout(120000);
-  await boot(page);await install(page);
-  // The batch overlaps the single schedule; the person confirms the overlap.
-  const confirmations=[];page.on('dialog',dialog=>{confirmations.push(dialog.message());void dialog.accept();});
-  const {root,dialog}=ui(page);
-  const createSchedule=async batch=>{
-    const msg=await openSource(page);
-    await msg.locator('.om-message-body').click({button:'right'});
-    await page.getByRole('group',{name:'メッセージの操作',exact:true}).getByRole('button',{name:'その他',exact:true}).click();
-    await dialog.getByRole('button',{name:'予定を作成',exact:true}).click();
-    const form=root.locator('#editForm[data-kind="events"]');
-    await expect(form.locator('[name=title]')).toHaveValue(TITLE);
-    if(batch){
-      await form.locator('.origin-batch-options summary').click();
-      await form.locator('[name=batchEnabled]').check();
-      await form.locator('[name=batchCount]').fill(String(batch));
-      await form.getByRole('button',{name:'作成日を確認'}).click();
-      await expect(form.locator('#originBatchReview')).toContainText(batch+'件の作成日');
-    }
-    await root.locator('#sheet button[form=editForm]').click();
-  };
-  const scheduleIds=()=>page.evaluate(title=>window.__businessTest.base.readSnapshot().schedules.filter(s=>s.title===title).map(s=>s.id).sort(),TITLE);
-  await createSchedule(0);
-  await expect.poll(scheduleIds).toHaveLength(1);
-  await createSchedule(3);
-  await expect.poll(scheduleIds).toHaveLength(4);
-  const ids=await scheduleIds();
-  expect(await linkKeys(page)).toEqual(ids.map(id=>linkPath('schedule',id)).sort());
-  expect((await page.evaluate(()=>window.__businessTest.reserves)).map(r=>[r.recordType,r.count])).toEqual([['schedule',1],['schedule',3]]);
-});
-
-test('two tabs create from the same message at the same time without sharing or losing anything; old browser pending entries are removed',async({page,context})=>{
-  test.setTimeout(150000);
-  await boot(page);
-  await page.evaluate(p=>localStorage.setItem('wb-messaging-pending-links-v1|origin-messaging-display-test|'+p,'{"task/t1":{"conversationId":"x","messageId":"y"}}'),pA);
-  await install(page);
-  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('wb-messaging-pending-links-v1|')).length)).toBe(0);
-  const second=await context.newPage();
-  await boot(second);await install(second);
-  // Each tab opens its own editor from the same message, then both save at once.
-  for(const tab of [page,second]){await tab.bringToFront();await createTaskFromMessage(tab,{submit:false});}
-  await Promise.all([page,second].map(tab=>ui(tab).root.locator('#sheet button[form=editForm]').click()));
-  await expect.poll(async()=>(await page.evaluate(title=>window.__businessTest.base.readSnapshot().tasks.filter(t=>t.title===title).length,TITLE))+(await second.evaluate(title=>window.__businessTest.base.readSnapshot().tasks.filter(t=>t.title===title).length,TITLE))).toBe(2);
-  const reserves=[...await page.evaluate(()=>window.__businessTest.reserves),...await second.evaluate(()=>window.__businessTest.reserves)];
-  expect(new Set(reserves.map(r=>r.requestId)).size).toBe(2);
-  const links=await linkKeys(page);
-  expect(links).toHaveLength(2);
-  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('wb-messaging-pending-links-v1|')))).toEqual([]);
-});
-
 for(const width of [320,390]){
   test('phone width '+width+'px: the source opens in a window with the gap and no horizontal scroll',async({page})=>{
     test.setTimeout(120000);
@@ -449,13 +318,12 @@ for(const width of [320,390]){
   });
 }
 
-test('first release (links deferred): creating from a message is an ordinary create with no reservation, prompt, notice or link button',async({page})=>{
+test('first release (links deferred): creating from a message is an ordinary create with no prompt, notice or link button',async({page})=>{
   test.setTimeout(120000);
   await boot(page,{recordLinks:false});await install(page);
   const {root,dialog}=ui(page);
   const prompts=[];page.on('dialog',d=>{prompts.push(d.message());void d.accept();});
-  await createTaskFromMessage(page);
-  await expect.poll(()=>taskIds(page)).toHaveLength(1);
+  await createTaskFromMessage(page,{linked:false});
   await expect(root.getByText('元メッセージへのリンク',{exact:false})).toHaveCount(0);
   // A single schedule and a three-day batch from the same message.
   const createSchedule=async batch=>{
@@ -477,12 +345,11 @@ test('first release (links deferred): creating from a message is an ordinary cre
   const scheduleCount=()=>page.evaluate(title=>window.__businessTest.base.readSnapshot().schedules.filter(s=>s.title===title).length,TITLE);
   await createSchedule(0);await expect.poll(scheduleCount).toBe(1);
   await createSchedule(3);await expect.poll(scheduleCount).toBe(4);
-  expect(await page.evaluate(()=>window.__businessTest.reserves.length)).toBe(0);
   expect(await linkKeys(page)).toEqual([]);
-  // The board never receives a reservation callback.
+  // The board never receives the source of the message.
   const dispatched=await page.evaluate(()=>window.__businessTest.dispatched);
   expect(dispatched.length).toBeGreaterThanOrEqual(3);
-  expect(dispatched.some(keys=>keys.includes('reserveRecordIds'))).toBe(false);
+  expect(dispatched.some(keys=>keys.includes('readMessageSource'))).toBe(false);
   // Only the board's own overlap confirmation may appear, never a link prompt.
   expect(prompts.some(m=>m.includes('リンク'))).toBe(false);
   // No "check the source message" button on the created task's detail.

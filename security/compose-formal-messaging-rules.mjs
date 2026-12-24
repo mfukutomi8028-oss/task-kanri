@@ -45,6 +45,23 @@ const claim=(on,off)=>'auth.token.'+on+' === true && auth.token.'+off+' !== true
 // section; the Admin SDK override does not. So no browser can use this branch.
 const server='auth != null && auth.token.firebase == null && ('+claim('workboardMessageMutationV1','workboardConversationMutationV1')+' || '+claim('workboardConversationMutationV1','workboardMessageMutationV1')+')';
 const stopPrefix="root.child('messagingControlV1').child('enabled').val() === true && ";
+// A record link is created only in the same atomic update as its new record, by
+// the person creating it, from a message that they can see at that moment. It is
+// immutable afterwards. Before formal login, no browser may write links at all.
+const linkWrite=(()=>{
+ const target=path=>"root.child('messagingV1').child($roomId)."+path;
+ const conversation="newData.child('conversationId').val()",control=target("child('control').child("+conversation+')'),member=control+".child('members').child("+person+')';
+ const message=target("child('messages').child("+conversation+").child(newData.child('messageId').val())");
+ const created=(type,collection)=>{
+  const row='newData'+'.parent()'.repeat(5)+".child('rooms').child($roomId).child('"+collection+"').child($recordId)";
+  return "($type === '"+type+"' && !root.child('rooms').child($roomId).child('"+collection+"').child($recordId).exists() && "+value(row,'id')+' === $recordId && '+value(row,'createdBy')+' === '+name+')';
+ };
+ return ['!data.exists()',"newData.child('createdBy').val() === "+person,"newData.child('createdAt').val() === now",
+  conversation+'.matches(/^(self|dm|group)_[0-9a-z_]+$/)',"newData.child('messageId').val().matches(/^msg_[0-9a-z_]+$/)",
+  value(control,'status')+" === 'active'",value(member,'active')+' === true',field(member,'joinedAt')+'.isNumber()',
+  value(message,'createdAt')+' > '+value(member,'joinedAt'),'!'+field(message,'deletedAt')+'.exists()',
+  '('+created('task','tasks')+' || '+created('schedule','schedules')+')'].join(' && ');
+})();
 const denied=v=>v===false||v==='false';
 function roots(input,keys){
  if(!exact(input,['rules'])||!exact(input.rules,keys)||input.rules['.read']!==false||input.rules['.write']!==false)throw Error('Unexpected candidate root; review required');
@@ -72,6 +89,10 @@ export function composeFormalMessagingRules(native,messaging){
   }
  }
  for(const key of messagingKeys)walk(result.rules[key],key);
+ const link=result.rules.messagingV1?.$roomId?.recordLinks?.$type?.$recordId;
+ if(!exact(link,['.read','.write'])||link['.write']!==false)throw Error('Unexpected record link boundary');
+ link['.write']=stopPrefix+active+' && '+linkWrite;
+ link.$other={'.validate':"$other === 'conversationId' || $other === 'messageId' || $other === 'createdBy' || $other === 'createdAt'"};
  if(seen.size!==reviewed.size)throw Error('Reviewed messaging grant missing; review required');
  return result;
 }

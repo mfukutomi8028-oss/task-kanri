@@ -117,8 +117,8 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
   function dispose(){if(disposed)return;close(false,true);draftOwner.clear();disposed=true;window.removeEventListener('workboard:account-retired',dispose);window.removeEventListener('beforeunload',beforeUnload);stop?.();trigger.remove();dialog.remove();link.remove();style.remove();}
   window.addEventListener('workboard:account-retired',dispose,{once:true});
   return Object.freeze({open,close,resume,sync,dispose,
-    // Server-issued ids for a create-from-message draft (links already attached).
-    reserveRecordIds:request=>launcher.getHandle()?.reserveRecordIds?.(request)??Promise.resolve({status:'none'}),
+    // The message that the open create-from-message draft was started from.
+    readRecordSource:request=>launcher.getHandle()?.readRecordSource?.(request)??{status:'none'},
     finishRecordDraft:()=>launcher.getHandle()?.finishRecordDraft?.(),
     // Opens messaging only on this explicit request. The dialog itself shows
     // approval or offline state; nothing about the link is read before binding.

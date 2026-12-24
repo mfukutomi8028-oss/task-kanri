@@ -23,7 +23,6 @@ const safely=fn=>{try{fn?.();}catch(_){/* Release other resources even if one di
 const validUid=v=>typeof v==='string'&&v.length>=1&&v.length<=128&&!/[.#$/\[\]\u0000-\u001f\u007f]/.test(v);
 const validLabel=v=>typeof v==='string'&&v.length>=1&&v.length<=64&&v===v.trim()&&!/[\u0000-\u001f\u007f]/.test(v);
 
-const newRequestId=()=>'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,initiallyOpen=true,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
   if(!root||!sdk?.db||['ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof sdk[k]!=='function')||['getUid','getToken','observeAuth'].some(k=>typeof auth?.[k]!=='function')||['readSnapshot','readMemos','canReadRecord','openRecord','restoreConversation','subscribe'].some(k=>typeof board?.[k]!=='function')||[onClose,onSummary,onNotification,onIdentityInvalidated].some(fn=>typeof fn!=='function'))throw new TypeError('Cloud messaging host adapters required');
   const stops=[];let disposed=false,online=false,control=null,lastContext=null,store=null,view=null,resolver=null,returnScope=null,stopStore=null;
@@ -129,7 +128,7 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       async canRead(target,scope){if(!currentConversation(scope))return false;if(target.kind==='message')return isMessageId(target.messageId);return await board.canReadRecord(target.ref,scope)===true&&currentConversation(scope);},
       async readMessage({roomId,conversationId,messageId}){const actor=session.getSnapshot(),scope={...actor,roomId,conversationId};if(!currentConversation(scope)||!isMessageId(messageId))return null;const value=await read('messagingV1/'+roomId+'/messages/'+conversationId+'/'+messageId);return scopeActor(scope)===actor&&currentConversation(scope)?value:null;},
       openRecord:(ref,scope)=>openFromConversation(scope,()=>board.openRecord(ref,scope)),
-      ...(typeof board.openBusinessDraft==='function'?{openBusinessDraft:(draft,scope)=>{draftSource=draft?.source?.roomId===scope.roomId&&draft.source.conversationId===scope.conversationId&&isMessageId(draft.source.messageId)?{roomId:scope.roomId,personId:scope.personId,conversationId:draft.source.conversationId,messageId:draft.source.messageId,requests:new Map()}:null;return openFromConversation(scope,()=>board.openBusinessDraft(draft,scope));}}:{}),
+      ...(typeof board.openBusinessDraft==='function'?{openBusinessDraft:(draft,scope)=>{draftSource=draft?.source?.roomId===scope.roomId&&draft.source.conversationId===scope.conversationId&&isMessageId(draft.source.messageId)?{roomId:scope.roomId,personId:scope.personId,conversationId:draft.source.conversationId,messageId:draft.source.messageId}:null;return openFromConversation(scope,()=>board.openBusinessDraft(draft,scope));}}:{}),
       async restoreConversation(location,scope){if(!currentConversation(scope)||await board.restoreConversation(location,scope)!==true||!currentConversation(scope))return false;return view?.restoreLocation(location)??false;}
     });
     function readBusinessData(){const actor=session.getSnapshot(),snapshot=board.readSnapshot();return !disposed&&actor.status==='bound'&&snapshot?.roomId===actor.roomId&&snapshot.connectionMode==='remote-online'?{...snapshot,memos:board.readMemos()}:{roomId:null,tasks:[],schedules:[],memos:[]};}
@@ -175,17 +174,12 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       return ()=>{hostListeners.delete(listener);stop();};
     },hideWorkspace,showWorkspace,share:ref=>view?.share(ref)??false,open:id=>view?.open(id)??Promise.resolve(false),
       // Called by the board right before it saves a new record from a message
-      // (after its own checks and confirmations). Returns ids issued by the server
-      // whose links already exist, or a status when no link can be attached.
-      async reserveRecordIds({roomId,type,count}={}){
+      // (after its own checks and confirmations). Rules decide at the write
+      // whether this person may link it; nothing is reserved or sent here.
+      readRecordSource({roomId}={}){
         const source=draftSource;
-        if(!source||source.roomId!==roomId||!['task','schedule'].includes(type)||!Number.isInteger(count)||count<1||count>200)return {status:'none'};
-        const actor=linkActor(source);if(!actor)return {status:'locked'};
-        const key=type+':'+count;let requestId=source.requests.get(key);
-        if(!requestId){requestId=newRequestId();source.requests.set(key,requestId);}
-        const result=await api.reserveRecords({roomId:source.roomId,conversationId:source.conversationId,messageId:source.messageId,requestId,recordType:type,count});
-        if(session.getSnapshot()!==actor)return {status:'locked'};
-        return result.status==='ok'?{status:'ok',ids:result.ids}:{status:result.status};
+        if(!source||source.roomId!==roomId)return {status:'none'};
+        return linkActor(source)?{status:'ok',conversationId:source.conversationId,messageId:source.messageId,personId:source.personId}:{status:'locked'};
       },
       // The draft was saved (or abandoned): later saves are not from this message.
       finishRecordDraft(){draftSource=null;},

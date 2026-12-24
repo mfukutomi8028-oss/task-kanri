@@ -12,8 +12,7 @@ const entry=fileURLToPath(new URL('../security/supabase/workboard-messaging/inde
 const port=18000+Math.floor(Math.random()*1000);
 const scenarios=[
   {name:'disabled',env:{}},
-  {name:'enabled with incomplete configuration',env:{WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_FIREBASE_SERVICE_ACCOUNT_JSON:'{"type":"not-a-service-account"}'}},
-  {name:'record links requested without configuration',env:{WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED:'true'}}
+  {name:'enabled with incomplete configuration',env:{WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_FIREBASE_SERVICE_ACCOUNT_JSON:'{"type":"not-a-service-account"}'}}
 ];
 const clean=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(WORKBOARD_|SUPABASE_|FIREBASE_|GOOGLE_)/.test(k)));
 async function scenario({name,env}){
