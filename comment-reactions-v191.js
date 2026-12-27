@@ -1,4 +1,4 @@
-// Ver.252: task comment interactions. Reaction writes keep expected-base protection, block non-online writes, and retry transient Firebase module failures with a fresh module specifier.
+// Ver.252: task comment interactions. Reaction writes keep expected-base protection, block non-online writes, and use the signed-in board connection.
 (function installCommentInteractionsV215() {
   const REACTIONS = [
     { emoji: "👍", label: "了解・賛同" },
@@ -8,12 +8,9 @@
     { emoji: "🎉", label: "完了・お疲れさま" }
   ];
   const ALLOWED = new Set(REACTIONS.map(item => item.emoji));
-  const FIREBASE_VERSION = "10.12.5";
   const LOCAL_REPLY_PREFIX = "[[wb-reply:";
   const busy = new Set();
   let patchTimer = 0;
-  let firebasePromise = null;
-  let firebaseImportRetry = 0;
   let replyTarget = null;
   let pickerOutsideClickBound = false;
 
@@ -27,8 +24,7 @@
   }
 
   function currentUser() {
-    const select = document.getElementById("currentUserSelect");
-    return String(select?.value || localStorage.getItem("systemTaskUser") || "").normalize("NFKC").replace(/\s+/g, "").slice(0, 12);
+    return String(localStorage.getItem("systemTaskUser") || "").normalize("NFKC").replace(/\s+/g, "").slice(0, 12);
   }
 
   function tasksCacheKey() {
@@ -501,36 +497,10 @@
   }
 
   async function firebase() {
-    if (firebasePromise) return firebasePromise;
-    const importRetry = firebaseImportRetry;
-    const pending = (async () => {
-      if (!window.firebaseConfig) throw new Error("firebase-config-unavailable");
-      const retrySuffix = importRetry > 0 ? `?wb-retry=${importRetry}` : "";
-      let appModule;
-      let databaseModule;
-      try {
-        [appModule, databaseModule] = await Promise.all([
-          import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app.js${retrySuffix}`),
-          import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-database.js${retrySuffix}`)
-        ]);
-      } catch (error) {
-        if (firebaseImportRetry === importRetry) firebaseImportRetry += 1;
-        throw error;
-      }
-      const app = appModule.getApps().length ? appModule.getApp() : appModule.initializeApp(window.firebaseConfig);
-      return {
-        db: databaseModule.getDatabase(app),
-        ref: databaseModule.ref,
-        runTransaction: databaseModule.runTransaction
-      };
-    })();
-    firebasePromise = pending;
-    try {
-      return await pending;
-    } catch (error) {
-      if (firebasePromise === pending) firebasePromise = null;
-      throw error;
-    }
+    const session = await window.WorkBoardSession.ready;
+    if (!session.account) throw new Error("firebase-config-unavailable");
+    const { ref, runTransaction } = session.sdk.database;
+    return { db: session.db, ref, runTransaction };
   }
 
   function showMessage(text, error = false) {
@@ -565,7 +535,7 @@
       const api = await firebase();
       let missing = false;
       let conflict = false;
-      const target = api.ref(api.db, `rooms/${roomId()}/tasks/${taskId}`);
+      const target = api.ref(api.db, `roomsV2/${roomId()}/shared/tasks/${taskId}`);
       const result = await api.runTransaction(target, current => {
         if (!current || !commentRecords(current.comments).length) { missing = true; return; }
         const currentComments = commentRecords(current.comments);
@@ -661,7 +631,7 @@
     if (!user) throw new Error('current-user-missing');
     const api = await firebase();
     let missing = false;
-    const target = api.ref(api.db, `rooms/${roomId()}/tasks/${taskId}`);
+    const target = api.ref(api.db, `roomsV2/${roomId()}/shared/tasks/${taskId}`);
     const replyId = generateReplyId();
     const historyId = `history-${replyId.slice('reply-'.length)}`;
     const replyType = String(type || '作業メモ');

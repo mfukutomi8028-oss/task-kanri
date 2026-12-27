@@ -60,7 +60,7 @@
       throw new Error('共同データへ接続できないため、ユーザーを追加できませんでした。通信状態を確認してください。');
     }
     let duplicate=false;
-    const metaRef=r.ref(r.db,`rooms/${roomId()}/meta`),now=Date.now();
+    const metaRef=r.ref(r.db,`roomsV2/${roomId()}/shared/meta`),now=Date.now();
     const tx=await r.runTransaction(metaRef,current=>{
       const meta=current&&typeof current==='object'?current:{};
       const users=Array.isArray(meta.users)?[...meta.users]:readUsers();
@@ -77,6 +77,9 @@
     if(!Array.isArray(meta.users)||!hasUser(meta.users,name)||String(meta.userColors?.[name]||'').toLowerCase()!==String(color).toLowerCase())throw new Error('保存結果を共同データで確認できませんでした。画面を更新して状態を確認してください。');
     return{ok:true};
   }
+
+  // メンバー承認の画面も、同じ保存処理で担当者を追加する。
+  window.WorkBoardUserRegistration=Object.freeze({add:addRemote});
 
   form.addEventListener('submit',async event=>{
     event.preventDefault();event.stopImmediatePropagation();event.stopPropagation();

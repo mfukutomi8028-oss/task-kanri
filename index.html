@@ -158,11 +158,10 @@
             <p>現在のユーザー</p>
             <strong id="currentUserLabel">未選択</strong>
           </div>
-          <button class="tiny-icon-button" id="manageUsers" type="button" title="ユーザー管理">＋</button>
+          <button class="tiny-icon-button" id="manageUsers" type="button" title="担当者の管理">＋</button>
         </div>
 
-        <label class="side-label" for="currentUserSelect">担当者</label>
-        <select id="currentUserSelect"></select>
+        <div id="accountPanel" class="account-panel" hidden></div>
 
         <label class="side-label" for="roomNameInput">共有ルーム名</label>
         <input id="roomNameInput" type="text" maxlength="30" placeholder="例：システム課" />
@@ -269,20 +268,6 @@
       </div>
     </aside>
   </div>
-
-  <dialog id="userDialog" class="dialog small-dialog">
-    <form id="userForm" method="dialog">
-      <p class="eyebrow">USER SELECT</p>
-      <h2>ユーザーを選択</h2>
-      <p class="dialog-lead">このブラウザで使うユーザーを選択してください。あとから左メニューでも変更できます。</p>
-      <label>ユーザー
-        <select id="startupUser"></select>
-      </label>
-      <div class="dialog-actions">
-        <button class="primary-button" type="submit">このユーザーで始める</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="userManageDialog" class="dialog small-dialog">
     <form id="userManageForm" method="dialog">

@@ -1,4 +1,4 @@
-// Restore an existing identity for notifications; only explicit launch may create one.
+// メッセージ機能は、ボードにログイン済みのアカウントをそのまま使う。
 // The legacy board remains the owner of its existing Firebase app and database.
 import {isMessagingRoomId} from './workspace-messaging-core.js';
 import {MESSAGING_FUNCTION_REGIONS} from './workspace-messaging-api.js';
@@ -56,12 +56,11 @@ export function createOriginMessagingLauncher({readConfig,readBoard,connect,moun
   }
   return Object.freeze({open,close,getHandle:()=>handle});
 }
-export async function connectFirebaseMessagingAuth({app,authSdk,restoreOnly=false}={}){
-  if(!app||['getAuth','signInAnonymously','onAuthStateChanged'].some(k=>typeof authSdk?.[k]!=='function'))throw new TypeError('Firebase Auth adapters required');
+export async function connectFirebaseMessagingAuth({app,authSdk}={}){
+  if(!app||['getAuth','onAuthStateChanged'].some(k=>typeof authSdk?.[k]!=='function'))throw new TypeError('Firebase Auth adapters required');
   const auth=authSdk.getAuth(app);
   if(typeof auth?.authStateReady!=='function')throw new TypeError('Auth restoration required');
   await auth.authStateReady();
-  if(!auth.currentUser){if(restoreOnly)return null;await authSdk.signInAnonymously(auth);}
-  if(!auth.currentUser?.uid)throw new Error('Authentication unavailable');
+  if(!auth.currentUser?.uid)return null;
   return Object.freeze({getUid:()=>auth.currentUser?.uid??null,async getToken(){const user=auth.currentUser;if(!user)return null;const token=await user.getIdToken();return auth.currentUser===user?token:null;},observeAuth:changed=>authSdk.onAuthStateChanged(auth,changed)});
 }

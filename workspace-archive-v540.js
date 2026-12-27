@@ -26,7 +26,7 @@
         .some(fn => typeof fn !== 'function')) {
       throw new TypeError('Archive persistence needs the canonical workflow owner');
     }
-    const recordPath = id => 'rooms/' + roomId + '/workflowV152/archives/' + id;
+    const recordPath = id => 'roomsV2/' + roomId + '/shared/workflowV152/archives/' + id;
 
     async function archive(taskId, reason = 'manual', expectedArchive, hasExpected = false) {
       const id = String(taskId);

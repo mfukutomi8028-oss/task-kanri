@@ -126,7 +126,7 @@
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       if (document.getElementById('deleteConflictDialog')?.open) return { ok: false, conflict: true };
-      const task = await api.get(api.ref(api.db, `rooms/${api.roomId}/tasks/${id}`));
+      const task = await api.get(api.ref(api.db, `roomsV2/${api.roomId}/shared/tasks/${id}`));
       if (!task.exists()) {
         await new Promise(resolve => setTimeout(resolve, 80));
         return { ok: true };
@@ -140,7 +140,7 @@
     const escaped = window.CSS?.escape ? CSS.escape(id) : String(id).replace(/["\\]/g, '\\$&');
     const row = document.querySelector(`#listView tr[data-task-id="${escaped}"]`);
     if (!row) {
-      const snapshot = await api.get(api.ref(api.db, `rooms/${api.roomId}/tasks/${id}`));
+      const snapshot = await api.get(api.ref(api.db, `roomsV2/${api.roomId}/shared/tasks/${id}`));
       return snapshot.exists() ? { ok: false, error: 'task-not-visible' } : { ok: true, alreadyDeleted: true };
     }
 

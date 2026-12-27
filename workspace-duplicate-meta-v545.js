@@ -42,7 +42,7 @@
       }
 
       try {
-        const target = r.ref(r.db, 'rooms/' + roomId + '/workflowV152/duplicates/' + id);
+        const target = r.ref(r.db, 'roomsV2/' + roomId + '/shared/workflowV152/duplicates/' + id);
         let conflict = false;
         const tx = await r.runTransaction(target, current => {
           if (!same(current, expected)) { conflict = true; return; }

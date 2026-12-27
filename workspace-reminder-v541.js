@@ -17,7 +17,7 @@
   }
 
   function create({
-    roomId, getReminders, ensureRemote, getDependencyState,
+    roomId, ownerUid = '', getReminders, ensureRemote, getDependencyState,
     applyLocal, notify, log
   }) {
     if (typeof roomId !== 'string' ||
@@ -42,7 +42,7 @@
         return { ok: false };
       }
       try {
-        const target = r.ref(r.db, 'rooms/' + roomId + '/workflowV148/reminders/' + u + '/' + id);
+        const target = r.ref(r.db, 'roomsV2/' + roomId + '/personal/' + ownerUid + '/reminders/' + id);
         let conflict = false;
         const tx = await r.runTransaction(target, current => {
           if (!sameReminderValue(current, expected)) { conflict = true; return; }

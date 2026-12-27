@@ -122,7 +122,7 @@
   function appendHistory(history, text, api, at = Date.now()) {
     let id = `history-${at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      const key = api?.push?.(api.ref(api.db, `rooms/${api.roomId}/tasks`))?.key;
+      const key = api?.push?.(api.ref(api.db, `roomsV2/${api.roomId}/shared/tasks`))?.key;
       if (key) id = key;
     } catch (_) {}
     return [...(Array.isArray(history) ? history : []), {
@@ -216,7 +216,7 @@
 
 
     async function commit(api,selected,action,target) {
-    const tasksRef = api.ref(api.db, `rooms/${api.roomId}/tasks`);
+    const tasksRef = api.ref(api.db, `roomsV2/${api.roomId}/shared/tasks`);
 
     // This helper client does not subscribe to tasks. Warm the same collection
     // before starting a transaction so the first callback never sees an empty

@@ -1,0 +1,166 @@
+// アカウント情報、メンバー管理、ボードの切り替え、ログアウトの画面。
+// Classic と JOURNAL は利用者カードのボタンから、Origin は設定パネルから開く。
+// 権限の正本は Rules で、ここでは管理者に操作の入口を見せるかどうかだけを決める。
+(function installBoardAccount(root) {
+  'use strict';
+  if (root.WorkBoardAccount) return;
+  const board = root.WorkBoardSession;
+  const session = board?.current();
+  if (!session?.account) return;
+
+  const { element: el, sanitizeName, ROLES } = board;
+  const { ref, update, onValue } = session.sdk.database;
+  const isAdmin = session.role === 'admin';
+  const path = child => board.accessPath(session.roomId, child);
+  let members = {}, requests = {}, stop = null, busy = false;
+
+  const list = el('ul', { class: 'account-members' });
+  const waiting = el('ul', { class: 'account-members' });
+  const waitingSection = el('section', { hidden: true }, el('h3', {}, '利用の申請'), waiting);
+  const message = el('p', { class: 'account-status', role: 'status' });
+  const dialog = el('dialog', { id: 'accountDialog', class: 'dialog small-dialog account-dialog', 'aria-labelledby': 'accountTitle' },
+    el('div', { class: 'dialog-head' }, el('h2', { id: 'accountTitle' }, 'アカウント'),
+      el('button', { type: 'button', class: 'icon-button', 'aria-label': 'アカウントを閉じる', onclick: () => dialog.close() }, '×')),
+    el('dl', { class: 'account-profile' },
+      el('dt', {}, '名前'), el('dd', {}, session.user),
+      el('dt', {}, 'メールアドレス'), el('dd', {}, session.email),
+      el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
+    isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
+      el('section', {}, el('h3', {}, 'メンバー'), list), message) : null,
+    el('div', { class: 'dialog-actions account-actions' },
+      session.boardCount > 1
+        ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
+      el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
+  document.body.append(dialog);
+
+  function leaveWith(action) {
+    if (root.confirm('保存していない入力は失われます。続けますか？')) void action();
+  }
+  function report(text, error = false) {
+    message.textContent = text;
+    message.classList.toggle('is-error', error);
+  }
+  function assignees() {
+    try {
+      const value = JSON.parse(localStorage.getItem(`system-task-users:${session.roomId}`) || '[]');
+      return Array.isArray(value) ? value.map(sanitizeName).filter(Boolean) : [];
+    } catch { return []; }
+  }
+
+  async function save(changes, done) {
+    if (busy) return;
+    busy = true;
+    dialog.setAttribute('aria-busy', 'true');
+    report('保存しています…');
+    try {
+      await update(ref(session.db), changes);
+      report(done);
+    } catch (error) {
+      console.warn('Member update failed', error);
+      report('保存できませんでした。画面を読み込み直して、もう一度お試しください。', true);
+    } finally {
+      busy = false;
+      dialog.removeAttribute('aria-busy');
+      renderMembers();
+    }
+  }
+  const roleSelect = (value, label) => {
+    const select = el('select', { 'aria-label': label },
+      ...Object.entries(ROLES).map(([id, text]) => el('option', { value: id }, text)));
+    select.value = value;
+    return select;
+  };
+
+  function memberRow([uid, member]) {
+    const own = uid === session.uid;
+    const role = roleSelect(member.role, `${member.name}の権限`);
+    role.disabled = own;
+    role.addEventListener('change', () => void save(
+      { [`${path('members')}/${uid}/role`]: role.value }, `${member.name}の権限を「${ROLES[role.value]}」に変更しました。`));
+    return el('li', {}, el('strong', {}, member.name), role,
+      own ? el('span', { class: 'account-self' }, '自分')
+        : el('button', { type: 'button', class: 'ghost-button', onclick: () => {
+          if (!root.confirm(`${member.name}の利用を停止しますか？\n本人の付箋やToDoは残り、もう一度承認すると使えるようになります。`)) return;
+          void save({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null },
+            `${member.name}の利用を停止しました。`);
+        } }, '利用を停止'));
+  }
+
+  function requestRow([uid, request]) {
+    const linked = new Set(Object.values(members).map(member => sanitizeName(member.name)));
+    const requested = sanitizeName(request.name);
+    const known = assignees();
+    // 担当者名と結び付けることで、これまでの担当タスクや通知がそのまま本人のものになる。
+    const choices = [...new Set([...known, requested])].filter(name => name && !linked.has(name));
+    const name = el('select', { 'aria-label': `${request.email}の担当者名` },
+      ...choices.map(value => el('option', { value }, known.includes(value) ? value : `${value}（新しい担当者）`)));
+    if (choices.includes(requested)) name.value = requested;
+    const role = roleSelect('editor', `${request.email}の権限`);
+    return el('li', { class: 'account-request' },
+      el('div', {}, el('strong', {}, requested), el('small', {}, request.email)),
+      el('label', {}, '担当者名', name), el('label', {}, '権限', role),
+      el('button', { type: 'button', class: 'primary-button', disabled: !choices.length, onclick: () => void approve(uid, name.value, role.value) }, '承認'),
+      el('button', { type: 'button', class: 'ghost-button', onclick: () => {
+        if (root.confirm(`${requested}（${request.email}）の申請を却下しますか？`)) {
+          void save({ [`${path('requests')}/${uid}`]: null }, '申請を却下しました。');
+        }
+      } }, '却下'));
+  }
+  async function approve(uid, name, role) {
+    if (busy) return;
+    if (!assignees().includes(name)) {
+      try {
+        const added = await root.WorkBoardUserRegistration.add(name, '#7c5cff');
+        if (!added.ok && !added.duplicate) throw new Error('assignee-not-added');
+      } catch (error) {
+        console.warn('Assignee was not added', error);
+        return report('担当者を追加できませんでした。もう一度お試しください。', true);
+      }
+    }
+    await save({
+      [`${path('members')}/${uid}`]: { role, name },
+      [`userBoards/${uid}/${session.roomId}`]: true,
+      [`${path('requests')}/${uid}`]: null
+    }, `${name}の利用を承認しました。`);
+  }
+
+  function renderMembers() {
+    if (!isAdmin || busy) return;
+    list.replaceChildren(...Object.entries(members)
+      .sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ja')).map(memberRow));
+    const pending = Object.entries(requests);
+    waitingSection.hidden = !pending.length;
+    waiting.replaceChildren(...pending.map(requestRow));
+  }
+  // 申請とメンバーの一覧は、管理者が画面を開いている間だけ取得する。
+  function watch() {
+    if (!isAdmin || stop) return;
+    const failed = error => {
+      console.warn('Member list is unavailable', error);
+      report('メンバーの一覧を取得できませんでした。', true);
+    };
+    const stops = [
+      onValue(ref(session.db, path('members')), value => { members = value.val() || {}; renderMembers(); }, failed),
+      onValue(ref(session.db, path('requests')), value => { requests = value.val() || {}; renderMembers(); }, failed)
+    ];
+    stop = () => { stops.forEach(end => end()); stop = null; };
+  }
+  dialog.addEventListener('close', () => stop?.());
+
+  function open() {
+    if (dialog.open) return;
+    report('');
+    watch();
+    dialog.showModal();
+  }
+
+  const panel = document.getElementById('accountPanel');
+  if (panel) {
+    panel.append(
+      el('p', { class: 'account-role' }, session.role === 'viewer' ? '閲覧者（変更はできません）' : session.roleLabel),
+      el('button', { type: 'button', class: 'ghost-button', id: 'openAccount', onclick: open },
+        isAdmin ? 'アカウント・メンバー管理' : 'アカウント'));
+    panel.hidden = false;
+  }
+  root.WorkBoardAccount = Object.freeze({ open });
+})(window);

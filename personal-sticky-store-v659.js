@@ -1,8 +1,6 @@
 /*
- * Origin's login-free personal sticky storage.
- * The selected board display name is a VIEW FILTER, not an identity proof.
- * This store uses the board's existing /rooms path so different devices can
- * show the same user's notes. Do not put confidential data in this collection.
+ * 個人付箋の保存。ログイン中の本人の保存場所だけを使い、Rules が他の人の
+ * 読み書きを拒否する。firebaseConfig の無い単独利用では、端末内に保存する。
  */
 import {
   newSticky, updateSticky, canDeleteSticky, isStickyNote, isStickyId, isStickyRoomId,
@@ -28,7 +26,7 @@ export function userKeyFromDisplayName(value) {
  * Single board-owned store. setContext() follows the already selected user and
  * the board's active connection, rather than opening a separate login flow.
  *
- * Remote: rooms/{roomId}/personalStickyNotes/{displayNameKey}/{noteId}
+ * Remote: roomsV2/{roomId}/personal/{uid}/stickyNotes/{noteId}
  * Local-only fallback: browser localStorage, explicitly not multi-device.
  * Remote failures never fall back to another writable local copy.
  */
@@ -56,7 +54,7 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     notify();
   };
   const localKey=key=>`system-task-sticky-v659:${roomId}:${key}`;
-  const remotePath=(key,id='')=>`rooms/${roomId}/personalStickyNotes/${key}${id?'/'+id:''}`;
+  const remotePath=(key,id='')=>`roomsV2/${roomId}/personal/${key}/stickyNotes${id?'/'+id:''}`;
   // Presentation preferences belong to this storage owner, not Origin's view.
   // These values remain device-local and never enter Firebase note records.
   const memoChoiceKey=user=>{
@@ -107,9 +105,10 @@ export function createBoardPersonalStickyStore({roomId,storage=null}={}) {
     }
     return safe;
   };
-  function setContext({user='',mode:nextMode='initializing',database:nextDatabase=null,firebase=null}={}) {
+  function setContext({user='',uid='',mode:nextMode='initializing',database:nextDatabase=null,firebase=null}={}) {
     if(disposed)return;
-    const key=userKeyFromDisplayName(user);
+    // 端末内保存だけが、アカウントの代わりに表示名で区別する。
+    const key=nextMode==='local-only'?userKeyFromDisplayName(user):isStickyId(uid)?uid:'';
     const validRemote=nextMode==='remote-online' && nextDatabase
       && firebase && ['ref','onValue','runTransaction'].every(name=>typeof firebase[name]==='function');
     const nextStorageMode=nextMode==='local-only'?'local':validRemote?'shared':'none';

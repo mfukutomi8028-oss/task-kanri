@@ -29,7 +29,7 @@
 
       const { ref, runTransaction } = firebaseModules;
       let conflict = false;
-      const result = await runTransaction(ref(state.db, `rooms/${state.roomId}/businessMemos/${next.id}`), current => {
+      const result = await runTransaction(ref(state.db, `roomsV2/${state.roomId}/shared/businessMemos/${next.id}`), current => {
         if ((!current && finiteRevision(expectedRevision) !== 0)
           || (current && finiteRevision(current.revision) !== finiteRevision(expectedRevision))) {
           conflict = true;
@@ -54,7 +54,7 @@
       }
 
       const { ref, runTransaction } = firebaseModules;
-      const result = await runTransaction(ref(state.db, `rooms/${state.roomId}/businessMemos/${id}`), current => {
+      const result = await runTransaction(ref(state.db, `roomsV2/${state.roomId}/shared/businessMemos/${id}`), current => {
         if (!current || finiteRevision(current.revision) !== expectedRevision) return;
         return null;
       });

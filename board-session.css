@@ -110,3 +110,29 @@
 .board-session .board-session-account { margin: 20px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .board-session :is(input, button):focus-visible { outline: 3px solid #7db3dc; outline-offset: 2px; }
 .board-session :disabled { opacity: .6; cursor: default; }
+
+/* ログイン後のアカウント画面。色はボード側のテーマに従う。 */
+.account-panel { display: grid; gap: 8px; }
+.account-panel[hidden] { display: none; }
+.account-role { margin: 0; font-size: 12px; }
+.account-dialog { width: min(560px, calc(100vw - 24px)); }
+.account-profile { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 16px; font-size: 14px; }
+.account-profile dt { font-weight: 700; }
+.account-profile dd { margin: 0; overflow-wrap: anywhere; }
+.account-admin h3 { margin: 16px 0 4px; font-size: 15px; }
+.account-members { margin: 0; padding: 0; list-style: none; }
+.account-members li { display: grid; grid-template-columns: minmax(0, 1fr) 128px 112px; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(128, 144, 160, .35); }
+.account-members select { min-width: 0; width: 100%; min-height: 40px; }
+.account-members .account-request { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.account-request > div { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.account-request small { display: block; }
+.account-request label { font-size: 12px; }
+.account-self { text-align: center; font-size: 13px; }
+.account-status { min-height: 1.6em; margin: 12px 0 0; font-size: 13px; }
+.account-status.is-error { color: #b91c2b; font-weight: 700; }
+.account-dialog[aria-busy="true"] .account-admin { opacity: .6; pointer-events: none; }
+.account-actions { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .account-members li:not(.account-request) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .account-members li:not(.account-request) > strong { grid-column: 1 / -1; }
+}

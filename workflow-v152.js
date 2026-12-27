@@ -2,6 +2,7 @@
 (function installWorkflowV152(){
   const Base=window.WorkBoardWorkflowV150||window.WorkBoardWorkflowV149||window.WorkBoardWorkflowV148;
   if(!Base)return;
+  const session=window.WorkBoardSession.current(),ownerUid=session.uid||'';
   const ROOM_ID=Base.ROOM_ID, cacheKey=`work-board-workflow-v152:${ROOM_ID}`;
   let data={inbox:{},archives:{},duplicates:{}},remote=null,remoteState='loading',initPromise=null;
   const safeJson=(v,f)=>{try{return JSON.parse(v)}catch(_){return f}};
@@ -33,8 +34,17 @@
   async function initRemote(){
     const r=await Base.ensureRemote?.();
     if(!r){remoteState=Base.dependencyState?.()==='local-only'?'local-only':'error';emit();return null}
-    remote=r;const root=r.ref(r.db,`rooms/${ROOM_ID}/workflowV152`);
-    r.onValue(root,s=>{data=normalize(s.val()||{});remoteState='ready';emit()},e=>{console.warn('Ver.152 sidecar subscription failed',e);remoteState='error';emit()});
+    remote=r;
+    // アーカイブと重複の情報は共有、通知の受信箱は本人だけのデータ。
+    const raw={shared:undefined,inbox:undefined};
+    const receive=part=>s=>{
+      raw[part]=s.val()||{};
+      if(raw.shared===undefined||raw.inbox===undefined)return;
+      data=normalize({...raw.shared,inbox:{[userKey(currentUser())]:raw.inbox}});remoteState='ready';emit();
+    };
+    const failed=e=>{console.warn('Ver.152 sidecar subscription failed',e);remoteState='error';emit()};
+    r.onValue(r.ref(r.db,`roomsV2/${ROOM_ID}/shared/workflowV152`),receive('shared'),failed);
+    r.onValue(r.ref(r.db,`roomsV2/${ROOM_ID}/personal/${ownerUid}/inbox`),receive('inbox'),failed);
     return r;
   }
   async function ensureRemote(){if(!initPromise)initPromise=initRemote();await initPromise;return remote}
@@ -51,6 +61,7 @@
   }
   const reminderPersistence=window.WorkBoardReminderPersistenceV541.create({
     roomId:ROOM_ID,
+    ownerUid,
     getReminders:()=>Base.workflow.reminders,
     ensureRemote:()=>Base.ensureRemote?.(),
     getDependencyState:()=>Base.dependencyState?.(),
@@ -71,6 +82,9 @@
   }
   const inboxEventPersistence=window.WorkBoardInboxEventV543.create({
     roomId:ROOM_ID,
+    ownerUid,
+    uidFor:name=>session.uidFor(name),
+    canNotifyOthers:()=>session.role!=='viewer',
     normalizeRecipient:userKey,
     sanitizeEventId:sanitize,
     applyLocal:applyInboxEventLocal,
@@ -90,6 +104,7 @@
   }
   const inboxReadPersistence=window.WorkBoardInboxReadV542.create({
     roomId:ROOM_ID,
+    ownerUid,
     getInbox:()=>data.inbox,
     ensureRemote,
     getRemoteState:()=>remoteState,

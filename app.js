@@ -13232,7 +13232,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
     if (window.WORK_BOARD_MESSAGING?.enabled !== true || window.WORK_BOARD_TEST?.emulator === true) throw new Error('Messaging connection is disabled');
     const db = state.db, api = state.dbApi;
     if (!db || !api || state.connectionMode !== 'remote-online') throw new Error('Board connection unavailable');
-    return { auth: session.auth, authSdk: session.sdk.auth, sdk: { db, ...api } };
+    return { app: session.app, authSdk: session.sdk.auth, sdk: { db, ...api } };
   },
   // Comment UI reads the canonical subscribed task, not an optional browser
   // cache. Return only the needed fields as a copy; Classic owns all writes.

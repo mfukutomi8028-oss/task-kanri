@@ -51,7 +51,7 @@ export function installOriginMessagingEntry({root,anchor,readConfig,board,connec
     if(token===epoch&&current()){suspended=false;show();}
     return false;
   }
-  const launcher=createOriginMessagingLauncher({readConfig,readBoard:board.readSnapshot,async connect({restoreOnly=false}={}){const connection=await connect();const authSdk=connection.authSdk??await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js");const auth=await connectFirebaseMessagingAuth({...connection,authSdk,restoreOnly});return auth?{sdk:connection.sdk,auth}:null;},mount(options){
+  const launcher=createOriginMessagingLauncher({readConfig,readBoard:board.readSnapshot,async connect(){const connection=await connect();const auth=await connectFirebaseMessagingAuth(connection);return auth?{sdk:connection.sdk,auth}:null;},mount(options){
     const generation=++connectionEpoch;
     return mountCloud({...options,draftOwner,root:target,keepNotificationSession:true,initiallyOpen:workspaceOpen,onIdentityInvalidated(){if(generation===connectionEpoch&&current()&&suspended)board.closeMessagingDraft?.();},onSummary(value){if(generation===connectionEpoch&&current())renderBadge(value);},onAvailability(value){if(generation===connectionEpoch&&current()&&value===false){header.hidden=false;notice.textContent='メッセージ機能を停止中です。';}},onNotification(kind){if(generation===connectionEpoch&&current())onNotification(kind);},board:{...board,
       openRecord:(ref,scope)=>suspend(()=>board.openRecord(ref,scope)),

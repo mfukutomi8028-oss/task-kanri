@@ -1,0 +1,141 @@
+// firebase-rules.json の許可と拒否を、Auth / Database Emulator と合成アカウントで確認する。
+import assert from 'node:assert/strict';
+import { initializeApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
+import {
+  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp
+} from 'firebase/database';
+import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
+
+const PROJECT = 'demo-task-kanri';
+if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
+let checks = 0;
+async function connect(name) {
+  const app = initializeApp({ apiKey: 'demo', projectId: PROJECT, databaseURL: `http://127.0.0.1:9000/?ns=${PROJECT}` }, `rules-${name}`);
+  const auth = getAuth(app), db = getDatabase(app);
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectDatabaseEmulator(db, '127.0.0.1', 9000);
+  if (name === '匿名') await signInAnonymously(auth);
+  else if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
+  return {
+    uid: auth.currentUser?.uid || 'nobody',
+    get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value),
+    update: changes => update(ref(db), changes),
+    transact: (child, change) => new Promise(resolve => onValue(ref(db, child), resolve, { onlyOnce: true }))
+      .then(() => runTransaction(ref(db, child), change)).then(result => assert.ok(result.committed))
+  };
+}
+const allow = async (label, work) => { checks += 1; await assert.doesNotReject(work, `許可されるはず: ${label}`); };
+const deny = async (label, work) => { checks += 1; await assert.rejects(work, /permission/i, `拒否されるはず: ${label}`); };
+
+const B1 = 'roomsV2/test-rules-1', B2 = 'roomsV2/test-rules-2', OLD = 'rooms/test-rules-1';
+try {
+  await prepareBoard(PROJECT, 'test-rules-1', { 管理: 'admin', 編集: 'editor', 閲覧: 'viewer' });
+  await prepareBoard(PROJECT, 'test-rules-2', { 別部署: 'editor' });
+  for (const child of [`${B1}/shared`, `${B1}/personal`, `${B1}/access/requests`, `${B2}/access/requests`]) await database(PROJECT, child, 'DELETE');
+  await createAccount(PROJECT, '新人');
+  const [admin, editor, viewer, other, fresh, anonymous, nobody] =
+    await Promise.all(['管理', '編集', '閲覧', '別部署', '新人', '匿名', '未ログイン'].map(connect));
+  const task = (revision, status = '確認中') => ({ title: '合成', status, ...(revision === undefined ? {} : { revision }) });
+  await database(PROJECT, `${B1}/shared`, 'PUT', { tasks: { t1: task(1), t2: task(3), legacy: task() }, meta: { roomName: '合成' } });
+  await database(PROJECT, `${B1}/personal/${admin.uid}/stickyNotes/n1`, 'PUT', { text: '合成' });
+  await database(PROJECT, `${B1}/personal/${editor.uid}/todos/d1`, 'PUT', { title: '合成', revision: 1 });
+  await database(PROJECT, `${OLD}/tasks/t1`, 'PUT', task(1));
+
+  for (const [label, user] of [['未ログイン', nobody], ['匿名', anonymous], ['別ボードの人', other], ['未承認の人', fresh]]) {
+    for (const child of ['shared', 'shared/meta/roomName', 'access/members', 'access/requests', 'personal']) {
+      await deny(`${label} ${child} 読取`, () => user.get(`${B1}/${child}`));
+    }
+    await deny(`${label} 共有の書込`, () => user.set(`${B1}/shared/meta/roomName`, 'x'));
+    await deny(`${label} 自分の個人データの作成`, () => user.set(`${B1}/personal/${user.uid}/todos/x`, { revision: 1 }));
+    await deny(`${label} 旧保存場所の読取`, () => user.get(OLD));
+  }
+  for (const user of [admin, editor, viewer]) {
+    await allow('共有の読取', () => user.get(`${B1}/shared`));
+    await allow('利用者一覧の読取', () => user.get(`${B1}/access/members`));
+    await deny('ボード全体の読取', () => user.get(B1));
+    await deny('旧保存場所の読取', () => user.get(OLD));
+    await deny('旧保存場所への書込', () => user.set(`${OLD}/tasks/x`, task(1)));
+    await deny('別ボードの読取', () => user.get(`${B2}/shared`));
+    await deny('自分の権限変更', () => user.set(`${B1}/access/members/${user.uid}/role`, 'admin'));
+    await deny('別ボードへの参加', () => user.set(`${B2}/access/members/${user.uid}`, { role: 'editor', name: 'x' }));
+    await deny('自分の使用ボードの追加', () => user.set(`userBoards/${user.uid}/test-rules-2`, true));
+    await allow('自分の付箋の保存', () => user.set(`${B1}/personal/${user.uid}/stickyNotes/own`, { text: 'x' }));
+  }
+  await allow('編集者の共有書込', () => editor.set(`${B1}/shared/meta/roomName`, 'y'));
+  await deny('閲覧者の共有書込', () => viewer.set(`${B1}/shared/meta/roomName`, 'z'));
+  await allow('共有全体のトランザクション', () => editor.transact(`${B1}/shared`, value => value && { ...value, meta: { roomName: 'w' } }));
+
+  // 個人データは、管理者を含めて本人以外は読めず、書けない。
+  for (const [user, target] of [[editor, admin], [admin, editor], [viewer, editor]]) {
+    for (const child of ['', '/todos', '/stickyNotes', '/inbox', '/reminders', '/savedViews', '/statusSettings']) {
+      await deny(`他の人の個人データの読取 ${child}`, () => user.get(`${B1}/personal/${target.uid}${child}`));
+    }
+    await deny('他の人の付箋の書込', () => user.set(`${B1}/personal/${target.uid}/stickyNotes/n1`, { text: 'x' }));
+    await deny('他の人の状態設定の書込', () => user.set(`${B1}/personal/${target.uid}/statusSettings`, { revision: 1 }));
+  }
+
+  // ToDoのタスク化: 両方を保存するか、どちらも保存しないか。
+  const own = `${B1}/personal/${editor.uid}`;
+  const promote = (id, revision) => editor.update({
+    [`${B1}/shared/tasks/${id}`]: task(1), [`${own}/todos/d1`]: { title: '合成', completed: true, revision: revision + 1 },
+    [`${own}/writeGuard`]: { tasks: { [id]: -1 }, todos: { d1: revision } }
+  });
+  await allow('タスク化', () => promote('p1', 1));
+  await deny('古いToDoのタスク化', () => promote('p2', 1));
+  await deny('既にあるタスク番号でのタスク化', () => promote('p1', 2));
+  assert.equal((await editor.get(`${B1}/shared/tasks/p2`)).exists(), false);
+  assert.equal((await editor.get(`${own}/todos/d1/revision`)).val(), 2);
+
+  // 状態名の変更: 使用中のタスクと本人の設定をまとめて保存する。版の無い古いタスクも扱える。
+  const rename = (guard, settings) => editor.update({
+    ...Object.fromEntries(Object.entries(guard).map(([id, base]) => [`${B1}/shared/tasks/${id}`, task(base + 1, '審査中')])),
+    [`${own}/statusSettings`]: { list: ['審査中', '完了'], revision: settings + 1 },
+    [`${own}/writeGuard`]: { tasks: guard, statusSettings: settings }
+  });
+  await deny('古いタスクを含む状態名の変更', () => rename({ t1: 1, t2: 2 }, 0));
+  assert.equal((await editor.get(`${B1}/shared/tasks/t1/status`)).val(), '確認中');
+  await allow('状態名の変更', () => rename({ t1: 1, t2: 3, legacy: 0 }, 0));
+  await deny('古い設定からの状態名の変更', () => rename({ t1: 2 }, 0));
+  await deny('閲覧者のタスク化', () => viewer.update({ [`${B1}/shared/tasks/p3`]: task(1), [`${B1}/personal/${viewer.uid}/todos/d`]: { revision: 1 } }));
+
+  // 通知
+  const inbox = `${B1}/personal/${admin.uid}/inbox`;
+  await allow('通知の追加', () => editor.set(`${inbox}/e1`, { taskId: 't1', from: editor.uid }));
+  await deny('届いた通知の上書き', () => editor.set(`${inbox}/e1`, { taskId: 't2', from: editor.uid }));
+  await deny('届いた通知の削除', () => editor.set(`${inbox}/e1`, null));
+  await deny('差出人の詐称', () => editor.set(`${inbox}/e2`, { taskId: 't1', from: admin.uid }));
+  await deny('閲覧者からの通知', () => viewer.set(`${inbox}/e3`, { taskId: 't1', from: viewer.uid }));
+  await deny('利用者でない人への通知', () => editor.set(`${B1}/personal/${other.uid}/inbox/e1`, { taskId: 't1', from: editor.uid }));
+  await allow('本人の既読', () => admin.set(`${inbox}/e1/readAt`, 1));
+
+  // 申請と承認
+  const request = `${B1}/access/requests/${fresh.uid}`;
+  const entry = values => ({ email: emailOf('新人'), name: '新人', requestedAt: serverTimestamp(), ...values });
+  await deny('他の人のアドレスでの申請', () => fresh.set(request, entry({ email: emailOf('管理') })));
+  await deny('余分な項目を含む申請', () => fresh.set(request, entry({ role: 'admin' })));
+  await deny('匿名の申請', () => anonymous.set(`${B1}/access/requests/${anonymous.uid}`, entry()));
+  await allow('申請', () => fresh.set(request, entry()));
+  await allow('自分の申請の確認', () => fresh.get(request));
+  await deny('申請後の共有読取', () => fresh.get(`${B1}/shared`));
+  await deny('編集者の申請一覧', () => editor.get(`${B1}/access/requests`));
+  const approve = role => ({ [`${B1}/access/members/${fresh.uid}`]: { role, name: '新人' }, [`userBoards/${fresh.uid}/test-rules-1`]: true, [request]: null });
+  await deny('編集者の承認', () => editor.update(approve('viewer')));
+  await deny('存在しない権限での承認', () => admin.update(approve('owner')));
+  await allow('管理者の承認', () => admin.update(approve('viewer')));
+  await allow('承認後の共有読取', () => fresh.get(`${B1}/shared`));
+  await allow('自分の使用ボード', () => fresh.get(`userBoards/${fresh.uid}`));
+  await deny('他の人の使用ボード', () => editor.get(`userBoards/${fresh.uid}`));
+  await allow('権限の変更', () => admin.set(`${B1}/access/members/${fresh.uid}/role`, 'editor'));
+  await allow('変更後の書込', () => fresh.set(`${B1}/shared/meta/roomName`, 'v'));
+  await allow('利用停止', () => admin.update({ [`${B1}/access/members/${fresh.uid}`]: null, [`userBoards/${fresh.uid}/test-rules-1`]: null }));
+  await deny('停止後の共有読取', () => fresh.get(`${B1}/shared`));
+  await deny('停止後の個人データ読取', () => fresh.get(`${B1}/personal/${fresh.uid}`));
+  await deny('管理者が自分を停止', () => admin.set(`${B1}/access/members/${admin.uid}`, null));
+  console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
+  // 購読中の接続が残り、自然には終了しない。
+  process.exit(0);
+} catch (error) {
+  console.error(error);
+  process.exit(1);
+}
