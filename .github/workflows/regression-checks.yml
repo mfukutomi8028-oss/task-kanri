@@ -106,7 +106,7 @@ jobs:
       - name: Protocol and release-contract tests
         shell: bash
         run: npm run test:protocol 2>&1 | tee protocol-results.log
-      - name: Origin personal sticky core and login-free board store tests
+      - name: Origin personal sticky core and board store tests
         run: node --test tests/personal-sticky-core.test.mjs tests/personal-sticky-store.test.mjs
       - name: Cross-check PowerShell release entrypoint
         shell: pwsh

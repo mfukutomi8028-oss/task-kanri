@@ -38,7 +38,7 @@ function fakeRealtimeDatabase() {
     },
     runTransaction:async(path,update)=>{
       writes++;
-      const collection=path.split('/').length===4&&path.split('/')[2]==='personalStickyNotes';
+      const collection=path.endsWith('/stickyNotes');
       const prefix=path+'/';
       const read=()=>collection
         ? Object.fromEntries([...records].filter(([key])=>key.startsWith(prefix)
@@ -61,13 +61,14 @@ function fakeRealtimeDatabase() {
 const roomId='test-room';
 const local=storage=>createBoardPersonalStickyStore({roomId,storage});
 const connectLocal=(store,user)=>store.setContext({user,mode:'local-only'});
-const connectRemote=(store,user,db,firebase)=>store.setContext({user,mode:'remote-online',database:db,firebase});
+const uidOf=user=>user==='福冨'?'uid_first':'uid_second';
+const connectRemote=(store,user,db,firebase)=>store.setContext({user,uid:uidOf(user),mode:'remote-online',database:db,firebase});
 function ownerCommand(store,type,rest={}) {
   const {ownerUid,ownerRoom}=store.readSnapshot();
   return {type,ownerUid,ownerRoom,...rest};
 }
 
-test('user name is only a stable display partition, never an authentication identity',()=>{
+test('local-only notes are partitioned by a stable key made from the display name',()=>{
   assert.equal(userKeyFromDisplayName(' Ａ さん '),userKeyFromDisplayName('Aさん'));
   assert.notEqual(userKeyFromDisplayName('Aさん'),userKeyFromDisplayName('Bさん'));
   assert.match(userKeyFromDisplayName('福冨'),/^[A-Za-z0-9_-]{1,128}$/);
@@ -94,7 +95,7 @@ test('local-only notes are editable, persist across reload, and follow selected 
   reloaded.destroy();
 });
 
-test('same display name synchronizes across clients; a different name is displayed separately',async()=>{
+test('same account synchronizes across clients; a different account is stored separately',async()=>{
   const {db,firebase,records}=fakeRealtimeDatabase();
   const a=createBoardPersonalStickyStore({roomId}), b=createBoardPersonalStickyStore({roomId});
   connectRemote(a,'福冨',db,firebase);
@@ -105,7 +106,7 @@ test('same display name synchronizes across clients; a different name is display
     id:item.id,expectedRevision:1,values:{text:'共有される付箋'}
   }))).ok,true);
   assert.equal(b.readSnapshot().notes[0].content.text,'共有される付箋');
-  assert.ok([...records.keys()].every(path=>path.startsWith('rooms/test-room/personalStickyNotes/')));
+  assert.ok([...records.keys()].every(path=>path.startsWith('roomsV2/test-room/personal/uid_first/stickyNotes/')));
   connectRemote(b,'森井',db,firebase);
   assert.equal(b.readSnapshot().notes.length,0);
   assert.equal((await b.dispatch(ownerCommand(a,'sticky.create'))).ok,false,
@@ -130,12 +131,21 @@ test('concurrent edits reject stale revisions and mobile moves retain canvas coo
   a.destroy();
 });
 
+test('a connection without an account never opens or writes notes',async()=>{
+  const {db,firebase,writes}=fakeRealtimeDatabase(),a=createBoardPersonalStickyStore({roomId});
+  a.setContext({user:'福冨',mode:'remote-online',database:db,firebase});
+  assert.equal(a.readSnapshot().status,'locked');
+  assert.equal((await a.dispatch(ownerCommand(a,'sticky.create'))).ok,false);
+  assert.equal(writes(),0);
+  a.destroy();
+});
+
 test('connection degradation forbids writes without silently creating a second local copy',async()=>{
   const storage=memoryStorage(),{db,firebase}=fakeRealtimeDatabase(),a=local(storage);
   connectRemote(a,'福冨',db,firebase);
   const item=await a.dispatch(ownerCommand(a,'sticky.create'));
   assert.equal(item.ok,true);
-  a.setContext({user:'福冨',mode:'remote-degraded',database:db,firebase});
+  a.setContext({user:'福冨',uid:uidOf('福冨'),mode:'remote-degraded',database:db,firebase});
   assert.equal(a.readSnapshot().status,'error');
   assert.equal(a.readSnapshot().notes.length,0);
   const result=await a.dispatch(ownerCommand(a,'sticky.create'));
