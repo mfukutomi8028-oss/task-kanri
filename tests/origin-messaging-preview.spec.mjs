@@ -558,6 +558,8 @@ test('large business picker exposes every result and preserves selected records 
   await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
   const picker=page.getByRole('dialog');
   await picker.getByRole('tab',{name:'タスク',exact:true}).click();
+  // 大量候補は完了済みなので、未完了だけの初期表示から切り替える。
+  await picker.getByRole('button',{name:/^全表示/}).click();
   await picker.getByRole('searchbox',{name:'業務データを検索'}).fill('大量候補');
   await picker.getByRole('combobox',{name:'並び替え',exact:true}).selectOption({label:'件名順'});
   const results=picker.getByRole('tabpanel');
