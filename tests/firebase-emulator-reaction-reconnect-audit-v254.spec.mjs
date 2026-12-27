@@ -148,6 +148,11 @@ test('reconnect stale add intent converges to remote winner without duplicate re
   await expect.poll(() => reactionNotificationCount(taskId), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   const notificationBaseline = await reactionNotificationCount(taskId);
 
+  // 他端末の変更でコメント欄が作り直される間、リアクションのボタンは一瞬消える。
+  // 変更後の表示が出るのを待ってから操作する。
+  await expect(page.locator(`.comment-reaction-chip-v165[data-comment-reaction-id="${commentId}"][data-comment-reaction-emoji="👍"]`))
+    .toHaveAttribute('aria-pressed', 'true');
+
   // The realtime winner refresh may close the reaction picker while rebuilding
   // the comment row. Reopen it before injecting the stale click; otherwise this
   // test silently skips the click and observes the *previous* offline toast.
