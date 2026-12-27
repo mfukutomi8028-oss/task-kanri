@@ -44,7 +44,6 @@ test('Ver.240 product: every current closable dialog delegates to an app-owned c
   const dialogIds = [...html.matchAll(/<dialog id="([^"]+)"/g)].map(match => match[1]);
 
   assert.deepEqual(dialogIds, [
-    'userDialog',
     'userManageDialog',
     'statusManageDialog',
     'categoryManageDialog',
@@ -58,9 +57,6 @@ test('Ver.240 product: every current closable dialog delegates to an app-owned c
     'deleteConflictDialog'
   ]);
 
-  // Startup user selection is intentionally modal and is not in the backdrop delegation map.
-  assert.doesNotMatch(lifecycle, /userDialog:\s*['"]/);
-  assert.doesNotMatch(html, /id="closeUserDialog"/);
 
   const controls = [
     'closeUserManage',

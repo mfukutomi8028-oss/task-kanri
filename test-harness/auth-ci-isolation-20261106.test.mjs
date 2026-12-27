@@ -31,15 +31,15 @@ test('staged rules are isolated from legacy runtime and remain fail-closed', () 
   const candidate = JSON.parse(read('security/database.rules.v577.candidate.json'));
   const app = read('app.js');
   const policy = read('docs/AUTH_ROLLOUT_GATE_20261106.md');
-  assert.equal(legacy.rules.rooms.$roomId['.read'], true,
-    'Legacy open rules need explicit migration rather than silent assertion of safety');
-  assert.equal(legacy.rules.rooms.$roomId['.write'], true);
+  assert.equal(legacy.rules.rooms, undefined, '旧保存場所は既定の拒否に含める');
+  assert.equal(legacy.rules['.read'], false);
+  assert.equal(legacy.rules['.write'], false);
   assert.equal(candidate.rules['.read'], false);
   assert.equal(candidate.rules['.write'], false);
   assert.equal(candidate.rules.roomsV2.$roomId['.read'], false);
   assert.equal(candidate.rules.roomsV2.$roomId['.write'], false);
   assert.equal(candidate.rules.roomsV2.$roomId.shared.tasks['.write'], false);
-  assert.match(app, /rooms\/\$\{ROOM_ID\}\/tasks/);
+  assert.match(app, /\$\{SHARED_PATH\}\/tasks/);
   assert.match(policy, /NO_GO/);
   assert.match(policy, /バックアップ/);
 });

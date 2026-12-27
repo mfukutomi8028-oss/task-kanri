@@ -166,7 +166,7 @@ test('actual Classic routes all write actions through one coordinator without ch
   assert.match(app, /import \{ createWorkspaceWriteCoordinator \} from "\.\/workspace-write-v538\.js";/);
   assert.match(app, /return sharedWriteCoordinator\.execute\(kind, id, writer\);/);
   assert.match(app, /function transactionRecord\(/);
-  assert.match(app, /function transactionRoom\(/);
+  assert.match(app, /function transactionShared\(/);
   assert.match(app, /runTransaction\(/);
   assert.match(app, /function setOperationDisabled\(/);
   assert.equal((release.match(/"workspace-write-v538\.js"/g) || []).length, 1);

@@ -42,7 +42,7 @@ test('Ver.243/547 product: shared owner warms tasks child and transacts expected
   const writer = read('workspace-bulk-update-v547.js');
   assert.match(bulk, /WorkBoardBulkUpdateV547\.create\(\{currentUser,defaultOpenStatus\}\)/);
   assert.match(bulk, /sharedBulk\.commit\(api,selected,action,target\)/);
-  assert.match(writer, /rooms\/\$\{api\.roomId\}\/tasks/);
+  assert.match(writer, /roomsV2\/\$\{api\.roomId\}\/shared\/tasks/);
   assert.match(writer, /await api\.get\(tasksRef\)/);
   assert.match(writer, /api\.runTransaction\(tasksRef/);
   assert.match(writer, /normalizeRevision\(current\.revision\) !== normalizeRevision\(original\.revision\)/);

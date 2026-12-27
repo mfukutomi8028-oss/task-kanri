@@ -42,12 +42,6 @@
   function defaultOpenStatus(roomId) {
     const user = currentUser();
     try {
-      const byUser = JSON.parse(localStorage.getItem(`system-task-statuses-by-user:${roomId}`) || '{}');
-      const list = Array.isArray(byUser?.[user]) ? byUser[user] : null;
-      const open = list?.find(status => String(status || '').normalize('NFKC').trim() !== COMPLETE);
-      if (open) return String(open);
-    } catch (_) {}
-    try {
       const list = JSON.parse(localStorage.getItem(statusesKey(roomId, user)) || '[]');
       const open = Array.isArray(list) ? list.find(status => String(status || '').normalize('NFKC').trim() !== COMPLETE) : '';
       if (open) return String(open);

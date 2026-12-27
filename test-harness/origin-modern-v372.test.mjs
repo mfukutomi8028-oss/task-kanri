@@ -157,7 +157,6 @@ test('origin history search uses filtered results without changing completion me
  assert.match(source,/data-action="todo-search-history" aria-pressed="\$\{todoSearchHistory\}"/);
  assert.match(source,/todoSearchHistory\?' ・ 完了履歴 '\+done\.length\+'件':''/);
  assert.match(source,/if\(todoSearchHistory\)todoCompletedOpen=true/);
- assert.match(source,/todoSearchHistory=false;todoCompletedOpen=false/);
 });
 test('origin ToDo editing returns to a matching nearby editor while preserving global search',()=>{
  assert.match(source,/function restoreOriginTodoListReturn\(context,\{sameItem=false,action='todo-check'\}=\{\}\)/);

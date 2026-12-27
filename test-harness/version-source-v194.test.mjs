@@ -126,7 +126,7 @@ test('Ver.225 schedule copy keeps a simple entry point while supporting rich dat
   assert.match(app, /function scheduleCopyNthWeekday\s*\(/);
   assert.match(app, /function scheduleCopyLastWeekday\s*\(/);
   assert.match(app, /executeWrite\("schedule-copy", source\.id, async \(\) => \{/);
-  assert.match(app, /if \(state\.connectionMode === "local-only"\) \{[\s\S]*return transactionRoom\(root => \{/);
+  assert.match(app, /if \(state\.connectionMode === "local-only"\) \{[\s\S]*return transactionShared\(root => \{/);
   assert.match(app, /await get\(state\.schedulesRef\);/);
   assert.match(app, /runTransaction\(state\.schedulesRef, current => \{/);
   assert.match(app, /normalizeRevision\(currentSource\.revision\) !== normalizeRevision\(source\.revision\)/);

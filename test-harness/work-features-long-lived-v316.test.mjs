@@ -168,8 +168,8 @@ test('Ver.315 product keeps scoped observer roots and skips memo-owned-only muta
 test('Ver.315/549 preserves persistence and cleanup boundaries under current shared writers', () => {
   const startWriter = readFileSync('workspace-start-date-v548.js', 'utf8');
   const memoWriter = readFileSync('workspace-memo-v539.js', 'utf8');
-  assert.match(workFeatures, /rooms\/\$\{featureState\.roomId\}\/businessMemos/);
-  assert.match(workFeatures, /rooms\/\$\{featureState\.roomId\}\/taskStarts/);
+  assert.match(workFeatures, /roomsV2\/\$\{featureState\.roomId\}\/shared\/businessMemos/);
+  assert.match(workFeatures, /roomsV2\/\$\{featureState\.roomId\}\/shared\/taskStarts/);
   assert.match(workFeatures, /WorkBoardStartDatePersistenceV548\.create\(/);
   assert.match(workFeatures, /return startDateRepository\.cleanupOrphans\(\)/);
   assert.match(startWriter, /runTransaction\(ref\(state\.db,/);

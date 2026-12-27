@@ -63,10 +63,10 @@ test('Ver.244 product: memo and start-date user writes remain child transactions
   assert.match(startWriter, /runTransaction\(ref\(state\.db,/);
   assert.match(startWriter, /finiteRevision\(current\?\.revision\) !== expected/);
   assert.ok(!core.includes('runTransaction(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/taskStarts/${id}`)'), 'only the shared writer owns the start-date save');
-  assert.match(core, /const snapshot = await get\(ref\(featureState\.db, `rooms\/\$\{featureState\.roomId\}\/tasks\/\$\{id\}`\)\)/,
+  assert.match(core, /const snapshot = await get\(ref\(featureState\.db, `roomsV2\/\$\{featureState\.roomId\}\/shared\/tasks\/\$\{id\}`\)\)/,
     'start-date bridge must verify the canonical task from Firebase before writing its companion record');
   assert.match(core, /verifyAndPersistStartDate/);
-  assert.doesNotMatch(core, /runTransaction\(ref\(featureState\.db, `rooms\/\$\{featureState\.roomId\}\/tasks\/\$\{id\}`\)/,
+  assert.doesNotMatch(core, /runTransaction\(ref\(featureState\.db, `roomsV2\/\$\{featureState\.roomId\}\/shared\/tasks\/\$\{id\}`\)/,
     'work-feature core must not become a second owner of canonical task-body writes');
 });
 

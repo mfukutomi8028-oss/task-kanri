@@ -20,7 +20,6 @@ export const LEGACY_CSS_ALIASES = Object.freeze({
 // Keep old JavaScript, stylesheet, and image URLs while deduplicating Git storage.
 export const LEGACY_RUNTIME_ALIASES = Object.freeze({
   ...LEGACY_CSS_ALIASES,
-  'user-add-fix-v155.js': 'user-registration-v191.js',
   'ui-v156.css': 'ui-comment-mentions-v191.css',
   'assets/summary-today.png': 'assets/nav-today-v87.png',
   'assets/brand-v184.png': 'assets/brand.png',
@@ -184,6 +183,11 @@ export const FROZEN_RETIRED_JS_BLOBS_V423 = Object.freeze({
   'mobile-fixes.js': 'f6feac79cde6b24892252ea3b39b96e73a484cf1',
 });
 
+// ログイン導入で現行の担当者登録は保存場所が変わった。旧HTMLが読むURLは当時の内容のまま残す。
+export const FROZEN_USER_REGISTRATION_BLOBS = Object.freeze({
+  'user-add-fix-v155.js': '4f1161f5de6a3b42f0c7b9ba67b47222395c91d3',
+});
+
 const copy = (source, destination) => {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.copyFileSync(source, destination);
@@ -309,22 +313,27 @@ export function buildPages(sourceRoot = ROOT, target = path.join(sourceRoot, '.p
   }
   // Preserve historical icon CSS URLs with original bytes after Git root cleanup.
   if (declaredAssets.has('ui-activity-dialog-v193.css')) {
-    const archiveFile = path.join(root, 'compat/frozen-icon-css-v400.json');
-    if (!fs.existsSync(archiveFile)) throw new Error('Frozen icon CSS archive is missing');
-    const archive = JSON.parse(fs.readFileSync(archiveFile, 'utf8'));
-    const expected = Object.keys(FROZEN_ICON_CSS_BLOBS_V400).sort();
-    if (JSON.stringify(Object.keys(archive).sort()) !== JSON.stringify(expected))
-      throw new Error('Frozen icon CSS archive differs from immutable inventory');
-    for (const [legacy, expectedSha] of Object.entries(FROZEN_ICON_CSS_BLOBS_V400)) {
-      if (fs.existsSync(path.join(root, legacy))) throw new Error('Frozen icon CSS still tracked: ' + legacy);
-      if (declaredAssets.has(legacy)) throw new Error('Frozen icon CSS unexpectedly declared: ' + legacy);
-      if (typeof archive[legacy] !== 'string') throw new Error('Frozen icon CSS archive entry is not text: ' + legacy);
-      if (fs.existsSync(path.join(output, legacy))) throw new Error('Frozen icon CSS URL collision: ' + legacy);
-      const bytes = Buffer.from(archive[legacy], 'utf8');
-      const sha = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-      if (sha !== expectedSha) throw new Error('Frozen icon CSS SHA mismatch: ' + legacy);
-      fs.writeFileSync(path.join(output, legacy), bytes);
-      written.push(legacy);
+    for (const [archiveName, blobs] of [
+      ['compat/frozen-icon-css-v400.json', FROZEN_ICON_CSS_BLOBS_V400],
+      ['compat/frozen-user-registration-v155.json', FROZEN_USER_REGISTRATION_BLOBS],
+    ]) {
+      const archiveFile = path.join(root, archiveName);
+      if (!fs.existsSync(archiveFile)) throw new Error('Frozen archive is missing');
+      const archive = JSON.parse(fs.readFileSync(archiveFile, 'utf8'));
+      const expected = Object.keys(blobs).sort();
+      if (JSON.stringify(Object.keys(archive).sort()) !== JSON.stringify(expected))
+        throw new Error('Frozen archive differs from immutable inventory');
+      for (const [legacy, expectedSha] of Object.entries(blobs)) {
+        if (fs.existsSync(path.join(root, legacy))) throw new Error('Frozen archive still tracked: ' + legacy);
+        if (declaredAssets.has(legacy)) throw new Error('Frozen archive unexpectedly declared: ' + legacy);
+        if (typeof archive[legacy] !== 'string') throw new Error('Frozen archive entry is not text: ' + legacy);
+        if (fs.existsSync(path.join(output, legacy))) throw new Error('Frozen archive URL collision: ' + legacy);
+        const bytes = Buffer.from(archive[legacy], 'utf8');
+        const sha = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+        if (sha !== expectedSha) throw new Error('Frozen archive SHA mismatch: ' + legacy);
+        fs.writeFileSync(path.join(output, legacy), bytes);
+        written.push(legacy);
+      }
     }
   }
   // Resolve manifest requirements against the staged Pages package, including its byte-identical aliases.

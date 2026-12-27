@@ -19,9 +19,10 @@ test('Ver.247 and 543 product: inbox event creation remains idempotent at the se
   assert.match(delegate, /return inboxEventPersistence\.write\(recipient,eventId,event\)/);
   assert.match(sidecar, /if\(!data\.inbox\[user\]\[id\]\)data\.inbox\[user\]\[id\]=item/);
   assert.match(writer, /runTransaction\(target,current=>current\|\|item,\{applyLocally:false\}\)/);
-  assert.match(writer, /workflowV152\/inbox\//);
+  assert.match(writer, /\/personal\/' \+ recipientUid \+ '\/inbox\//);
   assert.match(writer, /const localOnly = getRemoteState\(\) === 'local-only'/);
-  assert.doesNotMatch(writer, /\br\.set\(|\br\.remove\(|\bonValue\(/);
+  assert.equal((writer.match(/\br\.set\(/g) || []).length, 1, '他の人宛ては新規作成だけの1か所');
+  assert.doesNotMatch(writer, /\br\.remove\(|\bonValue\(/);
 });
 
 test('Ver.247 and 542 product: individual read toggle retains expected base through one canonical writer', () => {
@@ -33,7 +34,7 @@ test('Ver.247 and 542 product: individual read toggle retains expected base thro
   assert.match(writer, /expectedReadAt/);
   assert.match(writer, /arguments\.length>=4/);
   assert.match(writer, /return inboxReadPersistence\.write\(eventId,read,userKey\(user\),expectedReadAt,arguments\.length>=4\)/);
-  assert.match(shared, /workflowV152\/inbox\//);
+  assert.match(shared, /\/personal\/' \+ ownerUid \+ '\/inbox\//);
   assert.match(shared, /runTransaction\(target, current =>/);
   assert.match(shared, /current === null && !coldProbe/);
   assert.match(shared, /normalizeReadAt\(current\.readAt\) !== expected/);

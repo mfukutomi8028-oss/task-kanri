@@ -37,64 +37,33 @@ test('Ver.449 risk detector identifies unconditional grants but does not label c
   // An empty detector result does NOT prove a conditional rule is secure.
 });
 
-test('Ver.449 detects the HIGH-risk repository room rule without querying the live database', () => {
+test('repository rules deny by default and have no unconditional grant', () => {
   const file = readJson('firebase-rules.json');
-  const room = file.rules?.rooms?.['$roomId'];
-  assert.ok(room, 'room access-control node disappeared; revisit audit');
-  assert.deepEqual(unconditionalGrants(file.rules),
-    ['/rooms/$roomId/.read', '/rooms/$roomId/.write'],
-    'known rule baseline changed; review source/deployment and update the audit');
-  assert.equal(room['.read'], true, 'baseline room read must be independently reviewed if changed');
-  assert.equal(room['.write'], true, 'baseline room write must be independently reviewed if changed');
-  assert.deepEqual(room.tasks?.['.indexOn'], ['status', 'assignee', 'priority', 'dueDate', 'updatedAt']);
-  console.log('VER449_FIREBASE_ACCESS_AUDIT ' + JSON.stringify({
-    severity: 'HIGH_UNVERIFIED_DEPLOYMENT',
-    scope: 'repository-rule-definition-only',
-    openRulePaths: unconditionalGrants(file.rules),
-    liveRulesInspected: false,
-    productionDataTouched: false
-  }));
+  assert.deepEqual(unconditionalGrants(file.rules), []);
+  assert.equal(file.rules['.read'], false);
+  assert.equal(file.rules['.write'], false);
+  assert.equal(file.rules.rooms, undefined, 'the former open board path must stay closed');
+  // 許可と拒否の実際の結果は account-rules-emulator.mjs が確認する。本番への適用状態は別途確認する。
 });
 
-test('Ver.449 separates intentionally open demo emulator fixtures from production authorization', () => {
+test('emulator checks use the same rules file as the release', () => {
   const firebase = readJson('firebase.json');
-  const testRules = readJson('database.rules.test.json');
   const pkg = readJson('package.json');
-  assert.equal(firebase.database?.rules, 'database.rules.test.json');
+  assert.equal(firebase.database?.rules, 'firebase-rules.json');
   assert.equal(firebase.emulators?.database?.host, '127.0.0.1');
-  assert.equal(firebase.emulators?.database?.port, 9000);
-  assert.deepEqual(unconditionalGrants(testRules.rules), ['/.read', '/.write']);
-  assert.match(pkg.scripts?.['test:firebase'] || '', /emulators:exec/);
-  assert.match(pkg.scripts?.['test:firebase'] || '', /--only database/);
-  assert.match(pkg.scripts?.['test:firebase'] || '', /--project demo-task-kanri/);
-  // The CLI configuration points at an all-open test file; it must never be
-  // mistaken for a production deployment policy.
+  assert.equal(firebase.emulators?.auth?.host, '127.0.0.1');
+  assert.equal(fs.existsSync(path.join(ROOT, 'database.rules.test.json')), false);
+  assert.match(pkg.scripts?.['test:firebase'] || '', /--only auth,database --project demo-task-kanri/);
 });
 
-test('Ver.449 records client-selected room and display name are not Firebase Auth identity', () => {
-  const app = read('app.js');
-  assert.match(app, /const ROOM_ID = getRoomId\(\);/);
-  assert.match(app, /params\.get\("room"\)/);
-  assert.match(app, /localStorage\.getItem\("systemTaskRoomId"\)/);
-  assert.match(app, /currentUser:\s*localStorage\.getItem\("systemTaskUser"\)/);
-  assert.match(app, /function setupFirebase\(\)|async function setupFirebase\(\)/);
-  assert.match(app, /import\("https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-database\.js"\)/);
-  assert.doesNotMatch(app, /firebase-auth\.js/,
-    'Auth library adoption changes the current threat model and requires review');
-});
-
-test('Ver.449 records room-wide writes and room-scoped personal data subscriptions', () => {
-  const app = read('app.js');
-  const workflow = read('workflow-v152.js');
-  assert.match(app, /state\.roomRef\s*=\s*ref\(db,/);
-  assert.match(app, /runTransaction\(state\.roomRef,\s*current/);
-  assert.match(app, /onValue\(state\.todosRef,/);
-  assert.match(app, /onValue\(state\.metaRef,/);
-  assert.match(app, /runTransaction\(state\.todosRef,\s*current/);
-  assert.match(workflow, /workflowV152/);
-  assert.match(workflow, /r\.onValue\(root,/);
-  assert.match(workflow, /data\.inbox/);
-  assert.match(workflow, /function userKey|const userKey/);
+test('the board, its identity and its storage come from the logged-in session', () => {
+  const app = read('app.js'), session = read('board-session.js'), workflow = read('workflow-v152.js');
+  assert.match(app, /await window\.WorkBoardSession\.ready/);
+  assert.doesNotMatch(app, /initializeApp|firebase-(?:app|auth|database)\.js/, 'one module owns the connection');
+  assert.match(session, /signInWithEmailAndPassword/);
+  assert.doesNotMatch(session, /signInAnonymously\(/);
+  for (const source of [app, workflow]) assert.doesNotMatch(source, /[`'"]rooms\//, 'no client path to the former storage');
+  assert.match(app, /PERSONAL_PATH\}\/todos|personalRef\(['"]todos/);
 });
 
 test('Ver.449 risk documentation and follow-up are explicit, while production Rules stay unchanged', () => {

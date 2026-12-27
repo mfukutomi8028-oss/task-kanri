@@ -108,16 +108,14 @@ test('Modern preference switches and restores per room/user without modifying wo
     };
   }
   const field=element(),room=element(),sidebar=element(),filters=element();
-  const selector=element(),form=element();
   field.querySelector=sel=>sel==='#roomNameInput'?room:null;
   sidebar.querySelector=sel=>sel==='.side-card.filters'?filters:null;
   const root={dataset:{}};
   const body={dataset:{},classList:{contains:()=>false}};
-  const lookup={currentUserSelect:selector,userForm:form};
   let dialogOpen=false;
   const document={
     documentElement:root,body,
-    getElementById:id=>lookup[id] || null,
+    getElementById:()=>null,
     querySelector:sel=>{
       if(sel==='.sidebar .user-card')return field;
       if(sel==='.sidebar')return sidebar;
@@ -150,7 +148,7 @@ test('Modern preference switches and restores per room/user without modifying wo
   assert.equal(modern.getAttribute('aria-pressed'),'true');
   assert.equal(records.get('workBoardDisplayV356:room-x:User-A'),'modern');
   records.set('systemTaskUser','User-B');
-  selector.dispatch('change');
+  events.pageshow();
   assert.equal(root.dataset.wbDisplay,'classic');
   records.set('systemTaskUser','User-A');
   events.pageshow();

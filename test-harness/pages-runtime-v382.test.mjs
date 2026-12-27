@@ -7,14 +7,13 @@ import { LEGACY_BOOT_IMAGE_URLS_V433, EXTRA_LEGACY_PNG_URLS_V433, PINNED_LEGACY_
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPages, LEGACY_RUNTIME_ALIASES, FROZEN_MOBILE_SCRIPT_BLOBS, FROZEN_LEGACY_RUNTIME_BLOBS, FROZEN_ICON_CSS_BLOBS_V400, FROZEN_RETIRED_CSS_BLOBS_V401, FROZEN_RETIRED_CSS_BLOBS_V402, FROZEN_RETIRED_CSS_BLOBS_V403, FROZEN_RETIRED_CSS_BLOBS_V404, FROZEN_RETIRED_CSS_BLOBS_V405, FROZEN_RETIRED_JS_BLOBS_V406, FROZEN_RETIRED_JS_BLOBS_V407, FROZEN_RETIRED_JS_BLOBS_V408, FROZEN_RETIRED_JS_BLOBS_V409, FROZEN_RETIRED_JS_BLOBS_V410, FROZEN_RETIRED_JS_BLOBS_V411, FROZEN_RETIRED_JS_BLOBS_V412, FROZEN_RETIRED_JS_BLOBS_V413, FROZEN_RETIRED_JS_BLOBS_V414, FROZEN_RETIRED_JS_BLOBS_V415, FROZEN_RETIRED_JS_BLOBS_V416, FROZEN_RETIRED_JS_BLOBS_V417, FROZEN_RETIRED_JS_BLOBS_V418, FROZEN_RETIRED_JS_BLOBS_V419, FROZEN_RETIRED_JS_BLOBS_V420, FROZEN_RETIRED_JS_BLOBS_V421, FROZEN_RETIRED_JS_BLOBS_V422, FROZEN_RETIRED_JS_BLOBS_V423 } from './build-pages-runtime-v382.mjs';
+import { buildPages, LEGACY_RUNTIME_ALIASES, FROZEN_MOBILE_SCRIPT_BLOBS, FROZEN_LEGACY_RUNTIME_BLOBS, FROZEN_ICON_CSS_BLOBS_V400, FROZEN_USER_REGISTRATION_BLOBS, FROZEN_RETIRED_CSS_BLOBS_V401, FROZEN_RETIRED_CSS_BLOBS_V402, FROZEN_RETIRED_CSS_BLOBS_V403, FROZEN_RETIRED_CSS_BLOBS_V404, FROZEN_RETIRED_CSS_BLOBS_V405, FROZEN_RETIRED_JS_BLOBS_V406, FROZEN_RETIRED_JS_BLOBS_V407, FROZEN_RETIRED_JS_BLOBS_V408, FROZEN_RETIRED_JS_BLOBS_V409, FROZEN_RETIRED_JS_BLOBS_V410, FROZEN_RETIRED_JS_BLOBS_V411, FROZEN_RETIRED_JS_BLOBS_V412, FROZEN_RETIRED_JS_BLOBS_V413, FROZEN_RETIRED_JS_BLOBS_V414, FROZEN_RETIRED_JS_BLOBS_V415, FROZEN_RETIRED_JS_BLOBS_V416, FROZEN_RETIRED_JS_BLOBS_V417, FROZEN_RETIRED_JS_BLOBS_V418, FROZEN_RETIRED_JS_BLOBS_V419, FROZEN_RETIRED_JS_BLOBS_V420, FROZEN_RETIRED_JS_BLOBS_V421, FROZEN_RETIRED_JS_BLOBS_V422, FROZEN_RETIRED_JS_BLOBS_V423 } from './build-pages-runtime-v382.mjs';
 
 import { fingerprintPagesDirectory } from './pages-payload-fingerprint-v506.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, '.pages-runtime');
 const EXPECTED_HISTORICAL_BLOBS = Object.freeze({
-  'user-add-fix-v155.js': '4f1161f5de6a3b42f0c7b9ba67b47222395c91d3',
   'ui-v156.css': '794b18eeb0237b15e8d563fc5c9450be77c8d4da',
   'assets/summary-today.png': '54639e7b18cd77f35cf027a4b7ce0a52d7e8025a',
   'assets/brand-v184.png': '2c271253286f4d422d4e64b2801eb7d64956f9fe',
@@ -85,6 +84,12 @@ test('Ver.382 publishes all declared runtime files and historical boot-compatibl
       assert.ok(result.files.includes(legacy), 'cached icon CSS URL missing from output: ' + legacy);
       assert.deepEqual(fs.readFileSync(path.join(output, legacy)), Buffer.from(frozenIcons[legacy], 'utf8'),
         'old icon CSS URL byte equality: ' + legacy);
+    }
+    const frozenRegistration = JSON.parse(fs.readFileSync(path.join(root, 'compat/frozen-user-registration-v155.json'), 'utf8'));
+    for (const [legacy, sha] of Object.entries(FROZEN_USER_REGISTRATION_BLOBS)) {
+      const bytes = fs.readFileSync(path.join(output, legacy));
+      assert.deepEqual(bytes, Buffer.from(frozenRegistration[legacy], 'utf8'));
+      assert.equal(createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex'), sha);
     }
     assert.equal(result.count, result.files.length);
     assert.ok(result.bytes > 100000);

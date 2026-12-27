@@ -49,6 +49,7 @@ function boot({ mode = 'local-only', rows = [], remoteRows = rows } = {}) {
   };
   const window = {
     WorkBoardWorkflowV150: W,
+    WorkBoardSession: { current: () => ({ role: 'editor' }) },
     loadLocalTasks: () => { localReloads++; },
     addEventListener: (name, callback) => events.set(name, [...(events.get(name) || []), callback])
   };

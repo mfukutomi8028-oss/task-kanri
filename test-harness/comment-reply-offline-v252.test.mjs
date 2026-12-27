@@ -58,7 +58,7 @@ test('Ver.251 reply audit remains valid in later product releases and reply writ
   const release = Number(manifest.match(/VERSION\s*=\s*['"](\d+)['"]/)?.[1] || 0);
   assert.ok(release >= 249, `reply concurrency audit must remain valid in release >= 249, got ${release}`);
   assert.match(interaction, /async function saveRemoteReply\(taskId, parentId, text, type\)/);
-  assert.match(interaction, /const target = api\.ref\(api\.db, `rooms\/\$\{roomId\(\)\}\/tasks\/\$\{taskId\}`\)/);
+  assert.match(interaction, /const target = api\.ref\(api\.db, `roomsV2\/\$\{roomId\(\)\}\/shared\/tasks\/\$\{taskId\}`\)/);
   assert.match(interaction, /api\.runTransaction\(target, current => \{/);
 });
 
