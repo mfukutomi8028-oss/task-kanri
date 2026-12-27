@@ -80,7 +80,7 @@ ${isAdmin ? `<div class="project-actions" style="margin-top:12px"><button type="
       const list = data.items.filter(inTab), counts = Object.fromEntries(TABS.map(([id]) => [id, data.items.filter(item => id === 'closed' ? ['done', 'declined'].includes(item.status) : item.status === id).length]));
       const empty = { new: '未対応の受付はありません。', task: '対応中の受付はありません。', closed: '終わった受付はありません。' };
       return `${head}<div class="intake-layout"><div class="project-stack"><nav class="project-tabs" aria-label="受付の状況">${TABS.map(([id, label]) => `<button type="button" data-action="intake-tab" data-value="${id}" ${tab === id ? 'aria-current="page"' : ''}>${label} ${counts[id]}</button>`).join('')}</nav>
-<div class="intake-list">${list.slice(0, limit).map(item => itemMarkup(item, data.canEdit)).join('') || `<section class="project-panel"><p class="project-note">${empty[tab]}</p></section>`}</div>${list.length > limit ? `<button type="button" class="secondary-button" data-action="intake-more">さらに表示（残り${list.length - limit}件）</button>` : ''}</div>${sideMarkup(data)}</div>`;
+<div class="intake-list">${list.slice(0, limit).map(item => itemMarkup(item, data.canEdit)).join('') || `<section class="project-panel"><p class="project-note">${empty[tab]}</p></section>`}</div>${list.length > limit ? `<button type="button" class="secondary-button" data-action="intake-more">さらに表示（残り${list.length - limit}件）</button>` : ''}${data.full ? `<p class="project-note">新しい${data.items.length}件を表示しています。古い受付は、終わったものを削除すると出てきます。</p>` : ''}</div>${sideMarkup(data)}</div>`;
     }
 
     // タスクの編集画面へ、届いた内容を写す。保存できると、app.js が受付とタスクを結び付ける。

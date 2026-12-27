@@ -87,6 +87,7 @@ export const accountRules = {
       },
       intake: {
         '.read': canRead,
+        '.indexOn': ['createdAt'],
         $id: {
           '.write': `(${canEdit} && data.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !newData.hasChild('taskId') && !newData.hasChild('handledBy') && ${formOf}.child('enabled').val() === true && ${formOf}.child('board').val() === $board && newData.parent().parent().parent().parent().child('intakeForms/' + newData.child('form').val() + '/gate/last').val() === $id)`,
           '.validate': `$id.matches(${token}) && newData.hasChildren(['form', 'title', 'body', 'name', 'status', 'createdAt'])`,

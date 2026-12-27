@@ -9692,7 +9692,8 @@ const projectStore = createProjectStore({
 });
 
 const intakeStore = createIntakeStore({
-  api: { db: session.db, ref, onValue, update, serverTimestamp }, account: Boolean(session.account),
+  api: { db: session.db, ref, onValue, update, serverTimestamp, query: session.sdk?.database.query,
+    orderByChild: session.sdk?.database.orderByChild, limitToLast: session.sdk?.database.limitToLast }, account: Boolean(session.account),
   roomId: ROOM_ID, sharedPath: SHARED_PATH, role: session.role, tasks: () => state.tasks.map(task => ({ id: task.id, completed: isCompletedStatus(task.status) })),
   currentUser: getCurrentUser, isOnline: () => state.connectionMode === 'remote-online', onChange: notifyPaletteNextSubscribers
 });

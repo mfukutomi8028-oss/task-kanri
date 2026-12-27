@@ -1,6 +1,8 @@
 // 外から届く受付（問い合わせ・依頼）の読み書き。
 // 送る側は request.js、許可の正本は security/account-rules.mjs にある。
 const DAY = 86400000;
+// 外から届く件数は制御できないため、開くたびに読む量を新しい順の件数で抑える。
+export const INTAKE_LIST_LIMIT = 300;
 export const INTAKE_STATUSES = Object.freeze(['new', 'task', 'declined', 'done']);
 
 export function normalizeIntake(id, value) {
@@ -19,14 +21,14 @@ export function followTask(item, tasks) {
 }
 
 export function createIntakeStore({ api, account, roomId, sharedPath, role, tasks, currentUser, isOnline, onChange }) {
-  const { db, ref, onValue, update, serverTimestamp } = api;
+  const { db, ref, onValue, update, serverTimestamp, query, orderByChild, limitToLast } = api;
   const canEdit = role !== 'viewer', isAdmin = role === 'admin';
   // local: 端末内だけの利用 / loading / ready / unavailable: まだ許可が反映されていない、または読めない
   let state = account ? 'loading' : 'local', items = [], token = '', form = null, stopForm = null, timer = 0;
 
   function start() {
     if (!account) return;
-    onValue(ref(db, `roomsV2/${roomId}/intake`), snapshot => {
+    onValue(query(ref(db, `roomsV2/${roomId}/intake`), orderByChild('createdAt'), limitToLast(INTAKE_LIST_LIMIT)), snapshot => {
       state = 'ready';
       items = Object.entries(snapshot.val() || {}).map(([id, value]) => normalizeIntake(id, value)).sort((a, b) => b.createdAt - a.createdAt);
       onChange(); follow();
@@ -92,7 +94,7 @@ export function createIntakeStore({ api, account, roomId, sharedPath, role, task
 
   return Object.freeze({
     start, dispatch, follow,
-    snapshot: () => ({ state, isAdmin, canEdit, items: items.map(item => ({ ...item })),
+    snapshot: () => ({ state, isAdmin, canEdit, full: items.length >= INTAKE_LIST_LIMIT, items: items.map(item => ({ ...item })),
       form: form ? { title: String(form.title || ''), description: String(form.description || ''), enabled: Boolean(form.enabled), token,
         today: Number(form.gate?.from) + DAY > Date.now() ? Number(form.gate?.count) || 0 : 0 } : null })
   });

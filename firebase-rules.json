@@ -70,6 +70,9 @@
         },
         "intake": {
           ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          ".indexOn": [
+            "createdAt"
+          ],
           "$id": {
             ".write": "(auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && data.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !newData.hasChild('taskId') && !newData.hasChild('handledBy') && root.child('intakeForms/' + newData.child('form').val()).child('enabled').val() === true && root.child('intakeForms/' + newData.child('form').val()).child('board').val() === $board && newData.parent().parent().parent().parent().child('intakeForms/' + newData.child('form').val() + '/gate/last').val() === $id)",
             ".validate": "$id.matches(/^[A-Za-z0-9]{24,40}$/) && newData.hasChildren(['form', 'title', 'body', 'name', 'status', 'createdAt'])",
