@@ -9216,6 +9216,8 @@ function paletteNextSnapshot() {
     roomName: state.roomName || '',
     currentUser,
     connectionMode: state.connectionMode,
+    canEdit: session.role !== 'viewer',
+    canAdmin: session.role === 'admin',
     today: todayISO(),
     users: state.users.map(user => String(user)),
     assignees: getAssigneeOptions().map(value => String(value)),
