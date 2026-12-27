@@ -6,6 +6,9 @@
 
 ## 主な機能
 
+- プロジェクトごとのホーム、カンバン、ガントチャート、マイルストーン、資料、子タスク、予定・実績時間（Origin）
+- ログイン不要の受付フォームと、届いた依頼のタスク化（Origin）
+- 業種別のひな形とはじめかたの案内、組織・部署ごとに分けたボードの作成
 - 今日の確認画面、個人ToDo、タスクのボード・一覧・タイムライン表示
 - 予定登録と繰り返し・複数日コピー、状態・担当者・期限による検索・絞り込み
 - 期間ごとの業務レポート、タスクのCSV取り込みと各データのCSV書き出し（Origin）
@@ -22,6 +25,8 @@
 | release-manifest.js | 現行Release番号・必要なJS/CSS/画像資産の正本 |
 | config.js | ブラウザ側Firebase設定、必要な資産のロードとバージョン同期 |
 | app.js | タスク・予定などのアプリ本体 |
+| project-core.js / workspace-projects.js / origin-projects.js | プロジェクトの計算 / 保存 / 画面 |
+| workspace-intake.js / origin-intake.js / request.html・js・css | 受付の保存 / 画面 / 送る人の画面 |
 | その他のルートJS/CSS・assets/ | 機能別コード・デザイン・旧ブラウザ互換資産 |
 | patch-responsibilities.json | 実装責務とbaselineReleaseの管理 |
 | test-harness/・tests/ | Protocol・Playwright・Firebase Emulatorテスト |
@@ -69,6 +74,7 @@ npmの直接devDependenciesはpackage.jsonで管理しています。2026年10�
 - ボードを開くにはログイン（Firebase Authentication のメール／パスワード）が必要です。ログイン、ボードごとの利用者と権限（管理者・編集者・閲覧者）、個人データの分離は、画面の表示だけでなく `firebase-rules.json` で判定します。規則は `security/account-rules.mjs` から生成します。
 - 共有データは `roomsV2/{ボード}/shared`、付箋・ToDo・通知・個人設定は `roomsV2/{ボード}/personal/{利用者}` に保存し、個人データは本人だけが読み書きできます。Firebaseプロジェクトの管理権限を持つ人は、コンソールから全データを閲覧できます。
 - リポジトリの規則と、本番に適用中の規則は別のものです。切替は [ログイン方式への切替手順](docs/LOGIN_CUTOVER_RUNBOOK.md) に従い、承認後に行います。
+- 受付フォームだけは、ログインしていない人が1件ずつ書き込めます。外から読めるのは、推測できない番号を知っている場合のフォームの見出しと、送った依頼の状況だけです。
 - 患者情報・医療記録・秘密情報は保存しないでください。医療機関での正式運用には、監査記録、バックアップ／復旧、運用規程を含む独立した検証が別途必要です。
 - 本番接続の操作やRules変更は、既存業務データの閲覧・書込範囲へ影響するため、十分な検証と責任者判断を経てください。通常の自動テストはEmulatorで実施します。
 
