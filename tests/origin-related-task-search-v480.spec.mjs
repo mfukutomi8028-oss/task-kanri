@@ -33,16 +33,27 @@ test('Origin related task search keeps selection, and unlink changes only the sc
   const form=host.locator('#editForm[data-kind="events"]');
   await expect(form).toBeVisible();
   await form.locator('[name="title"]').fill('関連する予定のテスト');
-  const search=form.locator('#originRelatedTaskSearch');
-  const picker=form.locator('[name="relatedTaskId"]');
-  await search.fill('月次点検');
-  await expect(picker.locator('option')).toHaveCount(2);
-  await picker.selectOption(ids.wanted);
-  await search.fill('該当なしの検索語');
-  await expect(picker).toHaveValue(ids.wanted);
-  await expect(picker.locator('option')).toHaveCount(2);
-  await search.fill('');
-  await expect(picker).toHaveValue(ids.wanted);
+  const value=form.locator('[name="relatedTaskId"]');
+  const open=form.locator('[data-action="related-task-pick"]');
+  const picker=host.locator('.origin-task-picker');
+  await open.click();
+  await expect(picker.locator('input[type="search"]')).toBeFocused();
+  await picker.locator('input[type="search"]').fill('月次点検');
+  await expect(picker.locator('.origin-task-picker-choice')).toHaveCount(1);
+  await picker.locator('.origin-task-picker-choice[data-task-id="'+ids.wanted+'"]').click();
+  await expect(picker).toHaveCount(0);
+  await expect(value).toHaveValue(ids.wanted);
+  await expect(form.locator('.origin-related-picker')).toContainText('検索対象：月次点検');
+  // Closing the picker without a choice keeps the selection and the draft.
+  await open.click();
+  await picker.locator('input[type="search"]').fill('該当なしの検索語');
+  await expect(picker.locator('.origin-task-picker-choice')).toHaveCount(0);
+  // The browser clears a search box with the first Escape and closes the dialog with the next.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await expect(form).toBeVisible();
+  await expect(value).toHaveValue(ids.wanted);
   await host.locator('button[form="editForm"]').click();
   await expect(form).toHaveCount(0);
   const saved=await page.evaluate(() => {

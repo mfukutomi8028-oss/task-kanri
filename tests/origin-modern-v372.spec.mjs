@@ -163,7 +163,8 @@ test('Origin mobile schedule shows validation and retains a rejected draft',asyn
   await expect(root.locator('#originScheduleError')).toContainText('終了日時は開始日時より後');
   await expect(form.locator('#originFieldError')).toContainText('終了日時は開始日時より後');
   await expect(form.locator('[name="endAt"]')).toHaveAttribute('aria-invalid','true');
-  await expect(form.locator('[name="endAt"]')).toBeFocused();
+  // The correction starts at the year segment of the end date.
+  await expect(form.locator('.date-segment-control-v127').filter({has:page.locator('[name="endAt"]')}).locator('input:not([name])').first()).toBeFocused();
   await expect(form.locator('[name="title"]')).toHaveValue('終了時刻検証');
   await form.locator('[name="endAt"]').fill(day+'T17:00');
   await expect(form.locator('#originFieldError')).toHaveCount(0);
@@ -216,8 +217,7 @@ test('Origin shows a canonical schedule validation error inside the drawer witho
  await expect(form).toBeVisible();
  await form.locator('[name="title"]').fill('入力を残す予定');
  await form.locator('[name="relatedTaskId"]').evaluate(el=>{
-   const option=new Option('無効な関連先','missing-task-inline-error');
-   el.add(option);el.value=option.value;
+   el.value='missing-task-inline-error';
  });
  await host.locator('button[form="editForm"]').click();
  await expect(form).toBeVisible();

@@ -358,6 +358,9 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await exposeMobileControl(page,'入力オプション');
     await page.getByRole('button',{name:/^(業務を添付|業務リンク挿入)$/}).click();
     const picker=page.getByRole('dialog');
+    // 最初は未完了だけを表示し、完了したものは切り替えて選ぶ。
+    await expect(picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true})).toHaveCount(0);
+    await picker.getByRole('button',{name:/^全表示/}).click();
     await expect(picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true})).toBeVisible();
     await picker.getByRole('tab',{name:'タスク',exact:true}).click();
     await picker.getByLabel('状態',{exact:true}).selectOption({label:'完了'});
@@ -436,6 +439,7 @@ for(const [width,height] of [[1366,900],[320,740]]){
     await exposeMobileControl(page,'入力オプション');
     await page.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
     const picker=page.getByRole('dialog');
+    await picker.getByRole('button',{name:/^全表示/}).click();
     await picker.getByRole('checkbox',{name:'外来PC初期設定',exact:true}).check();
     await picker.getByRole('checkbox',{name:'PC初期設定手順書',exact:true}).check();
     await picker.getByRole('button',{name:'本文に挿入',exact:true}).click();

@@ -26,7 +26,7 @@ test('default update order includes old completed and unchanged records, unknown
 
 test('type, status and title or assignee search are independent of update timestamps',()=>{
   assert.deepEqual(ids(filter({type:'task',status:'完了'})),['task:same']);
-  assert.deepEqual(ids(filter({type:'task',query:'担当A',status:'未完了'})),['task:undated']);
+  assert.deepEqual(ids(filter({type:'task',query:'担当A',completion:'open'})),['task:undated']);
   assert.deepEqual(ids(filter({query:'PC'})),['memo:same','task:same']);
   assert.deepEqual(ids(filter({type:'schedule',assignee:'担当A'})),['schedule:future']);
 });
@@ -69,4 +69,20 @@ test('self and other-person filters distinguish actual assignees from missing me
   assert.deepEqual(ids(filter({assigneeScope:'unassigned',currentUser:'担当A'})),['memo:same']);
   assert.deepEqual(filter({assigneeScope:'self',currentUser:''}),[]);
   assert.deepEqual(filter({assigneeScope:'others',currentUser:''}),[]);
+});
+
+test('completion separates unfinished and finished records, treating ended events as finished and memos as open',()=>{
+  const now=Date.parse('2026-12-27T12:00:00+09:00'),roomId='roomA';
+  const row=(type,recordId,extra={})=>({ref:{roomId,type,recordId},title:recordId,assignee:'',status:'',completed:false,priority:'',updatedAt:1,createdAt:1,date:null,rangeEnd:null,day:'',...extra});
+  const rows=[row('task','open'),row('task','done',{completed:true}),row('memo','memo'),
+    row('schedule','ended',{date:now-7200000,rangeEnd:now-3600000}),row('schedule','running',{date:now-3600000,rangeEnd:now+3600000}),row('schedule','later',{date:now+3600000})];
+  const names=completion=>filterSortPickerRows(rows,{completion,sort:'title'},now).map(item=>item.title).sort();
+  assert.deepEqual(names('open'),['later','memo','open','running']);
+  assert.deepEqual(names('finished'),['done','ended']);
+  assert.equal(names('all').length,6);
+});
+test('every search word must match, in any order and across the listed keywords',()=>{
+  const row={ref:{roomId:'roomA',type:'task',recordId:'a'},title:'月次バックアップ点検',assignee:'担当A',keywords:'サーバー 対応中',updatedAt:1,completed:false};
+  const hits=query=>filterSortPickerRows([row],{query}).length;
+  assert.deepEqual([hits('点検 月次'),hits('サーバー　月次'),hits('月次 該当なし')],[1,1,0]);
 });

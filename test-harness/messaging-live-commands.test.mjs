@@ -37,8 +37,8 @@ test('a revoked selected membership is removed rather than shown with stale pref
 });
 
 function syncFixture(){
-  const summaries=new Map();let listener,scopes=[];
-  return {scopes,read:(id,epoch)=>summaries.get(id+'/'+epoch)??null,setDirectory:(snapshot,selected,options)=>scopes.push({snapshot,selected,options}),subscribe(fn){listener=fn;return ()=>{listener=null;};},set(id,value,epoch=1000){summaries.set(id+'/'+epoch,value);listener?.();}};
+  const summaries=new Map(),latest=new Map();let listener,scopes=[];
+  return {scopes,latest,latestAt:id=>latest.get(id)??null,read:(id,epoch)=>summaries.get(id+'/'+epoch)??null,setDirectory:(snapshot,selected,options)=>scopes.push({snapshot,selected,options}),subscribe(fn){listener=fn;return ()=>{listener=null;};},set(id,value,epoch=1000){summaries.set(id+'/'+epoch,value);listener?.();}};
 }
 test('all known unread summaries are projected without repeating directory, roster or history requests',async()=>{
  const sync=syncFixture(),f=fixture({unreadSync:sync});let updates=[];f.commands.subscribe(options=>updates.push(options));
@@ -94,4 +94,17 @@ test('opening with a warm authorized list reuses it without another directory or
   f.change({status:'locked'});
   assert.equal((await f.commands.list({preferCache:true})).status,'locked');
  }finally{f.dispose();}
+});
+
+test('conversation times follow the newest message, read or sent, and never a creation or settings change',async()=>{
+  const sync=syncFixture(),f=fixture({unreadSync:sync});
+  const row=async()=>(await f.commands.list()).conversations.find(value=>value.id===direct);
+  try{
+    const created=f.rows.find(value=>value.id===direct).controlUpdatedAt;
+    assert.deepEqual([(await row()).lastMessageAt,(await row()).updatedAt],[null,created],'no message yet: no message time');
+    sync.latest.set(direct,created+5000);sync.set(direct,{status:'ok',unread:0,muted:false,latestIncoming:null});
+    assert.deepEqual([(await row()).lastMessageAt,(await row()).updatedAt],[created+5000,created+5000],'a read conversation keeps its time');
+    sync.latest.set(direct,created-1);
+    assert.equal((await row()).updatedAt,created-1,'a later settings change is not a reply');
+  }finally{f.dispose();}
 });

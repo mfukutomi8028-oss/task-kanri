@@ -90,6 +90,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
   const draft=root.locator('#om-body');
   await draft.fill('Synthetic unsent draft');
   await root.getByRole('button',{name:'業務リンク挿入',exact:true}).click();
+  await root.getByRole('dialog').getByRole('button',{name:/^完了のみ/}).click();
   await root.getByRole('dialog').getByRole('checkbox',{name:'Synthetic retry task',exact:true}).check();
   await root.getByRole('dialog').getByRole('button',{name:'本文に挿入',exact:true}).click();
   await expect(draft.locator('[contenteditable=false]')).toHaveText('Synthetic retry task');
