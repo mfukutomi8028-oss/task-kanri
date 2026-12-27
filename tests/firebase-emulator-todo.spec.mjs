@@ -300,7 +300,7 @@ test('an unrelated remote edit keeps the unsaved ToDo and create form, and delet
   const otherId = 'todo-remote-other-v527';
   const draft = todoRecord(draftId, '編集中の対象', { order: 10 });
   const other = todoRecord(otherId, '別のToDo', { order: 20 });
-  await putDb(sharedPath(ROOM) + '/todos', { [draftId]: draft, [otherId]: other });
+  await putDb(personalPath(ROOM, '福冨') + '/todos', { [draftId]: draft, [otherId]: other });
   const { productionRequests } = await bootTodoPage(page);
   const row = page.locator('#todoView [data-todo-id="' + draftId + '"]');
   await row.locator('.todo-summary-button').click();
@@ -326,7 +326,7 @@ test('manual conflict resolution chooses draft title and latest memo without wri
   const first = todoRecord(id, 'もとの件名', { memo: 'もとのメモ' });
   const unrelatedId = 'todo-unrelated-choice-v530';
   const unrelated = todoRecord(unrelatedId, '別件のToDo', { order: 200 });
-  await putDb(sharedPath(ROOM) + '/todos', { [id]: first, [unrelatedId]: unrelated });
+  await putDb(personalPath(ROOM, '福冨') + '/todos', { [id]: first, [unrelatedId]: unrelated });
   await page.setViewportSize({ width: 390, height: 812 });
   const { productionRequests } = await bootTodoPage(page);
   const row = page.locator('#todoView [data-todo-id="' + id + '"]');
@@ -408,7 +408,7 @@ test('remote ToDo removal restores a nearby filtered row and keeps a zero-result
       order: i * 1024, createdAt: now - i * 1000, updatedAt: now - i * 1000
     })];
   }));
-  await putDb(sharedPath(ROOM) + '/todos', records);
+  await putDb(personalPath(ROOM, '福冨') + '/todos', records);
   await page.setViewportSize({ width: 390, height: 812 });
   const { productionRequests } = await bootTodoPage(page);
   const search = page.locator('#todoView .todo-search-input-v145');
@@ -445,7 +445,7 @@ test('remote ToDo removal restores a nearby filtered row and keeps a zero-result
   await search.fill('遠隔表示 27');
   await expect(page.locator('#todoView [data-todo-id="v542-remote-27"]')).toBeVisible();
   await page.evaluate(() => document.querySelector('.nav-item[data-layout="tasks"]').click());
-  await deleteDb(sharedPath(ROOM) + '/todos/v542-remote-27');
+  await deleteDb(personalPath(ROOM, '福冨') + '/todos/v542-remote-27');
   await page.evaluate(() => document.querySelector('.nav-item[data-layout="todos"]').click());
   await expect(search).toHaveValue('遠隔表示 27');
   const reset = page.locator('#todoView .todo-search-reset-v145');
@@ -460,7 +460,7 @@ test('Classic bulk removal and insertion keep a useful filtered reading position
     const id = 'v544-bulk-' + index;
     return [id, todoRecord(id, '大量変更確認 ' + index, { order: index * 1024 })];
   }));
-  await putDb(sharedPath(ROOM) + '/todos', records);
+  await putDb(personalPath(ROOM, '福冨') + '/todos', records);
   await page.setViewportSize({ width: 390, height: 812 });
   const { productionRequests } = await bootTodoPage(page);
   const search = page.locator('#todoView .todo-search-input-v145');
@@ -491,7 +491,7 @@ test('Classic bulk removal and insertion keep a useful filtered reading position
   const removedIds = new Set(captured.ids.slice(captured.index - 55, captured.index + 56));
   const nextRecords = Object.fromEntries(Object.entries(records)
     .filter(([id]) => !removedIds.has(id)));
-  await putDb(sharedPath(ROOM) + '/todos', nextRecords);
+  await putDb(personalPath(ROOM, '福冨') + '/todos', nextRecords);
   await expect(page.locator('#todoView [data-todo-id="' + captured.id + '"]'))
     .toHaveCount(0, { timeout: 30_000 });
   const remainingIds = captured.ids.filter(id => !removedIds.has(id));
@@ -513,7 +513,7 @@ test('Classic bulk removal and insertion keep a useful filtered reading position
       order: -(index + 1) * 1024
     })];
   }));
-  await putDb(sharedPath(ROOM) + '/todos', { ...nextRecords, ...inserted });
+  await putDb(personalPath(ROOM, '福冨') + '/todos', { ...nextRecords, ...inserted });
   await expect(page.locator('#todoView [data-todo-id="v544-new-0"]'))
     .toBeAttached({ timeout: 30_000 });
   await expect(fallbackRow).toBeVisible();

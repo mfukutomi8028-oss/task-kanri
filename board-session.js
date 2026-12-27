@@ -66,7 +66,7 @@
     const localHost = host === '127.0.0.1' || host === 'localhost';
     const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
     if (!localHost || !validPort(port) || !validPort(authPort) || productionUrl
-      || !requestedRoom().startsWith('test-')) {
+      || !(requestedRoom() === '' || requestedRoom().startsWith('test-'))) {
       throw new Error('test-emulator-configuration-rejected');
     }
     sdk.auth.connectAuthEmulator(auth, `http://${host}:${authPort}`, { disableWarnings: true });
@@ -239,6 +239,7 @@
   }
 
   function showBoards(boards, unavailable = '') {
+    clearCachedBoardData();
     show('使用するボードを選ぶ', unavailable
       ? status('指定されたボードを使う権限がありません。使用するボードを選んでください。', true) : null,
       el('ul', { class: 'board-session-boards' }, ...boards.map(board => el('li', {},
@@ -248,7 +249,9 @@
       signedInNote(accountOf(connection.auth).email));
   }
 
+  // 利用を停止された人の端末にも、ボードの控えを残さない。
   function showRequest(roomId, pending) {
+    clearCachedBoardData();
     const account = accountOf(connection.auth);
     if (!roomId) {
       return show('使えるボードがありません',

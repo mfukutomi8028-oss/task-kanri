@@ -3591,7 +3591,7 @@ function renderTodoView() {
             <h4 id="todoWorkspaceTitle">ToDoを追加する</h4>
             <p>簡単なやることはタイトルだけで追加できます。必要ならメモも残せます。</p>
           </div>
-          <span class="todo-section-chip">現在のユーザーごとに表示</span>
+          <span class="todo-section-chip">自分だけに表示</span>
         </div>
         <form class="todo-create-form" data-todo-form>
           <div class="todo-compose-main">
@@ -3609,7 +3609,7 @@ function renderTodoView() {
             </label>
           </details>
         </form>
-        <p class="todo-privacy-note">認証による非公開ではありませんが、現在のユーザーごとに表示を分けています。</p>
+        <p class="todo-privacy-note">${session.account ? "ToDoとメモは、ログインしている本人だけが見られます。" : "ToDoとメモは、この端末の中だけに保存されます。"}</p>
         <div class="todo-lists" data-todo-lists></div>
       </section>
     </section>

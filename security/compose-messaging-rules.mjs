@@ -19,7 +19,7 @@ export function composeMessagingRules(legacy,isolated,previousIsolated=null){
     ||Object.hasOwn(previous,controlKey)!==Object.hasOwn(old,controlKey)
     ||Object.hasOwn(previous,controlKey)&&!isDeepStrictEqual(old[controlKey],previous[controlKey])))throw new Error('Existing messaging Rules do not match the supplied reviewed version');
   if(Object.hasOwn(old,controlKey)&&!Object.hasOwn(candidate,controlKey))throw new Error('Messaging stop control cannot be removed by composition');
-  if(!record(old.rooms))throw new Error('Existing rooms rules must be preserved');
+  if(!record(old.rooms)&&!record(old.roomsV2))throw new Error('Existing board rules must be preserved');
   if(!deny(old['.read'])||!deny(old['.write'])||Object.hasOwn(old,'.validate')||Object.keys(old).some(key=>key.startsWith('$')))throw new Error('Root grants, validation or wildcard require independent security review');
   if(candidate['.read']!==false&&candidate['.read']!=='false'||candidate['.write']!==false&&candidate['.write']!=='false'||keys.some(key=>!record(candidate[key]))||Object.keys(candidate).some(key=>!['.read','.write',...keys].includes(key)))throw new Error('Unexpected isolated messaging Rules');
   for(const key of keys)if(Object.hasOwn(old,key)&&!isDeepStrictEqual(old[key],candidate[key])&&!previous)throw new Error('Existing messaging rules differ: '+key);
