@@ -47,7 +47,7 @@
     const target=!Boolean(task.pinned);pinPending.add(id);button.disabled=true;const oldText=button.textContent;button.textContent='更新中…';
     try{
       const r=await W.ensureRemote?.();if(!r){W.notify('現在は共同データへ接続できないため、固定表示はタスク編集から変更してください。',true);return}
-      const now=Date.now(),me=W.currentUser?.()||'',eventId=`pin-${now}-${Math.random().toString(36).slice(2,7)}`,taskRef=r.ref(r.db,`rooms/${W.ROOM_ID}/tasks/${id}`);
+      const now=Date.now(),me=W.currentUser?.()||'',eventId=`pin-${now}-${Math.random().toString(36).slice(2,7)}`,taskRef=r.ref(r.db,`roomsV2/${W.ROOM_ID}/shared/tasks/${id}`);
       const tx=await r.runTransaction(taskRef,current=>{if(!current||typeof current!=='object')return;const history=(Array.isArray(current.history)?current.history:[]).filter(item=>String(item?.id||'')!==eventId);history.push({id:eventId,author:me,text:target?'固定表示を有効化しました。':'固定表示を解除しました。',createdAt:now});return{...current,pinned:target,updatedAt:now,updatedBy:me,revision:Number(current.revision||0)+1,history:history.slice(-80)}},{applyLocally:false});
       if(!tx.committed)throw new Error('固定表示を更新できませんでした。');const verify=await r.get(taskRef);if(Boolean(verify.val()?.pinned)!==target)throw new Error('固定表示の反映を確認できませんでした。');
       button.dataset.pinned=target?'true':'false';button.classList.toggle('is-pinned',target);button.textContent=target?'固定解除':'固定';W.notify(target?'タスクを固定表示にしました。':'固定表示を解除しました。');

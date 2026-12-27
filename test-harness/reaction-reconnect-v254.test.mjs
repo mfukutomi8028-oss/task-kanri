@@ -88,15 +88,6 @@ test('blocked or failed reaction attempts have no optimistic local mutation path
   assert.doesNotMatch(toggle.slice(0, firebaseCall), /writeCachedTask|localStorage\.setItem/);
 });
 
-test('Firebase module loader clears a rejected cached promise so a later online attempt can retry', () => {
-  const comments = read('comment-reactions-v191.js');
-  const loader = functionBlock(comments, 'firebase', 'showMessage');
-  assert.match(loader, /if \(firebasePromise\) return firebasePromise/);
-  assert.match(loader, /const pending = \(async \(\) => \{/);
-  assert.match(loader, /firebasePromise = pending/);
-  assert.match(loader, /catch \(error\) \{[\s\S]*if \(firebasePromise === pending\) firebasePromise = null;[\s\S]*throw error/);
-});
-
 test('Ver.500 retired Ver.253 offline reaction Protocol stays absent', () => {
   assert.equal(fs.existsSync(path.join(ROOT, 'test-harness/comment-reaction-offline-v253.test.mjs')), false);
 });

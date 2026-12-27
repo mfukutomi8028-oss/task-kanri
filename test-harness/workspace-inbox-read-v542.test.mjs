@@ -16,7 +16,7 @@ function makeHarness(mode = 'local-only') {
   const inbox = {};
   const server = new Map();
   const calls = { writes: [], local: [], notifications: [], logs: [], connect: 0 };
-  const path = (user, id) => 'rooms/room-v542/workflowV152/inbox/' + user + '/' + id;
+  const path = (user, id) => 'roomsV2/room-v542/personal/uid-' + user + '/inbox/' + id;
   const firebase = {
     db: {},
     ref(db, at) { assert.equal(db, firebase.db); return { path: at }; },
@@ -39,6 +39,7 @@ function makeHarness(mode = 'local-only') {
   };
   const persistence = shared.create({
     roomId: 'room-v542',
+    ownerUid: 'uid-福冨',
     getInbox: () => inbox,
     ensureRemote: async () => { calls.connect++; return connection === 'ready' ? firebase : null; },
     getRemoteState: () => connection,

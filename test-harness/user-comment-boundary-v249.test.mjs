@@ -3,19 +3,14 @@ import assert from 'node:assert/strict';
 import { historicalThemeCssBlobSha } from './theme-fallback-restoration-v348.mjs';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { LEGACY_RUNTIME_ALIASES, FROZEN_RETIRED_CSS_BLOBS_V405, FROZEN_RETIRED_JS_BLOBS_V416, FROZEN_RETIRED_JS_BLOBS_V417 } from './build-pages-runtime-v382.mjs';
+import { LEGACY_RUNTIME_ALIASES, FROZEN_USER_REGISTRATION_BLOBS, FROZEN_RETIRED_CSS_BLOBS_V405, FROZEN_RETIRED_JS_BLOBS_V416, FROZEN_RETIRED_JS_BLOBS_V417 } from './build-pages-runtime-v382.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 
-const gitBlobSha = relative => {
-  const data = fs.readFileSync(path.join(ROOT, relative));
-  return createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex');
-};
 const EXPECTED_ALIASES = Object.freeze({
-  'user-add-fix-v155.js': 'user-registration-v191.js',
   'ui-v156.css': 'ui-comment-mentions-v191.css'
 });
 
@@ -36,7 +31,7 @@ test('Ver.249 reaction hardening remains published in later releases', () => {
 test('user registration keeps the proven shared-meta transaction boundary', () => {
   const source = read('user-registration-v191.js');
 
-  assert.match(source, /rooms\/\$\{roomId\(\)\}\/meta/);
+  assert.match(source, /roomsV2\/\$\{roomId\(\)\}\/shared\/meta/);
   assert.match(source, /runTransaction\(metaRef,current=>/);
   assert.match(source, /const users=Array\.isArray\(meta\.users\)\?\[\.\.\.meta\.users\]/,
     'each transaction retry must derive the user list from the latest server meta');
@@ -135,6 +130,9 @@ test('Ver.191 activates feature-owned user and comment assets and retires legacy
     if (EXPECTED_ALIASES[name]) {
       assert.equal(fs.existsSync(path.join(ROOT, name)), false, name + ' must not remain duplicated in Git');
       assert.equal(LEGACY_RUNTIME_ALIASES[name], EXPECTED_ALIASES[name], name + ' must retain its Pages URL');
+    } else if (Object.hasOwn(FROZEN_USER_REGISTRATION_BLOBS, name)) {
+      assert.equal(fs.existsSync(path.join(ROOT, name)), false, name + ' must not return to the Git root');
+      assert.equal(typeof JSON.parse(read('compat/frozen-user-registration-v155.json'))[name], 'string');
     } else if (name === 'ui-v165.css') {
       assert.equal(fs.existsSync(path.join(ROOT, name)), false, 'retired reaction CSS must not remain in Git root');
       const original = JSON.parse(read('compat/frozen-legacy-runtime-v397.json'))[name];
@@ -200,7 +198,6 @@ test('Ver.218 keeps the mobile reaction picker anchored to its invoking comment 
 test('Ver.215 feature ownership remains while Ver.327 narrows only the mention Escape lifecycle', () => {
   const reaction = read('comment-reactions-v191.js');
   const mention = read('comment-mentions-v191.js');
-  assert.equal(gitBlobSha('user-registration-v191.js'), '4f1161f5de6a3b42f0c7b9ba67b47222395c91d3', 'user registration must preserve v155 bytes');
   const archive = JSON.parse(read('compat/frozen-legacy-runtime-v397.json'));
   assert.equal(typeof archive['mention-picker-v156.js'], 'string', 'historical mention picker source must remain archived');
   assert.equal(typeof archive['comment-reactions-v165.js'], 'string', 'historical reaction controller must remain archived');
@@ -224,7 +221,7 @@ test('Ver.215 preserves reaction transaction semantics and binds reactions by co
   const reaction = read('comment-reactions-v191.js');
 
   assert.match(reaction, /runTransaction\(target/);
-  assert.match(reaction, /rooms\/\$\{roomId\(\)\}\/tasks\/\$\{taskId\}/);
+  assert.match(reaction, /roomsV2\/\$\{roomId\(\)\}\/shared\/tasks\/\$\{taskId\}/);
   assert.match(reaction, /revision:\s*revision \+ 1/);
   assert.match(reaction, /node\.dataset\.commentId/);
   assert.match(reaction, /commentMap\(task\)/);

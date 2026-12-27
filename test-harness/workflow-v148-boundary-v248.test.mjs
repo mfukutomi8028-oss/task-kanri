@@ -41,7 +41,7 @@ test('Ver.248 product: saved-view write keeps exact server metadata protection a
   assert.match(workflow, /sameSavedViewValue\(current,expected\)/);
   assert.match(workflow, /updatedAt:Number\(item\.updatedAt\|\|0\)/);
   assert.match(workflow, /runTransaction\(target,current=>\{if\(!sameSavedViewValue\(current,expected\)\)/);
-  assert.match(workflow, /writeDependencies,writeSavedView,writeRelations,writeReminder/);
+  assert.match(workflow, /writeDependencies,writeSavedView,writeRelations/);
   assert.doesNotMatch(savedViews, /writeSavedView\(/);
   assert.doesNotMatch(savedViews, /saveCurrentFilter/);
   assert.match(inventory.groups?.find(item => item.id === 'workflow-and-detail')?.reason || '', /Ver\.336製品/);
@@ -143,9 +143,9 @@ test('Ver.245 product: v150 workflow child ownership remains unchanged and canon
   assert.match(core, /workflowV148\/dependencies\/\$\{(?:taskId|id)\}/);
   assert.match(core, /workflowV148\/savedViews\/\$\{(?:id|key)\}/);
   assert.match(core, /workflowV148\/relations/);
-  assert.match(core, /workflowV148\/reminders\/\$\{u\}\/\$\{id\}/);
-  assert.ok((core.match(/runTransaction\(/g) || []).length >= 4);
-  assert.doesNotMatch(core, /rooms\/\$\{ROOM_ID\}\/tasks(?:\/|`)/);
+  assert.doesNotMatch(core, /writeReminder\(/, 'reminders have one writer (workspace-reminder-v541)');
+  assert.ok((core.match(/runTransaction\(/g) || []).length >= 3);
+  assert.doesNotMatch(core, /shared\/tasks(?:\/|`)/);
   assert.doesNotMatch(core, /MutationObserver/);
   assert.doesNotMatch(core, /addEventListener\(/);
 });
@@ -164,7 +164,7 @@ test('Ver.245 product: v152 reminder writer commits only when the server value m
   assert.match(sharedWriter, /tx\.snapshot/);
   assert.match(sharedWriter, /conflict: true/);
   assert.match(sharedWriter, /最新の内容を反映しました/);
-  assert.match(sharedWriter, /workflowV148\/reminders\//);
+  assert.match(sharedWriter, /\/personal\/' \+ ownerUid \+ '\/reminders\//);
   assert.match(sharedWriter, /applyLocally: false/);
   assert.doesNotMatch(sharedWriter, /r\.set\(target/);
   assert.doesNotMatch(sharedWriter, /r\.remove\(target/);
@@ -172,7 +172,7 @@ test('Ver.245 product: v152 reminder writer commits only when the server value m
 
   const eventWriter = read('workspace-inbox-event-v543.js');
   assert.match(v152, /window\.WorkBoardInboxEventV543\.create\(/);
-  assert.match(eventWriter, /workflowV152\/inbox\//);
+  assert.match(eventWriter, /\/personal\/' \+ recipientUid \+ '\/inbox\//);
   assert.match(eventWriter, /runTransaction\(target,current=>current\|\|item,\{applyLocally:false\}\)/);
   const archiveOwner = read('workspace-archive-v540.js');
   assert.match(v152, /window\.WorkBoardArchivePersistenceV540\.create\(/);
@@ -183,7 +183,7 @@ test('Ver.245 product: v152 reminder writer commits only when the server value m
   assert.match(v152, /window\.WorkBoardDuplicateMetaV545\.create\(/);
   assert.match(duplicateOwner, /workflowV152\/duplicates\//);
   assert.match(duplicateOwner, /runTransaction\(target, current =>/);
-  assert.doesNotMatch(v152, /rooms\/\$\{ROOM_ID\}\/tasks(?:\/|`)/);
+  assert.doesNotMatch(v152, /shared\/tasks(?:\/|`)/);
 });
 
 test('Ver.245 product: reminder UI passes the rendered reminder as the expected write base', () => {

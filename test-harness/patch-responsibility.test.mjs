@@ -39,6 +39,7 @@ test('patch responsibility inventory covers every dynamic patch exactly once', (
   const riskLevels = new Set(['low', 'medium', 'high']);
   const dispositions = new Set([
     'hold',
+    'single-owner',
     'first-candidate',
     'candidate-after-write-tests',
     'candidate-after-visual-baseline',
@@ -196,12 +197,9 @@ test('Ver.189 splits lightweight CSS by feature while preserving write-side boun
     'promotion context must remain in the base application write path');
   assert.match(app, /async function persistPromotedTaskV559\(task, context\)/,
     'promotion must use the sole revised Classic writer');
-  assert.match(app, /const saved = await transactionRoom\(root =>/,
-    'task and ToDo must be committed in one room transaction');
-  assert.match(app, /root\.tasks\[task\.id\] = \{ \.\.\.task, revision: 1 \}/,
-    'the new task must be created inside the same transaction');
-  assert.match(app, /root\.todos\[context\.todoId\] =/,
-    'the source ToDo must be completed inside the same transaction');
+  const promotion = app.match(/async function persistPromotedTaskV559[\s\S]*?\n\}/)[0];
+  assert.equal((promotion.match(/await commitGuardedUpdate\(/g) || []).length, 1,
+    'task and ToDo must be committed in one guarded update');
   assert.doesNotMatch(app, /completePromotedTodoAfterTaskSave/,
     'the old second, non-atomic write must remain retired');
   assert.match(app, /canPromoteTodo/,

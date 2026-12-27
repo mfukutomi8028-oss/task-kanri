@@ -19,7 +19,7 @@ function fixture({ online = true, starts = { t: { date: '2026-01-01', revision: 
   const firebaseModules = {
     ref(db, path) { assert.equal(db, state.db); capturedPath = path; return { path }; },
     async runTransaction(target, updater) {
-      assert.equal(target.path, 'rooms/sandbox-v548/taskStarts/t');
+      assert.equal(target.path, 'roomsV2/sandbox-v548/shared/taskStarts/t');
       transactCount++;
       if (failTransaction) throw new Error('offline-now');
       const next = updater(clone(server.t || null));
@@ -61,7 +61,7 @@ test('Ver.548 remote child transaction retains schema, revision, author and unre
   assert.deepEqual(f.server.other, { date: '2026-01-30', revision: 50 });
   assert.equal(f.persistCount, 0);
   assert.equal(f.transactCount, 1);
-  assert.equal(f.capturedPath, 'rooms/sandbox-v548/taskStarts/t');
+  assert.equal(f.capturedPath, 'roomsV2/sandbox-v548/shared/taskStarts/t');
   assert.equal(f.state.taskStarts.t.revision, 2, 'online cache remains subscription-owned');
 });
 
@@ -153,7 +153,7 @@ function orphanFixture({ online = true, tasks = {}, starts = { t: { date: '2027-
     },
     async runTransaction(target, update) {
       calls.transactions.push(target.path);
-      assert.equal(target.path, 'rooms/isolated-v549/taskStarts/t');
+      assert.equal(target.path, 'roomsV2/isolated-v549/shared/taskStarts/t');
       if (raceRevision) remoteStarts.t = { ...remoteStarts.t, date: '2028-05-01', revision: 3 };
       const value = update(clone(remoteStarts.t || null));
       if (value === undefined) return { committed: false };
@@ -217,11 +217,11 @@ test('Ver.549 remote cleanup checks task twice, then deletes only its matching c
   const f = orphanFixture();
   await f.owner.cleanupOrphans();
   assert.deepEqual(f.calls.gets, [
-    'rooms/isolated-v549/tasks/t',
-    'rooms/isolated-v549/taskStarts/t',
-    'rooms/isolated-v549/tasks/t'
+    'roomsV2/isolated-v549/shared/tasks/t',
+    'roomsV2/isolated-v549/shared/taskStarts/t',
+    'roomsV2/isolated-v549/shared/tasks/t'
   ]);
-  assert.deepEqual(f.calls.transactions, ['rooms/isolated-v549/taskStarts/t']);
+  assert.deepEqual(f.calls.transactions, ['roomsV2/isolated-v549/shared/taskStarts/t']);
   assert.deepEqual(f.remoteStarts, {});
   assert.equal(f.persistCount, 0);
   assert.equal(f.state.taskStarts.t.revision, 2, 'the subscription owns online cache refresh');
@@ -231,7 +231,7 @@ test('Ver.549 cleanup never removes a start when its task already exists remotel
   const f = orphanFixture();
   f.setRemoteTask({ id: 't' });
   await f.owner.cleanupOrphans();
-  assert.deepEqual(f.calls.gets, ['rooms/isolated-v549/tasks/t']);
+  assert.deepEqual(f.calls.gets, ['roomsV2/isolated-v549/shared/tasks/t']);
   assert.equal(f.calls.transactions.length, 0);
   assert.equal(f.remoteStarts.t.revision, 2);
 });

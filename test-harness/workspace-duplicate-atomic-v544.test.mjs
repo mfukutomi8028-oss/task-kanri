@@ -74,7 +74,7 @@ test('Ver.544 atomically merges both task records, workflow metadata and retains
   const result = await h.writer.commit(h.options());
   assert.equal(result.ok, true);
   assert.equal(h.calls.committed, 1);
-  assert.deepEqual(h.calls.paths, ['rooms/room-v544']);
+  assert.deepEqual(h.calls.paths, ['roomsV2/room-v544/shared']);
   const room = h.room;
   assert.equal(room.tasks.source.revision, 2);
   assert.equal(room.tasks.target.revision, 2);

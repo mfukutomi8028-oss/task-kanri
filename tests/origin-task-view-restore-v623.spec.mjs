@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { reopenAs } from './helpers/local-mode.mjs';
 
 // Isolated local room: real Origin UI and shared workflow, no remote Firebase writes.
+async function openTasks(page,width){
+  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.locator('#modernOriginRoot').locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
+}
 async function launch(page,width,slug){
   await page.setViewportSize({width,height:width<800?844:900});
   await page.route('**/*',route =>
@@ -19,13 +24,6 @@ async function launch(page,width,slug){
   await expect(root).toBeVisible();
   await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
   return root;
-}
-
-async function chooseUser(root,name){
-  if(await root.locator('#originSettingsPanel').evaluate(el=>el.hidden))
-    await root.locator('#originSettingsToggle').click();
-  await root.locator('#originUserSelect').selectOption(name);
-  await expect(root.locator('#originUserSelect')).toHaveValue(name);
 }
 
 for(const width of [390,1366]){
@@ -48,21 +46,14 @@ for(const width of [390,1366]){
     )).toBe('assignee');
 
     // The other user has no saved preferences. Default state must be independent.
-    await chooseUser(root,'森井');
+    await reopenAs(page,'森井');await openTasks(page,width);
     await expect(root.locator('[data-action="task-layout"][data-value="list"]')).toHaveAttribute('aria-pressed','true');
     await expect(root.locator('#originTaskSort')).toHaveValue('due');
     await expect(root.locator('#groupSelect')).toHaveValue('deadline');
     await expect(root.locator('#originTaskQuery')).toHaveValue('');
 
     // Returning to the saved user restores all three explicitly saved settings.
-    await chooseUser(root,'福冨');
-    await expect(root.locator('[data-action="task-layout"][data-value="board"]')).toHaveAttribute('aria-pressed','true');
-    await expect(root.locator('#originTaskSort')).toHaveValue('priority');
-    await expect(root.locator('#groupSelect')).toHaveValue('assignee');
-    await page.reload({waitUntil:'domcontentloaded'});
-    await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-    await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
-    await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
+    await reopenAs(page,'福冨');await openTasks(page,width);
     await expect(root.locator('[data-action="task-layout"][data-value="board"]')).toHaveAttribute('aria-pressed','true');
     await expect(root.locator('#originTaskSort')).toHaveValue('priority');
     await expect(root.locator('#groupSelect')).toHaveValue('assignee');
@@ -186,12 +177,3 @@ for(const width of [390,1366]){
   await expect(root.locator('#originTaskViewState')).toHaveAttribute('data-state','saved');
  });
 }
-test('Origin auto-view preferences stay isolated when the selected user changes',async({page})=>{
- test.setTimeout(90000);
- const root=await launch(page,390,'users-local');
- await root.locator('[data-action="task-layout"][data-value="board"]').click();
- await chooseUser(root,'森井');
- await expect(root.locator('[data-action="task-layout"][data-value="list"]')).toHaveAttribute('aria-pressed','true');
- await chooseUser(root,'福冨');
- await expect(root.locator('[data-action="task-layout"][data-value="board"]')).toHaveAttribute('aria-pressed','true');
-});

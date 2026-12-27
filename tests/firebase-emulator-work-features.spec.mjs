@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-work-features-e2e';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function memoRecord(id, overrides = {}) {
   const now = Date.now();
@@ -112,7 +89,7 @@ async function bootBoard(page) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page);
 
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await expect(page.locator('[data-work-memo-layout]')).toBeAttached({ timeout: 30_000 });
@@ -129,11 +106,11 @@ async function openMemoMode(page) {
 }
 
 async function readMemo(id) {
-  return readDb(`rooms/${ROOM}/businessMemos/${id}`);
+  return readDb(`${sharedPath(ROOM)}/businessMemos/${id}`);
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('adds a shared business memo through the real dialog and persists revision metadata', async ({ page }) => {
@@ -150,11 +127,11 @@ test('adds a shared business memo through the real dialog and persists revision 
   await clickCurrent(page, '#workMemoFormV167 button[type="submit"]');
 
   await expect.poll(async () => {
-    const all = await readDb(`rooms/${ROOM}/businessMemos`) || {};
+    const all = await readDb(`${sharedPath(ROOM)}/businessMemos`) || {};
     return Object.values(all).some(memo => memo?.title === 'Emulator メモ追加確認');
   }, { timeout: 20_000 }).toBe(true);
 
-  const all = await readDb(`rooms/${ROOM}/businessMemos`) || {};
+  const all = await readDb(`${sharedPath(ROOM)}/businessMemos`) || {};
   const [id, stored] = Object.entries(all).find(([, memo]) => memo?.title === 'Emulator メモ追加確認');
   expect(stored).toMatchObject({
     id,
@@ -175,7 +152,7 @@ test('adds a shared business memo through the real dialog and persists revision 
 
 test('edits a shared business memo through the real dialog and increments revision', async ({ page }) => {
   const id = 'memo-edit-e2e';
-  await putDb(`rooms/${ROOM}/businessMemos/${id}`, memoRecord(id, { title: '編集前メモ', body: '編集前本文' }));
+  await putDb(`${sharedPath(ROOM)}/businessMemos/${id}`, memoRecord(id, { title: '編集前メモ', body: '編集前本文' }));
 
   const { productionRequests } = await bootBoard(page);
   await openMemoMode(page);
@@ -201,7 +178,7 @@ test('edits a shared business memo through the real dialog and increments revisi
 
 test('deletes a shared business memo through the real confirmation flow', async ({ page }) => {
   const id = 'memo-delete-e2e';
-  await putDb(`rooms/${ROOM}/businessMemos/${id}`, memoRecord(id, { title: '削除対象メモ' }));
+  await putDb(`${sharedPath(ROOM)}/businessMemos/${id}`, memoRecord(id, { title: '削除対象メモ' }));
 
   const { productionRequests } = await bootBoard(page);
   await openMemoMode(page);
@@ -229,14 +206,14 @@ test('saves a future task start date and exposes the task only through the reser
   await page.locator('#taskForm button[type="submit"]').click();
 
   await expect.poll(async () => {
-    const tasks = await readDb(`rooms/${ROOM}/tasks`) || {};
+    const tasks = await readDb(`${sharedPath(ROOM)}/tasks`) || {};
     const entry = Object.entries(tasks).find(([, value]) => value?.title === title);
     return entry ? { id: entry[0], ...entry[1] } : null;
   }, { timeout: 25_000 }).toMatchObject({ title, createdBy: '福冨' });
 
-  const tasks = await readDb(`rooms/${ROOM}/tasks`) || {};
+  const tasks = await readDb(`${sharedPath(ROOM)}/tasks`) || {};
   const [taskId] = Object.entries(tasks).find(([, value]) => value?.title === title);
-  await expect.poll(() => readDb(`rooms/${ROOM}/taskStarts/${taskId}`), { timeout: 25_000 }).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/taskStarts/${taskId}`), { timeout: 25_000 }).toMatchObject({
     date: startDate,
     revision: 1,
     updatedBy: '福冨'
@@ -258,19 +235,18 @@ test('saves a future task start date and exposes the task only through the reser
   expect(productionRequests).toEqual([]);
 });
 
-
 // Ver.563: the Modern frame remains presentation-only; Classic owns every
 // memo RTDB transaction, device-personal order and task form.
-const memoPathV563 = id => 'rooms/' + ROOM + '/businessMemos/' + id;
+const memoPathV563 = id => sharedPath(ROOM) + '/businessMemos/' + id;
 async function seedMemoV563() {
-  await putDb('rooms/' + ROOM + '/meta', {
+  await putDb(sharedPath(ROOM) + '/meta', {
     users:['福冨','森井'], userColors:{'福冨':'#3c92df','森井':'#4ebd69'},
     _revisions:{users:1,userColors:1}
   });
   // Deterministic latest-first order; millisecond ties must not change
   // which Modern arrow is available in a slow CI runner.
   const orderBase = Date.now();
-  await putDb('rooms/' + ROOM + '/businessMemos', {
+  await putDb(sharedPath(ROOM) + '/businessMemos', {
     source:memoRecord('source',{title:'共有の業務手順',body:'共有された手順の本文',tags:['院内','手順'],revision:4,updatedAt:orderBase+3000}),
     second:memoRecord('second',{title:'別メモ',body:'別内容',revision:2,updatedAt:orderBase+2000}),
     third:memoRecord('third',{title:'連絡先メモ',body:'電話番号の共有',revision:1,updatedAt:orderBase+1000})

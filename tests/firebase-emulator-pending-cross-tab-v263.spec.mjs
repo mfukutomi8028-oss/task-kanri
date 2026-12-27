@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-pending-cross-tab-v263';
@@ -11,10 +12,6 @@ test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RT
 
 test.describe.configure({ mode: 'serial' });
 
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
 async function request(path, { method = 'GET', value } = {}) {
   const response = await fetch(emulatorUrl(path), {
     method,
@@ -25,9 +22,6 @@ async function request(path, { method = 'GET', value } = {}) {
   if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status} ${text}`);
   return text ? JSON.parse(text) : null;
 }
-const readDb = path => request(path);
-const putDb = (path, value) => request(path, { method: 'PUT', value });
-const deleteDb = path => request(path, { method: 'DELETE' });
 
 function storageKey(recipient, id) {
   return `${PREFIX}${encodeURIComponent(JSON.stringify([recipient, id]))}`;
@@ -87,7 +81,7 @@ async function configure(page) {
 
 async function boot(page) {
   const productionRequests = await configure(page);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 20_000 });
   await page.waitForFunction(() => Number.parseInt(String(window.WORK_BOARD_RELEASE?.version || '0'), 10) >= 254, undefined, { timeout: 10_000 });
@@ -138,8 +132,8 @@ async function pendingIds(page) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
-  await putDb(`rooms/${ROOM}/meta`, {
+  await resetBoard(ROOM);
+  await putDb(`${sharedPath(ROOM)}/meta`, {
     users: ['福冨', '森井'],
     userColors: { '福冨': '#3c92df', '森井': '#4ebd69' },
     _revisions: { users: 1, userColors: 1 }
@@ -171,14 +165,14 @@ test('Ver.263 audit: same-event two-tab flush stays server-idempotent and succes
     wrapWriter(b, 'B', successId, failingId)
   ]);
 
-  await putDb(`rooms/${ROOM}/tasks/trigger-v263`, triggerTask('trigger-v263', 1));
+  await putDb(`${sharedPath(ROOM)}/tasks/trigger-v263`, triggerTask('trigger-v263', 1));
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/workflowV152/inbox/森井/${successId}`), { timeout: 15_000 }).toMatchObject({
+  await expect.poll(() => readDb(`${personalPath(ROOM, '森井')}/inbox/${successId}`), { timeout: 15_000 }).toMatchObject({
     taskId: `task-${successId}`,
     body: 'same-event-success',
     actor: '福冨'
   });
-  expect(await readDb(`rooms/${ROOM}/workflowV152/inbox/森井/${failingId}`)).toBeNull();
+  expect(await readDb(`${personalPath(ROOM, '森井')}/inbox/${failingId}`)).toBeNull();
   await expect.poll(() => pendingIds(a), { timeout: 10_000 }).toEqual([failingId]);
 
   const firstCounts = await Promise.all([a, b].map(page => page.evaluate(({ success, failing }) => ({
@@ -187,14 +181,14 @@ test('Ver.263 audit: same-event two-tab flush stays server-idempotent and succes
   }), { success: successId, failing: failingId })));
   expect(firstCounts).toEqual([{ success: 1, failing: 1 }, { success: 1, failing: 1 }]);
 
-  await putDb(`rooms/${ROOM}/tasks/trigger-v263`, triggerTask('trigger-v263', 2));
+  await putDb(`${sharedPath(ROOM)}/tasks/trigger-v263`, triggerTask('trigger-v263', 2));
   await expect.poll(async () => Promise.all([a, b].map(page => page.evaluate(id => window.__WB_V263_FLUSH_CALLS__.filter(call => call.id === id).length, failingId))), { timeout: 10_000 }).toEqual([2, 2]);
 
   const secondSuccessCounts = await Promise.all([a, b].map(page => page.evaluate(id => window.__WB_V263_FLUSH_CALLS__.filter(call => call.id === id).length, successId)));
   expect(secondSuccessCounts).toEqual([1, 1]);
   expect(await pendingIds(a)).toEqual([failingId]);
 
-  const serverInbox = await readDb(`rooms/${ROOM}/workflowV152/inbox/森井`);
+  const serverInbox = await readDb(`${personalPath(ROOM, '森井')}/inbox`);
   expect(Object.keys(serverInbox || {})).toEqual([successId]);
   expect(prodA).toEqual([]);
   expect(prodB).toEqual([]);

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-user-comments-e2e';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function seededMeta(revision = 4) {
   return {
@@ -123,7 +100,7 @@ async function bootBoard(page, user = '福冨', initialTasks = []) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page, user, initialTasks);
 
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 15_000 });
@@ -231,7 +208,7 @@ function assertReactionPreconditions(state, taskId, commentId, text) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('adds a shared user through the real manager and updates meta revisions once', async ({ page }) => {
@@ -240,11 +217,11 @@ test('adds a shared user through the real manager and updates meta revisions onc
   const color = '#336699';
 
   const { productionRequests } = await bootBoard(page);
-  await putDb(`rooms/${ROOM}/meta`, seededMeta(initialRevision));
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta(initialRevision));
   await waitForUsers(page, ['福冨', '森井']);
   await submitNewUser(page, name, color);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/meta`), { timeout: 20_000 }).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/meta`), { timeout: 20_000 }).toMatchObject({
     users: ['福冨', '森井', name],
     userColors: {
       '福冨': '#3c92df',
@@ -258,7 +235,7 @@ test('adds a shared user through the real manager and updates meta revisions onc
     }
   });
 
-  const stored = await readDb(`rooms/${ROOM}/meta`);
+  const stored = await readDb(`${sharedPath(ROOM)}/meta`);
   expect(Number(stored.usersUpdatedAt || 0)).toBeGreaterThan(0);
   await waitForUsers(page, ['福冨', '森井', name]);
   expect(productionRequests).toEqual([]);
@@ -273,7 +250,7 @@ test('keeps one user and one meta revision increment when two clients add the sa
   const pageB = await browser.newPage();
   const safetyA = await bootBoard(pageA);
   const safetyB = await bootBoard(pageB);
-  await putDb(`rooms/${ROOM}/meta`, seededMeta(initialRevision));
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta(initialRevision));
   await waitForUsers(pageA, ['福冨', '森井']);
   await waitForUsers(pageB, ['福冨', '森井']);
 
@@ -290,11 +267,11 @@ test('keeps one user and one meta revision increment when two clients add the sa
   ]);
 
   await expect.poll(async () => {
-    const meta = await readDb(`rooms/${ROOM}/meta`);
+    const meta = await readDb(`${sharedPath(ROOM)}/meta`);
     return Array.isArray(meta?.users) ? meta.users.filter(user => user === name).length : 0;
   }, { timeout: 20_000 }).toBe(1);
 
-  const stored = await readDb(`rooms/${ROOM}/meta`);
+  const stored = await readDb(`${sharedPath(ROOM)}/meta`);
   expect(stored.users.filter(user => user === name)).toHaveLength(1);
   expect(stored.userColors?.[name]).toBe(color);
   expect(stored._revisions).toMatchObject({
@@ -322,8 +299,8 @@ test('adds a comment reaction through the real picker and increments the task re
     comments: [comment],
     revision: 3
   });
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, initialTask);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, initialTask);
 
   const { productionRequests, pageErrors } = await bootBoard(page, '福冨', [initialTask]);
   await waitForTask(page, taskId);
@@ -339,7 +316,7 @@ test('adds a comment reaction through the real picker and increments the task re
   await expect(page.locator(`.comment-reaction-picker-v165:not([hidden])`)).toBeVisible();
   await clickCurrent(page, `.comment-reaction-choice-v165[data-comment-reaction-id="${commentId}"][data-comment-reaction-emoji="👍"]`);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${taskId}`), { timeout: 20_000 }).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${taskId}`), { timeout: 20_000 }).toMatchObject({
     revision: 4,
     comments: [{
       id: commentId,
@@ -369,8 +346,8 @@ test('removes only the current user from an existing reaction and increments rev
     comments: [comment],
     revision: 7
   });
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, initialTask);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, initialTask);
 
   const { productionRequests, pageErrors } = await bootBoard(page, '福冨', [initialTask]);
   await waitForTask(page, taskId);
@@ -386,7 +363,7 @@ test('removes only the current user from an existing reaction and increments rev
   await expect(chip).toContainText('2');
   await clickCurrent(page, `.comment-reaction-chip-v165[data-comment-reaction-id="${commentId}"][data-comment-reaction-emoji="👍"]`);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${taskId}`), { timeout: 20_000 }).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${taskId}`), { timeout: 20_000 }).toMatchObject({
     revision: 8,
     comments: [{
       id: commentId,

@@ -15,7 +15,7 @@
 ## 最初の手動バックアップ（読み取りのみ）
 
 1. Firebase管理者が、対象プロジェクトとRealt​ime Databaseインスタンス、使用中のルーム識別子を確認する。アプリの公開URLだけで対象を決めず、**本番インスタンスであることを確認**する。
-2. Firebase Console → **Realtime Database → Data** のツリーから、対象ルームを含む `rooms` ノード（すべてのルームを保全する場合）または必要なルームノードを選択する。
+2. Firebase Console → **Realtime Database → Data** のツリーから、対象ルームを含む `rooms` ノード（すべてのルームを保全する場合）または必要なルームノードを選択する。[ログイン方式への切替](LOGIN_CUTOVER_RUNBOOK.md)後は、`rooms` の代わりに `roomsV2` と `userBoards` の両方を対象にし、Authenticationの利用者一覧（メールアドレスとユーザーUIDの対応）も控える。
 3. 右のメニューから **Export JSON** を選択する。エクスポートは選択した子ノードも含む。ダウンロードしたデータは `YYYYMMDD-HHMM-rooms.rtdb.json` 等に名前を付け、**公開Git作業フォルダ外の保護された一時保管先**へ移動する。
 4. 同時にRealtime Databaseの**Rules**画面から、当時適用されているルールを別途保存する（データのJSON出力だけでルールの復元までできると仮定しない）。
 5. 取得日時（日本時間）・Firebaseのインスタンス名・対象ノード・JSONのファイルサイズ・SHA-256を、データ本文を含まない管理台帳に記録する。Windows PowerShellの場合：

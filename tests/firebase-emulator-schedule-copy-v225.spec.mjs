@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-schedule-copy-v225';
@@ -9,26 +10,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(segment => encodeURIComponent(segment)).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function localIsoDate(date) {
   const pad = value => String(value).padStart(2, '0');
@@ -97,7 +78,7 @@ async function boot(page, sourceDate) {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page, sourceDate);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => {
@@ -118,13 +99,13 @@ async function setDate(page, selector, value) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('copies multiple explicit dates atomically into Firebase without changing the source revision', async ({ page }) => {
   const source = sourceRecord();
   const sourceDate = localIsoDate(new Date(source.startAt));
-  await putDb(`rooms/${ROOM}/schedules/${SOURCE_ID}`, source);
+  await putDb(`${sharedPath(ROOM)}/schedules/${SOURCE_ID}`, source);
 
   const productionRequests = await boot(page, sourceDate);
   await page.locator('.nav-item[data-layout="schedule"]').click();
@@ -148,8 +129,8 @@ test('copies multiple explicit dates atomically into Firebase without changing t
   await page.locator('#scheduleCopySubmit').click();
   await expect(page.locator('#toast')).toContainText('3件の予定をコピーしました');
 
-  await expect.poll(async () => Object.keys((await readDb(`rooms/${ROOM}/schedules`)) || {}).length, { timeout: 15_000 }).toBe(4);
-  const schedules = await readDb(`rooms/${ROOM}/schedules`);
+  await expect.poll(async () => Object.keys((await readDb(`${sharedPath(ROOM)}/schedules`)) || {}).length, { timeout: 15_000 }).toBe(4);
+  const schedules = await readDb(`${sharedPath(ROOM)}/schedules`);
   expect(schedules[SOURCE_ID].revision).toBe(4);
   expect(schedules[SOURCE_ID].startAt).toBe(source.startAt);
 

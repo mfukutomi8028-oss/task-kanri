@@ -13,13 +13,19 @@ function fixture(mode = 'local-only', externalServer) {
   vm.runInNewContext(module, { window });
   assert.equal(window.WorkBoardInboxEventV543, shared, 'one module per browser');
 
-  let connection = mode, rejectTransactions = false;
+  let connection = mode, rejectTransactions = false, editor = true;
   const local = {}, server = externalServer || new Map();
   const calls = { emitted: 0, connection: 0, writes: [], errors: [] };
-  const path = (recipient, id) => 'rooms/isolated-v543/workflowV152/inbox/' + recipient + '/' + id;
+  const path = (recipient, id) => 'roomsV2/isolated-v543/personal/uid-' + recipient + '/inbox/' + id;
   const sdk = {
     db: {},
     ref(db, at) { assert.equal(db, sdk.db); return { at }; },
+    async set(target, value) {
+      if (rejectTransactions) throw new Error('disconnected');
+      if (server.has(target.at)) throw Object.assign(new Error('PERMISSION_DENIED'), { code: 'PERMISSION_DENIED' });
+      calls.writes.push({ at: target.at, before: null, after: value });
+      server.set(target.at, value);
+    },
     async runTransaction(target, update, options) {
       assert.equal(options.applyLocally, false, 'never apply local SDK writes twice');
       if (rejectTransactions) throw new Error('disconnected');
@@ -32,6 +38,9 @@ function fixture(mode = 'local-only', externalServer) {
   };
   const api = shared.create({
     roomId: 'isolated-v543',
+    ownerUid: 'uid-森井',
+    uidFor: name => name === '退職者' ? '' : 'uid-' + name,
+    canNotifyOthers: () => editor,
     normalizeRecipient: s => String(s || 'default').replace(/[.#$/\[\]]/g, '-').slice(0, 100),
     sanitizeEventId: s => String(s || 'default').replace(/[.#$/\[\]]/g, '-').slice(0, 100),
     applyLocal: (user, id, item) => {
@@ -46,7 +55,8 @@ function fixture(mode = 'local-only', externalServer) {
   return {
     local, server, calls, path, api, shared,
     setMode: v => { connection = v; },
-    fail: v => { rejectTransactions = Boolean(v); }
+    fail: v => { rejectTransactions = Boolean(v); },
+    viewer: () => { editor = false; }
   };
 }
 
@@ -123,6 +133,25 @@ test('Ver.543 repeated same id is scoped to each room recipient, not overwritten
   assert.equal(f.server.get(f.path('森井', 'assign_same')).title, 'A');
   assert.equal(f.server.get(f.path('佐藤', 'assign_same')).title, 'B');
   assert.equal(f.server.size, 2);
+});
+
+test('events for another member are created once, never cached here, and never retried after a refusal', async () => {
+  const f = fixture('ready');
+  assert.equal((await f.api.write('佐藤', 'reply_1', event())).ok, true);
+  assert.equal(f.local['佐藤'], undefined, '他の人の受信箱の控えを持たない');
+  const stored = f.server.get(f.path('佐藤', 'reply_1'));
+  assert.equal(stored.from, 'uid-森井');
+  const again = await f.api.write('佐藤', 'reply_1', event('task-one', { body: '上書き' }));
+  assert.equal(again.ok, true);
+  assert.equal(again.skipped, true);
+  assert.equal(f.server.get(f.path('佐藤', 'reply_1')).body, '内容');
+  f.fail(true);
+  assert.equal((await f.api.write('佐藤', 'reply_2', event())).ok, false, '通信の失敗は送り直す');
+  f.fail(false);
+  assert.equal((await f.api.write('退職者', 'reply_3', event())).skipped, true);
+  f.viewer();
+  assert.equal((await f.api.write('佐藤', 'reply_4', event())).skipped, true);
+  assert.equal(f.server.size, 1);
 });
 
 test('Ver.543 local-only and remote-unavailable outcomes preserve observer pending retry contract', async () => {

@@ -2622,8 +2622,6 @@
     journalMemoFastenerByIdV430.clear();
     queueMicrotask(() => applyTheme(loadTheme(), false));
   }
-  document.getElementById('currentUserSelect')?.addEventListener(
-    'change',resetJournalTransientOnOwnerChangeV628);
   window.WorkBoardPaletteBridge?.subscribe(resetJournalTransientOnOwnerChangeV628);
   window.addEventListener('storage', event => {
     if (event.key === null || event.key === storageKey() || event.key === 'systemTaskUser'

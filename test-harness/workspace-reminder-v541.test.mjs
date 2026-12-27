@@ -16,7 +16,7 @@ function harness(initialMode = 'local-only') {
   const api = window.WorkBoardReminderPersistenceV541;
   vm.runInNewContext(code, { window });
   assert.equal(api, window.WorkBoardReminderPersistenceV541, 'single module registration');
-  const path = (user, id) => 'rooms/room-v541/workflowV148/reminders/' + user + '/' + id;
+  const path = (user, id) => 'roomsV2/room-v541/personal/uid-' + user + '/reminders/' + id;
   const firebase = {
     db: {},
     ref(db, at) { assert.equal(db, firebase.db); return { path: at }; },
@@ -34,6 +34,7 @@ function harness(initialMode = 'local-only') {
   };
   const writer = api.create({
     roomId: 'room-v541',
+    ownerUid: 'uid-user-a',
     getReminders: () => state.reminders,
     ensureRemote: async () => { activity.remoteAttempts++; return mode === 'remote-online' ? firebase : null; },
     getDependencyState: () => mode,
@@ -153,7 +154,7 @@ test('Ver.541 rejected transaction and clear maintain previous value and error m
   assert.equal(h.activity.logs.length, 2);
 });
 
-test('Ver.541 writer is one owner; old v150 fallback remains when sidecar disabled', () => {
+test('Ver.541 writer is one owner; the v150 core has no second reminder writer', () => {
   const module = read('workspace-reminder-v541.js');
   const sidecar = read('workflow-v152.js');
   const base = read('workflow-core-v150.js');
@@ -162,8 +163,7 @@ test('Ver.541 writer is one owner; old v150 fallback remains when sidecar disabl
   assert.match(sidecar, /window\.WorkBoardReminderPersistenceV541\.create\(/);
   assert.match(sidecar, /return reminderPersistence\.write\(taskId, item, userKey\(user\), expectedReminder, arguments\.length >= 4\)/);
   assert.match(sidecar, /Base\.writeReminder=writeReminder/);
-  assert.match(base, /async function writeReminder\(/);
-  assert.match(base, /runTransaction\(target/);
+  assert.doesNotMatch(base, /writeReminder\(/);
   assert.match(module, /runTransaction\(target, current =>/);
   assert.match(module, /sameReminderValue\(current, expected\)/);
   assert.doesNotMatch(module, /\bonValue\(|\blocalStorage\b|\bdocument\b|\br\.set\(|\br\.get\(/);

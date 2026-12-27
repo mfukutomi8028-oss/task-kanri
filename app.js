@@ -1,5 +1,4 @@
-// Firebase is loaded only after configuration is confirmed.  A failed SDK load must
-// leave the board usable in explicit local-only mode instead of failing module load.
+// ログインと権限の確認は board-session.js が済ませる。ここでは確認済みの接続だけを使う。
 import {
   captureDeleteBaseFromRoot as captureDeleteBaseFromProtocol,
   classifyDeleteConflict as classifyDeleteConflictProtocol,
@@ -15,7 +14,8 @@ import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
 
-let initializeApp, getDatabase, connectDatabaseEmulator, ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction;
+const session = await window.WorkBoardSession.ready;
+const { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = session.sdk?.database || {};
 
 const $ = (id) => document.getElementById(id);
 
@@ -91,21 +91,25 @@ const DEFAULT_TASK_TEMPLATES = [
 ];
 const DEFAULT_COLORS = { "福冨": "#3c92df", "森井": "#4ebd69" };
 const ROOM_ID = getRoomId();
+// 全員で使うデータと、本人だけが読み書きできるデータの保存場所。
+const SHARED_PATH = window.WorkBoardSession.sharedPath(ROOM_ID);
+const PERSONAL_PATH = window.WorkBoardSession.personalPath(ROOM_ID, session.uid);
 
 const state = {
   firebaseReady: false,
   connectionMode: "initializing", // local-only | remote-loading | remote-online | remote-degraded
-  collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading" },
+  collectionState: { tasks: "loading", schedules: "loading", knowledge: "loading", todos: "loading", meta: "loading", statusSettings: "loading" },
   metaRevisions: {},
   inFlightOperations: new Map(),
   db: null,
   dbApi: null,
-  roomRef: null,
+  sharedRef: null,
   tasksRef: null,
   schedulesRef: null,
   knowledgeRef: null,
   todosRef: null,
   metaRef: null,
+  statusSettingsRef: null,
   tasks: [],
   schedules: [],
   knowledge: [],
@@ -120,7 +124,9 @@ const state = {
   userColors: loadUserColors(),
   categories: loadCategories(),
   taskTemplates: loadTaskTemplates(),
-  statusesByUser: loadStatusesByUser(),
+  // 本人が決めた状態の一覧。未設定なら、ボード共通の初期値（sharedStatuses）を使う。
+  statusSettings: { list: null, revision: 0 },
+  sharedStatuses: null,
   statuses: loadStatuses(),
   timelineStart: localStorage.getItem(timelineStartKey()) || todayISO(),
   timelineRange: localStorage.getItem(timelineRangeKey()) || "14",
@@ -145,14 +151,13 @@ const state = {
   deleteControllers: new Map()
 };
 
-// The board user selection is not an authentication identity. The sticky
-// store follows the same selected user and connection as tasks/ToDo.
+// 付箋はログイン中の本人の保存場所だけを、ボードと同じ接続で読み書きする。
 const personalStickyStoreV659 = window.WorkBoardPersonalStickyStoreV659
   ? null : createBoardPersonalStickyStore({roomId:ROOM_ID,storage:window.localStorage});
 if(personalStickyStoreV659)window.WorkBoardPersonalStickyStoreV659=personalStickyStoreV659;
 function syncPersonalStickyContextV659() {
   personalStickyStoreV659?.setContext({
-    user:getCurrentUser(),mode:state.connectionMode,
+    user:getCurrentUser(),uid:session.uid||'',mode:state.connectionMode,
     database:state.db,firebase:state.dbApi
   });
 }
@@ -162,10 +167,6 @@ const elements = {
   detailPanel: document.querySelector(".detail-panel"),
   currentUserDot: $("currentUserDot"),
   currentUserLabel: $("currentUserLabel"),
-  currentUserSelect: $("currentUserSelect"),
-  startupUser: $("startupUser"),
-  userDialog: $("userDialog"),
-  userForm: $("userForm"),
   manageUsers: $("manageUsers"),
   userManageDialog: $("userManageDialog"),
   userManageForm: $("userManageForm"),
@@ -270,13 +271,12 @@ function init() {
   installDialogFallback();
   setupEvents();
   state.favoriteTaskIds = loadFavoriteTaskIds();
-  syncCurrentUserStatuses({ persist: false, silent: true });
+  syncCurrentUserStatuses();
   syncUserUi();
   syncRoomUi();
   setupFirebase();
   startScheduleReminderWatcher();
   installScheduleTodayLifecycle();
-  showUserDialogIfNeeded();
   render();
   window.WORK_BOARD_CORE_READY = true;
   window.dispatchEvent(new Event("workboard:core-ready"));
@@ -418,9 +418,8 @@ function toggleTaskFavorite(taskId) {
 
 
 
-async function setupFirebase() {
-  const config = window.firebaseConfig || {};
-  if (!config.apiKey || !config.databaseURL) {
+function setupFirebase() {
+  if (!session.account) {
     setConnectionMode("local-only");
     loadLocalTasks();
     loadLocalSchedules();
@@ -428,109 +427,78 @@ async function setupFirebase() {
     loadLocalTodos();
     return;
   }
-  try {
-    await loadFirebaseAdapter();
-    const app = initializeApp(config);
-    const db = getDatabase(app);
-    const test = window.WORK_BOARD_TEST;
-    if (test?.emulator === true) {
-      const host = String(test.host || '127.0.0.1');
-      const port = Number(test.port || 9000);
-      const isLocalHost = host === '127.0.0.1' || host === 'localhost';
-      const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
-      if (!isLocalHost || !Number.isInteger(port) || port < 1 || port > 65535 || productionUrl || !String(ROOM_ID).startsWith('test-')) {
-        throw new Error('test-emulator-configuration-rejected');
-      }
-      connectDatabaseEmulator(db, host, port);
+  state.db = session.db;
+  state.dbApi = { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction };
+  state.sharedRef = ref(state.db, SHARED_PATH);
+  state.tasksRef = ref(state.db, `${SHARED_PATH}/tasks`);
+  state.schedulesRef = ref(state.db, `${SHARED_PATH}/schedules`);
+  state.knowledgeRef = ref(state.db, `${SHARED_PATH}/knowledge`);
+  state.metaRef = ref(state.db, `${SHARED_PATH}/meta`);
+  state.todosRef = ref(state.db, `${PERSONAL_PATH}/todos`);
+  state.statusSettingsRef = ref(state.db, `${PERSONAL_PATH}/statusSettings`);
+  setConnectionMode("remote-loading");
+
+  onValue(state.metaRef, (snapshot) => {
+    const meta = snapshot.val() || {};
+    state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
+    if (Array.isArray(meta.users)) setUsers(meta.users, { persist: false, silent: true });
+    if (meta.userColors && typeof meta.userColors === "object") setUserColors(meta.userColors, { persist: false, silent: true });
+    if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
+    if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
+    state.sharedStatuses = Array.isArray(meta.statuses) ? uniqueStatuses(meta.statuses) : null;
+    syncCurrentUserStatuses();
+    if (typeof meta.roomName === "string") {
+      state.roomName = meta.roomName;
+      localStorage.setItem(roomNameKey(), state.roomName);
+      syncRoomUi();
     }
-    state.db = db;
-    state.dbApi = { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction };
-    state.roomRef = ref(db, `rooms/${ROOM_ID}`);
-    state.tasksRef = ref(db, `rooms/${ROOM_ID}/tasks`);
-    state.schedulesRef = ref(db, `rooms/${ROOM_ID}/schedules`);
-    state.knowledgeRef = ref(db, `rooms/${ROOM_ID}/knowledge`);
-    state.todosRef = ref(db, `rooms/${ROOM_ID}/todos`);
-    state.metaRef = ref(db, `rooms/${ROOM_ID}/meta`);
-    setConnectionMode("remote-loading");
+    markCollectionReady("meta");
+  }, error => markCollectionError("meta", error));
 
-    onValue(state.metaRef, (snapshot) => {
-      const meta = snapshot.val() || {};
-      state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
-      if (Array.isArray(meta.users)) setUsers(meta.users, { persist: false, silent: true });
-      if (meta.userColors && typeof meta.userColors === "object") setUserColors(meta.userColors, { persist: false, silent: true });
-      if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
-      if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
-      if (meta.statusesByUser && typeof meta.statusesByUser === "object") {
-        setStatusesByUser(meta.statusesByUser, { persist: false, silent: true });
-      } else if (Array.isArray(meta.statuses)) {
-        setStatuses(meta.statuses, { persist: false, silent: true });
-      }
-      if (typeof meta.roomName === "string") {
-        state.roomName = meta.roomName;
-        localStorage.setItem(roomNameKey(), state.roomName);
-        syncRoomUi();
-      }
-      markCollectionReady("meta");
-    }, error => markCollectionError("meta", error));
-
-    onValue(state.tasksRef, (snapshot) => {
-      const value = snapshot.val() || {};
-      mergeSubscribedCollection('tasks', value);
-      syncStatusOptions($("taskStatus"));
-      syncStatusOptions(elements.statusFilter, true);
-      // The subscription reducer already refreshes related choices and queues
-      // one canonical paint for the incoming task snapshot.
-      markCollectionReady("tasks");
-    }, (error) => {
-      loadLocalTasks();
-      markCollectionError("tasks", error);
-    });
-
-    onValue(state.schedulesRef, (snapshot) => {
-      const value = snapshot.val() || {};
-      mergeSubscribedCollection('schedules', value);
-      syncScheduleReminderWatcher();
-      markCollectionReady("schedules");
-    }, (error) => {
-      loadLocalSchedules();
-      markCollectionError("schedules", error);
-    });
-
-    onValue(state.knowledgeRef, (snapshot) => {
-      const value = snapshot.val() || {};
-      mergeSubscribedCollection('knowledge', value);
-      markCollectionReady("knowledge");
-    }, (error) => {
-      loadLocalKnowledge();
-      markCollectionError("knowledge", error);
-    });
-    onValue(state.todosRef, (snapshot) => {
-      applyTodoSync({ type: 'receive-authoritative-snapshot', roomId: ROOM_ID, value: snapshot.val() || {} });
-      markCollectionReady('todos');
-    }, (error) => {
-      loadLocalTodos();
-      markCollectionError('todos', error);
-    });
-  } catch (error) {
-    console.warn(error);
-    state.firebaseReady = false;
-    state.dbApi = null;
-    setConnectionMode("remote-degraded", "Firebase SDKまたは共同データの読込に失敗しました。キャッシュは閲覧のみです");
+  onValue(state.tasksRef, (snapshot) => {
+    const value = snapshot.val() || {};
+    mergeSubscribedCollection('tasks', value);
+    syncStatusOptions($("taskStatus"));
+    syncStatusOptions(elements.statusFilter, true);
+    // The subscription reducer already refreshes related choices and queues
+    // one canonical paint for the incoming task snapshot.
+    markCollectionReady("tasks");
+  }, (error) => {
     loadLocalTasks();
-    loadLocalSchedules();
-    loadLocalKnowledge();
-    loadLocalTodos();
-  }
-}
+    markCollectionError("tasks", error);
+  });
 
-async function loadFirebaseAdapter() {
-  if (initializeApp && runTransaction) return;
-  const [appModule, databaseModule] = await Promise.all([
-    import("https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js"),
-    import("https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js")
-  ]);
-  ({ initializeApp } = appModule);
-  ({ getDatabase, connectDatabaseEmulator, ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = databaseModule);
+  onValue(state.schedulesRef, (snapshot) => {
+    const value = snapshot.val() || {};
+    mergeSubscribedCollection('schedules', value);
+    syncScheduleReminderWatcher();
+    markCollectionReady("schedules");
+  }, (error) => {
+    loadLocalSchedules();
+    markCollectionError("schedules", error);
+  });
+
+  onValue(state.knowledgeRef, (snapshot) => {
+    const value = snapshot.val() || {};
+    mergeSubscribedCollection('knowledge', value);
+    markCollectionReady("knowledge");
+  }, (error) => {
+    loadLocalKnowledge();
+    markCollectionError("knowledge", error);
+  });
+  onValue(state.todosRef, (snapshot) => {
+    applyTodoSync({ type: 'receive-authoritative-snapshot', roomId: ROOM_ID, value: snapshot.val() || {} });
+    markCollectionReady('todos');
+  }, (error) => {
+    loadLocalTodos();
+    markCollectionError('todos', error);
+  });
+  onValue(state.statusSettingsRef, (snapshot) => {
+    state.statusSettings = normalizeStatusSettings(snapshot.val());
+    syncCurrentUserStatuses();
+    markCollectionReady('statusSettings');
+    render();
+  }, error => markCollectionError('statusSettings', error));
 }
 
 function markCollectionReady(name) {
@@ -609,13 +577,6 @@ function setupEvents() {
       syncNavigationUi();
       render();
     });
-  });
-
-  elements.currentUserSelect.addEventListener("change", () => setCurrentUser(elements.currentUserSelect.value));
-  elements.userForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    setCurrentUser(elements.startupUser.value);
-    elements.userDialog.close();
   });
 
   elements.manageUsers.addEventListener("click", () => {
@@ -1100,7 +1061,7 @@ function newTodoId() {
 
 async function commitTodoRecord(kind, id, expectedRevision, build) {
   if (!isCanonicalTodoId(id)) throw new Error('invalid-todo-id');
-  const path = `rooms/${ROOM_ID}/todos/${id}`;
+  const path = `${PERSONAL_PATH}/todos/${id}`;
   return executeWrite(kind, id, async () => {
     let committed;
     if (state.connectionMode === 'local-only') {
@@ -1163,7 +1124,7 @@ async function createTodo(input, memoInput = '', options = {}) {
     }
     if (!canonicalTodoRecord(id, record)) throw new Error('invalid-todo-record');
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [{ id, record, baseRevision: 0 }] });
-    return { affectedPaths: [`rooms/${ROOM_ID}/todos/${id}`] };
+    return { affectedPaths: [`${PERSONAL_PATH}/todos/${id}`] };
   });
   return result;
 }
@@ -1261,7 +1222,7 @@ async function reorderTodo(id, direction, segment) {
     if (state.connectionMode === 'local-only') next = updateBoth(state.todoRaw);
     else { const tx = await runTransaction(state.todosRef, updateBoth); if (!tx.committed) throw new Error('revision-or-relation-mismatch'); next = tx.snapshot.val() || {}; }
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [todo, target].map(item => ({ id: item.id, record: next[item.id], baseRevision: item.revision })) });
-    return { affectedPaths: [`rooms/${ROOM_ID}/todos/${todo.id}`, `rooms/${ROOM_ID}/todos/${target.id}`] };
+    return { affectedPaths: [`${PERSONAL_PATH}/todos/${todo.id}`, `${PERSONAL_PATH}/todos/${target.id}`] };
   });
   if (!result.ok) showWriteFailure(result, '並び順を保存できませんでした。');
   return result;
@@ -1334,7 +1295,7 @@ async function moveTodoByDropV531(sourceId, targetId, after, segment) {
       id: change.id, record: next[change.id],
       baseRevision: baseline.find(item => item.id === change.id).revision
     })) });
-    return { affectedPaths: updates.map(change => `rooms/${ROOM_ID}/todos/${change.id}`) };
+    return { affectedPaths: updates.map(change => `${PERSONAL_PATH}/todos/${change.id}`) };
   });
   if (!result.ok) showWriteFailure(result, 'ドラッグによる並び順を保存できませんでした。');
   return result;
@@ -1579,7 +1540,7 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
 }
 
 async function transactionRecord(collection, id, expectedRevision, nextRecord) {
-  const path = `rooms/${ROOM_ID}/${collection}/${id}`;
+  const path = `${SHARED_PATH}/${collection}/${id}`;
   if (state.connectionMode === 'local-only') {
     const collectionState = state[collection];
     const index = collectionState.findIndex(item => item.id === id);
@@ -1621,9 +1582,9 @@ async function persistMetaFields(fields) {
       const snapshot = { meta: { _revisions: { ...state.metaRevisions } } };
       const revisions = snapshot.meta._revisions;
       names.forEach(name => { revisions[name] = normalizeRevision(revisions[name]) + 1; snapshot.meta[name] = fields[name]; });
-      applyCommittedResult({ snapshot, affectedPaths: names.map(name => `rooms/${ROOM_ID}/meta/${name}`), mutationKind: 'meta' });
+      applyCommittedResult({ snapshot, affectedPaths: names.map(name => `${SHARED_PATH}/meta/${name}`), mutationKind: 'meta' });
       applyCommittedMeta(snapshot.meta);
-      return { committed: true, snapshot, snapshotScope: 'root', affectedPaths: names.map(name => `rooms/${ROOM_ID}/meta/${name}`), mutationKind: 'meta' };
+      return { committed: true, snapshot, snapshotScope: 'root', affectedPaths: names.map(name => `${SHARED_PATH}/meta/${name}`), mutationKind: 'meta' };
     }
     let conflict = false;
     const result = await runTransaction(state.metaRef, current => {
@@ -1642,7 +1603,7 @@ async function persistMetaFields(fields) {
     if (!result.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
     const snapshot = result.snapshot?.val() || {};
     applyCommittedMeta(snapshot);
-    return { committed: true, snapshot: { meta: snapshot }, snapshotScope: 'root', affectedPaths: names.map(name => `rooms/${ROOM_ID}/meta/${name}`), mutationKind: 'meta' };
+    return { committed: true, snapshot: { meta: snapshot }, snapshotScope: 'root', affectedPaths: names.map(name => `${SHARED_PATH}/meta/${name}`), mutationKind: 'meta' };
   });
 }
 
@@ -1650,20 +1611,19 @@ function applyCommittedMeta(meta) {
   state.metaRevisions = meta?._revisions && typeof meta._revisions === 'object' ? meta._revisions : state.metaRevisions;
 }
 
-async function transactionRoom(mutator, affectedPaths) {
+async function transactionShared(mutator, affectedPaths) {
   if (state.connectionMode === 'local-only') {
     const root = {
       tasks: Object.fromEntries(state.tasks.map(item => [item.id, item])),
       schedules: Object.fromEntries(state.schedules.map(item => [item.id, item])),
-      knowledge: Object.fromEntries(state.knowledge.map(item => [item.id, item])),
-      todos: { ...state.todoRaw }
+      knowledge: Object.fromEntries(state.knowledge.map(item => [item.id, item]))
     };
     const next = mutator(root);
     applyCommittedResult({ snapshot: next, affectedPaths, mutationKind: 'room' });
     return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: 'room' };
   }
   let conflict = false;
-  const remote = await runTransaction(state.roomRef, current => {
+  const remote = await runTransaction(state.sharedRef, current => {
     try { return mutator(current && typeof current === 'object' ? current : {}); }
     catch (error) { conflict = error.message === 'conflict'; return; }
   });
@@ -1671,6 +1631,22 @@ async function transactionRoom(mutator, affectedPaths) {
   const snapshot = remote.snapshot?.val() || {};
   applyCommittedResult({ snapshot, affectedPaths, mutationKind: 'room' });
   return { committed: true, snapshot, snapshotScope: 'root', affectedPaths, mutationKind: 'room' };
+}
+
+// 共有データと個人データは保存場所が違い、1つのトランザクションでは扱えない。
+// 両方を1回の更新で送り、writeGuard に「変更前の版」を添える。Rules が現在の版と
+// 照合し、1つでも違えば全体を拒否するため、片方だけが保存されることはない。
+// tasks の版 -1 は「まだ存在しないこと」を表す。
+async function commitGuardedUpdate(changes, guard) {
+  if (state.connectionMode === 'local-only') return;
+  try {
+    await update(ref(state.db), { ...changes, [`${PERSONAL_PATH}/writeGuard`]: guard });
+  } catch (error) {
+    // 保存権限のある人が拒否されるのは、版が変わっていた場合だけ。
+    const denied = /permission/i.test(`${error?.code || ''} ${error?.message || ''}`);
+    if (denied && session.role !== 'viewer') throw new Error('revision-or-relation-mismatch');
+    throw error;
+  }
 }
 
 async function persistKnowledge(item) {
@@ -1696,7 +1672,7 @@ async function createKnowledgeFromTask(id, values = null) {
     ...(values?{title:values.title,summary:values.summary,symptom:values.symptom,checkpoint:values.checkpoint}:{})
   });
   const expectedKnowledge = task.knowledgeId ? state.knowledge.find(item => item.id === task.knowledgeId) : null;
-  const result = await executeWrite('knowledge-link', task.id, () => transactionRoom(root => {
+  const result = await executeWrite('knowledge-link', task.id, () => transactionShared(root => {
     const currentTask = root.tasks?.[task.id];
     if (!currentTask || normalizeRevision(currentTask.revision) !== normalizeRevision(task.revision)) throw new Error('conflict');
     if (currentTask.knowledgeId !== (task.knowledgeId || '')) throw new Error('conflict');
@@ -1710,7 +1686,7 @@ async function createKnowledgeFromTask(id, values = null) {
     root.knowledge[item.id] = { ...item, revision: normalizeRevision(existingKnowledge?.revision) + 1 };
     root.tasks[task.id] = { ...currentTask, knowledgeId: item.id, history: appendHistory(currentTask.history, 'タスクをナレッジ化しました。'), updatedAt: Date.now(), updatedBy: getCurrentUser(), revision: normalizeRevision(currentTask.revision) + 1 };
     return root;
-  }, [`rooms/${ROOM_ID}/knowledge/${item.id}`, `rooms/${ROOM_ID}/tasks/${task.id}`]));
+  }, [`${SHARED_PATH}/knowledge/${item.id}`, `${SHARED_PATH}/tasks/${task.id}`]));
   if (!result.ok) return showWriteFailure(result, 'ナレッジを作成できませんでした。');
   toast("ナレッジを作成しました");
   return {ok:true,id:item.id};
@@ -1723,7 +1699,7 @@ async function unlinkKnowledgeFromTask(id) {
 
   const knowledgeId = task.knowledgeId;
   const expectedKnowledge = state.knowledge.find(item => item.id === knowledgeId);
-  const result = await executeWrite('knowledge-unlink', task.id, () => transactionRoom(root => {
+  const result = await executeWrite('knowledge-unlink', task.id, () => transactionShared(root => {
     const currentTask = root.tasks?.[task.id];
     if (!currentTask || normalizeRevision(currentTask.revision) !== normalizeRevision(task.revision)) throw new Error('conflict');
     if (currentTask.knowledgeId !== knowledgeId) throw new Error('conflict');
@@ -1732,7 +1708,7 @@ async function unlinkKnowledgeFromTask(id) {
     delete root.knowledge[knowledgeId];
     root.tasks[task.id] = { ...currentTask, knowledgeId: '', history: appendHistory(currentTask.history, 'ナレッジ化を解除しました。'), updatedAt: Date.now(), updatedBy: getCurrentUser(), revision: normalizeRevision(currentTask.revision) + 1 };
     return root;
-  }, [`rooms/${ROOM_ID}/knowledge/${knowledgeId}`, `rooms/${ROOM_ID}/tasks/${task.id}`]));
+  }, [`${SHARED_PATH}/knowledge/${knowledgeId}`, `${SHARED_PATH}/tasks/${task.id}`]));
   if (!result.ok) return showWriteFailure(result, 'ナレッジ化を解除できませんでした。');
   toast("ナレッジ化を解除しました");
   return {ok:true};
@@ -1837,56 +1813,33 @@ function promoteTodo(todo) {
   return { ok: true, pending: true };
 }
 
-// Ver.559 replaces the old two-write promotion (task first, then ToDo
-// completion) with the existing room-level RTDB transaction. A conflict or
-// network error leaves BOTH records unchanged and the dialog open.
+// タスクの追加とToDoの完了を1回で保存する。競合や通信エラーのときは
+// どちらも変わらず、入力中のダイアログも開いたままになる。
 async function persistPromotedTaskV559(task, context) {
   const todo = state.todos.find(row => row.id === context?.todoId);
   if (!todo || !canPromoteTodo(context, todo)
     || normalizeUser(getCurrentUser()) !== context.owner) {
     return { ok: false, error: 'revision-or-relation-mismatch', affectedPaths: [] };
   }
-  const taskPath = 'rooms/' + ROOM_ID + '/tasks/' + task.id;
-  const todoPath = 'rooms/' + ROOM_ID + '/todos/' + context.todoId;
+  const taskPath = `${SHARED_PATH}/tasks/${task.id}`;
+  const todoPath = `${PERSONAL_PATH}/todos/${context.todoId}`;
   return executeWrite('todo-promote', context.todoId, async () => {
-    let stopRoomRead = null;
-    try {
-      if (state.connectionMode === 'remote-online') {
-        // Firebase RTDB may call the update function first with an uncached
-        // null root, even when server data exists. A one-shot get() does not
-        // keep this parent root in the transaction's live local cache.
-        // Maintain a Classic-owned root listener until commit/abort and then
-        // detach it. This listener makes no writes and creates no data owner.
-        const freshRoot = await new Promise((resolve, reject) => {
-          stopRoomRead = onValue(state.roomRef,
-            snapshot => resolve(snapshot.val()), error => reject(error));
-        });
-        if (!canPromoteTodo(context, freshRoot?.todos?.[context.todoId])) {
-          throw new Error('revision-or-relation-mismatch');
-        }
-      }
-      const saved = await transactionRoom(root => {
-      const source = root.todos?.[context.todoId];
-      if (!source || source.id !== context.todoId
-        || !canPromoteTodo(context, source)
-        || root.tasks?.[task.id]) throw new Error('conflict');
-      const now = Date.now();
-      root.tasks ||= {};
-      root.tasks[task.id] = { ...task, revision: 1 };
-      root.todos[context.todoId] = {
-        ...source, completed: true, completedAt: now,
-        updatedAt: now, revision: normalizeRevision(source.revision) + 1
-      };
-      return root;
-    }, [taskPath, todoPath]);
-    const committed = saved.snapshot?.todos?.[context.todoId];
+    const source = state.todoRaw[context.todoId];
+    if (!source || source.id !== context.todoId || !canPromoteTodo(context, source)
+      || state.tasks.some(item => item.id === task.id)) throw new Error('revision-or-relation-mismatch');
+    const now = Date.now();
+    const promoted = { ...task, revision: 1 };
+    const completed = {
+      ...source, completed: true, completedAt: now, updatedAt: now, revision: normalizeRevision(source.revision) + 1
+    };
+    await commitGuardedUpdate({ [taskPath]: promoted, [todoPath]: completed }, {
+      tasks: { [task.id]: -1 }, todos: { [context.todoId]: normalizeRevision(source.revision) }
+    });
+    applyCommittedResult({ snapshot: { tasks: { [task.id]: promoted } }, affectedPaths: [taskPath], mutationKind: 'todo-promote' });
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [{
-      id: context.todoId, record: committed, baseRevision: context.baseRevision
+      id: context.todoId, record: completed, baseRevision: context.baseRevision
     }] });
-      return { committed: true, affectedPaths: [taskPath, todoPath] };
-    } finally {
-      stopRoomRead?.();
-    }
+    return { committed: true, affectedPaths: [taskPath, todoPath] };
   });
 }
 
@@ -3523,7 +3476,7 @@ function restoreClassicTodoDraftState(page, snapshot, { fromNavigation = false, 
   if (focus) requestAnimationFrame(() => {
     const active = document.activeElement;
     const navigationControl = fromNavigation && (
-      active?.matches?.('.nav-item[data-layout="todos"], #currentUserSelect')
+      active?.matches?.('.nav-item[data-layout="todos"]')
       || active?.closest?.('[data-layout-jump="todos"], [data-open-todo]')
     );
     if (state.layout !== 'todos' || document.documentElement.dataset.wbDisplay !== 'classic'
@@ -3638,7 +3591,7 @@ function renderTodoView() {
             <h4 id="todoWorkspaceTitle">ToDoを追加する</h4>
             <p>簡単なやることはタイトルだけで追加できます。必要ならメモも残せます。</p>
           </div>
-          <span class="todo-section-chip">現在のユーザーごとに表示</span>
+          <span class="todo-section-chip">自分だけに表示</span>
         </div>
         <form class="todo-create-form" data-todo-form>
           <div class="todo-compose-main">
@@ -3656,7 +3609,7 @@ function renderTodoView() {
             </label>
           </details>
         </form>
-        <p class="todo-privacy-note">認証による非公開ではありませんが、現在のユーザーごとに表示を分けています。</p>
+        <p class="todo-privacy-note">${session.account ? "ToDoとメモは、ログインしている本人だけが見られます。" : "ToDoとメモは、この端末の中だけに保存されます。"}</p>
         <div class="todo-lists" data-todo-lists></div>
       </section>
     </section>
@@ -6101,11 +6054,11 @@ async function copyScheduleOccurrences(source, dates, sourceIsDraft = false, iss
     // Ids issued by the messaging server for a create-from-message keep their link.
     .map((item, index) => issuedIds ? { ...item, id: issuedIds[index] } : item);
   if (items.length !== dates.length) return { ok: false, error: "invalid-copy-date" };
-  const affectedPaths = items.map(item => `rooms/${ROOM_ID}/schedules/${item.id}`);
+  const affectedPaths = items.map(item => `${SHARED_PATH}/schedules/${item.id}`);
 
   const outcome = await executeWrite("schedule-copy", source.id, async () => {
     if (state.connectionMode === "local-only") {
-      return transactionRoom(root => {
+      return transactionShared(root => {
         const currentSource = root.schedules?.[source.id];
         if (!sourceIsDraft && (!currentSource || normalizeRevision(currentSource.revision) !== normalizeRevision(source.revision))) throw new Error("conflict");
         root.schedules ||= {};
@@ -6634,7 +6587,7 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
 
 async function commitRecurringDelete(selection, scope) {
   const kind = selection.kind;
-  const refForSeries = kind === "schedule" ? state.schedulesRef : state.roomRef;
+  const refForSeries = kind === "schedule" ? state.schedulesRef : state.sharedRef;
   const createNext = kind === "task" ? current => {
     const task = normalizeTask({ id: selection.selectedId, ...current });
     // A completed occurrence never creates a new child merely by being deleted.
@@ -6651,7 +6604,7 @@ async function commitRecurringDelete(selection, scope) {
       return plan;
     };
     const applyCommit = (snapshot, plan) => {
-      const affectedPaths = plan.affectedPaths.map(path => `rooms/${ROOM_ID}/${path}`);
+      const affectedPaths = plan.affectedPaths.map(path => `${SHARED_PATH}/${path}`);
       applyCommittedResult({
         snapshot,
         affectedPaths,
@@ -9745,13 +9698,13 @@ async function applyBulkAction(options = null) {
   if (action === 'delete' && !confirm(ids.length + "件のタスクを削除しますか？"))
     return fromOrigin ? { ok: false, error: 'cancelled' } : undefined;
   const affectedBulkPaths = snapshot => [
-    ...ids.map(id => `rooms/${ROOM_ID}/tasks/${id}`),
+    ...ids.map(id => `${SHARED_PATH}/tasks/${id}`),
     ...(deleteBases
-      ? [...deleteBases.values()].flatMap(base=>base.schedules.map(item=>`rooms/${ROOM_ID}/schedules/${item.id}`))
-      : Object.keys(snapshot.schedules||{}).map(id=>`rooms/${ROOM_ID}/schedules/${id}`)),
+      ? [...deleteBases.values()].flatMap(base=>base.schedules.map(item=>`${SHARED_PATH}/schedules/${item.id}`))
+      : Object.keys(snapshot.schedules||{}).map(id=>`${SHARED_PATH}/schedules/${id}`)),
     ...(deleteBases
-      ? [...deleteBases.values()].flatMap(base=>base.knowledge.map(item=>`rooms/${ROOM_ID}/knowledge/${item.id}`))
-      : Object.keys(snapshot.knowledge||{}).map(id=>`rooms/${ROOM_ID}/knowledge/${id}`))
+      ? [...deleteBases.values()].flatMap(base=>base.knowledge.map(item=>`${SHARED_PATH}/knowledge/${item.id}`))
+      : Object.keys(snapshot.knowledge||{}).map(id=>`${SHARED_PATH}/knowledge/${id}`))
   ];
   const result = await executeWrite('bulk', [...ids].sort().join(','), async () => {
     const apply = root => {
@@ -9797,7 +9750,7 @@ async function applyBulkAction(options = null) {
       return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: 'bulk' };
     }
     let conflict = false;
-    const remote = await runTransaction(state.roomRef, current => {
+    const remote = await runTransaction(state.sharedRef, current => {
       try { return apply(current || {}); } catch (error) { conflict = error.message === 'conflict'; return; }
     });
     if (!remote.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
@@ -10418,7 +10371,7 @@ async function commitTaskDraft(kind, original, draft) {
       const records = Object.fromEntries(state.tasks.map(item => [item.id, item]));
       const snapshot = { tasks: apply(records) };
       const childId = snapshot.tasks[original.id]?.nextRecurringTaskId;
-      const affectedPaths = [`rooms/${ROOM_ID}/tasks/${original.id}`, ...(childId ? [`rooms/${ROOM_ID}/tasks/${childId}`] : [])];
+      const affectedPaths = [`${SHARED_PATH}/tasks/${original.id}`, ...(childId ? [`${SHARED_PATH}/tasks/${childId}`] : [])];
       applyCommittedResult({ snapshot, affectedPaths, mutationKind: kind });
       return { committed: true, snapshot, snapshotScope: 'root', affectedPaths, mutationKind: kind };
     }
@@ -10430,7 +10383,7 @@ async function commitTaskDraft(kind, original, draft) {
     const tasks = remote.snapshot?.val() || {};
     const snapshot = { tasks };
     const childId = tasks[original.id]?.nextRecurringTaskId;
-    const affectedPaths = [`rooms/${ROOM_ID}/tasks/${original.id}`, ...(childId ? [`rooms/${ROOM_ID}/tasks/${childId}`] : [])];
+    const affectedPaths = [`${SHARED_PATH}/tasks/${original.id}`, ...(childId ? [`${SHARED_PATH}/tasks/${childId}`] : [])];
     applyCommittedResult({ snapshot, affectedPaths, mutationKind: kind });
     return { committed: true, snapshot, snapshotScope: 'root', affectedPaths, mutationKind: kind };
   });
@@ -10442,7 +10395,7 @@ async function persistTask(task) {
 }
 
 async function persistTaskWithScheduleLink(task, schedule) {
-  return executeWrite('task-schedule-link', task.id, () => transactionRoom(root => {
+  return executeWrite('task-schedule-link', task.id, () => transactionShared(root => {
     root.tasks ||= {};
     root.schedules ||= {};
     const currentTask = root.tasks[task.id];
@@ -10455,7 +10408,25 @@ async function persistTaskWithScheduleLink(task, schedule) {
       revision: normalizeRevision(currentSchedule.revision) + 1
     };
     return root;
-  }, [`rooms/${ROOM_ID}/tasks/${task.id}`, `rooms/${ROOM_ID}/schedules/${schedule.id}`]));
+  }, [`${SHARED_PATH}/tasks/${task.id}`, `${SHARED_PATH}/schedules/${schedule.id}`]));
+}
+
+// 状態の一覧は本人の設定、状態を使っているタスクは共有データ。まとめて保存する。
+async function commitStatusAndTaskUpdates(kind, list, updates) {
+  return executeWrite(kind, 'statuses', async () => {
+    const changes = {}, tasks = {}, guard = { tasks: {}, statusSettings: state.statusSettings.revision };
+    for (const [id, { original, draft }] of Object.entries(updates)) {
+      const base = normalizeRevision(original.revision);
+      tasks[id] = { ...draft, revision: base + 1 };
+      guard.tasks[id] = base;
+      changes[`${SHARED_PATH}/tasks/${id}`] = tasks[id];
+    }
+    changes[`${PERSONAL_PATH}/statusSettings`] = { list, revision: state.statusSettings.revision + 1 };
+    const affectedPaths = Object.keys(changes);
+    await commitGuardedUpdate(changes, guard);
+    applyCommittedResult({ snapshot: { tasks }, affectedPaths, mutationKind: kind });
+    return { committed: true, affectedPaths, mutationKind: kind };
+  });
 }
 
 async function commitMetaAndTaskUpdates(kind, fields, updates) {
@@ -10482,18 +10453,18 @@ async function commitMetaAndTaskUpdates(kind, fields, updates) {
     if (state.connectionMode === 'local-only') {
       const root = { tasks: Object.fromEntries(state.tasks.map(item => [item.id, item])), meta: { _revisions: state.metaRevisions } };
       const next = apply(root);
-      const affectedPaths = [...originals.map(item => `rooms/${ROOM_ID}/tasks/${item.id}`), ...names.map(name => `rooms/${ROOM_ID}/meta/${name}`)];
+      const affectedPaths = [...originals.map(item => `${SHARED_PATH}/tasks/${item.id}`), ...names.map(name => `${SHARED_PATH}/meta/${name}`)];
       applyCommittedResult({ snapshot: next, affectedPaths, mutationKind: kind });
       applyCommittedMeta(next.meta);
       return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: kind };
     }
     let conflict = false;
-    const remote = await runTransaction(state.roomRef, current => {
+    const remote = await runTransaction(state.sharedRef, current => {
       try { return apply(current || {}); } catch (error) { conflict = error.message === 'conflict'; return; }
     });
     if (!remote.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
     const snapshot = remote.snapshot?.val() || {};
-    const affectedPaths = [...originals.map(item => `rooms/${ROOM_ID}/tasks/${item.id}`), ...names.map(name => `rooms/${ROOM_ID}/meta/${name}`)];
+    const affectedPaths = [...originals.map(item => `${SHARED_PATH}/tasks/${item.id}`), ...names.map(name => `${SHARED_PATH}/meta/${name}`)];
     applyCommittedResult({ snapshot, affectedPaths, mutationKind: kind });
     applyCommittedMeta(snapshot.meta);
     return { committed: true, snapshot, snapshotScope: 'root', affectedPaths, mutationKind: kind };
@@ -10519,7 +10490,7 @@ function applyLatestDeleteRoot(id, root) {
     type: 'apply-delete-target',
     roomId: ROOM_ID,
     snapshot: root,
-    affectedPaths: [`rooms/${ROOM_ID}/tasks/${id}`]
+    affectedPaths: [`${SHARED_PATH}/tasks/${id}`]
   });
   state.detailDeleteBase = captureDeleteBaseFromRoot(id, root);
 }
@@ -10529,7 +10500,7 @@ function applyAlreadyDeletedTask(id, root) {
     type: 'apply-already-deleted',
     roomId: ROOM_ID,
     snapshot: root,
-    affectedPaths: [`rooms/${ROOM_ID}/tasks/${id}`]
+    affectedPaths: [`${SHARED_PATH}/tasks/${id}`]
   }, { refreshDetail: true });
 }
 
@@ -10562,8 +10533,8 @@ function presentDeleteConflict(id, result) {
 }
 
 async function readCurrentDeleteTarget() {
-  if (state.connectionMode !== 'remote-online' || !get || !state.roomRef) throw new Error('network-or-read-failure');
-  try { return (await get(state.roomRef)).val() || {}; }
+  if (state.connectionMode !== 'remote-online' || !get || !state.sharedRef) throw new Error('network-or-read-failure');
+  try { return (await get(state.sharedRef)).val() || {}; }
   catch (error) {
     const code = String(error?.code || '').toLowerCase();
     throw new Error(code.includes('permission') ? 'permission-denied' : 'network-or-read-failure');
@@ -10576,7 +10547,7 @@ function finalizeDeletedTask(id) {
 }
 
 function deleteAffectedPaths(affectedPaths = []) {
-  return affectedPaths.map(path => `rooms/${ROOM_ID}/${path}`);
+  return affectedPaths.map(path => `${SHARED_PATH}/${path}`);
 }
 
 function beginDeleteController(id) {
@@ -10618,7 +10589,7 @@ async function transactionDeleteRoom(base) {
   const plan = runPlan(latestRoot);
   if (plan.action !== 'commit') return plan;
 
-  const taskPath = `rooms/${ROOM_ID}/tasks/${base.id}`;
+  const taskPath = `${SHARED_PATH}/tasks/${base.id}`;
   const taskRef = ref(state.db, taskPath);
   let taskChanged = false;
   let alreadyAbsentDuringTransaction = false;
@@ -10680,7 +10651,7 @@ async function transactionDeleteRoom(base) {
 
   const cleanupErrors = [];
   for (const scheduleId of scheduleIds) {
-    const path = `rooms/${ROOM_ID}/schedules/${scheduleId}`;
+    const path = `${SHARED_PATH}/schedules/${scheduleId}`;
     try {
       await runTransaction(ref(state.db, path), current => {
         if (!current || current.relatedTaskId !== base.id) return current;
@@ -10699,7 +10670,7 @@ async function transactionDeleteRoom(base) {
   }
 
   for (const knowledgeId of knowledgeIds) {
-    const path = `rooms/${ROOM_ID}/knowledge/${knowledgeId}`;
+    const path = `${SHARED_PATH}/knowledge/${knowledgeId}`;
     try {
       await runTransaction(ref(state.db, path), current => {
         if (!current || current.taskId !== base.id) return current;
@@ -10723,10 +10694,10 @@ async function transactionDeleteRoom(base) {
 
   const stillLinkedSchedules = Object.entries(finalRoot.schedules || {})
     .filter(([, schedule]) => schedule?.relatedTaskId === base.id)
-    .map(([id]) => `rooms/${ROOM_ID}/schedules/${id}`);
+    .map(([id]) => `${SHARED_PATH}/schedules/${id}`);
   const stillLinkedKnowledge = Object.entries(finalRoot.knowledge || {})
     .filter(([, item]) => item?.taskId === base.id)
-    .map(([id]) => `rooms/${ROOM_ID}/knowledge/${id}`);
+    .map(([id]) => `${SHARED_PATH}/knowledge/${id}`);
   const cleanupWarnings = [...new Set([...cleanupErrors, ...stillLinkedSchedules, ...stillLinkedKnowledge])];
 
   const relativeAffectedPaths = [`tasks/${base.id}`];
@@ -10773,7 +10744,7 @@ async function deleteTaskV134(id, base, options = {}) {
     if (attempt.committed) return { ...attempt, retried: controller.retryCount === 1 };
     if (attempt.kind === 'already-deleted') {
       applyAlreadyDeletedTask(id, attempt.latestRoot || {});
-      return { alreadyDeleted: true, affectedPaths: [`rooms/${ROOM_ID}/tasks/${id}`] };
+      return { alreadyDeleted: true, affectedPaths: [`${SHARED_PATH}/tasks/${id}`] };
     }
     return {
       ok: false,
@@ -10971,26 +10942,15 @@ function syncAssigneeUi() {
 
 function syncUserUi() {
   const current = getCurrentUser();
-  syncUserOptions(elements.currentUserSelect);
-  syncUserOptions(elements.startupUser);
   syncAssigneeUi();
   syncCategoryOptions($("taskCategory"));
   syncCategoryOptions($("scheduleCategory"));
   syncCategoryOptions(elements.categoryFilter, true);
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
-  elements.currentUserSelect.value = current;
-  elements.startupUser.value = current;
   elements.currentUserLabel.textContent = current;
   elements.currentUserDot.textContent = current.slice(0, 1);
   elements.currentUserDot.style.setProperty("--user-color", userColor(current));
-}
-
-function syncUserOptions(select, includeAll = false) {
-  if (!select) return;
-  const currentValue = select.value;
-  select.innerHTML = `${includeAll ? '<option value="">すべて</option>' : ""}${state.users.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join("")}`;
-  if ([...select.options].some(opt => opt.value === currentValue)) select.value = currentValue;
 }
 
 function loadUsers() {
@@ -11030,20 +10990,6 @@ function normalizeUser(value) {
 }
 function getCurrentUser() {
   return normalizeUser(state.currentUser || localStorage.getItem("systemTaskUser") || state.users[0]);
-}
-function setCurrentUser(value) {
-  // A user change redraws the ToDo page without leaving this layout.
-  // Save the old user's draft under their own key before changing identity.
-  if (state.layout === 'todos' && normalizeUser(value) !== getCurrentUser()) {
-    rememberClassicTodoNavigationDraft();
-  }
-  clearTaskDialogContexts();
-  state.currentUser = normalizeUser(value);
-  localStorage.setItem("systemTaskUser", state.currentUser);
-  state.favoriteTaskIds = loadFavoriteTaskIds();
-  syncCurrentUserStatuses({ persist: false, silent: true });
-  syncUserUi();
-  render();
 }
 function userColor(name) {
   const user = normalizeUser(name);
@@ -11149,7 +11095,7 @@ async function reorderStatuses(source, target) {
 
   const previous = [...state.statuses];
   state.statuses = uniqueStatuses(next);
-  const result = await saveStatusSettings(true);
+  const result = await saveStatusSettings();
   if (!result?.ok) { state.statuses = previous; localStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態の順番を保存できませんでした。'); }
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
@@ -11183,12 +11129,10 @@ function renderUserManager() {
     ${userBadge(user)}
     <div class="user-list-actions">
       <input class="user-color-input" type="color" value="${escapeHtml(userColor(user))}" data-user-color="${escapeHtml(user)}" />
-      <button class="mini-button" type="button" data-select-user="${escapeHtml(user)}">選択</button>
       <button class="mini-button danger" type="button" data-delete-user="${escapeHtml(user)}" ${state.users.length <= 1 ? "disabled" : ""}>削除</button>
     </div>
   </div>`).join("");
 
-  elements.userList.querySelectorAll("[data-select-user]").forEach(button => button.addEventListener("click", () => setCurrentUser(button.dataset.selectUser)));
   elements.userList.querySelectorAll("[data-delete-user]").forEach(button => button.addEventListener("click", () => deleteUser(button.dataset.deleteUser)));
   elements.userList.querySelectorAll("[data-user-color]").forEach(input => {
     input.addEventListener("change", async () => {
@@ -11233,17 +11177,15 @@ async function addUserFromForm(rawName = elements.newUserName.value, color = ele
 async function deleteUser(name) {
   if (state.users.length <= 1) return;
   const target = sanitizeUser(name);
+  if (target === getCurrentUser() || session.uidFor?.(target)) {
+    return toast('ログインして使っている人は削除できません。先に「メンバー管理」で利用を停止してください。', true);
+  }
   if (!confirm(`${target}を削除しますか？既存タスクの担当者名は残ります。`)) return;
-  const previousUsers = [...state.users]; const previousColors = { ...state.userColors }; const previousCurrentUser = state.currentUser;
-  const wasCurrent = sanitizeUser(state.currentUser || localStorage.getItem("systemTaskUser")) === target;
+  const previousUsers = [...state.users]; const previousColors = { ...state.userColors };
   state.users = state.users.filter(u => u !== target);
   delete state.userColors[target];
-  if (wasCurrent) {
-    state.currentUser = state.users[0] || "";
-    localStorage.setItem("systemTaskUser", state.currentUser);
-  }
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; state.currentUser = previousCurrentUser; localStorage.setItem(usersKey(), JSON.stringify(previousUsers)); localStorage.setItem(colorsKey(), JSON.stringify(previousColors)); localStorage.setItem("systemTaskUser", previousCurrentUser); return showWriteFailure(result, 'ユーザーを削除できませんでした。'); }
+  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; localStorage.setItem(usersKey(), JSON.stringify(previousUsers)); localStorage.setItem(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを削除できませんでした。'); }
   syncUserUi();
   renderUserManager();
   render();
@@ -11284,9 +11226,6 @@ function statusesKey(user = null) {
   const safeUser = sanitizeStatusOwner(user || localStorage.getItem("systemTaskUser") || state?.currentUser || "");
   return `system-task-statuses:${ROOM_ID}:${safeUser || "default"}`;
 }
-function statusesByUserKey() {
-  return `system-task-statuses-by-user:${ROOM_ID}`;
-}
 function timelineStartKey() {
   return `system-task-timeline-start:${ROOM_ID}`;
 }
@@ -11310,30 +11249,14 @@ function uniqueStatuses(list) {
   if (!result.includes(COMPLETED_STATUS)) result.push(COMPLETED_STATUS);
   return result;
 }
-function loadStatusesByUser() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(statusesByUserKey()) || "{}");
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-    return normalizeStatusesByUser(saved);
-  } catch {
-    return {};
-  }
-}
-function normalizeStatusesByUser(value) {
-  const result = {};
-  for (const [user, statuses] of Object.entries(value || {})) {
-    const safeUser = sanitizeStatusOwner(user);
-    if (safeUser && Array.isArray(statuses)) result[safeUser] = uniqueStatuses(statuses);
-  }
-  return result;
+function normalizeStatusSettings(value) {
+  return {
+    list: Array.isArray(value?.list) ? uniqueStatuses(value.list) : null,
+    revision: normalizeRevision(value?.revision)
+  };
 }
 function loadStatuses() {
   const current = sanitizeStatusOwner(localStorage.getItem("systemTaskUser") || "");
-  try {
-    const byUser = JSON.parse(localStorage.getItem(statusesByUserKey()) || "{}");
-    if (current && Array.isArray(byUser?.[current])) return uniqueStatuses(byUser[current]);
-  } catch {}
-
   try {
     const list = JSON.parse(localStorage.getItem(statusesKey(current)) || "null");
     if (Array.isArray(list)) return uniqueStatuses(list);
@@ -11346,20 +11269,6 @@ function loadStatuses() {
 
   return [...DEFAULT_STATUSES];
 }
-function getStatusOwner() {
-  return sanitizeStatusOwner(getCurrentUser());
-}
-function getStatusesForUser(user) {
-  const owner = sanitizeStatusOwner(user);
-  if (owner && Array.isArray(state.statusesByUser?.[owner])) return uniqueStatuses(state.statusesByUser[owner]);
-
-  try {
-    const list = JSON.parse(localStorage.getItem(statusesKey(owner)) || "null");
-    if (Array.isArray(list)) return uniqueStatuses(list);
-  } catch {}
-
-  return uniqueStatuses(state.statuses?.length ? state.statuses : DEFAULT_STATUSES);
-}
 function getTaskStatusesNotIn(list) {
   const result = [];
   for (const task of state.tasks || []) {
@@ -11369,7 +11278,7 @@ function getTaskStatusesNotIn(list) {
   return result;
 }
 function getStatusList(options = {}) {
-  const base = uniqueStatuses(state.statuses?.length ? state.statuses : getStatusesForUser(getStatusOwner()));
+  const base = uniqueStatuses(state.statuses?.length ? state.statuses : DEFAULT_STATUSES);
   if (options.includeTaskOnly === false) return base;
 
   const taskOnly = getTaskStatusesNotIn(base);
@@ -11379,18 +11288,11 @@ function getStatusList(options = {}) {
   const complete = base.find(isCompletedStatus) || COMPLETED_STATUS;
   return uniqueStatuses([...withoutComplete, ...taskOnly, complete]);
 }
-function syncCurrentUserStatuses(options = {}) {
-  const owner = getStatusOwner();
-  state.statuses = uniqueStatuses(getStatusesForUser(owner));
-  if (owner) {
-    state.statusesByUser[owner] = state.statuses;
-    localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
-    localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
-  }
+function syncCurrentUserStatuses() {
+  state.statuses = state.statusSettings.list || state.sharedStatuses || loadStatuses();
+  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
-  if (options.persist) saveStatusSettings(true);
-  if (!options.silent) render();
 }
 function isCompletedStatus(status) {
   return normalizeText(status) === normalizeText(COMPLETED_STATUS);
@@ -11459,7 +11361,7 @@ async function addStatusFromForm(rawName = elements.newStatusName.value) {
   if (completeIndex >= 0) state.statuses.splice(completeIndex, 0, name);
   else state.statuses.push(name);
   elements.newStatusName.value = "";
-  const result = await saveStatusSettings(true);
+  const result = await saveStatusSettings();
   if (!result?.ok) { state.statuses = previous; localStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態を追加できませんでした。'); }
   syncStatusOptions($("taskStatus"));
   syncStatusOptions(elements.statusFilter, true);
@@ -11474,17 +11376,14 @@ async function renameStatus(oldName, newValue) {
   if (isCompletedStatus(oldName)) return toast("完了は名称変更できません", true);
   if (next !== oldName && getStatusList({ includeTaskOnly: false }).some(status => normalizeText(status) === normalizeText(next))) return toast("同じ状態が既にあります", true);
   const nextStatuses = getStatusList({ includeTaskOnly: false }).map(status => status === oldName ? next : status);
-  const nextStatusesByUser = { ...state.statusesByUser };
-  const owner = getStatusOwner();
-  if (owner) nextStatusesByUser[owner] = nextStatuses;
   const updates = Object.fromEntries(state.tasks.filter(task => task.status === oldName).map(original => {
     const draft = cloneTask(original); draft.status = next; draft.updatedAt = Date.now(); draft.updatedBy = getCurrentUser();
     return [original.id, { original, draft }];
   }));
-  const result = await commitMetaAndTaskUpdates('status-rename', { statuses: nextStatuses, statusesByUser: nextStatusesByUser, statusesUpdatedAt: Date.now() }, updates);
+  const result = await commitStatusAndTaskUpdates('status-rename', nextStatuses, updates);
   if (!result.ok) return showWriteFailure(result, '状態名を更新できませんでした。');
-  state.statuses = nextStatuses; state.statusesByUser = nextStatusesByUser;
-  localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses)); localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  state.statuses = nextStatuses;
+  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
   renderStatusManager();
   render();
   toast("状態を更新しました");
@@ -11506,50 +11405,31 @@ async function deleteStatus(name) {
     : `${name}を削除しますか？`;
   if (!confirm(message)) return;
   const nextStatuses = statuses.filter(status => status !== name);
-  const nextStatusesByUser = { ...state.statusesByUser };
-  const owner = getStatusOwner();
-  if (owner) nextStatusesByUser[owner] = nextStatuses;
   const updates = Object.fromEntries(state.tasks.filter(task => task.status === name).map(original => {
     const draft = cloneTask(original); draft.status = fallback; draft.updatedAt = Date.now(); draft.updatedBy = getCurrentUser();
     return [original.id, { original, draft }];
   }));
-  const result = await commitMetaAndTaskUpdates('status-delete', { statuses: nextStatuses, statusesByUser: nextStatusesByUser, statusesUpdatedAt: Date.now() }, updates);
+  const result = await commitStatusAndTaskUpdates('status-delete', nextStatuses, updates);
   if (!result.ok) return showWriteFailure(result, '状態を削除できませんでした。');
-  state.statuses = nextStatuses; state.statusesByUser = nextStatusesByUser;
-  localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses)); localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
+  state.statuses = nextStatuses;
+  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
   renderStatusManager();
   render();
   toast("状態を削除しました");
   return result;
 }
-function setStatuses(statuses, options = {}) {
-  state.statuses = uniqueStatuses(statuses);
-  const owner = getStatusOwner();
-  if (owner) state.statusesByUser[owner] = state.statuses;
-  localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
-  localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
-  syncStatusOptions($("taskStatus"));
-  syncStatusOptions(elements.statusFilter, true);
-  renderStatusManager();
-  if (options.persist !== false) saveStatusSettings(true);
-  if (!options.silent) render();
-}
-function setStatusesByUser(value, options = {}) {
-  state.statusesByUser = normalizeStatusesByUser(value);
-  syncCurrentUserStatuses({ persist: false, silent: true });
-  localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
-  if (options.persist !== false) saveStatusSettings(true);
-  if (!options.silent) render();
-}
-async function saveStatusSettings(remote = true) {
-  const owner = getStatusOwner();
+async function saveStatusSettings() {
   state.statuses = uniqueStatuses(state.statuses);
-  if (owner) {
-    state.statusesByUser[owner] = state.statuses;
-    localStorage.setItem(statusesKey(owner), JSON.stringify(state.statuses));
-  }
-  localStorage.setItem(statusesByUserKey(), JSON.stringify(state.statusesByUser));
-  if (remote) return persistMetaFields({ statusesByUser: state.statusesByUser, statuses: state.statuses, statusesUpdatedAt: Date.now() });
+  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
+  return executeWrite('status-settings', 'own', async () => {
+    const affectedPaths = [`${PERSONAL_PATH}/statusSettings`];
+    if (state.connectionMode === 'local-only') return { committed: true, affectedPaths };
+    const base = state.statusSettings.revision, list = [...state.statuses];
+    const result = await runTransaction(state.statusSettingsRef, current =>
+      normalizeRevision(current?.revision) === base ? { list, revision: base + 1 } : undefined);
+    if (!result.committed) throw new Error('revision-or-relation-mismatch');
+    return { committed: true, affectedPaths };
+  });
 }
 
 
@@ -11704,11 +11584,6 @@ async function saveRoomName() {
   localStorage.setItem(roomNameKey(), state.roomName);
   syncRoomUi(false);
   return persistMetaFields({ roomName: state.roomName, roomNameUpdatedAt: Date.now() });
-}
-
-function showUserDialogIfNeeded() {
-  if (localStorage.getItem("systemTaskUser")) return;
-  elements.userDialog.showModal();
 }
 
 function selectTask(id) {
@@ -13089,7 +12964,7 @@ function originLinkFallbackV372(status) {
 async function originIssuedRecordsExistV372(collection, ids) {
   try {
     for (const id of ids) {
-      const value = (await get(ref(state.db, `rooms/${ROOM_ID}/${collection}/${id}`))).val();
+      const value = (await get(ref(state.db, `${SHARED_PATH}/${collection}/${id}`))).val();
       if (!value || value.createdBy !== getCurrentUser()) return false;
     }
     return true;
@@ -13352,13 +13227,12 @@ window.WorkBoardJournalNavigation = Object.freeze({
 
 window.WorkBoardPaletteBridge = Object.freeze({
   readSnapshot: paletteNextSnapshot,
-  // Messaging uses the already initialized Firebase app; the legacy board does
-  // not import Auth or create an anonymous user during its ordinary startup.
+  // メッセージ機能も、ログイン済みの同じ接続とアカウントを使う。
   async getMessagingConnection() {
     if (window.WORK_BOARD_MESSAGING?.enabled !== true || window.WORK_BOARD_TEST?.emulator === true) throw new Error('Messaging connection is disabled');
     const db = state.db, api = state.dbApi;
     if (!db || !api || state.connectionMode !== 'remote-online') throw new Error('Board connection unavailable');
-    return { app: db.app, sdk: { db, ...api } };
+    return { app: session.app, authSdk: session.sdk.auth, sdk: { db, ...api } };
   },
   // Comment UI reads the canonical subscribed task, not an optional browser
   // cache. Return only the needed fields as a copy; Classic owns all writes.
@@ -13370,15 +13244,6 @@ window.WorkBoardPaletteBridge = Object.freeze({
       revision: task.revision,
       comments: JSON.parse(JSON.stringify(task.comments || []))
     };
-  },
-  // Delegate Palette's user selector to the existing Classic user lifecycle.
-  // This selects an application user, not an authentication identity.
-  selectUser(value) {
-    const next = String(value || '');
-    if (!state.users.includes(next)) return { ok: false, error: 'unknown-user' };
-    const previous = getCurrentUser();
-    if (next !== previous) setCurrentUser(next);
-    return { ok: true, user: getCurrentUser(), changed: next !== previous };
   },
   subscribe(listener) {
     if (typeof listener !== 'function') throw new TypeError('onChange must be a function');

@@ -21,7 +21,7 @@
       if (!remote || typeof remote.ref !== 'function' || typeof remote.runTransaction !== 'function') {
         throw new TypeError('An active canonical remote connection is required');
       }
-      const r=remote,roomRef=r.ref(r.db,'rooms/'+roomId);
+      const r=remote,roomRef=r.ref(r.db,'roomsV2/'+roomId+'/shared');
       let conflictReason='';
       const tx=await r.runTransaction(roomRef,current=>{
         if(current===null){conflictReason='cold';return null}

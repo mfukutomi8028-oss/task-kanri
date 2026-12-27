@@ -223,6 +223,8 @@ window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://
   }
 
   async function start() {
+    // ログインと権限の確認が終わるまで、画面の部品も読み込まない。
+    await window.WorkBoardSession.ready;
     const styleResults = [];
     const scriptResults = [];
     try {

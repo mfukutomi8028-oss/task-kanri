@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-comment-reply-audit-v251';
@@ -8,26 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function seededMeta() {
   return {
@@ -82,7 +63,7 @@ async function installBoundary(page, user, initialTasks) {
 
 async function boot(page, user, initialTasks) {
   const safety = await installBoundary(page, user, initialTasks);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 15_000 });
@@ -131,17 +112,17 @@ async function prepareReply(page, text, type) {
 }
 
 async function inboxValues(user) {
-  const map = await readDb(`rooms/${ROOM}/workflowV152/inbox/${user}`);
+  const map = await readDb(`${personalPath(ROOM, user)}/inbox`);
   return Object.values(map && typeof map === 'object' ? map : {});
 }
 
 async function seedTask(task) {
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${task.id}`, task);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${task.id}`, task);
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('concurrent replies to the same parent preserve both replies, histories, revision increments, and parent reactions', async ({ browser }) => {
@@ -164,12 +145,12 @@ test('concurrent replies to the same parent preserve both replies, histories, re
   ]);
 
   await expect.poll(async () => {
-    const task = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+    const task = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
     const replies = (task?.comments || []).filter(comment => comment?.replyTo === 'parent-v251');
     return { revision: Number(task?.revision || 0), replyCount: replies.length, historyCount: (task?.history || []).length };
   }, { timeout: 20_000 }).toEqual({ revision: 12, replyCount: 2, historyCount: 2 });
 
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   const replies = stored.comments.filter(comment => comment?.replyTo === 'parent-v251');
   expect(replies.map(comment => comment.author).sort()).toEqual(['森井', '福冨'].sort());
   expect(replies.map(comment => comment.text).sort()).toEqual(['森井から同時返信', '福冨から同時返信'].sort());
@@ -211,7 +192,7 @@ test('reply and reaction racing on the same parent preserve both mutations and r
   ]);
 
   await expect.poll(async () => {
-    const task = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+    const task = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
     const parent = (task?.comments || []).find(comment => comment?.id === 'parent-v251');
     const reply = (task?.comments || []).find(comment => comment?.replyTo === 'parent-v251');
     return {
@@ -221,7 +202,7 @@ test('reply and reaction racing on the same parent preserve both mutations and r
     };
   }, { timeout: 20_000 }).toEqual({ revision: 12, replyText: '返信とリアクションを同時保存', users: ['森井'] });
 
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.comments.find(comment => comment.id === 'parent-v251')?.reactions?.['✅']).toEqual(['佐藤']);
   expect(stored.history).toHaveLength(1);
   expect(stored.history[0]?.text).toBe('確認依頼を追加しました。');

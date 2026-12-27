@@ -62,5 +62,5 @@ test('all four Firebase collection callbacks defer painting and do not duplicate
   assert.match(todo, /else render\(\);/);
   const localWrite = between('function applyCommittedResult(', 'function mergeSubscribedCollection(');
   assert.match(localWrite, /\brender\(\);/);
-  assert.match(app, /function init\(\) \{[\s\S]*?showUserDialogIfNeeded\(\);\s*render\(\);/);
+  assert.match(app, /function init\(\) \{[\s\S]*?installScheduleTodayLifecycle\(\);\s*render\(\);/);
 });

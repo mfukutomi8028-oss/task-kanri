@@ -111,7 +111,6 @@ test('Ver.579 is isolated from current Classic client and public database rules'
   const rules=readFileSync(new URL('../firebase-rules.json',import.meta.url),'utf8');
   const doc=readFileSync(new URL('../docs/AUTH_ROLLOUT_GATE_20261106.md',import.meta.url),'utf8');
   assert.doesNotMatch(app,/staged-identity-session-v579/);
-  assert.match(app,/function setCurrentUser\(value\)/);
-  assert.match(rules,/"\.read": true/);
+  assert.doesNotMatch(rules,/"\.read": true/);
   assert.match(doc,/NO_GO/);
 });

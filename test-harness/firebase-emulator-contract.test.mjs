@@ -9,30 +9,33 @@ const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 
 test('Firebase emulator configuration is isolated from production', () => {
   const config = JSON.parse(read('firebase.json'));
-  assert.equal(config.database?.rules, 'database.rules.test.json');
+  assert.equal(config.database?.rules, 'firebase-rules.json', '本番と同じ規則で検査する');
+  assert.equal(config.emulators?.auth?.host, '127.0.0.1');
+  assert.equal(config.emulators?.auth?.port, 9099);
   assert.equal(config.emulators?.database?.host, '127.0.0.1');
   assert.equal(config.emulators?.database?.port, 9000);
   assert.equal(config.emulators?.ui?.enabled, false);
 
-  const rules = JSON.parse(read('database.rules.test.json'));
-  assert.equal(rules.rules?.['.read'], true);
-  assert.equal(rules.rules?.['.write'], true);
+  const rules = JSON.parse(read('firebase-rules.json'));
+  assert.equal(rules.rules?.['.read'], false);
+  assert.equal(rules.rules?.['.write'], false);
 
   const pkg = JSON.parse(read('package.json'));
   assert.match(pkg.scripts?.['test:firebase'] || '', /emulators:exec/);
-  assert.match(pkg.scripts?.['test:firebase'] || '', /--only database/);
+  assert.match(pkg.scripts?.['test:firebase'] || '', /--only auth,database .*account-rules-emulator\.mjs/);
   assert.match(pkg.scripts?.['test:firebase'] || '', /--project demo-task-kanri/);
   assert.equal(pkg.devDependencies?.['firebase-tools'], '15.30.0');
 });
 
 test('application emulator hook rejects unsafe hosts and non-test rooms', () => {
-  const app = read('app.js');
+  const app = read('board-session.js');
   assert.match(app, /WORK_BOARD_TEST/);
   assert.match(app, /connectDatabaseEmulator\(db, host, port\)/);
+  assert.match(app, /connectAuthEmulator\(auth,/);
   assert.match(app, /host === '127\.0\.0\.1' \|\| host === 'localhost'/);
-  assert.match(app, /port < 1 \|\| port > 65535/);
+  assert.match(app, /value >= 1 && value <= 65535/);
   assert.match(app, /productionUrl/);
-  assert.match(app, /ROOM_ID\)\.startsWith\('test-'\)/);
+  assert.match(app, /requestedRoom\(\)\.startsWith\('test-'\)/);
   assert.match(app, /test-emulator-configuration-rejected/);
 });
 
@@ -163,7 +166,7 @@ test('browser emulator suites use demo projects, test rooms, and block productio
   assert.match(workAuditSuite, /orphan-start-v244/);
   assert.match(workAuditSuite, /valid-start-v244/);
   assert.match(workflowAuditSuite, /workflowV148\/dependencies/);
-  assert.match(workflowAuditSuite, /workflowV148\/reminders/);
+  assert.match(workflowAuditSuite, /reminders\//);
   assert.match(workflowAuditSuite, /remote-newer/);
   assert.match(workflowAuditSuite, /client-stale/);
   assert.match(workflowAuditSuite, /client-fresh/);
@@ -175,13 +178,13 @@ test('browser emulator suites use demo projects, test rooms, and block productio
   assert.match(archiveDuplicateAuditSuite, /runTransaction/);
   assert.match(archiveDuplicateAuditSuite, /conflict/);
   assert.match(archiveDuplicateAuditSuite, /WorkBoardDuplicateV182\.mergeDuplicate/);
-  assert.match(inboxAuditSuite, /workflowV152\/inbox/);
+  assert.match(inboxAuditSuite, /inbox/);
   assert.match(inboxAuditSuite, /arrives-after-click-v247/);
   assert.match(inboxAuditSuite, /stale-read-toggle-v247/);
   assert.match(inboxAuditSuite, /markAllInboxRead/);
   assert.match(inboxAuditSuite, /markInboxRead/);
   assert.match(inboxAuditSuite, /conflict: true/);
-  assert.match(userCommentSuite, /rooms\/\$\{ROOM\}\/meta/);
+  assert.match(userCommentSuite, /meta/);
   assert.match(userCommentSuite, /_revisions/);
   assert.match(userCommentSuite, /userColors/);
   assert.match(userCommentSuite, /comment-reaction-choice-v165/);
@@ -206,8 +209,8 @@ test('Ver.479 executes every formerly separate Firebase audit suite with process
   const runnerPath = 'test-harness/run-firebase-audit-suites-v479.mjs';
   const runner = read(runnerPath);
   const expected = [
+    'tests/firebase-emulator-login.spec.mjs',
     'tests/firebase-emulator-reaction-reconnect-audit-v254.spec.mjs',
-    'tests/firebase-emulator-firebase-singleflight-v256.spec.mjs',
     'tests/firebase-emulator-comment-notification-fallback-v259.spec.mjs',
     'tests/firebase-emulator-comment-notification-reconnect-v260.spec.mjs',
     'tests/firebase-emulator-pending-multitab-v261.spec.mjs',

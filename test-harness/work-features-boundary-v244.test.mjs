@@ -53,20 +53,20 @@ test('Ver.244 product: memo and start-date user writes remain child transactions
   assert.match(core, /window\.WorkBoardMemoPersistenceV539\.create\(/);
   assert.match(core, /return memoRepository\.commit\(next, expectedRevision\)/);
   assert.match(core, /memoRepository\.remove\(id, expectedRevision\)/);
-  assert.ok(writer.includes('rooms/${state.roomId}/businessMemos/${next.id}'));
+  assert.ok(writer.includes('roomsV2/${state.roomId}/shared/businessMemos/${next.id}'));
   assert.match(writer, /runTransaction\(ref\(state\.db/);
   assert.match(writer, /finiteRevision\(current\.revision\) !== finiteRevision\(expectedRevision\)/);
   const startWriter = read('workspace-start-date-v548.js');
   assert.match(core, /window\.WorkBoardStartDatePersistenceV548\.create\(/);
   assert.match(core, /startDateRepository\.save\(id, nextDate, expected\)/);
-  assert.ok(startWriter.includes('rooms/${state.roomId}/taskStarts/${id}'));
+  assert.ok(startWriter.includes('roomsV2/${state.roomId}/shared/taskStarts/${id}'));
   assert.match(startWriter, /runTransaction\(ref\(state\.db,/);
   assert.match(startWriter, /finiteRevision\(current\?\.revision\) !== expected/);
-  assert.ok(!core.includes('runTransaction(ref(featureState.db, `rooms/${featureState.roomId}/taskStarts/${id}`)'), 'only the shared writer owns the start-date save');
-  assert.match(core, /const snapshot = await get\(ref\(featureState\.db, `rooms\/\$\{featureState\.roomId\}\/tasks\/\$\{id\}`\)\)/,
+  assert.ok(!core.includes('runTransaction(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/taskStarts/${id}`)'), 'only the shared writer owns the start-date save');
+  assert.match(core, /const snapshot = await get\(ref\(featureState\.db, `roomsV2\/\$\{featureState\.roomId\}\/shared\/tasks\/\$\{id\}`\)\)/,
     'start-date bridge must verify the canonical task from Firebase before writing its companion record');
   assert.match(core, /verifyAndPersistStartDate/);
-  assert.doesNotMatch(core, /runTransaction\(ref\(featureState\.db, `rooms\/\$\{featureState\.roomId\}\/tasks\/\$\{id\}`\)/,
+  assert.doesNotMatch(core, /runTransaction\(ref\(featureState\.db, `roomsV2\/\$\{featureState\.roomId\}\/shared\/tasks\/\$\{id\}`\)/,
     'work-feature core must not become a second owner of canonical task-body writes');
 });
 
@@ -80,8 +80,8 @@ test('Ver.244/549 product: orphan cleanup delegates to shared owner and retains 
   assert.match(writer, /if \(!state\.tasksLoaded \|\| !state\.startsLoaded\) return/);
   assert.match(writer, /const orphanIds = Object\.keys\(state\.taskStarts \|\| \{\}\)\.filter\(id => !state\.tasks\[id\]\)/);
   assert.match(writer, /const \{ ref, get, runTransaction \} = firebaseModules/);
-  assert.ok(writer.includes('rooms/${state.roomId}/tasks/${id}'));
-  assert.ok(writer.includes('rooms/${state.roomId}/taskStarts/${id}'));
+  assert.ok(writer.includes('roomsV2/${state.roomId}/shared/tasks/${id}'));
+  assert.ok(writer.includes('roomsV2/${state.roomId}/shared/taskStarts/${id}'));
   assert.match(writer, /const taskSnapshot = await get\(taskRef\)/);
   assert.match(writer, /const startSnapshot = await get\(startRef\)/);
   assert.match(writer, /const taskRecheck = await get\(taskRef\)/);

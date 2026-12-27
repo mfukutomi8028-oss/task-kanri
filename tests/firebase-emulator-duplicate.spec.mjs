@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-e2e';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function taskRecord(id, title, overrides = {}) {
   const now = Date.now();
@@ -107,7 +84,7 @@ async function bootEmulatorPage(page, initialTasks = []) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page, initialTasks);
 
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   // Wait for Classic's navigation handlers in addition to asset loading.
   await page.waitForFunction(() => window.WORK_BOARD_CORE_READY === true, undefined, { timeout: 30_000 });
@@ -135,7 +112,7 @@ async function clickCurrent(page, selector) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('merges a duplicate task atomically and exposes it through the archive UI', async ({ page }) => {
@@ -158,8 +135,8 @@ test('merges a duplicate task atomically and exposes it through the archive UI',
     checklist: [{ id: 'target-check', text: '統合先チェック', done: false }]
   });
 
-  await putDb(`rooms/${ROOM}/tasks/${sourceId}`, sourceInitial);
-  await putDb(`rooms/${ROOM}/tasks/${targetId}`, targetInitial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${sourceId}`, sourceInitial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${targetId}`, targetInitial);
 
   const productionRequests = await bootEmulatorPage(page, [sourceInitial, targetInitial]);
   await waitForTask(page, sourceId);
@@ -192,11 +169,11 @@ test('merges a duplicate task atomically and exposes it through the archive UI',
   const mergeDispatched = await clickCurrent(page, '[data-merge-duplicate-v153]');
   expect(mergeDispatched).toBeTruthy();
 
-  await expect.poll(async () => (await readDb(`rooms/${ROOM}/workflowV152/duplicates/${sourceId}`))?.targetId || '').toBe(targetId);
-  await expect.poll(async () => (await readDb(`rooms/${ROOM}/workflowV152/archives/${sourceId}`))?.reason || '').toBe('duplicate');
+  await expect.poll(async () => (await readDb(`${sharedPath(ROOM)}/workflowV152/duplicates/${sourceId}`))?.targetId || '').toBe(targetId);
+  await expect.poll(async () => (await readDb(`${sharedPath(ROOM)}/workflowV152/archives/${sourceId}`))?.reason || '').toBe('duplicate');
 
-  const source = await readDb(`rooms/${ROOM}/tasks/${sourceId}`);
-  const target = await readDb(`rooms/${ROOM}/tasks/${targetId}`);
+  const source = await readDb(`${sharedPath(ROOM)}/tasks/${sourceId}`);
+  const target = await readDb(`${sharedPath(ROOM)}/tasks/${targetId}`);
   expect(source).toMatchObject({
     status: '完了',
     pinned: false,

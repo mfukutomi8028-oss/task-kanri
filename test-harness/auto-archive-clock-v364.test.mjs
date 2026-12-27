@@ -52,7 +52,7 @@ function boot(rows = []) {
     constructor(...args) { if (args.length) super(...args); else super(now); }
     static now() { return now; }
   }
-  const window = { WorkBoardWorkflowV152: W, addEventListener: on };
+  const window = { WorkBoardWorkflowV152: W, WorkBoardSession: { current: () => ({ role: 'editor' }) }, addEventListener: on };
   const sandbox = {
     window, document, Date: ClockDate,
     MutationObserver: class { observe() {} },

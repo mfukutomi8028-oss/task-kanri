@@ -9,8 +9,8 @@ const memo=readFileSync('work-features-v167.js','utf8');
 test('Origin is the display name while the stored modern mode remains compatible',()=>{
  assert.match(selector,/\['modern', 'Origin'/);
  assert.match(origin,/<option value=\\\"modern\\\">Origin<\/option>/);
- assert.match(origin,/originUserSelect/);
- assert.match(origin,/bridge\.selectUser\?\.\(next\)/);
+ assert.match(origin,/id=\\"originAccount\\"/);
+ assert.doesNotMatch(origin,/selectUser/);
 });
 
 test('Origin memo color is shared with the canonical bridge and supports existing color set',()=>{
@@ -47,7 +47,6 @@ test('Ver.415 Origin retains pending drafts, refocuses swatches and supports sch
  assert.match(origin,/scheduleComposing=true/);
  assert.match(origin,/id="originScheduleSearch"/);
  assert.match(origin,/origin-selected/);
- assert.match(origin,/input中の変更|入力中の変更を破棄して利用者を切り替えますか/);
  assert.match(origin,/if\(!ok\|\|view!=='notes'\|\|snapshot\.currentUser!==user/);
  assert.match(origin,/const swatch=Array\.from\(workspace\.querySelectorAll\('\[data-action="memo-color"\]'\)\)/);
  assert.match(origin,/target\?\.focus\(\{preventScroll:true\}\)/);
@@ -136,7 +135,6 @@ test('Origin keeps workspace interaction stable during canonical refresh',()=>{
  assert.match(origin,/function handleRoute\(route\)/);
  assert.match(origin,/viewScrollPositions\[view\]=window\.scrollY/);
  assert.match(origin,/viewScrollPositions\[route\]\|\|0/);
- assert.match(origin,/Object\.keys\(viewScrollPositions\)\.forEach/);
  assert.doesNotMatch(origin,/viewScrollPositions.*localStorage\.setItem/);
 });
 
@@ -393,7 +391,6 @@ test('Origin ToDo search filters pending titles and memos without hiding existin
  assert.match(origin,/function updateTodoQuery\(input\)/);
  assert.match(origin,/if\(!e\.isComposing&&!todoComposing\)updateTodoQuery\(e\.target\)/);
  assert.match(origin,/if\(taskComposing\|\|memoComposing\|\|scheduleComposing\|\|todoComposing\)return/);
- assert.match(origin,/todoQuery='';todoSearchOpen=false/);
  assert.match(origin,/data-action="todo-completed-toggle"/);
  assert.match(origin,/data-form="quick-todo"/);
  assert.doesNotMatch(origin,/localStorage\.setItem|firebase\/database|runTransaction/);
@@ -413,7 +410,6 @@ test('Origin 320px hides only secondary task and memo controls while keeping sea
  assert.match(origin,/origin-memo-utility\[data-mobile-advanced=/);
  assert.match(origin,/if\(a==='task-advanced-toggle'\)/);
  assert.match(origin,/if\(a==='memo-advanced-toggle'\)/);
- assert.match(origin,/taskAdvancedOpen=false;memoAdvancedOpen=false;taskQuery=''/);
  assert.match(origin,/class="tab-pills" data-origin-scroll-key="task-tabs"/);
  assert.match(origin,/data-action="new" data-kind="tasks"/);
  assert.match(origin,/data-action="new" data-kind="memos"/);
@@ -477,7 +473,6 @@ test('Origin memo library renders first 24 notes while retaining all filter resu
  assert.match(origin,/memoVisibleLimit=MEMO_RENDER_BATCH;return render\(\)/);
  assert.match(origin,/memoVisibleLimit=MEMO_RENDER_BATCH;render\(\);return/);
  assert.match(origin,/memoQuery=input\.value;memoVisibleLimit=MEMO_RENDER_BATCH;render\(\)/);
- assert.match(origin,/taskVisibleLimits\.clear\(\);memoVisibleLimit=MEMO_RENDER_BATCH/);
 });
 test('Origin memo cards expose secondary metadata and pin status without changing color controls',()=>{
  assert.match(origin,/class="origin-memo-metadata"/);

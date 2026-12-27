@@ -48,7 +48,7 @@ test('flush uses a snapshot but clears only successful event keys; later events 
 });
 
 test('server writer keeps deterministic event ids idempotent when two tabs flush the same key', () => {
-  assert.match(inboxWriter, /workflowV152\/inbox\//);
+  assert.match(inboxWriter, /\/personal\/' \+ recipientUid \+ '\/inbox\//);
   assert.match(inboxWriter, /runTransaction\(target,current=>current\|\|item,\{applyLocally:false\}\)/);
 });
 

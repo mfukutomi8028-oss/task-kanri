@@ -11,13 +11,12 @@ import {createMessagingRecordLinkTransport} from '../workspace-messaging-record-
 const host='127.0.0.1:9002';
 if(process.env.FIREBASE_DATABASE_EMULATOR_HOST!==host) throw new Error('Messaging rules require the isolated loopback emulator: '+host);
 const candidate=JSON.parse(readFileSync(new URL('../security/database.rules.messaging.candidate.json',import.meta.url),'utf8'));
-const legacy=JSON.parse(readFileSync(new URL('../firebase-rules.json',import.meta.url),'utf8'));
+const board=JSON.parse(readFileSync(new URL('../firebase-rules.json',import.meta.url),'utf8'));
 assert.equal(candidate.rules['.read'],false);
 assert.equal(candidate.rules['.write'],false);
 assert.equal(candidate.rules.rooms,undefined);
-// Preserve the real legacy root in the emulator to prove its broad permissions
-// cannot leak into the independent messaging namespace. Never deploy this merge.
-candidate.rules.rooms=legacy.rules.rooms;
+// ボード側の許可と合わせても、互いの保存場所へ許可が広がらないことを確認する。
+Object.assign(candidate.rules,{roomsV2:board.rules.roomsV2,userBoards:board.rules.userBoards});
 const env=await initializeTestEnvironment({
   projectId:'demo-task-kanri-messaging',
   database:{host:'127.0.0.1',port:9002,rules:JSON.stringify(candidate)}
@@ -55,8 +54,8 @@ try {
   const anon=env.unauthenticatedContext(), member=env.authenticatedContext('uidA'),
     nonmember=env.authenticatedContext('uidB'), unapproved=env.authenticatedContext('uidDenied'),
     unknown=env.authenticatedContext('unknown');
-  // First assert denied paths even under the legacy room-wide allow.
-  await assertSucceeds(get(path(anon,'rooms/'+room+'/meta')));
+  for(const ctx of [anon,member])await deny(get(path(ctx,'rooms/'+room+'/meta')));
+  await deny(get(path(member,'roomsV2/'+room+'/shared')));
   for(const ctx of [anon,nonmember,unapproved,unknown]){
     await deny(get(latest(ctx)));
     await deny(get(path(ctx,history+'/m055')));
@@ -357,8 +356,6 @@ try {
   await deny(set(path(rejoined,stoppedPersonal+'/favorite'),true));
   await deny(get(path(rejoined,stoppedPersonal)));
   await assertSucceeds(get(path(rejoined,'messagingControlV1/enabled')));
-  await assertSucceeds(set(path(anon,'rooms/'+room+'/meta/reviewMarker'),'synthetic'));
-  await assertSucceeds(get(path(anon,'rooms/'+room+'/meta/reviewMarker')));
   await env.withSecurityRulesDisabled(admin=>set(path(admin,'messagingControlV1/enabled'),'invalid'));
   await deny(get(path(rejoined,history+'/m055')));
   await env.withSecurityRulesDisabled(admin=>set(path(admin,'messagingControlV1/enabled'),true));

@@ -8,16 +8,18 @@
   <meta http-equiv="Expires" content="0" />
   <title>業務管理ボード</title>
 
-  <link rel="icon" type="image/png" href="assets/brand.png?v=683" />
-  <link rel="apple-touch-icon" href="assets/brand.png?v=683" />
+  <link rel="icon" type="image/png" href="assets/brand.png?v=684" />
+  <link rel="apple-touch-icon" href="assets/brand.png?v=684" />
   <meta name="theme-color" content="#255f9f" />
   <meta name="description" content="システム担当2名向けのリアルタイムタスク管理サイト" />
-<link rel="shortcut icon" href="assets/brand.png?v=683" />
-<link rel="stylesheet" href="style.css?v=683" />
-<link rel="stylesheet" href="todo-ui-v142.css?v=683" />
-<link rel="stylesheet" href="mine-icon-fix-v121.css?v=683" />
-  <script src="release-manifest.js?v=683"></script>
-  <script src="config.js?v=683"></script>
+<link rel="shortcut icon" href="assets/brand.png?v=684" />
+<link rel="stylesheet" href="style.css?v=684" />
+<link rel="stylesheet" href="todo-ui-v142.css?v=684" />
+<link rel="stylesheet" href="mine-icon-fix-v121.css?v=684" />
+  <script src="release-manifest.js?v=684"></script>
+  <script src="config.js?v=684"></script>
+  <link rel="stylesheet" href="board-session.css?v=684" />
+  <script src="board-session.js?v=684"></script>
   <style>
     @media (max-width: 860px) {
       .hero {
@@ -63,8 +65,8 @@
       const NativeNotification = window.Notification;
       function BoardNotification(title, options) {
         const nextOptions = options && typeof options === "object"
-          ? { ...options, icon: "assets/brand.png?v=683" }
-          : { icon: "assets/brand.png?v=683" };
+          ? { ...options, icon: "assets/brand.png?v=684" }
+          : { icon: "assets/brand.png?v=684" };
         return new NativeNotification(title, nextOptions);
       }
       BoardNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
@@ -90,7 +92,7 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark"><img src="assets/brand.png?v=683" alt="" /></div>
+        <div class="brand-mark"><img src="assets/brand.png?v=684" alt="" /></div>
         <div>
           <p>WORK MANAGEMENT</p>
           <h1>業務管理ボード</h1>
@@ -156,11 +158,10 @@
             <p>現在のユーザー</p>
             <strong id="currentUserLabel">未選択</strong>
           </div>
-          <button class="tiny-icon-button" id="manageUsers" type="button" title="ユーザー管理">＋</button>
+          <button class="tiny-icon-button" id="manageUsers" type="button" title="担当者の管理">＋</button>
         </div>
 
-        <label class="side-label" for="currentUserSelect">担当者</label>
-        <select id="currentUserSelect"></select>
+        <div id="accountPanel" class="account-panel" hidden></div>
 
         <label class="side-label" for="roomNameInput">共有ルーム名</label>
         <input id="roomNameInput" type="text" maxlength="30" placeholder="例：システム課" />
@@ -268,20 +269,6 @@
     </aside>
   </div>
 
-  <dialog id="userDialog" class="dialog small-dialog">
-    <form id="userForm" method="dialog">
-      <p class="eyebrow">USER SELECT</p>
-      <h2>ユーザーを選択</h2>
-      <p class="dialog-lead">このブラウザで使うユーザーを選択してください。あとから左メニューでも変更できます。</p>
-      <label>ユーザー
-        <select id="startupUser"></select>
-      </label>
-      <div class="dialog-actions">
-        <button class="primary-button" type="submit">このユーザーで始める</button>
-      </div>
-    </form>
-  </dialog>
-
   <dialog id="userManageDialog" class="dialog small-dialog">
     <form id="userManageForm" method="dialog">
       <div class="dialog-head">
@@ -314,7 +301,7 @@
         <button id="closeStatusManage" class="icon-button" type="button">×</button>
       </div>
 
-      <p class="dialog-lead">現在選択中のユーザー用の状態セクションを追加・名称変更・削除できます。左のハンドルをドラッグすると順番を変更できます。完了は完了ボタンで使用するため削除できません。</p>
+      <p class="dialog-lead">自分用の状態セクションを追加・名称変更・削除できます。左のハンドルをドラッグすると順番を変更できます。完了は完了ボタンで使用するため削除できません。</p>
 
       <div class="status-add-row">
         <input id="newStatusName" type="text" maxlength="20" placeholder="例：復旧済み" />
@@ -826,7 +813,7 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <!-- Keep an updated Origin editor and its sticky writer on the same cached release. -->
-  <script type="importmap">{"imports":{"./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=683","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=683","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=683","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=683","./origin-messaging-live.js":"./origin-messaging-live.js?v=683","./origin-messaging.js":"./origin-messaging.js?v=683","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=683","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=683","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=683","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=683","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=683","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=683","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=683","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=683","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=683","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=683","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=683","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=683","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=683","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=683","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=683","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=683","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=683","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=683","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=683"}}</script>
-  <script type="module" src="app.js?v=683"></script>
+  <script type="importmap">{"imports":{"./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=684","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=684","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=684","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=684","./origin-messaging-live.js":"./origin-messaging-live.js?v=684","./origin-messaging.js":"./origin-messaging.js?v=684","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=684","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=684","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=684","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=684","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=684","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=684","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=684","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=684","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=684","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=684","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=684","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=684","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=684","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=684","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=684","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=684","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=684","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=684","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=684"}}</script>
+  <script type="module" src="app.js?v=684"></script>
 </body>
 </html>

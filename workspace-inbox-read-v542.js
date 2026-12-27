@@ -10,7 +10,7 @@
     return Number.isFinite(n) && n > 0 ? n : 0;
   }
 
-  function create({ roomId, getInbox, ensureRemote, getRemoteState, applyLocal, notify, log }) {
+  function create({ roomId, ownerUid = '', getInbox, ensureRemote, getRemoteState, applyLocal, notify, log }) {
     if (typeof roomId !== 'string' ||
       [getInbox, ensureRemote, getRemoteState, applyLocal, notify, log]
         .some(fn => typeof fn !== 'function')) {
@@ -35,7 +35,7 @@
       }
 
       try {
-        const target = r.ref(r.db, 'rooms/' + roomId + '/workflowV152/inbox/' + user + '/' + id);
+        const target = r.ref(r.db, 'roomsV2/' + roomId + '/personal/' + ownerUid + '/inbox/' + id);
         let conflict = false, matched = false, coldProbe = false;
         const tx = await r.runTransaction(target, current => {
           // The first Firebase transaction callback can be a cold null probe.

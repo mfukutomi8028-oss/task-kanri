@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb, deleteDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-todo-e2e';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function todoRecord(id, text, overrides = {}) {
   const now = Date.now();
@@ -102,7 +79,7 @@ async function bootTodoPage(page) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page);
 
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await clickCurrent(page, '.nav-item[data-layout="todos"]');
@@ -119,17 +96,17 @@ async function waitForTodoRow(page, id) {
 }
 
 async function readTodo(id) {
-  return readDb(`rooms/${ROOM}/todos/${id}`);
+  return readDb(`${personalPath(ROOM, '福冨')}/todos/${id}`);
 }
 
 async function findTaskByTitle(title) {
-  const tasks = await readDb(`rooms/${ROOM}/tasks`) || {};
+  const tasks = await readDb(`${sharedPath(ROOM)}/tasks`) || {};
   const entry = Object.entries(tasks).find(([, task]) => task?.title === title);
   return entry ? { id: entry[0], ...entry[1] } : null;
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('adds a personal ToDo with memo through the real form and persists a canonical record', async ({ page }) => {
@@ -143,7 +120,7 @@ test('adds a personal ToDo with memo through the real form and persists a canoni
   await page.locator('[data-todo-form] .todo-add-button').click();
 
   await expect.poll(async () => {
-    const records = await readDb(`rooms/${ROOM}/todos`) || {};
+    const records = await readDb(`${personalPath(ROOM, '福冨')}/todos`) || {};
     const entry = Object.entries(records).find(([, todo]) => todo?.text === 'Emulator ToDo追加確認');
     return entry ? { key: entry[0], ...entry[1] } : null;
   }, { timeout: 15_000 }).toMatchObject({
@@ -154,7 +131,7 @@ test('adds a personal ToDo with memo through the real form and persists a canoni
     revision: 1
   });
 
-  const records = await readDb(`rooms/${ROOM}/todos`) || {};
+  const records = await readDb(`${personalPath(ROOM, '福冨')}/todos`) || {};
   const [id, record] = Object.entries(records).find(([, todo]) => todo?.text === 'Emulator ToDo追加確認');
   expect(record.id).toBe(id);
   expect(Number(record.createdAt)).toBeGreaterThan(0);
@@ -164,7 +141,7 @@ test('adds a personal ToDo with memo through the real form and persists a canoni
 
 test('completes a ToDo through the Ver.144 control and persists completion metadata', async ({ page }) => {
   const id = 'todo-complete-e2e';
-  await putDb(`rooms/${ROOM}/todos/${id}`, todoRecord(id, 'Emulator ToDo完了確認'));
+  await putDb(`${personalPath(ROOM, '福冨')}/todos/${id}`, todoRecord(id, 'Emulator ToDo完了確認'));
 
   const { productionRequests } = await bootTodoPage(page);
   await waitForTodoRow(page, id);
@@ -187,7 +164,7 @@ test('completes a ToDo through the Ver.144 control and persists completion metad
 test('edits ToDo title and memo and increments revision', async ({ page }) => {
   const id = 'todo-edit-e2e';
   const initial = todoRecord(id, '編集前ToDo', { memo: '編集前メモ' });
-  await putDb(`rooms/${ROOM}/todos/${id}`, initial);
+  await putDb(`${personalPath(ROOM, '福冨')}/todos/${id}`, initial);
 
   const { productionRequests } = await bootTodoPage(page);
   await waitForTodoRow(page, id);
@@ -213,7 +190,7 @@ test('promotes a ToDo into a task while carrying memo forward and completing the
   const id = 'todo-promote-e2e';
   const title = 'Emulator ToDoタスク化確認';
   const memo = 'このメモを正式タスクへ引き継ぐ';
-  await putDb(`rooms/${ROOM}/todos/${id}`, todoRecord(id, title, { memo }));
+  await putDb(`${personalPath(ROOM, '福冨')}/todos/${id}`, todoRecord(id, title, { memo }));
 
   const { productionRequests } = await bootTodoPage(page);
   await waitForTodoRow(page, id);
@@ -246,7 +223,7 @@ test('shows a Firebase-synchronized prior completion in the read-only seven-day 
   const completedAt = Date.now() - 24 * 60 * 60 * 1000;
 
   const { productionRequests } = await bootTodoPage(page);
-  await putDb(`rooms/${ROOM}/todos/${id}`, todoRecord(id, 'Emulator ToDo履歴確認', {
+  await putDb(`${personalPath(ROOM, '福冨')}/todos/${id}`, todoRecord(id, 'Emulator ToDo履歴確認', {
     memo: '履歴表示用メモ',
     completed: true,
     completedAt,
@@ -267,14 +244,14 @@ test('shows a Firebase-synchronized prior completion in the read-only seven-day 
 test('remote changes keep a draft visible and require loading latest before saving', async ({ page }) => {
   const id = 'todo-concurrent-draft-v527';
   const first = todoRecord(id, '共有の確認事項', { memo: 'もとのメモ' });
-  await putDb('rooms/' + ROOM + '/todos/' + id, first);
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + id, first);
   const { productionRequests } = await bootTodoPage(page);
   const row = page.locator('#todoView [data-todo-id="' + id + '"]');
   await row.locator('.todo-summary-button').click();
   await row.locator('.todo-detail input').fill('私が編集中の件名');
   await row.locator('.todo-detail textarea').fill('途中まで入力した文章');
 
-  await putDb('rooms/' + ROOM + '/todos/' + id, {
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + id, {
     ...first, text: 'ほかの端末が更新した件名', memo: '先方の追加事項',
     revision: 2, updatedAt: first.updatedAt + 1000
   });
@@ -323,13 +300,13 @@ test('an unrelated remote edit keeps the unsaved ToDo and create form, and delet
   const otherId = 'todo-remote-other-v527';
   const draft = todoRecord(draftId, '編集中の対象', { order: 10 });
   const other = todoRecord(otherId, '別のToDo', { order: 20 });
-  await putDb('rooms/' + ROOM + '/todos', { [draftId]: draft, [otherId]: other });
+  await putDb(personalPath(ROOM, '福冨') + '/todos', { [draftId]: draft, [otherId]: other });
   const { productionRequests } = await bootTodoPage(page);
   const row = page.locator('#todoView [data-todo-id="' + draftId + '"]');
   await row.locator('.todo-summary-button').click();
   await row.locator('.todo-detail textarea').fill('消えては困る下書き');
   await page.locator('#todayTodoInput').fill('新規ToDoも入力途中');
-  await putDb('rooms/' + ROOM + '/todos/' + otherId, {
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + otherId, {
     ...other, text: '別のToDoの更新', revision: 2, updatedAt: other.updatedAt + 1000
   });
   await expect(page.locator('#todoView [data-todo-id="' + otherId + '"] .todo-text')).toHaveText('別のToDoの更新');
@@ -337,7 +314,7 @@ test('an unrelated remote edit keeps the unsaved ToDo and create form, and delet
   await expect(page.locator('#todayTodoInput')).toHaveValue('新規ToDoも入力途中');
   await expect(row.locator('.todo-edit-conflict-v527')).toHaveCount(0);
 
-  await deleteDb('rooms/' + ROOM + '/todos/' + draftId);
+  await deleteDb(personalPath(ROOM, '福冨') + '/todos/' + draftId);
   await expect(row).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator('#todoView .todo-draft-recovery-v527 textarea')).toHaveValue(/消えては困る下書き/);
   await expect(await readTodo(draftId)).toBeNull();
@@ -349,14 +326,14 @@ test('manual conflict resolution chooses draft title and latest memo without wri
   const first = todoRecord(id, 'もとの件名', { memo: 'もとのメモ' });
   const unrelatedId = 'todo-unrelated-choice-v530';
   const unrelated = todoRecord(unrelatedId, '別件のToDo', { order: 200 });
-  await putDb('rooms/' + ROOM + '/todos', { [id]: first, [unrelatedId]: unrelated });
+  await putDb(personalPath(ROOM, '福冨') + '/todos', { [id]: first, [unrelatedId]: unrelated });
   await page.setViewportSize({ width: 390, height: 812 });
   const { productionRequests } = await bootTodoPage(page);
   const row = page.locator('#todoView [data-todo-id="' + id + '"]');
   await row.locator('.todo-summary-button').click();
   await row.locator('.todo-detail input').fill('手元で書いた新しい件名');
   await row.locator('.todo-detail textarea').fill('自分のメモ案');
-  await putDb('rooms/' + ROOM + '/todos/' + id, {
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + id, {
     ...first, text: '共有側の件名', memo: '共有側の重要メモ',
     revision: 2, updatedAt: first.updatedAt + 1000
   });
@@ -370,7 +347,7 @@ test('manual conflict resolution chooses draft title and latest memo without wri
   await expect(row.locator('.todo-edit-preview-text-v530')).toContainText('手元で書いた新しい件名');
   await expect(row.locator('.todo-edit-preview-memo-v530')).toContainText('共有側の重要メモ');
   // Changing a different ToDo must not reset the selection or draft.
-  await putDb('rooms/' + ROOM + '/todos/' + unrelatedId, {
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + unrelatedId, {
     ...unrelated, text: '別件だけ更新', revision: 2, updatedAt: unrelated.updatedAt + 1000
   });
   await expect(page.locator('#todoView [data-todo-id="' + unrelatedId + '"] .todo-text')).toHaveText('別件だけ更新');
@@ -399,11 +376,10 @@ test('manual conflict resolution chooses draft title and latest memo without wri
   expect(productionRequests).toEqual([]);
 });
 
-
 test('remote update during navigation back to Classic ToDo retains draft and blocks stale save', async ({ page }) => {
   const id = 'todo-route-remote-v532';
   const first = todoRecord(id, '最初の件名', { memo: 'もとの本文' });
-  await putDb('rooms/' + ROOM + '/todos/' + id, first);
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + id, first);
   const { productionRequests } = await bootTodoPage(page);
   const row = page.locator('#todoView [data-todo-id="' + id + '"]');
   await row.locator('.todo-summary-button').click();
@@ -411,7 +387,7 @@ test('remote update during navigation back to Classic ToDo retains draft and blo
   await row.locator('.todo-detail textarea').fill('手元の追記532');
   await page.evaluate(() => document.querySelector('.nav-item[data-layout="today"]').click());
   await expect(page.locator('#todoView .todo-page')).toHaveCount(0);
-  await putDb('rooms/' + ROOM + '/todos/' + id, {
+  await putDb(personalPath(ROOM, '福冨') + '/todos/' + id, {
     ...first, text: '別端末の件名532', memo: '別端末の本文532',
     revision: 2, updatedAt: first.updatedAt + 1000
   });
@@ -424,7 +400,6 @@ test('remote update during navigation back to Classic ToDo retains draft and blo
   expect(productionRequests).toEqual([]);
 });
 
-
 test('remote ToDo removal restores a nearby filtered row and keeps a zero-result query', async ({ page }) => {
   const now = Date.now();
   const records = Object.fromEntries(Array.from({ length: 28 }, (_, i) => {
@@ -433,7 +408,7 @@ test('remote ToDo removal restores a nearby filtered row and keeps a zero-result
       order: i * 1024, createdAt: now - i * 1000, updatedAt: now - i * 1000
     })];
   }));
-  await putDb('rooms/' + ROOM + '/todos', records);
+  await putDb(personalPath(ROOM, '福冨') + '/todos', records);
   await page.setViewportSize({ width: 390, height: 812 });
   const { productionRequests } = await bootTodoPage(page);
   const search = page.locator('#todoView .todo-search-input-v145');
@@ -455,7 +430,7 @@ test('remote ToDo removal restores a nearby filtered row and keeps a zero-result
   expect(anchor.nextId).toBeTruthy();
 
   // Real RTDB subscription (not a local synthetic DOM deletion).
-  await deleteDb('rooms/' + ROOM + '/todos/' + anchor.id);
+  await deleteDb(personalPath(ROOM, '福冨') + '/todos/' + anchor.id);
   await expect(page.locator('#todoView [data-todo-id="' + anchor.id + '"]')).toHaveCount(0, { timeout: 30000 });
   const next = page.locator('#todoView [data-todo-id="' + anchor.nextId + '"]');
   await expect(next).toBeVisible();
@@ -470,7 +445,7 @@ test('remote ToDo removal restores a nearby filtered row and keeps a zero-result
   await search.fill('遠隔表示 27');
   await expect(page.locator('#todoView [data-todo-id="v542-remote-27"]')).toBeVisible();
   await page.evaluate(() => document.querySelector('.nav-item[data-layout="tasks"]').click());
-  await deleteDb('rooms/' + ROOM + '/todos/v542-remote-27');
+  await deleteDb(personalPath(ROOM, '福冨') + '/todos/v542-remote-27');
   await page.evaluate(() => document.querySelector('.nav-item[data-layout="todos"]').click());
   await expect(search).toHaveValue('遠隔表示 27');
   const reset = page.locator('#todoView .todo-search-reset-v145');
@@ -480,13 +455,12 @@ test('remote ToDo removal restores a nearby filtered row and keeps a zero-result
   expect(productionRequests).toEqual([]);
 });
 
-
 test('Classic bulk removal and insertion keep a useful filtered reading position', async ({ page }) => {
   const records = Object.fromEntries(Array.from({ length: 205 }, (_, index) => {
     const id = 'v544-bulk-' + index;
     return [id, todoRecord(id, '大量変更確認 ' + index, { order: index * 1024 })];
   }));
-  await putDb('rooms/' + ROOM + '/todos', records);
+  await putDb(personalPath(ROOM, '福冨') + '/todos', records);
   await page.setViewportSize({ width: 390, height: 812 });
   const { productionRequests } = await bootTodoPage(page);
   const search = page.locator('#todoView .todo-search-input-v145');
@@ -517,7 +491,7 @@ test('Classic bulk removal and insertion keep a useful filtered reading position
   const removedIds = new Set(captured.ids.slice(captured.index - 55, captured.index + 56));
   const nextRecords = Object.fromEntries(Object.entries(records)
     .filter(([id]) => !removedIds.has(id)));
-  await putDb('rooms/' + ROOM + '/todos', nextRecords);
+  await putDb(personalPath(ROOM, '福冨') + '/todos', nextRecords);
   await expect(page.locator('#todoView [data-todo-id="' + captured.id + '"]'))
     .toHaveCount(0, { timeout: 30_000 });
   const remainingIds = captured.ids.filter(id => !removedIds.has(id));
@@ -539,7 +513,7 @@ test('Classic bulk removal and insertion keep a useful filtered reading position
       order: -(index + 1) * 1024
     })];
   }));
-  await putDb('rooms/' + ROOM + '/todos', { ...nextRecords, ...inserted });
+  await putDb(personalPath(ROOM, '福冨') + '/todos', { ...nextRecords, ...inserted });
   await expect(page.locator('#todoView [data-todo-id="v544-new-0"]'))
     .toBeAttached({ timeout: 30_000 });
   await expect(fallbackRow).toBeVisible();

@@ -182,8 +182,6 @@
   dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
 
   const refresh = () => apply(load());
-  document.getElementById('currentUserSelect')?.addEventListener('change', () => queueMicrotask(refresh));
-  document.getElementById('userForm')?.addEventListener('submit', () => queueMicrotask(refresh));
   window.addEventListener('storage', event => {
     if (event.key === 'systemTaskUser' || event.key === 'systemTaskRoomId'
       || event.key === null || (event.key && event.key.startsWith(STORAGE_PREFIX))) refresh();

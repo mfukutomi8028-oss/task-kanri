@@ -137,31 +137,23 @@
   async function ensureFirebase() {
     if (featureState.firebaseReady) return featureState.firebaseReady;
     featureState.firebaseReady = (async () => {
-      try {
-        const [appModule, dbModule] = await Promise.all([
-          import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js'),
-          import('https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js')
-        ]);
-        Object.assign(firebaseModules, appModule, dbModule);
-        const config = window.firebaseConfig;
-        if (!config) throw new Error('firebase-config-missing');
-        const app = appModule.getApps().find(item => item.name === 'work-features-v167') || appModule.initializeApp(config, 'work-features-v167');
-        featureState.db = dbModule.getDatabase(app);
+      const session = await window.WorkBoardSession.ready;
+      if (session.account) {
+        Object.assign(firebaseModules, session.sdk.database);
+        featureState.db = session.db;
         featureState.online = true;
         return true;
-      } catch (error) {
-        console.warn('Ver.167 feature Firebase unavailable; using local fallback.', error);
-        featureState.online = false;
-        featureState.memos = loadLocalMemos();
-        featureState.tasks = loadLocalTasks();
-        featureState.taskStarts = loadLocalStarts();
-        featureState.tasksLoaded = true;
-        featureState.startsLoaded = true;
-      window.dispatchEvent(new Event('workboard:task-starts-changed'));
-        renderMemoView();
-        applyFutureTaskUi();
-        return false;
       }
+      featureState.online = false;
+      featureState.memos = loadLocalMemos();
+      featureState.tasks = loadLocalTasks();
+      featureState.taskStarts = loadLocalStarts();
+      featureState.tasksLoaded = true;
+      featureState.startsLoaded = true;
+      window.dispatchEvent(new Event('workboard:task-starts-changed'));
+      renderMemoView();
+      applyFutureTaskUi();
+      return false;
     })();
     return featureState.firebaseReady;
   }
@@ -170,14 +162,14 @@
     await ensureFirebase();
     if (!featureState.online) return;
     const { ref, onValue } = firebaseModules;
-    onValue(ref(featureState.db, `rooms/${featureState.roomId}/businessMemos`), snapshot => {
+    onValue(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/businessMemos`), snapshot => {
       featureState.memos = snapshot.val() || {};
       localStorage.setItem(memoStorageKey(), JSON.stringify(featureState.memos));
       renderMemoView();
     }, error => {
       console.warn('Business memo subscription degraded.', error);
     });
-    onValue(ref(featureState.db, `rooms/${featureState.roomId}/taskStarts`), snapshot => {
+    onValue(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/taskStarts`), snapshot => {
       featureState.taskStarts = snapshot.val() || {};
       featureState.startsLoaded = true;
       window.dispatchEvent(new Event('workboard:task-starts-changed'));
@@ -187,7 +179,7 @@
       renderReservedTaskDialogIfOpen();
       cleanupOrphanStarts();
     });
-    onValue(ref(featureState.db, `rooms/${featureState.roomId}/tasks`), snapshot => {
+    onValue(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/tasks`), snapshot => {
       featureState.tasks = snapshot.val() || {};
       featureState.tasksLoaded = true;
       applyFutureTaskUi();
@@ -864,7 +856,7 @@
     await ensureFirebase();
     if (!featureState.online) return loadLocalTasks()[id] || featureState.tasks[id] || null;
     const { ref, get } = firebaseModules;
-    const snapshot = await get(ref(featureState.db, `rooms/${featureState.roomId}/tasks/${id}`));
+    const snapshot = await get(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/tasks/${id}`));
     return snapshot.exists() ? snapshot.val() : null;
   }
 
@@ -955,6 +947,7 @@
   });
 
   async function cleanupOrphanStarts() {
+    if (window.WorkBoardSession.current().role === 'viewer') return;
     return startDateRepository.cleanupOrphans();
   }
 

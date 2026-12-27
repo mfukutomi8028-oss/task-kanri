@@ -1,0 +1,139 @@
+/* ログイン・ボード選択・利用申請。ボード本体のCSSより先に表示するため、単独で完結させる。 */
+.board-session {
+  --ink: #223244;
+  --muted: #56687a;
+  --line: #c3ced8;
+  --accent: #24618f;
+  visibility: visible !important;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  background: #f7f9fb;
+  color: var(--ink);
+  font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif;
+}
+.board-session *, .board-session *::before { box-sizing: border-box; }
+.board-session-panel { width: min(100%, 384px); }
+.board-session-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 28px;
+  color: var(--muted);
+  font-weight: 700;
+}
+.board-session h1 { margin: 0 0 16px; font-size: 24px; line-height: 1.4; letter-spacing: 0; }
+.board-session h1:focus { outline: none; }
+.board-session p { margin: 0 0 16px; }
+.board-session-form { display: grid; margin-bottom: 8px; }
+.board-session-form > label:not(.board-session-check) { margin-bottom: 4px; font-size: 14px; font-weight: 700; }
+.board-session input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 46px;
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border: 1px solid #8495a5;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+.board-session-password { position: relative; }
+.board-session-password input:not([type="checkbox"]) { padding-right: 72px; }
+.board-session-reveal {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 64px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.board-session-check { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.board-session-check input { flex: none; width: 20px; height: 20px; margin: 3px 0 0; accent-color: var(--accent); }
+.board-session-check small, .board-session-board small { display: block; color: var(--muted); font-size: 13px; }
+.board-session .board-session-status { min-height: 26px; margin: 10px 0; color: var(--muted); font-size: 14px; }
+.board-session .board-session-status.is-error { color: #a3202f; }
+.board-session-primary {
+  width: 100%;
+  min-height: 48px;
+  margin: 0 0 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.board-session-primary:hover { background: #1b4d74; }
+.board-session-link {
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.board-session-boards { margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); list-style: none; }
+.board-session-board {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.board-session-board:hover { background: #e9f0f6; }
+.board-session .board-session-account { margin: 20px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.board-session :is(input, button):focus-visible { outline: 3px solid #7db3dc; outline-offset: 2px; }
+.board-session :disabled { opacity: .6; cursor: default; }
+
+/* ログイン後のアカウント画面。色はボード側のテーマに従う。 */
+.account-panel { display: grid; gap: 8px; }
+.account-panel[hidden] { display: none; }
+.account-role { margin: 0; font-size: 12px; }
+.dialog.account-dialog { width: min(560px, calc(100vw - 24px)); padding: 24px; }
+.account-profile { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 16px; font-size: 14px; }
+.account-profile dt { font-weight: 700; }
+.account-profile dd { margin: 0; overflow-wrap: anywhere; }
+.account-admin h3 { margin: 16px 0 4px; font-size: 15px; }
+.account-members { margin: 0; padding: 0; list-style: none; }
+.account-members li { display: grid; grid-template-columns: minmax(0, 1fr) 128px 112px; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(128, 144, 160, .35); }
+.account-members select { min-width: 0; width: 100%; min-height: 40px; }
+.account-members .account-request { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.account-request > div { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.account-request small { display: block; }
+.account-request label { font-size: 12px; }
+.account-self { text-align: center; font-size: 13px; }
+.account-status { min-height: 1.6em; margin: 12px 0 0; font-size: 13px; }
+.account-status.is-error { color: #b91c2b; font-weight: 700; }
+.account-dialog[aria-busy="true"] .account-admin { opacity: .6; pointer-events: none; }
+.account-actions { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .dialog.account-dialog { padding: 18px; }
+  .account-members li:not(.account-request) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .account-members li:not(.account-request) > strong { grid-column: 1 / -1; }
+}

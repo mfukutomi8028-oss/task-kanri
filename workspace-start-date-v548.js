@@ -43,7 +43,7 @@
 
       const { ref, runTransaction } = firebaseModules;
       let conflict = false;
-      const result = await runTransaction(ref(state.db, `rooms/${state.roomId}/taskStarts/${id}`), current => {
+      const result = await runTransaction(ref(state.db, `roomsV2/${state.roomId}/shared/taskStarts/${id}`), current => {
         if (finiteRevision(current?.revision) !== expected) {
           conflict = true;
           return;
@@ -70,8 +70,8 @@
       const { ref, get, runTransaction } = firebaseModules;
       await Promise.all(orphanIds.map(async id => {
         try {
-          const taskRef = ref(state.db, `rooms/${state.roomId}/tasks/${id}`);
-          const startRef = ref(state.db, `rooms/${state.roomId}/taskStarts/${id}`);
+          const taskRef = ref(state.db, `roomsV2/${state.roomId}/shared/tasks/${id}`);
+          const startRef = ref(state.db, `roomsV2/${state.roomId}/shared/taskStarts/${id}`);
           const taskSnapshot = await get(taskRef);
           if (taskSnapshot.exists()) return;
           const startSnapshot = await get(startRef);

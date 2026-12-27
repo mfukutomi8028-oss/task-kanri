@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { database, openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-e2e';
@@ -10,30 +11,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 // This file becomes active only through `npm run test:firebase`.
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function taskRecord(id, title, overrides = {}) {
   const now = Date.now();
@@ -110,7 +87,7 @@ async function bootEmulatorPage(page, user = '福冨', initialTasks = []) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page, user, initialTasks);
 
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   // Asset loading and workflow subscription readiness do not, by themselves,
   // prove Classic's navigation handlers are installed. Wait for app.js init.
@@ -160,7 +137,7 @@ async function dispatchCurrentButtonClick(page, selector) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('boots in remote-online mode against localhost only', async ({ page }) => {
@@ -170,7 +147,7 @@ test('boots in remote-online mode against localhost only', async ({ page }) => {
   expect(remoteAvailable).toBeTruthy();
   expect(productionRequests).toEqual([]);
 
-  const roomData = await readDb(`rooms/${ROOM}`);
+  const roomData = await readDb(`${sharedPath(ROOM)}`);
   expect(roomData).toBeNull();
 });
 
@@ -178,7 +155,7 @@ test('archives and restores a completed task through the contextual archive UI',
   const id = 'task-archive-e2e';
   const title = 'Firebase Emulator アーカイブ確認';
   const initial = taskRecord(id, title);
-  await putDb(`rooms/${ROOM}/tasks/${id}`, initial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${id}`, initial);
 
   const { productionRequests } = await bootEmulatorPage(page, '福冨', [initial]);
   await waitForTask(page, id);
@@ -186,7 +163,7 @@ test('archives and restores a completed task through the contextual archive UI',
   const archived = await page.evaluate(taskId => window.WorkBoardWorkflowV152.archiveTask(taskId, 'manual'), id);
   expect(archived?.ok).toBeTruthy();
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/workflowV152/archives/${id}`)).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/workflowV152/archives/${id}`)).toMatchObject({
     archivedBy: '福冨',
     reason: 'manual'
   });
@@ -230,7 +207,7 @@ test('archives and restores a completed task through the contextual archive UI',
   const restoreDispatched = await dispatchCurrentButtonClick(page, `[data-restore-archive-v153="${id}"]`);
   expect(restoreDispatched).toBeTruthy();
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/workflowV152/archives/${id}`)).toBeNull();
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/workflowV152/archives/${id}`)).toBeNull();
   await expect(page.locator('.workflow-archive-access-badge-v153')).toHaveText('0');
   expect(productionRequests).toEqual([]);
 });
@@ -239,7 +216,7 @@ test('writes personal inbox events and persists read state in the emulator', asy
   const taskId = 'task-inbox-e2e';
   const eventId = 'mention-event-e2e';
   const initial = taskRecord(taskId, '通知テスト', { status: '対応中', completedAt: 0 });
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, initial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, initial);
 
   const { productionRequests } = await bootEmulatorPage(page, '福冨', [initial]);
   await waitForTask(page, taskId);
@@ -265,7 +242,7 @@ test('writes personal inbox events and persists read state in the emulator', asy
   const readDispatched = await dispatchCurrentButtonClick(page, `[data-inbox-read-v153="${eventId}"]`);
   expect(readDispatched).toBeTruthy();
 
-  await expect.poll(async () => Number((await readDb(`rooms/${ROOM}/workflowV152/inbox/福冨/${eventId}`))?.readAt || 0)).toBeGreaterThan(0);
+  await expect.poll(async () => Number((await readDb(`${personalPath(ROOM, '福冨')}/inbox/${eventId}`))?.readAt || 0)).toBeGreaterThan(0);
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.unreadCount?.() === 0, undefined, { timeout: 10_000 });
   expect(productionRequests).toEqual([]);
 });
@@ -281,13 +258,13 @@ test('generates an assignee notification from a live task change', async ({ page
     updatedBy: '森井',
     revision: 1
   });
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, initial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, initial);
 
   const { productionRequests } = await bootEmulatorPage(page, '福冨', [initial]);
   await waitForTask(page, taskId);
   await page.waitForTimeout(300);
 
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, {
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, {
     ...initial,
     assignee: '福冨',
     updatedBy: '森井',
@@ -295,7 +272,7 @@ test('generates an assignee notification from a live task change', async ({ page
     revision: 2
   });
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/workflowV152/inbox/福冨/${eventId}`), { timeout: 10_000 }).toMatchObject({
+  await expect.poll(() => readDb(`${personalPath(ROOM, '福冨')}/inbox/${eventId}`), { timeout: 10_000 }).toMatchObject({
     taskId,
     type: 'assign',
     title: '担当になりました',
@@ -327,7 +304,7 @@ test('keeps one idempotent inbox event when two browser clients write the same e
   expect(resultA?.ok).toBeTruthy();
   expect(resultB?.ok).toBeTruthy();
 
-  const stored = await readDb(`rooms/${ROOM}/workflowV152/inbox/福冨/${eventId}`);
+  const stored = await readDb(`${personalPath(ROOM, '福冨')}/inbox/${eventId}`);
   expect(stored).toBeTruthy();
   expect(['client-a', 'client-b']).toContain(stored.body);
   expect(stored.readAt).toBe(0);

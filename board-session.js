@@ -1,0 +1,401 @@
+// ログイン、使用ボードの決定、Firebase接続をまとめて受け持つ唯一の入口。
+// app.js と config.js は `WorkBoardSession.ready` を待ってから動くため、ログインと
+// 権限の確認が終わるまで、ボードの画面もデータも読み込まれない。
+// 実際の読み書きの可否は Realtime Database Rules が判定する（この画面は案内役）。
+//
+// firebaseConfig が無い場合だけ、従来どおり「端末内保存」の単独利用になる。
+(function installBoardSession(root) {
+  'use strict';
+  if (root.WorkBoardSession) return;
+
+  const SDK_BASE = 'https://www.gstatic.com/firebasejs/10.12.5/';
+  const REQUEST_TIMEOUT_MS = 20000;
+  const USER_KEY = 'systemTaskUser';
+  const ROOM_KEY = 'systemTaskRoomId';
+  const OWNER_KEY = 'work-board-session-owner-v1';
+  const ROLES = Object.freeze({ admin: '管理者', editor: '編集者', viewer: '閲覧者' });
+  // サーバーに正本があり、次のログイン時に取り直せる控えだけを消す。
+  // スターや表示設定など、この端末にしか無いものは含めない。
+  const CACHE_PREFIXES = Object.freeze([
+    'system-task-tasks:', 'system-task-schedules:', 'system-task-knowledge:', 'system-task-todos:',
+    'system-task-start-dates:', 'system-business-memos:', 'system-task-users:',
+    'system-task-user-colors:', 'system-task-statuses:', 'system-task-statuses-by-user:',
+    'system-task-categories:', 'system-task-templates:', 'system-task-room-name:',
+    'work-board-workflow-v148:', 'work-board-workflow-v152:'
+  ]);
+
+  const sanitizeRoomId = value => String(value || '').replace(/[.#$/\[\]]/g, '-').slice(0, 60);
+  const sanitizeName = value => String(value || '').normalize('NFKC').replace(/\s+/g, '').slice(0, 12);
+  const sharedPath = (roomId, child = '') => `roomsV2/${roomId}/shared${child ? `/${child}` : ''}`;
+  const personalPath = (roomId, uid, child = '') => `roomsV2/${roomId}/personal/${uid}${child ? `/${child}` : ''}`;
+  const accessPath = (roomId, child = '') => `roomsV2/${roomId}/access${child ? `/${child}` : ''}`;
+
+  let current = null;
+  let resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
+  let view = null;
+  let connection = null;
+
+  function readStorage(key) {
+    try { return localStorage.getItem(key) || ''; } catch { return ''; }
+  }
+  function clearCachedBoardData() {
+    try {
+      Object.keys(localStorage)
+        .filter(key => CACHE_PREFIXES.some(prefix => key.startsWith(prefix)))
+        .forEach(key => localStorage.removeItem(key));
+    } catch { /* 保存領域が使えない端末には控えも無い。 */ }
+  }
+  function withTimeout(promise) {
+    let timer = 0;
+    const limit = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('request-timeout')), REQUEST_TIMEOUT_MS);
+    });
+    return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+  }
+  const isDenied = error => /permission[_-]denied/i.test(`${error?.code || ''} ${error?.message || ''}`);
+
+  // 自動テスト用のエミュレータ接続。本番のデータベースや一般のボードには使えない。
+  function useEmulator(config, auth, db, sdk) {
+    const test = root.WORK_BOARD_TEST;
+    if (test?.emulator !== true) return;
+    const host = String(test.host || '127.0.0.1');
+    const port = Number(test.port || 9000);
+    const authPort = Number(test.authPort || 9099);
+    const validPort = value => Number.isInteger(value) && value >= 1 && value <= 65535;
+    const localHost = host === '127.0.0.1' || host === 'localhost';
+    const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
+    if (!localHost || !validPort(port) || !validPort(authPort) || productionUrl
+      || !(requestedRoom() === '' || requestedRoom().startsWith('test-'))) {
+      throw new Error('test-emulator-configuration-rejected');
+    }
+    sdk.auth.connectAuthEmulator(auth, `http://${host}:${authPort}`, { disableWarnings: true });
+    sdk.database.connectDatabaseEmulator(db, host, port);
+  }
+
+  async function connect(config) {
+    if (connection) return connection;
+    const [appSdk, authSdk, database] = await withTimeout(Promise.all([
+      import(`${SDK_BASE}firebase-app.js`),
+      import(`${SDK_BASE}firebase-auth.js`),
+      import(`${SDK_BASE}firebase-database.js`)
+    ]));
+    const sdk = { auth: authSdk, database };
+    const app = appSdk.getApps().length ? appSdk.getApp() : appSdk.initializeApp(config);
+    const auth = authSdk.getAuth(app);
+    const db = database.getDatabase(app);
+    useEmulator(config, auth, db, sdk);
+    auth.languageCode = 'ja';
+    await withTimeout(auth.authStateReady());
+    connection = { app, auth, db, sdk };
+    return connection;
+  }
+
+  // メッセージ機能の旧方式が残した匿名の利用者は、ログイン済みとして扱わない。
+  const accountOf = auth => auth.currentUser?.providerData?.some(item => item.providerId === 'password')
+    ? auth.currentUser : null;
+
+  function requestedRoom() {
+    return sanitizeRoomId(new URLSearchParams(location.search).get('room'));
+  }
+  function read(path) {
+    const { db, sdk } = connection;
+    return withTimeout(sdk.database.get(sdk.database.ref(db, path))).then(snapshot => snapshot.val());
+  }
+
+  // ---- 画面 ----------------------------------------------------------------
+  function el(tag, attributes = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      if (value === false || value === null || value === undefined) continue;
+      if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+      else node.setAttribute(name, value === true ? '' : String(value));
+    }
+    node.append(...children.filter(child => child !== null && child !== undefined));
+    return node;
+  }
+  function show(title, ...children) {
+    if (!view) {
+      view = el('section', { id: 'boardSession', class: 'board-session', 'aria-labelledby': 'boardSessionTitle' });
+      document.body.append(view);
+    }
+    const heading = el('h1', { id: 'boardSessionTitle', tabindex: '-1' }, title);
+    view.replaceChildren(el('div', { class: 'board-session-panel' },
+      el('p', { class: 'board-session-brand' },
+        el('img', { src: 'assets/brand-v184.svg', alt: '', width: '28', height: '28' }), '業務管理ボード'),
+      heading, ...children));
+    (view.querySelector('[data-focus]') || heading).focus({ preventScroll: true });
+  }
+  function hide() { view?.remove(); view = null; }
+  const status = (text = '', error = false) =>
+    el('p', { class: `board-session-status${error ? ' is-error' : ''}`, role: error ? 'alert' : 'status' }, text);
+  function setStatus(text, error = false) {
+    const next = status(text, error);
+    view?.querySelector('.board-session-status')?.replaceWith(next);
+  }
+  const button = (text, onclick, className = 'board-session-link') =>
+    el('button', { type: 'button', class: className, onclick }, text);
+  const signedInNote = email => el('p', { class: 'board-session-account' },
+    `${email} でログインしています。`, button('ログアウト', () => void leave()));
+
+  async function whileBusy(form, work) {
+    const controls = [...form.elements];
+    controls.forEach(control => { control.disabled = true; });
+    form.setAttribute('aria-busy', 'true');
+    try { return await work(); }
+    finally {
+      form.removeAttribute('aria-busy');
+      controls.forEach(control => { control.disabled = false; });
+    }
+  }
+
+  function loginMessage(error) {
+    const code = String(error?.code || '');
+    // どちらが違うかを伝えると、登録済みのアドレスを推測できてしまう。
+    if (/invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(code)) {
+      return 'メールアドレスまたはパスワードが違います。';
+    }
+    if (/user-disabled/.test(code)) return 'このアカウントは停止されています。管理者へご連絡ください。';
+    if (/too-many-requests/.test(code)) return '続けて失敗したため、一時的にログインできません。しばらく待ってからお試しください。';
+    if (/network|timeout/.test(`${code} ${error?.message || ''}`)) return '通信できませんでした。接続を確認して、もう一度お試しください。';
+    return 'ログインできませんでした。もう一度お試しください。';
+  }
+
+  function showLogin(notice = '') {
+    clearCachedBoardData();
+    const email = el('input', {
+      id: 'boardSessionEmail', name: 'email', type: 'email', autocomplete: 'username', required: true, 'data-focus': true
+    });
+    const password = el('input', {
+      id: 'boardSessionPassword', name: 'password', type: 'password', autocomplete: 'current-password', required: true
+    });
+    const reveal = el('button', { type: 'button', class: 'board-session-reveal', 'aria-pressed': 'false', onclick: () => {
+      const visible = password.type === 'password';
+      password.type = visible ? 'text' : 'password';
+      reveal.setAttribute('aria-pressed', String(visible));
+      reveal.textContent = visible ? '隠す' : '表示';
+    } }, '表示');
+    const keep = el('input', { id: 'boardSessionKeep', name: 'keep', type: 'checkbox' });
+    const form = el('form', { class: 'board-session-form', novalidate: true },
+      el('label', { for: 'boardSessionEmail' }, 'メールアドレス'), email,
+      el('label', { for: 'boardSessionPassword' }, 'パスワード'),
+      el('div', { class: 'board-session-password' }, password, reveal),
+      el('label', { class: 'board-session-check', for: 'boardSessionKeep' }, keep,
+        el('span', {}, 'ログインしたままにする', el('small', {}, '自分専用のパソコンだけで選んでください。'))),
+      status(notice, Boolean(notice)),
+      el('button', { type: 'submit', class: 'board-session-primary' }, 'ログイン'));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const address = email.value.trim(), secret = password.value;
+      if (!address || !secret) return setStatus('メールアドレスとパスワードを入力してください。', true);
+      setStatus('確認しています…');
+      void whileBusy(form, async () => {
+        const { auth, sdk } = connection;
+        try {
+          await sdk.auth.setPersistence(auth, keep.checked
+            ? sdk.auth.browserLocalPersistence : sdk.auth.browserSessionPersistence);
+          await withTimeout(sdk.auth.signInWithEmailAndPassword(auth, address, secret));
+        } catch (error) {
+          setStatus(loginMessage(error), true);
+          return false;
+        }
+        return true;
+      }).then(ok => {
+        if (ok) return enter();
+        password.value = '';
+        password.focus();
+      });
+    });
+    show('ログイン', form, button('パスワードを設定・再設定する', () => showReset(email.value.trim())));
+  }
+
+  function showReset(address) {
+    const email = el('input', {
+      id: 'boardSessionEmail', name: 'email', type: 'email', autocomplete: 'username', required: true, 'data-focus': true
+    });
+    email.value = address;
+    const form = el('form', { class: 'board-session-form', novalidate: true },
+      el('label', { for: 'boardSessionEmail' }, 'メールアドレス'), email, status(),
+      el('button', { type: 'submit', class: 'board-session-primary' }, '設定用のメールを送る'));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const target = email.value.trim();
+      if (!target) return setStatus('メールアドレスを入力してください。', true);
+      setStatus('送信しています…');
+      void whileBusy(form, async () => {
+        const { auth, sdk } = connection;
+        try { await withTimeout(sdk.auth.sendPasswordResetEmail(auth, target)); }
+        catch (error) {
+          // 未登録のアドレスでも同じ案内を出し、登録の有無を知らせない。
+          if (!/user-not-found|invalid-email|invalid-recipient/.test(String(error?.code || ''))) {
+            return setStatus(loginMessage(error).replace('ログイン', '送信'), true);
+          }
+        }
+        setStatus('登録されているアドレスであれば、設定用のメールが届きます。届かない場合は管理者へご連絡ください。');
+      });
+    });
+    show('パスワードの設定', el('p', {}, 'パスワードを決めるためのメールを送ります。'), form,
+      button('ログインへ戻る', () => showLogin()));
+  }
+
+  function showBoards(boards, unavailable = '') {
+    clearCachedBoardData();
+    show('使用するボードを選ぶ', unavailable
+      ? status('指定されたボードを使う権限がありません。使用するボードを選んでください。', true) : null,
+      el('ul', { class: 'board-session-boards' }, ...boards.map(board => el('li', {},
+        el('button', { type: 'button', class: 'board-session-board', onclick: () => void openBoard(board.id, boards) },
+          el('strong', {}, board.name || board.id), board.name ? el('small', {}, board.id) : null)))),
+      unavailable ? button('指定されたボードの利用を申請する', () => showRequest(unavailable, false)) : null,
+      signedInNote(accountOf(connection.auth).email));
+  }
+
+  // 利用を停止された人の端末にも、ボードの控えを残さない。
+  function showRequest(roomId, pending) {
+    clearCachedBoardData();
+    const account = accountOf(connection.auth);
+    if (!roomId) {
+      return show('使えるボードがありません',
+        el('p', {}, '管理者から届いたボードのリンクを開くと、利用を申請できます。'), signedInNote(account.email));
+    }
+    if (pending) {
+      return show('承認を待っています',
+        el('p', {}, '管理者が承認すると、このボードを開けるようになります。'),
+        el('button', { type: 'button', class: 'board-session-primary', onclick: () => void enter() }, 'もう一度確認する'),
+        signedInNote(account.email));
+    }
+    const name = el('input', {
+      id: 'boardSessionName', name: 'name', type: 'text', maxlength: '12', autocomplete: 'family-name', required: true, 'data-focus': true
+    });
+    const form = el('form', { class: 'board-session-form', novalidate: true },
+      el('label', { for: 'boardSessionName' }, 'お名前'), name, status(),
+      el('button', { type: 'submit', class: 'board-session-primary' }, '利用を申請する'));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const value = sanitizeName(name.value);
+      if (!value) return setStatus('お名前を入力してください。', true);
+      setStatus('送信しています…');
+      void whileBusy(form, async () => {
+        const { db, sdk } = connection;
+        try {
+          await withTimeout(sdk.database.set(
+            sdk.database.ref(db, accessPath(roomId, `requests/${account.uid}`)),
+            { email: account.email, name: value, requestedAt: sdk.database.serverTimestamp() }));
+          showRequest(roomId, true);
+        } catch (error) {
+          setStatus('申請を送れませんでした。接続を確認して、もう一度お試しください。', true);
+        }
+      });
+    });
+    show('このボードの利用を申請する', el('p', {}, '管理者の承認後に使えるようになります。'), form, signedInNote(account.email));
+  }
+
+  function showFailure(error) {
+    console.error('Board session could not be confirmed', error);
+    show('ボードを開けませんでした',
+      el('p', {}, 'ログインと権限を確認できませんでした。通信の状態を確認して、もう一度お試しください。'),
+      el('button', { type: 'button', class: 'board-session-primary', onclick: () => location.reload() }, 'もう一度試す'));
+  }
+
+  // ---- 進行 ----------------------------------------------------------------
+  async function enter() {
+    try {
+      const account = accountOf(connection.auth);
+      if (!account) return showLogin();
+      const assigned = Object.entries(await read(`userBoards/${account.uid}`) || {})
+        .filter(([, allowed]) => allowed === true).map(([id]) => ({ id, name: '' }));
+      const requested = requestedRoom();
+      if (requested && assigned.some(board => board.id === requested)) return await openBoard(requested, assigned);
+      if (!requested && assigned.length === 1) return await openBoard(assigned[0].id, assigned);
+      if (!assigned.length) {
+        const target = requested || sanitizeRoomId(readStorage(ROOM_KEY));
+        return showRequest(target, Boolean(target && await read(accessPath(target, `requests/${account.uid}`))));
+      }
+      await Promise.all(assigned.map(async board => {
+        board.name = String(await read(sharedPath(board.id, 'meta/roomName')).catch(() => '') || '');
+      }));
+      showBoards(assigned, requested);
+    } catch (error) { showFailure(error); }
+  }
+
+  async function openBoard(roomId, boards) {
+    try {
+      const { app, auth, db, sdk } = connection;
+      const account = accountOf(auth);
+      const members = await read(accessPath(roomId, 'members'));
+      const member = members?.[account.uid];
+      const user = sanitizeName(member?.name);
+      if (!Object.hasOwn(ROLES, member?.role || '') || !user) throw new Error('membership-unavailable');
+
+      const url = new URL(location.href);
+      url.searchParams.set('room', roomId);
+      history.replaceState(null, '', url);
+      // 表示の初期設定は、ログイン前に端末の利用者名から読まれる。
+      // 利用者やボードが変わったときは、正しい名前で読み込み直す。
+      const changed = readStorage(USER_KEY) !== user || readStorage(ROOM_KEY) !== roomId;
+      if (readStorage(OWNER_KEY) !== account.uid) clearCachedBoardData();
+      localStorage.setItem(OWNER_KEY, account.uid);
+      localStorage.setItem(USER_KEY, user);
+      localStorage.setItem(ROOM_KEY, roomId);
+      if (changed) return location.reload();
+
+      const directory = new Map();
+      const remember = value => {
+        directory.clear();
+        Object.entries(value || {}).forEach(([uid, item]) => directory.set(sanitizeName(item?.name), uid));
+      };
+      remember(members);
+      current = Object.freeze({
+        account: true, uid: account.uid, email: account.email, user, role: member.role, roleLabel: ROLES[member.role],
+        roomId, boardCount: boards.length, app, auth, db, sdk,
+        uidFor: name => directory.get(sanitizeName(name)) || ''
+      });
+      watchAccess(roomId, account.uid, member, remember);
+      hide();
+      resolveReady(current);
+    } catch (error) {
+      if (isDenied(error)) return showRequest(roomId, false);
+      showFailure(error);
+    }
+  }
+
+  // 利用停止・権限変更・別タブでのログアウトは、開いている画面にもすぐ反映する。
+  function watchAccess(roomId, uid, member, remember) {
+    const { auth, db, sdk } = connection;
+    sdk.database.onValue(sdk.database.ref(db, accessPath(roomId, 'members')), snapshot => {
+      const next = snapshot.val();
+      if (next?.[uid]?.role !== member.role || next?.[uid]?.name !== member.name) return location.reload();
+      remember(next);
+    }, () => location.reload());
+    sdk.auth.onAuthStateChanged(auth, account => { if (account?.uid !== uid) location.reload(); });
+  }
+
+  async function leave() {
+    await connection.sdk.auth.signOut(connection.auth);
+    clearCachedBoardData();
+    try { [USER_KEY, OWNER_KEY].forEach(key => localStorage.removeItem(key)); } catch { /* 同上 */ }
+    location.reload();
+  }
+  // 複数のボードを使える人が、一覧へ戻るときに使う。
+  function chooseBoard() { location.assign(location.pathname); }
+
+  async function start() {
+    const config = root.firebaseConfig || {};
+    if (!config.apiKey || !config.databaseURL) {
+      current = Object.freeze({ account: false });
+      return resolveReady(current);
+    }
+    // SDKの取得は画面の解析と並行して進め、表示だけを解析完了まで待つ。
+    const connected = connect(config).then(() => null, error => error);
+    if (document.readyState === 'loading') {
+      await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+    }
+    const failure = await connected;
+    if (failure) showFailure(failure);
+    else await enter();
+  }
+
+  root.WorkBoardSession = Object.freeze({
+    ready, current: () => current, ROLES, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard
+  });
+  void start();
+})(window);

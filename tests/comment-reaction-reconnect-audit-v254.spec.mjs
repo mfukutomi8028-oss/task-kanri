@@ -34,7 +34,7 @@ async function boot(page, task) {
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '森井']));
     localStorage.setItem(`system-task-tasks:${room}`, JSON.stringify([taskRecordValue]));
-    window.__WB_V254_CONFIG__ = { apiKey: 'v254-browser-audit', databaseURL: 'https://example.invalid' };
+    window.__WB_V254_CONFIG__ = null;
     Object.defineProperty(window, 'firebaseConfig', {
       configurable: true,
       get() { return window.__WB_V254_CONFIG__; },
@@ -65,6 +65,7 @@ test('degraded no-op preserves rendered expected state until reconnect retry beg
   await expect(choice).toHaveAttribute('data-comment-reaction-expected-pressed', 'false');
 
   await page.evaluate(() => {
+    window.__WB_V254_CONFIG__ = { apiKey: 'v254-browser-audit', databaseURL: 'https://example.invalid' };
     const pill = document.getElementById('connectionPill');
     if (pill) pill.textContent = '共同データ読込エラー（保存不可）';
   });

@@ -15,7 +15,7 @@ function harness({ remoteMode = 'local-only' } = {}) {
   const singleton = window.WorkBoardArchivePersistenceV540;
   vm.runInNewContext(source, { window });
   assert.equal(singleton, window.WorkBoardArchivePersistenceV540, 'registration is idempotent');
-  const path = id => 'rooms/test-v540/workflowV152/archives/' + id;
+  const path = id => 'roomsV2/test-v540/shared/workflowV152/archives/' + id;
   const remote = {
     db: {},
     ref(db, p) { assert.equal(db, this.db); return { path: p }; },
