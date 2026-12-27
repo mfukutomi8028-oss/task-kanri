@@ -149,7 +149,6 @@ for (const width of [1366, 390]) {
     }
     // Previously shipped script, CSS, and PNG URLs are still byte-for-byte available.
     for (const [legacy, current] of [
-      ['user-add-fix-v155.js', 'user-registration-v191.js'],
       ['ui-v156.css', 'ui-comment-mentions-v191.css'],
       ['assets/summary-today.png', 'assets/nav-today-v87.png'],
       ['assets/brand-v184.png', 'assets/brand.png']
@@ -164,6 +163,13 @@ for (const width of [1366, 390]) {
     for (const [legacy, historicalSource] of Object.entries(frozenMobile)) {
       const response = await page.request.get(host() + legacy);
       expect(response.status(), 'legacy mobile URL must remain available: ' + legacy).toBe(200);
+      expect(await response.body()).toEqual(Buffer.from(historicalSource, 'utf8'));
+    }
+    // 旧URLの利用者登録は、ログイン方式に変わる前の内容を固定して配る。
+    const frozenRegistration = JSON.parse(fs.readFileSync(path.join(ROOT, 'compat/frozen-user-registration-v155.json'), 'utf8'));
+    for (const [legacy, historicalSource] of Object.entries(frozenRegistration)) {
+      const response = await page.request.get(host() + legacy);
+      expect(response.status(), 'legacy registration URL must remain available: ' + legacy).toBe(200);
       expect(await response.body()).toEqual(Buffer.from(historicalSource, 'utf8'));
     }
     const frozenLegacy = JSON.parse(fs.readFileSync(path.join(ROOT, 'compat/frozen-legacy-runtime-v397.json'), 'utf8'));
