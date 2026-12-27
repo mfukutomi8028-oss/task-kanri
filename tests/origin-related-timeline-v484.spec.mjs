@@ -156,10 +156,12 @@ test('Origin changes and unlinks task associations without deleting scheduled re
  await entry.locator('[data-action="related-event-manage"]').click();
  const form=sheet.locator('#editForm[data-kind="events"]');
  await expect(form.locator('[name="relatedTaskId"]')).toHaveValue(ids.original.id);
- const search=form.locator('#originRelatedTaskSearch');
- await expect(search).toBeFocused();
- await search.fill('関連操作の先タスク');
- await form.locator('[name="relatedTaskId"]').selectOption(ids.next.id);
+ const open=form.locator('[data-action="related-task-pick"]');
+ await expect(open).toBeFocused();
+ await open.click();
+ await host.locator('.origin-task-picker input[type="search"]').fill('関連操作の先タスク');
+ await host.locator('.origin-task-picker-choice[data-task-id="'+ids.next.id+'"]').click();
+ await expect(form.locator('[name="relatedTaskId"]')).toHaveValue(ids.next.id);
  await sheet.locator('button[form="editForm"]').click();
  await expect(form).toHaveCount(0);
  await expect(sheet.locator('#panelHeading')).toHaveText('関連操作の元タスク');

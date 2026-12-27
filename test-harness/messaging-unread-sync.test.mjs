@@ -39,3 +39,15 @@ test('forged identity, wrong epoch and incomplete unread are never projected as 
 test('explicit refresh rechecks existing summaries even without a new activity signal',async()=>{
  const f=fixture();f.service.setDirectory(directory([0]));f.signal(ids[0]);await turn();assert.equal(f.service.read(ids[0],1000).unread,2);f.service.setDirectory(directory([0]),null,{retryFailed:true,refresh:true});await turn();assert.equal(f.calls.length,2);assert.equal(f.service.read(ids[0],1000).unread,2);f.service.dispose();
 });
+
+test('the newest message time comes from the read cursor or the unread message and survives refetches',async()=>{
+ const f=fixture({defer:true}),id=ids[0],at=()=>f.service.latestAt(id,1000);
+ f.service.setDirectory(directory([0]));assert.equal(at(),null);
+ const signal=lastReadAt=>f.observers.get(id).changed('personal',{lastReadAt});
+ signal(5000);assert.equal(at(),5000,'own or already read messages count without waiting');
+ await turn();f.pending[0].resolve(result(id,0));await turn();assert.equal(at(),5000,'an unread count of zero keeps the time');
+ signal(5000);await turn();f.pending[1].resolve({...result(id,1),latestIncoming:{...result(id,1).latestIncoming,createdAt:9000}});await turn();assert.equal(at(),9000);
+ signal(5000);assert.equal(at(),9000);signal(undefined);signal(999);assert.equal(at(),9000);
+ assert.equal(f.service.latestAt(id,2000),null,'another membership period never reads it');
+ f.error(id);assert.equal(at(),null);f.service.dispose();
+});

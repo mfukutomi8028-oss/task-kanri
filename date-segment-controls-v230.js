@@ -1,4 +1,6 @@
 // Ver.230: segmented keyboard controller for native date and datetime-local inputs.
+// Classic dialogs are patched automatically; Origin attaches it inside its Shadow DOM
+// through window.WorkBoardDateSegments so every display shares one input method.
 // Existing v127 DOM/data hooks are intentionally retained for compatibility with proven UI/tests.
 (function installDateSegmentControlsV230() {
   const SELECTOR = 'input[type="date"], input[type="datetime-local"]';
@@ -152,6 +154,9 @@
       wrapper.classList.remove("is-invalid");
     }
 
+    // Inside a Shadow DOM, document.activeElement is only the host element.
+    const focusedElement = () => wrapper.getRootNode().activeElement;
+
     function dispatchSourceEvents(previousValue) {
       if (source.value === previousValue) return;
       source.dispatchEvent(new Event("input", { bubbles: true }));
@@ -200,8 +205,12 @@
     fields.forEach((field, index) => {
       field.addEventListener("focus", () => {
         if (wrapper.dataset.dirty !== "true") syncFromSource(true);
+        // Select at once so fast typing replaces the old value; select again after a click,
+        // unless something was already typed.
+        field.select();
+        const focusedValue = field.value;
         requestAnimationFrame(() => {
-          if (document.activeElement === field) field.select();
+          if (focusedElement() === field && field.value === focusedValue) field.select();
         });
       });
 
@@ -259,7 +268,7 @@
 
     wrapper.addEventListener("focusout", () => {
       setTimeout(() => {
-        if (!wrapper.contains(document.activeElement) && wrapper.dataset.dirty === "true") commitSegments({ pad: true });
+        if (!wrapper.contains(focusedElement()) && wrapper.dataset.dirty === "true") commitSegments({ pad: true });
       }, 0);
     });
 
@@ -282,12 +291,35 @@
     });
 
     wrapper.__syncDateSegmentsV127 = () => syncFromSource(true);
+    wrapper.__commitDateSegments = () => wrapper.dataset.dirty !== "true" || commitSegments({ pad: true });
     syncFromSource(true);
   }
 
-  function patchAll() {
-    document.querySelectorAll(SELECTOR).forEach(buildControl);
+  function patchAll(root = document) {
+    root.querySelectorAll(SELECTOR).forEach(buildControl);
   }
+
+  window.WorkBoardDateSegments = Object.freeze({
+    attach: patchAll,
+    // A programmatic change must also update the visible segments.
+    setValue(source, value) {
+      source.value = value;
+      source.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    // Returns the first source whose visible segments are incomplete or invalid.
+    // Such a source is empty, so saving without this check would drop the typed date.
+    findInvalid(root) {
+      return [...root.querySelectorAll(".date-segment-control-v127")]
+        .filter(wrapper => !wrapper.__commitDateSegments())
+        .map(wrapper => wrapper.querySelector(".date-native-source-v127"))
+        .find(source => !source.disabled) || null;
+    },
+    // The native source is visually hidden; focus and messages belong to its segments.
+    presentation(source) {
+      const wrapper = source.closest(".date-segment-control-v127");
+      return wrapper ? { wrapper, field: wrapper.querySelector(".date-segment-input-v127") } : null;
+    }
+  });
 
   function syncAll() {
     document.querySelectorAll(".date-segment-control-v127").forEach(wrapper => {

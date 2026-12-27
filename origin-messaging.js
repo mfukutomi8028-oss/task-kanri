@@ -11,6 +11,14 @@ const labels={task:'タスク',schedule:'予定',memo:'業務メモ',url:'リン
 const el=(tag,cls='',text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn,cls='')=>{const b=el('button',cls,text);b.type='button';if(fn)b.addEventListener('click',fn);return b;};
 const dateText=ms=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',weekday:'short'}).format(ms);
+// The list shows when the newest message was exchanged; a bare time would be ambiguous on other days.
+export function messagingListTime(ms,now=Date.now()){
+  const day=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(value),then=day(ms);
+  if(then===day(now))return timeText(ms);
+  if(then===day(now-86400000))return '昨日';
+  const [year,month,date]=then.split('-').map(Number);
+  return (year===Number(day(now).slice(0,4))?'':year+'/')+month+'/'+date;
+}
 const timeText=ms=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(ms);
 const key=ref=>JSON.stringify([ref.type,ref.recordId]);
 const newRequest=()=> 'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -150,7 +158,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const visible=conversations.filter(c=>(filter==='archived'?c.archived:!c.archived)&&(filter!=='unread'||c.unread>0)&&(filter!=='favorite'||c.favorite)&&(!needle||c.title.toLocaleLowerCase().includes(needle)||c.participantIds?.some(id=>resolvePerson(id)?.toLocaleLowerCase().includes(needle))));
     const groups=[['self','自分宛て'],['direct','個人'],['group','グループ']];list.replaceChildren();
     if(!visible.length){list.append(el('p','om-empty-small',listLoading?'会話を読み込み中…':'一致する会話がありません。'));return;}
-    for(const [kind,title] of groups){const rows=visible.filter(c=>c.kind===kind).sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||(b.updatedAt||0)-(a.updatedAt||0));if(!rows.length)continue;list.append(el('h3','om-group-label',title));for(const c of rows){const b=button('',()=>void openConversation(c.id),'om-conversation');b.setAttribute('aria-label',c.title);b.setAttribute('aria-current',String(c.id===state.conversationId));const avatar=el('span','om-avatar',Array.from(c.title).slice(0,2).join(''));avatar.setAttribute('aria-hidden','true');const info=el('span','om-conv-copy');info.append(el('strong','',c.title));if(c.preview&&c.preview!=='会話を開始する')info.append(el('span','om-conv-preview',c.preview));b.append(avatar,info);const meta=el('span','om-conv-meta');if(c.pinned)meta.append(el('span','om-list-state','固定'));if(c.muted)meta.append(el('span','om-list-state','ミュート'));if(c.preferencesUnavailable)meta.append(el('span','om-list-state','会話設定を未取得'));if(c.updatedAt)meta.append(el('span','',timeText(c.updatedAt)));if(c.unread>0)meta.append(el('span','om-unread',c.unread>99?'99+':String(c.unread)));b.append(meta);list.append(b);}}
+    for(const [kind,title] of groups){const rows=visible.filter(c=>c.kind===kind).sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||(b.updatedAt||0)-(a.updatedAt||0));if(!rows.length)continue;list.append(el('h3','om-group-label',title));for(const c of rows){const b=button('',()=>void openConversation(c.id),'om-conversation');b.setAttribute('aria-label',c.title);b.setAttribute('aria-current',String(c.id===state.conversationId));const avatar=el('span','om-avatar',Array.from(c.title).slice(0,2).join(''));avatar.setAttribute('aria-hidden','true');const info=el('span','om-conv-copy');info.append(el('strong','',c.title));if(c.preview&&c.preview!=='会話を開始する')info.append(el('span','om-conv-preview',c.preview));b.append(avatar,info);const meta=el('span','om-conv-meta');if(c.pinned)meta.append(el('span','om-list-state','固定'));if(c.muted)meta.append(el('span','om-list-state','ミュート'));if(c.preferencesUnavailable)meta.append(el('span','om-list-state','会話設定を未取得'));if(c.lastMessageAt){const time=el('time','',messagingListTime(c.lastMessageAt));time.title='最新のメッセージ '+dateText(c.lastMessageAt)+' '+timeText(c.lastMessageAt);meta.append(time);}if(c.unread>0)meta.append(el('span','om-unread',c.unread>99?'99+':String(c.unread)));b.append(meta);list.append(b);}}
   }
   function renderInvites(){
     inviteArea.replaceChildren();inviteArea.hidden=!invites.length||typeof commands.respondInvite!=='function';if(inviteArea.hidden)return;
@@ -840,6 +848,18 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       const node=el('select');node.setAttribute('aria-label',name);label.append(node);filters.append(label);return {node,label};
     }
     const owner=selectField('担当者・更新者'),status=selectField('状態'),period=selectField('期間'),order=selectField('並び替え');
+    const completion=completionControl();
+    // Finished records stay hidden until they are asked for.
+    function completionControl(){
+      const group=el('div','om-picker-completion');group.setAttribute('role','group');group.setAttribute('aria-label','完了区分で絞り込む');
+      let value='open';
+      const buttons=[['open','未完了'],['finished','完了のみ'],['all','全表示']].map(([id,label])=>{
+        const node=button(label,()=>{set(id);renderFilters();refresh();},'');node.dataset.completion=id;group.append(node);return node;
+      });
+      function set(id){value=id;for(const node of buttons)node.setAttribute('aria-pressed',String(node.dataset.completion===id));}
+      set(value);
+      return {node:group,set,get value(){return value;}};
+    }
     const dateRange=el('div','om-picker-dates');
     function dateField(name){
       const label=el('label','om-picker-field');label.append(el('span','om-label',name));
@@ -849,7 +869,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const dateHelp=el('p','om-picker-muted');
     const resultHead=el('div','om-picker-result-head'),count=el('span','om-picker-muted');
     count.setAttribute('role','status');
-    const clear=button('絞り込み解除',()=>{q.value='';owner.node.value='';status.node.value='all';period.node.value='all';from.value='';to.value='';sort='updated-desc';order.node.value=sort;dateRange.hidden=true;remember();refresh();},'om-outline');
+    const clear=button('絞り込み解除',()=>{q.value='';owner.node.value='';status.node.value='all';completion.set('open');period.node.value='all';from.value='';to.value='';sort='updated-desc';order.node.value=sort;dateRange.hidden=true;remember();renderFilters();refresh();},'om-outline');
     resultHead.append(count,clear);
     const choices=el('div','om-choice-list om-picker-list');choices.id='om-picker-results';choices.setAttribute('role','tabpanel');
     const more=button('さらに表示',()=>{pageSize+=60;renderResults(false);},'om-outline');
@@ -902,7 +922,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       finally{committing=false;if(valid()){renderSelected();syncChecks();}}
     }
     footer.append(cancel,attach,apply);
-    picker.append(tabs,q,filters,dateRange,dateHelp,resultHead,choices,more,selectedSection,feedback,footer);
+    picker.append(tabs,q,completion.node,filters,dateRange,dateHelp,resultHead,choices,more,selectedSection,feedback,footer);
     function options(node,entries,want){
       node.replaceChildren(...entries.map(([value,label])=>{const option=el('option','',label);option.value=value;return option;}));
       node.value=entries.some(([value])=>value===want)?want:entries[0][0];
@@ -923,9 +943,10 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       peopleOptions.push(['unassigned','担当者・更新者なし'],...people.filter(name=>name!==currentUser).map(name=>['person:'+name,name]));
       options(owner.node,peopleOptions,owner.node.value);
       owner.label.firstElementChild.textContent=type==='memo'?'更新者':type==='all'?'担当者・更新者':'担当者';
-      const statuses=[...new Set(rows.filter(row=>row.ref.type==='task').map(row=>row.status).filter(Boolean))];
+      // Offer only states that can appear with the current 完了区分.
+      const statuses=[...new Set(filterSortPickerRows(rows,{type:'task',completion:completion.value}).map(row=>row.status).filter(Boolean))];
       status.label.hidden=type!=='task';
-      options(status.node,[['all','全状態'],['未完了','未完了'],...statuses.filter(v=>v!=='未完了').map(v=>[v,v])],type==='task'?status.node.value:'all');
+      options(status.node,[['all','全状態'],...statuses.map(v=>[v,v])],type==='task'?status.node.value:'all');
       options(order.node,sortOptions(),sort);sort=order.node.value;
       const periodLabel=type==='task'?'タスクの期限日':type==='schedule'?'予定日（期間が重なる予定を含む）':type==='memo'?'業務メモの更新日':'タスク期限・予定日・メモ更新日';
       dateHelp.textContent='期間の基準：'+periodLabel+'。日付不明の項目は期間指定時のみ対象外です。';
@@ -975,12 +996,17 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         count.textContent='開始日と終了日を指定してください。';more.hidden=true;return;
       }
       const ownerValue=owner.node.value;
-      const filtered=filterSortPickerRows(rows,{type,query:q.value,
+      const conditions={type,query:q.value,
         assignee:ownerValue.startsWith('person:')?ownerValue.slice(7):'',
         assigneeScope:['self','others','unassigned'].includes(ownerValue)?ownerValue:'all',
-        currentUser:snapshot.currentUser||'',status:type==='task'?status.node.value:'all',period:range,sort});
+        currentUser:snapshot.currentUser||'',status:type==='task'?status.node.value:'all',period:range,sort};
+      const filtered=filterSortPickerRows(rows,{...conditions,completion:completion.value});
       count.textContent=loading?'業務データを確認中…':filtered.length+'件'+(unavailableCount?'（参照できない項目は除外）':'');
-      if(!filtered.length)choices.append(el('p','om-empty-small',loading?'閲覧権限を確認しています…':'一致する業務データがありません。'));
+      if(!filtered.length){
+        const hidden=loading||completion.value==='all'?0:filterSortPickerRows(rows,{...conditions,completion:'all'}).length;
+        choices.append(el('p','om-empty-small',loading?'閲覧権限を確認しています…':hidden
+          ?(completion.value==='open'?'未完了':'完了したもの')+'には一致がありません。「全表示」にすると'+hidden+'件あります。':'一致する業務データがありません。'));
+      }
       for(const row of filtered.slice(0,pageSize)){
         const label=el('label','om-choice om-picker-choice'),checkbox=el('input');checkbox.type='checkbox';checkbox.value=key(row.ref);checkbox.checked=chosen.has(row.ref);checkbox.disabled=committing;checkbox.setAttribute('aria-label',row.title);
         const copy=el('div','om-picker-copy');copy.append(el('strong','',row.title),el('small','',[labels[row.ref.type],row.assignee,row.status,row.priority?row.priority+'優先度':''].filter(Boolean).join(' · ')));

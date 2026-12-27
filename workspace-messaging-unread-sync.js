@@ -22,6 +22,9 @@ export function createMessagingUnreadSync({session,observeActivity,readUnread,ma
   const stopSession=session.subscribe(value=>{const next=bound(value);if(!same(actor,next)){clear();actor=next;}});
   if(typeof stopSession!=='function'){clear();throw new TypeError('Disposable identity required');}
   function fail(entry){if(!current(entry))return;entry.failed=true;entry.version++;entry.summary=null;queue.delete(entry);safely(entry.stop);entry.stop=null;changed();}
+  // The newest message is either already seen (read cursor) or still unread (summary).
+  // Keep it across refetches so the conversation list never falls back to an older time.
+  function seen(entry,createdAt){if(isMessagingTimestamp(createdAt)&&createdAt>entry.joinedAt&&createdAt>(entry.latestAt??0))entry.latestAt=createdAt;}
   function enqueue(entry){if(!current(entry))return;entry.version++;if(entry.summary!==null){entry.summary=null;changed();}queue.add(entry);pump();}
   function pump(){
     if(disposed||scheduled||retryTimer!==null)return;scheduled=true;
@@ -40,15 +43,15 @@ export function createMessagingUnreadSync({session,observeActivity,readUnread,ma
             if(retryTimer===null)retryTimer=setTimeout(()=>{retryTimer=null;pump();},value.retryAfter*1000);
             return;
           }
-          entry.summary=validateSummary(value,scope,entry);changed();
+          entry.summary=validateSummary(value,scope,entry);seen(entry,entry.summary?.latestIncoming?.createdAt);changed();
         },()=>{if(current(entry)&&entry.version===version){entry.summary=null;changed();}}).finally(()=>{entry.inflight=false;running--;pump();});
       }
     });
   }
   function watch(row){
-    const entry={id:row.id,joinedAt:row.joinedAt,version:0,inflight:false,failed:false,summary:null,stop:null};entries.set(row.id,entry);
+    const entry={id:row.id,joinedAt:row.joinedAt,version:0,inflight:false,failed:false,summary:null,latestAt:null,stop:null};entries.set(row.id,entry);
     try{
-      const stop=observeActivity({roomId:actor.roomId,conversationId:entry.id},()=>enqueue(entry),()=>fail(entry));
+      const stop=observeActivity({roomId:actor.roomId,conversationId:entry.id},(_kind,info)=>{if(current(entry))seen(entry,info?.lastReadAt);enqueue(entry);},()=>fail(entry));
       if(typeof stop!=='function'){fail(entry);return;}
       if(current(entry))entry.stop=stop;else safely(stop);
     }catch(_){fail(entry);}
@@ -62,5 +65,7 @@ export function createMessagingUnreadSync({session,observeActivity,readUnread,ma
     for(const entry of [...entries.values()])if(!desired.has(entry.id)||desired.get(entry.id).joinedAt!==entry.joinedAt||retryFailed&&entry.failed)remove(entry);
     for(const row of prioritized){const entry=entries.get(row.id);if(!entry)watch(row);else if(refresh)enqueue(entry);}
   }
-  return Object.freeze({setDirectory,read(id,joinedAt){const entry=entries.get(id);return entry&&!disposed&&actor&&same(actor,bound(session.getSnapshot()))&&entry.joinedAt===joinedAt?(entry.failed?{status:'locked'}:entry.summary):null;},subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');if(disposed)return ()=>{};listeners.add(fn);return ()=>listeners.delete(fn);},dispose(){if(disposed)return;disposed=true;clear();safely(stopSession);listeners.clear();actor=null;}});
+  const authorized=(id,joinedAt)=>{const entry=entries.get(id);return entry&&!disposed&&actor&&same(actor,bound(session.getSnapshot()))&&entry.joinedAt===joinedAt?entry:null;};
+  return Object.freeze({setDirectory,read(id,joinedAt){const entry=authorized(id,joinedAt);return entry?(entry.failed?{status:'locked'}:entry.summary):null;},
+    latestAt(id,joinedAt){const entry=authorized(id,joinedAt);return entry&&!entry.failed?entry.latestAt:null;},subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');if(disposed)return ()=>{};listeners.add(fn);return ()=>listeners.delete(fn);},dispose(){if(disposed)return;disposed=true;clear();safely(stopSession);listeners.clear();actor=null;}});
 }
