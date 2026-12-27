@@ -2297,6 +2297,9 @@ test('Origin searches appointments across weeks and returns to the matching week
  await scope.locator('[data-value="all"]').click();
  await expect(scope.locator('[data-value="all"]')).toHaveAttribute('aria-pressed','true');
  const hits=host.locator('.origin-schedule-global-item');
+ // 終わった予定は最初は隠れ、「全表示」で過去分も並ぶ。
+ await expect(hits).toHaveCount(1);
+ await host.locator('[data-action="schedule-completion"][data-value="all"][aria-pressed]').click();
  await expect(hits).toHaveCount(2);
  await expect(hits.first()).toContainText('全期間検索対象・未来');
  await expect(hits.nth(1)).toContainText('全期間検索対象・過去');
