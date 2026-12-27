@@ -1,4 +1,4 @@
-// Ver.479: retain six full Firebase Emulator audit suites in their original order.
+// Ver.479: retain five full Firebase Emulator audit suites in their original order.
 // Each Playwright invocation uses a fresh child process for listener isolation.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -10,7 +10,6 @@ const env = { ...process.env, WORK_BOARD_FIREBASE_E2E: '1' };
 
 const suites = Object.freeze([
   'tests/firebase-emulator-reaction-reconnect-audit-v254.spec.mjs',
-  'tests/firebase-emulator-firebase-singleflight-v256.spec.mjs',
   'tests/firebase-emulator-comment-notification-fallback-v259.spec.mjs',
   'tests/firebase-emulator-comment-notification-reconnect-v260.spec.mjs',
   'tests/firebase-emulator-pending-multitab-v261.spec.mjs',

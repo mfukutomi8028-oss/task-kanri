@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-comment-notification-fallback-v259';
@@ -8,26 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function taskRecord(id) {
   const now = Date.now();
@@ -41,7 +22,7 @@ function taskRecord(id) {
 }
 
 async function seedMeta() {
-  await putDb(`rooms/${ROOM}/meta`, {
+  await putDb(`${sharedPath(ROOM)}/meta`, {
     users: ['福冨', '森井'],
     userColors: { '福冨': '#3c92df', '森井': '#4ebd69' },
     _revisions: { users: 1, userColors: 1 }
@@ -80,7 +61,7 @@ async function configurePage(page, initialTasks) {
 
 async function boot(page, initialTasks) {
   const safety = await configurePage(page, initialTasks);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 15_000 });
@@ -124,7 +105,7 @@ async function openTaskComments(page, taskId) {
 }
 
 async function inboxMap() {
-  const value = await readDb(`rooms/${ROOM}/workflowV152/inbox/森井`);
+  const value = await readDb(`${personalPath(ROOM, '森井')}/inbox`);
   return value && typeof value === 'object' ? value : {};
 }
 
@@ -144,14 +125,14 @@ async function reloadAndAssertSingle(page, prefix, expectedId) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
   await seedMeta();
 });
 
 test('reaction direct notification failure is healed by observer fallback once and stays singular after reconnect', async ({ page }) => {
   const taskId = 'task-v259-reaction-fallback';
   const seeded = taskRecord(taskId);
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, seeded);
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, seeded);
   const safety = await boot(page, [seeded]);
   await openTaskComments(page, taskId);
 
@@ -159,11 +140,11 @@ test('reaction direct notification failure is healed by observer fallback once a
   const choice = page.locator('.comment-reaction-choice-v165[data-comment-reaction-id="parent-v259"][data-comment-reaction-emoji="👍"]');
   await choice.evaluate(node => node.click());
 
-  await expect.poll(async () => Number((await readDb(`rooms/${ROOM}/tasks/${taskId}`))?.revision || 0), { timeout: 20_000 }).toBe(11);
+  await expect.poll(async () => Number((await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`))?.revision || 0), { timeout: 20_000 }).toBe(11);
   const eventId = `reaction_${taskId}_parent-v259_👍_福冨_11`;
   await expect.poll(async () => Object.keys(await inboxMap()).filter(key => key.startsWith('reaction_')), { timeout: 20_000 }).toEqual([eventId]);
 
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.comments[0].reactions?.['👍']).toEqual(['福冨']);
   const observed = await trace(page);
   expect(observed.failures[eventId]).toBe(true);
@@ -179,7 +160,7 @@ test('reaction direct notification failure is healed by observer fallback once a
 test('reply direct notification failure is healed by observer fallback once and stays singular after reconnect', async ({ page }) => {
   const taskId = 'task-v259-reply-fallback';
   const seeded = taskRecord(taskId);
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, seeded);
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, seeded);
   const safety = await boot(page, [seeded]);
   await openTaskComments(page, taskId);
 
@@ -187,8 +168,8 @@ test('reply direct notification failure is healed by observer fallback once and 
   await page.locator('#commentText').fill('observer fallback reply');
   await page.locator('#commentForm button[type="submit"]').evaluate(node => node.click());
 
-  await expect.poll(async () => Number((await readDb(`rooms/${ROOM}/tasks/${taskId}`))?.revision || 0), { timeout: 20_000 }).toBe(11);
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  await expect.poll(async () => Number((await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`))?.revision || 0), { timeout: 20_000 }).toBe(11);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   const replies = stored.comments.filter(comment => comment?.replyTo === 'parent-v259');
   expect(replies).toHaveLength(1);
   expect(replies[0].text).toBe('observer fallback reply');

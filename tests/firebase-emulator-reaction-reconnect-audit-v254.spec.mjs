@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-reaction-reconnect-v254';
@@ -8,26 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function seededMeta() {
   return {
@@ -77,7 +58,7 @@ async function bootBoard(page, initialTasks = []) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const productionRequests = await installBoundary(page, '福冨', initialTasks);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 15_000 });
@@ -108,14 +89,14 @@ async function openTaskComments(page, taskId, commentId) {
 }
 
 async function reactionUsers(taskId, commentId) {
-  const task = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const task = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   const comment = (task?.comments || []).find(item => String(item?.id || '') === commentId);
   const value = comment?.reactions?.['👍'];
   return Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : [];
 }
 
 async function reactionNotificationCount(taskId, recipient = '森井') {
-  const inbox = await readDb(`rooms/${ROOM}/workflowV152/inbox/${recipient}`);
+  const inbox = await readDb(`${personalPath(ROOM, recipient)}/inbox`);
   return Object.values(inbox || {}).filter(event => event?.type === 'reaction' && event?.taskId === taskId).length;
 }
 
@@ -127,7 +108,7 @@ async function cachedTask(page, taskId) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('reconnect stale add intent converges to remote winner without duplicate revision or notification', async ({ page }) => {
@@ -137,8 +118,8 @@ test('reconnect stale add intent converges to remote winner without duplicate re
     comments: [{ id: commentId, author: '森井', text: 'reconnect winner', createdAt: Date.now() - 1000 }],
     revision: 10
   });
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, base);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, base);
   const safety = await bootBoard(page, [base]);
   await openTaskComments(page, taskId, commentId);
 
@@ -151,7 +132,7 @@ test('reconnect stale add intent converges to remote winner without duplicate re
   });
   await clickCurrent(page, `[data-comment-reaction-id="${commentId}"][data-comment-reaction-emoji="👍"]`);
   await expect(page.locator('#toast')).toContainText('共同データを保存できる状態ではありません');
-  let stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  let stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.revision).toBe(10);
   expect(await reactionUsers(taskId, commentId)).toEqual([]);
 
@@ -160,7 +141,7 @@ test('reconnect stale add intent converges to remote winner without duplicate re
     comments: [{ ...base.comments[0], reactions: { '👍': ['福冨'] } }],
     revision: 11
   });
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, remoteWinner);
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, remoteWinner);
   await expect.poll(() => reactionUsers(taskId, commentId), { timeout: 10_000 }).toEqual(['福冨']);
   // The normal inbox observer may legitimately create one event for the remote winner.
   // Freeze that count before the stale reconnect click; the conflict retry must not add another.
@@ -189,7 +170,7 @@ test('reconnect stale add intent converges to remote winner without duplicate re
 
   await expect(page.locator('#toast')).toContainText('別の端末でリアクションが更新されています');
   await expect.poll(() => reactionUsers(taskId, commentId), { timeout: 10_000 }).toEqual(['福冨']);
-  stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.revision).toBe(11);
   await page.waitForTimeout(250);
   expect(await reactionNotificationCount(taskId)).toBe(notificationBaseline);

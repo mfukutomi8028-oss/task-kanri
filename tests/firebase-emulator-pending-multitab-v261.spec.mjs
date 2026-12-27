@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-pending-multitab-v261';
@@ -8,10 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
 async function request(path, { method = 'GET', value } = {}) {
   const response = await fetch(emulatorUrl(path), {
     method,
@@ -22,9 +19,6 @@ async function request(path, { method = 'GET', value } = {}) {
   if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status} ${text}`);
   return text ? JSON.parse(text) : null;
 }
-const readDb = path => request(path);
-const putDb = (path, value) => request(path, { method: 'PUT', value });
-const deleteDb = path => request(path, { method: 'DELETE' });
 
 async function configure(page) {
   const productionRequests = [];
@@ -49,15 +43,15 @@ async function configure(page) {
 
 async function boot(page) {
   const productionRequests = await configure(page);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 20_000 });
   return productionRequests;
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
-  await putDb(`rooms/${ROOM}/meta`, {
+  await resetBoard(ROOM);
+  await putDb(`${sharedPath(ROOM)}/meta`, {
     users: ['福冨', '森井'], userColors: { '福冨': '#3c92df', '森井': '#4ebd69' }, _revisions: { users: 1, userColors: 1 }
   });
 });
@@ -75,7 +69,7 @@ test('Ver.261 audit: two tabs writing the same deterministic event id converge t
   ]);
   expect(results.every(result => result?.ok)).toBe(true);
 
-  const stored = await readDb(`rooms/${ROOM}/workflowV152/inbox/森井`);
+  const stored = await readDb(`${personalPath(ROOM, '森井')}/inbox`);
   expect(Object.keys(stored || {})).toEqual([eventId]);
   expect(stored[eventId]).toMatchObject({ taskId: 'task-v261', type: 'reaction', actor: '福冨' });
   expect(prodA).toEqual([]);

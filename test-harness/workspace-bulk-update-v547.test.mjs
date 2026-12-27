@@ -37,18 +37,18 @@ function fixture({ initial, user = '福冨', openStatus = '未着手' } = {}) {
     roomId: 'isolated-v547', db: {},
     ref(db, path) { assert.equal(db, this.db); calls.paths.push(path); return { path }; },
     async get(ref) {
-      assert.equal(ref.path, 'rooms/isolated-v547/tasks');
+      assert.equal(ref.path, 'roomsV2/isolated-v547/shared/tasks');
       calls.reads++;
       if (failGet) throw new Error('get-offline');
       return { val: () => clone(stored) };
     },
     push(ref) {
-      assert.equal(ref.path, 'rooms/isolated-v547/tasks');
+      assert.equal(ref.path, 'roomsV2/isolated-v547/shared/tasks');
       calls.appendKeys++;
       return { key: 'history-unique-' + (++key) };
     },
     async runTransaction(ref, apply, options) {
-      assert.equal(ref.path, 'rooms/isolated-v547/tasks');
+      assert.equal(ref.path, 'roomsV2/isolated-v547/shared/tasks');
       assert.equal(options.applyLocally, false);
       calls.transactions++;
       if (failTransaction) throw new Error('transaction-offline');
@@ -101,7 +101,7 @@ test('Ver.547 multiple status updates commit atomically on tasks child, preservi
   assert.deepEqual(f.stored.untouched, before.untouched);
   assert.equal(f.calls.reads, 1);
   assert.equal(f.calls.transactions, 1);
-  assert.equal(f.calls.paths.every(path => path === 'rooms/isolated-v547/tasks'), true);
+  assert.equal(f.calls.paths.every(path => path === 'roomsV2/isolated-v547/shared/tasks'), true);
 });
 
 test('Ver.547 remote stale selected revision aborts entire batch without modifying either task', async () => {

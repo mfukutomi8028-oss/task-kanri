@@ -60,7 +60,7 @@ test('Ver.539 local memo create, edit, pin and delete retain revision and render
 
 test('Ver.539 remote memo commit rejects stale revision without writing or rerendering',async()=>{
   const h=makeMemoHarness(true);
-  const path='rooms/test-v539-room/businessMemos/memo-a';
+  const path='roomsV2/test-v539-room/shared/businessMemos/memo-a';
   h.remote.set(path,{id:'memo-a',title:'現行',body:'内容',revision:4});
   assert.equal(await h.owner.commit({id:'memo-a',title:'古い情報'},3),false);
   assert.equal(h.remote.get(path).title,'現行');
@@ -75,8 +75,8 @@ test('Ver.539 remote memo commit rejects stale revision without writing or reren
 
 test('Ver.539 remote memo delete enforces exact revision and leaves other data alone',async()=>{
   const h=makeMemoHarness(true);
-  const path='rooms/test-v539-room/businessMemos/memo-a';
-  const other='rooms/test-v539-room/businessMemos/memo-other';
+  const path='roomsV2/test-v539-room/shared/businessMemos/memo-a';
+  const other='roomsV2/test-v539-room/shared/businessMemos/memo-other';
   h.remote.set(path,{id:'memo-a',title:'現行',revision:9});
   h.remote.set(other,{id:'memo-other',title:'維持',revision:3});
   assert.equal(await h.owner.remove('memo-a',8),false);
@@ -93,7 +93,7 @@ test('Ver.563 memo CAS never resurrects a deleted record or accepts stale local 
   for(const online of [false,true]){
     const h=makeMemoHarness(online);
     const id='memo-race';
-    const path='rooms/test-v539-room/businessMemos/'+id;
+    const path='roomsV2/test-v539-room/shared/businessMemos/'+id;
     if(online)h.remote.set(path,{id,title:'old',revision:3});
     else h.state.memos[id]={id,title:'old',revision:3};
     const read=()=>online?h.remote.get(path):h.state.memos[id];

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-user-comment-audit-v249';
@@ -8,26 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function seededMeta(revision = 20) {
   return {
@@ -80,7 +61,7 @@ async function bootBoard(page, user = '福冨', initialTasks = []) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const productionRequests = await installBoundary(page, user, initialTasks);
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 15_000 });
@@ -134,14 +115,14 @@ async function waitForTask(page, id) {
 }
 
 async function reactionUsers(taskId, commentId, emoji = '👍') {
-  const task = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const task = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   const comment = (task?.comments || []).find(item => String(item?.id || '') === commentId);
   const value = comment?.reactions?.[emoji];
   return Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : [];
 }
 
 async function reactionNotificationCount(taskId, recipient = '森井') {
-  const inbox = await readDb(`rooms/${ROOM}/workflowV152/inbox/${recipient}`);
+  const inbox = await readDb(`${personalPath(ROOM, recipient)}/inbox`);
   return Object.values(inbox || {}).filter(event => event?.type === 'reaction' && event?.taskId === taskId).length;
 }
 
@@ -155,7 +136,7 @@ async function cachedTask(page, taskId) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('concurrent distinct user registrations preserve both server additions', async ({ browser }) => {
@@ -170,7 +151,7 @@ test('concurrent distinct user registrations preserve both server additions', as
   const initial = seededMeta(20);
   initial.users.push('基準同期確認');
   initial.userColors['基準同期確認'] = '#5e64b3';
-  await putDb(`rooms/${ROOM}/meta`, initial);
+  await putDb(`${sharedPath(ROOM)}/meta`, initial);
   await waitForUsers(pageA, ['福冨', '森井', '基準同期確認']);
   await waitForUsers(pageB, ['福冨', '森井', '基準同期確認']);
 
@@ -186,9 +167,9 @@ test('concurrent distinct user registrations preserve both server additions', as
     clickCurrent(pageB, '#userManageForm button[type="submit"]')
   ]);
 
-  await expect.poll(async () => (await readDb(`rooms/${ROOM}/meta`))?.users || [], { timeout: 20_000 })
+  await expect.poll(async () => (await readDb(`${sharedPath(ROOM)}/meta`))?.users || [], { timeout: 20_000 })
     .toEqual(expect.arrayContaining(['福冨', '森井', '基準同期確認', '同時追加A', '同時追加B']));
-  const meta = await readDb(`rooms/${ROOM}/meta`);
+  const meta = await readDb(`${sharedPath(ROOM)}/meta`);
   expect(meta.userColors).toMatchObject({ '同時追加A': '#315a9d', '同時追加B': '#9d5a31' });
   expect(meta._revisions).toMatchObject({ users: 22, userColors: 22, usersUpdatedAt: 22 });
   expect(safetyA.productionRequests).toEqual([]);
@@ -204,8 +185,8 @@ test('stale add intent preserves the same-user remote reaction after reconnect',
     comments: [{ id: commentId, author: '森井', text: 'stale add product', createdAt: Date.now() - 1000 }],
     revision: 1
   });
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, base);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, base);
   await bootBoard(page, '福冨', [base]);
   await waitForTask(page, taskId);
   await openTaskComments(page, taskId);
@@ -222,13 +203,13 @@ test('stale add intent preserves the same-user remote reaction after reconnect',
       comments: [{ ...base.comments[0], reactions: { '👍': ['福冨'] } }],
       revision: 2
     });
-    await putDb(`rooms/${ROOM}/tasks/${taskId}`, remoteWinner);
+    await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, remoteWinner);
   } finally {
     await context.setOffline(false);
   }
 
   await expect.poll(() => reactionUsers(taskId, commentId), { timeout: 20_000 }).toEqual(['福冨']);
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.revision).toBe(2);
   await expect.poll(async () => Number((await cachedTask(page, taskId))?.revision || 0), { timeout: 20_000 }).toBe(2);
   const chip = page.locator(`.comment-reaction-chip-v165[data-comment-reaction-id="${commentId}"][data-comment-reaction-emoji="👍"]`);
@@ -242,8 +223,8 @@ test('stale remove intent preserves remote removal without emitting an add notif
     comments: [{ id: commentId, author: '森井', text: 'stale remove product', createdAt: Date.now() - 1000, reactions: { '👍': ['福冨'] } }],
     revision: 1
   });
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, base);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, base);
   await bootBoard(page, '福冨', [base]);
   await waitForTask(page, taskId);
   await openTaskComments(page, taskId);
@@ -261,13 +242,13 @@ test('stale remove intent preserves remote removal without emitting an add notif
       comments: [{ id: commentId, author: '森井', text: 'stale remove product', createdAt: base.comments[0].createdAt }],
       revision: 2
     });
-    await putDb(`rooms/${ROOM}/tasks/${taskId}`, remoteWinner);
+    await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, remoteWinner);
   } finally {
     await context.setOffline(false);
   }
 
   await expect.poll(() => reactionUsers(taskId, commentId), { timeout: 20_000 }).toEqual([]);
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.revision).toBe(2);
   await expect.poll(async () => Number((await cachedTask(page, taskId))?.revision || 0), { timeout: 20_000 }).toBe(2);
   await expect.poll(() => reactionNotificationCount(taskId), { timeout: 5_000 }).toBe(0);
@@ -280,8 +261,8 @@ test('fresh reaction intent preserves another user reaction while committing', a
     comments: [{ id: commentId, author: '森井', text: 'fresh merge product', createdAt: Date.now() - 1000, reactions: { '👍': ['森井'] } }],
     revision: 4
   });
-  await putDb(`rooms/${ROOM}/meta`, seededMeta());
-  await putDb(`rooms/${ROOM}/tasks/${taskId}`, base);
+  await putDb(`${sharedPath(ROOM)}/meta`, seededMeta());
+  await putDb(`${sharedPath(ROOM)}/tasks/${taskId}`, base);
   await bootBoard(page, '福冨', [base]);
   await waitForTask(page, taskId);
   await openTaskComments(page, taskId);
@@ -293,6 +274,6 @@ test('fresh reaction intent preserves another user reaction while committing', a
   await clickCurrent(page, `.comment-reaction-chip-v165[data-comment-reaction-id="${commentId}"][data-comment-reaction-emoji="👍"]`);
 
   await expect.poll(() => reactionUsers(taskId, commentId), { timeout: 20_000 }).toEqual(['森井', '福冨']);
-  const stored = await readDb(`rooms/${ROOM}/tasks/${taskId}`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/${taskId}`);
   expect(stored.revision).toBe(5);
 });

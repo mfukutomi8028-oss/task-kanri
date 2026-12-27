@@ -120,7 +120,7 @@ test('Ver.365 remote mode uses onValue and guarded transactions without the loca
   b.snapshot([completed, open]);
   await b.flush();
   assert.equal(b.transactions.length, 1);
-  assert.equal(b.transactions[0].path, 'rooms/audit-v365/tasks/done');
+  assert.equal(b.transactions[0].path, 'roomsV2/audit-v365/shared/tasks/done');
   assert.equal(b.transactions[0].options.applyLocally, false);
   assert.equal(b.remoteTasks.done.pinned, false);
   assert.equal(b.remoteTasks.done.revision, 4);

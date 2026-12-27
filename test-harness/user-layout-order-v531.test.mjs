@@ -78,7 +78,7 @@ test('business memo order is local per user, preserving the shared pin and memo 
   assert.match(memo, /localStorage\.setItem\(memoOrderKeyV531\(\), JSON\.stringify\(next\)\)/);
   const writer = read('workspace-memo-v539.js');
   assert.match(memo, /return memoRepository\.commit\(next, expectedRevision\)/);
-  assert.ok(writer.includes('rooms/${state.roomId}/businessMemos/${next.id}'));
+  assert.ok(writer.includes('roomsV2/${state.roomId}/shared/businessMemos/${next.id}'));
   assert.match(writer, /runTransaction\(ref\(state\.db/);
   assert.match(writer, /finiteRevision\(current\.revision\) !== finiteRevision\(expectedRevision\)/);
 });

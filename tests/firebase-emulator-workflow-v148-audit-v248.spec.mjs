@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-workflow-v148-audit-v248';
@@ -8,12 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') { const encoded = String(path || '').split('/').filter(Boolean).map(segment => encodeURIComponent(segment)).join('/'); return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`; }
-async function emulatorRequest(path, { method = 'GET', value } = {}) { const response = await fetch(emulatorUrl(path), { method, headers: value === undefined ? undefined : { 'content-type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value) }); const text = await response.text(); if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`); return text ? JSON.parse(text) : null; }
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 async function installEmulatorBoundary(page) {
   const productionRequests = [];
@@ -33,7 +28,7 @@ async function boot(page) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page);
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV150?.dependencyState?.() === 'ready', undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 30_000 });
@@ -41,11 +36,11 @@ async function boot(page) {
   expect(productionRequests).toEqual([]);
 }
 async function waitFor(page, predicate, arg) { await page.waitForFunction(predicate, arg, { timeout: 15_000 }); }
-test.beforeEach(async () => { await deleteDb(`rooms/${ROOM}`); });
+test.beforeEach(async () => { await resetBoard(ROOM); });
 
 test('Ver.248 product: stale dependency edit preserves the remote winner and fresh base can commit', async ({ page }) => {
   const taskId = 'dependency-root-v248';
-  const path = `rooms/${ROOM}/workflowV148/dependencies/${taskId}`;
+  const path = `${sharedPath(ROOM)}/workflowV148/dependencies/${taskId}`;
   const initial = { 'dep-base-v248': true };
   await putDb(path, initial);
   await boot(page);
@@ -65,7 +60,7 @@ test('Ver.248 product: stale dependency edit preserves the remote winner and fre
 
 test('Ver.248 product: stale saved view preserves newer server metadata and fresh base can commit', async ({ page }) => {
   const viewId = 'saved-view-v248';
-  const path = `rooms/${ROOM}/workflowV148/savedViews/${viewId}`;
+  const path = `${sharedPath(ROOM)}/workflowV148/savedViews/${viewId}`;
   const initial = { taskLayout: 'board', columnSort: null, updatedAt: 1000 };
   await putDb(path, initial);
   await boot(page);
@@ -87,7 +82,7 @@ test('Ver.248 product: stale saved view preserves newer server metadata and fres
 
 test('Ver.248 product: stale relation edit preserves newer peer and fresh base commits symmetrically', async ({ page }) => {
   const root = 'relation-root-v248', base = 'relation-base-v248', remote = 'relation-remote-v248', client = 'relation-client-v248';
-  const path = `rooms/${ROOM}/workflowV148/relations`;
+  const path = `${sharedPath(ROOM)}/workflowV148/relations`;
   await putDb(path, { [root]: { [base]: true }, [base]: { [root]: true } });
   await boot(page);
   await waitFor(page, id => window.WorkBoardWorkflowV150.relationIds(id).includes('relation-base-v248'), root);
@@ -106,7 +101,7 @@ test('Ver.248 product: stale relation edit preserves newer peer and fresh base c
 
 test('Ver.248 product: relation writer repairs a reverse-only orphan edge', async ({ page }) => {
   const root = 'relation-orphan-root-v248', peer = 'relation-orphan-peer-v248';
-  const path = `rooms/${ROOM}/workflowV148/relations`;
+  const path = `${sharedPath(ROOM)}/workflowV148/relations`;
   await putDb(path, { [peer]: { [root]: true } });
   await boot(page);
   await waitFor(page, id => window.WorkBoardWorkflowV150.relationIds(id).includes('relation-orphan-root-v248'), peer);

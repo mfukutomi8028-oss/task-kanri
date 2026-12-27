@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-workflow-audit-v245';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 async function installEmulatorBoundary(page) {
   const productionRequests = [];
@@ -72,7 +49,7 @@ async function boot(page) {
   const productionRequests = await installEmulatorBoundary(page);
 
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 30_000 });
   expect(pageErrors).toEqual([]);
@@ -80,21 +57,21 @@ async function boot(page) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('Ver.245 product: v150 dependency child transaction preserves unrelated workflow records', async ({ page }) => {
-  await putDb(`rooms/${ROOM}/workflowV148/dependencies/unrelated-task`, { 'existing-blocker': true });
+  await putDb(`${sharedPath(ROOM)}/workflowV148/dependencies/unrelated-task`, { 'existing-blocker': true });
   await boot(page);
 
   const result = await page.evaluate(() => window.WorkBoardWorkflowV150.writeDependencies('audit-task-v245', ['dep-a-v245', 'dep-b-v245']));
   expect(result?.ok).toBe(true);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/workflowV148/dependencies/audit-task-v245`)).toEqual({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/workflowV148/dependencies/audit-task-v245`)).toEqual({
     'dep-a-v245': true,
     'dep-b-v245': true
   });
-  expect(await readDb(`rooms/${ROOM}/workflowV148/dependencies/unrelated-task`)).toEqual({ 'existing-blocker': true });
+  expect(await readDb(`${sharedPath(ROOM)}/workflowV148/dependencies/unrelated-task`)).toEqual({ 'existing-blocker': true });
 });
 
 test('Ver.245 product: stale reminder save and clear preserve the remote winner, then the current base can commit', async ({ page }) => {
@@ -103,7 +80,7 @@ test('Ver.245 product: stale reminder save and clear preserve the remote winner,
   const firstAt = Date.now() + 3_600_000;
   const remoteAt = firstAt + 3_600_000;
   const freshAt = remoteAt + 3_600_000;
-  const reminderPath = `rooms/${ROOM}/workflowV148/reminders/福冨/${taskId}`;
+  const reminderPath = `${personalPath(ROOM, '福冨')}/reminders/${taskId}`;
 
   const first = await page.evaluate(({ taskId, at }) => window.WorkBoardWorkflowV152.writeReminder(taskId, { at, note: 'client-old' }), { taskId, at: firstAt });
   expect(first?.ok).toBe(true);
@@ -136,20 +113,15 @@ test('Ver.245 product: stale reminder save and clear preserve the remote winner,
 test('Origin personal saved-view: stale bases may save without overwriting a different user', async ({ page }) => {
   await boot(page);
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.dependencyState?.() === 'ready');
-  const pathA = `rooms/${ROOM}/workflowV148/savedViews/origin-福冨`;
-  const pathB = `rooms/${ROOM}/workflowV148/savedViews/origin-土屋`;
+  const pathA = `${personalPath(ROOM, '福冨')}/savedViews/origin-福冨`;
+  const pathB = `${personalPath(ROOM, '土屋')}/savedViews/origin-土屋`;
   const first = {taskLayout:'list',taskGrouping:'deadline',columnSort:{key:'due',direction:'asc'},updatedAt:100};
   const other = {taskLayout:'board',taskGrouping:'status',columnSort:{key:'priority',direction:'asc'},updatedAt:100};
-  const initial = await page.evaluate(async ({first,other}) => {
-    const w=window.WorkBoardWorkflowV152;
-    return await Promise.all([
-      w.writeSavedView('origin-福冨',first,null),
-      w.writeSavedView('origin-土屋',other,null)
-    ]);
-  }, {first,other});
-  expect(initial.every(result=>result.ok)).toBe(true);
+  await putDb(pathB, other);
+  const initial = await page.evaluate(first =>
+    window.WorkBoardWorkflowV152.writeSavedView('origin-福冨',first,null), first);
+  expect(initial.ok).toBe(true);
   await expect.poll(() => readDb(pathA)).toEqual(first);
-  await expect.poll(() => readDb(pathB)).toEqual(other);
   // Simulate a previous session changing this user's stored preference. The
   // old expected value is intentionally stale, but this is not task data.
   const remoteCurrent={...first,taskLayout:'board',updatedAt:200};

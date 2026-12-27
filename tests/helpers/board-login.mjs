@@ -1,5 +1,5 @@
 // Firebase Emulator だけで使う、合成アカウントの準備とログイン。
-// 本番の Rules（firebase-rules.json）をそのまま適用し、アカウントは毎回ここで作る。
+// 本番の Rules（firebase-rules.json）をそのまま適用し、アカウントもここで作る。
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -26,8 +26,9 @@ export function database(project, child, method = 'GET', value) {
 
 export async function createAccount(project, name) {
   const base = `http://${HOST}:${AUTH_PORT}/identitytoolkit.googleapis.com/v1/projects/${project}/accounts`;
-  await request(`${base}:delete`, { method: 'POST', body: JSON.stringify({ localId: uidOf(name) }) }).catch(() => {});
-  await request(base, { method: 'POST', body: JSON.stringify({ localId: uidOf(name), email: emailOf(name), password: PASSWORD }) });
+  // 作り直すと、並行して動く別の検査のログインが切れるため、既にあればそのまま使う。
+  await request(base, { method: 'POST', body: JSON.stringify({ localId: uidOf(name), email: emailOf(name), password: PASSWORD }) })
+    .catch(error => { if (!/DUPLICATE_LOCAL_ID|EMAIL_EXISTS/.test(error.message)) throw error; });
 }
 
 // members: { 表示名: 'admin' | 'editor' | 'viewer' }
@@ -37,7 +38,7 @@ export async function prepareBoard(project, room, members) {
   for (const [name, role] of Object.entries(members)) {
     await createAccount(project, name);
     await database(project, `roomsV2/${room}/access/members/${uidOf(name)}`, 'PUT', { role, name });
-    await database(project, `userBoards/${uidOf(name)}`, 'PUT', { [room]: true });
+    await database(project, `userBoards/${uidOf(name)}/${room}`, 'PUT', true);
   }
 }
 
@@ -55,4 +56,22 @@ export async function login(page, name) {
   await page.locator('#boardSessionEmail').fill(emailOf(name));
   await page.locator('#boardSessionPassword').fill(PASSWORD);
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+}
+
+// 複数の検査が共有する、合成データ用のボード。
+const PROJECT = 'demo-task-kanri';
+export const readDb = child => database(PROJECT, child);
+export const putDb = (child, value) => database(PROJECT, child, 'PUT', value);
+export const deleteDb = child => database(PROJECT, child, 'DELETE');
+export const sharedPath = room => `roomsV2/${room}/shared`;
+export const personalPath = (room, name) => `roomsV2/${room}/personal/${uidOf(name)}`;
+export async function resetBoard(room, members = { 福冨: 'admin', 森井: 'editor', 佐藤: 'editor', 土屋: 'editor' }) {
+  await deleteDb(`roomsV2/${room}`);
+  await prepareBoard(PROJECT, room, members);
+}
+// 画面の初期設定（systemTaskUser）と同じ人でログインし、ボードを開く。
+export async function openBoard(page, room) {
+  await serveFirebaseSdk(page);
+  await page.goto(`/?room=${encodeURIComponent(room)}`, { waitUntil: 'domcontentloaded' });
+  await login(page, await page.evaluate(() => localStorage.getItem('systemTaskUser')));
 }

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-firebase-emulator-comment-replies-v215';
@@ -8,26 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '').split('/').filter(Boolean).map(segment => encodeURIComponent(segment)).join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function taskRecord(id) {
   const now = Date.now();
@@ -98,7 +79,7 @@ async function boot(page) {
     if (PROD_DATABASE_RE.test(request.url())) productionRequests.push(request.url());
   });
 
-  await page.goto(`/?room=${ROOM}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.textContent?.includes('共同編集ON'), undefined, { timeout: 30_000 });
 
@@ -120,22 +101,21 @@ async function boot(page) {
   await expect(parent).toContainText('親コメントです');
   await expect(parent.locator('[data-comment-reply-target="parent-v215"]')).toBeVisible();
 
-
   expect(pageErrors).toEqual([]);
   expect(productionRequests).toEqual([]);
   return { productionRequests, pageErrors };
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
-  await putDb(`rooms/${ROOM}/meta`, {
+  await resetBoard(ROOM);
+  await putDb(`${sharedPath(ROOM)}/meta`, {
     users: ['福冨', '森井'],
     userColors: { '福冨': '#3c92df', '森井': '#4ebd69' },
     _revisions: { users: 1, userColors: 1 }
   });
-  await putDb(`rooms/${ROOM}/tasks/task-reply-v215`, taskRecord('task-reply-v215'));
+  await putDb(`${sharedPath(ROOM)}/tasks/task-reply-v215`, taskRecord('task-reply-v215'));
   // Verify the emulator retained the remote parent before testing the client.
-  const seeded = await readDb(`rooms/${ROOM}/tasks/task-reply-v215`);
+  const seeded = await readDb(`${sharedPath(ROOM)}/tasks/task-reply-v215`);
   expect(seeded?.comments?.[0]?.id).toBe('parent-v215');
 });
 
@@ -153,7 +133,7 @@ test('saves a structured reply, appends one history record, increments revision 
   await page.locator('#commentForm button[type="submit"]').click();
 
   await expect.poll(async () => {
-    const task = await readDb(`rooms/${ROOM}/tasks/task-reply-v215`);
+    const task = await readDb(`${sharedPath(ROOM)}/tasks/task-reply-v215`);
     return {
       revision: Number(task?.revision || 0),
       reply: (task?.comments || []).find(comment => comment?.replyTo === 'parent-v215') || null,
@@ -173,7 +153,7 @@ test('saves a structured reply, appends one history record, increments revision 
     }
   });
 
-  const stored = await readDb(`rooms/${ROOM}/tasks/task-reply-v215`);
+  const stored = await readDb(`${sharedPath(ROOM)}/tasks/task-reply-v215`);
   const reply = stored.comments.find(comment => comment?.replyTo === 'parent-v215');
   expect(reply?.id).toMatch(/^reply-/);
   expect(String(reply?.text || '')).not.toContain('[[wb-reply:');
@@ -200,7 +180,7 @@ test('indexed Firebase comment object preserves parent, reply and reaction throu
   const seeded = taskRecord('task-reply-v215');
   // A sparse array with its first populated entry at index 2 is represented
   // by RTDB as an object. The client must preserve its actual parent comment.
-  await putDb(`rooms/${ROOM}/tasks/task-reply-v215`, {
+  await putDb(`${sharedPath(ROOM)}/tasks/task-reply-v215`, {
     ...seeded, comments: { '2': seeded.comments[0] }
   });
   await boot(page);
@@ -210,7 +190,7 @@ test('indexed Firebase comment object preserves parent, reply and reaction throu
   await page.locator('#commentText').fill('疎なコメントから返信');
   await page.locator('#commentForm button[type="submit"]').click();
   await expect.poll(async () => {
-    const task = await readDb(`rooms/${ROOM}/tasks/task-reply-v215`);
+    const task = await readDb(`${sharedPath(ROOM)}/tasks/task-reply-v215`);
     const comments = Array.isArray(task?.comments) ? task.comments : Object.values(task?.comments || {});
     return {
       revision: task?.revision,

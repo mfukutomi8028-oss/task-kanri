@@ -15,7 +15,7 @@ function fixture(mode = 'local-only') {
   const duplicates = {}, server = new Map();
   let connection = mode, fail = false, abort = false;
   const calls = { apply: [], transactions: [], notifications: [], logs: [], ensure: 0 };
-  const path = id => 'rooms/v545-room/workflowV152/duplicates/' + id;
+  const path = id => 'roomsV2/v545-room/shared/workflowV152/duplicates/' + id;
   const remote = {
     db: {},
     ref(db, at) { assert.equal(db, this.db); return { at }; },

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, personalPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-workflow-inbox-audit-v247';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function inboxEvent(taskId, body, createdAt, readAt = 0) {
   return {
@@ -78,7 +55,7 @@ async function boot(page) {
     if (PROD_DATABASE_RE.test(request.url())) productionRequests.push(request.url());
   });
 
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 30_000 });
   expect(pageErrors).toEqual([]);
@@ -87,7 +64,7 @@ async function boot(page) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('Ver.247 product: mark-all preserves later arrivals and stale read toggles preserve the remote winner', async ({ page }) => {
@@ -95,7 +72,7 @@ test('Ver.247 product: mark-all preserves later arrivals and stale read toggles 
   const oldId = 'visible-before-click-v247';
   const newId = 'arrives-after-click-v247';
   const staleId = 'stale-read-toggle-v247';
-  const basePath = `rooms/${ROOM}/workflowV152/inbox/${user}`;
+  const basePath = `${personalPath(ROOM, user)}/inbox`;
 
   await putDb(`${basePath}/${oldId}`, inboxEvent('task-old-v247', 'クリック前に表示済み', 1001));
   const productionRequests = await boot(page);

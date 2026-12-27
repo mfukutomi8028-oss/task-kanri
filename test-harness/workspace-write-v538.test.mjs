@@ -40,11 +40,11 @@ test('single coordinator delegates success to canonical writer and preserves met
   const result = await h.api.execute('task', 't1', key => {
     canonicalWriterCalls++;
     assert.equal(key, 'task:t1');
-    return { committed: true, affectedPaths: ['rooms/demo/tasks/t1'], snapshotScope: 'record' };
+    return { committed: true, affectedPaths: ['roomsV2/demo/shared/tasks/t1'], snapshotScope: 'record' };
   });
   assert.deepEqual(result, {
     ok: true, mode: 'local-only', operationId: 'task:t1',
-    affectedPaths: ['rooms/demo/tasks/t1'], committed: true, snapshotScope: 'record'
+    affectedPaths: ['roomsV2/demo/shared/tasks/t1'], committed: true, snapshotScope: 'record'
   });
   assert.equal(canonicalWriterCalls, 1);
   assert.deepEqual(h.busy, [['task:t1', true], ['task:t1', false]]);

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-bulk-actions-v243';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function taskRecord(id, title, overrides = {}) {
   const now = Date.now();
@@ -142,7 +119,7 @@ async function boot(page) {
   const productionRequests = await installEmulatorBoundary(page);
 
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => document.getElementById('connectionPill')?.classList.contains('remote-online'), undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 15_000 });
@@ -198,7 +175,7 @@ async function applyBulk(page) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('Ver.243 product: remote non-delete bulk commits atomically on tasks and preserves unrelated records', async ({ page }) => {
@@ -208,10 +185,10 @@ test('Ver.243 product: remote non-delete bulk commits atomically on tasks and pr
   const unrelatedId = 'task-bulk-status-unrelated-v243';
 
   await boot(page);
-  await putDb(`rooms/${ROOM}/tasks/${firstId}`, taskRecord(firstId, '一括状態変更A', { revision: 3 }));
-  await putDb(`rooms/${ROOM}/tasks/${secondId}`, taskRecord(secondId, '一括状態変更B', { revision: 4 }));
-  await putDb(`rooms/${ROOM}/tasks/${unrelatedId}`, taskRecord(unrelatedId, '無関係タスク', { revision: 7, customAuditField: 'keep-me' }));
-  const storedUnrelated = await readDb(`rooms/${ROOM}/tasks/${unrelatedId}`);
+  await putDb(`${sharedPath(ROOM)}/tasks/${firstId}`, taskRecord(firstId, '一括状態変更A', { revision: 3 }));
+  await putDb(`${sharedPath(ROOM)}/tasks/${secondId}`, taskRecord(secondId, '一括状態変更B', { revision: 4 }));
+  await putDb(`${sharedPath(ROOM)}/tasks/${unrelatedId}`, taskRecord(unrelatedId, '無関係タスク', { revision: 7, customAuditField: 'keep-me' }));
+  const storedUnrelated = await readDb(`${sharedPath(ROOM)}/tasks/${unrelatedId}`);
 
   await waitForTask(page, firstId);
   await waitForTask(page, secondId);
@@ -221,12 +198,12 @@ test('Ver.243 product: remote non-delete bulk commits atomically on tasks and pr
   await page.locator('#listView [data-bulk-target]').selectOption('保留');
   await applyBulk(page);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${firstId}`)).toMatchObject({ status: '保留', revision: 4, updatedBy: '福冨' });
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${secondId}`)).toMatchObject({ status: '保留', revision: 5, updatedBy: '福冨' });
-  const first = await readDb(`rooms/${ROOM}/tasks/${firstId}`);
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${firstId}`)).toMatchObject({ status: '保留', revision: 4, updatedBy: '福冨' });
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${secondId}`)).toMatchObject({ status: '保留', revision: 5, updatedBy: '福冨' });
+  const first = await readDb(`${sharedPath(ROOM)}/tasks/${firstId}`);
   expect(first.history?.at(-1)?.text).toBe('一括操作で状態を変更しました。');
   expect(first.lastChange).toMatchObject({ label: '状態変更' });
-  expect(await readDb(`rooms/${ROOM}/tasks/${unrelatedId}`)).toEqual(storedUnrelated);
+  expect(await readDb(`${sharedPath(ROOM)}/tasks/${unrelatedId}`)).toEqual(storedUnrelated);
 });
 
 test('Ver.243 product: remote bulk complete preserves recurring-child semantics', async ({ page }) => {
@@ -237,7 +214,7 @@ test('Ver.243 product: remote bulk complete preserves recurring-child semantics'
   const childId = `rec-${id}-${nextDate}`;
 
   await boot(page);
-  await putDb(`rooms/${ROOM}/tasks/${id}`, taskRecord(id, '定期一括完了', {
+  await putDb(`${sharedPath(ROOM)}/tasks/${id}`, taskRecord(id, '定期一括完了', {
     revision: 2,
     dueDate,
     recurrence: 'daily',
@@ -250,12 +227,12 @@ test('Ver.243 product: remote bulk complete preserves recurring-child semantics'
   await page.locator('#listView [data-bulk-action]').selectOption('complete');
   await applyBulk(page);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${id}`)).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${id}`)).toMatchObject({
     status: '完了',
     revision: 3,
     nextRecurringTaskId: childId
   });
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${childId}`)).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${childId}`)).toMatchObject({
     id: childId,
     status: '未着手',
     dueDate: nextDate,
@@ -274,11 +251,11 @@ test('Ver.243 product: remote bulk delete delegates to canonical cleanup for own
   const unrelated = taskRecord(unrelatedId, '無関係タスク', { revision: 5, customAuditField: 'untouched' });
 
   await boot(page);
-  await putDb(`rooms/${ROOM}/tasks/${id}`, taskRecord(id, '一括削除', { knowledgeId, revision: 2 }));
-  await putDb(`rooms/${ROOM}/tasks/${unrelatedId}`, unrelated);
-  await putDb(`rooms/${ROOM}/schedules/${scheduleId}`, scheduleRecord(scheduleId, id, { revision: 4 }));
-  await putDb(`rooms/${ROOM}/knowledge/${knowledgeId}`, knowledgeRecord(knowledgeId, id, { revision: 6 }));
-  const storedUnrelated = await readDb(`rooms/${ROOM}/tasks/${unrelatedId}`);
+  await putDb(`${sharedPath(ROOM)}/tasks/${id}`, taskRecord(id, '一括削除', { knowledgeId, revision: 2 }));
+  await putDb(`${sharedPath(ROOM)}/tasks/${unrelatedId}`, unrelated);
+  await putDb(`${sharedPath(ROOM)}/schedules/${scheduleId}`, scheduleRecord(scheduleId, id, { revision: 4 }));
+  await putDb(`${sharedPath(ROOM)}/knowledge/${knowledgeId}`, knowledgeRecord(knowledgeId, id, { revision: 6 }));
+  const storedUnrelated = await readDb(`${sharedPath(ROOM)}/tasks/${unrelatedId}`);
 
   await waitForTask(page, id);
   await openList(page);
@@ -287,15 +264,15 @@ test('Ver.243 product: remote bulk delete delegates to canonical cleanup for own
   page.once('dialog', dialog => dialog.accept());
   await applyBulk(page);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${id}`)).toBeNull();
-  await expect.poll(() => readDb(`rooms/${ROOM}/schedules/${scheduleId}`)).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${id}`)).toBeNull();
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/schedules/${scheduleId}`)).toMatchObject({
     id: scheduleId,
     relatedTaskId: '',
     revision: 5,
     updatedBy: '福冨'
   });
-  await expect.poll(() => readDb(`rooms/${ROOM}/knowledge/${knowledgeId}`)).toBeNull();
-  expect(await readDb(`rooms/${ROOM}/tasks/${unrelatedId}`)).toEqual(storedUnrelated);
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/knowledge/${knowledgeId}`)).toBeNull();
+  expect(await readDb(`${sharedPath(ROOM)}/tasks/${unrelatedId}`)).toEqual(storedUnrelated);
 });
 
 test('Ver.243 product: reassigned knowledge is preserved and canonical ownership mismatch blocks deletion', async ({ page }) => {
@@ -305,9 +282,9 @@ test('Ver.243 product: reassigned knowledge is preserved and canonical ownership
   const knowledgeId = 'knowledge-bulk-ownership-v243';
 
   await boot(page);
-  await putDb(`rooms/${ROOM}/tasks/${id}`, taskRecord(id, '所有権競合削除', { knowledgeId, revision: 2 }));
-  await putDb(`rooms/${ROOM}/tasks/${otherId}`, taskRecord(otherId, '新所有者', { revision: 8 }));
-  await putDb(`rooms/${ROOM}/knowledge/${knowledgeId}`, knowledgeRecord(knowledgeId, id, { revision: 3 }));
+  await putDb(`${sharedPath(ROOM)}/tasks/${id}`, taskRecord(id, '所有権競合削除', { knowledgeId, revision: 2 }));
+  await putDb(`${sharedPath(ROOM)}/tasks/${otherId}`, taskRecord(otherId, '新所有者', { revision: 8 }));
+  await putDb(`${sharedPath(ROOM)}/knowledge/${knowledgeId}`, knowledgeRecord(knowledgeId, id, { revision: 3 }));
 
   await waitForTask(page, id);
   await openList(page);
@@ -317,8 +294,8 @@ test('Ver.243 product: reassigned knowledge is preserved and canonical ownership
     title: '別タスクへ再割当済み',
     content: 'このレコードは新所有者のもの'
   });
-  await putDb(`rooms/${ROOM}/knowledge/${knowledgeId}`, reassigned);
-  await putDb(`rooms/${ROOM}/tasks/${otherId}`, taskRecord(otherId, '新所有者', { knowledgeId, revision: 9 }));
+  await putDb(`${sharedPath(ROOM)}/knowledge/${knowledgeId}`, reassigned);
+  await putDb(`${sharedPath(ROOM)}/tasks/${otherId}`, taskRecord(otherId, '新所有者', { knowledgeId, revision: 9 }));
   await waitForKnowledgeCache(page, knowledgeId, otherId);
 
   await selectMany(page, [id]);
@@ -326,13 +303,13 @@ test('Ver.243 product: reassigned knowledge is preserved and canonical ownership
   page.once('dialog', dialog => dialog.accept());
   await applyBulk(page);
 
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${id}`)).toMatchObject({ id, knowledgeId, revision: 2 });
-  await expect.poll(() => readDb(`rooms/${ROOM}/knowledge/${knowledgeId}`)).toMatchObject({
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${id}`)).toMatchObject({ id, knowledgeId, revision: 2 });
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/knowledge/${knowledgeId}`)).toMatchObject({
     id: knowledgeId,
     taskId: otherId,
     revision: 9,
     title: '別タスクへ再割当済み'
   });
-  await expect.poll(() => readDb(`rooms/${ROOM}/tasks/${otherId}`)).toMatchObject({ knowledgeId, revision: 9 });
+  await expect.poll(() => readDb(`${sharedPath(ROOM)}/tasks/${otherId}`)).toMatchObject({ knowledgeId, revision: 9 });
   await expect(page.locator('#workflowToastV148')).toContainText('未削除', { timeout: 20_000 });
 });

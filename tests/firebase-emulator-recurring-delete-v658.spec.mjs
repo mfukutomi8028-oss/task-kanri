@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { database, openBoard, sharedPath, resetBoard } from './helpers/board-login.mjs';
 
 // Exercise the exact canonical Origin series.preview-delete -> series.delete
 // path against an isolated Firebase RTDB emulator, not a local-only simulation.
@@ -9,15 +10,7 @@ const PROD_DATABASE_RE=/https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app)
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E!=='1','requires the isolated RTDB emulator');
 test.describe.configure({mode:'serial'});
 
-function dbUrl(path){
- return 'http://'+HOST+':'+PORT+'/'+path.split('/').filter(Boolean).map(encodeURIComponent).join('/')+'.json?ns='+PROJECT;
-}
-async function db(path,method='GET',value){
- const response=await fetch(dbUrl(path),{method,headers:value===undefined?undefined:{'content-type':'application/json'},
-   body:value===undefined?undefined:JSON.stringify(value)});
- if(!response.ok)throw Error('emulator '+method+' '+path+': '+response.status+' '+await response.text());
- const text=await response.text();return text?JSON.parse(text):null;
-}
+const db=(path,method,value)=>database(PROJECT,path,method,value);
 function task(id,overrides={}){
  const now=Date.now();
  return {
@@ -65,7 +58,7 @@ async function boot(page){
  await page.route(PROD_DATABASE_RE,route=>{
   productionRequests.push(route.request().url());return route.abort('blockedbyclient');
  });
- await page.goto('/?room='+ROOM,{waitUntil:'domcontentloaded'});
+ await openBoard(page, ROOM);
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
  await page.waitForFunction(()=>
   document.getElementById('connectionPill')?.classList.contains('remote-online')
@@ -89,16 +82,16 @@ async function previewAndDelete(page,scope){
 for(const scope of ['one','following','all']){
  test('Origin recurring delete '+scope+' succeeds remotely without any concurrent change',async({page})=>{
   test.setTimeout(100000);
-  await db('rooms/'+ROOM,'DELETE');
+  await resetBoard(ROOM);
   const original=seeds();
-  await db('rooms/'+ROOM,'PUT',{tasks:original,meta:{v658Marker:'keep'}});
-  const canonicalKeep=await db('rooms/'+ROOM+'/tasks/'+KEEP);
+  await db(sharedPath(ROOM),'PUT',{tasks:original,meta:{v658Marker:'keep'}});
+  const canonicalKeep=await db(sharedPath(ROOM)+'/tasks/'+KEEP);
   await boot(page);
   const {preview,deletion}=await previewAndDelete(page,scope);
   expect(preview.ok).toBe(true);
   expect(preview.counts).toEqual({one:1,following:2,all:2});
   expect(deletion?.ok,'deletion: '+JSON.stringify(deletion)).toBe(true);
-  const latest=await db('rooms/'+ROOM);
+  const latest=await db(sharedPath(ROOM));
   expect(latest.meta.v658Marker).toBe('keep');
   expect(latest.tasks[KEEP]).toEqual(canonicalKeep);
   expect(Boolean(latest.tasks[PARENT])).toBe(false);
@@ -107,10 +100,10 @@ for(const scope of ['one','following','all']){
 }
 test('Origin recurring delete refuses a real concurrent change to a series member',async({page})=>{
  test.setTimeout(100000);
- await db('rooms/'+ROOM,'DELETE');
+ await resetBoard(ROOM);
  const original=seeds();
- await db('rooms/'+ROOM,'PUT',{tasks:original,meta:{v658Marker:'keep'}});
- const canonicalKeep=await db('rooms/'+ROOM+'/tasks/'+KEEP);
+ await db(sharedPath(ROOM),'PUT',{tasks:original,meta:{v658Marker:'keep'}});
+ const canonicalKeep=await db(sharedPath(ROOM)+'/tasks/'+KEEP);
  await boot(page);
  const result=await page.evaluate(async()=>{
   const b=window.WorkBoardPaletteBridge,s=b.readSnapshot(),item=s.tasks.find(t=>t.id==='monthly-parent-v658');
@@ -118,13 +111,13 @@ test('Origin recurring delete refuses a real concurrent change to a series membe
     revision:item.revision,ownerRoom:s.roomId,ownerUser:s.currentUser});
  });
  expect(result.ok).toBe(true);
- await db('rooms/'+ROOM+'/tasks/'+CHILD,'PUT',{...original[CHILD],title:'実際に変更された次回タスク',revision:2});
+ await db(sharedPath(ROOM)+'/tasks/'+CHILD,'PUT',{...original[CHILD],title:'実際に変更された次回タスク',revision:2});
  const attempted=await page.evaluate(async token=>{
   const b=window.WorkBoardPaletteBridge,s=b.readSnapshot();
   return b.dispatch({type:'series.delete',token,scope:'all',ownerRoom:s.roomId,ownerUser:s.currentUser});
  },result.token);
  expect(attempted.ok).toBe(false);
- const latest=await db('rooms/'+ROOM+'/tasks');
+ const latest=await db(sharedPath(ROOM)+'/tasks');
  expect(latest[PARENT]).toBeDefined();
  expect(latest[CHILD].title).toBe('実際に変更された次回タスク');
  expect(latest[KEEP]).toEqual(canonicalKeep);

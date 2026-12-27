@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openBoard, sharedPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
 const ROOM = 'test-archive-duplicate-audit-v246';
@@ -8,30 +9,6 @@ const PROD_DATABASE_RE = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.ap
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-
-function emulatorUrl(path = '') {
-  const encoded = String(path || '')
-    .split('/')
-    .filter(Boolean)
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
-  return `http://${HOST}:${PORT}/${encoded ? `${encoded}.json` : '.json'}?ns=${encodeURIComponent(PROJECT)}`;
-}
-
-async function emulatorRequest(path, { method = 'GET', value } = {}) {
-  const response = await fetch(emulatorUrl(path), {
-    method,
-    headers: value === undefined ? undefined : { 'content-type': 'application/json' },
-    body: value === undefined ? undefined : JSON.stringify(value)
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path || '/'} failed: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-const readDb = path => emulatorRequest(path);
-const putDb = (path, value) => emulatorRequest(path, { method: 'PUT', value });
-const deleteDb = path => emulatorRequest(path, { method: 'DELETE' });
 
 function taskRecord(id, title, overrides = {}) {
   const now = Date.now();
@@ -103,7 +80,7 @@ async function boot(page, initialTasks = []) {
   page.on('pageerror', error => pageErrors.push(error.message));
   const productionRequests = await installEmulatorBoundary(page, initialTasks);
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
+  await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.v152State === 'ready', undefined, { timeout: 30_000 });
   expect(pageErrors).toEqual([]);
@@ -119,13 +96,13 @@ async function waitForTask(page, id, revision = null) {
 }
 
 test.beforeEach(async () => {
-  await deleteDb(`rooms/${ROOM}`);
+  await resetBoard(ROOM);
 });
 
 test('Ver.246 product: stale archive restore preserves the remote winner, then the current base can restore', async ({ page }) => {
   await boot(page);
   const taskId = 'archive-race-v246';
-  const archivePath = `rooms/${ROOM}/workflowV152/archives/${taskId}`;
+  const archivePath = `${sharedPath(ROOM)}/workflowV152/archives/${taskId}`;
 
   const first = await page.evaluate(id => window.WorkBoardWorkflowV152.archiveTask(id, 'manual'), taskId);
   expect(first?.ok).toBe(true);
@@ -163,8 +140,8 @@ test('Ver.246 product: stale duplicate merge preserves the remote target, then t
     description: 'target-description-v246',
     tags: ['target-v246']
   });
-  await putDb(`rooms/${ROOM}/tasks/${sourceId}`, sourceInitial);
-  await putDb(`rooms/${ROOM}/tasks/${targetId}`, targetInitial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${sourceId}`, sourceInitial);
+  await putDb(`${sharedPath(ROOM)}/tasks/${targetId}`, targetInitial);
 
   await boot(page, [sourceInitial, targetInitial]);
   await waitForTask(page, sourceId, 1);
@@ -181,7 +158,7 @@ test('Ver.246 product: stale duplicate merge preserves the remote target, then t
           return async (ref, updateFn, options) => {
             if (!injected) {
               injected = true;
-              const targetRef = real.ref(real.db, `rooms/${W.ROOM_ID}/tasks/${targetId}`);
+              const targetRef = real.ref(real.db, `roomsV2/${W.ROOM_ID}/shared/tasks/${targetId}`);
               const snapshot = await real.get(targetRef);
               const current = snapshot.val();
               await real.set(targetRef, {
@@ -207,12 +184,12 @@ test('Ver.246 product: stale duplicate merge preserves the remote target, then t
 
   expect(stale.injected).toBe(true);
   expect(stale.result).toMatchObject({ ok: false, conflict: true });
-  const targetAfterConflict = await readDb(`rooms/${ROOM}/tasks/${targetId}`);
-  const sourceAfterConflict = await readDb(`rooms/${ROOM}/tasks/${sourceId}`);
+  const targetAfterConflict = await readDb(`${sharedPath(ROOM)}/tasks/${targetId}`);
+  const sourceAfterConflict = await readDb(`${sharedPath(ROOM)}/tasks/${sourceId}`);
   expect(targetAfterConflict).toMatchObject({ description: 'REMOTE_WINNER_DESCRIPTION_V246', revision: 2, updatedBy: 'remote-user' });
   expect(sourceAfterConflict).toMatchObject({ status: '対応中', revision: 1 });
-  expect(await readDb(`rooms/${ROOM}/workflowV152/duplicates/${sourceId}`)).toBeNull();
-  expect(await readDb(`rooms/${ROOM}/workflowV152/archives/${sourceId}`)).toBeNull();
+  expect(await readDb(`${sharedPath(ROOM)}/workflowV152/duplicates/${sourceId}`)).toBeNull();
+  expect(await readDb(`${sharedPath(ROOM)}/workflowV152/archives/${sourceId}`)).toBeNull();
 
   await waitForTask(page, targetId, 2);
   await expect.poll(async () => page.evaluate(id => window.WorkBoardWorkflowV152.taskMap().get(id)?.description || '', targetId)).toBe('REMOTE_WINNER_DESCRIPTION_V246');
@@ -223,10 +200,10 @@ test('Ver.246 product: stale duplicate merge preserves the remote target, then t
   }, { sourceId, targetId });
   expect(fresh?.ok).toBe(true);
 
-  const target = await readDb(`rooms/${ROOM}/tasks/${targetId}`);
-  const source = await readDb(`rooms/${ROOM}/tasks/${sourceId}`);
-  const duplicate = await readDb(`rooms/${ROOM}/workflowV152/duplicates/${sourceId}`);
-  const archive = await readDb(`rooms/${ROOM}/workflowV152/archives/${sourceId}`);
+  const target = await readDb(`${sharedPath(ROOM)}/tasks/${targetId}`);
+  const source = await readDb(`${sharedPath(ROOM)}/tasks/${sourceId}`);
+  const duplicate = await readDb(`${sharedPath(ROOM)}/workflowV152/duplicates/${sourceId}`);
+  const archive = await readDb(`${sharedPath(ROOM)}/workflowV152/archives/${sourceId}`);
 
   expect(target.description).toContain('REMOTE_WINNER_DESCRIPTION_V246');
   expect(target.description).toContain('source-description-v246');
@@ -241,8 +218,8 @@ test('Ver.546 product: remote merge stays committed when later relation and remi
   const targetId = 'duplicate-postcommit-target-v546';
   const source = taskRecord(sourceId, '後処理監査・元', { description: 'source-v546' });
   const target = taskRecord(targetId, '後処理監査・先', { description: 'target-v546' });
-  await putDb(`rooms/${ROOM}/tasks/${sourceId}`, source);
-  await putDb(`rooms/${ROOM}/tasks/${targetId}`, target);
+  await putDb(`${sharedPath(ROOM)}/tasks/${sourceId}`, source);
+  await putDb(`${sharedPath(ROOM)}/tasks/${targetId}`, target);
 
   await boot(page, [source, target]);
   await waitForTask(page, sourceId, 1);
@@ -286,13 +263,13 @@ test('Ver.546 product: remote merge stays committed when later relation and remi
   expect(outcome.calls.filter(call => call[0] === 'reminder').map(call => call[1]))
     .toEqual([sourceId]);
 
-  const sourceAfter = await readDb(`rooms/${ROOM}/tasks/${sourceId}`);
-  const targetAfter = await readDb(`rooms/${ROOM}/tasks/${targetId}`);
+  const sourceAfter = await readDb(`${sharedPath(ROOM)}/tasks/${sourceId}`);
+  const targetAfter = await readDb(`${sharedPath(ROOM)}/tasks/${targetId}`);
   expect(sourceAfter).toMatchObject({ status: '完了', duplicateOf: targetId, revision: 2 });
   expect(targetAfter).toMatchObject({ revision: 2 });
   expect(targetAfter.description).toContain('source-v546');
-  const duplicate = await readDb(`rooms/${ROOM}/workflowV152/duplicates/${sourceId}`);
-  const archive = await readDb(`rooms/${ROOM}/workflowV152/archives/${sourceId}`);
+  const duplicate = await readDb(`${sharedPath(ROOM)}/workflowV152/duplicates/${sourceId}`);
+  const archive = await readDb(`${sharedPath(ROOM)}/workflowV152/archives/${sourceId}`);
   expect(duplicate?.targetId).toBe(targetId);
   expect(archive?.reason).toBe('duplicate');
 
