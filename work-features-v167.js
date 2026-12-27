@@ -905,6 +905,7 @@
   }
 
   // Presentations share this sidecar's existing subscription and repository.
+  // storeLocal は、共有先の無い単独利用のときだけ、計画の一括変更から呼ばれる。
   window.WorkBoardOriginStartBridge = Object.freeze({
     readSnapshot:() => {
       const starts = JSON.parse(JSON.stringify(featureState.taskStarts || {}));
@@ -916,6 +917,13 @@
         }
       }
       return starts;
+    },
+    storeLocal(records) {
+      if (featureState.online) return;
+      featureState.taskStarts = { ...loadLocalStarts(), ...records };
+      localStorage.setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
+      applyFutureTaskUi();
+      window.dispatchEvent(new Event('workboard:task-starts-changed'));
     },
     async save(command={}) {
       if(command.ownerRoom!==featureState.roomId||command.ownerUser!==currentUser())

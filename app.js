@@ -12,6 +12,7 @@ import {
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createReminderCenter } from './reminder-center.js';
+import { createProjectStore } from './workspace-projects.js';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
 
@@ -424,6 +425,7 @@ function setupFirebase() {
     loadLocalSchedules();
     loadLocalKnowledge();
     loadLocalTodos();
+    projectStore.start();
     return;
   }
   state.db = session.db;
@@ -498,6 +500,7 @@ function setupFirebase() {
     markCollectionReady('statusSettings');
     render();
   }, error => markCollectionError('statusSettings', error));
+  projectStore.start();
 }
 
 function markCollectionReady(name) {
@@ -845,6 +848,7 @@ function setupEvents() {
 function normalizeTask(task) {
   return {
     ...task,
+    ...window.WorkBoardProjectCore.planFields(task),
     id: task.id,
     title: task.title || "",
     description: task.description || "",
@@ -936,6 +940,7 @@ function applyDeleteSyncAction(action, { refreshDetail = false } = {}) {
       .map(([id, record]) => RECORD_NORMALIZERS[collection]({ id, ...record }));
     persistCollectionCache(collection);
   }
+  if (touched.has('tasks')) projectStore.assignNumbers();
   if (refreshDetail && state.selectedId && touched.size) state.detailDeleteBase = captureDeleteBase(state.selectedId);
   if (touched.size) {
     syncScheduleRelatedTaskOptions();
@@ -979,6 +984,7 @@ function applyCommittedResult({ snapshot, snapshotScope = 'root', affectedPaths 
     touched.add(collection);
   }
   touched.forEach(persistCollectionCache);
+  if (touched.has('tasks')) projectStore.assignNumbers();
   // A locally committed edit becomes the new deletion base.  Subscription data
   // never refreshes this snapshot, so another user's update is still a conflict.
   if (state.selectedId && touched.size) state.detailDeleteBase = captureDeleteBase(state.selectedId);
@@ -1747,6 +1753,7 @@ async function duplicateTask(id) {
     completedAt: 0,
     completedMemo: "",
     knowledgeId: "",
+    actual: 0,
     comments: [],
     history: appendHistory([], `「${source.title}」を複製して作成しました。`),
     lastChange: makeActivityChange("新規タスク", [`「${source.title}」を複製`], { summary: "既存タスクから複製して作成" }),
@@ -6762,7 +6769,7 @@ function nextRecurringChild(parent) {
         generatedCount: rule.generatedCount + 1
       },
       completedAt: 0, completedMemo: "",
-      knowledgeId: "", pinned: false, comments: [],
+      knowledgeId: "", pinned: false, comments: [], actual: 0,
       checklist: (parent.checklist || []).map(item => ({ text: item.text, done: false })),
       history: appendHistory([], "定期タスクとして「" + parent.title + "」から作成されました（繰り返し予定日：" + repeatDate + "）。"),
       createdBy: getCurrentUser(), createdAt: now, updatedBy: getCurrentUser(), updatedAt: now,
@@ -7954,6 +7961,16 @@ async function addCategoryFromForm(rawName = elements.newCategoryName.value) {
   syncStatusOptions(elements.statusFilter, true);
   renderCategoryManager();
   render();
+  return result;
+}
+// ひな形が使う分類のうち、まだ無いものだけをまとめて足す。
+async function addCategories(names) {
+  const missing = uniqueCategories(names).filter(name => !state.categories.some(item => normalizeText(item) === normalizeText(name)));
+  if (!missing.length) return { ok: true };
+  const previous = [...state.categories];
+  setCategories([...previous, ...missing], { persist: false, silent: true });
+  const result = await saveCategorySettings(true);
+  if (!result?.ok) setCategories(previous, { persist: false, silent: true });
   return result;
 }
 async function renameCategory(oldName, newValue) {
@@ -9217,8 +9234,11 @@ function paletteNextSnapshot() {
       history: (task.history || []).slice(-5).map(h => ({ text: String(h.text || ''), author: String(h.author || ''), createdAt: Number(h.createdAt) || 0 })),
       recurrence: task.recurrence || 'none', recurrenceRule: {...task.recurrenceRule}, hasSeries:isRecurringDeleteCandidate('task',task),knowledgeId:task.knowledgeId||'', pinned: Boolean(task.pinned),
       favorite: isTaskStarred(task.id), completed: isCompletedStatus(task.status), completedAt: task.completedAt || 0,
-      revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0
+      revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0,
+      projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual,
+      number: projectStore.numberOf(task.id), updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
+    projects: projectStore.snapshot(),
     todos: todos.map(todo => ({
       id: todo.id, text: todo.text, memo: todo.memo || '',
       completed: Boolean(todo.completed), completedAt: todo.completedAt || 0,
@@ -9560,12 +9580,13 @@ async function undoTaskImport(command) {
 }
 
 // 複数タスクを1回の更新で送る。null は削除。guard の版が1件でも違えば、Rules が全体を拒否する。
-function commitTaskSet(kind, tasks, guard) {
+// extra には、同時に保存する共有データ（開始日、プロジェクト）を保存場所つきで渡す。
+function commitTaskSet(kind, tasks, guard, extra = {}) {
   const ids = Object.keys(tasks);
   return executeWrite(kind, ids[0], async () => {
     const changes = Object.fromEntries(ids.map(id => [`${SHARED_PATH}/tasks/${id}`, tasks[id]]));
     const affectedPaths = Object.keys(changes);
-    await commitGuardedUpdate(changes, { tasks: guard });
+    await commitGuardedUpdate({ ...changes, ...extra }, { tasks: guard });
     applyCommittedResult({ snapshot: { tasks }, affectedPaths, mutationKind: kind });
     return { committed: true, affectedPaths, mutationKind: kind };
   });
@@ -9611,6 +9632,8 @@ async function savePaletteNextTaskV370(command) {
     ? {recurrence:existing?.recurrence||'none',rule:existing?.recurrenceRule||{}}
     : originTaskRecurrence(command,existing);
   if (recurrenceConfig.error) return {ok:false,...recurrenceConfig};
+  const planned = projectStore.planOf(command, existing);
+  if (planned.error) return { ok: false, error: planned.error };
   const origin = editing ? { ids:null, linkStatus:"none" } : await reserveOriginRecordIdsV372(command, 1);
   if (origin.abort) return { ok:false, error:'origin-link-unavailable', linkStatus:origin.linkStatus };
   if (origin.ids) {
@@ -9620,7 +9643,7 @@ async function savePaletteNextTaskV370(command) {
   }
   const now = Date.now();
   const draft = normalizeTask({
-    ...existing, id, title, description, assignee, status, priority, category,
+    ...existing, ...planned.fields, id, title, description, assignee, status, priority, category,
     dueDate, dueTime, requester, tags: splitTags(tagsRaw),
     checklist: parsedChecklist,
     pinned: Boolean(command.pinned),
@@ -9644,11 +9667,24 @@ async function savePaletteNextTaskV370(command) {
   const result = editing
     ? await commitTaskDraft('task-form', existing, draft)
     : await persistTask(draft);
-  if (result.ok) return { ok: true, id, linkStatus: origin.linkStatus };
+  if (result.ok) {
+    if (editing && planned.fields.projectId !== existing.projectId) await projectStore.alignChildren(id);
+    return { ok: true, id, linkStatus: origin.linkStatus };
+  }
   if (origin.ids && result.error === 'revision-or-relation-mismatch' && await originIssuedRecordsExistV372('tasks', origin.ids))
     return { ok: true, id, linkStatus: origin.linkStatus, existed: true };
   return result;
 }
+
+const projectStore = createProjectStore({
+  sharedPath: SHARED_PATH, localKey: `system-task-projects:${ROOM_ID}`,
+  api: { db: session.db, ref, onValue, runTransaction },
+  canEdit: () => session.role !== 'viewer', mode: () => state.connectionMode, tasks: () => state.tasks,
+  currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId,
+  executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange, isValidTaskInput,
+  defaultStatus: getDefaultOpenStatus, addCategories,
+  starts: () => window.WorkBoardOriginStartBridge, onChange: notifyPaletteNextSubscribers
+});
 
 window.WorkBoardPaletteBridge = Object.freeze({
   readSnapshot: paletteNextSnapshot,
@@ -9699,6 +9735,13 @@ window.WorkBoardPaletteBridge = Object.freeze({
       case 'task.create':
       case 'task.update':
         result = await savePaletteNextTaskV370(command);
+        break;
+      case 'project.save':
+      case 'project.delete':
+      case 'project.start':
+      case 'task.plan':
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        result = await projectStore.dispatch(command);
         break;
       case 'task.import':
         result = await importTasks(command);
