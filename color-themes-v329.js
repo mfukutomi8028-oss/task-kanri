@@ -32,11 +32,13 @@
     { id: 'night-mocha', label: 'モカブラウン', mode: 'dark' }
   ]);
   const STORAGE_PREFIX = 'workBoardColorThemeV329:';
+  // Origin can show either mode with any color; an explicit choice is kept beside the color.
+  const MODE_PREFIX = 'workBoardColorModeV685:';
   const root = document.documentElement;
   const userCard = document.querySelector('.sidebar .user-card');
   if (!userCard) return;
 
-  function scopeKey() {
+  function scopeKey(prefix = STORAGE_PREFIX) {
     let room = new URLSearchParams(location.search).get('room');
     let user = '';
     try {
@@ -44,7 +46,7 @@
       user = localStorage.getItem('systemTaskUser') || '';
     } catch (_) { /* Private browsing may block storage. */ }
     room = String(room || 'default').replace(/[.#$/\[\]]/g, '-').slice(0, 60);
-    return STORAGE_PREFIX + encodeURIComponent(room) + ':' + encodeURIComponent(user);
+    return prefix + encodeURIComponent(room) + ':' + encodeURIComponent(user);
   }
   function isValid(id) { return THEMES.some(theme => theme.id === id); }
   function load() {
@@ -52,6 +54,19 @@
       const saved = localStorage.getItem(scopeKey());
       return isValid(saved) ? saved : 'default';
     } catch (_) { return 'default'; }
+  }
+
+  function readMode() {
+    try {
+      const saved = localStorage.getItem(scopeKey(MODE_PREFIX));
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (_) { /* Fall back to the mode of the selected color. */ }
+    return THEMES.find(theme => theme.id === load()).mode || 'light';
+  }
+  function saveMode(mode) {
+    if (mode !== 'dark' && mode !== 'light') return;
+    try { localStorage.setItem(scopeKey(MODE_PREFIX), mode); }
+    catch (_) { /* Apply for the current session even when storage is unavailable. */ }
   }
 
   const field = document.createElement('div');
@@ -173,6 +188,8 @@
     try {
       if (id === 'default') localStorage.removeItem(scopeKey());
       else localStorage.setItem(scopeKey(), id);
+      // Picking a color also picks the light or dark side it was designed for.
+      localStorage.removeItem(scopeKey(MODE_PREFIX));
     } catch (_) { /* Apply for the current session even when storage is unavailable. */ }
     apply(id);
   }
@@ -184,8 +201,9 @@
   const refresh = () => apply(load());
   window.addEventListener('storage', event => {
     if (event.key === 'systemTaskUser' || event.key === 'systemTaskRoomId'
-      || event.key === null || (event.key && event.key.startsWith(STORAGE_PREFIX))) refresh();
+      || event.key === null || (event.key && (event.key.startsWith(STORAGE_PREFIX) || event.key.startsWith(MODE_PREFIX)))) refresh();
   });
   window.addEventListener('pageshow', refresh);
+  window.WorkBoardColorThemes = Object.freeze({ readMode, saveMode });
   apply(load());
 })();

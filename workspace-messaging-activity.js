@@ -16,7 +16,7 @@ export function createFirebaseMessagingActivityTransport({db,session,ref,onValue
     const personId=isMessagingRoomId(roomId)&&isConversationId(conversationId)?bound(session,roomId):null;
     if(!personId){safely(onError);return noop;}
     const root='messagingV1/'+roomId,stops=new Set();
-    let closed=false,queuedKind=null,epoch=null;
+    let closed=false,queuedKind=null,epoch=null,lastReadAt=null;
     const initialized=new Set();
     const current=()=>!closed&&bound(session,roomId)===personId;
     function stop(){if(closed)return;closed=true;for(const dispose of stops)safely(dispose);stops.clear();}
@@ -25,7 +25,7 @@ export function createFirebaseMessagingActivityTransport({db,session,ref,onValue
       if(!current())return;
       if(queuedKind!==null){if(kind==='history')queuedKind='history';return;}
       queuedKind=kind;
-      queueMicrotask(()=>{const reason=queuedKind;queuedKind=null;if(current())safely(()=>onChange(reason));});
+      queueMicrotask(()=>{const reason=queuedKind;queuedKind=null;if(current())safely(()=>onChange(reason,{lastReadAt}));});
     }
     // First snapshots (including a new subscription after reconnect) and any
     // mixed burst keep the full history verification. Only established personal
@@ -48,7 +48,8 @@ export function createFirebaseMessagingActivityTransport({db,session,ref,onValue
       epoch=member.joinedAt;
       const personal=root+'/personal/'+personId+'/'+conversationId+'/'+epoch;
       watch(root+'/activity/'+conversationId,value=>{if(value!==null&&!isMessagingActivityToken(value)){fail();return;}initialized.add('activity');refresh();});
-      watch(personal+'/readCursor',()=>personalChanged('cursor'));
+      // The cursor is the newest message this person has seen, their own messages included.
+      watch(personal+'/readCursor',cursor=>{lastReadAt=isMessagingTimestamp(cursor?.createdAt)?cursor.createdAt:null;personalChanged('cursor');});
       watch(personal+'/preferences',()=>personalChanged('preferences'));
       refresh();
     });

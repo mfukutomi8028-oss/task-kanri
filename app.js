@@ -11,6 +11,7 @@ import {
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
+import { createReminderCenter } from './reminder-center.js';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
 
@@ -5270,6 +5271,22 @@ function scheduleDayGroup(date, items, options = {}) {
 }
 
 
+const SCHEDULE_REMINDER_BEFORE_MS = 15 * 60 * 1000;
+// お知らせの表示は全画面共通。reminders-v152.js と Origin からも同じものを使う。
+const reminderCenter = createReminderCenter();
+window.WorkBoardReminderCenter = reminderCenter;
+reminderCenter.configure({
+  scope: () => `${ROOM_ID}:${getCurrentUser()}`,
+  darkMode: () => document.documentElement.dataset.wbDisplay === "modern"
+    ? document.getElementById("modernOriginRoot")?.dataset.theme === "dark"
+    : document.documentElement.dataset.wbColorMode === "dark",
+  requestPermission: requestScheduleNotificationPermission,
+  sound: title => {
+    flashReminderTitle(title);
+    playReminderBeep();
+  }
+});
+
 function clearScheduleReminderTimer() {
   if (!state.scheduleReminderTimer) return;
   clearTimeout(state.scheduleReminderTimer);
@@ -5279,7 +5296,6 @@ function clearScheduleReminderTimer() {
 function nextScheduleReminderBoundary(now = Date.now()) {
   if (!Array.isArray(state.schedules) || !state.schedules.length) return 0;
 
-  const reminderBeforeMs = 15 * 60 * 1000;
   const seen = getScheduleReminderMap();
   let nextAt = 0;
 
@@ -5292,7 +5308,7 @@ function nextScheduleReminderBoundary(now = Date.now()) {
     const key = scheduleReminderKey(schedule);
     if (seen[key]) return;
 
-    const boundary = start - reminderBeforeMs;
+    const boundary = start - SCHEDULE_REMINDER_BEFORE_MS;
     if (boundary <= now) return;
     if (!nextAt || boundary < nextAt) nextAt = boundary;
   });
@@ -5355,11 +5371,39 @@ function shouldScheduleReminderNotify(schedule) {
   return ["システム", "全員", "共通"].includes(schedule.assignee);
 }
 
+// 15分前から終了までの予定。開始時に席を外していても、戻ったときに気づける。
+// 出張や休暇など何日も続く予定が毎朝出ないよう、開始から半日を過ぎたものは除く。
+function scheduleReminderItem(schedule, now) {
+  const start = new Date(schedule.startAt).getTime();
+  if (Number.isNaN(start) || start - now > SCHEDULE_REMINDER_BEFORE_MS) return null;
+  if (now - start > 12 * 60 * 60 * 1000) return null;
+  const end = new Date(schedule.endAt).getTime();
+  const until = end > start ? end : start + 60 * 60 * 1000;
+  if (until <= now) return null;
+  return {
+    key: scheduleReminderKey(schedule),
+    kind: "schedule",
+    id: schedule.id,
+    title: schedule.title || "名称未設定の予定",
+    note: [
+      `${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`,
+      schedule.location ? `場所：${schedule.location}` : "",
+      schedule.assignee ? `担当：${schedule.assignee}` : ""
+    ].filter(Boolean).join(" / "),
+    at: start,
+    until,
+    open: () => openScheduleDialog(state.schedules.find(item => item.id === schedule.id) || schedule)
+  };
+}
+
 function checkScheduleReminders() {
-  if (!Array.isArray(state.schedules) || !state.schedules.length) return;
+  if (!Array.isArray(state.schedules)) return;
 
   const now = Date.now();
-  const reminderBeforeMs = 15 * 60 * 1000;
+  reminderCenter.sync("schedule", state.schedules.filter(shouldScheduleReminderNotify)
+    .map(schedule => scheduleReminderItem(schedule, now)).filter(Boolean));
+  if (!state.schedules.length) return;
+
   const seen = getScheduleReminderMap();
   let changed = false;
 
@@ -5380,7 +5424,7 @@ function checkScheduleReminders() {
     const diff = start - now;
     const key = scheduleReminderKey(schedule);
 
-    if (diff > 0 && diff <= reminderBeforeMs && !seen[key]) {
+    if (diff > 0 && diff <= SCHEDULE_REMINDER_BEFORE_MS && !seen[key]) {
       seen[key] = now;
       changed = true;
       fireScheduleReminder(schedule);
@@ -5411,31 +5455,8 @@ async function requestScheduleNotificationPermission() {
 }
 
 function fireScheduleReminder(schedule) {
-  const title = `予定15分前：${schedule.title}`;
-  const body = [
-    `${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`,
-    schedule.location ? `場所：${schedule.location}` : "",
-    schedule.assignee ? `担当：${schedule.assignee}` : ""
-  ].filter(Boolean).join(" / ");
-
-  if ("Notification" in window && Notification.permission === "granted") {
-    const notification = new Notification(title, {
-      body,
-      tag: scheduleReminderKey(schedule),
-      icon: "assets/brand.png",
-      renotify: true
-    });
-    notification.onclick = () => {
-      window.focus();
-      openScheduleDialog(schedule);
-      notification.close();
-    };
-  } else {
-    toast(`${title} ${body}`);
-  }
-
-  flashReminderTitle(title);
-  playReminderBeep();
+  const item = scheduleReminderItem(schedule, Date.now());
+  if (item) reminderCenter.alertOnce(item);
 }
 
 // Only the newest reminder owns title restoration; preserve the original page title.

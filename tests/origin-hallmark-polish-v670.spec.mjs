@@ -27,7 +27,7 @@ async function seedTask(page){
   });
 }
 
-for(const width of [320,390,1366]){
+for(const width of [320,390,1024,1366]){
   test('Origin schedule notice does not cover detail actions at '+width+'px',async({page})=>{
     const root=await launch(page,width);
     await seedTask(page);
@@ -46,18 +46,23 @@ for(const width of [320,390,1366]){
       if(!saved?.ok)throw Error('Synthetic schedule create failed '+JSON.stringify(saved));
       window.dispatchEvent(new Event('focus'));
     });
-    await expect(toast).toContainText('予定15分前');
-    await expect(toast).toBeVisible();
-    await expect.poll(async()=>{
-      const [notice,panel]=await Promise.all([toast.boundingBox(),sheet.boundingBox()]);
-      return notice.y-(panel.y+panel.height);
-    },{timeout:1500}).toBeGreaterThanOrEqual(4);
-    await expect(toast).toHaveCSS('pointer-events','none');
+    const notice=page.locator('#workBoardReminderCenter');
+    await expect(notice.locator('article')).toContainText('あと5分で始まります');
+    await expect(toast).toBeHidden();
+    const [card,button]=[await notice.locator('article').boundingBox(),await edit.boundingBox()];
+    const apart=card.x+card.width<=button.x||button.x+button.width<=card.x
+      ||card.y+card.height<=button.y||button.y+button.height<=card.y;
+    expect(apart).toBe(true);
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.x+card.width).toBeLessThanOrEqual(width);
+    // The notice waits for the person, and the detail behind it stays usable.
+    await page.clock.fastForward(60_000);
+    await expect(notice.locator('article')).toContainText('あと4分で始まります');
     await edit.click();
     await expect(root.locator('#editForm')).toBeVisible();
-    await page.clock.runFor(3400);
-    await expect(toast).toBeHidden();
-    await expect.poll(async()=>(await sheet.boundingBox()).height).toBe(originalHeight);
+    await notice.getByRole('button',{name:/^確認した/}).click();
+    await expect(notice).toBeHidden();
+    expect((await sheet.boundingBox()).height).toBe(originalHeight);
   });
 }
 

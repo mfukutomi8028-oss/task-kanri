@@ -11,7 +11,7 @@ function validUnread(v,actor,row){
   return v?.status==='ok'&&v.roomId===actor.roomId&&v.personId===actor.personId&&v.conversationId===row.id&&v.joinedAt===row.joinedAt&&v.complete===true&&Number.isSafeInteger(v.unread)&&v.unread>=0&&v.unread<=100&&typeof v.muted==='boolean'&&(v.latestIncoming===null?v.unread===0:isMessageId(v.latestIncoming?.id)&&!v.latestIncoming.id.startsWith('msg_'+actor.personId+'_')&&isMessagingTimestamp(v.latestIncoming.createdAt)&&v.latestIncoming.createdAt>row.joinedAt);
 }
 export function createMessagingLiveCommands({session,directory,api,personal,activeConversation,makeGroupId=newGroupId,unreadSync=null}={}){
-  if(typeof session?.subscribe!=='function'||typeof session?.getSnapshot!=='function'||typeof directory?.refresh!=='function'||typeof directory?.getSnapshot!=='function'||['readPeople','readUnread','executeConversation'].some(k=>typeof api?.[k]!=='function')||typeof personal?.readPersonalState!=='function'||typeof activeConversation!=='function'||typeof makeGroupId!=='function'||unreadSync!==null&&['setDirectory','read','subscribe'].some(k=>typeof unreadSync[k]!=='function'))throw new TypeError('Authorized messaging adapters required');
+  if(typeof session?.subscribe!=='function'||typeof session?.getSnapshot!=='function'||typeof directory?.refresh!=='function'||typeof directory?.getSnapshot!=='function'||['readPeople','readUnread','executeConversation'].some(k=>typeof api?.[k]!=='function')||typeof personal?.readPersonalState!=='function'||typeof activeConversation!=='function'||typeof makeGroupId!=='function'||unreadSync!==null&&['setDirectory','read','latestAt','subscribe'].some(k=>typeof unreadSync[k]!=='function'))throw new TypeError('Authorized messaging adapters required');
   let actor=null,generation=0,disposed=false,roster=new Map(),invitations=new Map(),groupAttempt=null,commandPending=false,listSequence=0,projection=null,pendingSeq=null,projectionQueued=false,projectionScheduled=false;
   const listeners=new Set();
   function changed(options){for(const fn of [...listeners])if(listeners.has(fn))try{fn(options);}catch(_){/* View errors do not change committed results. */}}
@@ -37,7 +37,7 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
   function project({scope,snapshot,people,selected,preferences,summary}){
     const rows=[];let directoryComplete=snapshot.complete;
     for(const source of snapshot.conversations){
-      const row={...source,title:source.kind==='self'?'\u81ea\u5206\u5b9b\u3066\u30e1\u30c3\u30bb\u30fc\u30b8':source.kind==='direct'?people.get(source.peerId)||'\u5229\u7528\u8005':source.title,unread:null,latestIncoming:null,updatedAt:source.controlUpdatedAt,archived:source.status==='archived'};
+      const row={...source,title:source.kind==='self'?'\u81ea\u5206\u5b9b\u3066\u30e1\u30c3\u30bb\u30fc\u30b8':source.kind==='direct'?people.get(source.peerId)||'\u5229\u7528\u8005':source.title,unread:null,latestIncoming:null,lastMessageAt:null,updatedAt:source.controlUpdatedAt,archived:source.status==='archived'};
       const isSelected=row.id===selected&&activeConversation()===selected;
       const unread=unreadSync?unreadSync.read(row.id,row.joinedAt):isSelected?summary:null;
       const personalState=isSelected?preferences:null;
@@ -47,7 +47,10 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
       if(preferenceKeys.every(key=>typeof saved?.[key]==='boolean')){
         Object.assign(row,saved,{archived:row.status==='archived'||saved.archived});
       }else if(source.preferences===null){row.preferencesUnavailable=true;directoryComplete=false;}
-      if(unreadSync?unread?.status==='ok':validUnread(unread,scope,row))Object.assign(row,{unread:unread.unread,latestIncoming:unread.latestIncoming,muted:hasDirectoryPreferences?saved.muted:unread.muted,updatedAt:Math.max(row.updatedAt,unread.latestIncoming?.createdAt??0)});
+      if(unreadSync?unread?.status==='ok':validUnread(unread,scope,row))Object.assign(row,{unread:unread.unread,latestIncoming:unread.latestIncoming,muted:hasDirectoryPreferences?saved.muted:unread.muted});
+      // Order by the newest message; creation or setting changes count only before the first one.
+      row.lastMessageAt=(unreadSync?unreadSync.latestAt(row.id,row.joinedAt):row.latestIncoming?.createdAt)??null;
+      if(row.lastMessageAt!==null)row.updatedAt=row.lastMessageAt;
       rows.push(row);
     }
     return {status:'ok',...scope,conversations:rows,invites:[...invitations.values()],directoryComplete,complete:directoryComplete&&rows.every(row=>row.unread!==null)};

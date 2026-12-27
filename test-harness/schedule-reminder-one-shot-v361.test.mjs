@@ -23,7 +23,7 @@ test('Ver.361 product retires the 30-second Schedule reminder interval', () => {
   const lifecycle = blockBetween(app, 'function clearScheduleReminderTimer()', 'function getScheduleReminderMap()');
   assert.match(lifecycle, /clearTimeout\(state\.scheduleReminderTimer\)/);
   assert.match(lifecycle, /function nextScheduleReminderBoundary\(now = Date\.now\(\)\)/);
-  assert.match(lifecycle, /const boundary = start - reminderBeforeMs;/);
+  assert.match(lifecycle, /const boundary = start - SCHEDULE_REMINDER_BEFORE_MS;/);
   assert.match(lifecycle, /if \(!nextAt \|\| boundary < nextAt\) nextAt = boundary;/);
   assert.match(lifecycle, /const maxDelay = 2147483647;/);
   assert.match(lifecycle, /state\.scheduleReminderTimer = setTimeout\(\(\) =>/);
@@ -41,10 +41,11 @@ test('Ver.361 product keeps exactly one background-capable reminder timer and re
 
 test('Ver.361 product preserves reminder semantics and re-arms on schedule refresh', () => {
   const reminder = blockBetween(app, 'function checkScheduleReminders()', 'function requestScheduleNotificationPermission()');
-  assert.match(reminder, /const reminderBeforeMs = 15 \* 60 \* 1000;/);
-  assert.match(reminder, /if \(diff > 0 && diff <= reminderBeforeMs && !seen\[key\]\)/);
+  assert.match(app, /const SCHEDULE_REMINDER_BEFORE_MS = 15 \* 60 \* 1000;/);
+  assert.match(reminder, /if \(diff > 0 && diff <= SCHEDULE_REMINDER_BEFORE_MS && !seen\[key\]\)/);
   assert.match(reminder, /seen\[key\] = now;/);
   assert.match(reminder, /fireScheduleReminder\(schedule\);/);
+  assert.match(reminder, /reminderCenter\.sync\("schedule"/);
   assert.match(reminder, /7 \* 24 \* 60 \* 60 \* 1000/);
 
   assert.match(app, /mergeSubscribedCollection\('schedules', value\);[\s\S]*?syncScheduleReminderWatcher\(\);[\s\S]*?markCollectionReady\("schedules"\)/);

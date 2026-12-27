@@ -9,6 +9,17 @@ const [source, manifest, responsibilityText] = await Promise.all([
   read('reminders-v152.js'), read('release-manifest.js'), read('patch-responsibilities.json')
 ]);
 
+// お知らせの表示と通知は reminder-center.js の責務。ここでは渡された項目と、一度だけ鳴らす契約を確かめる。
+function centerDouble(user, onAlert) {
+  const alerted = new Set();
+  let items = [];
+  return {
+    sync(source, next) { assert.equal(source, 'task'); items = next; },
+    alertOnce(item) { const key = user() + ':' + item.key; if (!alerted.has(key)) { alerted.add(key); onAlert(item); } },
+    get items() { return items; }
+  };
+}
+
 function boot({ time = '2026-10-08T10:00:00', offset = 300000 } = {}) {
   let now = new Date(time).getTime(), hidden = false, user = '福冨', timerId = 3000;
   const timers = new Map(), fired = [], events = new Map(), documentEvents = new Map();
@@ -21,7 +32,7 @@ function boot({ time = '2026-10-08T10:00:00', offset = 300000 } = {}) {
     remindersFor: () => reminders,
     reminderFor: id => reminders[id] || null,
     isCompleted: t => t.status === 'done',
-    notify: message => fired.push(message),
+    notify: () => {},
     writeReminder: async () => ({ ok: true })
   };
   const NativeDate = Date;
@@ -32,7 +43,7 @@ function boot({ time = '2026-10-08T10:00:00', offset = 300000 } = {}) {
   const record = (map, name, cb) => map.set(name, [...(map.get(name) || []), cb]);
   const window = {
     WorkBoardWorkflowV152: W,
-    Notification: class { static permission = 'default'; },
+    WorkBoardReminderCenter: centerDouble(() => user, item => fired.push(item.title)),
     addEventListener: (name, cb) => record(events, name, cb)
   };
   const document = {
@@ -176,8 +187,8 @@ test('Ver.362 audit: polling currently owns time-arrival, not remote collection 
   if (interval) assert.equal(Number(interval[1]), 30000);
   assert.match(source, /function notifyDue\(\)/);
   assert.match(source, /Number\(item\.at\)>now/);
-  assert.match(source, /const key=[^;]+item\.at/);
-  assert.match(source, /if\(notified\.has\(key\)\)continue/);
+  assert.match(source, /key:`task:\$\{id\}:\$\{item\.at\}`/);
+  assert.match(source, /center\.sync\('task',items\)/);
   assert.match(source, /function dueItems\(\)/);
   assert.match(source, /end\.setHours\(23,59,59,999\)/);
   assert.match(source, /function patchToday\(\)/);
@@ -190,10 +201,9 @@ test('Ver.362 audit: existing update, completion, identity, observer and notific
   }
   assert.match(source, /new MutationObserver\(/);
   assert.match(source, /requestAnimationFrame\(\(\)=>\{scheduled=false;patch\(\)\}\)/);
-  assert.match(source, /if\(user!==lastUser\)\{lastUser=user;notified=new Set\(\)\}/);
+  assert.doesNotMatch(source, /new Notification\(/, 'the shared center owns system notifications');
   assert.match(source, /clearCompleted\(\);patchDetail\(\);patchToday\(\);notifyDue\(\)/);
   assert.match(source, /W\.isCompleted\(task\)/);
-  assert.match(source, /new Notification\(/);
   assert.match(source, /W\.writeReminder\(/);
 });
 
@@ -207,7 +217,6 @@ function boot() {
   const timers = new Map();
   let nextId = 0;
   const toasts = [];
-  const desktopNotifications = [];
   const taskMap = new Map([['task-1', task]]);
   const W = {
     currentUser: () => user,
@@ -215,7 +224,7 @@ function boot() {
     remindersFor: () => items,
     reminderFor: id => items[id] || null,
     isCompleted: t => t.status === 'done',
-    notify: message => toasts.push(message),
+    notify: () => {},
     writeReminder: async () => ({ ok: true })
   };
   const NativeDate = Date;
@@ -223,13 +232,10 @@ function boot() {
     constructor(...args) { if (args.length) super(...args); else super(now); }
     static now() { return now; }
   }
-  class MockNotification {
-    static permission = 'granted';
-    constructor(title, options) { desktopNotifications.push({ title, body: options.body }); }
-  }
+  const center = centerDouble(() => user, item => toasts.push(item.title));
   const window = {
     WorkBoardWorkflowV152: W,
-    Notification: MockNotification,
+    WorkBoardReminderCenter: center,
     addEventListener: (name, callback) => {
       const listeners = events.get(name) || [];
       listeners.push(callback);
@@ -240,7 +246,6 @@ function boot() {
     window,
     document: { getElementById: () => null, hidden: false, addEventListener: () => {} },
     Date: AuditDate,
-    Notification: MockNotification,
     requestAnimationFrame: callback => callback(),
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); return intervals.length; },
     setTimeout: (callback, delay) => { const id=++nextId;timers.set(id,{callback,delay});return id; },
@@ -249,7 +254,7 @@ function boot() {
   });
   vm.runInContext(source, context, { filename: 'reminders-v152.js' });
   return {
-    task, items, toasts, desktopNotifications, intervals, timers,
+    task, items, toasts, center, intervals, timers,
     advance: milliseconds => { now += milliseconds; },
     setUser: value => { user = value; },
     emit: name => { for (const fn of events.get(name) || []) fn(); }
@@ -265,7 +270,8 @@ test('Ver.362 isolated runtime: clock wake, duplicate protection, reschedule, id
   if (runtime.intervals.length) runtime.intervals[0].callback();
   else runtime.emit('workflow-v152-update'); // future one-shot releases still retain event catch-up
   assert.equal(runtime.toasts.length, 1);
-  assert.equal(runtime.desktopNotifications.length, 1);
+  assert.equal(runtime.center.items.length, 1);
+  assert.equal(runtime.center.items[0].note, '確認事項');
   runtime.emit('workflow-v150-update');
   assert.equal(runtime.toasts.length, 1, 'same id/time must not notify twice');
   runtime.items['task-1'] = { at: Date.parse('2026-10-08T01:00:01Z'), note: '再設定' };
@@ -277,6 +283,7 @@ test('Ver.362 isolated runtime: clock wake, duplicate protection, reschedule, id
   runtime.task.status = 'done';
   runtime.emit('workflow-v152-update');
   assert.equal(runtime.toasts.length, 3, 'completed task cannot produce another toast');
+  assert.equal(runtime.center.items.length, 0, 'completed task leaves the notice');
 });
 
 test('Ver.362 audit remains release-neutral while baseline stays synchronized', () => {

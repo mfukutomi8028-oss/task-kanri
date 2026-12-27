@@ -70,6 +70,8 @@ test('Origin duplicates a schedule with unsaved edits and saves memo tags',async
  await form.locator('[name="title"]').fill('複製元');
  await root.locator('[form="editForm"]').click();
  await root.locator('#originSearchInput').fill('複製元');
+ // 終了した予定は「全表示」にすると見つかる。
+ await root.locator('[data-action="search-completion"][data-value="all"][aria-pressed]').click();
  await root.locator('[data-action="search-open"]').click();
  await root.locator('[data-action="schedule-copy"]').click();
  await expect(root.locator('#editForm [name="title"]')).toHaveValue('複製元');
@@ -100,14 +102,14 @@ test('Origin prerequisites, relations and reminders share Classic workflow data 
  await root.locator('.item-name',{hasText:'後続作業'}).click();
  await root.locator('#originWorkflow>summary').click();
  const deps=root.locator('[data-origin-workflow-kind="dependencies"]');
- await deps.locator('select').selectOption(ids['先行作業']);
  await deps.locator('[data-action="workflow-add"]').click();
+ await root.locator('.origin-task-picker-choice[data-task-id="'+ids['先行作業']+'"]').click();
  await expect(deps.locator('li')).toContainText('先行作業');
  await root.locator('#sheet [data-action="task-done"]').click();
  await expect(root.locator('#originToast')).toContainText('未完了の前提タスク');
  const relations=root.locator('[data-origin-workflow-kind="relations"]');
- await relations.locator('select').selectOption(ids['先行作業']);
  await relations.locator('[data-action="workflow-add"]').click();
+ await root.locator('.origin-task-picker-choice[data-task-id="'+ids['先行作業']+'"]').click();
  await expect(relations.locator('li')).toContainText('先行作業');
  const reminder=root.locator('[data-origin-workflow-kind="reminder"]');
  await reminder.locator('[name="reminderAt"]').fill('2027-06-02T09:00');

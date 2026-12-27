@@ -31,27 +31,36 @@ export function projectPickerRow(item,ref,resolved){
     day:date===null?'':dayOf(date)});
 }
 
+// Ended events count as finished. Memos have no such state and stay with unfinished work.
+export function pickerRowFinished(row,now=Date.now()){
+  return row.ref.type==='task'?row.completed:row.ref.type==='schedule'?(row.rangeEnd??row.date??Infinity)<now:false;
+}
+
 const collator=new Intl.Collator('ja',{numeric:true,sensitivity:'base'});
 const ranks=new Map([['緊急',0],['高',1],['中',2],['低',3]]);
 const sortBy=(a,b,descending=false)=>a==null?b==null?0:1:b==null?-1:descending?b-a:a-b;
-export function filterSortPickerRows(rows,{type='all',query='',assignee='',assigneeScope='all',currentUser='',status='all',period=null,sort='updated-desc'}={},now=Date.now()){
+export function filterSortPickerRows(rows,{type='all',query='',assignee='',assigneeScope='all',currentUser='',status='all',completion='all',period=null,sort='updated-desc'}={},now=Date.now()){
   let from=null,to=null;
   if(period!==null){
     from=dayStart(period?.from);to=dayStart(period?.to);
     if(from===null||to===null||from>to)return [];
     to+=DAY;
   }
-  const needle=fold(query);
+  const needles=fold(query).split(/\s+/).filter(Boolean);
   return rows.filter(row=>{
     if(!row||type!=='all'&&row.ref.type!==type)return false;
-    if(needle&&!fold(row.title+' '+row.assignee).includes(needle))return false;
+    if(needles.length){
+      const haystack=fold([row.title,row.assignee,row.keywords].filter(Boolean).join(' '));
+      if(!needles.every(needle=>haystack.includes(needle)))return false;
+    }
+    if(completion!=='all'&&pickerRowFinished(row,now)!==(completion==='finished'))return false;
     if(assignee&&row.assignee!==assignee)return false;
     // A missing owner is not evidence that someone else owns the record.
     // If the current identity is unknown, self/others fail closed.
     if(assigneeScope==='self'&&(!currentUser||row.assignee!==currentUser))return false;
     if(assigneeScope==='others'&&(!currentUser||!row.assignee||row.assignee===currentUser))return false;
     if(assigneeScope==='unassigned'&&row.assignee)return false;
-    if(status!=='all'&&(row.ref.type!=='task'||(status==='未完了'?row.completed:row.status!==status)))return false;
+    if(status!=='all'&&(row.ref.type!=='task'||row.status!==status))return false;
     if(period!==null){
       if(row.date===null||row.date>=to)return false;
       if(row.rangeEnd!==null?row.rangeEnd<=from:row.date<from)return false;

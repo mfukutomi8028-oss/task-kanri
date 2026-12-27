@@ -48,11 +48,11 @@ test('Origin 390px task and schedule editors accept exactly four year digits wit
  const root=await origin(page,390,'date');
  const form=await openTaskEditor(root);
  const due=form.locator('[name="due"]');
- await expect(due).toHaveAttribute('type','text');
- await expect(due).toHaveAttribute('maxlength','10');
- await due.fill('2026-11-19');
+ await expect(due).toHaveAttribute('type','date');
+ // 年月日は区切りを打たずに続けて入力できる。
+ await form.locator('.date-segment-control-v127').filter({has:page.locator('[name="due"]')}).locator('input:not([name])').first().click();
+ await page.keyboard.type('20261119');
  await expect(due).toHaveValue('2026-11-19');
- await expect(form.locator('[data-action="origin-date-picker"][data-for="due"]')).toBeVisible();
  page.once('dialog',dialog=>dialog.accept());
  await root.locator('#sheet .sheet-close').click();
  await expect(root.locator('#overlay')).toBeHidden();
@@ -61,11 +61,10 @@ test('Origin 390px task and schedule editors accept exactly four year digits wit
  const eventForm=root.locator('#editForm[data-kind="events"]');
  await expect(eventForm).toBeVisible();
  const start=eventForm.locator('[name="startAt"]');
- await expect(start).toHaveAttribute('type','text');
- await expect(start).toHaveAttribute('maxlength','16');
- await start.fill('2026-11-19T10:00');
+ await expect(start).toHaveAttribute('type','datetime-local');
+ await eventForm.locator('.date-segment-control-v127').filter({has:page.locator('[name="startAt"]')}).locator('input:not([name])').first().click();
+ await page.keyboard.type('202611191000');
  await expect(start).toHaveValue('2026-11-19T10:00');
- await expect(eventForm.locator('[data-action="origin-date-picker"][data-for="startAt"]')).toBeVisible();
 });
 test('Origin task comment jump focuses the composer before history',async({page})=>{
  test.setTimeout(60000);
