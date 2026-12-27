@@ -36,18 +36,19 @@
     migrateLegacyPending();
     const storageKeys=[];
     try{for(let i=0;i<localStorage.length;i+=1){const key=localStorage.key(i);if(key?.startsWith(pendingStoragePrefix))storageKeys.push(key)}}catch(_){}
-    const out={},entries=[];
+    const entries=[];
     for(const storageKey of storageKeys){
       let value=null;try{value=JSON.parse(localStorage.getItem(storageKey)||'null')}catch(_){}
       const entry=normalizePendingEntry(value);
       if(!entry){try{localStorage.removeItem(storageKey)}catch(_){};continue}
-      const key=pendingId(entry.recipient,entry.id);out[key]=entry;entries.push({storageKey,key,entry});
+      entries.push({storageKey,key:pendingId(entry.recipient,entry.id),entry});
     }
-    entries.sort((a,b)=>a.entry.queuedAt-b.entry.queuedAt);
-    for(const dropped of entries.slice(0,Math.max(0,entries.length-PENDING_LIMIT))){
-      delete out[dropped.key];try{localStorage.removeItem(dropped.storageKey)}catch(_){}
+    // 起きた順に送る。端末の保存領域が返す順は決まっていないため、同じ時刻のものは番号順にする。
+    entries.sort((a,b)=>a.entry.queuedAt-b.entry.queuedAt||String(a.entry.id).localeCompare(String(b.entry.id)));
+    for(const dropped of entries.splice(0,Math.max(0,entries.length-PENDING_LIMIT))){
+      try{localStorage.removeItem(dropped.storageKey)}catch(_){}
     }
-    return out;
+    return Object.fromEntries(entries.map(item=>[item.key,item.entry]));
   }
   function queuePending(recipient,id,event){
     const normalized=normalizePendingEvent(event);if(!recipient||!id||!normalized)return;

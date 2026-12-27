@@ -49,7 +49,7 @@ const notices = page => page.locator('#workBoardReminderCenter');
 for (const width of [1440, 1100, 390]) test(`状態名が途切れない（${width}px）`, async ({ page }) => {
   const root = await open(page, { width });
   await addTask(page, { title: '業者回答の確認', status: '確認待ち' });
-  await root.locator(width < 771 ? '#mobileNav [data-route="tasks"]' : '.header-nav [data-route="tasks"]').click();
+  await root.locator(width < 771 ? '#mobileNav [data-route="tasks"]' : '#desktopNav [data-route="tasks"]').click();
   const status = root.locator('.origin-task-inline-status').first();
   await expect(status).toBeVisible();
   const fits = await status.evaluate(node => {

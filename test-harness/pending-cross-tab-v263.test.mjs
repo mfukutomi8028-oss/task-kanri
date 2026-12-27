@@ -156,7 +156,7 @@ test('Ver.254 product: per-event scan keeps the 200 item and 14 day queue bounda
   const source = read('inbox-events-v183.js');
   assert.match(source, /PENDING_LIMIT=200,PENDING_MAX_AGE=14\*24\*60\*60\*1000/);
   assert.match(source, /key\?\.startsWith\(pendingStoragePrefix\)/);
-  assert.match(source, /entries\.slice\(0,Math\.max\(0,entries\.length-PENDING_LIMIT\)\)/);
+  assert.match(source, /entries\.splice\(0,Math\.max\(0,entries\.length-PENDING_LIMIT\)\)/);
   assert.match(source, /Date\.now\(\)-queuedAt>PENDING_MAX_AGE/);
 });
 }

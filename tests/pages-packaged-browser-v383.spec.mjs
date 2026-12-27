@@ -243,6 +243,8 @@ for (const width of [1366, 390]) {
   test('Ver.434 cached image markup receives current SVG before first-paint release (' + width + 'px)', async ({ page }) => {
     expect(LEGACY_FIRST_PAINT_PAIRS_V434.map(pair => pair[0])).toEqual(LEGACY_BOOT_IMAGE_URLS_V433);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    // この見本はボード本体を含まずOriginを組み立てられないため、画像を引き継ぐ予備の画面として確認する。
+    await page.addInitScript(() => localStorage.setItem('workBoardFallbackDisplay', 'classic'));
     const documentURL = host() + '__legacy-image-boot-v434.html';
     const images = LEGACY_FIRST_PAINT_PAIRS_V434.map(([legacy], index) =>
       '<img data-original="' + legacy + '" alt="legacy-' + index + '" src="' + legacy + '?v=143">').join('');
