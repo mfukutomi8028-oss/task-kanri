@@ -26,12 +26,48 @@
       el('dt', {}, 'メールアドレス'), el('dd', {}, session.email),
       el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
     isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
-      el('section', {}, el('h3', {}, 'メンバー'), list), message) : null,
+      el('section', {}, el('h3', {}, 'メンバー'), list,
+        el('p', { class: 'account-note' }, '新しい人を迎えるときは、ログイン用のアカウントを用意したうえで、このボードのリンクを送ります。相手が開いて申請すると、ここに表示されます。'),
+        el('button', { type: 'button', class: 'ghost-button', onclick: () => void copyLink() }, 'このボードのリンクをコピー')),
+      newBoardSection(), message) : null,
     el('div', { class: 'dialog-actions account-actions' },
       session.boardCount > 1
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
   document.body.append(dialog);
+
+  // 別の組織や部署のためのボード。人もデータも、いまのボードとは共有しない。
+  function newBoardSection() {
+    const name = el('input', { id: 'accountBoardName', name: 'boardName', type: 'text', maxlength: '40', required: true, placeholder: '例：〇〇委員会、△△事業所' });
+    const form = el('form', { class: 'account-board', novalidate: true },
+      el('label', { for: 'accountBoardName' }, '新しいボードの名前'),
+      el('div', {}, name, el('button', { type: 'submit', class: 'ghost-button' }, '作成して開く')));
+    form.addEventListener('submit', event => { event.preventDefault(); void createBoard(name); });
+    return el('section', {}, el('h3', {}, '別の組織・部署のボード'),
+      el('p', { class: 'account-note' }, 'メンバー、タスク、付箋などを完全に分けたボードを作ります。いまのボードのメンバーは自動では入りません。追加の費用はかかりません。'), form);
+  }
+  async function createBoard(input) {
+    const boardName = input.value.trim();
+    if (busy) return;
+    if (!boardName) { report('ボードの名前を入力してください。', true); return input.focus(); }
+    if (!root.confirm(`「${boardName}」を作成して開きます。\n保存していない入力は失われます。続けますか？`)) return;
+    const id = `b-${Array.from(crypto.getRandomValues(new Uint8Array(24)), value => (value % 36).toString(36)).join('')}`;
+    const created = await save({
+      [board.accessPath(id, 'origin')]: { from: session.roomId, by: session.uid },
+      [`${board.accessPath(id, 'members')}/${session.uid}`]: { role: 'admin', name: session.user },
+      [`userBoards/${session.uid}/${id}`]: true
+    }, 'ボードを作成しました。');
+    if (!created) return;
+    // 権限は書き込みの前の状態で判定されるため、名前は管理者になってから保存する。
+    if (await save({ [board.sharedPath(id, 'meta')]: { roomName: boardName, users: [session.user] } }, 'ボードを作成しました。開いています…')) {
+      location.assign(`${location.pathname}?room=${encodeURIComponent(id)}`);
+    }
+  }
+  async function copyLink() {
+    const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(session.roomId)}`;
+    try { await navigator.clipboard.writeText(link); report('リンクをコピーしました。'); }
+    catch { root.prompt('次のリンクをコピーしてください。', link); }
+  }
 
   function leaveWith(action) {
     if (root.confirm('保存していない入力は失われます。続けますか？')) void action();
@@ -48,16 +84,18 @@
   }
 
   async function save(changes, done) {
-    if (busy) return;
+    if (busy) return false;
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
     report('保存しています…');
     try {
       await update(ref(session.db), changes);
       report(done);
+      return true;
     } catch (error) {
       console.warn('Member update failed', error);
       report('保存できませんでした。画面を読み込み直して、もう一度お試しください。', true);
+      return false;
     } finally {
       busy = false;
       dialog.removeAttribute('aria-busy');

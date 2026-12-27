@@ -204,6 +204,7 @@
  .project-table td[data-label]:not(:empty)::before{content:attr(data-label) "：";font-weight:400;color:var(--muted)}
  .project-table td:empty{display:none!important}
 }
+@media(max-width:380px){.search-results{left:-46px!important;right:auto!important;width:calc(100% + 46px)!important;max-width:none!important;min-width:0!important}}
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 

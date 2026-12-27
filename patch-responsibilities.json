@@ -248,6 +248,8 @@
         "origin-personal-sticky-v659.js",
         "origin-work-tools.js",
         "origin-projects.js",
+        "origin-intake.js",
+        "origin-start-guide.js",
         "task-csv-core.js",
         "work-report-core.js"
       ]

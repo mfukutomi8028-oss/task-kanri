@@ -13,6 +13,7 @@ import {
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createReminderCenter } from './reminder-center.js';
 import { createProjectStore } from './workspace-projects.js';
+import { createIntakeStore } from './workspace-intake.js';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
 
@@ -501,6 +502,7 @@ function setupFirebase() {
     render();
   }, error => markCollectionError('statusSettings', error));
   projectStore.start();
+  intakeStore.start();
 }
 
 function markCollectionReady(name) {
@@ -940,7 +942,7 @@ function applyDeleteSyncAction(action, { refreshDetail = false } = {}) {
       .map(([id, record]) => RECORD_NORMALIZERS[collection]({ id, ...record }));
     persistCollectionCache(collection);
   }
-  if (touched.has('tasks')) projectStore.assignNumbers();
+  if (touched.has('tasks')) { projectStore.assignNumbers(); intakeStore.follow(); }
   if (refreshDetail && state.selectedId && touched.size) state.detailDeleteBase = captureDeleteBase(state.selectedId);
   if (touched.size) {
     syncScheduleRelatedTaskOptions();
@@ -984,7 +986,7 @@ function applyCommittedResult({ snapshot, snapshotScope = 'root', affectedPaths 
     touched.add(collection);
   }
   touched.forEach(persistCollectionCache);
-  if (touched.has('tasks')) projectStore.assignNumbers();
+  if (touched.has('tasks')) { projectStore.assignNumbers(); intakeStore.follow(); }
   // A locally committed edit becomes the new deletion base.  Subscription data
   // never refreshes this snapshot, so another user's update is still a conflict.
   if (state.selectedId && touched.size) state.detailDeleteBase = captureDeleteBase(state.selectedId);
@@ -9241,6 +9243,7 @@ function paletteNextSnapshot() {
       number: projectStore.numberOf(task.id), updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
     projects: projectStore.snapshot(),
+    intake: intakeStore.snapshot(),
     todos: todos.map(todo => ({
       id: todo.id, text: todo.text, memo: todo.memo || '',
       completed: Boolean(todo.completed), completedAt: todo.completedAt || 0,
@@ -9688,6 +9691,12 @@ const projectStore = createProjectStore({
   starts: () => window.WorkBoardOriginStartBridge, onChange: notifyPaletteNextSubscribers
 });
 
+const intakeStore = createIntakeStore({
+  api: { db: session.db, ref, onValue, update, serverTimestamp }, account: Boolean(session.account),
+  roomId: ROOM_ID, sharedPath: SHARED_PATH, role: session.role, tasks: () => state.tasks.map(task => ({ id: task.id, completed: isCompletedStatus(task.status) })),
+  currentUser: getCurrentUser, isOnline: () => state.connectionMode === 'remote-online', onChange: notifyPaletteNextSubscribers
+});
+
 window.WorkBoardPaletteBridge = Object.freeze({
   readSnapshot: paletteNextSnapshot,
   // メッセージ機能も、ログイン済みの同じ接続とアカウントを使う。
@@ -9737,6 +9746,18 @@ window.WorkBoardPaletteBridge = Object.freeze({
       case 'task.create':
       case 'task.update':
         result = await savePaletteNextTaskV370(command);
+        // 受付から作ったタスクは、保存できてから受付と結び付ける。
+        if (result?.ok && command.intakeId) {
+          const linked = await intakeStore.dispatch({ type: 'intake.status', id: command.intakeId, status: 'task', taskId: result.id });
+          if (!linked.ok) toast('タスクは登録しましたが、受付を「対応中」にできませんでした。受付の画面で確認してください。', true);
+        }
+        break;
+      case 'intake.status':
+      case 'intake.delete':
+      case 'intake.form.save':
+      case 'intake.form.renew':
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        result = await intakeStore.dispatch(command);
         break;
       case 'project.save':
       case 'project.delete':

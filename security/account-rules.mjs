@@ -27,18 +27,40 @@ const unchanged = target => {
   const current = `root.child(${target})`, revision = `${current}.child('revision')`;
   return `newData.isNumber() && newData.val() === (${current}.exists() ? (${revision}.isNumber() ? ${revision}.val() : 0) : -1)`;
 };
+// 新しいボードは、いまのボードの管理者だけが、まだ何も無い場所にだけ作れる。
+// 作る人・元のボード・最初の管理者・使用ボードの4か所を、1回の更新でまとめて書く。
+const boardIsNew = "!root.child('roomsV2/' + $board).exists()";
+const boardId = '/^b-[a-z0-9]{20,40}$/';
+const creates = access => `${signedIn} && ${boardIsNew} && ${access}.child('origin/by').val() === auth.uid`;
+
+// 受付フォーム。リンクを知っている人は、ログインせずに1件ずつ送れる。送った内容は外からは読めない。
+const token = '/^[A-Za-z0-9]{24,40}$/';
+const intakeItem = (base, id) => `${base}.child('roomsV2/' + $board + '/intake/' + ${id})`;
+const text = (min, max) => ({ '.validate': `newData.isString() && newData.val().length >= ${min} && newData.val().length <= ${max}` });
+const adminOf = board => `root.child('roomsV2/' + ${board} + '/access/members/' + auth.uid + '/role').val() === 'admin'`;
+const formOf = "root.child('intakeForms/' + newData.child('form').val())";
+const HOUR = 3600000, INTAKE_GAP = 3000, INTAKE_PER_DAY = 100;
+// 24時間の枠。枠の中なら開始時刻を引き継いで1件足し、過ぎていれば新しい枠を始める。
+const gateOpen = `(data.parent().child('from').isNumber() && now < data.parent().child('from').val() + ${24 * HOUR})`;
 const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child}`;
 
 export const accountRules = {
   roomsV2: {
     $board: {
       access: {
+        origin: {
+          '.write': `${signedIn} && ${boardIsNew} && $board.matches(${boardId}) && newData.child('by').val() === auth.uid && ${adminOf("newData.child('from').val()")}`,
+          '.validate': "newData.hasChildren(['from', 'by'])",
+          from: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,60}$/)' },
+          by: { '.validate': 'newData.isString()' },
+          ...noOther
+        },
         members: {
           // 担当者名から通知の届け先を引くため、同じボードの利用者どうしは一覧を読める。
           '.read': canRead,
           $uid: {
             // 管理者が誤って自分を外し、管理できる人がいなくなることを防ぐ。
-            '.write': `${isAdmin} && auth.uid !== $uid`,
+            '.write': `(${isAdmin} && auth.uid !== $uid) || (${creates('newData.parent().parent()')} && auth.uid === $uid && newData.child('role').val() === 'admin')`,
             '.validate': "newData.hasChildren(['role', 'name'])",
             role: { '.validate': "newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'viewer'" },
             name: { '.validate': name },
@@ -63,6 +85,19 @@ export const accountRules = {
         '.write': canEdit,
         tasks: { '.indexOn': ['status', 'assignee', 'priority', 'dueDate', 'updatedAt'] }
       },
+      intake: {
+        '.read': canRead,
+        $id: {
+          '.write': `(${canEdit} && data.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !newData.hasChild('taskId') && !newData.hasChild('handledBy') && ${formOf}.child('enabled').val() === true && ${formOf}.child('board').val() === $board && newData.parent().parent().parent().parent().child('intakeForms/' + newData.child('form').val() + '/gate/last').val() === $id)`,
+          '.validate': `$id.matches(${token}) && newData.hasChildren(['form', 'title', 'body', 'name', 'status', 'createdAt'])`,
+          form: { '.validate': `newData.isString() && newData.val().matches(${token}) && (!data.exists() || newData.val() === data.val())` },
+          title: text(1, 80), body: text(1, 3000), name: text(1, 40), contact: text(0, 100),
+          status: { '.validate': "newData.val() === 'new' || newData.val() === 'task' || newData.val() === 'declined' || newData.val() === 'done'" },
+          createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
+          taskId: text(1, 80), handledBy: text(1, 12), updatedAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
+          ...noOther
+        }
+      },
       personal: {
         $uid: {
           '.read': isOwner,
@@ -86,7 +121,46 @@ export const accountRules = {
   userBoards: {
     $uid: {
       '.read': isSelf,
-      $board: { '.write': isAdmin, '.validate': 'newData.val() === true' }
+      $board: {
+        '.write': `(${isAdmin}) || (${creates("newData.parent().parent().parent().child('roomsV2/' + $board + '/access')")} && auth.uid === $uid && newData.exists())`,
+        '.validate': 'newData.val() === true'
+      }
+    }
+  },
+  intakeForms: {
+    $token: {
+      // 一覧は誰にも読めない。リンクの文字列を知っている人だけが、そのフォームを開ける。
+      '.read': true,
+      '.write': `${signedIn} && (!data.exists() || ${adminOf("data.child('board').val()")}) && (!newData.exists() || ${adminOf("newData.child('board').val()")})`,
+      '.validate': `$token.matches(${token}) && newData.hasChildren(['board', 'enabled', 'title', 'createdAt'])`,
+      board: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,60}$/) && (!data.exists() || newData.val() === data.val())' },
+      enabled: { '.validate': 'newData.isBoolean()' },
+      title: text(1, 60), description: text(0, 500),
+      createdAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
+      gate: {
+        // 新しい受付と同時にだけ進められる。間隔と件数の上限をここで守る。
+        '.write': "newData.exists() && data.parent().child('enabled').val() === true",
+        '.validate': "newData.hasChildren(['at', 'from', 'count', 'last'])",
+        at: { '.validate': `newData.val() === now && (!data.exists() || now >= data.val() + ${INTAKE_GAP})` },
+        from: { '.validate': `newData.val() === (${gateOpen} ? data.val() : now)` },
+        count: { '.validate': `newData.val() === (${gateOpen} ? data.val() + 1 : 1) && newData.val() <= ${INTAKE_PER_DAY}` },
+        last: { '.validate': `newData.isString() && newData.val().matches(${token}) && !root.child('roomsV2/' + newData.parent().parent().child('board').val() + '/intake/' + newData.val()).exists() && newData.parent().parent().parent().parent().child('roomsV2/' + newData.parent().parent().child('board').val() + '/intake/' + newData.val() + '/createdAt').val() === now` },
+        ...noOther
+      },
+      ...noOther
+    }
+  },
+  intakeStatus: {
+    $board: {
+      $id: {
+        // 送った人は、控えの番号を使って状況だけを確認できる。内容は返さない。
+        '.read': true,
+        '.write': `newData.exists() && ((${canEdit} && ${intakeItem('root', '$id')}.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !${intakeItem('root', '$id')}.exists() && ${intakeItem('newData.parent().parent().parent()', '$id')}.child('createdAt').val() === now))`,
+        '.validate': "newData.hasChildren(['status', 'updatedAt'])",
+        status: { '.validate': "newData.val() === 'new' || newData.val() === 'task' || newData.val() === 'declined' || newData.val() === 'done'" },
+        updatedAt: { '.validate': 'newData.val() === now' },
+        ...noOther
+      }
     }
   }
 };
@@ -95,7 +169,7 @@ export const accountRules = {
 export function composeAccountRules(live) {
   const current = live?.rules;
   if (!current || typeof current !== 'object' || Array.isArray(current)) throw new TypeError('Rules の書き出しを確認してください。');
-  const known = ['.read', '.write', 'rooms', 'roomsV2', 'userBoards',
+  const known = ['.read', '.write', 'rooms', 'roomsV2', 'userBoards', 'intakeForms', 'intakeStatus',
     'messagingAccessV1', 'messagingV1', 'messagingRosterV1', 'messagingControlV1'];
   const unknown = Object.keys(current).filter(key => !known.includes(key));
   if (unknown.length) throw new Error(`内容を確認していない許可があります: ${unknown.join(', ')}`);

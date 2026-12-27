@@ -193,6 +193,6 @@
     return { startDate: range.guessed ? '' : addDays(range.start, days), dueDate: addDays(range.end, days) };
   }
 
-  root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, isDate, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
+  root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
     planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar });
 })(globalThis);
