@@ -143,13 +143,16 @@ html.${bootClass} body { visibility: hidden !important; }
   else window.addEventListener('workboard:core-ready', handleCoreReady, { once: true });
   window.addEventListener('workboard:display-ready', revealCurrentUi);
   // Never expose an incomplete Classic page on timeout; show a retry control.
-  stallTimer = window.setTimeout(() => {
+  // The login screen may stay open for minutes; count only after it is done.
+  const watchForStall = () => { stallTimer = window.setTimeout(() => {
     if (revealed) return;
+    if (!window.WorkBoardSession?.current()) return watchForStall();
     const message = document.getElementById('wbBootMessage');
     if (message) message.textContent = '読み込みに時間がかかっています。通信状態をご確認ください。';
     const retry = document.getElementById('wbBootRetry');
     if (retry) retry.hidden = false;
-  }, 18000);
+  }, 18000); };
+  watchForStall();
 })();
 
 window.WORK_BOARD_RELEASE = Object.freeze({
