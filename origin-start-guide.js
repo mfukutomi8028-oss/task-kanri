@@ -69,6 +69,7 @@
   }
 
   const css = `
+.start-steps p,.start-steps strong,[id=startPreview] h2,.intake-side h2{margin:0}
 .start-steps{list-style:none;margin:0;padding:0;display:grid}
 .start-steps li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:14px 4px;border-bottom:1px solid var(--line-soft)}
 .start-steps li:last-child{border-bottom:0}
@@ -101,7 +102,7 @@
     function steps() {
       const { users = [], projects = [], tasks = [], intake, canAdmin } = getSnapshot();
       return [
-        canAdmin && intake?.state !== 'local' && { done: users.length > 1, title: '一緒に使う人を招く', note: 'アカウントの画面でボードのリンクをコピーして送ります。相手が申請したら、同じ画面で承認します。', label: 'アカウントを開く', action: 'account' },
+        canAdmin && intake?.state !== 'local' && { done: users.length > 1, title: '一緒に使う人を招く', note: 'ログイン用のアカウントを用意してから、アカウントの画面でボードのリンクをコピーして送ります。相手が申請したら、同じ画面で承認します。', label: 'アカウントを開く', action: 'account' },
         { done: projects.length > 0, title: 'プロジェクトを作る', note: '仕事のまとまりです。下のひな形を選ぶと、タスクと日程も一緒に用意できます。', label: '自分で作る', action: 'project-new' },
         { done: tasks.length > 0, title: 'タスクを登録する', note: '担当者と期限を決めると、「今日」とガントチャートに出ます。ほかのサービスから書き出したCSVも取り込めます。', label: 'タスクを作る', action: 'new', kind: 'tasks' },
         { done: getData().tasks.some(task => task.projectId && task.startDate && task.due), title: 'ガントチャートで日程を見る', note: 'タスクに開始日と期限を入れると、棒で表示されます。棒を動かして日程を変えられます。', label: 'プロジェクトを開く', action: 'project-open', id: 'all' },
