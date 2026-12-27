@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test';
 import {
   PASSWORD, createAccount, deleteDb, emailOf, login, personalPath, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf
 } from './helpers/board-login.mjs';
+import { convertRooms } from '../security/convert-to-login.mjs';
+import { newSticky } from '../personal-sticky-core-v659.js';
+import { userKeyFromDisplayName } from '../personal-sticky-store-v659.js';
 
 // ログイン、ボードの割り当て、利用申請、権限変更、利用停止、ログアウトを、
 // 本番と同じ保存規則と合成アカウントで確認する。
@@ -204,4 +207,45 @@ test('通信できないときはボードを開かず、再試行を案内す�
   await heading(page, 'ボードを開けませんでした');
   await expect(page.getByRole('button', { name: 'もう一度試す' })).toBeVisible();
   expect(await page.evaluate(() => Boolean(window.WORK_BOARD_CORE_READY))).toBe(false);
+});
+
+test('変換した旧データは本人にだけ表示され、そのまま編集を続けられる', async ({ page }) => {
+  // 旧方式の古い記録には、版番号などの項目が無いものもある。
+  const key = userKeyFromDisplayName('編集');
+  const note = newSticky({ id: 'n1', ownerUid: key, roomId: ROOM, now: 1 }).note;
+  const room = {
+    tasks: { t1: { id: 't1', title: '旧データのタスク', status: '確認中', assignee: '編集', createdAt: 1, updatedAt: 1 } },
+    todos: {
+      old: { id: 'old', text: '旧データのToDo', owner: '編集', completed: false, createdAt: 1 },
+      other: { id: 'other', text: '他の人の旧ToDo', owner: '管理', completed: false, createdAt: 1 }
+    },
+    personalStickyNotes: { [key]: { n1: note } },
+    meta: { roomName: '合成の部署', users: ['管理', '編集'], statuses: ['未着手', '完了'], statusesByUser: { 編集: ['確認中', '完了'] } }
+  };
+  const { roomsV2, userBoards } = convertRooms({ rooms: { [ROOM]: room } },
+    { [ROOM]: { members: { [uidOf('管理')]: { name: '管理', role: 'admin' }, [uidOf('編集')]: { name: '編集', role: 'editor' } } } });
+  await putDb(`roomsV2/${ROOM}`, roomsV2[ROOM]);
+  for (const [uid, boards] of Object.entries(userBoards)) await putDb(`userBoards/${uid}`, boards);
+
+  await visit(page);
+  await login(page, '編集');
+  await ready(page);
+  const snapshot = () => page.evaluate(() => {
+    const { tasks, todos, statuses } = window.WorkBoardPaletteBridge.readSnapshot();
+    return { tasks: tasks.map(item => item.title), todos: todos.map(item => item.text), statuses };
+  });
+  await expect.poll(snapshot).toEqual({ tasks: ['旧データのタスク'], todos: ['旧データのToDo'], statuses: ['確認中', '完了'] });
+
+  await page.evaluate(() => document.querySelector('.nav-item[data-layout="todos"]').click());
+  const row = page.locator('#todoView [data-todo-id="old"]');
+  await row.locator('.todo-summary-button').click();
+  await row.locator('.todo-detail input').fill('書き直したToDo');
+  await row.locator('.todo-detail-save').click();
+  await expect.poll(async () => (await readDb(personalPath(ROOM, '編集') + '/todos/old'))?.text).toBe('書き直したToDo');
+  const saved = await page.evaluate(async () => {
+    const store = window.WorkBoardPersonalStickyStoreV659, { ownerUid, ownerRoom, notes } = store.readSnapshot();
+    return store.dispatch({ type: 'sticky.content', ownerUid, ownerRoom, id: 'n1', expectedRevision: notes[0].content.revision, values: { text: '書き直した付箋' } });
+  });
+  expect(saved.ok).toBe(true);
+  expect((await readDb(personalPath(ROOM, '編集') + '/stickyNotes/n1')).content.text).toBe('書き直した付箋');
 });
