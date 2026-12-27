@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { reopenAs } from './helpers/local-mode.mjs';
 test('Modern origin renders real app data and can switch back to Classic', async ({page}) => {
   test.setTimeout(90000);
   const messagingErrors=[];
@@ -280,7 +281,7 @@ test('Origin color-only memo updates preserve gallery order and content-modified
  expect(edited.updatedAt).toBeGreaterThanOrEqual(after.updatedAt);
 });
 
-test('Origin retains unsaved ToDo text on updates and confirms a user change',async({page})=>{
+test('Origin retains unsaved ToDo text on updates',async({page})=>{
  test.setTimeout(90000);
  const host=await launchOriginV415(page,'origin-v415-user-draft-room');
  await host.locator('#desktopNav [data-route="todos"]').click();
@@ -289,18 +290,6 @@ test('Origin retains unsaved ToDo text on updates and confirms a user change',as
  const result=await page.evaluate(()=>window.WorkBoardPaletteBridge.dispatch({type:'todo.create',text:'他の更新'}));
  expect(result?.ok).toBe(true);
  await expect(input).toHaveValue('作業途中のメモ');
- await host.locator('#originSettingsToggle').click();
-  const picker=host.locator('#originUserSelect');
- await expect(picker).toHaveValue('福冨');
- page.once('dialog',dialog=>dialog.dismiss());
- await picker.selectOption('森井');
- await expect(picker).toHaveValue('福冨');
- await expect(input).toHaveValue('作業途中のメモ');
- page.once('dialog',dialog=>dialog.accept());
- await picker.selectOption('森井');
- await expect(picker).toHaveValue('森井');
- await expect(input).toHaveValue('');
- expect(await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().currentUser)).toBe('森井');
 });
 
 test('Origin mobile header and schedule search fit at 320px',async({page})=>{
@@ -576,7 +565,7 @@ test('Origin preserves search focus during shared data refresh',async({page})=>{
  await expect.poll(()=>memo.evaluate(el=>el.getRootNode().activeElement===el)).toBe(true);
 });
 
-test('Origin remembers each tab scroll position but resets it on account change',async({page})=>{
+test('Origin remembers each tab scroll position',async({page})=>{
  test.setTimeout(90000);
  const host=await launchOriginV415(page,'origin-v427-tab-scroll-room',1366);
  // Height is synthetic so this checks navigation without adding demo records to shared data.
@@ -601,13 +590,6 @@ test('Origin remembers each tab scroll position but resets it on account change'
  expect(await page.evaluate(()=>window.scrollY)).toBeGreaterThan(450);
  await host.locator('#desktopNav [data-route="tasks"]').click();
  expect(await page.evaluate(()=>window.scrollY)).toBeGreaterThan(150);
- await host.locator('#originSettingsToggle').click();
-  const picker=host.locator('#originUserSelect');
- await picker.selectOption('森井');
- await expect(picker).toHaveValue('森井');
- expect(await page.evaluate(()=>window.scrollY)).toBe(0);
- await host.locator('#desktopNav [data-route="todos"]').click();
- expect(await page.evaluate(()=>window.scrollY)).toBe(0);
 });
 
 test('Origin Today quick ToDo is above preview and opens details without changing completion',async({page})=>{
@@ -3493,7 +3475,7 @@ test('Origin header preserves all six tabs and groups appearance and user settin
  await expect(panel.locator('#themeBtn')).toBeVisible();
  await expect(panel.locator('#originColorSelect')).toBeVisible();
  await expect(panel.locator('#originDisplaySelect')).toBeVisible();
- await expect(panel.locator('#originUserSelect')).toBeVisible();
+ await expect(panel.locator('#originAccount')).toBeVisible();
  await panel.locator('#originColorSelect').selectOption('lavender');
  await expect(page.locator('html')).toHaveAttribute('data-wb-color-theme','lavender');
  await settings.press('Escape');
@@ -3634,8 +3616,8 @@ test('Origin inbox uses the selected user and canonical read-all without leaking
  await expect.poll(()=>page.evaluate(()=>window.WorkBoardWorkflowV152.inboxFor()['for-first'].readAt)).toBeGreaterThan(0);
  await dialog.locator('[data-action="origin-inbox-close"]').click();
  await expect(host.locator('#originInboxBadge')).toBeHidden();
- await host.locator('#originSettingsToggle').click();
- await host.locator('#originUserSelect').selectOption('森井');
+ await reopenAs(page,'森井');
+ await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
  await expect(host.locator('#originInboxBadge')).toHaveText('1');
  await host.locator('#originInboxButton').click();
  await expect(dialog.locator('#originInboxList')).toContainText('森井宛通知');

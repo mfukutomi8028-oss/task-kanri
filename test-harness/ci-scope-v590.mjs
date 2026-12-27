@@ -22,7 +22,7 @@ function isFullInfrastructure(file) {
 
 // Paths that can change messaging behavior or its Edge/Rules release surface.
 export function isMessagingPath(file) {
-  return isFullInfrastructure(file) || file === 'app.js' || file === 'config.js'
+  return isFullInfrastructure(file) || ['app.js', 'config.js', 'board-session.js'].includes(file)
     || /^(origin-messaging|workspace-messaging|origin-modern-v372)/.test(file)
     || /^security\//.test(file) || /^firebase\.messaging/.test(file)
     || /^tests\/origin-messaging-/.test(file) || /^test-harness\/(edge-|messaging-)/.test(file);
@@ -46,7 +46,7 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
       fullBrowser = true; firebase = true; authorization = true;
       continue;
     }
-    if (/^(firebase\..*\.json|database\.rules.*|.*\.rules\.json)$/.test(file)) {
+    if (/^(firebase\..*\.json|firebase-rules\.json|database\.rules.*|.*\.rules\.json)$/.test(file)) {
       firebase = true; authorization = true; add(...CORE_SMOKE); continue;
     }
     if (/^(tests\/firebase-|tests\/firebase-emulator-)/.test(file)) {

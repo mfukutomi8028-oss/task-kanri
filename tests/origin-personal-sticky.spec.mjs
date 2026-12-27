@@ -151,10 +151,6 @@ test('Origin sticky is usable with no login and local-only fallback',async({page
  await root.locator('.sticky-origin-card [data-sticky-text]').fill('ログイン不要の個人付箋');
  await expect.poll(async()=>page.evaluate(()=>window.WorkBoardPersonalStickyStoreV659?.readSnapshot().notes[0]?.content.text))
    .toBe('ログイン不要の個人付箋');
- await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('森井'));
- await expect(root.locator('.sticky-origin-card')).toHaveCount(0);
- await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('福冨'));
- await expect(root.locator('.sticky-origin-card [data-sticky-text]')).toHaveText('ログイン不要の個人付箋');
  await page.reload();
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
@@ -322,32 +318,6 @@ test('Origin sticky navigator is keyboard accessible and does not alter desktop 
    .readSnapshot().notes.map(note=>({id:note.id,x:note.layout.x,y:note.layout.y})));
  expect(after).toEqual(before);
  await expect(root.locator('.sticky-origin-card').first()).toBeVisible();
-});
-
-test('Origin user selector confirms before switching away from an unsaved personal sticky',async({page})=>{
- const root=await origin(page);
- await root.locator('.sticky-add').click();
- await page.evaluate(()=>{window.__stickyHoldTextSave=true});
- const text=root.locator('.sticky-origin-card [data-sticky-text]');
- await text.fill('まだ保存していない利用者ごとの付箋');
- const picker=root.locator('#originUserSelect');
- const prior=await picker.inputValue();
- const next=prior==='森井'?'福冨':'森井';
- await expect(root.locator('[data-sticky-status]')).toContainText(/未保存|保存中/);
- // The header picker is currently hidden in the personal memo layout.
- // Exercise its delegated change handler directly, without Playwright trying
- // to select an option on a nonvisible element.
- await picker.evaluate((element,value)=>{
-   element.value=value;
-   element.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
- },next);
- await expect(picker).toHaveValue(prior);
- await expect(text).toHaveText('まだ保存していない利用者ごとの付箋');
- await page.evaluate(()=>{
-   window.__stickyHoldTextSave=false;
-   for(const release of window.__stickyWaitingSaves||[])release();
-   window.__stickyWaitingSaves=[];
- });
 });
 
 test('memo nav opens choices on hover and remembers the last opened memo',async({page})=>{

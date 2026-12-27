@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { useLocalMode } from './helpers/local-mode.mjs';
 
 async function installObserverAudit(page) {
   await page.addInitScript(() => {
@@ -42,6 +43,7 @@ async function installObserverAudit(page) {
 
 async function boot(page) {
   await page.setViewportSize({ width: 1366, height: 900 });
+  await useLocalMode(page);
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await expect(page.locator('[data-work-memo-layout]')).toBeAttached({ timeout: 20_000 });

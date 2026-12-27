@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { reopenAs } from './helpers/local-mode.mjs';
 
 // JOURNAL is deployed for Japan-based workflows. Keep day boundaries
 // consistent with production even when GitHub Actions runners use UTC.
@@ -6,20 +7,20 @@ test.use({ timezoneId: 'Asia/Tokyo' });
 
 const ROOM = 'test-journal-display-v372';
 
-async function boot(page, width = 1366) {
+async function boot(page, width = 1366, user = 'JournalTester') {
   await page.setViewportSize({ width, height: 900 });
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     return url.origin === 'http://127.0.0.1:4173'
       ? route.continue() : route.abort('blockedbyclient');
   });
-  await page.addInitScript(({ room }) => {
+  await page.addInitScript(({ room, user }) => {
     Object.defineProperty(window, 'firebaseConfig', {
       configurable: true, get() { return null; }, set() {}
     });
     localStorage.setItem('systemTaskRoomId', room);
-    localStorage.setItem('systemTaskUser', 'JournalTester');
-  }, { room: ROOM });
+    localStorage.setItem('systemTaskUser', user);
+  }, { room: ROOM, user });
   await page.goto('/?room=' + ROOM, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, {timeout:30000});
   await expect(page.locator('#wbDisplayChoiceV356 [data-wb-display-choice]')).toHaveCount(3);
@@ -679,7 +680,7 @@ test('JOURNAL mode settings is a categorized paper booklet with original setting
   await book.locator('[data-journal-book-theme="margin"]').click();
   await expect(page.locator('html')).toHaveAttribute('data-wb-journal-theme','margin');
   await book.locator('[data-journal-settings-tab="personal"]').click();
-  await expect(book.locator('#currentUserSelect')).toBeVisible();
+  await expect(book.locator('#currentUserLabel')).toBeVisible();
   await expect(book.locator('#roomNameInput')).toBeVisible();
   await expect(book.locator('[data-journal-settings-tab]')).toHaveCount(2);
   await expect(book.locator('[data-journal-settings-tab="filters"]')).toHaveCount(0);
@@ -3972,7 +3973,7 @@ for(const width of [320,390,1366])test(`JOURNAL record shelf keeps notifications
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
 
-test('JOURNAL shelf opens tasks without clearing search, protects knowledge drafts and resets on user switch',async({page})=>{
+test('JOURNAL shelf opens tasks without clearing search, and protects knowledge drafts',async({page})=>{
   await bootRecordShelf(page,1366);
   await page.locator('.wb-journal-tabs-v367 [data-journal-route="tasks"]').click();
   await page.locator('#wbJournalSearchV393').fill('確認');
@@ -3988,11 +3989,6 @@ test('JOURNAL shelf opens tasks without clearing search, protects knowledge draf
   page.once('dialog',dialog=>dialog.dismiss());
   await page.locator('[data-j-shelf-close]').click();
   await expect(page.locator('.j-shelf [name="action"]')).toHaveValue('未保存の手順');
-  // Exercise the real owner switch boundary while a draft is open.
-  await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('別の利用者'));
-  await expect(page.locator('#jRecordShelf')).not.toBeVisible();
-  await page.locator('.j-shelf-launch').click();
-  await expect(page.locator('.j-shelf-knowledge-form')).toHaveCount(0);
   expect(await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().knowledge.find(x=>x.id==='shelf-guide').action)).toBe('電源を確認する');
 });
 
@@ -4096,6 +4092,7 @@ test('JOURNAL knowledge conflicts preserve the unsaved draft and never overwrite
 
 async function bootPaperAuxiliary(page,width) {
   await page.addInitScript(({room})=>{
+    if(localStorage.getItem('system-task-tasks:'+room))return;
     const now=Date.now(),day=new Date(),next=new Date(day);next.setDate(next.getDate()+1);
     const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
     const task=(id,title)=>({id,title,status:'未着手',assignee:'JournalQA',priority:'中',dueDate:iso(day),revision:1,createdAt:now,updatedAt:now,createdBy:'JournalQA',updatedBy:'JournalQA'});
@@ -4106,8 +4103,7 @@ async function bootPaperAuxiliary(page,width) {
     const schedule=(id,date,title,hour,series='')=>({id,title,assignee:'JournalQA',category:'院内',startAt:new Date(date+'T'+hour+':00').toISOString(),endAt:new Date(date+'T'+hour+':30').toISOString(),revision:1,createdAt:now,updatedAt:now,recurrenceSeriesId:series,recurrenceDate:date});
     localStorage.setItem('system-task-schedules:'+room,JSON.stringify([schedule('paper-plan',iso(day),'コピーする予定','10'),schedule('paper-series-a',iso(day),'繰り返しの確認','12','paper-series'),schedule('paper-series-b',iso(next),'繰り返しの確認','12','paper-series')]));
   },{room:ROOM});
-  await boot(page,width);
-  await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('JournalQA'));
+  await boot(page,width,'JournalQA');
   await choose(page,'journal');
 }
 async function paperRoute(page,width,route) {
@@ -6030,64 +6026,6 @@ for(const [startWidth,endWidth,sourceRegion] of [
 }
 
 
-test('JOURNAL V628 hides a schedule return bookmark when the active user changes through the canonical bridge',async({page})=>{
-  test.setTimeout(120000);
-  await page.addInitScript(({room})=>{
-    const now=Date.now(),date=new Date();
-    const dueDate=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
-    localStorage.setItem('system-task-users:'+room,JSON.stringify(['JournalTester','別の利用者']));
-    localStorage.setItem('system-task-tasks:'+room,JSON.stringify([{
-      id:'j628-linked',title:'J628 利用者を切替える前の案件',status:'対応中',priority:'中',
-      assignee:'JournalTester',category:'院内',description:'復帰しおりを確認',dueDate,
-      checklist:[],tags:[],comments:[],pinned:false,revision:1,createdAt:now,updatedAt:now
-    }]));
-  },{room:ROOM});
-  await boot(page,1366);await choose(page,'journal');
-  await page.locator('.wb-journal-tabs-v367 [data-journal-route="schedule"]').click();
-  const source=page.locator('#scheduleView .j425-schedule-footnotes [data-related-task-id="j628-linked"]');
-  await expect(source).toBeVisible();
-  await source.focus();await page.keyboard.press('Enter');
-  await expect(page.locator('body')).toHaveClass(/task-mode/);
-  const bookmark=page.locator('.j594-return-bookmark [data-j594-return]');
-  await expect(bookmark).toBeVisible();
-  const result=await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('別の利用者'));
-  expect(result).toMatchObject({ok:true,changed:true,user:'別の利用者'});
-  await expect(bookmark).toBeHidden();
-  // An obsolete bookmark must never reappear on switching back or rerender.
-  await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('JournalTester'));
-  await expect(bookmark).toBeHidden();
-  const snapshot=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot());
-  expect(snapshot.tasks.find(t=>t.id==='j628-linked').revision).toBe(1);
-});
-
-test('JOURNAL V628 hides a memo-to-task return bookmark after a programmatic user switch',async({page})=>{
-  test.setTimeout(120000);
-  await page.addInitScript(({room})=>{
-    localStorage.setItem('system-task-users:'+room,JSON.stringify(['JournalTester','別の利用者']));
-  },{room:ROOM});
-  await boot(page,390);await choose(page,'journal');
-  await page.locator('#wbJournalDockV367 [data-journal-route="memo"]').click();
-  const view=page.locator('#workMemoViewV167');
-  await view.locator('[data-memo-new]').first().click();
-  await page.locator('#workMemoTitleV167').fill('J628 元の利用者のメモ');
-  await page.locator('#workMemoBodyV167').fill('タスク化の後に利用者を切替える');
-  await page.locator('#workMemoFormV167 button[type="submit"]').click();
-  await expect(page.locator('#workMemoDialogV167')).toBeHidden();
-  await view.locator('.work-memo-card-v167').filter({hasText:'J628 元の利用者のメモ'}).click();
-  const source=view.locator('.j592-memo-reading-desk [data-journal-memo-task-action]');
-  await expect(source).toBeVisible();
-  await source.click();
-  await expect(page.locator('#taskDialog')).toBeVisible();
-  await page.locator('#closeTaskDialog').click();
-  const bookmark=page.locator('.j594-return-bookmark [data-j594-return]');
-  await expect(bookmark).toBeVisible();
-  const result=await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('別の利用者'));
-  expect(result).toMatchObject({ok:true,changed:true,user:'別の利用者'});
-  await expect(bookmark).toBeHidden();
-  await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('JournalTester'));
-  await expect(bookmark).toBeHidden();
-});
-
 
 for (const width of [390, 1366]) {
   test('JOURNAL preserves a focused return bookmark across canonical navigation redraw at '+width+'px',async({page})=>{
@@ -6131,46 +6069,6 @@ for (const width of [390, 1366]) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
     const task=await page.evaluate(()=>
       window.WorkBoardPaletteBridge.readSnapshot().tasks.find(t=>t.id==='j630-bookmark'));
-    expect(task.revision).toBe(1);
-  });
-}
-
-
-for (const width of [390, 1366]) {
-  test('JOURNAL restores page-tab focus when a focused return bookmark is invalidated by user switch at '+width+'px',async({page})=>{
-    test.setTimeout(120000);
-    await page.addInitScript(({room})=>{
-      const now=Date.now(),d=new Date();
-      const dueDate=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-      localStorage.setItem('system-task-users:'+room,JSON.stringify(['JournalTester','別の利用者']));
-      localStorage.setItem('system-task-tasks:'+room,JSON.stringify([{
-        id:'j632-bookmark',title:'J632 利用者切替とフォーカス',status:'対応中',priority:'中',
-        assignee:'JournalTester',category:'院内',description:'キーボード導線を確認',
-        dueDate,checklist:[],tags:[],comments:[],pinned:false,
-        revision:1,createdAt:now,updatedAt:now
-      }]));
-    },{room:ROOM});
-    await boot(page,width);await choose(page,'journal');
-    const tabs=width<=860?'#wbJournalDockV367':'.wb-journal-tabs-v367';
-    await page.locator(tabs+' [data-journal-route="schedule"]').click();
-    const source=page.locator('#scheduleView .j425-schedule-footnotes [data-related-task-id="j632-bookmark"]');
-    await expect(source).toBeVisible();
-    await source.focus();await page.keyboard.press('Enter');
-    await expect(page.locator('body')).toHaveClass(/task-mode/);
-    const bookmark=page.locator('.j594-return-bookmark [data-j594-return]');
-    await expect(bookmark).toBeVisible();
-    await bookmark.focus();
-    await expect(bookmark).toBeFocused();
-    const result=await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('別の利用者'));
-    expect(result).toMatchObject({ok:true,changed:true,user:'別の利用者'});
-    await expect(bookmark).toBeHidden();
-    await expect(page.locator(tabs+' [data-journal-route="tasks"]')).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(page.locator('body')).toHaveClass(/task-mode/);
-    await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('JournalTester'));
-    await expect(bookmark).toBeHidden();
-    const task=await page.evaluate(()=>
-      window.WorkBoardPaletteBridge.readSnapshot().tasks.find(t=>t.id==='j632-bookmark'));
     expect(task.revision).toBe(1);
   });
 }
@@ -6370,27 +6268,6 @@ test('JOURNAL V639 Today failed schedule save must not show a moved destination'
   expect(stored.title).toBe('別の利用者が先に更新した予定');
 });
 
-test('JOURNAL V639 Today must discard a moved-date return when the active user changes',async({page})=>{
-  test.setTimeout(120000);
-  await bootPaperAuxiliary(page,390);
-  await paperRoute(page,390,'today');
-  const card=page.locator('#todayView .j420-agenda-item[data-schedule-id="paper-plan"]');
-  await card.focus();
-  await page.keyboard.press('Enter');
-  const editor=page.locator('#scheduleDialog');
-  await expect(editor).toBeVisible();
-
-  await page.evaluate(()=>window.WorkBoardPaletteBridge.selectUser('Peer'));
-  await page.evaluate(()=>{
-    const dialog=document.getElementById('scheduleDialog');
-    if(dialog?.open)dialog.close();
-  });
-  await expect(editor).toBeHidden();
-  await expect(page.locator('[data-j639-today-moved]')).toHaveCount(0);
-  const stored=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().schedules.find(item=>item.id==='paper-plan'));
-  expect(stored.revision).toBe(1);
-});
-
 for (const width of [390,1366]) {
   test('JOURNAL V644 closes Today task detail to its original work card at '+width+'px',async({page})=>{
     test.setTimeout(120000);
@@ -6468,8 +6345,8 @@ test('JOURNAL V644 Today task notification returns to the exact notice after tas
     const room=bridge.readSnapshot().roomId;
     // Peer receives a real unread task creation event from JournalQA.
     localStorage.setItem('system-task-activity-read-at:'+room+':Peer','1');
-    bridge.selectUser('Peer');
   });
+  await reopenAs(page,'Peer');await choose(page,'journal');
   await paperRoute(page,390,'today');
   const notice=page.locator('#todayView .j420-update-item[data-j420-update-kind="task"][data-j420-update-id="paper-main"]');
   await expect(notice).toBeVisible();
@@ -6507,8 +6384,8 @@ for(const width of [390,1366]){
     await page.evaluate(()=>{
       const bridge=window.WorkBoardPaletteBridge,room=bridge.readSnapshot().roomId;
       localStorage.setItem('system-task-activity-read-at:'+room+':Peer','1');
-      bridge.selectUser('Peer');
     });
+    await reopenAs(page,'Peer');await choose(page,'journal');
     await paperRoute(page,width,'today');
     const notice=page.locator('#todayView .j420-update-item[data-j420-update-kind="schedule"][data-j420-update-id="paper-plan"]');
     await expect(notice).toBeVisible();
@@ -6545,8 +6422,8 @@ test('JOURNAL V646 preserves a safe Today focus after saving an appointment from
   await page.evaluate(()=>{
     const bridge=window.WorkBoardPaletteBridge,room=bridge.readSnapshot().roomId;
     localStorage.setItem('system-task-activity-read-at:'+room+':Peer','1');
-    bridge.selectUser('Peer');
   });
+  await reopenAs(page,'Peer');await choose(page,'journal');
   await paperRoute(page,390,'today');
   const notice=page.locator('#todayView .j420-update-item[data-j420-update-kind="schedule"][data-j420-update-id="paper-plan"]');
   await expect(notice).toBeVisible();

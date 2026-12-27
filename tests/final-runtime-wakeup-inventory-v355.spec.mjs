@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { useLocalMode } from './helpers/local-mode.mjs';
 
 test('Ver.355 browser confirms cleaned global wakeup owners stay narrowed', async ({ page }) => {
   await page.addInitScript(() => {
@@ -27,6 +28,7 @@ test('Ver.355 browser confirms cleaned global wakeup owners stay narrowed', asyn
     };
   });
 
+  await useLocalMode(page);
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
   await page.waitForFunction(() => Number(window.WORK_BOARD_RELEASE_VERSION) >= 292, undefined, { timeout: 10_000 });

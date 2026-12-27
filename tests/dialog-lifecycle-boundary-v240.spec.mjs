@@ -100,16 +100,6 @@ test('Ver.240 product: active lifecycle delegates every current closable dialog 
     await expect.poll(() => page.evaluate(() => window.__dialogLifecycleDelegatedV240 || '')).toBe(controlId);
     await forceClose(page, dialogId);
   }
-
-  // Startup user selection is intentionally not dismissible through the backdrop.
-  await page.evaluate(() => {
-    const dialog = document.getElementById('userDialog');
-    if (!(dialog instanceof HTMLDialogElement)) throw new Error('missing userDialog');
-    dialog.showModal();
-  });
-  await dispatchBackdrop(page, 'userDialog');
-  await expect(page.locator('#userDialog')).toBeVisible();
-  await forceClose(page, 'userDialog');
 });
 
 test('Ver.240 product: task backdrop shares the unsaved-discard decision instead of bypassing app close', async ({ page }) => {
