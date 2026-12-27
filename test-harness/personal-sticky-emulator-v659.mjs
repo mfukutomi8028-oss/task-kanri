@@ -139,3 +139,5 @@ try{
   await deleteDb('roomsV2/'+roomId);
   await deleteApp(aApp);await deleteApp(bApp);
 }
+// 認証の接続が残ると終了しないため、確認が終わった時点で終える。
+process.exit(0);

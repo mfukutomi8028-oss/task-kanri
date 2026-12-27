@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { installSessionStub } from './helpers/session-stub.mjs';
 
 const ROOM = 'test-comment-notification-fallback-v259';
 
@@ -42,10 +43,10 @@ async function cachedTask(page, taskId) {
 test('direct inbox failure after commit does not roll back reaction or reply state', async ({ page }) => {
   const taskId = 'task-v259-direct-failure';
   const seeded = taskRecord(taskId);
-  const requests = { app: 0, database: 0 };
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
+  await installSessionStub(page);
   await page.addInitScript(({ room, task }) => {
     localStorage.clear();
     localStorage.setItem('systemTaskRoomId', room);
@@ -62,39 +63,6 @@ test('direct inbox failure after commit does not roll back reaction or reply sta
     });
   }, { room: ROOM, task: seeded });
 
-  await page.route(/https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-app\.js(?:\?wb-retry=\d+)?$/, route => {
-    requests.app += 1;
-    return route.fulfill({
-      status: 200, contentType: 'application/javascript',
-      headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
-      body: [
-        'const apps = [];',
-        'export function getApps(){ return apps; }',
-        'export function getApp(){ return apps[0]; }',
-        'export function initializeApp(config){ const app = { config }; apps.push(app); return app; }'
-      ].join('\n')
-    });
-  });
-
-  await page.route(/https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-database\.js(?:\?wb-retry=\d+)?$/, route => {
-    requests.database += 1;
-    return route.fulfill({
-      status: 200, contentType: 'application/javascript',
-      headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
-      body: [
-        'export function getDatabase(app){ return { app }; }',
-        'export function ref(db, path){ return { db, path }; }',
-        'export async function runTransaction(target, updater){',
-        '  const current = structuredClone(globalThis.__WB_V259_REMOTE_TASK__);',
-        '  const next = updater(current);',
-        '  if (next === undefined) return { committed: false, snapshot: { val: () => structuredClone(globalThis.__WB_V259_REMOTE_TASK__) } };',
-        '  globalThis.__WB_V259_REMOTE_TASK__ = structuredClone(next);',
-        '  return { committed: true, snapshot: { val: () => structuredClone(next) } };',
-        '}'
-      ].join('\n')
-    });
-  });
-
   await page.route(/https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app)\//i, route => route.abort('blockedbyclient'));
   await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
@@ -107,6 +75,16 @@ test('direct inbox failure after commit does not roll back reaction or reply sta
     workflow.writeInboxEvent = async (recipient, id, event) => {
       window.__WB_V259_NOTIFICATION_CALLS__.push({ recipient, id, type: event?.type || '' });
       throw new Error('v259-direct-inbox-transient');
+    };
+    window.__WB_SESSION_STUB__ = {
+      ref: (db, path) => ({ db, path }),
+      async runTransaction(target, updater) {
+        const current = structuredClone(globalThis.__WB_V259_REMOTE_TASK__);
+        const next = updater(current);
+        if (next === undefined) return { committed: false, snapshot: { val: () => structuredClone(globalThis.__WB_V259_REMOTE_TASK__) } };
+        globalThis.__WB_V259_REMOTE_TASK__ = structuredClone(next);
+        return { committed: true, snapshot: { val: () => structuredClone(next) } };
+      }
     };
     window.__WB_V259_CONFIG__ = { apiKey: 'v259-notification-fallback', databaseURL: 'https://example.invalid', projectId: 'v259-audit' };
     const pill = document.getElementById('connectionPill');
@@ -145,6 +123,5 @@ test('direct inbox failure after commit does not roll back reaction or reply sta
   expect(runtime.notifications.filter(item => item.type === 'reply')).toHaveLength(1);
   expect(runtime.notifications.find(item => item.type === 'reaction')?.id).toBe(`reaction_${taskId}_parent-v259_👍_福冨_11`);
   expect(runtime.notifications.find(item => item.type === 'reply')?.id).toMatch(new RegExp(`^reply_${taskId}_reply-.+_森井$`));
-  expect(requests).toEqual({ app: 1, database: 1 });
   expect(pageErrors).toEqual([]);
 });

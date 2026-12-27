@@ -209,6 +209,7 @@ test('Ver.479 executes every formerly separate Firebase audit suite with process
   const runnerPath = 'test-harness/run-firebase-audit-suites-v479.mjs';
   const runner = read(runnerPath);
   const expected = [
+    'tests/firebase-emulator-login.spec.mjs',
     'tests/firebase-emulator-reaction-reconnect-audit-v254.spec.mjs',
     'tests/firebase-emulator-comment-notification-fallback-v259.spec.mjs',
     'tests/firebase-emulator-comment-notification-reconnect-v260.spec.mjs',

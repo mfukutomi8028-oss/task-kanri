@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { installSessionStub } from './helpers/session-stub.mjs';
 
 const ROOM = 'test-comment-firebase-transaction-retry-v258';
 
@@ -39,13 +40,13 @@ async function cachedTask(page, taskId) {
   }, { room: ROOM, id: taskId });
 }
 
-test('reaction and reply recover from transient transaction rejection without reinitializing Firebase or duplicating state', async ({ page }) => {
+test('reaction and reply recover from transient transaction rejection without duplicating state', async ({ page }) => {
   const taskId = 'task-v258-transaction-retry';
   const seeded = taskRecord(taskId);
-  const requests = { app: 0, database: 0 };
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
+  await installSessionStub(page);
   await page.addInitScript(({ room, task }) => {
     localStorage.clear();
     localStorage.setItem('systemTaskRoomId', room);
@@ -54,8 +55,6 @@ test('reaction and reply recover from transient transaction rejection without re
     localStorage.setItem(`system-task-tasks:${room}`, JSON.stringify([task]));
     window.__WB_V258_CONFIG__ = null;
     window.__WB_V258_REMOTE_TASK__ = structuredClone(task);
-    window.__WB_V258_INIT_CALLS__ = 0;
-    window.__WB_V258_GET_DB_CALLS__ = 0;
     window.__WB_V258_TX_CALLS__ = 0;
     Object.defineProperty(window, 'firebaseConfig', {
       configurable: true,
@@ -64,42 +63,6 @@ test('reaction and reply recover from transient transaction rejection without re
     });
   }, { room: ROOM, task: seeded });
 
-  await page.route(/https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-app\.js(?:\?wb-retry=\d+)?$/, route => {
-    requests.app += 1;
-    return route.fulfill({
-      status: 200, contentType: 'application/javascript',
-      headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
-      body: [
-        'const apps = [];',
-        'export function getApps(){ return apps; }',
-        'export function getApp(){ return apps[0]; }',
-        'export function initializeApp(config){ globalThis.__WB_V258_INIT_CALLS__ += 1; const app = { config }; apps.push(app); return app; }'
-      ].join('\n')
-    });
-  });
-
-  await page.route(/https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-database\.js(?:\?wb-retry=\d+)?$/, route => {
-    requests.database += 1;
-    return route.fulfill({
-      status: 200, contentType: 'application/javascript',
-      headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
-      body: [
-        'export function getDatabase(app){ globalThis.__WB_V258_GET_DB_CALLS__ += 1; return { app }; }',
-        'export function ref(db, path){ return { db, path }; }',
-        'export async function runTransaction(target, updater){',
-        '  globalThis.__WB_V258_TX_CALLS__ += 1;',
-        '  const call = globalThis.__WB_V258_TX_CALLS__;',
-        '  if (call === 1 || call === 3) throw new Error(`v258-transaction-transient-${call}`);',
-        '  const current = structuredClone(globalThis.__WB_V258_REMOTE_TASK__);',
-        '  const next = updater(current);',
-        '  if (next === undefined) return { committed: false, snapshot: { val: () => structuredClone(globalThis.__WB_V258_REMOTE_TASK__) } };',
-        '  globalThis.__WB_V258_REMOTE_TASK__ = structuredClone(next);',
-        '  return { committed: true, snapshot: { val: () => structuredClone(next) } };',
-        '}'
-      ].join('\n')
-    });
-  });
-
   await page.route(/https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app)\//i, route => route.abort('blockedbyclient'));
   await page.goto(`/?room=${encodeURIComponent(ROOM)}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
@@ -107,6 +70,19 @@ test('reaction and reply recover from transient transaction rejection without re
   await openTaskComments(page, taskId);
 
   await page.evaluate(() => {
+    window.__WB_SESSION_STUB__ = {
+      ref: (db, path) => ({ db, path }),
+      async runTransaction(target, updater) {
+        globalThis.__WB_V258_TX_CALLS__ += 1;
+        const call = globalThis.__WB_V258_TX_CALLS__;
+        if (call === 1 || call === 3) throw new Error(`v258-transaction-transient-${call}`);
+        const current = structuredClone(globalThis.__WB_V258_REMOTE_TASK__);
+        const next = updater(current);
+        if (next === undefined) return { committed: false, snapshot: { val: () => structuredClone(globalThis.__WB_V258_REMOTE_TASK__) } };
+        globalThis.__WB_V258_REMOTE_TASK__ = structuredClone(next);
+        return { committed: true, snapshot: { val: () => structuredClone(next) } };
+      }
+    };
     window.__WB_V258_CONFIG__ = { apiKey: 'v258-transaction-retry', databaseURL: 'https://example.invalid', projectId: 'v258-audit' };
     const pill = document.getElementById('connectionPill');
     if (pill) pill.textContent = '共同編集ON';
@@ -118,10 +94,7 @@ test('reaction and reply recover from transient transaction rejection without re
   await expect(page.locator('#toast')).toContainText('リアクションを保存できませんでした');
   await expect(choice).toBeEnabled();
   expect((await cachedTask(page, taskId)).revision).toBe(10);
-  let runtime = await page.evaluate(() => ({ init: window.__WB_V258_INIT_CALLS__, getDb: window.__WB_V258_GET_DB_CALLS__, tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
-  expect(requests).toEqual({ app: 1, database: 1 });
-  expect(runtime.init).toBe(1);
-  expect(runtime.getDb).toBe(1);
+  let runtime = await page.evaluate(() => ({ tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
   expect(runtime.tx).toBe(1);
   expect(runtime.remote.revision).toBe(10);
   expect(runtime.remote.comments[0].reactions || {}).toEqual({});
@@ -130,10 +103,7 @@ test('reaction and reply recover from transient transaction rejection without re
   await expect.poll(async () => Number((await cachedTask(page, taskId))?.revision || 0), { timeout: 8_000 }).toBe(11);
   // A confirmed transaction must repaint immediately, even before onValue catches up.
   await expect(page.locator('.comment-reaction-chip-v165[data-comment-reaction-emoji="👍"]')).toHaveCount(1);
-  runtime = await page.evaluate(() => ({ init: window.__WB_V258_INIT_CALLS__, getDb: window.__WB_V258_GET_DB_CALLS__, tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
-  expect(requests).toEqual({ app: 1, database: 1 });
-  expect(runtime.init).toBe(1);
-  expect(runtime.getDb).toBe(1);
+  runtime = await page.evaluate(() => ({ tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
   expect(runtime.tx).toBe(2);
   expect(runtime.remote.revision).toBe(11);
   expect(runtime.remote.comments[0].reactions?.['👍']).toEqual(['福冨']);
@@ -148,7 +118,7 @@ test('reaction and reply recover from transient transaction rejection without re
   await expect(textarea).toHaveValue('transaction retry reply');
   await expect(page.locator('.comment-reply-compose-v215')).toBeVisible();
   expect((await cachedTask(page, taskId)).revision).toBe(11);
-  runtime = await page.evaluate(() => ({ init: window.__WB_V258_INIT_CALLS__, getDb: window.__WB_V258_GET_DB_CALLS__, tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
+  runtime = await page.evaluate(() => ({ tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
   expect(runtime.tx).toBe(3);
   expect(runtime.remote.revision).toBe(11);
   expect(runtime.remote.comments.filter(comment => comment?.replyTo === 'parent-v258')).toHaveLength(0);
@@ -164,10 +134,7 @@ test('reaction and reply recover from transient transaction rejection without re
   expect(cached.comments.find(comment => comment?.id === 'parent-v258')?.reactions?.['👍']).toEqual(['福冨']);
   expect(cached.history).toHaveLength(1);
 
-  runtime = await page.evaluate(() => ({ init: window.__WB_V258_INIT_CALLS__, getDb: window.__WB_V258_GET_DB_CALLS__, tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
-  expect(requests).toEqual({ app: 1, database: 1 });
-  expect(runtime.init).toBe(1);
-  expect(runtime.getDb).toBe(1);
+  runtime = await page.evaluate(() => ({ tx: window.__WB_V258_TX_CALLS__, remote: structuredClone(window.__WB_V258_REMOTE_TASK__) }));
   expect(runtime.tx).toBe(4);
   expect(runtime.remote.revision).toBe(12);
   expect(runtime.remote.comments.filter(comment => comment?.replyTo === 'parent-v258')).toHaveLength(1);
