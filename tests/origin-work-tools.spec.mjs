@@ -165,12 +165,13 @@ test('viewers can export but not import', async ({ page }) => {
 
 test('copies the report text and builds a print document', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:4173' });
+  // 印刷画面を開かず、印刷に渡された紙面を記録する。印刷後に紙面が片付くため、画面からは確実に読めない。
+  await page.addInitScript(() => { window.print = () => { window.top.__printedReport = document.body.textContent; }; });
   const { root } = await launch(page, 1366, 'output');
   await openTool(root, 'report');
   await command(root, 'copy').click();
   await expect(root.locator('#originToast')).toContainText('報告文をコピーしました');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('【業務報告】');
   await command(root, 'print').click();
-  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('iframe')]
-    .some(frame => frame.contentDocument?.body?.textContent.includes('完了した業務')))).toBe(true);
+  expect(await page.evaluate(() => window.__printedReport)).toMatch(/業務レポート[\s\S]*完了した業務/);
 });
