@@ -71,6 +71,7 @@ const cases = [
   { spec: 'tests/firebase-emulator-bulk-actions-v243.spec.mjs', grep: 'remote bulk complete preserves recurring-child semantics' },
   { spec: 'tests/firebase-emulator-bulk-actions-v243.spec.mjs', grep: 'remote bulk delete delegates to canonical cleanup' },
   { spec: 'tests/firebase-emulator-bulk-actions-v243.spec.mjs', grep: 'reassigned knowledge is preserved' },
+  { spec: 'tests/firebase-emulator-task-import-v686.spec.mjs' },
 ];
 
 for (const testCase of cases) {

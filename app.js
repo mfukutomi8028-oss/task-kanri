@@ -13044,6 +13044,91 @@ async function copyPaletteScheduleV372(command) {
   return result;
 }
 
+// 画面からの1件保存と取り込みで共通の、タスクとして保存できる値の条件。
+function isValidTaskInput(value, existing = null) {
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(value.dueDate) ? parseISODate(value.dueDate) : null;
+  return Boolean(value.title) && value.title.length <= 80 && value.requester.length <= 40 && value.tagsRaw.length <= 80
+    && value.description.length <= 6000 && value.checklistText.length <= 6000
+    && getAssigneeOptions().concat(existing?.assignee || []).includes(value.assignee)
+    && getStatusList().includes(value.status)
+    && ['緊急','高','中','低'].includes(value.priority)
+    && state.categories.concat(existing?.category || []).includes(value.category)
+    && (!value.dueDate || Boolean(parsedDate && toISODate(parsedDate) === value.dueDate))
+    && (!value.dueTime || /^\d{2}:\d{2}$/.test(value.dueTime));
+}
+
+const TASK_IMPORT_CHUNK = 100;
+// 1回分（100件まで）を、全部保存するか全部保存しないかのどちらかにする。
+// IDは呼び出し側が先に決める。結果が分からず再実行しても、同じIDなので二重に登録されない。
+async function importTasks(command) {
+  if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+  const items = Array.isArray(command.items) ? command.items : [];
+  const ids = items.map(item => String(item?.id || ''));
+  if (!items.length || items.length > TASK_IMPORT_CHUNK || new Set(ids).size !== ids.length
+    || ids.some(id => !/^[A-Za-z0-9_-]{8,80}$/.test(id))) return { ok: false, error: 'invalid-input' };
+  const stored = ids.map(id => state.tasks.find(task => task.id === id));
+  if (stored.every(task => task && task.importedAs === task.id)) return { ok: true, ids, existed: true };
+  if (stored.some(Boolean)) return { ok: false, error: 'revision-or-relation-mismatch' };
+  const now = Date.now(), user = getCurrentUser(), tasks = {};
+  for (const item of items) {
+    const checklist = normalizeChecklist(item.checklist);
+    const value = {
+      title: String(item.title || '').trim(), description: String(item.description || '').trim(),
+      requester: String(item.requester || '').trim(), tagsRaw: splitTags(item.tags).join(','),
+      checklistText: checklist.map(entry => entry.text).join('\n'),
+      assignee: String(item.assignee || ''), status: String(item.status || ''), priority: String(item.priority || ''),
+      category: String(item.category || ''), dueDate: String(item.dueDate || ''), dueTime: String(item.dueTime || '')
+    };
+    const createdAt = Number(item.createdAt), completedAt = Number(item.completedAt);
+    if (!isValidTaskInput(value) || !(createdAt > 0 && createdAt <= now) || !(completedAt >= 0 && completedAt <= now))
+      return { ok: false, error: 'invalid-input' };
+    const { tagsRaw, checklistText, ...fields } = value;
+    const task = normalizeTask({
+      ...fields, id: item.id, tags: splitTags(tagsRaw), checklist, recurrence: 'none', recurrenceRule: {},
+      comments: [], history: [], createdBy: user, createdAt, updatedBy: user, updatedAt: now,
+      // 完了日が分からない完了タスクは空のままにし、取り込んだ日の実績として数えない。
+      completedAt: isCompletedStatus(value.status) ? completedAt : 0,
+      // 自分のIDと同じ間だけ「取り込んだもの」を表す。複製すると一致しなくなり、通常の新規タスクとして扱われる。
+      importedAs: item.id
+    });
+    task.lastChange = makeTaskChangeInfo(null, task);
+    task.history = appendHistory([], 'ファイルから取り込みました。');
+    tasks[item.id] = { ...task, revision: 1 };
+  }
+  const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])));
+  return result.ok ? { ok: true, ids } : result;
+}
+
+// 取り込んだ直後の状態（版が1）のものだけを取り消す。その後に誰かが変更したものは残す。
+async function undoTaskImport(command) {
+  if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+  const ids = Array.isArray(command.ids) ? command.ids.map(String) : [];
+  if (!ids.length || ids.length > TASK_IMPORT_CHUNK) return { ok: false, error: 'invalid-input' };
+  const linked = new Set(state.schedules.map(item => item.relatedTaskId).filter(Boolean));
+  const present = ids.filter(id => state.tasks.some(task => task.id === id));
+  const removable = present.filter(id => {
+    const task = state.tasks.find(item => item.id === id);
+    return task.importedAs === id && normalizeRevision(task.revision) === 1 && !linked.has(id);
+  });
+  const kept = present.length - removable.length;
+  if (!removable.length) return { ok: true, removed: 0, kept };
+  const result = await commitTaskSet('task-import-undo', Object.fromEntries(removable.map(id => [id, null])),
+    Object.fromEntries(removable.map(id => [id, 1])));
+  return result.ok ? { ok: true, removed: removable.length, kept } : result;
+}
+
+// 複数タスクを1回の更新で送る。null は削除。guard の版が1件でも違えば、Rules が全体を拒否する。
+function commitTaskSet(kind, tasks, guard) {
+  const ids = Object.keys(tasks);
+  return executeWrite(kind, ids[0], async () => {
+    const changes = Object.fromEntries(ids.map(id => [`${SHARED_PATH}/tasks/${id}`, tasks[id]]));
+    const affectedPaths = Object.keys(changes);
+    await commitGuardedUpdate(changes, { tasks: guard });
+    applyCommittedResult({ snapshot: { tasks }, affectedPaths, mutationKind: kind });
+    return { committed: true, affectedPaths, mutationKind: kind };
+  });
+}
+
 // Palette NEXT shares the canonical business writers, including optimistic
 // revisions, history and recurring-task idempotency; no second data owner.
 async function savePaletteNextTaskV370(command) {
@@ -13071,15 +13156,7 @@ async function savePaletteNextTaskV370(command) {
   const category = String(command.category || state.categories[0] || 'その他');
   const dueDate = String(command.dueDate || '');
   const dueTime = String(command.dueTime || '');
-  const parsedDate = dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? parseISODate(dueDate) : null;
-  if (!title || title.length > 80 || requester.length > 40 || tagsRaw.length > 80
-    || description.length > 6000 || checklistText.length > 6000
-    || !getAssigneeOptions().concat(existing?.assignee || []).includes(assignee)
-    || !getStatusList().includes(status)
-    || !['緊急','高','中','低'].includes(priority)
-    || !state.categories.concat(existing?.category || []).includes(category)
-    || (dueDate && (!parsedDate || toISODate(parsedDate) !== dueDate))
-    || (dueTime && !/^\d{2}:\d{2}$/.test(dueTime)))
+  if (!isValidTaskInput({title,description,requester,tagsRaw,checklistText,assignee,status,priority,category,dueDate,dueTime}, existing))
     return { ok: false, error: 'invalid-input' };
   const parsedChecklist = parseChecklist(checklistText, existing?.checklist || []);
   if (command.checklistDone !== undefined) {
@@ -13274,6 +13351,12 @@ window.WorkBoardPaletteBridge = Object.freeze({
       case 'task.create':
       case 'task.update':
         result = await savePaletteNextTaskV370(command);
+        break;
+      case 'task.import':
+        result = await importTasks(command);
+        break;
+      case 'task.import-undo':
+        result = await undoTaskImport(command);
         break;
       case 'task.preview-recurrence': {
         if (!paletteScheduleOwnerV372(command)) return {ok:false,error:'owner-mismatch'};

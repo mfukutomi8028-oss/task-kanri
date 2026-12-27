@@ -53,7 +53,7 @@ test('startup: parallel preload keeps dependency-sensitive JS execution order', 
 
 test('startup: load only the active screen bundle; keep cascade slots across later mode changes', () => {
   assert.match(manifest, /deferredDisplayAssets:\s*\{/);
-  assert.match(manifest, /modern:\s*\{ styles: \[\], scripts: \["origin-note-editor-v671\.js", "origin-personal-sticky-v659\.js", "origin-modern-v372\.js"\] \}/);
+  assert.match(manifest, /modern:\s*\{ styles: \[\], scripts: \["origin-note-editor-v671\.js", "origin-personal-sticky-v659\.js", "work-report-core\.js", "task-csv-core\.js", "origin-work-tools\.js", "origin-modern-v372\.js"\] \}/);
   assert.match(manifest, /journal:\s*\{ styles: \["journal-display-v367\.css"\], scripts: \["journal-display-v367\.js"\] \}/);
   assert.match(config, /const INITIAL_MODE = document\.documentElement\.dataset\.wbDisplay \|\| 'classic'/);
   assert.match(config, /const STYLES = ALL_STYLES\.filter/);
@@ -103,5 +103,5 @@ test('Origin personal sticky loader is registered and executed before the Origin
     'the shared note model starts before persistence, and the editor before Origin sticky UI');
   assert.ok(sticky >= 0, 'Origin sticky must be in dynamicScripts, not only deferredDisplayAssets');
   assert.ok(sticky < origin, 'Origin sticky loads before Origin view activates');
-  assert.ok(manifest.includes('modern: { styles: [], scripts: ["origin-note-editor-v671.js", "origin-personal-sticky-v659.js", "origin-modern-v372.js"] }'));
+  assert.ok(manifest.includes('modern: { styles: [], scripts: ["origin-note-editor-v671.js", "origin-personal-sticky-v659.js", "work-report-core.js", "task-csv-core.js", "origin-work-tools.js", "origin-modern-v372.js"] }'));
 });

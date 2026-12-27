@@ -334,7 +334,6 @@
 .origin-tool-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);text-align:left}
 .origin-tool-row span{min-width:0;overflow-wrap:anywhere}.origin-tool-row small{display:block;color:var(--muted);margin-top:6px}
 .origin-tool-search{margin-bottom:16px}.origin-layout-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:0}\n.origin-task-command{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px;margin:0 0 12px;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}\n.origin-task-command .origin-task-tools{margin:0;min-width:0;gap:8px}\n.origin-task-command .origin-task-tools>input{min-width:0;max-width:420px;min-height:44px;background:var(--bg);font-size:14px}\n.origin-task-command .origin-task-order-pair select,.origin-task-command .origin-density-button{min-height:44px}\n.origin-task-command .origin-layout-controls{margin:0;justify-content:flex-end;gap:8px;min-width:0}\n.origin-task-command .origin-layout-controls .tab-pills{background:var(--bg)}\n.origin-task-view-state{display:inline-flex;align-items:center;gap:7px;min-height:28px;padding:5px 9px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--muted);font-size:12px;font-weight:700;line-height:1.4;white-space:nowrap}\n.origin-task-view-state::before{content:'';width:7px;height:7px;flex:none;border-radius:50%;background:var(--muted)}\n.origin-task-view-state[data-state='saved']{color:var(--ink)}\n.origin-task-view-state[data-state='saved']::before{background:var(--accent)}\n.origin-task-view-state[data-state='changed']{background:var(--warn-bg);border-color:var(--warn);color:var(--ink)}\n.origin-task-view-state[data-state='changed']::before{background:var(--warn)}\n.origin-task-view-state[data-state='saving']::before{background:var(--accent)}\n.origin-task-view-state[data-state='failed']{background:var(--warn-bg);border-color:var(--warn);color:var(--ink)}\n.origin-task-view-state[data-state='failed']::before{background:var(--warn)}\n@media(max-width:1050px){.origin-task-command{grid-template-columns:minmax(0,1fr)}.origin-task-command .origin-layout-controls{justify-content:flex-start}}\n@media(max-width:770px){.origin-task-command{padding:10px 11px;gap:8px}.origin-task-command .origin-task-tools>input{flex:1 1 175px;min-width:0;max-width:none;font-size:16px}.origin-task-command .origin-layout-controls{justify-content:space-between;gap:6px}\n .origin-task-command .origin-layout-controls .tab-pills{flex:none;padding:3px}\n .origin-task-command .origin-layout-controls .tab-pills button{padding-inline:7px}\n .origin-task-command .origin-task-view-state{margin-inline-start:auto}\n}
-.origin-stats-scroll{overflow:auto}.origin-stats{width:100%;border-collapse:collapse;font-size:13px}.origin-stats th,.origin-stats td{text-align:left;padding:12px;border-bottom:1px solid var(--line)}
 .origin-task-layout-timeline{display:block;padding:14px 12px 14px 18px}
 .origin-task-layout-timeline>.origin-task-group{position:relative;margin:0 0 0 9px;padding:0 0 18px 18px;border-left:2px solid var(--line)}
 .origin-task-layout-timeline>.origin-task-group:last-child{padding-bottom:0}
@@ -2432,11 +2431,20 @@ async function originInboxReadAll(){
  finally{originInboxBusy=false;renderOriginInbox();originInboxUpdateBadge()}
 }
 let originTool='templates',originToolQuery='',originToolLimit=60;
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkTools.css));
+const originWorkTools=window.WorkBoardOriginWorkTools.create({
+ mount,esc,icon,notify,newId,
+ getSnapshot:()=>snapshot,getMemos:()=>memoItems,
+ dispatch:command=>bridge.dispatch(command),
+ // 取り込み中に別の画面へ移っても、そちらの入力を描き直さない。
+ refresh:()=>{if(view==='tools'&&['report','transfer'].includes(originTool))render();}
+});
+mount.addEventListener('change',event=>{originWorkTools.change(event.target)});
 const originManagementDrafts=Object.create(null);
 function renderOriginTools(){
  const workflow=window.WorkBoardWorkflowV152,q=originToolQuery.trim().toLocaleLowerCase();
  const match=values=>!q||values.join(' ').toLocaleLowerCase().includes(q);
- const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['insights','集計','担当ごとの状況','tasks'],['settings','管理','分類・状態・利用者','filter']];
+ const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','期間ごとの実績と報告文','tasks'],['transfer','取り込み・書き出し','CSVで移行・保存','arrow'],['settings','管理','分類・状態・利用者','filter']];
  let body='';
  if(originTool==='templates')body=`<div class="section-head"><h2>タスクテンプレート</h2><button type="button" class="primary-button" data-action="template-new">テンプレートを追加</button></div><div class="origin-tool-list">${data.templates.filter(t=>match([t.name,t.title,t.description])).map(t=>`<button type="button" class="origin-tool-row" data-action="template-edit" data-id="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${esc(t.title)} · ${esc(t.category)}</small></span>${icon('edit',16)}</button>`).join('')}</div>`;
  if(originTool==='knowledge'){
@@ -2448,11 +2456,9 @@ function renderOriginTools(){
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
  if(originTool==='settings')body=originManagementMarkup();
- if(originTool==='insights'){
-   const groups=[...new Set(data.tasks.map(t=>t.assignee||'担当未設定'))];
-   body=`<h2>タスクの集計</h2><div class="origin-stats-scroll"><table class="origin-stats"><thead><tr><th>担当者</th><th>未完了</th><th>完了</th><th>期限超過</th></tr></thead><tbody>${groups.map(name=>{const rows=data.tasks.filter(t=>(t.assignee||'担当未設定')===name);return `<tr><th>${esc(name)}</th><td>${rows.filter(t=>!t.completed).length}</td><td>${rows.filter(t=>t.completed).length}</td><td>${rows.filter(t=>!t.completed&&t.due&&t.due<base).length}</td></tr>`}).join('')}</tbody></table></div><p class="quiet-small">予約・アーカイブを含む登録済みタスクを集計しています。</p>`;
- }
- return `${head('その他の機能','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['insights','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
+ if(originTool==='report')body=originWorkTools.reportMarkup();
+ if(originTool==='transfer')body=originWorkTools.transferMarkup();
+ return `${head('その他の機能','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
 }
 function originManagementMarkup(){
  const management=snapshot.management||{};
@@ -4173,7 +4179,8 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
   },{resetToTop:true});
  }
  if(a==='account'){window.WorkBoardAccount?.open();return;}
- if(a==='tool-tab'){if(!['templates','archive','knowledge','insights','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
+ if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
+ if(a==='work-tool')return originWorkTools.action(el);
  if(a==='tool-more'){originToolLimit+=60;return render();}
  if(a==='management-write')return saveOriginManagement(el);
  if(a==='task-knowledge'){

@@ -1,0 +1,392 @@
+// Origin「その他」の業務レポートと、データの取り込み・書き出しの画面。
+// 計算は work-report-core.js と task-csv-core.js、保存は app.js の task.import が受け持つ。
+(function installOriginWorkTools(root) {
+  'use strict';
+  const report = root.WorkBoardReportCore, csv = root.WorkBoardTaskCsv;
+  if (!report || !csv || root.WorkBoardOriginWorkTools) return;
+
+  const CHUNK = 100, LIST_LIMIT = 10, PREVIEW_ROWS = 5;
+  const DIMENSIONS = Object.freeze({ byCategory: '分類', byAssignee: '担当者', byRequester: '依頼元' });
+  const VALUE_FIELDS = Object.freeze({ status: '状態', assignee: '担当者', category: '分類', priority: '優先度' });
+  const ERRORS = Object.freeze({
+    'permission-denied': '編集する権限がないため、取り込めませんでした。',
+    'network-or-read-failure': '通信を確認できないため、中断しました。',
+    'write-not-available': '共同データに接続していないため、中断しました。',
+    'owner-mismatch': 'ボードまたは利用者が変わったため、中断しました。',
+    'invalid-input': '保存できない値があったため、中断しました。状態や担当者の設定が途中で変わった可能性があります。',
+    'revision-or-relation-mismatch': '他の端末の更新と重なったため、中断しました。'
+  });
+
+  const css = `
+.work-tool{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;container-type:inline-size}
+.work-tool h2,.work-tool h3,.work-tool p,.work-tool dl,.work-tool dd,.work-tool ol{margin:0}
+.work-tool h3{font-size:15px}
+.work-tool select,.work-tool input[type=text]{min-height:44px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--paper);font-size:13px}
+.work-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.work-bar>.work-actions{margin-left:auto}
+.work-actions{display:flex;flex-wrap:wrap;gap:8px}
+.work-tool .primary-button,.work-tool .secondary-button{min-height:44px}
+.work-segment{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.work-segment button{min-height:44px;padding:8px 15px;border:0;background:var(--paper);color:var(--ink-soft);font-size:13px}
+.work-segment button+button{border-left:1px solid var(--line)}
+.work-segment button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent-dark);font-weight:760}
+.work-segment button:focus-visible{outline-offset:-3px}
+.work-period{display:flex;align-items:center;gap:2px}
+.work-period strong{min-width:132px;text-align:center;font-size:15px;font-variant-numeric:tabular-nums}
+.work-period button{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink-soft)}
+.work-period button:hover:not(:disabled){background:var(--hover)}
+.work-figures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--line)}
+.work-figures>div{padding:16px 18px;min-width:0}
+.work-figures>div+div{border-left:1px solid var(--line)}
+.work-figures dt{font-size:12px;color:var(--muted)}
+.work-figures dd{margin-top:5px;font-size:27px;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.work-figures dd small{font-size:13px}
+.work-figures .work-compare{margin-top:5px;font-size:12px;color:var(--muted)}
+.work-chart{--created:#c0702f;--completed:#535fd0}
+:host([data-theme="dark"]) .work-chart{--created:#c9803f;--completed:#7f89ee}
+.work-chart-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 18px;margin-bottom:14px}
+.work-legend{display:flex;gap:16px;font-size:12px;color:var(--ink-soft)}
+.work-legend span{display:flex;align-items:center;gap:6px}
+.work-legend i{width:10px;height:10px;border-radius:3px}
+.work-plot{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 8px}
+.work-scale{display:flex;flex-direction:column;justify-content:space-between;height:150px;font-size:11px;line-height:1;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.work-columns{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:150px;border-bottom:1px solid var(--muted);background:linear-gradient(var(--line),var(--line)) top/100% 1px no-repeat,linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat}
+.work-column{position:relative;display:flex;align-items:flex-end;justify-content:center;gap:2px;min-width:0}
+.work-column:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.work-column i{width:min(18px,36%);border-radius:4px 4px 0 0}
+.work-tip{display:none;position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);z-index:5;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--paper);box-shadow:0 8px 22px rgba(20,31,60,.16);font-size:12px;line-height:1.6;white-space:nowrap;pointer-events:none}
+.work-column:hover .work-tip{display:block}
+.work-column:first-child .work-tip{left:0;transform:none}
+.work-column:last-child .work-tip{left:auto;right:0;transform:none}
+.work-axis{grid-column:2;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin-top:6px;font-size:11px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}
+.work-axis span{white-space:nowrap}
+.work-tool details>summary{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;font-size:13px;color:var(--accent-dark);list-style:none}
+.work-tool details>summary::-webkit-details-marker{display:none}
+.work-tool details>summary:before{content:'';width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
+.work-tool details[open]>summary:before{transform:rotate(45deg)}
+.work-tool details>summary:focus-visible{outline:3px solid var(--origin-focus-ring);outline-offset:2px;border-radius:6px}
+.work-scroll{overflow-x:auto}
+.work-table{width:100%;border-collapse:collapse;font-size:13px}
+.work-table th,.work-table td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:left;font-weight:400;overflow-wrap:anywhere}
+.work-table thead th{color:var(--muted);font-size:12px;white-space:nowrap}
+.work-table .number,.work-table .fixed{white-space:nowrap}
+.work-table .number:last-child{padding-right:0}
+.work-table .number{text-align:right;font-variant-numeric:tabular-nums}
+.work-table .number.late{color:var(--red);font-weight:700}
+.work-lists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 34px}
+.work-lists ol{padding:0;list-style:none}
+.work-lists li{border-bottom:1px solid var(--line)}
+.work-lists li button{display:grid;gap:3px;width:100%;min-height:52px;padding:10px 0;border:0;background:transparent;color:var(--ink);text-align:left;font-size:13px;overflow-wrap:anywhere}
+.work-lists li button:hover strong{text-decoration:underline;text-underline-offset:3px}
+.work-lists li strong{font-weight:640}
+.work-lists li small,.work-note{font-size:12px;line-height:1.7;color:var(--muted)}
+.work-lists h3{margin-bottom:6px}
+.work-steps{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.work-steps+.work-steps{margin-top:14px;padding-top:26px;border-top:1px solid var(--line)}
+.work-file{display:inline-flex;align-items:center;gap:10px;position:relative}
+.work-file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.work-file:focus-within .primary-button,.work-file:focus-within .secondary-button{outline:3px solid var(--origin-focus-ring);outline-offset:3px}
+.work-file span{display:inline-flex;align-items:center}
+.work-message{padding:12px 14px;border-radius:10px;font-size:13px;line-height:1.7;background:var(--accent-bg);color:var(--ink)}
+.work-message.is-error{background:var(--red-bg);color:var(--red)}
+.work-message.is-warn{background:var(--warn-bg);color:var(--warn)}
+.work-mapping{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px 16px;padding:8px 0 4px}
+.work-mapping label,.work-values label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--ink-soft)}
+.work-mapping select{width:100%}
+.work-values{display:grid;gap:8px;max-width:680px;padding:8px 0 4px}
+.work-value{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:12px;font-size:13px}
+.work-value span{overflow-wrap:anywhere}
+.work-value em{margin-left:6px;font-style:normal;font-size:12px;color:var(--warn)}
+.work-value select{width:100%}
+.work-check{display:flex;align-items:center;gap:9px;min-height:44px;font-size:13px}
+.work-check input{width:19px;height:19px;accent-color:var(--accent)}
+.work-tool progress{width:100%;height:10px;accent-color:var(--accent)}
+.work-exports>div{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
+@container(max-width:720px){.work-figures{grid-template-columns:repeat(2,minmax(0,1fr))}.work-figures>div{padding:14px 12px}.work-figures>div:nth-child(3){border-left:0}.work-figures>div:nth-child(n+3){border-top:1px solid var(--line)}.work-figures dd{font-size:23px}.work-lists{grid-template-columns:minmax(0,1fr)}.work-bar>.work-actions{margin-left:0}}
+@container(max-width:460px){.work-axis span:nth-child(even):not(:only-child){visibility:hidden}.work-period{width:100%;justify-content:space-between}.work-actions,.work-actions>*{flex:1 1 auto}.work-actions .primary-button,.work-actions .secondary-button{justify-content:center}.work-file span{width:100%}}
+`;
+
+  function create({ mount, esc, icon, notify, refresh, dispatch, getSnapshot, getMemos, newId }) {
+    const view = { unit: 'month', offset: 0, assignee: '', dimension: 'byCategory', allRows: false, allCompleted: false, allOverdue: false };
+    const panels = {};
+    let source = null, job = null, message = null;
+
+    const button = (command, label, { value = '', kind = 'secondary-button', disabled = false, glyph = '' } = {}) =>
+      `<button type="button" class="${kind}" data-action="work-tool" data-id="${command}" data-value="${esc(value)}"${disabled ? ' disabled' : ''}>${glyph ? icon(glyph, 16) : ''}${esc(label)}</button>`;
+    const segment = (command, label, options, current) => `<div class="work-segment" role="group" aria-label="${label}">${Object.entries(options)
+      .map(([value, text]) => `<button type="button" data-action="work-tool" data-id="${command}" data-value="${value}" aria-pressed="${value === current}">${text}</button>`).join('')}</div>`;
+    const panel = (id, title, body, open = false) =>
+      `<details data-work-panel="${id}"${(panels[id] ?? open) ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
+    const notice = (text, tone = '') => `<p class="work-message ${tone}" role="${tone === 'is-error' ? 'alert' : 'status'}">${esc(text)}</p>`;
+
+    mount.addEventListener('toggle', event => {
+      const id = event.target.dataset?.workPanel;
+      if (id) panels[id] = event.target.open;
+    }, true);
+
+    // ---- 業務レポート ----
+    const currentReport = () => report.build(getSnapshot().tasks, { ...view, now: Date.now() });
+
+    function comparison(current, previous, format, isCurrent) {
+      if (previous === null) return '比較できる実績なし';
+      return `${isCurrent ? '前の期間の同時点' : '前の期間'} ${format(previous)}`;
+    }
+
+    function chart(data) {
+      const peak = Math.max(...data.buckets.flatMap(bucket => [bucket.created, bucket.completed]));
+      const top = Math.max(2, Math.ceil(peak / 2) * 2);
+      const height = count => `height:${count / top * 100}%`;
+      return `<section class="work-chart" aria-labelledby="workChartTitle"><div class="work-chart-head"><h3 id="workChartTitle">新規と完了の推移</h3>
+<div class="work-legend"><span><i style="background:var(--created)"></i>新規</span><span><i style="background:var(--completed)"></i>完了</span></div></div>
+<div class="work-plot" aria-hidden="true"><div class="work-scale"><span>${top}</span><span>${top / 2}</span><span>0</span></div>
+<div class="work-columns">${data.buckets.map(bucket => `<div class="work-column"><i style="background:var(--created);${height(bucket.created)}"></i><i style="background:var(--completed);${height(bucket.completed)}"></i><div class="work-tip"><strong>${bucket.title}</strong><br>新規 ${bucket.created}件<br>完了 ${bucket.completed}件</div></div>`).join('')}</div>
+<div class="work-axis">${data.buckets.map(bucket => `<span>${bucket.label}</span>`).join('')}</div></div>
+${panel('chart', '数値を表で見る', `<div class="work-scroll"><table class="work-table"><thead><tr><th scope="col">期間</th><th scope="col" class="number">新規</th><th scope="col" class="number">完了</th></tr></thead><tbody>${data.buckets.map(bucket => `<tr><th scope="row">${bucket.title}</th><td class="number">${bucket.created}</td><td class="number">${bucket.completed}</td></tr>`).join('')}</tbody></table></div>`)}</section>`;
+    }
+
+    function breakdownTable(data) {
+      const all = data[view.dimension], rows = view.allRows ? all : all.slice(0, LIST_LIMIT);
+      return `<section aria-labelledby="workBreakdownTitle"><div class="work-chart-head"><h3 id="workBreakdownTitle">内訳</h3>${segment('dimension', '内訳の分け方', DIMENSIONS, view.dimension)}</div>
+${rows.length ? `<div class="work-scroll"><table class="work-table"><thead><tr><th scope="col">${DIMENSIONS[view.dimension]}</th><th scope="col" class="number">新規</th><th scope="col" class="number">完了</th><th scope="col" class="number">現在の未完了</th><th scope="col" class="number">うち期限超過</th></tr></thead><tbody>${rows.map(row => `<tr><th scope="row">${esc(row.name)}</th><td class="number">${row.created}</td><td class="number">${row.completed}</td><td class="number">${row.open}</td><td class="number${row.overdue ? ' late' : ''}">${row.overdue}</td></tr>`).join('')}</tbody></table></div>` : '<p class="work-note">この期間に該当するタスクはありません。</p>'}
+${all.length > LIST_LIMIT ? button('more', view.allRows ? '一部だけ表示' : `残り${all.length - LIST_LIMIT}件を表示`, { value: 'allRows' }) : ''}</section>`;
+    }
+
+    function taskList(title, tasks, flag, detail, emptyText) {
+      const rows = view[flag] ? tasks : tasks.slice(0, LIST_LIMIT);
+      return `<section><h3>${title} <small class="work-note">${tasks.length}件</small></h3>${rows.length
+        ? `<ol>${rows.map(task => `<li><button type="button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}"><strong>${esc(task.title)}</strong><small>${esc(detail(task))}</small></button></li>`).join('')}</ol>`
+        : `<p class="work-note">${emptyText}</p>`}${tasks.length > LIST_LIMIT ? button('more', view[flag] ? '一部だけ表示' : `残り${tasks.length - LIST_LIMIT}件を表示`, { value: flag }) : ''}</section>`;
+    }
+    const day = value => { const d = new Date(value); return `${d.getMonth() + 1}/${d.getDate()}`; };
+
+    function reportMarkup() {
+      const snapshot = getSnapshot(), data = currentReport(), { period, previous } = data;
+      const people = [...new Set([...snapshot.assignees, ...snapshot.tasks.map(task => task.assignee)])].filter(Boolean);
+      const count = value => `${value}件`;
+      const figure = (label, value, note) => `<div><dt>${label}</dt><dd>${value}</dd><dd class="work-compare">${note}</dd></div>`;
+      return `<div class="work-tool"><h2>業務レポート</h2>
+<div class="work-bar">${segment('unit', '集計する期間', report.UNITS, view.unit)}
+<div class="work-period"><button type="button" data-action="work-tool" data-id="shift" data-value="-1" aria-label="前の期間">${icon('left', 18)}</button><strong aria-live="polite">${period.label}</strong><button type="button" data-action="work-tool" data-id="shift" data-value="1" aria-label="次の期間"${period.current ? ' disabled' : ''}>${icon('right', 18)}</button></div>
+<select id="workReportAssignee" data-work-change="assignee" aria-label="担当者"><option value="">担当者：全員</option>${people.map(name => `<option value="${esc(name)}"${name === view.assignee ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
+<div class="work-actions">${button('copy', '報告文をコピー', { kind: 'primary-button' })}${button('print', '印刷・PDF')}${button('report-csv', '明細をCSVで保存')}</div></div>
+<dl class="work-figures">
+${figure('完了', `${data.completed.length}<small>件</small>`, comparison(0, previous.completed.length, count, period.current))}
+${figure('新規', `${data.created.length}<small>件</small>`, comparison(0, previous.created.length, count, period.current))}
+${figure('期限内完了率', report.percent(data.onTimeRate), data.withDeadline ? `${data.onTime}/${data.withDeadline}件・${comparison(0, previous.onTimeRate, report.percent, period.current)}` : '期限のある完了なし')}
+${figure('完了までの日数（中央値）', report.dayText(data.medianDays), data.medianDays === null ? '計算できる完了なし' : comparison(0, previous.medianDays, report.dayText, period.current))}
+</dl>
+${chart(data)}${breakdownTable(data)}
+<div class="work-lists">${taskList('現在の期限超過', data.overdue, 'allOverdue', task => `期限 ${day(`${task.dueDate}T00:00`)}・${task.assignee || '担当未設定'}・${task.status}`, '期限を過ぎた未完了タスクはありません。')}
+${taskList('この期間に完了', data.completed, 'allCompleted', task => `${day(task.completedAt)} 完了・${task.assignee || '担当未設定'}・${task.category}`, 'この期間に完了したタスクはありません。')}</div>
+<p class="work-note">予約・アーカイブを含む登録済みタスクを集計しています。削除したタスクは含みません。${data.undatedCompleted ? `完了日の記録がない${data.undatedCompleted}件は、期間の実績に含めていません。` : ''}</p></div>`;
+    }
+
+    async function copyText(text) {
+      try { await navigator.clipboard.writeText(text); return true; } catch { /* 許可がない環境では下の方法を使う */ }
+      const area = document.createElement('textarea');
+      area.value = text; area.style.cssText = 'position:fixed;opacity:0';
+      document.body.append(area); area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    }
+
+    function printReport() {
+      const frame = document.createElement('iframe');
+      frame.title = '印刷用の業務レポート';
+      frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
+      document.body.append(frame);
+      const data = currentReport(), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
+      const target = frame.contentDocument;
+      target.open();
+      target.write(`<!doctype html><html lang="ja"><meta charset="utf-8"><title>業務レポート ${esc(data.period.label)}</title><style>@page{margin:16mm}body{font:10.5pt/1.6 "Yu Gothic",Meiryo,"Noto Sans JP",sans-serif;color:#111}h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}</style>
+<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || '業務管理ボード')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
+<h2>実績</h2>${table(['', '今回', data.period.current ? '前の期間の同時点' : '前の期間'], [
+        ['完了', `${data.completed.length}件`, `${data.previous.completed.length}件`], ['新規', `${data.created.length}件`, `${data.previous.created.length}件`],
+        ['期限内完了率', report.percent(data.onTimeRate), report.percent(data.previous.onTimeRate)], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(data.previous.medianDays)]])}
+<h2>${DIMENSIONS[view.dimension]}別</h2>${table([DIMENSIONS[view.dimension], '新規', '完了', '現在の未完了', 'うち期限超過'], data[view.dimension].map(row => [row.name, row.created, row.completed, row.open, row.overdue]))}
+<h2>完了した業務（${data.completed.length}件）</h2>${table(['完了日', '件名', '分類', '担当者'], data.completed.map(task => [day(task.completedAt), task.title, task.category, task.assignee]))}
+<h2>現在の期限超過（${data.overdue.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]))}</html>`);
+      target.close();
+      const cleanup = () => frame.remove();
+      frame.contentWindow.addEventListener('afterprint', () => setTimeout(cleanup, 0), { once: true });
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    }
+
+    // ---- 書き出し ----
+    function download(name, text) {
+      const d = new Date(), pad = value => String(value).padStart(2, '0');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+      link.download = `業務管理ボード_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.csv`;
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      notify(`${name}をCSVで保存しました。`);
+    }
+    const EXPORTS = Object.freeze({
+      tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: csv.exportTasks },
+      schedules: { label: '予定', items: () => getSnapshot().schedules, write: csv.exportSchedules },
+      memos: { label: '業務メモ', items: getMemos, write: csv.exportMemos },
+      knowledge: { label: 'ナレッジ', items: () => getSnapshot().knowledge, write: csv.exportKnowledge }
+    });
+
+    // ---- 取り込み ----
+    const canImport = () => root.WorkBoardSession?.current?.()?.role !== 'viewer';
+    function currentPlan() {
+      const snapshot = getSnapshot();
+      return csv.plan({
+        ...source, existing: snapshot.tasks,
+        board: { statuses: snapshot.statuses, categories: snapshot.categories, assignees: snapshot.assignees, currentUser: snapshot.currentUser }
+      });
+    }
+
+    async function readFile(file) {
+      source = null; job = null; message = null;
+      Object.keys(panels).filter(id => id.startsWith('import-')).forEach(id => { delete panels[id]; });
+      try {
+        if (file.size > csv.LIMITS.bytes) throw new Error('too-large');
+        const rows = csv.parse(csv.decode(await file.arrayBuffer()));
+        if (rows.length < 2) throw new Error('empty');
+        if (rows.length - 1 > csv.LIMITS.rows) throw new Error('too-many');
+        source = { name: file.name, rows, mapping: csv.guessMapping(rows[0]), choices: {}, includeCompleted: true, skipDuplicates: true };
+      } catch (error) {
+        const reasons = {
+          'too-large': 'ファイルが5MBを超えています。分けて保存し直してください。',
+          'too-many': `1回に取り込めるのは${csv.LIMITS.rows}行までです。分けて保存し直してください。`,
+          empty: '見出しの行と、1行以上のデータが必要です。',
+          'unclosed-quote': 'CSVの引用符が閉じていないため、読み込めませんでした。書き出し元で保存し直してください。'
+        };
+        message = { text: reasons[error.message] || 'ファイルを読み込めませんでした。CSV形式で保存されているか確認してください。', tone: 'is-error' };
+      }
+      refresh();
+    }
+
+    async function runImport() {
+      if (job?.running) return;
+      if (!job) {
+        const items = currentPlan().tasks.map(({ line, completed, ...task }) => ({ ...task, id: newId() }));
+        if (!items.length) return;
+        const snapshot = getSnapshot();
+        job = { items, done: 0, owner: { ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }, error: '' };
+      }
+      job.running = true; job.error = ''; refresh();
+      while (job.done < job.items.length) {
+        const items = job.items.slice(job.done, job.done + CHUNK);
+        let result;
+        try { result = await dispatch({ type: 'task.import', items, ...job.owner }); }
+        catch { result = { ok: false }; }
+        if (!result?.ok) { job.error = ERRORS[result?.error] || '保存できなかったため、中断しました。'; break; }
+        job.done += items.length;
+        refresh();
+      }
+      job.running = false;
+      if (!job.error) source = null;
+      refresh();
+      mount.querySelector('#workImportResult')?.focus({ preventScroll: true });
+    }
+
+    async function undoImport() {
+      if (!job || job.running || !root.confirm(`取り込んだ${job.done}件を取り消しますか？\n取り込み後に変更されたタスクは残します。`)) return;
+      job.running = true; refresh();
+      const ids = job.items.slice(0, job.done).map(item => item.id);
+      let removed = 0, kept = 0, failed = '';
+      for (let index = 0; index < ids.length; index += CHUNK) {
+        let result;
+        try { result = await dispatch({ type: 'task.import-undo', ids: ids.slice(index, index + CHUNK), ...job.owner }); }
+        catch { result = { ok: false }; }
+        if (!result?.ok) { failed = ERRORS[result?.error] || '取り消しを完了できませんでした。'; break; }
+        removed += result.removed; kept += result.kept;
+      }
+      if (failed) { job.running = false; job.error = `${failed} ${removed}件は取り消し済みです。もう一度お試しください。`; }
+      else { job = null; source = null; message = { text: `${removed}件の取り込みを取り消しました。${kept ? `取り込み後に変更された${kept}件は残しました。` : ''}`, tone: '' }; }
+      refresh();
+    }
+
+    function mappingMarkup() {
+      const headers = source.rows[0];
+      return `<div class="work-mapping">${csv.FIELDS.map(field => `<label>${field.label}${field.key === 'title' ? '（必須）' : ''}<select id="workMap-${field.key}" data-work-change="mapping" data-field="${field.key}"><option value="-1">取り込まない</option>${headers.map((header, index) => `<option value="${index}"${source.mapping[field.key] === index ? ' selected' : ''}>${esc(header || `${index + 1}列目`)}</option>`).join('')}</select></label>`).join('')}</div>`;
+    }
+    function valuesMarkup(plan) {
+      const snapshot = getSnapshot();
+      const options = { status: snapshot.statuses, assignee: snapshot.assignees, category: snapshot.categories, priority: csv.PRIORITIES };
+      return Object.entries(VALUE_FIELDS).filter(([field]) => plan.values[field]?.length).map(([field, label]) => {
+        const list = plan.values[field], unmatched = list.filter(item => !item.matched).length;
+        return panel(`import-${field}`, `${label}の割り当て${unmatched ? `（要確認 ${unmatched}件）` : '（確認済み）'}`, `<div class="work-values">${list.map((item, index) => `<div class="work-value"><span>${esc(item.value)} <small class="work-note">${item.count}件</small>${item.matched ? '' : '<em>要確認</em>'}</span><select id="workValue-${field}-${index}" aria-label="${esc(`${label}「${item.value}」の割り当て先`)}" data-work-change="value" data-field="${field}" data-source="${esc(item.value)}">${options[field].map(option => `<option${option === item.target ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></div>`).join('')}</div>`, unmatched > 0);
+      }).join('');
+    }
+
+    function previewMarkup() {
+      const plan = currentPlan(), mapped = csv.FIELDS.filter(field => source.mapping[field.key] >= 0).length;
+      const warnings = [];
+      if (plan.unreadableDates) warnings.push(`読み取れない日付が${plan.unreadableDates}か所あります。空欄にし、元の値を説明へ残します。`);
+      if (plan.shortened) warnings.push(`${csv.LIMITS.title}文字を超える件名が${plan.shortened}件あります。全文を説明へ残します。`);
+      return `<div class="work-steps"><div class="work-bar"><strong>${esc(source.name)}</strong><span class="work-note">${source.rows.length - 1}行</span>${button('reset', '別のファイルを選ぶ')}</div>
+${plan.error ? notice('件名にあたる列が分かりませんでした。下の「列の対応」で選んでください。', 'is-error') : ''}
+${panel('import-mapping', `列の対応（${mapped}列を使用）`, mappingMarkup(), Boolean(plan.error))}
+${plan.error ? '' : `${valuesMarkup(plan)}
+<div><label class="work-check"><input type="checkbox" id="workIncludeCompleted" data-work-change="includeCompleted"${source.includeCompleted ? ' checked' : ''}>完了済みのタスクも取り込む</label>
+<label class="work-check"><input type="checkbox" id="workSkipDuplicates" data-work-change="skipDuplicates"${source.skipDuplicates ? ' checked' : ''}>同じ件名と期限のタスクがある行は飛ばす</label></div>
+${warnings.map(text => notice(text, 'is-warn')).join('')}
+${plan.tasks.length ? `<section><h3>取り込む内容の先頭${Math.min(PREVIEW_ROWS, plan.tasks.length)}件</h3><div class="work-scroll"><table class="work-table"><thead><tr><th scope="col">件名</th><th scope="col">状態</th><th scope="col">担当者</th><th scope="col">分類</th><th scope="col">期限</th></tr></thead><tbody>${plan.tasks.slice(0, PREVIEW_ROWS).map(task => `<tr><th scope="row">${esc(task.title)}</th><td class="fixed">${esc(task.status)}</td><td>${esc(task.assignee)}</td><td>${esc(task.category)}</td><td class="fixed">${task.dueDate || 'なし'}</td></tr>`).join('')}</tbody></table></div></section>` : notice('取り込めるタスクがありません。', 'is-warn')}
+${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.length}件）`, `<div class="work-scroll"><table class="work-table"><thead><tr><th scope="col">行</th><th scope="col">件名</th><th scope="col">理由</th></tr></thead><tbody>${plan.skipped.map(item => `<tr><td>${item.line}</td><th scope="row">${esc(item.title)}</th><td>${esc(item.reason)}</td></tr>`).join('')}</tbody></table></div>`) : ''}
+<div class="work-actions">${button('import', `${plan.tasks.length}件を取り込む`, { kind: 'primary-button', disabled: !plan.tasks.length })}</div>`}</div>`;
+    }
+
+    function jobMarkup() {
+      const total = job.items.length;
+      if (job.running) return `<div class="work-steps"><p role="status">${job.done} / ${total}件を保存しました。この画面を開いたままお待ちください。</p><progress max="${total}" value="${job.done}" aria-label="取り込みの進み具合"></progress></div>`;
+      const failed = Boolean(job.error);
+      return `<div class="work-steps" id="workImportResult" tabindex="-1">${failed ? notice(`${job.error} ${total}件のうち${job.done}件は保存済みです。`, 'is-error') : notice(`${job.done}件を取り込みました。`)}
+<div class="work-actions">${job.done < total ? button('import', `残り${total - job.done}件を続ける`, { kind: 'primary-button' }) : ''}${job.done ? button('undo', '取り込みを取り消す') : ''}${button('reset', '別のファイルを取り込む')}</div>
+<p class="work-note">取り消しは、この画面を閉じるか読み込み直すまで行えます。</p></div>`;
+    }
+
+    function transferMarkup() {
+      const picker = `<div><label class="work-file"><span class="primary-button">CSVファイルを選ぶ</span><input type="file" id="workImportFile" data-work-change="file" accept=".csv,.tsv,.txt,text/csv" aria-label="取り込むCSVファイルを選ぶ"></label></div>`;
+      const importer = !canImport() ? '<p class="work-note">取り込みは、編集の権限がある人だけが使えます。</p>'
+        : `${message ? notice(message.text, message.tone) : ''}${job ? jobMarkup() : source ? previewMarkup() : picker}`;
+      return `<div class="work-tool"><section class="work-steps"><div><h2>タスクの取り込み</h2><p class="work-note">Backlog、Jooto、Trello、Asana、Excelなどで保存したCSVを読み込みます。内容を確認するまで保存されません。</p></div>${importer}</section>
+<section class="work-steps"><div><h2>データの書き出し</h2><p class="work-note">Excelで開けるCSVで保存します。コメント、変更履歴、個人のToDoと付箋は含みません。</p></div>
+<div class="work-exports">${Object.entries(EXPORTS).map(([key, item]) => { const count = item.items().length; return `<div><span>${item.label} <small class="work-note">${count}件</small></span>${button('export', 'CSVで保存', { value: key, disabled: !count })}</div>`; }).join('')}</div></section></div>`;
+    }
+
+    async function action(element) {
+      const { id, value } = element.dataset;
+      if (id === 'unit') Object.assign(view, { unit: value, offset: 0 });
+      else if (id === 'shift') view.offset = Math.min(0, view.offset + Number(value));
+      else if (id === 'dimension') Object.assign(view, { dimension: value, allRows: false });
+      else if (id === 'more') view[value] = !view[value];
+      else if (id === 'copy') { notify(await copyText(report.toText(currentReport())) ? '報告文をコピーしました。貼り付けて編集できます。' : 'コピーできませんでした。ブラウザの設定を確認してください。'); return; }
+      else if (id === 'print') { printReport(); return; }
+      else if (id === 'report-csv') {
+        const data = currentReport();
+        const tasks = [...new Set([...data.created, ...data.completed])];
+        if (tasks.length) download(`業務レポート_${data.period.label}`.replace(/[\\/:*?"<>|]/g, '-'), csv.exportTasks(tasks)); else notify('この期間に該当するタスクはありません。');
+        return;
+      }
+      else if (id === 'export') { const item = EXPORTS[value]; download(item.label, item.write(item.items())); return; }
+      else if (id === 'import') { await runImport(); return; }
+      else if (id === 'undo') { await undoImport(); return; }
+      else if (id === 'reset') { source = null; job = null; message = null; }
+      refresh();
+    }
+
+    // 選択欄とファイル選択の変更。自分の部品でなければ false を返す。
+    function change(element) {
+      const kind = element.dataset?.workChange;
+      if (!kind) return false;
+      if (kind === 'file') { if (element.files?.[0]) void readFile(element.files[0]); return true; }
+      if (kind === 'assignee') view.assignee = element.value;
+      else if (kind === 'mapping') { source.mapping = { ...source.mapping, [element.dataset.field]: Number(element.value) }; source.choices = {}; }
+      else if (kind === 'value') source.choices = { ...source.choices, [element.dataset.field]: { ...source.choices[element.dataset.field], [element.dataset.source]: element.value } };
+      else source[kind] = element.checked;
+      refresh();
+      return true;
+    }
+
+    return Object.freeze({ reportMarkup, transferMarkup, action, change });
+  }
+
+  root.WorkBoardOriginWorkTools = Object.freeze({ css, create });
+})(window);

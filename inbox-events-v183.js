@@ -114,6 +114,8 @@
       if(!next||typeof next!=='object')continue;
       const before=previous[id]||null,actor=String(next.updatedBy||next.createdBy||'');
       if(!before){
+        // ファイルから取り込んだタスクは、件数分の通知で受信箱を埋めないよう知らせない。
+        if(next.importedAs===id)continue;
         const assignee=String(next.assignee||'');
         if(assignee&&assignee!==actor)jobs.push(deliver(assignee,eventId('assign',id,next.revision||next.createdAt),{taskId:id,type:'assign',title:'担当になりました',body:next.title||'',actor,createdAt:Number(next.updatedAt||next.createdAt||Date.now())}));
         continue;
