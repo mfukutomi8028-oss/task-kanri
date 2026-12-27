@@ -87,6 +87,7 @@
       <strong>業務管理ボード</strong>
       <p id="wbBootMessage">前回の画面を準備しています…</p>
       <button id="wbBootRetry" type="button" hidden>再読み込み</button>
+      <button id="wbBootFallback" type="button" hidden>予備の画面で開く</button>
     </div>
   </div>
   <div class="app-shell">
@@ -358,14 +359,6 @@
         <label>終了日時 <span class="required">必須</span>
           <input id="scheduleEnd" required type="datetime-local" />
         </label>
-
-        <div class="wide j565-schedule-duration" role="group" aria-label="予定の所要時間">
-          <span>所要時間</span>
-          <button type="button" data-j565-schedule-minutes="30" aria-pressed="false">30分</button>
-          <button type="button" data-j565-schedule-minutes="60" aria-pressed="false">1時間</button>
-          <button type="button" data-j565-schedule-minutes="90" aria-pressed="false">1.5時間</button>
-          <button type="button" data-j565-schedule-minutes="120" aria-pressed="false">2時間</button>
-        </div>
 
         <label>担当者
           <select id="scheduleAssignee"></select>

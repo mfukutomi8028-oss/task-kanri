@@ -240,7 +240,7 @@
       "label": "Modern UI のPCドック・モバイルナビ・画面切替",
       "risk": "medium",
       "consolidation": "hold",
-      "reason": "Ver.373 origin.独立Shadow DOM Modern画面へ切替。外側の表示CSSは既存modern-display-v356.cssに統合し不要ファイルは退役。既存WorkBoardPaletteBridge/WorkBoardPaletteMemoBridgeV369が唯一の業務データ・書込正本。予定は既存openScheduleDialogを呼び出し、繰り返し・関連・競合制御を共用。Classic/Palette/Journalは変更せず、旧Modern外観の最終整理は安定確認後に行う。",
+      "reason": "Ver.373 origin.独立Shadow DOM Modern画面へ切替。外側の表示CSSは既存modern-display-v356.cssに統合し不要ファイルは退役。既存WorkBoardPaletteBridge/WorkBoardPaletteMemoBridgeV369が唯一の業務データ・書込正本。予定は既存openScheduleDialogを呼び出し、繰り返し・関連・競合制御を共用。Originを読み込めないときだけ、Classicを予備の画面として使う。",
       "assets": [
         "modern-display-v356.css",
         "modern-display-v356.js",
@@ -260,17 +260,6 @@
       "assets": [
         "note-text-format-v671.js",
         "origin-note-editor-v671.js"
-      ]
-    },
-    {
-      "id": "journal-display",
-      "label": "JOURNAL手帳型のLinen/Margin表示",
-      "risk": "medium",
-      "consolidation": "hold",
-      "reason": "既存modern-display-v356.jsが唯一の画面切替正本。journal-display-v367.jsは手帳UIの導線・デザイン切替だけを担当し、app.js等のcanonical処理へイベントを委譲。既存DB/Firebase購読・保存処理を重複実装しない。Linenは見開き、Marginはルーズリーフと付箋配置。JOURNAL以外へCSSを漏出させない。 Ver.374ではJOURNALの実DOMを手帳の見開き・索引・台帳へ移動し、表示モード変更時に元の構造へ復元。既存の保存処理と他表示モードは維持。",
-      "assets": [
-        "journal-display-v367.css",
-        "journal-display-v367.js"
       ]
     }
   ],

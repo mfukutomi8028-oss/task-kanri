@@ -15,6 +15,7 @@ async function boot(page, suffix) {
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.addInitScript(({ roomId }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', roomId);
     const original = EventTarget.prototype.addEventListener;

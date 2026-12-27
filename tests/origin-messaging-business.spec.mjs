@@ -155,11 +155,9 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await dialog.locator('.om-shared-list').getByRole('button',{name:'Synthetic task from a message',exact:true}).click({timeout:5000});
   await expect(dialog.locator('.om-message.om-highlight')).toBeFocused();
   await expect(dialog).toHaveAttribute('open','');
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('journal'));
-  await expect(page.locator('html')).toHaveAttribute('data-wb-display','journal');
-  await expect(dialog).not.toHaveAttribute('open','');
   await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
   await expect(page.locator('html')).toHaveAttribute('data-wb-display','classic');
+  await expect(dialog).not.toHaveAttribute('open','');
   await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('modern'));
   await expect(trigger).toBeVisible();
   await expect(dialog).not.toHaveAttribute('open','');

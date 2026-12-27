@@ -7,6 +7,7 @@ const LEGACY = 'list-sort-v131.js';
 async function installLocalState(page, { baseSort = '' } = {}) {
   await page.addInitScript(({ room, baseSortValue }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-room-name:${room}`, '一覧ソート境界テスト');

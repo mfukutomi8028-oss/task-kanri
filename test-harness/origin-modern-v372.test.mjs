@@ -10,7 +10,7 @@ test('origin independent Modern reads the canonical data owner', () => {
   assert.match(source,/WorkBoardPaletteBridge/);
   assert.match(source,/WorkBoardPaletteMemoBridgeV369/);
   assert.match(source,/workboard:canonical-bridge-ready/);
-  assert.match(source,/originDisplaySelect/);
+  assert.doesNotMatch(source,/originDisplaySelect/);
   assert.match(source,/WorkBoardPaletteMemoBridgeV369\?\.readSnapshot/);
   assert.doesNotMatch(source,/localStorage\.setItem/);
   assert.match(css,/data-modern-origin-ready/);

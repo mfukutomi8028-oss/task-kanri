@@ -8,6 +8,7 @@ async function installProductionSafetyBoundary(page) {
     try {
       if (!sessionStorage.getItem('sidebar-js-test-seeded')) {
         localStorage.clear();
+        localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
         localStorage.setItem('systemTaskUser', '福冨');
         localStorage.setItem('systemTaskRoomId', room);
         sessionStorage.setItem('sidebar-js-test-seeded', '1');

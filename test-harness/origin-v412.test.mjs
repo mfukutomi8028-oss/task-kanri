@@ -3,12 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const origin=readFileSync('origin-modern-v372.js','utf8');
-const selector=readFileSync('modern-display-v356.js','utf8');
 const memo=readFileSync('work-features-v167.js','utf8');
 
-test('Origin is the display name while the stored modern mode remains compatible',()=>{
- assert.match(selector,/\['modern', 'Origin'/);
- assert.match(origin,/<option value=\\\"modern\\\">Origin<\/option>/);
+test('Origin has the account entry and no user switcher',()=>{
  assert.match(origin,/id=\\"originAccount\\"/);
  assert.doesNotMatch(origin,/selectUser/);
 });

@@ -35,6 +35,7 @@ async function configurePage(page, initialTasks) {
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.addInitScript(({ project, room, host, port, tasks }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '森井']));

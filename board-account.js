@@ -1,5 +1,5 @@
 // アカウント情報、メンバー管理、ボードの切り替え、ログアウトの画面。
-// Classic と JOURNAL は利用者カードのボタンから、Origin は設定パネルから開く。
+// 通常の画面（Origin）は設定パネルから、予備の画面は利用者カードのボタンから開く。
 // 権限の正本は Rules で、ここでは管理者に操作の入口を見せるかどうかだけを決める。
 (function installBoardAccount(root) {
   'use strict';

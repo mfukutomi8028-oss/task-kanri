@@ -13,6 +13,7 @@ async function boot(page, user) {
   const productionRequests = [];
   await page.addInitScript(({ project, room, host, port, name }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', name);
     localStorage.setItem('systemTaskRoomId', room);
     window.WORK_BOARD_TEST = Object.freeze({ emulator: true, host, port });

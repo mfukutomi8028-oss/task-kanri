@@ -392,8 +392,8 @@ test('CI keeps Protocol mandatory, selects impacted suites, and protects nightly
   assert.match(protocol, /run: \.\/release-check\.ps1/);
   assert.doesNotMatch(protocol, /Install Chromium|Setup Java for Firebase RTDB Emulator/);
 
-  // Full mode runs four isolated browser shards and JOURNAL-only mode uses
-  // two. Other impacted specs use one shard; empty targets must fail closed.
+  // Full mode runs four isolated browser shards.
+  // Other impacted specs use one shard; empty targets must fail closed.
   assert.match(browser, /needs: scope/);
   assert.match(browser, /if: \$\{\{ needs\.scope\.outputs\.browser == 'true' \}\}/);
   assert.match(browser, /fail-fast: false/);

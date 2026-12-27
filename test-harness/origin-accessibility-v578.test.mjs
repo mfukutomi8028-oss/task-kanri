@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const source = readFileSync('origin-modern-v372.js', 'utf8');
 
-// Extract only the theme token; this stays independent of Classic and JOURNAL.
+// Extract only the theme token; this stays independent of the fallback display.
 const token = (name) => {
   const match = source.match(new RegExp('\\-\\-' + name + ':(#[0-9a-f]{6}|#[0-9a-f]{3})(?![0-9a-f])', 'i'));
   assert.ok(match, 'Missing Origin color token: ' + name);

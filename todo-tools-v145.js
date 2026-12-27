@@ -204,8 +204,7 @@
     if (clear) clear.hidden = !query;
   }
 
-  // JOURNAL header uses the existing ToDo filter state; no second search owner.
-  // It can restore this query after leaving JOURNAL, even when ToDo is hidden.
+  // 検索語の持ち主はここだけ。app.js は再描画のときにこの窓口から読み書きする。
   window.WorkBoardTodoSearchBridgeV393 = Object.freeze({
     getQuery: () => query,
     setQuery: value => {

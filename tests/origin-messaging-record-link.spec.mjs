@@ -25,13 +25,13 @@ async function boot(page,{user='Synthetic Startup',reload=false,width=1366,heigh
       localStorage.setItem('systemTaskRoomId',room);
       // Every tab starts in the default display, so the synthetic backend is
       // installed before Origin captures the board bridge.
-      for(const k of Object.keys(localStorage))if(k.startsWith('workBoardDisplayV356:'))localStorage.removeItem(k);
+      localStorage.setItem('workBoardFallbackDisplay','classic');
     },{room,user,endpoint,recordLinks});
     await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
   }else{
     // Start the reload in the default display so the synthetic backend is
     // installed before Origin captures the board bridge (normal launch order).
-    await page.evaluate(()=>{const key=window.WorkBoardStartup?.storageKey?.();if(key)localStorage.removeItem(key);for(const k of Object.keys(localStorage))if(k.startsWith('workBoardDisplayV356:'))localStorage.removeItem(k);});
+    await page.evaluate(()=>localStorage.setItem('workBoardFallbackDisplay','classic'));
     await page.reload({waitUntil:'domcontentloaded'});
   }
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});

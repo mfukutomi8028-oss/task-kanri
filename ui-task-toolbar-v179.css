@@ -1,7 +1,6 @@
 /* Ver.566: Classic task toolbar after the removed unsorted quick-add.
  * Scope the geometry strictly to task-mode. Other screens (Today, ToDo,
  * Schedule and modal surfaces) retain their existing CSS owners and visuals.
- * JOURNAL hides its legacy console and uses its own layout navigation.
  */
 html body.task-mode .app-shell .main > .toolbar,
 html body.task-mode .app-shell.detail-open .main > .toolbar,

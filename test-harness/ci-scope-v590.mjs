@@ -12,7 +12,6 @@ const TODO = ['tests/mobile-regression-v187.spec.mjs', 'tests/todo-history-bound
 const SCHEDULE = ['tests/mobile-schedule-label-v203.spec.mjs', 'tests/mobile-regression-v187.spec.mjs'];
 const THEME = ['tests/classic-dark-themes-v330.spec.mjs', 'tests/classic-color-theme-v329.spec.mjs'];
 const ORIGIN = ['tests/origin-modern-v372.spec.mjs'];
-const JOURNAL = ['tests/journal-display-v367.spec.mjs'];
 
 function isFullInfrastructure(file) {
   return file.startsWith('.github/workflows/')
@@ -66,7 +65,7 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
     // Retired Palette test names must never be scheduled after deletion.
     // Their removal triggers the supported displays' regression suites.
     if (/^tests\/(?:palette-display-v358|palette-next-v369|startup-palette-lazy-v456)\.spec\.mjs$/.test(file)) {
-      add(...ORIGIN,...JOURNAL); continue;
+      add(...ORIGIN); continue;
     }
     if (file.startsWith('tests/') && file.endsWith('.spec.mjs')) {
       add(file); continue;
@@ -75,10 +74,7 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
       add(...ORIGIN); continue;
     }
     if (/^palette-/.test(file) || file.startsWith('ui-palette-')) {
-      add(...ORIGIN,...JOURNAL); continue;
-    }
-    if (/^journal-/.test(file) || file.startsWith('ui-journal-')) {
-      add(...JOURNAL); continue;
+      add(...ORIGIN); continue;
     }
     if (/^(ui-todo-|todo-ui-|todo-controls-|todo-tools-|todo-preview-|todo-history-)/.test(file)) {
       add(...TODO);
@@ -124,15 +120,8 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
   }
   const runBrowser = fullBrowser || targets.size > 0;
   const sortedTargets = [...targets].sort();
-  // JOURNAL's ~90 independent Playwright scenarios live in one spec file.
-  // With fullyParallel:false, regular file-level sharding cannot split them.
-  // Isolated JOURNAL PRs use two test-level shards; full suites use four
-  // disjoint test-level shards so a large JOURNAL spec cannot monopolize a
-  // single runner. Playwright CI keeps workers=1 and unchanged retries.
-  // Every test still runs with unchanged retries and failure thresholds.
-  const journalParallel = !fullBrowser && sortedTargets.length === 1
-    && sortedTargets[0] === JOURNAL[0];
-  const shards = fullBrowser ? [1, 2, 3, 4] : journalParallel ? [1, 2] : runBrowser ? [1] : [];
+  // 全体実行は、件数の多いspecが1台を占有しないようテスト単位で4つに分ける。
+  const shards = fullBrowser ? [1, 2, 3, 4] : runBrowser ? [1] : [];
   return Object.freeze({
     mode: fullBrowser ? 'full' : runBrowser ? 'targeted' : 'protocol-only',
     browser: runBrowser,
@@ -140,7 +129,6 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
     authorization,
     messaging,
     fullBrowser,
-    journalParallel,
     shardCount: shards.length,
     shards,
     targets: fullBrowser ? '' : sortedTargets.join(' ')
@@ -159,7 +147,6 @@ function main() {
     authorization: String(result.authorization),
     messaging: String(result.messaging),
     full_browser: String(result.fullBrowser),
-    journal_parallel: String(result.journalParallel),
     shard_count: String(result.shardCount),
     shards: JSON.stringify(result.shards),
     targets: result.targets

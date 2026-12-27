@@ -12,6 +12,7 @@ async function boot(page,width){
     Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null;},set(){}});
     if(sessionStorage.getItem('v332-fixture')!=='1'){
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser','DarkQA');
       localStorage.setItem('systemTaskRoomId',room);
       sessionStorage.setItem('v332-fixture','1');
@@ -189,6 +190,7 @@ for(const width of [1366,390]){
       Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null;},set(){}});
       if(sessionStorage.getItem('v333-real-dark-fixture')==='1')return;
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser','DarkQA');
       localStorage.setItem('systemTaskRoomId',room);
       localStorage.setItem('system-task-users:'+room,JSON.stringify(['DarkQA']));

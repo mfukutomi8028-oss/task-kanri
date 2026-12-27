@@ -23,6 +23,7 @@ async function boot(page, width) {
     const seeded = 'test-inbox-v371-seeded';
     if (localStorage.getItem(seeded)) return;
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     const now = Date.now();
     localStorage.setItem('systemTaskUser', user);
     localStorage.setItem('systemTaskRoomId', room);

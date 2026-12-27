@@ -10,6 +10,7 @@ async function boot(page, suffix, { baseSort = 'updated' } = {}) {
     const seedMarker = `v340-list-column-seeded:${room}`;
     if (sessionStorage.getItem(seedMarker) !== '1') {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser', '福冨');
       localStorage.setItem('systemTaskRoomId', room);
       localStorage.setItem(`system-task-room-name:${room}`, '一覧列ソートlistener製品回帰');

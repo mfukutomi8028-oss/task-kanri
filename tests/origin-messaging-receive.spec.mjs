@@ -14,7 +14,7 @@ test('restored device receives unread messages before its first dialog open',asy
   localStorage.setItem('systemTaskUser','Synthetic Receiver');
   localStorage.setItem('systemTaskRoomId',room);
   localStorage.setItem('system-task-users:'+room,JSON.stringify(['Synthetic Receiver','Synthetic Peer']));
-  for(const key of Object.keys(localStorage))if(key.startsWith('workBoardDisplayV356:'))localStorage.removeItem(key);
+  localStorage.setItem('workBoardFallbackDisplay','classic');
  },{endpoint,room});
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});

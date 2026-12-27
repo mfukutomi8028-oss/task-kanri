@@ -5,6 +5,7 @@ const ROOM = 'test-icon-observer-boundary-v269';
 async function installAudit(page, { delayFirstScript = false } = {}) {
   await page.addInitScript(room => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', '福冨');
 

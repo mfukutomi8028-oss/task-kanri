@@ -49,6 +49,7 @@ async function installEmulatorBoundary(page, user = '福冨', initialTasks = [])
   await page.addInitScript(({ project, room, host, port, userName, tasks }) => {
     try {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser', userName);
       localStorage.setItem('systemTaskRoomId', room);
       localStorage.setItem(`system-task-tasks:${room}`, JSON.stringify(Array.isArray(tasks) ? tasks : []));

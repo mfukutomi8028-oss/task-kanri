@@ -5,6 +5,7 @@ const ROOM = 'test-first-paint-version-handoff-v277';
 async function installAudit(page) {
   await page.addInitScript(room => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', '福冨');
 

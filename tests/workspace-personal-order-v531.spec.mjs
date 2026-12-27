@@ -16,6 +16,7 @@ async function boot(page, room, { historical = [], memos = null } = {}) {
   await page.addInitScript(({ room, historical, memos }) => {
     if (!sessionStorage.getItem('wb-v531-fixture-ready')) {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser', '福冨');
       localStorage.setItem('systemTaskRoomId', room);
       localStorage.setItem('system-task-users:' + room, JSON.stringify(['福冨', '森井']));
@@ -510,7 +511,7 @@ for (const width of [320, 390]) {
       nav.click();
     });
     await expect(page.locator('#todoView .todo-page')).toHaveCount(0);
-    // The shared JOURNAL search bridge can change while Classic is hidden;
+    // The shared search bridge can change while Classic is hidden;
     // returning to Classic must restore its own last search.
     await page.evaluate(() => window.WorkBoardTodoSearchBridgeV393.setQuery('別の検索'));
     await page.evaluate(() => {

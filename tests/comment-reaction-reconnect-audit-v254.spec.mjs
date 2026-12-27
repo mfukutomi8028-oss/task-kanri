@@ -30,6 +30,7 @@ async function clickCurrent(page, selector) {
 async function boot(page, task) {
   await page.addInitScript(({ room, taskRecordValue }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '森井']));

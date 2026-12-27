@@ -13,6 +13,9 @@ export default defineConfig({
     : 'list',
   use: {
     baseURL: 'http://127.0.0.1:4173',
+    // 保存と通知を受け持つ従来の画面（予備の画面）の検証を残すため、試験は予備の画面から始める。
+    // Originの試験は `data-wb-display-choice="modern"` で通常の画面へ移る。通常の初期表示は startup-direct-mode で確認する。
+    storageState: { cookies: [], origins: [{ origin: 'http://127.0.0.1:4173', localStorage: [{ name: 'workBoardFallbackDisplay', value: 'classic' }] }] },
     browserName: 'chromium',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

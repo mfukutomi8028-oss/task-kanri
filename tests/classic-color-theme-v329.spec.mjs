@@ -11,6 +11,7 @@ async function boot(page, width) {
     Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null;},set(){}});
     if (!sessionStorage.getItem('color-theme-fixture')) {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser','ThemeTester');
       localStorage.setItem('systemTaskRoomId',room);
       sessionStorage.setItem('color-theme-fixture','1');
