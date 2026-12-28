@@ -25,7 +25,8 @@
   }
   // 移せない理由。添付はサーバーが場所ごとに預かっているため、ここからは移せない。
   function blockOf(bundle, projectId) {
-    const own = belongings(bundle, projectId), files = own.files.filter(key => own.tasks.has(key.slice(2)) || own.documents.includes(key.slice(2)));
+    const own = belongings(bundle, projectId), thrown = new Set(Object.values(clean(bundle.trash?.index)).map(item => item.ref));
+    const files = own.files.filter(key => own.tasks.has(key.slice(2)) || own.documents.includes(key.slice(2)) || thrown.has(key.slice(2)));
     if (!bundle.shared?.projects?.[projectId]) return { error: 'not-found' };
     if (files.length) return { error: 'has-files', count: files.length };
     if (list(bundle.forms).some(form => form.project === projectId)) return { error: 'has-form' };
@@ -88,6 +89,7 @@
       for (const part of ['history', 'text']) for (const [revision, value] of Object.entries(bundle.documents[part]?.[id] || {})) if (value) move(`documents/${part}/${id}/${revision}`, value);
       if (bundle.documents.editing?.[id]) changes[`${from}/documents/editing/${id}`] = null;
     }
+    for (const part of ['index', 'body']) for (const [key, value] of Object.entries(clean(bundle.trash?.[part]))) move(`trash/${part}/${key}`, value);
     return { changes, guard, renumbered, count: { tasks: own.tasks.size, documents: own.documents.length, schedules: own.schedules.length } };
   }
 

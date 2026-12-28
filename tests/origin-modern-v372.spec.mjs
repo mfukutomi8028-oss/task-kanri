@@ -3564,7 +3564,7 @@ test('Origin independent inbox separates important messages and categorized acti
  await dialog.locator('[data-action="origin-inbox-close"]').click();
  await expect(shortcut).toBeFocused();
  await host.locator('#desktopNav [data-route="tools"]').click();
- await expect(host.locator('.origin-tool-nav button')).toHaveCount(6);
+ await expect(host.locator('.origin-tool-nav button')).toHaveCount(7);
  await expect(host.locator('.origin-tool-nav')).not.toContainText('受信箱');
 });
 
@@ -3591,7 +3591,7 @@ for(const width of [320,390]){
   await expect(dialog).toBeHidden();
   await expect(shortcut).toBeFocused();
   await host.locator('#mobileNav [data-route="tools"]').click();
-  await expect(host.locator('.origin-tool-nav button')).toHaveCount(6);
+  await expect(host.locator('.origin-tool-nav button')).toHaveCount(7);
   await expect(host.locator('.origin-tool-nav')).not.toContainText('受信箱');
  });
 }

@@ -684,7 +684,7 @@
       showFeatureMessage('確認中に利用者またはメモが変更されました。削除を中止します。', true);
       return { ok: false, error: 'revision-or-state-mismatch' };
     }
-    const ok = await window.WorkBoardAudit.around('delete.memo', id, () => memoRepository.remove(id, expectedRevision), { refused: false });
+    const ok = await window.WorkBoardTrash.around('delete.memo', id, [{ kind: 'memo', id }], () => memoRepository.remove(id, expectedRevision), { refused: false });
     if (!ok) {
       showFeatureMessage('削除できませんでした。最新状態を確認してください。', true);
       return { ok: false, error: 'revision-or-state-mismatch' };

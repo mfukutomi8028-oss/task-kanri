@@ -53,6 +53,11 @@ const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child
 // 印は2分で切れ、移す更新と同時に消す。印があっても、すでにある記録は書き換えられない。
 const moving = `(${isAdmin} && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).isNumber() && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).val() > now - 120000)`;
 const movedIn = `(!data.exists() && ${moving})`;
+// ごみ箱から文書を戻すときも、作った人・日時・版をそのまま書けるようにする。写しは、文書があったときにしか作れない。
+const documentBack = `(!data.exists() && (${moving} || (${canEdit} && root.child('roomsV2/' + $board + '/trash/index/document-' + $id).exists())))`;
+const placeNow = value => `root.child('roomsV2/' + $board + '/' + ${value}.child('place').val()).exists()`;
+const kindIs = kind => `newData.parent().child('kind').val() === '${kind}'`;
+const trashPlaces = `(${kindIs('task')} ? 'shared/tasks/' : ${kindIs('schedule')} ? 'shared/schedules/' : ${kindIs('memo')} ? 'shared/businessMemos/' : ${kindIs('knowledge')} ? 'shared/knowledge/' : ${kindIs('project')} ? 'shared/projects/' : 'documents/index/')`;
 
 // 作業時間の記録と、タスクごとの合計（分）。2つは同じ更新で書き、合計の増減が記録の増減と同じときだけ認める。
 const logTask = "(newData.exists() ? newData : data).child('task').val()";
@@ -233,9 +238,9 @@ export const accountRules = {
             project: text(1, 80), title: text(1, 100), parent: text(1, 80), tasks: text(1, 1400),
             order: { '.validate': 'newData.isNumber()' }, size: { '.validate': 'newData.isNumber()' },
             revision: { '.validate': "newData.val() === newData.parent().parent().parent().child('body/' + $id + '/revision').val()" },
-            by: { '.validate': `${kept} || ${memberName} || ${movedIn}` },
-            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now) || ${movedIn}` },
-            updatedAt: { '.validate': `${kept} || newData.val() === now || ${movedIn}` },
+            by: { '.validate': `${kept} || ${memberName} || ${documentBack}` },
+            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now) || ${documentBack}` },
+            updatedAt: { '.validate': `${kept} || newData.val() === now || ${documentBack}` },
             ...noOther
           }
         },
@@ -244,9 +249,9 @@ export const accountRules = {
             '.write': canEdit,
             '.validate': "newData.hasChildren(['text', 'revision', 'by', 'uid', 'at', 'since']) && newData.parent().parent().child('index/' + $id + '/revision').val() === newData.child('revision').val()",
             text: text(0, 100000),
-            revision: { '.validate': `newData.val() === (data.exists() ? data.val() + 1 : 1) || (newData.isNumber() && ${movedIn})` },
-            by: { '.validate': `${memberName} || ${movedIn}` }, uid: { '.validate': `newData.val() === auth.uid || ${movedIn}` },
-            at: { '.validate': `newData.val() === now || ${movedIn}` }, since: { '.validate': `newData.val() === now || ${kept} || ${movedIn}` },
+            revision: { '.validate': `newData.val() === (data.exists() ? data.val() + 1 : 1) || (newData.isNumber() && ${documentBack})` },
+            by: { '.validate': `${memberName} || ${documentBack}` }, uid: { '.validate': `newData.val() === auth.uid || ${documentBack}` },
+            at: { '.validate': `newData.val() === now || ${documentBack}` }, since: { '.validate': `newData.val() === now || ${kept} || ${documentBack}` },
             ...noOther
           }
         },
@@ -256,14 +261,14 @@ export const accountRules = {
             '.write': removeOnly,
             $revision: {
               '.write': addOrRemove,
-              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && (${isLatest} || ${moving})`,
-              by: { '.validate': `${memberName} || ${movedIn}` }, uid: { '.validate': `newData.val() === auth.uid || ${movedIn}` }, at: { '.validate': `newData.val() === now || ${movedIn}` },
+              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && (${isLatest} || ${moving} || ${documentBack})`,
+              by: { '.validate': `${memberName} || ${documentBack}` }, uid: { '.validate': `newData.val() === auth.uid || ${documentBack}` }, at: { '.validate': `newData.val() === now || ${documentBack}` },
               size: { '.validate': 'newData.isNumber()' }, from: { '.validate': 'newData.isNumber()' },
               ...noOther
             }
           }
         },
-        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `(${isLatest} && newData.val() === ${pastBody}.child('text').val()) || (newData.isString() && ${movedIn})` } } },
+        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `(${isLatest} && newData.val() === ${pastBody}.child('text').val()) || (newData.isString() && ${documentBack})` } } },
         // 編集中の印。付ける・外すのは本人だけ。文書を消すときは一緒に消す。
         editing: {
           $id: {
@@ -275,6 +280,25 @@ export const accountRules = {
             }
           }
         },
+        ...noOther
+      },
+      // ごみ箱。消す前の写しを置く。元がまだある間だけ置け、元へ戻す更新と、管理者が完全に消すときだけ外せる。
+      trash: {
+        '.read': canRead,
+        index: {
+          '.indexOn': ['at'],
+          $key: {
+            '.write': `${canEdit} && (newData.exists() ? (!data.exists() || ${placeNow('data')}) : (!data.exists() || ${isAdmin} || newData.parent().parent().parent().child(data.child('place').val()).exists()))`,
+            '.validate': `$key === newData.child('kind').val() + '-' + newData.child('ref').val() && newData.hasChildren(['at', 'by', 'uid', 'kind', 'ref', 'place', 'title', 'group']) && newData.parent().parent().child('body/' + $key).exists() && (${placeNow('newData')} || ${movedIn})`,
+            at: { '.validate': `newData.val() === now || ${movedIn}` }, by: { '.validate': `${memberName} || ${movedIn}` }, uid: { '.validate': `newData.val() === auth.uid || ${movedIn}` },
+            kind: { '.validate': 'newData.isString() && newData.val().matches(/^(task|schedule|memo|knowledge|document|project)$/)' }, ref: text(1, 120),
+            place: { '.validate': `newData.val() === ${trashPlaces} + newData.parent().child('ref').val()` },
+            title: text(1, 120), group: text(1, 60), project: text(1, 80), number: { '.validate': 'newData.isNumber()' },
+            ...noOther
+          }
+        },
+        // 中身だけを、後から書き換えることはできない。
+        body: { $key: { '.write': `${canEdit} && (newData.exists() ? (newData.parent().parent().child('index/' + $key + '/at').val() === now || ${movedIn}) : !newData.parent().parent().child('index/' + $key).exists())`, ...text(2, 3000000) } },
         ...noOther
       },
       intake: {

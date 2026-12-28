@@ -2553,7 +2553,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
 .origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
 .origin-full-search .origin-search-snippet{margin-top:3px;font-size:13px}
 .search-hit mark,.origin-full-search mark{padding:0 1px;border-radius:3px;background:var(--warn-bg);color:inherit}
@@ -2568,6 +2568,7 @@ mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoar
 const originPeople=window.WorkBoardOriginPeoplePicker.create({esc,getSnapshot:()=>snapshot});
 const originPeopleGroups=window.WorkBoardOriginPeopleGroups.create({mount,esc,notify,getSnapshot:()=>snapshot,dispatch:dispatchFromTool});
 const originAuditLog=window.WorkBoardOriginAuditLog.create({mount,esc,notify,download:(...args)=>originWorkTools.download(...args),stringify:rows=>window.WorkBoardTaskCsv.stringify(rows)});
+const originTrash=window.WorkBoardOriginTrash.create({mount,esc,notify,refresh:()=>{if(view==='tools'&&originTool==='trash')render()}});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
 const originWorkLogs=window.WorkBoardOriginWorkLogs.create({
@@ -2613,7 +2614,7 @@ const originManagementDrafts=Object.create(null);
 function renderOriginTools(){
  const workflow=window.WorkBoardWorkflowV152,q=originToolQuery.trim().toLocaleLowerCase();
  const match=values=>!q||values.join(' ').toLocaleLowerCase().includes(q);
- const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','実績・作業時間・仕事量','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
+ const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['trash','ごみ箱','消したものを30日以内なら戻す','trash'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','実績・作業時間・仕事量','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
  let body='';
  if(originTool==='templates')body=`<div class="section-head"><h2>タスクテンプレート</h2><button type="button" class="primary-button" data-action="template-new">テンプレートを追加</button></div><div class="origin-tool-list">${data.templates.filter(t=>match([t.name,t.title,t.description])).map(t=>`<button type="button" class="origin-tool-row" data-action="template-edit" data-id="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${esc(t.title)} · ${esc(t.category)}</small></span>${icon('edit',16)}</button>`).join('')}</div>`;
  if(originTool==='knowledge'){
@@ -2624,6 +2625,7 @@ function renderOriginTools(){
    const rows=data.tasks.filter(t=>workflow?.isArchived(t.id)&&match([t.title,t.desc,t.category,t.assignee]));
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
+ if(originTool==='trash')body=originTrash.markup(match,originToolLimit);
  if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originAuditLog.section();
  if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
@@ -3823,6 +3825,7 @@ function returnOriginEditorToDetail(){
  return true;
 }
 function notify(message){const t=$('#originToast');window.clearTimeout(toastTimer);
+ if(originTrash.offer(String(message)))return;
  t.textContent=String(message);t.hidden=false;toastTimer=window.setTimeout(()=>{t.hidden=true},4200)}
 async function quickTodo(title){const value=String(title||'').trim();if(!value)return;
  const ok=await send({type:'todo.create',text:value},'ToDoを追加しました');
@@ -4406,7 +4409,7 @@ async function deleteItem(kind,id){
      if(!result?.ok)return notify('系列が更新されています。詳細を開き直して確認してください。');
      form.querySelector('.origin-series-delete')?.remove();
      form.dataset.deleteToken=result.token;
-     form.insertAdjacentHTML('beforeend',`<section class="origin-series-delete origin-batch-review" aria-label="系列の削除範囲を確認"><h3>削除する範囲を確認</h3><p>未保存の入力は保存されません。削除は元に戻せません。</p><fieldset class="form-field"><legend>対象範囲</legend>${[['one','この1件'],['following','この回以降'],['all','系列全体']].map(([scope,label])=>`<label><input type="radio" name="deleteScope" value="${scope}" ${scope==='one'?'checked':''}/> ${label}（${result.counts[scope]}件）</label>`).join('')}</fieldset><p>${kind==='tasks'?'この1件の削除では、未完了なら次回のタスクを作成して繰り返しを継続します。関連予定は残し、参照を解除します。':'選択範囲の予定を削除します。'}</p><button type="button" class="danger-button" data-action="series-delete-confirm">指定した範囲を削除する</button></section>`);
+     form.insertAdjacentHTML('beforeend',`<section class="origin-series-delete origin-batch-review" aria-label="系列の削除範囲を確認"><h3>削除する範囲を確認</h3><p>未保存の入力は保存されません。${esc(window.WorkBoardTrash.advice())}</p><fieldset class="form-field"><legend>対象範囲</legend>${[['one','この1件'],['following','この回以降'],['all','系列全体']].map(([scope,label])=>`<label><input type="radio" name="deleteScope" value="${scope}" ${scope==='one'?'checked':''}/> ${label}（${result.counts[scope]}件）</label>`).join('')}</fieldset><p>${kind==='tasks'?'この1件の削除では、未完了なら次回のタスクを作成して繰り返しを継続します。関連予定は残し、参照を解除します。':'選択範囲の予定を削除します。'}</p><button type="button" class="danger-button" data-action="series-delete-confirm">指定した範囲を削除する</button></section>`);
      form.querySelector('.origin-series-delete').scrollIntoView({block:'center'});
    }finally{busy=false}
    return;
@@ -4438,7 +4441,7 @@ async function deleteItem(kind,id){
      ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser},
      '予定を削除しました',{close:true});
  }
- if(!window.confirm('この'+singular[kind]+'を削除しますか？'))return;
+ if(!window.confirm('この'+singular[kind]+'を削除しますか？'+(kind==='tasks'||kind==='memos'?'\n'+window.WorkBoardTrash.advice():'')))return;
  const item=findItem(kind,id),type=kind==='tasks'?'task.delete':'memo.delete';
  return send({type,id,revision:item.revision,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser},
  singular[kind]+'を削除しました',{close:true});
@@ -4505,7 +4508,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
   },{resetToTop:true});
  }
  if(a==='account'){window.WorkBoardAccount?.open();return;}
- if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
+ if(a==='tool-tab'){if(!['templates','archive','trash','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a.startsWith('load-'))return originWorkload.action(el);
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
@@ -4540,6 +4543,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='people-group')return originPeople.useGroup(el);
  if(a==='group-edit')return originPeopleGroups.action(el);
  if(a==='audit-open')return originAuditLog.open();
+ if(a.startsWith('trash-'))return void originTrash.action(el);
  if(a==='draft-restore')return kind==='comment'?originComments.restoreDraft():restoreOriginTaskDraft();
  if(a==='draft-discard')return kind==='comment'?originComments.discardDraft():discardOriginTaskDraft();
  if(a==='template-new')return panelShow('templates',null,true);

@@ -404,10 +404,10 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
         }
         if (name === 'doc-delete') {
           const item = store.find(docId()), under = store.all().filter(other => other.parent === item.id).length;
-          if (!confirm(`「${item.title}」を削除しますか？\n変更履歴も消え、元に戻せません。${under ? `\n下にある文書${under}件は、1段上に残ります。` : ''}`)) return;
+          if (!confirm(`「${item.title}」を削除しますか？\n${root.WorkBoardTrash.advice()}${under ? `\n下にある文書${under}件は、1段上に残ります。` : ''}`)) return;
           const attached = files.countOf(item.id), result = await store.remove(item.id);
           if (!result.ok) return say(result);
-          notify(attached ? `文書を削除しました。付いていた${attached}件は、「ファイル」の「ボード全体」に残っています。` : '文書を削除しました。'); chosen.set(project().id, ''); return redraw();
+          notify(attached ? `文書を削除しました。付いていた${attached}件は、ごみ箱から完全に消えるまで「ファイル」の「ボード全体」に残ります。` : '文書を削除しました。'); chosen.set(project().id, ''); return redraw();
         }
       } finally { saving = false; }
     }

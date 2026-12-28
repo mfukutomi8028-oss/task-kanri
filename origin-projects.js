@@ -695,7 +695,7 @@ ${privacy.settingsMarkup(project)}
         const project = current(), papers = documents.count(project.id);
         if (papers === null) return notify('文書があるかを確かめています。少し待って、もう一度押してください。');
         if (papers) return notify(`文書が${papers}件残っているため削除できません。文書を移すか消すか、アーカイブしてください。`);
-        if (!root.confirm(`プロジェクト「${project.name}」を削除しますか？マイルストーンと資料のリンクも消え、元に戻せません。`)) return;
+        if (!root.confirm(`プロジェクト「${project.name}」を削除しますか？マイルストーンと資料のリンクも消えます。\n${root.WorkBoardTrash.advice()}`)) return;
         if (await write({ type: 'project.delete', id: project.id, revision: project.revision }, 'プロジェクトを削除しました')) show(ALL, 'home');
       }
     }

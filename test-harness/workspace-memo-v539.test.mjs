@@ -129,7 +129,7 @@ test('Ver.539 product memo sidecar delegates, with a single ordered script and n
   const modern = read('index.html');
   assert.match(sidecar,/window\.WorkBoardMemoPersistenceV539\.create\(/);
   assert.match(sidecar,/return memoRepository\.commit\(next, expectedRevision\)/);
-  assert.match(sidecar,/WorkBoardAudit\.around\('delete\.memo', id, \(\) => memoRepository\.remove\(id, expectedRevision\)/);
+  assert.match(sidecar,/WorkBoardTrash\.around\('delete\.memo', id, \[\{ kind: 'memo', id \}\], \(\) => memoRepository\.remove\(id, expectedRevision\)/);
   assert.equal((manifest.match(/"workspace-memo-v539\.js"/g)||[]).length,2);
   const dynamic=manifest.slice(manifest.indexOf('dynamicScripts:'));
   const moduleIndex=dynamic.indexOf('"workspace-memo-v539.js"');

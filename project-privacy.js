@@ -61,8 +61,11 @@
     const own = projectId ? Object.keys(clean(index)).filter(key => index[key].project === projectId) : [];
     const documents = { index: clean(index), body: {}, history: {}, text: {}, editing: {} };
     await Promise.all(own.flatMap(key => ['body', 'history', 'text', 'editing'].map(async part => { documents[part][key] = await at(`documents/${part}/${key}`); })));
+    // 消して間もないタスクと文書の写しも一緒に移す。元のボードのごみ箱に、限定にした内容を残さないため。
+    const thrown = Object.entries(clean(projectId ? await at('trash/index') : null)).filter(([, item]) => item.project === projectId), trash = { index: Object.fromEntries(thrown), body: {} };
+    await Promise.all(thrown.map(async ([key]) => { trash.body[key] = await at(`trash/body/${key}`); }));
     const token = shared?.intakeForm?.token, form = token ? await read(`intakeForms/${token}`) : null;
-    return { shared: clean(shared), worklogs, workTotals, watchers, files, documents, forms: form ? [form] : [] };
+    return { shared: clean(shared), worklogs, workTotals, watchers, files, documents, trash, forms: form ? [form] : [] };
   }
   // 限定の場所を用意する。まだ中身は無いので、この後で失敗しても元のプロジェクトは変わらない。
   async function open() {

@@ -424,6 +424,39 @@ try {
   await deny('消した印を付けた、権限の変更と合わない記録', () => admin.update({ [`${B1}/access/members/${viewer.uid}/role`]: 'editor', [`${LOG}/x`]: noted(admin, '編集') }));
   assert.equal(await database(PROJECT, `${B1}/access/members/${viewer.uid}/role`), 'viewer');
 
+  // ごみ箱。元がある間だけ写しを置け、戻すか、管理者が完全に消すときだけ外せる。
+  const BIN = `${B1}/trash`, copyOf = (user, name, kind, id, place, change = {}) => ({ [`${BIN}/index/${kind}-${id}`]: { at: serverTimestamp(), by: name, uid: user.uid, kind, ref: id, place, title: '合成', group: 'g', ...change }, [`${BIN}/body/${kind}-${id}`]: '{"record":{}}' });
+  const without = key => ({ [`${BIN}/index/${key}`]: null, [`${BIN}/body/${key}`]: null });
+  await database(PROJECT, `${B1}/shared/tasks/bin1`, 'PUT', task(1)); await database(PROJECT, `${B1}/shared/tasks/bin2`, 'PUT', task(1));
+  for (const [label, user, name] of [['閲覧者', viewer, '閲覧'], ['別ボードの人', other, '別部署'], ['未承認の人', fresh, '新人']]) await deny(`${label}の写し`, () => user.update(copyOf(user, name, 'task', 'bin1', 'shared/tasks/bin1')));
+  for (const [label, id, place, change] of [['無いタスクの写し', 'none', 'shared/tasks/none', {}], ['場所と番号が違う写し', 'bin1', 'shared/tasks/bin2', {}], ['ほかの場所', 'bin1', 'access/members', {}], ['ほかの人の名前', 'bin1', 'shared/tasks/bin1', { by: '管理' }], ['過去の日時', 'bin1', 'shared/tasks/bin1', { at: 1 }]])
+    await deny(label, () => editor.update(copyOf(editor, '編集', 'task', id, place, change)));
+  await deny('中身の無い写し', () => editor.update({ [`${BIN}/index/task-bin1`]: copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')[`${BIN}/index/task-bin1`] }));
+  await allow('消す前の写し', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await allow('写しの取り直し（元がまだある）', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await allow('消せなかったときの片付け', () => editor.update(without('task-bin1')));
+  await allow('もう一度の写し', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await editor.set(`${B1}/shared/tasks/bin1`, null);
+  await allow('ごみ箱の読取', () => viewer.get(BIN)); await deny('ほかのボードの人の読取', () => other.get(BIN));
+  await deny('編集者が完全に消す', () => editor.update(without('task-bin1')));
+  await deny('中身だけの書き換え', () => editor.set(`${BIN}/body/task-bin1`, '{"record":{"title":"x"}}')); await deny('中身だけの削除', () => editor.set(`${BIN}/body/task-bin1`, null));
+  await deny('元の無い写しの上書き', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await deny('見出しの書き換え', () => admin.set(`${BIN}/index/task-bin1/title`, 'x'));
+  await allow('元へ戻す', () => editor.update({ [`${B1}/shared/tasks/bin1`]: task(2), ...without('task-bin1') }));
+  await allow('管理者が完全に消す写し', () => editor.update(copyOf(editor, '編集', 'task', 'bin2', 'shared/tasks/bin2')));
+  await editor.set(`${B1}/shared/tasks/bin2`, null);
+  await allow('管理者が完全に消す', () => admin.update(without('task-bin2')));
+  // 文書は、ごみ箱に写しがあるときだけ、元の人・日時・版のまま戻せる。
+  const paperId = 'binned-doc-1', paper = { [`${B1}/documents/index/${paperId}`]: { project: 'p', title: '合成', order: 1, revision: 3, size: 1, by: '別の人', createdAt: 1000, updatedAt: 2000 }, [`${B1}/documents/body/${paperId}`]: { text: 'x', revision: 3, by: '別の人', uid: 'gone', at: 2000, since: 2000 },
+    [`${B1}/documents/history/${paperId}/2`]: { by: '別の人', uid: 'gone', at: 1500, size: 1 }, [`${B1}/documents/text/${paperId}/2`]: 'w' };
+  await deny('写しの無い文書を、ほかの人の名前で作る', () => editor.update(paper));
+  await database(PROJECT, `${B1}/documents/index/${paperId}`, 'PUT', { title: '合成' });
+  await allow('文書の写し', () => editor.update(copyOf(editor, '編集', 'document', paperId, `documents/index/${paperId}`)));
+  await database(PROJECT, `${B1}/documents/index/${paperId}`, 'DELETE');
+  await allow('文書を元の版ごと戻す', () => editor.update({ ...paper, ...without(`document-${paperId}`) }));
+  await deny('戻した後に、古い版を足す', () => editor.update({ [`${B1}/documents/history/${paperId}/1`]: { by: '別の人', uid: 'gone', at: 1200, size: 1 }, [`${B1}/documents/text/${paperId}/1`]: 'v' }));
+  await admin.update(Object.fromEntries([...['index', 'body', 'history', 'text'].map(part => [`${B1}/documents/${part}/${paperId}`, null]), [`${B1}/shared/tasks/bin1`, null]]));
+
   // 限定プロジェクト。移すときの印がある間だけ、管理者が、ほかの人の記録を日時ごと写せる。
   const PRIVATE = `p-${'a'.repeat(12)}${Date.now().toString(36)}`.padEnd(26, 'b'), PB = `roomsV2/${PRIVATE}`;
   const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });

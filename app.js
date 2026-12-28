@@ -11,6 +11,8 @@ import {
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
 import './audit-log.js';
+import './trash-core.js';
+import './trash-store.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createReminderCenter } from './reminder-center.js';
 import { getJapaneseHolidayName } from './japanese-holidays.js';
@@ -1488,19 +1490,19 @@ const sharedWriteCoordinator = createWorkspaceWriteCoordinator({
   onSettled: kind => { if (String(kind).startsWith('todo-')) render(); }
 });
 
-// 消す操作は、先に「操作の記録」へ残してから行う。記録できなければ消さない。
-const AUDITED_WRITES = Object.freeze({
-  'task-delete': 'delete.task', 'schedule-delete': 'delete.schedule', 'recurring-delete': 'delete.series', 'project-delete': 'delete.project',
-  'knowledge-delete': 'delete.knowledge', 'knowledge-unlink': 'delete.knowledge'
+// 消す操作は、先に「操作の記録」へ残し、ごみ箱へ写しを置いてから行う。どちらかに失敗したら消さない。
+const TRASHED_WRITES = Object.freeze({
+  'task-delete': ['delete.task', 'task'], 'schedule-delete': ['delete.schedule', 'schedule'], 'project-delete': ['delete.project', 'project'],
+  'recurring-delete': ['delete.series', ''], 'knowledge-delete': ['delete.knowledge', 'knowledge'], 'knowledge-unlink': ['delete.knowledge', 'knowledge']
 });
 // 記録に書く対象。件名は書かず、番号（まだ無ければ内部の番号）だけにする。
 const auditTaskTarget = id => projectStore.numberOf(id) ? `#${projectStore.numberOf(id)}` : id;
 
-async function executeWrite(kind, id, writer) {
-  const action = AUDITED_WRITES[kind];
-  if (!action) return sharedWriteCoordinator.execute(kind, id, writer);
-  const taskId = kind === 'recurring-delete' ? String(id).replace(/^(task|schedule):/, '') : id;
-  return sharedWriteCoordinator.execute(kind, id, key => window.WorkBoardAudit.around(action, auditTaskTarget(taskId), () => writer(key)));
+// targets は、消すものの番号が id と違うとき（繰り返しのまとめて削除など）にだけ渡す。
+async function executeWrite(kind, id, writer, targets = null) {
+  if (!TRASHED_WRITES[kind]) return sharedWriteCoordinator.execute(kind, id, writer);
+  const [action, type] = TRASHED_WRITES[kind], items = targets || [{ kind: type, id }];
+  return sharedWriteCoordinator.execute(kind, id, key => window.WorkBoardTrash.around(action, auditTaskTarget(items[0].id), items, () => writer(key)));
 }
 
 function setOperationDisabled(key, disabled) {
@@ -1714,7 +1716,7 @@ async function createKnowledgeFromTask(id, values = null) {
 async function unlinkKnowledgeFromTask(id) {
   const task = state.tasks.find(t => t.id === id);
   if (!task || !task.knowledgeId) return;
-  if (!confirm("このタスクのナレッジ化を解除しますか？\n作成済みのナレッジも一覧から削除されます。")) return;
+  if (!confirm("このタスクのナレッジ化を解除しますか？\n作成済みのナレッジも一覧から削除されます。\n" + window.WorkBoardTrash.advice())) return;
 
   const knowledgeId = task.knowledgeId;
   const expectedKnowledge = state.knowledge.find(item => item.id === knowledgeId);
@@ -1727,7 +1729,7 @@ async function unlinkKnowledgeFromTask(id) {
     delete root.knowledge[knowledgeId];
     root.tasks[task.id] = { ...currentTask, knowledgeId: '', history: appendHistory(currentTask.history, 'ナレッジ化を解除しました。'), updatedAt: Date.now(), updatedBy: getCurrentUser(), revision: normalizeRevision(currentTask.revision) + 1 };
     return root;
-  }, [`${SHARED_PATH}/knowledge/${knowledgeId}`, `${SHARED_PATH}/tasks/${task.id}`]));
+  }, [`${SHARED_PATH}/knowledge/${knowledgeId}`, `${SHARED_PATH}/tasks/${task.id}`]), [{ kind: 'knowledge', id: knowledgeId }]);
   if (!result.ok) return showWriteFailure(result, 'ナレッジ化を解除できませんでした。');
   toast("ナレッジ化を解除しました");
   return {ok:true};
@@ -5237,21 +5239,21 @@ function updateRecurringDeleteDialog() {
   const noun = selection.kind === "schedule" ? "予定" : "タスク";
   $("recurringDeleteImpact").textContent =
     `選択範囲：${targets.length}件の${noun}を削除します。`;
-  const note = $("recurringDeleteNote");
+  const note = $("recurringDeleteNote"), advice = window.WorkBoardTrash.advice();
   if (selection.kind === "schedule") {
     note.textContent = "このコピー操作で作成された予定のみが対象です。関連タスクは削除されません。" +
-      " 元のコピー元や別のコピー操作で作成した予定は削除しません。削除は元に戻せません。";
+      " 元のコピー元や別のコピー操作で作成した予定は削除しません。" + advice;
   } else if (scope === "one") {
     const selected = state.tasks.find(task => task.id === selection.selectedId);
     const next = selected && !isCompletedStatus(selected.status) && !selected.nextRecurringTaskId
       ? nextRecurringChild(selected) : null;
     note.textContent = next
-      ? `選択した1件を飛ばし、次の繰り返し日（${next.repeatDate}）のタスクを作成して継続します。関連予定は残し、参照を解除します。削除は元に戻せません。`
-      : "ほかのタスクは残ります。すでに後続タスクがある場合、重複作成しません。関連予定は残し、参照を解除します。削除は元に戻せません。";
+      ? `選択した1件を飛ばし、次の繰り返し日（${next.repeatDate}）のタスクを作成して継続します。関連予定は残し、参照を解除します。${advice}`
+      : "ほかのタスクは残ります。すでに後続タスクがある場合、重複作成しません。関連予定は残し、参照を解除します。" + advice;
   } else {
     note.textContent = "選択した範囲のタスクと紐付く業務ナレッジを削除します。" +
       " 関連する予定は残し、タスクへの参照だけ解除します。" +
-      " 対象より前のタスクがある場合、その履歴を残します。未作成の後続タスクも生成しません。削除は元に戻せません。";
+      " 対象より前のタスクがある場合、その履歴を残します。未作成の後続タスクも生成しません。" + advice;
   }
   const button = $("confirmRecurringDelete");
   button.textContent = `${targets.length}件を削除する`;
@@ -5270,12 +5272,12 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
     return { ok: false, error: "series-unavailable" };
   }
   if (kind === "schedule") {
-    if (!confirm("この予定を削除しますか？")) return { ok: false, error: "cancelled" };
+    if (!confirm("この予定を削除しますか？\n" + window.WorkBoardTrash.advice())) return { ok: false, error: "cancelled" };
     return deleteSchedule(id, options.expectedRevision ?? null);
   }
   const children = state.tasks.filter(task => task.parentId === id).map(task => task.id);
   const about = !children.length ? "" : item.parentId ? `\n下の${children.length}件は残り、1つ上のタスクの下へ移ります。` : `\n子タスク${children.length}件は削除されず、独立したタスクになります。`;
-  if (!confirm(`「${item.title || id}」を削除しますか？関連予定の参照も解除されます。${about}`)) {
+  if (!confirm(`「${item.title || id}」を削除しますか？関連予定の参照も解除されます。${about}\n${window.WorkBoardTrash.advice()}`)) {
     return { ok: false, error: "cancelled" };
   }
   const result = await requestTaskDelete(id, options.base);
@@ -5369,7 +5371,7 @@ async function commitRecurringDelete(selection, scope) {
       throw new Error("transaction-aborted-or-invariant-failure");
     }
     return applyCommit(snapshot, committedPlan);
-  });
+  }, recurringDeleteTargets(selection, scope).map(id => ({ kind, id })));
 }
 
 async function confirmRecurringDelete() {
@@ -9992,7 +9994,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         const record=state.knowledge.find(x=>x.id===id),task=state.tasks.find(x=>x.knowledgeId===id);
         if(!record||record.revision!==command.revision)return {ok:false,error:'revision-or-relation-mismatch'};
         if(task)result=await unlinkKnowledgeFromTask(task.id);
-        else {if(!confirm('このナレッジを削除しますか？'))return {ok:false,error:'cancelled'};result=await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));}
+        else {if(!confirm('このナレッジを削除しますか？\n'+window.WorkBoardTrash.advice()))return {ok:false,error:'cancelled'};result=await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));}
         break;
       }
       case 'category.style': {
@@ -10068,7 +10070,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         // semantic fingerprints. Never silently delete one member here.
         if (isRecurringDeleteCandidate('schedule',existing))
           return {ok:false,error:'series-requires-classic'};
-        if (!confirm('「'+existing.title+'」を削除しますか？'))
+        if (!confirm('「'+existing.title+'」を削除しますか？\n'+window.WorkBoardTrash.advice()))
           return {ok:false,error:'cancelled'};
         result = await deleteSchedule(id,revision);
         break;
@@ -10159,6 +10161,9 @@ window.WorkBoardPaletteBridge = Object.freeze({
 });
 
 window.dispatchEvent(new Event('workboard:canonical-bridge-ready'));
+
+// 起動の通信と重ならないよう、少し待ってから、期限を過ぎたごみ箱を片付ける。
+setTimeout(() => void window.WorkBoardTrash.sweep(), 15000);
 
 // v31: すべての定義が完了してから初期化する
 init();
