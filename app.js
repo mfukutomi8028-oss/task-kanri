@@ -9868,6 +9868,8 @@ const intakeStore = createIntakeStore({
 
 window.WorkBoardPaletteBridge = Object.freeze({
   readSnapshot: paletteNextSnapshot,
+  // 祝日の名前（YYYY-MM-DD）。祝日でなければ空。
+  holidayName: date => getJapaneseHolidayName(parseISODate(date)),
   // メッセージ機能も、ログイン済みの同じ接続とアカウントを使う。
   async getMessagingConnection() {
     if (window.WORK_BOARD_MESSAGING?.enabled !== true || window.WORK_BOARD_TEST?.emulator === true) throw new Error('Messaging connection is disabled');

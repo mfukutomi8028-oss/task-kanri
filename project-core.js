@@ -324,6 +324,22 @@
     }
     return { startDate: range.guessed ? '' : addDays(range.start, days), dueDate: addDays(range.end, days) };
   }
+  // ガントチャートの注意。late＝期限切れ、start＝始める日を過ぎても未着手、wait＝前提が終わらず始められない。
+  // 始める日が休みのときは、次に来る仕事の日を過ぎてから未着手とみなす。
+  const MARKS = Object.freeze({ late: '期限切れ', start: '開始遅れ', wait: '前提が未完了' });
+  function ganttMarks(task, { today, firstStatus = FIRST_STATUS, before = [], isRest = () => false }) {
+    if (task.completed) return [];
+    const marks = [], range = barRange(task), waiting = before.filter(item => !item.completed);
+    if (isDate(task.due) && task.due < today) marks.push('late');
+    if (isDate(task.startDate) && task.startDate < today && task.status === firstStatus) {
+      let day = task.startDate;
+      while (day < today && isRest(day)) day = addDays(day, 1);
+      if (day < today) marks.push('start');
+    }
+    // 先の予定まで印だらけにしないよう、始める日が来たか、前提の期限と日程が重なるときだけ知らせる。
+    if (range && waiting.some(item => range.start <= today || (isDate(item.due) && (item.due >= range.start || item.due < today)))) marks.push('wait');
+    return marks;
+  }
   // 前のタスクが延びたとき、後ろでずらすタスク。depIds は前提のIDを返す関数、delays は延びた日数（ID → 日数）。
   // 延びた前提が複数あるときは、長いほうに合わせる。完了したタスクと、期限の無いタスクの先へは広げない。
   function shiftFollowers(tasks, depIds, delays) {
@@ -342,5 +358,5 @@
 
   root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
     normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
-    planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar, shiftFollowers });
+    planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar, shiftFollowers, MARKS, ganttMarks });
 })(globalThis);

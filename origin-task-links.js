@@ -155,9 +155,10 @@
     }
 
     // 詳細に出す、このタスクが終わるのを待っているタスク。
+    const before = id => depIds(id).map(taskOf).filter(Boolean);
     const waiting = id => getData().tasks.filter(task => depIds(task.id).includes(id));
 
-    return Object.freeze({ lines, light: () => light(near), spoken, handle, grab, pull, release, isDragging: () => Boolean(drag), followers, list, shiftItems, offer, waiting, SAVE_LIMIT });
+    return Object.freeze({ lines, light: () => light(near), spoken, handle, grab, pull, release, isDragging: () => Boolean(drag), followers, list, shiftItems, offer, waiting, before, SAVE_LIMIT });
   }
 
   root.WorkBoardOriginTaskLinks = Object.freeze({ css, create });

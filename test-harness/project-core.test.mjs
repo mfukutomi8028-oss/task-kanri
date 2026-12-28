@@ -122,3 +122,24 @@ test('後ろへずらす対象は前提をたどり、完了・期限なしの�
   assert.deepEqual(shift({ a: 1 }, { ...before, a: ['c'] }), ['h:1', 'b:1', 'c:1']);
   assert.deepEqual(shift({ c: 1 }), []);
 });
+
+test('ガントの注意は、休みをまたいでも正しい日から付く', () => {
+  // 2027-01-08 は金曜、11 は成人の日。9〜11 が3連休。
+  const isRest = date => ['2027-01-09', '2027-01-10', '2027-01-11'].includes(date);
+  const marks = (values, today, before = []) => core.ganttMarks({ id: 't', status: '未着手', completed: false, startDate: '', due: '2027-01-20', ...values }, { today, isRest, before });
+  assert.deepEqual(marks({ startDate: '2027-01-08' }, '2027-01-08'), [], '始める日の当日は注意にしない');
+  assert.deepEqual(marks({ startDate: '2027-01-08' }, '2027-01-09'), ['start']);
+  assert.deepEqual(marks({ startDate: '2027-01-09' }, '2027-01-11'), []);
+  assert.deepEqual(marks({ startDate: '2027-01-09' }, '2027-01-12'), [], '休み明けの当日はまだ間に合う');
+  assert.deepEqual(marks({ startDate: '2027-01-09' }, '2027-01-13'), ['start']);
+  assert.deepEqual(marks({ startDate: '2027-01-08', status: '対応中' }, '2027-01-13'), []);
+  assert.deepEqual(marks({ due: '2027-01-12' }, '2027-01-12'), []);
+  assert.deepEqual(marks({ due: '2027-01-12' }, '2027-01-13'), ['late']);
+  assert.deepEqual(marks({ due: '2027-01-12', completed: true }, '2027-01-13'), []);
+  const open = due => [{ id: 'b', due, completed: false }];
+  assert.deepEqual(marks({ startDate: '2027-01-18' }, '2027-01-08', open('2027-01-15')), [], '間に合う前提は知らせない');
+  assert.deepEqual(marks({ startDate: '2027-01-18' }, '2027-01-08', open('2027-01-18')), ['wait']);
+  assert.deepEqual(marks({ startDate: '2027-01-18' }, '2027-01-08', open('2027-01-07')), ['wait'], '前提が遅れている');
+  assert.deepEqual(marks({ startDate: '2027-01-08' }, '2027-01-08', open('')), ['wait']);
+  assert.deepEqual(marks({ startDate: '2027-01-08' }, '2027-01-08', [{ id: 'b', due: '2027-01-08', completed: true }]), []);
+});

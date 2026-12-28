@@ -132,3 +132,51 @@ test('詳細で期限を延ばしたときも、後ろをずらすか尋ねる',
   await expect.poll(async () => (await task(page, '立会い')).due).toBe(later(before['立会い'].due, 3));
   await expect(dialog).toHaveCount(0);
 });
+
+const shiftAll = (page, moves) => page.evaluate(async list => {
+  const bridge = window.WorkBoardPaletteBridge, { roomId, currentUser, today } = bridge.readSnapshot(), at = days => new Date(Date.parse(today) + days * 864e5).toISOString().slice(0, 10);
+  const items = Object.entries(list).map(([title, [start, due]]) => { const task = bridge.readSnapshot().tasks.find(item => item.title === title); return { id: task.id, revision: task.revision, patch: { startDate: at(start), dueDate: at(due) } }; });
+  await bridge.dispatch({ type: 'task.plan', items, ownerRoom: roomId, ownerUser: currentUser });
+}, moves);
+
+for (const width of [1366, 390]) test(`${width}px：注意の印を言葉で示し、まとまりごとの件数と、注意だけの表示がある`, async ({ page }) => {
+  const root = await open(page, { width });
+  await expect(root.locator('.gantt-notes')).toContainText('注意の必要なタスクはありません');
+  await shiftAll(page, { 納品: [-9, -2], 設定: [-1, 5], 別の作業: [2, 4] });
+  await expect(root.locator('.gantt-notes')).toContainText('注意 2件');
+  await expect(root.locator('.gantt-notes')).toContainText('期限切れ 1・開始遅れ');
+  await expect(root.locator('.gantt-alerts')).toHaveText('注意 2');
+  await expect(root.locator('.gantt-row').filter({ hasText: '設定' }).locator('.gantt-mark').last()).toHaveText('前提が未完了');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/marks-${width}.png` });
+  await root.locator('[data-action="gantt-alert"]').click();
+  await expect(root.locator('.gantt-task')).toHaveCount(2);
+  await expect(root.locator('[data-action="gantt-alert"]')).toBeFocused();
+  await root.locator('[data-action="gantt-alert"]').click();
+  await expect(root.locator('.gantt-task')).toHaveCount(5);
+  if (width < 700) expect(await root.locator('.gantt-notes').evaluate(box => box.scrollWidth <= box.clientWidth)).toBe(true);
+});
+
+test('見えている期間から始めて、A3・A4の横向きで印刷できる', async ({ page }) => {
+  const root = await open(page);
+  await page.evaluate(() => { const real = window.WorkBoardPrintSheet; window.WorkBoardPrintSheet = { print: value => { window.printed = value; }, real }; });
+  await root.locator('[data-action="gantt-print"]').click();
+  const dialog = root.locator('#originGanttPrint');
+  await expect(dialog).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/print-dialog.png` });
+  await dialog.locator('select').selectOption('A3');
+  await dialog.getByRole('button', { name: '印刷する' }).click();
+  await expect(dialog).toHaveCount(0);
+  const printed = await page.evaluate(() => window.printed);
+  expect(printed.style).toContain('size:A3 landscape');
+  for (const word of ['端末の入れ替え　ガントチャート', '納品', '立会い', '／5件／']) expect(printed.body).toContain(word);
+  // 重なるタスクの無い期間では、印刷せずに知らせる
+  await root.locator('[data-action="gantt-print"]').click();
+  await dialog.locator('form').evaluate(form => { form.elements.from.value = '2020-01-01'; form.elements.to.value = '2020-02-01'; });
+  await dialog.getByRole('button', { name: '印刷する' }).click();
+  await expect(dialog.locator('[role=alert]')).toContainText('この期間に重なるタスクがありません');
+  if (process.env.SHOT) {
+    const paper = await page.context().newPage();
+    await paper.setContent(`<!doctype html><html lang="ja"><meta charset="utf-8"><style>${printed.style}</style>${printed.body}</html>`);
+    await paper.pdf({ path: `${process.env.SHOT}/gantt.pdf`, preferCSSPageSize: true });
+  }
+});
