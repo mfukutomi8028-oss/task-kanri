@@ -78,6 +78,7 @@ const cases = [
   { spec: 'tests/firebase-emulator-project-planning-v694.spec.mjs' },
   { spec: 'tests/firebase-emulator-project-schedule-v695.spec.mjs' },
   { spec: 'tests/firebase-emulator-work-logs-v696.spec.mjs' },
+  { spec: 'tests/firebase-emulator-project-copy-v696.spec.mjs' },
 ];
 
 for (const testCase of cases) {

@@ -459,6 +459,8 @@ function setupFirebase() {
       syncRoomUi();
     }
     markCollectionReady("meta");
+    // 利用者・分類・使える時間を他の人が変えたとき、開いている画面にも反映する。
+    notifyPaletteNextSubscribers();
   }, error => markCollectionError("meta", error));
 
   onValue(state.tasksRef, (snapshot) => {

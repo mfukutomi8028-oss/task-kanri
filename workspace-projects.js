@@ -3,7 +3,7 @@
 import './project-core.js';
 
 const core = globalThis.WorkBoardProjectCore;
-const PLAN_LIMIT = 200, STARTER_TASKS = 40;
+const PLAN_LIMIT = 200, STARTER_TASKS = 200;
 const NUMBERING_DELAY = 1200;
 const VALUE_LABELS = { status: '状態', assignee: '担当', priority: '優先度', category: '分類' };
 const CHANGE_NAMES = { bulk: '一括変更', undo: '変更の取り消し' };
@@ -224,8 +224,8 @@ export function createProjectStore({
     return save('task-plan', drafts, guard, startChanges);
   }
   // paths を渡すと、プロジェクトのうち変えた所だけを書く。ほかの人が同時に直した所を上書きしない。
-  async function save(kind, drafts, guard, startChanges, project = null, paths = null) {
-    const extra = Object.fromEntries(Object.entries(startChanges).map(([id, value]) => [`${sharedPath}/taskStarts/${id}`, value]));
+  async function save(kind, drafts, guard, startChanges, project = null, paths = null, more = {}) {
+    const extra = { ...more, ...Object.fromEntries(Object.entries(startChanges).map(([id, value]) => [`${sharedPath}/taskStarts/${id}`, value])) };
     if (project) {
       const { id, ...record } = project;
       if (paths) for (const [path, value] of Object.entries(paths)) extra[`${sharedPath}/projects/${id}/${path}`] = value;
@@ -334,29 +334,40 @@ export function createProjectStore({
   }
 
   // ひな形から、プロジェクトと最初のタスクをまとめて作る。全部作るか、何も作らないかのどちらか。
+  // 自作のひな形と複製では、項目（key）どうしの親子（parentKey）と前提（needs）も、新しいタスクどうしの関係として作る。
   async function startProject(command) {
     if (!canEdit()) return { ok: false, error: 'permission-denied' };
     const now = Date.now(), user = currentUser(), items = Array.isArray(command.tasks) ? command.tasks : [];
-    if (!validProject(command.values) || !items.length || items.length > STARTER_TASKS) return { ok: false, error: 'invalid-input' };
-    const project = { ...core.normalizeProject({ ...command.values, id: newId(), createdAt: now, createdBy: user, updatedAt: now, updatedBy: user }), revision: 1 };
+    if (!validProject(command.values) || !items.length || items.length > STARTER_TASKS
+      || !validFields(command.values.fields)) return { ok: false, error: 'invalid-input' };
+    const project = { ...core.normalizeProject({ ...command.values, archived: false, id: newId(), createdAt: now, createdBy: user, updatedAt: now, updatedBy: user }), revision: 1 };
     if (command.categories?.length) {
       const added = await addCategories(command.categories);
       if (!added?.ok) return added || { ok: false, error: 'write-failed' };
     }
-    const drafts = {}, startChanges = {};
+    const drafts = {}, startChanges = {}, needs = {}, ids = new Map(items.map((item, index) => [item.key ?? index, newId()]));
+    const status = core.statusNames(project)?.find(name => !isCompleted(name)) || defaultStatus(''), fieldErrors = [];
     items.forEach((item, index) => {
-      const task = normalizeTask({ title: item.title, description: item.description || '', requester: '', tags: [], checklist: item.checklist || [],
-        assignee: user, status: defaultStatus(''), priority: item.priority || '中', category: item.category, dueDate: item.dueDate || '', dueTime: '',
-        projectId: project.id, milestoneId: item.milestoneId || '', estimate: core.hours(item.estimate), id: newId(),
+      const id = ids.get(item.key ?? index), extra = core.readFields(project, item.fields || {}, {}, { checkRequired: false });
+      fieldErrors.push(...extra.errors);
+      const task = normalizeTask({ title: item.title, description: item.description || '', descriptionFormat: item.descriptionFormat, requester: item.requester || '', tags: item.tags || [], checklist: item.checklist || [],
+        assignee: item.assignee || user, status, priority: item.priority || '中', category: item.category, dueDate: item.dueDate || '', dueTime: item.dueDate ? item.dueTime || '' : '',
+        projectId: project.id, milestoneId: project.milestones[item.milestoneId] ? item.milestoneId : '', parentId: ids.get(item.parentKey) || '', estimate: core.hours(item.estimate), fields: extra.values, id,
         createdBy: user, createdAt: now + index, updatedBy: user, updatedAt: now + index });
       task.lastChange = makeTaskChangeInfo(null, task);
-      task.history = appendHistory([], 'ひな形から作成しました。');
+      task.history = appendHistory([], command.source === 'copy' ? 'プロジェクトの複製で作成しました。' : 'ひな形から作成しました。');
       drafts[task.id] = { ...task, revision: 1 };
       if (core.isDate(item.startDate)) startChanges[task.id] = { date: item.startDate, updatedAt: now, updatedBy: user, revision: 1 };
+      const before = (item.needs || []).map(key => ids.get(key)).filter(other => other && other !== id);
+      if (before.length) needs[id] = before;
     });
-    const valid = Object.values(drafts).every(task => isValidTaskInput({ ...task, tagsRaw: '', checklistText: task.checklist.map(entry => entry.text).join('\n') }));
+    if (fieldErrors.length) return { ok: false, error: 'invalid-fields', invalid: fieldErrors };
+    // 新しいプロジェクトの状態は、まだ一覧に無いため、共通の状態として確かめる。
+    const valid = Object.values(drafts).every(task => isValidTaskInput({ ...task, projectId: '', status: defaultStatus(''), tagsRaw: task.tags.join(','), checklistText: task.checklist.map(entry => entry.text).join('\n') }));
     if (!valid) return { ok: false, error: 'invalid-input' };
-    const result = await save('project-start', drafts, Object.fromEntries(Object.keys(drafts).map(id => [id, -1])), startChanges, project);
+    const result = await save('project-start', drafts, Object.fromEntries(Object.keys(drafts).map(id => [id, -1])), startChanges, project, null,
+      Object.fromEntries(Object.entries(needs).map(([id, list]) => [`${sharedPath}/workflowV148/dependencies/${id}`, Object.fromEntries(list.map(other => [other, true]))])));
+    if (result.ok && localOnly()) for (const [id, list] of Object.entries(needs)) await window.WorkBoardWorkflowV152?.writeDependencies(id, list);
     return result.ok ? { ok: true, id: project.id, count: items.length } : result;
   }
 

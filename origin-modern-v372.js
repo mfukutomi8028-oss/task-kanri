@@ -2472,6 +2472,7 @@ const originProjects=window.WorkBoardOriginProjects.create({
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,attachDates:attachOriginDateControls,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,setStatus:setOriginTaskStatus,
  openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,holidayName:date=>bridge.holidayName?.(date)||'',
+ copySection:project=>originStart.projectSection(project),
  inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
 });
 const originConditions=window.WorkBoardOriginTaskConditions.create({
@@ -2524,7 +2525,8 @@ const originIntake=window.WorkBoardOriginIntake.create({
 const originStart=window.WorkBoardOriginStartGuide.create({
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,showProject:originProjects.show,
- openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start'
+ openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
+ holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
 mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginTaskColumns.css+`
 .origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
@@ -4479,7 +4481,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(/^(project|milestone|link|gantt|setup)-/.test(a))return originProjects.action(el);
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
- if(a.startsWith('start-'))return originStart.action(el);
+ if(a.startsWith('start-'))return void originStart.action(el);
  if(a==='side-toggle')return openSideNav();
  if(a==='side-close')return void closeSideNav(true);
  if(a==='tool-more'){originToolLimit+=60;return render();}

@@ -2,8 +2,8 @@
 // 手順の済み・未は、実際のデータから判定する（押しただけで済みにはしない）。
 (function installOriginStartGuide(root) {
   'use strict';
-  const core = root.WorkBoardProjectCore;
-  if (!core || root.WorkBoardOriginStartGuide) return;
+  const core = root.WorkBoardProjectCore, templates = root.WorkBoardProjectTemplates;
+  if (!core || !templates || root.WorkBoardOriginStartGuide) return;
 
   // tasks の1行は「件名|分類|開始（営業日）|日数|予定時間|チェック項目（；区切り）」。区切りごとにマイルストーンへ入る。
   const TEMPLATES = Object.freeze([
@@ -43,7 +43,15 @@
   const ERRORS = Object.freeze({
     busy: '保存処理中です。完了してから操作してください。',
     'permission-denied': '編集する権限がないため、作成できませんでした。',
-    'write-not-available': '共同データに接続していないため、作成できませんでした。'
+    'write-not-available': '共同データに接続していないため、作成できませんでした。',
+    'invalid-fields': '追加の項目に、いまの決まりに合わない値があるため、作成できませんでした。元のプロジェクトの項目を確認してください。'
+  });
+
+  const SAVE_ERRORS = Object.freeze({
+    'too-many': `ひな形に残せるのは、1件以上${templates.LIMITS.tasks}件までのタスクです。`,
+    'too-large': '説明が長いため、ひな形に残せませんでした。タスクを分けてください。',
+    limit: `ひな形は${templates.LIMITS.templates}個までです。新しいプロジェクトの「ひな形から始める」で、使わないものを消してください。`,
+    'invalid-input': 'ひな形の名前を入力してください。'
   });
 
   // 土日を除いて数える。祝日は含まれるため、作成後にガントチャートで調整してもらう。
@@ -88,13 +96,22 @@
 .start-preview li li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;line-height:1.6}
 .start-preview ul{list-style:none;margin:0;padding:0}
 .start-preview time{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.start-own{list-style:none;margin:0 0 18px;padding:0}
+.start-own li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.start-own li>div{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.start-own small{display:block;color:var(--muted);font-size:12px;line-height:1.6}
+.start-group{margin:0 0 8px;font-size:13px;color:var(--ink-soft)}
+.project-form .start-check{display:flex;align-items:center;gap:9px;min-height:44px;font-weight:500}
+.start-check input{flex:none;width:19px;height:19px;min-height:0;accent-color:var(--accent)}
+.start-preview .is-child{padding-left:18px}
 .start-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;margin-bottom:18px;padding:16px 20px;border:1px solid var(--accent);border-radius:12px;background:var(--accent-bg)}
 .start-banner p{margin:0;font-size:14px;line-height:1.7}
 @media(max-width:560px){.start-steps li{grid-template-columns:30px minmax(0,1fr)}.start-steps li>button{grid-column:2;justify-self:start}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, today, getData, getSnapshot, dispatch, openView, refresh, isActive, showProject }) {
-    let chosen = '', draft = {}, error = '';
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, today, getData, getSnapshot, dispatch, openView, refresh, isActive, showProject, holidayName, needsOf }) {
+    // own は共有のひな形の一覧（null は読み込み前）。copy は、選んだひな形か複製元から作った写し。
+    let chosen = '', draft = {}, error = '', own = null, ownFailed = false, copy = null, creating = false, loading = false;
     const hiddenKey = () => `workboard-start-guide-hidden:${getSnapshot().roomId}:${getSnapshot().currentUser}`;
     const hidden = () => { try { return localStorage.getItem(hiddenKey()) === '1'; } catch { return false; } };
     const canEdit = () => getSnapshot().canEdit;
@@ -122,54 +139,141 @@
       return `<section class="start-banner"><p><strong>まずは、仕事の種類に合うひな形から始められます。</strong><br>プロジェクト、タスク、日程をまとめて用意します。</p><button type="button" class="primary-button" data-action="start-open">はじめかたを見る</button></section>`;
     }
 
+    const startOf = () => core.isDate(draft.startDate) ? draft.startDate : today();
     function plan() {
+      if (copy) {
+        const start = startOf(), users = getSnapshot().assignees, me = getSnapshot().currentUser;
+        const next = templates.place(copy.body, { name: (draft.name ?? copy.name).trim(), start, isHoliday: date => Boolean(holidayName(date)), keepDays: Boolean(draft.keepDays) });
+        // 担当を引き継ぐときも、いまは選べない人の分は作る人の担当にする。
+        const tasks = next.tasks.map(task => ({ ...task, assignee: draft.assignee && users.includes(task.assignee) ? task.assignee : me }));
+        return { template: { name: copy.name }, start, ...next, tasks };
+      }
       const template = TEMPLATES.find(item => item.id === chosen);
       if (!template) return null;
-      const start = core.isDate(draft.startDate) ? draft.startDate : today();
+      const start = startOf();
       return { template, start, ...build(template, (draft.name ?? template.name).trim(), start) };
     }
-    const scheduleMarkup = next => Object.entries(next.values.milestones).map(([id, stage]) => `<li><h3>${esc(stage.name)}</h3><ul>${next.tasks.filter(task => task.milestoneId === id).map(task => `<li><span>${esc(task.title)}</span><time>${esc(dateLabel(task.startDate))}〜${esc(dateLabel(task.dueDate))}</time></li>`).join('')}</ul></li>`).join('');
+    // 日付の一覧。マイルストーンに入らないタスクも、最後にまとめて示す。
+    function scheduleMarkup(next) {
+      const known = new Set(next.tasks.map(task => task.key).filter(Boolean)), dates = task => task.startDate || task.dueDate
+        ? `${task.startDate ? esc(dateLabel(task.startDate)) : ''}〜${task.dueDate ? esc(dateLabel(task.dueDate)) : ''}` : '日付なし';
+      const stages = [...Object.entries(next.values.milestones), ['', { name: Object.keys(next.values.milestones).length ? 'マイルストーンなし' : 'タスク' }]];
+      return stages.map(([id, stage]) => [stage, next.tasks.filter(task => (task.milestoneId || '') === id)]).filter(([, tasks]) => tasks.length)
+        .map(([stage, tasks]) => `<li><h3>${esc(stage.name)}</h3><ul>${tasks.map(task => `<li${known.has(task.parentKey) ? ' class="is-child"' : ''}><span>${esc(task.title)}</span><time>${dates(task)}</time></li>`).join('')}</ul></li>`).join('');
+    }
+    const noteOf = next => copy
+      ? `タスク${next.tasks.length}件を、すべて未完了で作ります。${copy.body.base ? '一番早い日付が、始める日になります。' : '日付のあるタスクが無いため、日付は入りません。'}コメント、作業時間、完了の記録、繰り返しの設定は引き継ぎません。`
+      : `タスク${next.tasks.length}件を、あなたの担当で作ります。日程は土日を除いた目安で、祝日は考慮していません。作成後に変更できます。`;
+    const check = (name, label) => `<label class="start-check"><input type="checkbox" name="${name}" value="1"${draft[name] ? ' checked' : ''}>${label}</label>`;
     function previewMarkup() {
       const next = plan();
       if (!next) return '';
-      return `<section class="project-panel" id="startPreview"><h2>${esc(next.template.name)}</h2><form class="project-form" data-start-form style="margin-top:12px"><div class="project-pair"><label>プロジェクト名<input id="startName" name="name" required maxlength="${core.LIMITS.name}" value="${esc(draft.name ?? next.template.name)}"></label><label>始める日${dateControl('startDate', next.start, 'date', true)}</label></div>
+      return `<section class="project-panel" id="startPreview"><h2>${copy?.source === 'copy' ? '「' + esc(copy.from) + '」を複製する' : esc(next.template.name)}</h2><form class="project-form" data-start-form style="margin-top:12px"><div class="project-pair"><label>プロジェクト名<input id="startName" name="name" required maxlength="${core.LIMITS.name}" value="${esc(draft.name ?? next.template.name)}"></label><label>始める日${dateControl('startDate', next.start, 'date', true)}</label></div>${copy ? `<div>${copy.source === 'copy' ? check('assignee', '元の担当者のままにする（外すと、すべてあなたの担当になります）') : ''}${check('keepDays', '土日・祝日に当たる日付も、そのままにする（外すと、次の働く日へ動かします）')}</div>` : ''}
 <ol class="start-preview">${scheduleMarkup(next)}</ol>
-<p class="project-note">タスク${next.tasks.length}件を、あなたの担当で作ります。日程は土日を除いた目安で、祝日は考慮していません。作成後に変更できます。</p>${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<div class="project-actions"><button class="primary-button">この内容で作成</button><button type="button" class="secondary-button" data-action="start-choose" data-id="">やめる</button></div></form></section>`;
+<p class="project-note">${noteOf(next)}</p>${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<div class="project-actions"><button class="primary-button"${creating ? ' disabled' : ''}>${creating ? '作成しています…' : 'この内容で作成'}</button><button type="button" class="secondary-button" data-action="start-choose" data-id="">やめる</button></div></form></section>`;
+    }
+    function ownMarkup() {
+      if (!own && !ownFailed && !loading) loadOwn();
+      const row = item => `<li><div><strong>${esc(item.name)}</strong><small>タスク${item.count}件・${esc(item.by)}が保存</small></div><button type="button" class="secondary-button" data-action="start-own" data-id="${esc(item.id)}">このひな形を使う</button><button type="button" class="text-button project-danger" data-action="start-own-delete" data-id="${esc(item.id)}" aria-label="ひな形「${esc(item.name)}」を消す">消す</button></li>`;
+      return `<div data-start-own><h3 class="start-group">このボードのひな形</h3>${ownFailed ? '<p class="project-error" role="alert">ひな形を読み込めませんでした。通信を確認して、画面を開き直してください。</p>'
+        : !own ? '<p class="project-note" role="status">読み込んでいます…</p>' : own.length ? `<ul class="start-own">${own.map(row).join('')}</ul>`
+          : '<p class="project-note" style="margin-bottom:18px">よく行う仕事は、プロジェクトの「設定」から、ひな形として残せます。</p>'}</div>`;
+    }
+    function loadOwn() {
+      loading = true;
+      templates.list().then(list => { own = list; ownFailed = false; }, failure => { ownFailed = true; console.warn('ひな形を読み込めませんでした', failure); }).finally(() => {
+        loading = false;
+        // 下の入力欄を作り直さないよう、一覧の部分だけを直す。
+        const box = mount.querySelector('[data-start-own]');
+        if (box) box.outerHTML = ownMarkup();
+      });
+    }
+    // プロジェクトの「設定」に出す部分。
+    function projectSection(project) {
+      const count = getSnapshot().tasks.filter(task => task.projectId === project.id).length, over = count > templates.LIMITS.tasks;
+      return `<section class="project-panel"><h2>同じ仕事をもう一度行う</h2><p class="project-note" style="margin:6px 0 12px">${!count ? 'タスクを登録すると、複製とひな形の保存を使えます。' : over ? `タスクが${count}件あります。複製とひな形にできるのは${templates.LIMITS.tasks}件までです。` : '日付をずらして複製するか、ボードのひな形として残します。前提、親子、追加の項目、マイルストーンの関係も引き継ぎます。'}</p>
+${count && !over ? `<div class="project-actions"><button type="button" class="secondary-button" data-action="start-copy" data-id="${esc(project.id)}">日付をずらして複製</button></div><form class="project-form" data-template-form data-id="${esc(project.id)}" style="margin-top:16px"><label>ひな形の名前<input name="name" required maxlength="${core.LIMITS.name}" value="${esc(project.name)}"></label><div class="project-actions"><button class="secondary-button">ひな形として残す</button></div></form>` : ''}</section>`;
+    }
+    function captureProject(id, withAssignee) {
+      const { tasks, projects } = getSnapshot(), project = projects.find(item => item.id === id), starts = new Map(getData().tasks.map(task => [task.id, task.startDate || '']));
+      return project && templates.capture(project, tasks.filter(task => task.projectId === id).map(task => ({ ...task, startDate: starts.get(task.id) || '' })), { needs: needsOf, withAssignee });
+    }
+    async function saveTemplate(form) {
+      const name = String(new FormData(form).get('name') || '').trim(), body = captureProject(form.dataset.id, false), button = form.querySelector('button');
+      if (!body || button.disabled) return;
+      if ((own || []).some(item => item.name === name) && !root.confirm(`ひな形「${name}」があります。いまの内容に入れ替えますか？`)) return;
+      button.disabled = true;
+      const result = await templates.save(body, { name, by: getSnapshot().currentUser });
+      button.disabled = false; own = null; ownFailed = false;
+      notify(result.ok ? `ひな形「${name}」を${result.replaced ? '入れ替えました' : '残しました'}。新しいプロジェクトの「ひな形から始める」で使えます。` : SAVE_ERRORS[result.error] || 'ひな形を保存できませんでした。通信と権限を確認してください。');
+    }
+    function showPreview() {
+      refresh();
+      const box = mount.querySelector('#startPreview');
+      box?.scrollIntoView({ block: 'start', behavior: 'instant' }); box?.querySelector('#startName').focus({ preventScroll: true });
     }
     function render() {
       const list = steps(), left = list.filter(step => !step.done).length;
       if (!canEdit()) return '<div class="page-heading"><div><h1>はじめかた</h1></div></div><section class="project-panel"><p class="project-note">閲覧だけの利用者は、左のメニューからタスクやプロジェクトを確認できます。</p></section>';
       return `<div class="page-heading"><div><h1>はじめかた</h1><p class="page-desc">${left ? `あと${left}項目で、ひととおりの準備が終わります。` : '準備はすべて終わっています。'}</p></div><button type="button" class="text-button" data-action="start-hide">${hidden() ? 'メニューに表示する' : 'メニューに表示しない'}</button></div>
 <div class="project-stack"><section class="project-panel"><ol class="start-steps">${list.map((step, index) => `<li class="${step.done ? 'is-done' : ''}"><span class="start-mark" ${step.done ? 'role="img" aria-label="済み"' : ''}>${step.done ? icon('check', 15) : index + 1}</span><div><strong>${step.title}</strong>${step.done ? '' : `<p class="project-note">${step.note}</p>`}</div>${step.done ? '' : `<button type="button" class="secondary-button" data-action="${step.action}" ${step.kind ? `data-kind="${step.kind}"` : ''} ${step.id ? `data-id="${step.id}"` : ''}>${step.label}</button>`}</li>`).join('')}</ol></section>
-<section class="project-panel"><div class="project-panel-head"><h2>ひな形から始める</h2></div><div class="start-templates">${TEMPLATES.map(item => `<button type="button" class="start-template" style="--p:var(--p-${item.color})" data-action="start-choose" data-id="${item.id}" aria-pressed="${chosen === item.id}"><small>${item.field}</small><strong>${item.name}</strong><small>${item.description}</small></button>`).join('')}</div></section>${previewMarkup()}</div>`;
+<section class="project-panel"><div class="project-panel-head"><h2>ひな形から始める</h2></div>${ownMarkup()}<h3 class="start-group">仕事の種類から選ぶ</h3><div class="start-templates">${TEMPLATES.map(item => `<button type="button" class="start-template" style="--p:var(--p-${item.color})" data-action="start-choose" data-id="${item.id}" aria-pressed="${chosen === item.id}"><small>${item.field}</small><strong>${item.name}</strong><small>${item.description}</small></button>`).join('')}</div></section>${previewMarkup()}</div>`;
     }
 
     async function submit(form) {
+      if (creating) return;
       draft = Object.fromEntries(new FormData(form));
       const next = plan();
       error = !next.values.name ? 'プロジェクト名を入力してください。' : !core.isDate(draft.startDate) ? '始める日を入力してください。'
         : getSnapshot().projects.some(project => project.name === next.values.name) ? '同じ名前のプロジェクトがあります。名前を変えてください。' : '';
       if (error) return refresh();
       const { roomId, currentUser } = getSnapshot();
-      const result = await dispatch({ type: 'project.start', values: next.values, tasks: next.tasks, categories: next.categories, ownerRoom: roomId, ownerUser: currentUser });
+      creating = true; refresh();
+      const result = await dispatch({ type: 'project.start', source: copy?.source || '', values: next.values, tasks: next.tasks, categories: next.categories, ownerRoom: roomId, ownerUser: currentUser });
+      creating = false;
       if (!result?.ok) { error = ERRORS[result?.error] || '作成できませんでした。通信を確認して、もう一度操作してください。'; return refresh(); }
-      chosen = ''; draft = {};
+      chosen = ''; draft = {}; copy = null;
       notify(`プロジェクトとタスク${result.count}件を作成しました`);
       showProject(result.id, 'gantt');
     }
-    function action(element) {
+    async function action(element) {
       const { action: name, id } = element.dataset;
-      if (name === 'start-open') return openView('start');
+      if (creating) return;
+      if (name === 'start-copy') {
+        const project = getSnapshot().projects.find(item => item.id === id), body = captureProject(id, true);
+        if (!body) return;
+        copy = { source: 'copy', from: project.name, name: `${project.name}（複製）`.slice(0, core.LIMITS.name), body }; chosen = ''; draft = {}; error = '';
+        openView('start');
+        return showPreview();
+      }
+      if (name === 'start-own') {
+        const item = own?.find(entry => entry.id === id);
+        let body = null;
+        try { body = await templates.load(id); } catch (failure) { console.warn('ひな形を読み込めませんでした', failure); }
+        if (!body) return notify('ひな形を読み込めませんでした。消されたか、通信できない状態です。');
+        copy = { source: 'template', name: item.name, body }; chosen = ''; draft = {}; error = '';
+        return showPreview();
+      }
+      if (name === 'start-own-delete') {
+        const item = own?.find(entry => entry.id === id);
+        if (!item || !root.confirm(`ひな形「${item.name}」を消しますか？ボードの全員が使えなくなります。作成済みのプロジェクトは変わりません。`)) return;
+        const result = await templates.remove(id);
+        own = null; refresh();
+        return notify(result.ok ? 'ひな形を消しました。' : 'ひな形を消せませんでした。通信と権限を確認してください。');
+      }
+      if (name === 'start-open') { copy = null; own = null; return openView('start'); }
       if (name === 'start-hide') {
         try { if (hidden()) localStorage.removeItem(hiddenKey()); else localStorage.setItem(hiddenKey(), '1'); } catch { return notify('この端末に設定を保存できませんでした。'); }
         return refresh();
       }
       if (name === 'start-choose') {
-        chosen = id; draft = {}; error = ''; refresh();
-        if (id) { const box = mount.querySelector('#startPreview'); box.scrollIntoView({ block: 'start', behavior: 'instant' }); box.querySelector('#startName').focus({ preventScroll: true }); }
+        chosen = id; draft = {}; error = ''; copy = null;
+        if (id) showPreview(); else refresh();
       }
     }
     mount.addEventListener('submit', event => {
+      const saving = event.target.closest?.('[data-template-form]');
+      if (saving) { event.preventDefault(); event.stopImmediatePropagation(); return void saveTemplate(saving); }
       const form = event.target.closest?.('[data-start-form]');
       if (!form) return;
       event.preventDefault(); event.stopImmediatePropagation(); void submit(form);
@@ -179,11 +283,11 @@
       if (!form) return;
       draft = Object.fromEntries(new FormData(form));
       // 画面全体は描き直さない。入力を終えた直後に押したボタンを失わないため。
-      if (event.target.name === 'startDate' && core.isDate(draft.startDate)) form.querySelector('.start-preview').innerHTML = scheduleMarkup(plan());
+      if (event.target.name !== 'name' && core.isDate(draft.startDate)) form.querySelector('.start-preview').innerHTML = scheduleMarkup(plan());
     });
     mount.addEventListener('input', event => { if (isActive() && event.target.id === 'startName') draft.name = event.target.value; });
 
-    return Object.freeze({ render, action, sideLink, banner });
+    return Object.freeze({ render, action, sideLink, banner, projectSection });
   }
   root.WorkBoardOriginStartGuide = Object.freeze({ css, create, TEMPLATES, build });
 })(globalThis);
