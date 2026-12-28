@@ -253,7 +253,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
     }
 
     // ---- 書き出し ----
-    const FILES = Object.freeze({ csv: { type: 'text/csv', label: 'CSV' }, ics: { type: 'text/calendar', label: '取り込み用のファイル' } });
+    const FILES = Object.freeze({ csv: { type: 'text/csv', label: 'CSV' }, json: { type: 'application/json', label: 'ファイル' }, ics: { type: 'text/calendar', label: '取り込み用のファイル' } });
     // 書き出しも「操作の記録」に残す。残せなければ書き出さない。
     async function download(name, text, extension = 'csv') {
       if (await root.WorkBoardAudit.around('export.file', name, async () => true, { refused: false }) === false) { notify('操作を記録できなかったため、書き出しませんでした。通信を確認して、もう一度お試しください。'); return false; }
