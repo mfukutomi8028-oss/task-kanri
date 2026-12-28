@@ -1061,7 +1061,7 @@ function restoreOriginFocus(metadata){
  if(!metadata)return;
  const container=$('#'+metadata.scope);
  if(!container)return;
- const all=Array.from(container.querySelectorAll('button,input,select,textarea,#originTasksHeading'));
+ const all=Array.from(container.querySelectorAll('button,input,select,textarea,#originTasksHeading,#workImportResult'));
  let target=null;
  if(metadata.id)target=all.find(el=>el.id===metadata.id);
  if(!target&&metadata.route)target=all.find(el=>el.dataset.route===metadata.route);
