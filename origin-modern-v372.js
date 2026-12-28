@@ -843,7 +843,7 @@ function originMemoSaveV660(){window.WorkBoardPersonalStickyStoreV659?.saveMemoC
 originStickyMemoModeV659=originMemoReadV660();
 let originMemoIdentityV660=String(snapshot.roomId||'')+'\u0000'+String(snapshot.currentUser||'');
 let memoColorFilter='all',memoQuery='',memoSort='updated',memoLayout=window.innerWidth<=420?'list':'cards',memoVisibleLimit=24,memoComposing=false,scheduleView='week',scheduleAssignee='all',scheduleQuery='',scheduleComposing=false,scheduleFiltersOpen=false,scheduleSearchScope='week',scheduleAdvancedOpen=false,scheduleSearchLimit=30,scheduleCategory='all',scheduleDateFrom='',scheduleDateTo='',scheduleSearchSort='upcoming',quickTodoDraft='',todoCompletedOpen=false,todoSearchOpen=false,todoSearchHistory=false,todoQuery='',todoComposing=false,taskQuery='',taskSortMode='due',taskSortDirection='asc',taskSortSecondary='priority',taskSecondaryDirection='asc',taskSortAdvancedOpen=false,taskDensity='compact',taskComposing=false,taskAdvancedOpen=false,memoAdvancedOpen=false;
-let view='today',selectedDay=base,taskFilter='active',taskGrouping='deadline',taskCollapsedGroups=new Set(),taskVisibleLimits=new Map(),taskStatusChoice='',memoFilter='all',selectedBulk=new Set(),bulkStatusTarget='',toastTimer=0,previousSnapshot=null,panelOpen=false,panelDirty=false,searchQuery='',searchKind='all',searchComposing=false;
+let view='today',selectedDay=base,taskFilter='active',taskGrouping='deadline',taskCollapsedGroups=new Set(),taskVisibleLimits=new Map(),memoFilter='all',selectedBulk=new Set(),bulkStatusTarget='',toastTimer=0,previousSnapshot=null,panelOpen=false,panelDirty=false,searchQuery='',searchKind='all',searchComposing=false;
 // Detailed search is an Origin-only route that preserves the six main tabs.
 let originFullSearchQuery='',originFullSearchReturn='today',originFullSearchLimit=30,originFullSearchSort='relevance',originFullSearchComposing=false;
 // 完了区分. Every search starts with unfinished work; finished records appear only on request.
@@ -1136,7 +1136,7 @@ function render(){
  const m={today:()=>originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render};
  $('#workspace').innerHTML=m[view]();
  window.WorkBoardReminderCenter?.hold('intake',view==='intake');
- if(['project','start'].includes(view))attachOriginDateControls($('#workspace'));
+ if(['project','start'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
  if(view==='project'||originTaskGanttOpen())originProjects.afterRender();
  if(view==='tools')originWorkTools.afterRender();
  if(view==='notes'){
@@ -1169,7 +1169,10 @@ function render(){
    const heading=$('#workspace .page-heading h1');
    if(heading){heading.id='originTasksHeading';heading.tabIndex=-1;}
    syncOriginTaskListWriteFeedback();
+   originConditions.afterRender();
  }
+ originConditions.writeUrl(view==='tasks'?taskUrlValue():null,{steps:originTaskUrlShown});
+ originTaskUrlShown=view==='tasks';
  for(const el of $('#workspace').querySelectorAll('[data-origin-scroll-key]')){
    if(horizontalScroll.has(el.dataset.originScrollKey))
      el.scrollLeft=horizontalScroll.get(el.dataset.originScrollKey);
@@ -1257,12 +1260,12 @@ function taskDisplaySort(a,b){
 // タスク画面の「ガントチャート」。保存済みの表示設定と互換を保つため、値は以前の'timeline'のまま使う。
 function originTaskGanttOpen(){return view==='tasks'&&taskLayoutMode==='timeline'}
 function taskVisible(){
- const q=taskQuery.trim().toLocaleLowerCase();
+ const q=taskQuery.trim().toLocaleLowerCase(),matches=originConditions.matches(),detailed=originConditions.count()>0;
  return data.tasks.filter(t=>
-   (!taskStatusChoice||t.status===taskStatusChoice)
+   matches(t)
    &&!window.WorkBoardWorkflowV152?.isArchived(t.id)
-   // ガントチャートは先の予定を見る画面なので、開始前のタスクも出す。
-   &&(taskLayoutMode==='timeline'||taskFilter==='all'||taskFilter==='reserved'||!t.startDate||t.startDate<=base)
+   // ガントチャートは先の予定を見る画面なので、開始前のタスクも出す。くわしい条件で探すときは、どの表示でも出して件数をそろえる。
+   &&(taskLayoutMode==='timeline'||detailed||taskFilter==='all'||taskFilter==='reserved'||!t.startDate||t.startDate<=base)
    &&(taskFilter==='all'||(taskFilter==='active'&&!t.completed)
      ||(taskFilter==='mine'&&t.assignee==='自分')
      ||(taskFilter==='late'&&!t.completed&&t.due&&t.due<base)
@@ -1378,7 +1381,8 @@ async function saveOriginTaskView(){
 function renderTasks(){
  const viewState=originTaskViewSaveState();
  const filterOptions=[['active','進行中'],['all','すべて'],['mine','自分の担当'],['late','期限超過'],['done','完了'],['starred','お気に入り'],['reserved','予約']];
- const statusMarkers=snapshot.statuses.map(name=>`<button type="button" class="status-marker ${taskStatusChoice===name?'active':''}" data-action="filter-status" data-status="${esc(name)}" aria-pressed="${taskStatusChoice===name}"><span class="label">${esc(name)}</span><strong>${data.tasks.filter(t=>t.status===name).length}</strong></button>`).join('');
+ const chosenStatus=originConditions.status();
+ const statusMarkers=snapshot.statuses.map(name=>`<button type="button" class="status-marker ${chosenStatus===name?'active':''}" data-action="filter-status" data-status="${esc(name)}" aria-pressed="${chosenStatus===name}"><span class="label">${esc(name)}</span><strong>${data.tasks.filter(t=>t.status===name).length}</strong></button>`).join('');
  const visible=taskVisible(),groups={},gantt=originTaskGanttOpen();
  if(!gantt)for(const task of visible){
   const name=originTaskGroupName(task);
@@ -1387,7 +1391,7 @@ function renderTasks(){
  // Keep empty status lanes stable on the unfiltered active board so the
  // remaining columns do not jump when the last card changes status.
  const stableStatusBoard=taskLayoutMode==='board'&&taskGrouping==='status'
-  &&taskFilter==='active'&&!taskStatusChoice&&!taskQuery.trim()&&visible.length>0;
+  &&taskFilter==='active'&&!originConditions.count()&&!taskQuery.trim()&&visible.length>0;
  if(stableStatusBoard){
   for(const status of snapshot.statuses){
    if(status!=='完了'&&!Object.prototype.hasOwnProperty.call(groups,status))groups[status]=[];
@@ -1436,11 +1440,10 @@ function renderTasks(){
  const boardLaneNavigation=taskLayoutMode==='board'&&groupEntries.length>1
   ?`<nav class="origin-board-lane-nav" aria-label="ボードの状態列へ移動">${groupEntries.map(({name,rows,index})=>`<button type="button" data-action="board-lane-jump" data-value="${index}" aria-controls="originTaskGroup${index}">${esc(name)} <small>${rows.length}件</small></button>`).join('')}</nav>`
   :'';
- const filtered=taskQuery.trim()||taskStatusChoice||taskFilter!=='active';
- const taskConditionCount=Number(taskFilter!=='active'&&taskFilter!=='all')+Number(Boolean(taskStatusChoice))+Number(Boolean(taskQuery.trim()));
+ const filtered=taskQuery.trim()||originConditions.count()||taskFilter!=='active';
+ const taskConditionCount=Number(taskFilter!=='active'&&taskFilter!=='all')+originConditions.count()+Number(Boolean(taskQuery.trim()));
  const taskFilterSummary=[
    taskFilter!=='active'?filterOptions.find(([id])=>id===taskFilter)?.[1]||'':'',
-   taskStatusChoice?'状態：'+taskStatusChoice:'',
    taskQuery.trim()?'検索：'+taskQuery.trim():''
  ].filter(Boolean).map(value=>esc(value)).join(' / ');
  return `${head('チームのタスク','',`<span>登録 ${data.tasks.length}件</span><button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="tasks">${icon('plus',16)} タスクを追加</button>`)}
@@ -1473,6 +1476,7 @@ function renderTasks(){
  <div class="origin-task-filterbar">
  <div class="status-rail" id="originTaskStatusRail" data-mobile-advanced="${taskAdvancedOpen}" data-origin-scroll-key="task-status" aria-label="タスクの状態別件数">${statusMarkers}</div>
  <div class="work-toolbar origin-task-toolbar" data-mobile-advanced="${taskAdvancedOpen}"><div class="tab-pills" data-origin-scroll-key="task-tabs" role="group" aria-label="タスクの表示条件">${filterOptions.map(([id,label])=>`<button type="button" class="${taskFilter===id?'active':''}" data-action="task-filter" data-value="${id}" aria-pressed="${taskFilter===id}">${label}</button>`).join('')}</div></div>
+ ${originConditions.markup()}
  <div class="origin-task-summary"><span>表示 ${visible.length}件 ／ 全体 ${data.tasks.length}件${renderedCount<visible.length?' · 画面に'+renderedCount+'件':''}${selectedBulk.size?' · '+selectedBulk.size+'件選択中':''}${taskFilterSummary?`<span class="origin-filter-current">${taskFilterSummary}</span>`:''}</span><div class="origin-task-summary-actions">
  ${gantt?'':`<span class="origin-task-select-hint">${tooManyShown?'一括選択は200件まで。表示条件を絞ってください。':hiddenCount?'残り'+hiddenCount+'件は対象外':''}</span>
  <button type="button" class="origin-task-select-shown" id="originTaskSelectShown" data-action="task-select-shown"
@@ -1480,6 +1484,7 @@ function renderTasks(){
   ${renderedCount&&!tooManyShown?'':'disabled'}>${allShownSelected?'表示中'+renderedCount+'件の選択解除':'表示中'+renderedCount+'件を選択'}</button>`}
  ${filtered?'<button type="button" data-action="task-reset">絞り込みを解除</button>':''}
  </div></div>
+ ${originConditions.panelMarkup()}
  </div>
  <div id="originTaskWriteFeedback" class="origin-task-write-feedback" role="status" aria-live="polite" hidden><span class="origin-task-write-message"></span><button type="button" data-action="task-write-dismiss" hidden>閉じる</button></div>
  ${selectedBulk.size?`<div class="bulkbar" role="group" aria-label="タスクの一括操作"><span class="origin-bulk-count" role="status" aria-live="polite" aria-atomic="true">${icon('check',16)} ${selectedBulk.size}件選択中</span> <div class="spacer"></div><div class="origin-bulk-status-controls"><label for="originBulkStatus">状態 <select id="originBulkStatus" aria-label="選択タスクの変更先の状態"><option value="">変更先を選択</option>${snapshot.statuses.filter(status=>status!=='完了').map(status=>`<option value="${esc(status)}" ${bulkStatusTarget===status?'selected':''}>${esc(status)}</option>`).join('')}</select></label><button type="button" data-action="bulk-status-apply" ${bulkStatusTarget?'':'disabled'}>状態を変更</button></div><button type="button" data-action="bulk-edit">担当・期限などを変更</button><button data-action="bulk-done">まとめて完了</button><button data-action="bulk-clear">選択解除</button></div>`:''}
@@ -1488,11 +1493,22 @@ function renderTasks(){
  :`<section class="surface work-collection origin-task-collection origin-task-layout-${taskLayoutMode} ${taskDensity==='compact'?'origin-tasks-compact':''}" ${taskLayoutMode==='board'?'data-origin-scroll-key="task-board"':''}>${groupList||originTaskEmptyState()}</section>`}
  ${gantt?'':'<p class="quiet-small origin-task-tip">件名から詳細を確認できます。チェックして選ぶと、状態・担当・期限の変更や完了をまとめて操作できます。</p>'}`;
 }
+// 状態を1つだけ選んでいるときは、表示の切り替えと同じ扱いで外す。複数選んだ条件は残す。
+function clearOriginTaskStatus(){
+ if(originConditions.status())originConditions.set({...originConditions.get(),status:[]},{silent:true});
+}
+// いまのタスク画面の絞り込みを、URLと保存した条件で使う1つの形にまとめる。
+function taskUrlValue(){return {...originConditions.get(),words:taskQuery.trim(),scope:taskFilter}}
+function applyOriginTaskFilter(value){
+ taskQuery=value.words||'';taskFilter=value.scope;
+ originConditions.set(value,{silent:true});
+ taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
+}
 // Clear Origin-only view state; keep canonical tasks and the user's active view intact.
 function resetOriginTaskFilters(mode='active'){
  const anchor=captureOriginTaskViewAnchor();
  renderOriginTaskViewKeepingAnchor(()=>{
-  taskQuery='';taskFilter=mode;taskStatusChoice='';
+  taskQuery='';taskFilter=mode;originConditions.clear();
   taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
  },{filterChange:true});
  if(!anchor){
@@ -1507,7 +1523,7 @@ function resetOriginTaskFilters(mode='active'){
 }
 function originTaskEmptyState(){
  const hasTasks=data.tasks.length>0;
- const searching=Boolean(taskQuery.trim()||taskStatusChoice||taskFilter!=='active');
+ const searching=Boolean(taskQuery.trim()||originConditions.count()||taskFilter!=='active');
  const label=!hasTasks?'タスクはまだ登録されていません'
    :searching?'条件に一致するタスクはありません':'進行中のタスクはありません';
  const detail=!hasTasks?'最初のタスクを登録すると、期限や担当者をここで管理できます。'
@@ -2401,6 +2417,21 @@ const originProjects=window.WorkBoardOriginProjects.create({
  openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,
  inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)
 });
+const originConditions=window.WorkBoardOriginTaskConditions.create({
+ mount,esc,icon,dateControl:originDateControl,today:()=>base,getData:()=>data,getSnapshot:()=>snapshot,
+ onChange:change=>renderOriginTaskViewKeepingAnchor(()=>{change();taskVisibleLimits.clear();selectedBulk.clear()},{filterChange:true})
+});
+// 条件つきのURLで開いたときは、その条件のタスク画面から始める。
+let originTaskUrlShown=false;
+const originUrlFilter=originConditions.readUrl();
+if(originUrlFilter){view='tasks';applyOriginTaskFilter(originUrlFilter)}
+window.addEventListener('popstate',()=>{
+ const value=originConditions.readUrl();
+ if(!value&&view!=='tasks')return;
+ if(view!=='tasks')handleRoute('tasks');
+ if(view==='tasks'){applyOriginTaskFilter(value||window.WorkBoardTaskFilterCore.normalize(null));originTaskUrlShown=false}
+ render();
+});
 const originIntake=window.WorkBoardOriginIntake.create({
  mount,esc,icon,notify,dateLabel,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,
  openView:openSideView,refresh:()=>{if(view==='intake')render()},isActive:()=>view==='intake'
@@ -2410,7 +2441,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,showProject:originProjects.show,
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start'
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css));
 const originPeople=window.WorkBoardOriginPeoplePicker.create({esc,getSnapshot:()=>snapshot});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
@@ -3663,11 +3694,11 @@ function captureOriginTaskRowAction(id,control){
    .filter(el=>el.getClientRects().length).map(el=>el.dataset.id);
  if(!order.includes(id))return null;
  return {id,action:control.dataset.action,order,top:row.getBoundingClientRect().top,
-   filter:taskFilter,status:taskStatusChoice,query:taskQuery,group:taskGrouping,layout:taskLayoutMode};
+   filter:taskUrlValue(),query:taskQuery,group:taskGrouping,layout:taskLayoutMode};
 }
 function restoreOriginTaskRowAction(anchor){
  if(!anchor||view!=='tasks'||panelOpen
-   ||taskFilter!==anchor.filter||taskStatusChoice!==anchor.status
+   ||!window.WorkBoardTaskFilterCore.same(taskUrlValue(),anchor.filter)
    ||taskQuery!==anchor.query||taskGrouping!==anchor.group||taskLayoutMode!==anchor.layout)return;
  const index=anchor.order.indexOf(anchor.id);
  const ids=[anchor.id,...anchor.order.slice(index+1),...anchor.order.slice(0,index).reverse()];
@@ -4266,6 +4297,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
+ if(a.startsWith('condition-'))return originConditions.action(el,render);
  if(/^(project|milestone|link|gantt)-/.test(a))return originProjects.action(el);
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
@@ -4515,7 +4547,8 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='today-task-filter'){
    if(!['all','active','late','waiting'].includes(value))return;
    taskFilter=value==='waiting'?'active':value;
-   taskStatusChoice=value==='waiting'?'確認待ち':'';
+   originConditions.clear();
+   if(value==='waiting')originConditions.set({status:['確認待ち']},{silent:true});
    taskQuery='';taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
    viewScrollPositions.tasks=0;
    handleRoute('tasks');
@@ -4683,9 +4716,9 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
  }
  if(a==='task-filter'){
   if(!['active','all','mine','late','done','starred','reserved'].includes(value))return;
-  if(taskFilter===value&&!taskStatusChoice)return;
+  if(taskFilter===value&&!originConditions.status())return;
   return renderOriginTaskViewKeepingAnchor(()=>{
-   taskFilter=value;taskStatusChoice='';taskVisibleLimits.clear();selectedBulk.clear();
+   taskFilter=value;clearOriginTaskStatus();taskVisibleLimits.clear();selectedBulk.clear();
   },{filterChange:true});
  }
  if(a==='task-sort-advanced'){taskSortAdvancedOpen=!taskSortAdvancedOpen;render();$('#workspace [data-action="task-sort-advanced"]')?.focus({preventScroll:true});return;}
@@ -4727,7 +4760,9 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
   const status=el.dataset.status||'';
   if(!snapshot.statuses.includes(status))return;
   return renderOriginTaskViewKeepingAnchor(()=>{
-   taskStatusChoice=taskStatusChoice===status?'':status;
+   const chosen=originConditions.status()===status;
+   clearOriginTaskStatus();
+   if(!chosen)originConditions.set({...originConditions.get(),status:[status]},{silent:true});
    taskFilter='all';taskVisibleLimits.clear();selectedBulk.clear();
   },{filterChange:true});
  }
