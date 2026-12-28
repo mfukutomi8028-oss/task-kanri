@@ -4,8 +4,13 @@
   'use strict';
   if (root.WorkBoardProjectCore) return;
 
-  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999 });
-  const COLORS = Object.freeze(['indigo', 'teal', 'green', 'amber', 'orange', 'rose', 'purple', 'slate']);
+  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999,
+    statuses: 10, statusName: 20, fields: 20, fieldName: 30, fieldOptions: 30, optionName: 40, fieldText: 200, fieldLong: 2000, fieldRestoreDays: 30, categoryTemplate: 1000 });
+  // 先頭と最後の状態は、どのプロジェクトでも同じ。間だけをプロジェクトごとに決める。
+  const FIRST_STATUS = '未着手', DONE_STATUS = '完了';
+  const FIELD_TYPES = Object.freeze({ text: '文字', long: '長い文', number: '数字', date: '日付', select: '選択（1つ）', multi: '選択（複数）', check: 'チェック' });
+  const COLOR_NAMES = Object.freeze({ indigo: '藍', teal: '青緑', green: '緑', amber: '黄土', orange: '橙', rose: '紅', purple: '紫', slate: '灰' });
+  const COLORS = Object.freeze(Object.keys(COLOR_NAMES));
   const DAY = 86400000;
   const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -35,6 +40,118 @@
     return { id: String(id), name: text(value?.name, LIMITS.milestoneName) || '名称未設定',
       startDate: startDate && dueDate && startDate > dueDate ? '' : startDate, dueDate, done: Boolean(value?.done) };
   }
+  const same = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
+  function normalizeStatuses(list) {
+    const seen = new Set([same(FIRST_STATUS), same(DONE_STATUS)]), result = [];
+    for (const item of Array.isArray(list) ? list : Object.values(list || {})) {
+      const name = text(String(item?.name || '').normalize('NFKC'), LIMITS.statusName);
+      if (!name || seen.has(same(name)) || result.length >= LIMITS.statuses) continue;
+      seen.add(same(name));
+      result.push({ name, color: COLORS.includes(item.color) ? item.color : 'slate' });
+    }
+    return result;
+  }
+  // プロジェクトが自分の状態を持たないときは null。呼び出し側が共通の状態を使う。
+  const statusNames = project => project?.statuses?.length ? [FIRST_STATUS, ...project.statuses.map(item => item.name), DONE_STATUS] : null;
+  const statusColor = (project, name) => project?.statuses?.find(item => item.name === name)?.color || (name === DONE_STATUS ? 'green' : 'slate');
+
+  // 画面で選べる状態。snapshot は app.js の読み取り結果。複数のタスクでは、どれにも使える状態だけを返す。
+  const taskStatuses = (snapshot, projectId) => statusNames(projectId ? snapshot.projects?.find(project => project.id === projectId) : null) || snapshot.commonStatuses || snapshot.statuses;
+  function sharedStatuses(snapshot, tasks) {
+    const lists = [...new Set(tasks.map(task => task.projectId || ''))].map(id => taskStatuses(snapshot, id));
+    return lists.length ? lists[0].filter(name => lists.every(list => list.includes(name))) : snapshot.commonStatuses || snapshot.statuses;
+  }
+
+  // ---- 自由に足せる項目 ----------------------------------------------------
+  function normalizeField(id, value, index) {
+    const type = FIELD_TYPES[value?.type] ? value.type : 'text', options = [];
+    if (type === 'select' || type === 'multi') for (const item of Array.isArray(value?.options) ? value.options : Object.values(value?.options || {})) {
+      const name = text(item, LIMITS.optionName);
+      if (name && !options.includes(name) && options.length < LIMITS.fieldOptions) options.push(name);
+    }
+    return { id, name: text(value?.name, LIMITS.fieldName) || '名称未設定', type, options, required: Boolean(value?.required),
+      order: Number.isFinite(Number(value?.order)) ? Number(value.order) : index, deletedAt: Number(value?.deletedAt) || 0 };
+  }
+  const compareFields = (a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ja');
+  const allFields = project => Object.entries(project?.fields || {}).map(([id, item]) => ({ id, ...item })).sort(compareFields);
+  const fieldList = project => allFields(project).filter(field => !field.deletedAt);
+  const canRestoreField = (field, now) => field.deletedAt > 0 && now - field.deletedAt < LIMITS.fieldRestoreDays * DAY;
+  const removedFields = (project, now) => allFields(project).filter(field => canRestoreField(field, now));
+
+  // 入力された値を、項目の種類に合う形へそろえる。合わないときは error、空のときは value なし。
+  function fieldValue(field, raw) {
+    if (field.type === 'check') return raw === true || raw === 'true' || raw === 'on' || raw === '1' ? { value: true } : {};
+    if (field.type === 'multi') {
+      const list = [...new Set((Array.isArray(raw) ? raw : Object.values(raw && typeof raw === 'object' ? raw : raw ? [raw] : [])).map(item => String(item).trim()).filter(Boolean))];
+      if (list.some(item => !field.options.includes(item))) return { error: '選択肢にない値です' };
+      return list.length ? { value: field.options.filter(item => list.includes(item)) } : {};
+    }
+    const value = String(raw ?? '').trim();
+    if (!value) return {};
+    if (field.type === 'number') {
+      const number = Number(value.normalize('NFKC').replace(/,/g, ''));
+      return Number.isFinite(number) && Math.abs(number) <= 1e12 ? { value: number } : { error: '数字で入力してください' };
+    }
+    if (field.type === 'date') return isDate(value) ? { value } : { error: '日付が正しくありません' };
+    if (field.type === 'select') return field.options.includes(value) ? { value } : { error: '選択肢にない値です' };
+    const limit = field.type === 'long' ? LIMITS.fieldLong : LIMITS.fieldText;
+    return value.length <= limit ? { value } : { error: `${limit}文字以内で入力してください` };
+  }
+  // 保存されている値の表示。項目の種類を変えることはできないので、値は必ず項目の種類に合う。
+  function fieldText(field, value) {
+    if (value === undefined || value === null || value === '' || value === false) return '';
+    if (field.type === 'check') return 'はい';
+    if (field.type === 'multi') return (Array.isArray(value) ? value : Object.values(value)).join('、');
+    if (field.type === 'number') return Number(value).toLocaleString('ja-JP', { maximumFractionDigits: 10 });
+    if (field.type === 'date') return String(value).replaceAll('-', '/');
+    return String(value);
+  }
+  // 検索の言葉と、条件（選択・複数選択・チェック）で比べる札。札は「項目のID:値」の形。
+  const fieldWords = (project, values) => fieldList(project).map(field => fieldText(field, values?.[field.id])).filter(Boolean).join(' ');
+  const isChoice = field => ['select', 'multi', 'check'].includes(field.type);
+  const fieldTags = (project, values) => fieldList(project).filter(isChoice).flatMap(field => {
+    const value = values?.[field.id];
+    return value === undefined || value === false ? [] : (field.type === 'check' ? ['はい'] : [value].flat()).map(item => `${field.id}:${item}`);
+  });
+  // 選択肢から外した値は、変えない限り残す（過去の記録を消さない）。必須の空欄と、合わない値は errors に入る。
+  function readFields(project, raw, before = {}, { checkRequired = true } = {}) {
+    const values = {}, errors = [];
+    for (const field of fieldList(project)) {
+      const given = raw && Object.hasOwn(raw, field.id), kept = before?.[field.id];
+      const choices = [...field.options, ...(['select', 'multi'].includes(field.type) && kept ? [kept].flat().filter(item => !field.options.includes(item)) : [])];
+      const unchanged = !given || JSON.stringify(raw[field.id]) === JSON.stringify(kept);
+      const result = unchanged ? (kept === undefined ? {} : { value: kept }) : fieldValue({ ...field, options: choices }, raw[field.id]);
+      if (result.error) errors.push({ id: field.id, name: field.name, message: result.error });
+      else if (result.value !== undefined) values[field.id] = result.value;
+      else if (checkRequired && field.required && field.type !== 'check') errors.push({ id: field.id, name: field.name, message: '入力してください' });
+      else if (checkRequired && field.required) errors.push({ id: field.id, name: field.name, message: 'チェックしてください' });
+    }
+    return { values, errors };
+  }
+  // 別のプロジェクトへ移すとき、同じ名前・同じ種類の項目へ値を引き継ぐ。
+  function carryFields(from, to, values) {
+    const carried = {};
+    for (const field of fieldList(from)) {
+      const target = values?.[field.id] === undefined ? null : fieldList(to).find(item => item.type === field.type && same(item.name) === same(field.name));
+      if (!target) continue;
+      const result = fieldValue(target, values[field.id]);
+      if (result.value !== undefined) carried[target.id] = result.value;
+    }
+    return carried;
+  }
+
+  // 分類ごとの色と、説明の書き出し。分類の名前は保存先のキーに使えない文字を含むため、一覧で持つ。
+  function normalizeCategoryStyles(list) {
+    const styles = new Map();
+    for (const item of Array.isArray(list) ? list : Object.values(list || {})) {
+      const name = String(item?.name || '').trim(), color = COLORS.includes(item?.color) ? item.color : '';
+      const template = String(item?.template || '').replace(/\r\n?/g, '\n').slice(0, LIMITS.categoryTemplate);
+      if (name && (color || template.trim())) styles.set(name, { name, color, template: template.trim() ? template : '' });
+    }
+    return [...styles.values()];
+  }
+  const categoryStyle = (styles, name) => (styles || []).find(item => item.name === name) || { name, color: '', template: '' };
+
   function normalizeProject(value) {
     const milestones = Object.entries(value?.milestones && typeof value.milestones === 'object' ? value.milestones : {})
       .filter(([, item]) => item && typeof item === 'object').slice(0, LIMITS.milestones)
@@ -42,12 +159,15 @@
     const links = (Array.isArray(value?.links) ? value.links : Object.values(value?.links || {}))
       .filter(item => isLink(item?.url)).slice(0, LIMITS.links)
       .map(item => ({ title: text(item.title, LIMITS.linkTitle) || item.url.slice(0, LIMITS.linkTitle), url: item.url.slice(0, LIMITS.linkUrl) }));
+    const fields = Object.entries(value?.fields && typeof value.fields === 'object' ? value.fields : {})
+      .filter(([, item]) => item && typeof item === 'object').map(([id, item], index) => normalizeField(id, item, index)).sort(compareFields);
     const time = key => Number.isFinite(Number(value?.[key])) ? Number(value[key]) : 0;
     return {
       id: String(value?.id || ''), name: text(value?.name, LIMITS.name) || '名称未設定',
       color: COLORS.includes(value?.color) ? value.color : COLORS[0],
       description: String(value?.description || '').slice(0, LIMITS.description), archived: Boolean(value?.archived),
       milestones: Object.fromEntries(milestones.map(({ id, ...item }) => [id, item])), links,
+      statuses: normalizeStatuses(value?.statuses), fields: Object.fromEntries(fields.map(({ id, ...item }) => [id, item])),
       revision: Number.isSafeInteger(value?.revision) && value.revision >= 0 ? value.revision : 0,
       createdAt: time('createdAt'), createdBy: String(value?.createdBy || ''), updatedAt: time('updatedAt'), updatedBy: String(value?.updatedBy || '')
     };
@@ -65,12 +185,14 @@
       estimate: hours(task?.estimate), actual: hours(task?.actual) };
   }
 
-  // 親子は1段まで。親が消えていたり、親自身が誰かの子だったりする場合は、独立したタスクとして扱う。
+  // 親子は、親・子・孫の3段まで。親が消えている、輪になっている、4段目になる場合は、独立したタスクとして扱う。
+  const MAX_DEPTH = 2;
   function buildTree(tasks) {
     const byId = new Map(tasks.map(task => [task.id, task]));
+    const above = task => task?.parentId && task.parentId !== task.id ? byId.get(task.parentId) : undefined;
     const parentOf = task => {
-      const parent = task.parentId && task.parentId !== task.id ? byId.get(task.parentId) : null;
-      return parent && !byId.has(parent.parentId) ? parent : null;
+      const parent = above(task), grand = above(parent);
+      return !parent || (grand && (grand.id === task.id || above(grand))) ? null : parent;
     };
     const children = new Map(), roots = [];
     for (const task of tasks) {
@@ -79,12 +201,22 @@
       if (!children.has(parent.id)) children.set(parent.id, []);
       children.get(parent.id).push(task);
     }
-    return { roots, childrenOf: id => children.get(id) || [], parentOf };
+    const childrenOf = id => children.get(id) || [];
+    const depthOf = task => { const parent = parentOf(task); return parent ? 1 + depthOf(parent) : 0; };
+    const descendantsOf = id => childrenOf(id).flatMap(child => [child, ...descendantsOf(child.id)]);
+    const heightOf = id => childrenOf(id).reduce((max, child) => Math.max(max, 1 + heightOf(child.id)), 0);
+    // 親→子→孫の順に並べた行。folded に入っている親の下は出さない。
+    const rowsOf = (list, compare, folded = new Set(), depth = 0) => list.slice().sort(compare).flatMap(task => {
+      const below = childrenOf(task.id);
+      return [{ task, depth, children: below.length }, ...(folded.has(task.id) ? [] : rowsOf(below, compare, folded, depth + 1))];
+    });
+    return { roots, childrenOf, parentOf, depthOf, descendantsOf, heightOf, rowsOf };
   }
-  // 自分に子があるタスク、別のタスクの子、別プロジェクトのタスクは親に選べない。
-  function canBeParent(task, candidate, tasks) {
-    return candidate.id !== task.id && !candidate.parentId && candidate.projectId === task.projectId
-      && !tasks.some(item => item.parentId === task.id);
+  // 自分より下のタスク、別プロジェクトのタスク、3段を超えるタスクは、親に選べない。
+  function canBeParent(task, candidate, tasks, tree = buildTree(tasks)) {
+    if (candidate.id === task.id || candidate.projectId !== task.projectId) return false;
+    if (tree.descendantsOf(task.id).some(item => item.id === candidate.id)) return false;
+    return tree.depthOf(candidate) + 1 + tree.heightOf(task.id) <= MAX_DEPTH;
   }
 
   function progress(tasks, today) {
@@ -131,7 +263,7 @@
   }
 
   // グループの並び：マイルストーン・プロジェクト・状態は登録順、担当者は名前順。その中は親→子、開始の早い順。
-  function ganttRows(tasks, { group = 'milestone', project = null, projects = [], statuses = [] } = {}) {
+  function ganttRows(tasks, { group = 'milestone', project = null, projects = [], statuses = [], folded = new Set() } = {}) {
     const tree = buildTree(tasks);
     const startOf = task => barRange(task)?.start || '9999';
     const compare = (a, b) => startOf(a).localeCompare(startOf(b)) || (a.due || '9999').localeCompare(b.due || '9999') || a.title.localeCompare(b.title, 'ja');
@@ -161,8 +293,7 @@
     }
     return [...merged].sort(([a], [b]) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) || labelOf(a).localeCompare(labelOf(b), 'ja'))
       .map(([key, items]) => ({ key, label: labelOf(key), milestone: group === 'milestone' ? milestones.find(item => item.id === key) || null : null,
-        rows: items.sort(compare).flatMap(task => [{ task, depth: 0, children: tree.childrenOf(task.id).length },
-          ...tree.childrenOf(task.id).slice().sort(compare).map(child => ({ task: child, depth: 1, children: 0 }))]) }));
+        rows: tree.rowsOf(items, compare, folded) }));
   }
 
   // 表示する期間。今日と全部の棒が入り、前後に余白を取る。長すぎる計画は今日の周りに絞る。
@@ -194,6 +325,7 @@
     return { startDate: range.guessed ? '' : addDays(range.start, days), dueDate: addDays(range.end, days) };
   }
 
-  root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
+  root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
+    normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
     planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar });
 })(globalThis);

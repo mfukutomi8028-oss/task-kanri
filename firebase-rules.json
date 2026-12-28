@@ -140,6 +140,9 @@
             "reply": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
             },
+            "extra": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 6000"
+            },
             "status": {
               ".validate": "newData.val() === 'new' || newData.val() === 'task' || newData.val() === 'declined' || newData.val() === 'done'"
             },
@@ -225,6 +228,12 @@
         },
         "kinds": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 500"
+        },
+        "asks": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 6000"
+        },
+        "project": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
         },
         "createdAt": {
           ".validate": "newData.val() === now || newData.val() === data.val()"

@@ -26,11 +26,13 @@
     { id: 'updated', label: '更新日', width: 'm', of: task => stamp(task.updatedAt), date: true }
   ].map(Object.freeze));
   const byId = new Map(COLUMNS.map(column => [column.id, column]));
+  // プロジェクトに足した項目の列。プロジェクトを読み込む前や、項目を消している間も、選んだことは覚えておく。
+  const FIELD = /^field-[A-Za-z0-9_-]{1,80}$/;
 
   function parse(value) {
     const chosen = [];
     for (const part of String(value ?? '').split(',')) {
-      const [id, width] = part.split(':'), column = byId.get(id);
+      const [id, width] = part.split(':'), column = byId.get(id) || (FIELD.test(id) ? { id, width: 'm' } : null);
       if (column && chosen.length < LIMIT && !chosen.some(item => item.id === id)) chosen.push({ ...column, width: WIDTHS[width] ? width : column.width });
     }
     return chosen;
@@ -67,8 +69,28 @@
 }
 @media(max-width:770px){.task-columns-head,.task-columns-panel,.item-row .item-cell{display:none!important}}`;
 
-  function create({ mount, esc, icon, getSnapshot, dueText, shortDate, onChange, exportCsv }) {
-    let columns = parse(DEFAULT), open = false;
+  function create({ mount, esc, icon, getSnapshot, categoryMark, dueText, shortDate, onChange, exportCsv }) {
+    const core = root.WorkBoardProjectCore;
+    let columns = parse(DEFAULT), open = false, fieldColumns = [], fieldsFor = null;
+    // 同じIDの項目は1つの列にまとめる。同じ名前の別の項目には、プロジェクト名を添える。
+    function choices() {
+      const projects = getSnapshot().projects || [];
+      if (fieldsFor === projects) return fieldColumns;
+      const found = new Map();
+      for (const project of projects) for (const field of core.fieldList(project)) {
+        if (!found.has(field.id)) found.set(field.id, { field, project, byProject: new Map() });
+        found.get(field.id).byProject.set(project.id, field);
+      }
+      const names = [...found.values()].map(({ field }) => field.name);
+      fieldsFor = projects;
+      return fieldColumns = [...found.values()].map(({ field, project, byProject }) => {
+        const raw = task => byProject.has(task.projectId) ? core.fieldText(field, task.fields?.[field.id]) : '';
+        return { id: `field-${field.id}`, width: ['long', 'multi'].includes(field.type) ? 'l' : 'm', of: raw,
+          label: names.filter(name => name === field.name).length > 1 ? `${field.name}（${project.name}）` : field.name };
+      });
+    }
+    // 画面に出せる列。覚えているだけの列は含めない。
+    const shown = () => columns.map(column => byId.has(column.id) ? column : { ...choices().find(({ id }) => id === column.id), width: column.width }).filter(column => column.of);
     const context = () => ({ me: getSnapshot().currentUser, dueText, projects: new Map((getSnapshot().projects || []).map(project => [project.id, project])) });
     let shared = null, sharedFor = null;
     // 1回の描画で行ごとに作り直さないよう、同じ読み込み内容の間は使い回す。
@@ -76,34 +98,36 @@
     const text = (column, task) => column.show ? column.show(task, values()) : column.date ? shortDate(column.of(task)) : String(column.of(task, values()));
 
     const track = list => list.map(({ width }) => `minmax(0,${WIDTHS[width][1]}fr)`).join(' ') || '0px';
-    const style = () => `--task-columns:${track(columns)}`;
+    const style = () => `--task-columns:${track(shown())}`;
     // 一覧の幅に入りきらない列は、読めないほど縮めずに後ろから隠す。500pxは件名・選択・操作と余白の分。
     function narrowCss() {
       let need = 500;
-      return columns.map((column, index) => {
+      const list = shown();
+      return list.map((column, index) => {
         need += WIDTHS[column.width][2] + 10;
-        return `@container task-list (max-width:${need}px){.origin-tasks-compact :is(.item-row,.task-columns-head){--task-columns:${track(columns.slice(0, index))}}.origin-tasks-compact :is(.item-row,.task-columns-head) .task-column-${index}{display:none!important}}`;
+        return `@container task-list (max-width:${need}px){.origin-tasks-compact :is(.item-row,.task-columns-head){--task-columns:${track(list.slice(0, index))}}.origin-tasks-compact :is(.item-row,.task-columns-head) .task-column-${index}{display:none!important}}`;
       }).reverse().join('');
     }
     function cells(task, urgent) {
-      return columns.map((column, index) => {
+      return shown().map((column, index) => {
         const value = text(column, task), kind = column.id === 'assignee' ? 'item-assignee' : column.id === 'due' ? `item-date ${urgent ? 'urgent' : ''}` : 'item-cell';
-        return `<span class="${kind} task-column-${index}" title="${esc(value)}"><span class="origin-task-fact-label">${column.label}</span><strong>${esc(value)}</strong></span>`;
+        return `<span class="${kind} task-column-${index}" title="${esc(value)}"><span class="origin-task-fact-label">${esc(column.label)}</span><strong>${column.id === 'category' ? categoryMark(value) : ''}${esc(value)}</strong></span>`;
       }).join('');
     }
     // 詳細表示では、担当と期限のほかの列を説明の下に並べる。
-    const facts = (task, skip) => columns.filter(({ id }) => !['assignee', 'due', ...skip].includes(id)).map(column => [column.label, text(column, task)]).filter(([, value]) => value)
-      .map(([label, value]) => `<span>${label}：${esc(value)}</span>`);
+    const facts = (task, skip) => shown().filter(({ id }) => !['assignee', 'due', ...skip].includes(id)).map(column => [column.label, text(column, task)]).filter(([, value]) => value)
+      .map(([label, value]) => `<span>${esc(label)}：${esc(value)}</span>`);
 
     function headMarkup() {
-      return `<style>${narrowCss()}</style><div class="task-columns-head"><span class="is-title">件名</span>${columns.map(({ label }, index) => `<span class="task-column-${index}" title="${label}">${label}</span>`).join('')}<button type="button" class="task-columns-button" id="taskColumnsButton" data-action="columns-open" aria-expanded="${open}" aria-controls="taskColumnsPanel">${icon('columns', 15)} 列</button></div>`;
+      return `<style>${narrowCss()}</style><div class="task-columns-head"><span class="is-title">件名</span>${shown().map(({ label }, index) => `<span class="task-column-${index}" title="${esc(label)}">${esc(label)}</span>`).join('')}<button type="button" class="task-columns-button" id="taskColumnsButton" data-action="columns-open" aria-expanded="${open}" aria-controls="taskColumnsPanel">${icon('columns', 15)} 列</button></div>`;
     }
     function panelMarkup() {
       if (!open) return '';
-      const rows = [...columns, ...COLUMNS.filter(({ id }) => !columns.some(column => column.id === id))].map(column => {
-        const at = columns.findIndex(({ id }) => id === column.id), on = at >= 0;
-        return `<li><label><input type="checkbox" id="taskColumn-${column.id}" data-task-column="${column.id}" ${on ? 'checked' : columns.length >= LIMIT ? 'disabled' : ''}/>${column.label}</label>${on ? `<select id="taskColumnWidth-${column.id}" data-task-column-width="${column.id}" aria-label="${column.label}の幅">${Object.entries(WIDTHS).map(([key, [label]]) => `<option value="${key}" ${column.width === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
-<button type="button" id="taskColumnUp-${column.id}" data-action="columns-up" data-id="${column.id}" aria-label="${column.label}を前へ" ${at ? '' : 'disabled'}>${icon('arrowUp', 15)}</button><button type="button" id="taskColumnDown-${column.id}" data-action="columns-down" data-id="${column.id}" aria-label="${column.label}を後ろへ" ${at < columns.length - 1 ? '' : 'disabled'}>${icon('arrowUp', 15)}</button>` : ''}</li>`;
+      const chosen = shown();
+      const rows = [...chosen, ...[...COLUMNS, ...choices()].filter(({ id }) => !chosen.some(column => column.id === id))].map(column => {
+        const at = chosen.findIndex(({ id }) => id === column.id), on = at >= 0;
+        return `<li><label><input type="checkbox" id="taskColumn-${column.id}" data-task-column="${column.id}" ${on ? 'checked' : chosen.length >= LIMIT ? 'disabled' : ''}/>${esc(column.label)}</label>${on ? `<select id="taskColumnWidth-${column.id}" data-task-column-width="${column.id}" aria-label="${esc(column.label)}の幅">${Object.entries(WIDTHS).map(([key, [label]]) => `<option value="${key}" ${column.width === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
+<button type="button" id="taskColumnUp-${column.id}" data-action="columns-up" data-id="${column.id}" aria-label="${esc(column.label)}を前へ" ${at ? '' : 'disabled'}>${icon('arrowUp', 15)}</button><button type="button" id="taskColumnDown-${column.id}" data-action="columns-down" data-id="${column.id}" aria-label="${esc(column.label)}を後ろへ" ${at < chosen.length - 1 ? '' : 'disabled'}>${icon('arrowUp', 15)}</button>` : ''}</li>`;
       }).join('');
       return `<section class="task-columns-panel" id="taskColumnsPanel" aria-label="一覧に出す列"><h2>一覧に出す列</h2><p>${LIMIT}列まで選べます。あなただけの設定です。幅が足りないときは後ろの列から隠れます。スマートフォンでは件名・担当・期限を表示します。</p><ol>${rows}</ol>
 <div class="task-columns-foot"><button type="button" class="secondary-button" data-action="columns-reset">最初の列に戻す</button><span class="spacer"></span><button type="button" class="secondary-button" data-action="columns-csv" data-value="chosen">選んだ列をCSVで保存</button><button type="button" class="secondary-button" data-action="columns-csv" data-value="all">全部の列をCSVで保存</button><button type="button" class="secondary-button" data-action="columns-close">閉じる</button></div></section>`;
@@ -115,7 +139,7 @@
       if (name === 'columns-open' || name === 'columns-close') { open = name === 'columns-open' && !open; refresh(); return focus(open ? '#taskColumnsPanel input' : '#taskColumnsButton'); }
       if (name === 'columns-reset') { apply(parse(DEFAULT)); return focus('[data-action="columns-reset"]'); }
       if (name === 'columns-csv') return exportCsv(value === 'chosen');
-      const at = columns.findIndex(column => column.id === id), to = at + (name === 'columns-up' ? -1 : 1), next = [...columns];
+      const list = shown(), at = list.findIndex(column => column.id === id), to = at + (name === 'columns-up' ? -1 : 1), next = [...list];
       if (at < 0 || !next[to]) return;
       [next[at], next[to]] = [next[to], next[at]];
       apply(next);
@@ -124,11 +148,11 @@
     }
     mount.addEventListener('change', event => {
       const { taskColumn, taskColumnWidth } = event.target.dataset || {};
-      if (taskColumn) apply(event.target.checked ? parse(`${format(columns)},${taskColumn}`) : columns.filter(({ id }) => id !== taskColumn));
-      else if (taskColumnWidth) apply(columns.map(column => column.id === taskColumnWidth ? { ...column, width: event.target.value } : column));
+      if (taskColumn) apply(event.target.checked ? parse(`${format(shown())},${taskColumn}`) : shown().filter(({ id }) => id !== taskColumn));
+      else if (taskColumnWidth) apply(shown().map(column => column.id === taskColumnWidth ? { ...column, width: event.target.value } : column));
     });
     // 選んだ列だけの表。件名はいつも先頭に入れる。
-    const table = tasks => [['件名', ...columns.map(({ label }) => label)], ...tasks.map(task => [task.title, ...columns.map(column => column.of(task, values()))])];
+    const table = tasks => [['件名', ...shown().map(({ label }) => label)], ...tasks.map(task => [task.title, ...shown().map(column => column.of(task, values()))])];
     return Object.freeze({ style, cells, facts, headMarkup, panelMarkup, action, table, get: () => format(columns), use(value) { columns = typeof value === 'string' ? parse(value) : parse(DEFAULT); }, close() { open = false; } });
   }
 

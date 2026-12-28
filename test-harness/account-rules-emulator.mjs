@@ -210,6 +210,10 @@ try {
   await allow('編集者の返信', () => editor.update(reply('合成の返信')));
   await deny('編集者による質問の変更', () => editor.set(`intakeForms/${T}/askDept`, true));
   await allow('管理者による質問の変更', () => admin.update({ [`intakeForms/${T}/askDept`]: true, [`intakeForms/${T}/askDue`]: false, [`intakeForms/${T}/kinds`]: '端末\nその他' }));
+  await allow('管理者による追加の項目の設定', () => admin.update({ [`intakeForms/${T}/asks`]: '[{"id":"f1"}]', [`intakeForms/${T}/project`]: 'p1' }));
+  await deny('長すぎる追加の項目', () => admin.set(`intakeForms/${T}/asks`, 'あ'.repeat(6001)));
+  await deny('編集者による追加の項目の設定', () => editor.set(`intakeForms/${T}/project`, 'p2'));
+  await allow('追加の項目をやめる', () => admin.update({ [`intakeForms/${T}/asks`]: null, [`intakeForms/${T}/project`]: null }));
   await deny('編集者によるフォームの停止', () => editor.set(`intakeForms/${T}/enabled`, false));
   await allow('管理者によるフォームの停止', () => admin.set(`intakeForms/${T}/enabled`, false));
   await database(PROJECT, `intakeForms/${T}/gate`, 'DELETE');

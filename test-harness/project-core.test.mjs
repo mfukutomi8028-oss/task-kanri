@@ -19,14 +19,19 @@ test('壊れた値や古い値からでも、画面で使える形にそろえ�
   assert.deepEqual([core.isDate('2027-02-29'), core.isDate('2028-02-29')], [false, true]);
 });
 
-test('親子は1段まで。親がいない子や循環は独立したタスクになる', () => {
-  const tasks = [task({ id: 'p1' }), task({ id: 'c1', parentId: 'p1' }), task({ id: 'g', parentId: 'c1' }), task({ id: 'lost', parentId: 'none' }),
-    task({ id: 'x', parentId: 'y' }), task({ id: 'y', parentId: 'x' })];
+test('親子は孫まで。それより深い子・親がいない子・循環は独立したタスクになる', () => {
+  const tasks = [task({ id: 'p1' }), task({ id: 'c1', parentId: 'p1' }), task({ id: 'g', parentId: 'c1' }), task({ id: 'deep', parentId: 'g' }),
+    task({ id: 'lost', parentId: 'none' }), task({ id: 'x', parentId: 'y' }), task({ id: 'y', parentId: 'x' })];
   const tree = core.buildTree(tasks);
-  assert.deepEqual(tree.roots.map(item => item.id), ['p1', 'g', 'lost', 'x', 'y']);
+  assert.deepEqual(tree.roots.map(item => item.id), ['p1', 'deep', 'lost', 'x', 'y']);
   assert.deepEqual(tree.childrenOf('p1').map(item => item.id), ['c1']);
-  assert.equal(core.canBeParent(tasks[0], tasks[3], tasks), false, '子を持つタスクは、別のタスクの子にできない');
-  assert.equal(core.canBeParent(task({ id: 'n' }), task({ id: 'm' }), []), true);
+  assert.deepEqual(tree.descendantsOf('p1').map(item => item.id), ['c1', 'g']);
+  assert.deepEqual([tree.depthOf(tasks[0]), tree.depthOf(tasks[2]), tree.heightOf('p1'), tree.heightOf('g')], [0, 2, 2, 0]);
+  assert.equal(core.canBeParent(tasks[0], tasks[4], tasks), false, '孫まで持つタスクは、別のタスクの子にできない');
+  assert.equal(core.canBeParent(tasks[1], tasks[4], tasks), true, '子だけを持つタスクは、別のタスクの子にできる');
+  assert.equal(core.canBeParent(tasks[0], tasks[2], tasks), false, '自分の孫を親にできない');
+  assert.equal(core.canBeParent(task({ id: 'n' }), tasks[2], tasks), false, '孫の下には作れない');
+  assert.equal(core.canBeParent(task({ id: 'n' }), tasks[1], tasks), true);
   assert.equal(core.canBeParent(task({ id: 'n' }), task({ id: 'm', projectId: 'other' }), []), false);
 });
 
@@ -79,4 +84,29 @@ test('表示期間は今日を必ず含み、長すぎる計画は絞る', () =>
   assert.ok(short.from <= TODAY && short.to >= '2027-01-23' && short.days >= 28);
   const long = core.ganttRange([task({ due: '2020-01-01' }), task({ due: '2030-01-01' })], TODAY);
   assert.ok(long.days <= 402 && long.from <= TODAY && long.to >= TODAY);
+});
+
+test('状態は最初と完了を固定し、間の名前の重なりと数を整える', () => {
+  const project = core.normalizeProject({ id: 'p', name: 'x', statuses: [{ name: '業者対応中', color: 'amber' }, { name: '業者対応中' }, { name: '完了' }, { name: '' }] });
+  assert.deepEqual(core.statusNames(project), ['未着手', '業者対応中', '完了']);
+  assert.equal(core.statusColor(project, '業者対応中'), 'amber');
+  assert.equal(core.statusNames(core.normalizeProject({ id: 'p', name: 'x' })), null, '決めていないプロジェクトは共通の状態を使う');
+});
+
+test('追加の項目は種類ごとに確かめ、外した選択肢の古い値は残す', () => {
+  const project = core.normalizeProject({ id: 'p', name: 'x', fields: { a: { name: '番号', type: 'text', required: true }, b: { name: '場所', type: 'select', options: ['本館'] },
+    c: { name: '費用', type: 'number' }, d: { name: '日', type: 'date' }, e: { name: '確認', type: 'check' }, z: { name: '消した', type: 'text', deletedAt: 5 } } });
+  const read = (raw, before, options) => core.readFields(project, raw, before, options);
+  assert.deepEqual(read({ a: '' }).errors.map(item => item.id), ['a']);
+  assert.deepEqual(read({ a: '' }, {}, { checkRequired: false }).errors, []);
+  assert.deepEqual(read({ a: ' 1 ', c: '１,５００', d: '2027-02-28', e: 'true' }).values, { a: '1', c: 1500, d: '2027-02-28', e: true });
+  assert.deepEqual(read({ a: '1', b: '別館', c: 'x', d: '2027-02-30' }).errors.map(item => item.id), ['b', 'c', 'd']);
+  assert.deepEqual(read({ a: '1', b: '別館' }, { b: '別館' }).values, { a: '1', b: '別館' });
+  assert.equal(core.fieldWords(project, { a: 'PC-1', c: 1500, z: '見えない' }), 'PC-1 1,500');
+  assert.deepEqual(core.fieldTags(project, { a: 'PC-1', b: '本館', e: true }), ['b:本館', 'e:はい']);
+});
+
+test('分類の色とひな形は、空の設定を残さず、知らない色を捨てる', () => {
+  assert.deepEqual(core.normalizeCategoryStyles([{ name: 'PC', color: 'red', template: ' ' }, { name: '印刷', color: 'rose', template: 'a\r\nb' }, null]), [{ name: '印刷', color: 'rose', template: 'a\nb' }]);
+  assert.deepEqual(core.normalizeCategoryStyles(undefined), []);
 });

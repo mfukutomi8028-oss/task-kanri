@@ -5,6 +5,7 @@
   const core = root.WorkBoardTaskFilterCore;
   if (!core || root.WorkBoardOriginTaskConditions) return;
 
+  const plan = root.WorkBoardProjectCore;
   const { ME, NONE, LISTS, DATES, PRESETS } = core, SEARCH_FROM = 12, HASH = '#tasks';
   const css = `
 .condition-bar{display:flex;flex:0 1 auto;flex-wrap:wrap;align-items:center;gap:7px;min-width:0}
@@ -47,7 +48,7 @@
 .condition-fields button{flex:none}
 .condition-body{padding:12px}
 .condition-options{grid-template-columns:repeat(2,minmax(0,1fr));max-height:308px}
-.condition-options[data-field=milestone],.condition-options[data-field=project],.condition-options[data-field=requester]{grid-template-columns:minmax(0,1fr)}
+.condition-options[data-field=milestone],.condition-options[data-field=project],.condition-options[data-field=requester],.condition-options[data-field=field]{grid-template-columns:minmax(0,1fr)}
 }`;
 
   function create({ mount, esc, icon, dateControl, getData, getSnapshot, today, onChange }) {
@@ -58,9 +59,18 @@
     const milestones = () => projects().flatMap(project => Object.entries(project.milestones || {})
       .map(([id, item]) => ({ id, name: `${project.name} / ${item.name}`, project: project.id })));
 
+    // 選択・複数選択・チェックの項目だけを条件にできる。文字や数字は、検索の言葉で探す。
+    function fieldChoices(every = false) {
+      const seen = new Map();
+      for (const project of projects()) for (const field of plan.fieldList(project).filter(plan.isChoice)) for (const item of field.type === 'check' ? ['はい'] : field.options)
+        if (every || !filter.project || filter.project.includes(project.id) || filter.field?.includes(`${field.id}:${item}`)) seen.set(`${field.id}:${item}`, { value: `${field.id}:${item}`, label: `${field.name}：${item}` });
+      return [...seen.values()];
+    }
+
     function name(key, value) {
       if (key === 'project') return projects().find(item => item.id === value)?.name || '削除されたプロジェクト';
       if (key === 'milestone') return milestones().find(item => item.id === value)?.name || '削除されたマイルストーン';
+      if (key === 'field') return fieldChoices().find(item => item.value === value)?.label || fieldChoices(true).find(item => item.value === value)?.label || '消した項目';
       return key === 'assignee' && value === me() ? '自分' : value;
     }
     // 選べる値。いまの設定に無くても、タスクで使われている値は残す。
@@ -74,6 +84,7 @@
         case 'assignee': return [{ value: ME, label: '自分' }, ...plain([...assignees, ...used(task => task.assignee)]).filter(item => item.value !== me() && item.value !== '自分'), none];
         case 'category': return [...plain([...categories, ...used(task => task.category)]), none];
         case 'requester': return [...plain(used(task => task.requester)), none];
+        case 'field': return fieldChoices();
         case 'project': return [...projects().map(item => ({ value: item.id, label: item.name + (item.archived ? '（アーカイブ）' : '') })), none];
         default: return [...milestones().filter(item => !filter.project || filter.project.includes(item.project)).map(item => ({ value: item.id, label: item.name })), none];
       }
@@ -93,8 +104,8 @@
       return { active, missing };
     }
     function knownValues(data) {
-      const result = data.tasks.length ? Object.fromEntries(['status', 'assignee', 'category', 'project', 'milestone'].map(key =>
-        [key, new Set(key === 'milestone' ? milestones().map(item => item.id) : options(key).map(item => item.value))])) : {};
+      const result = data.tasks.length ? Object.fromEntries(['status', 'assignee', 'category', 'project', 'milestone', 'field'].map(key =>
+        [key, new Set(key === 'milestone' ? milestones().map(item => item.id) : (key === 'field' ? fieldChoices(true) : options(key)).map(item => item.value))])) : {};
       result.assignee?.add(me());
       return result;
     }
@@ -118,13 +129,13 @@
     function missingMarkup() {
       const { missing } = current();
       if (!missing.length) return '';
-      const labels = [...new Set(missing.map(item => `${item.label}${['project', 'milestone'].includes(item.key) ? '' : `「${item.value}」`}`))];
+      const labels = [...new Set(missing.map(item => `${item.label}${['project', 'milestone', 'field'].includes(item.key) ? '' : `「${item.value}」`}`))];
       return `<p class="condition-missing" role="status"><span>${esc(labels.join('、'))}は、今のボードに無いため条件から外して表示しています。</span><button type="button" data-action="condition-missing-clear">この条件を消す</button></p>`;
     }
     function panel() {
       if (!open) return '';
       const field = [...LISTS, ...DATES].find(item => item.key === open), chosen = filter[open];
-      const fields = [...LISTS, ...DATES].map(({ key, label }) => `<button type="button" data-action="condition-field" data-value="${key}" aria-pressed="${key === open}">${label}${filter[key] ? `<small aria-label="選択中">${Array.isArray(filter[key]) ? filter[key].length : '●'}</small>` : ''}</button>`).join('');
+      const fields = [...LISTS, ...DATES].filter(({ key }) => key !== 'field' || filter.field || fieldChoices().length).map(({ key, label }) => `<button type="button" data-action="condition-field" data-value="${key}" aria-pressed="${key === open}">${label}${filter[key] ? `<small aria-label="選択中">${Array.isArray(filter[key]) ? filter[key].length : '●'}</small>` : ''}</button>`).join('');
       let body = '';
       if (isDate(open)) {
         body = `<fieldset class="condition-options" data-field="${open}" aria-label="${field.label}の期間">${field.presets.map(value => `<label><input type="radio" name="conditionPreset" id="condition-${open}-${value}" data-condition-preset="${value}" ${chosen?.preset === value ? 'checked' : ''}><span>${PRESETS[value]}</span></label>`).join('')}</fieldset>
@@ -135,7 +146,7 @@
         if (list.length > SEARCH_FROM) body = `<input type="search" id="conditionSearch" placeholder="${field.label}の候補を絞る" aria-label="${field.label}の候補を絞る" autocomplete="off">${body}`;
       }
       return `<section class="condition-panel" id="taskConditionPanel" aria-label="くわしい条件"><div class="condition-fields" role="group" aria-label="条件の種類" data-origin-scroll-key="condition-fields">${fields}</div>
-<div class="condition-body"><div class="condition-head"><h2>${field.label}</h2><p>${isDate(open) ? '期間を1つ選びます。' : '複数選ぶと、どれかに当てはまるタスクを表示します。'}</p></div><div>${body}</div>
+<div class="condition-body"><div class="condition-head"><h2>${field.label}</h2><p>${isDate(open) ? '期間を1つ選びます。' : open === 'field' ? '同じ項目の中はどれか、別の項目どうしは両方に当てはまるタスクを表示します。' : '複数選ぶと、どれかに当てはまるタスクを表示します。'}</p></div><div>${body}</div>
 <div class="condition-foot">${chosen ? `<button type="button" class="secondary-button" data-action="condition-remove" data-value="${open}">${field.label}の条件を外す</button>` : ''}<button type="button" class="secondary-button" data-action="condition-close">閉じる</button></div></div></section>`;
     }
     const markup = (extra = '') => `<div class="condition-bar" role="group" aria-label="くわしい条件">${chips()}<button type="button" class="condition-add" id="taskConditionAdd" data-action="condition-open" data-value="" aria-expanded="${Boolean(open)}" aria-controls="taskConditionPanel">${icon('plus', 15)} 条件を追加</button>${extra}</div>`;

@@ -62,10 +62,44 @@
     return { error: 'refused' };
   }
 
+  // プロジェクトに足した項目。定義は管理者が保存した文字列なので、読めないときは尋ねない。
+  function readAsks(value) {
+    try { const list = JSON.parse(value || '[]'); return Array.isArray(list) ? list.filter(item => item?.id && item.name && item.type).slice(0, 10) : []; }
+    catch { return []; }
+  }
+  const EXTRA_MAX = 6000;
+  function askInput(ask, field) {
+    const name = `ask:${ask.id}`, need = ask.required ? '' : '任意', options = Array.isArray(ask.options) ? ask.options : [];
+    if (ask.type === 'multi' || ask.type === 'check') {
+      const items = ask.type === 'check' ? ['はい'] : options;
+      return el('fieldset', { class: 'choices' }, el('legend', {}, ask.name, need ? el('small', {}, ` ${need}`) : null),
+        ...items.map(item => el('label', {}, el('input', { type: 'checkbox', name, value: item }), item)));
+    }
+    if (ask.type === 'select') return field(name, ask.name, need, el('select', {}, el('option', { value: '' }, '選んでください'), ...options.map(item => el('option', { value: item }, item))));
+    if (ask.type === 'long') return field(name, ask.name, need || '500文字まで', el('textarea', { maxlength: '500', rows: '4' }));
+    if (ask.type === 'date') return field(name, ask.name, need, el('input', { type: 'date', max: '2099-12-31' }));
+    return field(name, ask.name, [need, ask.type === 'number' ? '数字' : ''].filter(Boolean).join('・'), el('input', { maxlength: '200', ...(ask.type === 'number' ? { inputmode: 'decimal' } : {}) }));
+  }
+  // 答えを確かめて、項目の名前と一緒に送る形へそろえる。足りない・合わないときは、その欄と理由を返す。
+  function readAnswers(box, asks) {
+    const answers = [];
+    for (const ask of asks) {
+      const name = `ask:${ask.id}`, inputs = [...box.querySelectorAll('[name]')].filter(input => input.name === name);
+      const several = ['multi', 'check'].includes(ask.type), value = several ? inputs.filter(input => input.checked).map(input => input.value) : inputs[0].value.trim();
+      const stop = message => ({ problem: { input: inputs[0], message } });
+      if (inputs[0]?.validity.badInput) return stop(`「${ask.name}」を正しく入力してください。`);
+      if (!value.length) { if (ask.required) return stop(`「${ask.name}」を${several || ask.type === 'select' ? '選んで' : '入力して'}ください。`); continue; }
+      if (ask.type === 'number' && !Number.isFinite(Number(value.normalize('NFKC').replace(/,/g, '')))) return stop(`「${ask.name}」は数字で入力してください。`);
+      answers.push({ id: ask.id, name: ask.name, value: ask.type === 'check' ? 'はい' : value });
+    }
+    const extra = answers.length ? JSON.stringify(answers) : '';
+    return extra.length > EXTRA_MAX ? { problem: { input: null, message: '入力した内容が長すぎます。短くして送信してください。' } } : { extra };
+  }
+
   function showForm(form) {
     const field = (name, label, note, node) => el('label', {}, el('span', {}, label, note ? el('small', {}, ` ${note}`) : null), Object.assign(node, { name }));
     const error = el('p', { class: 'error', role: 'alert' }), button = el('button', { type: 'submit' }, '送信する');
-    const kinds = String(form.kinds || '').split('\n').filter(Boolean), today = new Date(), pad = value => String(value).padStart(2, '0');
+    const asks = readAsks(form.asks), kinds = String(form.kinds || '').split('\n').filter(Boolean), today = new Date(), pad = value => String(value).padStart(2, '0');
     const box = el('form', { novalidate: true },
       kinds.length ? field('kind', '種類', '', el('select', { required: true }, el('option', { value: '' }, '選んでください'), ...kinds.map(kind => el('option', { value: kind }, kind)))) : null,
       field('title', '件名', '80文字まで', el('input', { required: true, maxlength: '80' })),
@@ -73,13 +107,16 @@
       form.askDept ? field('dept', '所属・部署', '', el('input', { required: true, maxlength: '40', autocomplete: 'organization' })) : null,
       field('name', form.askDept ? 'お名前' : 'お名前（部署名など）', '', el('input', { required: true, maxlength: '40', autocomplete: 'name' })),
       field('contact', '連絡先', '任意。内線番号やメールアドレスなど', el('input', { maxlength: '100' })),
-      form.askDue ? field('due', '希望日', '任意。ご希望に添えないこともあります', el('input', { type: 'date', min: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`, max: '2099-12-31' })) : null, error, button);
+      form.askDue ? field('due', '希望日', '任意。ご希望に添えないこともあります', el('input', { type: 'date', min: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`, max: '2099-12-31' })) : null, ...asks.map(ask => askInput(ask, field)), error, button);;
     box.addEventListener('submit', async event => {
       event.preventDefault();
       if (box.elements.due?.validity.badInput) { error.textContent = '希望日を正しく入力するか、空にしてください。'; box.elements.due.focus(); return; }
-      const values = Object.fromEntries([...new FormData(box)].map(([key, value]) => [key, value.trim()]).filter(([key, value]) => value || !['kind', 'dept', 'due'].includes(key)));
+      const values = Object.fromEntries([...new FormData(box)].filter(([key]) => !key.startsWith('ask:')).map(([key, value]) => [key, value.trim()]).filter(([key, value]) => value || !['kind', 'dept', 'due'].includes(key)));
       const missing = [['kind', '種類を選んで'], ['title', '件名を入力して'], ['body', '内容を入力して'], ['dept', '所属・部署を入力して'], ['name', 'お名前を入力して']].find(([key]) => box.elements[key] && !values[key]);
       if (missing) { error.textContent = `${missing[1]}ください。`; box.elements[missing[0]].focus(); return; }
+      const { problem, extra } = readAnswers(box, asks);
+      if (problem) { error.textContent = problem.message; problem.input?.focus(); return; }
+      if (extra) values.extra = extra;
       error.textContent = ''; button.disabled = true; button.textContent = '送信しています…';
       let result;
       try { result = await send(form, values); } catch (failure) { console.warn(failure); result = { error: 'network' }; }
