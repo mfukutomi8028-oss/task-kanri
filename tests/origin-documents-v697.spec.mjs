@@ -152,7 +152,7 @@ test('選んだ文をタスクにすると、番号が文書に入る。メモ�
   await page.clock.runFor(2500);
   await expect(root.locator('#documentBody li').first().locator('.doc-task')).toContainText('#3 見積を2社に頼む');
   // 業務メモから書き始める。保存するまでは文書にならず、メモは残る
-  expect((await page.evaluate(() => { const bridge = window.WorkBoardPaletteBridge.readSnapshot(); return window.WorkBoardPaletteMemoBridgeV369.dispatch({ type: 'memo.create', title: '合成メモ', body: '大事な覚え書き', category: '合成', tags: [], paperColor: 'ivory', pinned: false, ownerRoom: bridge.roomId, ownerUser: bridge.currentUser }); })).ok).toBe(true);
+  expect((await page.evaluate(() => { const bridge = window.WorkBoardPaletteBridge.readSnapshot(); return window.WorkBoardPaletteMemoBridgeV369.dispatch({ type: 'memo.create', title: '合成メモ', body: '大事な覚え書き', category: '手順', tags: [], paperColor: 'ivory', pinned: false, ownerRoom: bridge.roomId, ownerUser: bridge.currentUser }); })).ok).toBe(true);
   await root.locator('#desktopNav [data-route="notes"]').click();
   await root.locator('.memo-card').filter({ hasText: '合成メモ' }).click();
   await root.locator('[data-memo-document]').selectOption({ label: '端末の入れ替え' });

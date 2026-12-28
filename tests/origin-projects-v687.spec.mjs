@@ -40,10 +40,8 @@ test('ガントの棒は、マウスとキーボードのどちらでも日程�
   await page.mouse.move(box.x + 100, box.y + 10, { steps: 5 }); await page.mouse.up();
   await expect.poll(async () => (await read(page, '台数を確認する')).start).toBe(await addDays(page, before.start, 2));
   expect((await read(page, '台数を確認する')).dueDate).toBe(await addDays(page, before.dueDate, 2));
-  await bar.focus();
-  await page.keyboard.press('ArrowRight'); await page.keyboard.press('Escape');
-  await bar.focus();
-  await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('Enter');
+  await bar.press('ArrowRight'); await bar.press('Escape');
+  await bar.press('Shift+ArrowRight'); await bar.press('Enter');
   await expect.poll(async () => (await read(page, '台数を確認する')).dueDate).toBe(await addDays(page, before.dueDate, 3));
   expect((await read(page, '台数を確認する')).start).toBe(await addDays(page, before.start, 2));
 });
