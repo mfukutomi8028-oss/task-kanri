@@ -5,6 +5,7 @@
   const VERSION = '185';
   const SVG_ICON = `assets/brand-v184.svg?v=${VERSION}`;
   const PNG_ICON = `assets/brand-v184.png?v=${VERSION}`;
+  const APP_ICON = 'assets/app-180.png?v=700'; // 背景を塗った版。透明のままだと、iPhoneでは黒い角が付く。
   // Ver.319: notifications need a generous transparent safe area because Windows/Chromium crops app icons more aggressively than tabs/sidebar branding.
   const NOTIFICATION_ICON = 'assets/notification-brand-v319.svg?v=319';
   const ICON_SELECTOR = 'link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]';
@@ -12,7 +13,7 @@
     { rel: 'icon', href: SVG_ICON, type: 'image/svg+xml', sizes: '' },
     { rel: 'icon', href: PNG_ICON, type: 'image/png', sizes: '512x512' },
     { rel: 'shortcut icon', href: PNG_ICON, type: 'image/png', sizes: '' },
-    { rel: 'apple-touch-icon', href: PNG_ICON, type: '', sizes: '' }
+    { rel: 'apple-touch-icon', href: APP_ICON, type: '', sizes: '' }
   ];
 
   function patchBrandMark() {
