@@ -120,7 +120,7 @@
       const assignee=String(next.assignee||'');
       const newAssignee=assignee&&(!before||String(before.assignee||'')!==assignee);
       // 1回の保存につき、1人に届けるお知らせは1通。コメントがあれば、変更の内容もその1通に含める。
-      const told=commentJobs(jobs,id,before,next,newAssignee?assignee:'');
+      const reached=new Set(),told=commentJobs(jobs,id,before,next,newAssignee?assignee:'',reached);
       if(newAssignee&&!told.has(assignee)&&assignee!==actor){
         told.add(assignee);
         const key=JSON.stringify([assignee,actor]);
@@ -137,6 +137,8 @@
         told.add(recipient);
         jobs.push(deliver(recipient,eventId('notice',id,notice.id,recipient),{taskId:id,type:'mention',title:before?'タスクの更新のお知らせです':'タスクの登録のお知らせです',body:next.title||'',actor,createdAt}));
       }
+      // 見守っている人には、ほかの理由で知らせていないときだけ、1回の保存につき1通を届ける。
+      if(before)watchJobs(jobs,id,before,next,new Set([...told,...reached,...(newAssignee?[assignee]:[])]),actor,createdAt);
       if(before)queueReactionAdditions(jobs,id,before,next,Number(next.revision||0));
     }
     // まとめて担当を変えたときは、件数分ではなく1通にする。
@@ -153,7 +155,7 @@
   const ASSIGN_DIGEST=3;
   const listOf=value=>Object.values(value&&typeof value==='object'?value:{}).map(String).filter(Boolean);
   // 新しいコメントのお知らせを追加し、変更も含めて知らせた相手を返す。
-  function commentJobs(jobs,id,before,next,newAssignee){
+  function commentJobs(jobs,id,before,next,newAssignee,reached){
     const told=new Set();
     if(!before)return told;
     const oldIds=new Set((Array.isArray(before.comments)?before.comments:[]).map(c=>String(c?.id||'')));
@@ -173,12 +175,30 @@
         const isReply=Boolean(reply.replyTo&&recipient===replyAuthor),isMention=mentioned.includes(recipient)||chosen.includes(recipient);
         const kind=isReply?'reply':isMention?'mention':'comment';
         const title=isReply?'コメントに返信がありました':mentioned.includes(recipient)?'@メンションされました':isMention?'コメントのお知らせです':'コメントが追加されました';
+        reached.add(recipient);
         if(changes.length)told.add(recipient);
         const lead=changes.length&&recipient===newAssignee?'担当になりました。':'';
         jobs.push(deliver(recipient,eventId(kind,id,cid,recipient),{taskId:id,type:kind,title,body:`${author||'ユーザー'}：${lead}${short(reply.text,100)}${changes.length?`（${changes.join('、')}）`:''}`,actor:author,createdAt:Number(comment.createdAt||next.updatedAt||Date.now())}));
       }
     }
     return told;
+  }
+  const WATCHED=[['title','件名'],['status','状態'],['assignee','担当'],['dueDate','期限'],['dueTime','期限の時刻'],['priority','優先度'],['category','分類'],['requester','依頼者']];
+  // 見守りの1通に書く内容。長い本文や一覧は、変わったことだけを知らせる。
+  function watchText(before,next){
+    const oldIds=new Set((Array.isArray(before.comments)?before.comments:[]).map(c=>String(c?.id||'')));
+    const comment=(Array.isArray(next.comments)?next.comments:[]).filter(c=>c?.id&&!oldIds.has(String(c.id))&&!c.deletedAt).at(-1);
+    if(comment)return{title:'見守っているタスクにコメントがありました',body:`${comment.author||'ユーザー'}：${short(replyInfo(comment).text,100)}`};
+    const parts=WATCHED.filter(([key])=>String(before[key]||'')!==String(next[key]||'')).map(([key,label])=>`${label}：${before[key]||'なし'} → ${next[key]||'なし'}`);
+    if(String(before.description||'')!==String(next.description||''))parts.push('説明を変更');
+    const checks=task=>JSON.stringify((Array.isArray(task.checklist)?task.checklist:[]).map(item=>[item?.text,Boolean(item?.done)]));
+    if(checks(before)!==checks(next))parts.push('チェックリストを変更');
+    return parts.length?{title:'見守っているタスクが変更されました',body:`${short(parts.join('、'),160)}｜${short(next.title,60)}`}:null;
+  }
+  function watchJobs(jobs,id,before,next,known,actor,createdAt){
+    const recipients=(window.WorkBoardTaskWatch?.recipients(id)||[]).filter(name=>name!==actor&&!known.has(name));
+    const text=recipients.length&&watchText(before,next);
+    if(text)for(const recipient of recipients)jobs.push(deliver(recipient,eventId('watch',id,next.revision,recipient),{taskId:id,type:'watch',...text,actor,createdAt}));
   }
   async function bindRemote(){
     const r=await W.ensureRemote?.();

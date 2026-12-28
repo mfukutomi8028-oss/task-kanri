@@ -68,6 +68,43 @@
             ]
           }
         },
+        "views": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          "$id": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && (!data.exists() || data.child('by').val() === auth.uid || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+            ".validate": "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['name', 'query', 'by', 'updatedAt'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+            },
+            "query": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 6000"
+            },
+            "view": {
+              ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 2000"
+            },
+            "byName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+            },
+            "by": {
+              ".validate": "newData.val() === (data.exists() ? data.val() : auth.uid)"
+            },
+            "updatedAt": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "watchers": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          "$task": {
+            "$uid": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && auth.uid === $uid && root.child('roomsV2/' + $board + '/access/members/' + $uid).exists()",
+              ".validate": "newData.val() === root.child('roomsV2/' + $board + '/access/members/' + $uid).child('name').val()"
+            }
+          }
+        },
         "intake": {
           ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
           ".indexOn": [

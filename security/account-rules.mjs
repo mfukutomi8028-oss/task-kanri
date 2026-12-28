@@ -85,6 +85,28 @@ export const accountRules = {
         '.write': canEdit,
         tasks: { '.indexOn': ['status', 'assignee', 'priority', 'dueDate', 'updatedAt'] }
       },
+      // みんなで使う検索条件。作れるのは編集者以上、直す・消すのは作った人と管理者。
+      views: {
+        '.read': canRead,
+        $id: {
+          '.write': `${canEdit} && (!data.exists() || data.child('by').val() === auth.uid || ${role} === 'admin')`,
+          '.validate': "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['name', 'query', 'by', 'updatedAt'])",
+          name: text(1, 40), query: text(0, 6000), view: text(2, 2000), byName: text(1, 12),
+          by: { '.validate': 'newData.val() === (data.exists() ? data.val() : auth.uid)' },
+          updatedAt: { '.validate': 'newData.val() === now' },
+          ...noOther
+        }
+      },
+      // タスクを見守る人。加える・外すのは本人だけ。
+      watchers: {
+        '.read': canRead,
+        $task: {
+          $uid: {
+            '.write': isOwner,
+            '.validate': `newData.val() === ${member('$uid')}.child('name').val()`
+          }
+        }
+      },
       intake: {
         '.read': canRead,
         '.indexOn': ['createdAt'],

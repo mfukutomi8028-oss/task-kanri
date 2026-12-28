@@ -383,7 +383,7 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
     // 表の入力中は、ほかの端末の更新で欄を作り直さない。
     const isHeld = () => !refreshing && byGrid && grid.isEditing();
     function openGrid() { if (!job?.running) { byGrid = true; source = null; if (!job?.error) job = null; } }
-    return Object.freeze({ reportMarkup, transferMarkup, action, change, afterRender: grid.paint, isHeld, openGrid });
+    return Object.freeze({ reportMarkup, transferMarkup, action, change, download, afterRender: grid.paint, isHeld, openGrid });
   }
 
   root.WorkBoardOriginWorkTools = Object.freeze({ css: css + root.WorkBoardOriginTaskGrid.css, create });

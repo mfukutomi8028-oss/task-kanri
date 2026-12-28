@@ -9,6 +9,7 @@
   const FIELDS = Object.freeze({ status: '状態', assignee: '担当', dueDate: '期限', dueTime: '時刻' });
 
   const css = `
+.origin-comment-list li.is-found{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px}
 .origin-comments .comment-form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .origin-comments .comment-form .form-field{margin:0}
 .comment-body .origin-note-editable{min-height:116px;font-size:15px;line-height:1.8}
@@ -366,8 +367,19 @@ ${formMarkup(task)}<div class="origin-comment-history" data-signature="${esc(sig
       const taskId = form()?.dataset.id;
       if (event.target.open) openThreads.add(taskId); else openThreads.delete(taskId);
     }, true);
+    // 検索から開いたコメントへ移る。古いコメントは、たたんだ一覧を開いてから示す。
+    function reveal(commentId) {
+      const row = itemOf(commentId);
+      if (!row) return;
+      const more = row.closest('.origin-comment-more');
+      if (more) more.open = true;
+      row.tabIndex = -1;
+      row.classList.add('is-found');
+      row.scrollIntoView({ block: 'center', behavior: 'instant' });
+      row.focus({ preventScroll: true });
+    }
     return Object.freeze({
-      markup, mounted, sync, submit, action, change, count, restoreDraft, discardDraft, forgetDraft,
+      reveal, markup, mounted, sync, submit, action, change, count, restoreDraft, discardDraft, forgetDraft,
       keep, hasDraft: () => Boolean(form() && dirty(form())) || editDirty(),
       focus() { editors.get(form())?.surface.focus({ preventScroll: true }); return form(); }
     });

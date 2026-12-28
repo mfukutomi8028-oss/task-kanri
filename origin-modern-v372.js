@@ -479,6 +479,9 @@ const SVG={
  chevron:'<path d="m7 10 5 5 5-5"/>',
  check:'<path d="m5 12 4 4L19 6"/>',
  filter:'<path d="M4 7h16M7 12h10m-7 5h4"/>',
+ columns:'<path d="M4 5h16v14H4zM10 5v14M15 5v14"/>',
+ bookmark:'<path d="M6 4h12v16l-6-4.5L6 20z"/>',
+ eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
  edit:'<path d="m5 19 4-.7 10-10.2-3.3-3.3L5.5 15zM14.5 6l3.3 3.3"/>',
  trash:'<path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6m4-6v6"/>',
  close:'<path d="M5 5l14 14M19 5 5 19"/>',
@@ -520,7 +523,7 @@ function syncSnapshot(){
    due:t.dueDate||'',dueTime:t.dueTime||'',startDate:starts[t.id]?.date||'',startRevision:starts[t.id]?.revision||0,completed:Boolean(t.completed),assignee:t.assignee===user?'自分':t.assignee,
    projectId:t.projectId||'',milestoneId:t.milestoneId||'',parentId:t.parentId||'',estimate:t.estimate||0,actual:t.actual||0,number:t.number||0,
    completedAt:Number(t.completedAt||0),updatedBy:t.updatedBy||'',changeSummary:t.changeSummary||'',changeLabel:t.changeLabel||'',
-   category:t.category,desc:t.description||'',descFormat:t.descriptionFormat||null,completedReason:t.completedReason||'',completedMemo:t.completedMemo||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),
+   category:t.category,desc:t.description||'',descFormat:t.descriptionFormat||null,completedReason:t.completedReason||'',completedMemo:t.completedMemo||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),createdByMe:t.createdBy===user,watching:Boolean(window.WorkBoardTaskWatch?.isWatching(t.id)),
    pinned:t.pinned,favorite:Boolean(t.favorite),recurrence:t.recurrence||'none',recurrenceRule:t.recurrenceRule||{},hasSeries:t.hasSeries,knowledgeId:t.knowledgeId||'',requester:t.requester||'',tags:t.tags||[],checklist:t.checklist||[],history:t.history||[]}));
  data.todos=snapshot.todos.map(t=>({id:t.id,title:t.text,due:'',done:t.completed,
    memo:t.memo||'',revision:t.revision,completedAt:Number(t.completedAt||0),updatedAt:Number(t.updatedAt||0)}));
@@ -843,7 +846,7 @@ function originMemoSaveV660(){window.WorkBoardPersonalStickyStoreV659?.saveMemoC
 originStickyMemoModeV659=originMemoReadV660();
 let originMemoIdentityV660=String(snapshot.roomId||'')+'\u0000'+String(snapshot.currentUser||'');
 let memoColorFilter='all',memoQuery='',memoSort='updated',memoLayout=window.innerWidth<=420?'list':'cards',memoVisibleLimit=24,memoComposing=false,scheduleView='week',scheduleAssignee='all',scheduleQuery='',scheduleComposing=false,scheduleFiltersOpen=false,scheduleSearchScope='week',scheduleAdvancedOpen=false,scheduleSearchLimit=30,scheduleCategory='all',scheduleDateFrom='',scheduleDateTo='',scheduleSearchSort='upcoming',quickTodoDraft='',todoCompletedOpen=false,todoSearchOpen=false,todoSearchHistory=false,todoQuery='',todoComposing=false,taskQuery='',taskSortMode='due',taskSortDirection='asc',taskSortSecondary='priority',taskSecondaryDirection='asc',taskSortAdvancedOpen=false,taskDensity='compact',taskComposing=false,taskAdvancedOpen=false,memoAdvancedOpen=false;
-let view='today',selectedDay=base,taskFilter='active',taskGrouping='deadline',taskCollapsedGroups=new Set(),taskVisibleLimits=new Map(),taskStatusChoice='',memoFilter='all',selectedBulk=new Set(),bulkStatusTarget='',toastTimer=0,previousSnapshot=null,panelOpen=false,panelDirty=false,searchQuery='',searchKind='all',searchComposing=false;
+let view='today',selectedDay=base,taskFilter='active',taskGrouping='deadline',taskCollapsedGroups=new Set(),taskVisibleLimits=new Map(),memoFilter='all',selectedBulk=new Set(),bulkStatusTarget='',toastTimer=0,previousSnapshot=null,panelOpen=false,panelDirty=false,searchQuery='',searchKind='all',searchComposing=false;
 // Detailed search is an Origin-only route that preserves the six main tabs.
 let originFullSearchQuery='',originFullSearchReturn='today',originFullSearchLimit=30,originFullSearchSort='relevance',originFullSearchComposing=false;
 // 完了区分. Every search starts with unfinished work; finished records appear only on request.
@@ -1136,7 +1139,7 @@ function render(){
  const m={today:()=>originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render};
  $('#workspace').innerHTML=m[view]();
  window.WorkBoardReminderCenter?.hold('intake',view==='intake');
- if(['project','start'].includes(view))attachOriginDateControls($('#workspace'));
+ if(['project','start'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
  if(view==='project'||originTaskGanttOpen())originProjects.afterRender();
  if(view==='tools')originWorkTools.afterRender();
  if(view==='notes'){
@@ -1169,7 +1172,10 @@ function render(){
    const heading=$('#workspace .page-heading h1');
    if(heading){heading.id='originTasksHeading';heading.tabIndex=-1;}
    syncOriginTaskListWriteFeedback();
+   originConditions.afterRender();
  }
+ originConditions.writeUrl(view==='tasks'?taskUrlValue():null,{steps:originTaskUrlShown});
+ originTaskUrlShown=view==='tasks';
  for(const el of $('#workspace').querySelectorAll('[data-origin-scroll-key]')){
    if(horizontalScroll.has(el.dataset.originScrollKey))
      el.scrollLeft=horizontalScroll.get(el.dataset.originScrollKey);
@@ -1196,12 +1202,33 @@ function originTodayReason(t){
  if(t.due&&t.due<selectedDay)return {label:'選択日までの期限',tone:'due'};
  return {label:'対応中',tone:'active'};
 }
+// 今日の画面で切り替える「自分が関わる仕事」。filter は、一覧で開くときの条件そのもの。
+const TODAY_GROUPS=[
+ {id:'own',label:'自分の担当',filter:{scope:'active',assignee:['@me']}},
+ {id:'delegated',label:'依頼した仕事',filter:{scope:'delegated'}},
+ {id:'watching',label:'見守り中',filter:{scope:'watching'}},
+ {id:'review',label:'自分の確認待ち',filter:{scope:'review'}}
+];
+let originTodayGroup='';
+function originTasksMatching(filter){
+ const matches=originConditions.tester(filter),workflow=window.WorkBoardWorkflowV152;
+ return data.tasks.filter(task=>matches(task)&&!workflow?.isArchived(task.id));
+}
+function originTodayGroups(){return TODAY_GROUPS.map(item=>({...item,tasks:originTasksMatching(item.filter).sort(taskSort)})).filter(item=>item.tasks.length)}
+function originTodayItem(t,index,grouped){
+ const reason=originTodayReason(t),named=!grouped||reason.tone!=='active';
+ return `<div class="focus-item"><div class="focus-order">${String(index+1).padStart(2,'0')}</div><div class="focus-main"><button type="button" class="focus-name" data-action="open" data-kind="tasks" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button><div class="focus-meta">${named?`<span class="origin-today-reason" data-tone="${reason.tone}">${reason.label}</span>`:''}<span>${esc(t.status)}</span><span>${esc(t.assignee||'担当未設定')}</span><span>${esc(t.category||'分類なし')}</span>${t.due?`<span class="origin-today-due ${t.due<base?'urgent':''}">${esc(humanDue(t.due))}${t.dueTime?' '+esc(t.dueTime):''}</span>`:''} </div></div><div class="focus-actions"><button type="button" class="row-action" data-action="task-done" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする">完了</button></div></div>`;
+}
 function renderToday(){
  const d=parseDay(selectedDay), start=monday(d);const weekdays=[0,1,2,3,4,5,6].map(i=>{const x=addDay(start,i),k=key(x),evt=data.events.filter(e=>e.date===k).length;
  return `<button type="button" class="day-chip ${k===selectedDay?'active':''} ${(i===5||i===6)?'weekend':''}" data-action="pick-day" data-date="${k}" aria-pressed="${k===selectedDay}"><span class="dow">${days[x.getDay()]}曜日</span><span class="number">${x.getDate()}</span><span class="dots">${evt?'<i class="tiny-dot"></i>'.repeat(Math.min(evt,3)):''}</span></button>`}).join('');
  const active=activeTasks();
  const priorityPool=active.filter(t=>(t.due&&t.due<=selectedDay)||t.status==='対応中').sort(taskSort);
- const priority=priorityPool.slice(0,5);
+ // 件数が0の区分は出さない。件数は、押したときに開く一覧と同じ判定で数える。
+ const groups=originTodayGroups(),group=groups.find(item=>item.id===originTodayGroup)||null;
+ const pool=group?group.tasks:priorityPool,shown=pool.slice(0,5);
+ const groupTabs=groups.length?`<div class="tab-pills origin-today-groups" role="group" aria-label="表示する仕事" data-origin-scroll-key="today-groups">${[{id:'',label:'優先'},...groups].map(item=>`<button type="button" data-action="today-group" data-value="${item.id}" aria-pressed="${(group?.id||'')===item.id}">${item.label}${item.tasks?` <small>${item.tasks.length}</small>`:''}</button>`).join('')}</div>`:'';
+ const summaryCounts=Object.fromEntries([['active',{scope:'active'}],['late',{scope:'late'}],['waiting',{scope:'active',status:['確認待ち']}]].map(([id,filter])=>[id,originTasksMatching(filter).length]));
  const todayEvents=data.events.filter(e=>e.date===selectedDay).sort((a,b)=>a.time.localeCompare(b.time));
  const pendingTodos=data.todos.filter(t=>!t.done);
  const todos=pendingTodos.slice(0,4);
@@ -1210,14 +1237,16 @@ function renderToday(){
  <div class="strip"><span class="strip-title">${originDisplayedWeekLabel(start)}</span>${weekdays}</div>
  <div class="origin-today-shortcuts" role="group" aria-label="新しい業務を追加"><span>すぐ追加</span><button type="button" data-action="new" data-kind="tasks">${icon('plus',15)} タスク</button><button type="button" data-action="new" data-kind="todos">${icon('plus',15)} ToDo</button><button type="button" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',15)} この日の予定</button></div>
  <div class="day-grid">
- <section class="surface"><div class="surface-section"><div class="section-head"><h2>${icon('spark',18)} 先に進めたいこと <span class="count">${priorityPool.length}</span></h2><button type="button" class="text-button" data-action="today-task-filter" data-value="all">タスクをすべて見る ${icon('right',13)}</button></div>
+ <section class="surface"><div class="surface-section"><div class="section-head"><h2>${icon('spark',18)} 先に進めたいこと <span class="count">${pool.length}</span></h2><button type="button" class="text-button" data-action="today-task-filter" data-value="all">タスクをすべて見る ${icon('right',13)}</button></div>
  <div class="status-summary" role="group" aria-label="タスクの状態別一覧へ移動">
-<button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="active" aria-label="未完了のタスク ${active.length}件を表示"><i class="bullet" aria-hidden="true"></i>未完了 <strong>${active.length}</strong>件</button>
-<button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="late" aria-label="期限超過のタスク ${active.filter(t=>t.due&&t.due<base).length}件を表示"><i class="bullet" style="background:var(--red)" aria-hidden="true"></i>期限超過 <strong>${active.filter(t=>t.due&&t.due<base).length}</strong>件</button>
-<button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="waiting" aria-label="確認待ちのタスク ${active.filter(t=>t.status==='確認待ち').length}件を表示"><i class="bullet" style="background:var(--blue)" aria-hidden="true"></i>確認待ち <strong>${active.filter(t=>t.status==='確認待ち').length}</strong>件</button>
+<button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="active" aria-label="未完了のタスク ${summaryCounts.active}件を表示"><i class="bullet" aria-hidden="true"></i>未完了 <strong>${summaryCounts.active}</strong>件</button>
+<button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="late" aria-label="期限超過のタスク ${summaryCounts.late}件を表示"><i class="bullet" style="background:var(--red)" aria-hidden="true"></i>期限超過 <strong>${summaryCounts.late}</strong>件</button>
+<button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="waiting" aria-label="確認待ちのタスク ${summaryCounts.waiting}件を表示"><i class="bullet" style="background:var(--blue)" aria-hidden="true"></i>確認待ち <strong>${summaryCounts.waiting}</strong>件</button>
 </div>
- ${priority.length?priority.map((t,i)=>`<div class="focus-item"><div class="focus-order">${String(i+1).padStart(2,'0')}</div><div class="focus-main"><button type="button" class="focus-name" data-action="open" data-kind="tasks" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button><div class="focus-meta"><span class="origin-today-reason" data-tone="${originTodayReason(t).tone}">${originTodayReason(t).label}</span><span>${esc(t.status)}</span><span>${esc(t.assignee||'担当未設定')}</span><span>${esc(t.category||'分類なし')}</span>${t.due?`<span class="origin-today-due ${t.due<base?'urgent':''}">${esc(humanDue(t.due))}${t.dueTime?' '+esc(t.dueTime):''}</span>`:''} </div></div><div class="focus-actions"><button type="button" class="row-action" data-action="task-done" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする">完了</button></div></div>`).join(''):empty('対応待ちのタスクはありません','優先確認が必要なタスクはありません。')}
- ${priorityPool.length>priority.length?`<button type="button" class="origin-today-more" data-route="tasks">残り${priorityPool.length-priority.length}件をタスク一覧で確認 ${icon('right',13)}</button>`:''}
+ ${groupTabs}
+ ${shown.length?shown.map((t,i)=>originTodayItem(t,i,Boolean(group))).join(''):empty('対応待ちのタスクはありません','優先確認が必要なタスクはありません。')}
+ ${group?`<button type="button" class="origin-today-more" data-action="today-group-open">${group.label} ${pool.length}件をタスク一覧で開く ${icon('right',13)}</button>`
+  :pool.length>shown.length?`<button type="button" class="origin-today-more" data-route="tasks">残り${pool.length-shown.length}件をタスク一覧で確認 ${icon('right',13)}</button>`:''}
  </div></section>
  <div class="right-stack">${originTodayReminders()}<section class="surface"><div class="surface-section"><div class="section-head"><h2>${chosenToday?'今日':'選択日'}の予定 <span class="count">${todayEvents.length}</span></h2><button type="button" class="text-button" data-action="today-calendar-day" aria-label="${esc(dateLabel(selectedDay))}の予定を日別で開く">この日の予定を開く ${icon('right',13)}</button></div>
  ${todayEvents.length?`<div class="agenda-line">${todayEvents.map(e=>`<button class="agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><span class="agenda-time">${esc(e.time)}</span><span><span class="agenda-name">${esc(e.title)}</span><span class="agenda-location">${e.end?esc(e.end)+'まで':''}${e.location?' · '+esc(e.location):e.assignee?' · '+esc(e.assignee):''}</span></span></button>`).join('')}</div>`:empty('予定はありません','追加から今日の予定を登録できます。')}
@@ -1227,6 +1256,7 @@ function renderToday(){
  ${todos.length?todos.map(t=>`<div class="mini-todo"><label class="origin-today-todo-hit"><input class="todo-check" type="checkbox" data-action="todo-check" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする"/></label><button type="button" class="todo-title" data-action="open" data-kind="todos" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button></div>`).join(''):empty('未完了のToDoはありません','上の欄から追加できます。')}
  ${pendingTodos.length>todos.length?`<button class="origin-today-more" data-route="todos">残り${pendingTodos.length-todos.length}件をToDo一覧で確認 ${icon('right',13)}</button>`:''}</div></section></div></div>`;
 }
+const TASK_SCOPES={active:'進行中',all:'すべて',mine:'自分の担当',late:'期限超過',done:'完了',starred:'お気に入り',watching:'見守り中',reserved:'予約',delegated:'依頼した仕事',review:'自分の確認待ち'};
 const ORIGIN_SORT_FIELDS=[['due','期限'],['priority','優先度'],['updated','更新日時'],['assignee','担当者'],['title','件名']];
 function originSortOptions(current,secondary=false){
  const choices=secondary?[['none','指定しない'],...ORIGIN_SORT_FIELDS.filter(([key])=>key!==taskSortMode)]:ORIGIN_SORT_FIELDS;
@@ -1257,19 +1287,8 @@ function taskDisplaySort(a,b){
 // タスク画面の「ガントチャート」。保存済みの表示設定と互換を保つため、値は以前の'timeline'のまま使う。
 function originTaskGanttOpen(){return view==='tasks'&&taskLayoutMode==='timeline'}
 function taskVisible(){
- const q=taskQuery.trim().toLocaleLowerCase();
- return data.tasks.filter(t=>
-   (!taskStatusChoice||t.status===taskStatusChoice)
-   &&!window.WorkBoardWorkflowV152?.isArchived(t.id)
-   // ガントチャートは先の予定を見る画面なので、開始前のタスクも出す。
-   &&(taskLayoutMode==='timeline'||taskFilter==='all'||taskFilter==='reserved'||!t.startDate||t.startDate<=base)
-   &&(taskFilter==='all'||(taskFilter==='active'&&!t.completed)
-     ||(taskFilter==='mine'&&t.assignee==='自分')
-     ||(taskFilter==='late'&&!t.completed&&t.due&&t.due<base)
-     ||(taskFilter==='done'&&t.completed)||(taskFilter==='starred'&&t.favorite)||(taskFilter==='reserved'&&t.startDate>base))
-   &&(!q||[t.title,t.status,t.priority,t.category,t.assignee,t.requester,t.desc,...(t.tags||[])]
-      .join(' ').toLocaleLowerCase().includes(q))
- ).sort(taskDisplaySort);
+ const matches=originConditions.tester(taskUrlValue(),taskLayoutMode==='timeline'),workflow=window.WorkBoardWorkflowV152;
+ return data.tasks.filter(t=>matches(t)&&!workflow?.isArchived(t.id)).sort(taskDisplaySort);
 }
 function originTaskGroupName(task){
  if(taskGrouping==='status')return task.status||'状態未設定';
@@ -1307,7 +1326,7 @@ function originSavedTaskViewValues(prefs){
   return {layout,sort,grouping,direction,secondary,secondaryDirection};
 }
 function originCurrentTaskView(){
- return {taskLayout:taskLayoutMode,taskGrouping,columnSort:{key:taskSortMode,direction:taskSortDirection,secondaryKey:taskSortSecondary,secondaryDirection:taskSecondaryDirection}};
+ return {columns:originColumns.get(),taskLayout:taskLayoutMode,taskGrouping,columnSort:{key:taskSortMode,direction:taskSortDirection,secondaryKey:taskSortSecondary,secondaryDirection:taskSecondaryDirection}};
 }
 // Both sort levels use the existing canonical saved-view writer (no extra storage owner).
 function originTaskViewSaveState(){
@@ -1323,13 +1342,22 @@ function restoreOriginTaskView(){
  const w=window.WorkBoardWorkflowV152;if(!w?.dependencyStateReady()||originPrefsUser===snapshot.currentUser)return;
  originPrefsUser=snapshot.currentUser;originTaskViewSaveFailed=false;
  const prefs=w.workflow.savedViews?.['origin-'+w.userKey()];
- const saved=originSavedTaskViewValues(prefs);
+ useOriginTaskView(prefs);
+}
+function restoreOriginUsualTaskView(){
+ if(!originUsualTaskView)return;
+ useOriginTaskView(originUsualTaskView);originUsualTaskView=null;
+}
+function useOriginTaskView(value){
+ const saved=originSavedTaskViewValues(value);
+ originColumns.use(value?.columns);
  taskLayoutMode=saved.layout;taskSortMode=saved.sort;taskSortDirection=saved.direction;taskGrouping=saved.grouping;
  taskSortSecondary=saved.secondary;taskSecondaryDirection=saved.secondaryDirection;
 }
 // Send through the sole owner as soon as the current render is complete.
 // That owner also writes the current view to its own local cache.
 function queueOriginTaskViewSave(){
+ originUsualTaskView=null;
  originTaskViewSyncPending=true;originTaskViewSaveFailed=false;
  // Immediately cache the latest user-specific choice before any reload or
  // account switch; the canonical workflow owner alone persists preferences.
@@ -1377,8 +1405,10 @@ async function saveOriginTaskView(){
 }
 function renderTasks(){
  const viewState=originTaskViewSaveState();
- const filterOptions=[['active','進行中'],['all','すべて'],['mine','自分の担当'],['late','期限超過'],['done','完了'],['starred','お気に入り'],['reserved','予約']];
- const statusMarkers=snapshot.statuses.map(name=>`<button type="button" class="status-marker ${taskStatusChoice===name?'active':''}" data-action="filter-status" data-status="${esc(name)}" aria-pressed="${taskStatusChoice===name}"><span class="label">${esc(name)}</span><strong>${data.tasks.filter(t=>t.status===name).length}</strong></button>`).join('');
+ // 「依頼中」と「確認待ち」は今日の画面から開く区分なので、選んでいる間だけ並べる。
+ const filterOptions=Object.entries(TASK_SCOPES).filter(([id])=>!['delegated','review'].includes(id)||id===taskFilter);
+ const chosenStatus=originConditions.status();
+ const statusMarkers=snapshot.statuses.map(name=>`<button type="button" class="status-marker ${chosenStatus===name?'active':''}" data-action="filter-status" data-status="${esc(name)}" aria-pressed="${chosenStatus===name}"><span class="label">${esc(name)}</span><strong>${data.tasks.filter(t=>t.status===name).length}</strong></button>`).join('');
  const visible=taskVisible(),groups={},gantt=originTaskGanttOpen();
  if(!gantt)for(const task of visible){
   const name=originTaskGroupName(task);
@@ -1387,7 +1417,7 @@ function renderTasks(){
  // Keep empty status lanes stable on the unfiltered active board so the
  // remaining columns do not jump when the last card changes status.
  const stableStatusBoard=taskLayoutMode==='board'&&taskGrouping==='status'
-  &&taskFilter==='active'&&!taskStatusChoice&&!taskQuery.trim()&&visible.length>0;
+  &&taskFilter==='active'&&!originConditions.count()&&!taskQuery.trim()&&visible.length>0;
  if(stableStatusBoard){
   for(const status of snapshot.statuses){
    if(status!=='完了'&&!Object.prototype.hasOwnProperty.call(groups,status))groups[status]=[];
@@ -1436,11 +1466,10 @@ function renderTasks(){
  const boardLaneNavigation=taskLayoutMode==='board'&&groupEntries.length>1
   ?`<nav class="origin-board-lane-nav" aria-label="ボードの状態列へ移動">${groupEntries.map(({name,rows,index})=>`<button type="button" data-action="board-lane-jump" data-value="${index}" aria-controls="originTaskGroup${index}">${esc(name)} <small>${rows.length}件</small></button>`).join('')}</nav>`
   :'';
- const filtered=taskQuery.trim()||taskStatusChoice||taskFilter!=='active';
- const taskConditionCount=Number(taskFilter!=='active'&&taskFilter!=='all')+Number(Boolean(taskStatusChoice))+Number(Boolean(taskQuery.trim()));
+ const filtered=taskQuery.trim()||originConditions.count()||taskFilter!=='active';
+ const taskConditionCount=Number(taskFilter!=='active'&&taskFilter!=='all')+originConditions.count()+Number(Boolean(taskQuery.trim()));
  const taskFilterSummary=[
    taskFilter!=='active'?filterOptions.find(([id])=>id===taskFilter)?.[1]||'':'',
-   taskStatusChoice?'状態：'+taskStatusChoice:'',
    taskQuery.trim()?'検索：'+taskQuery.trim():''
  ].filter(Boolean).map(value=>esc(value)).join(' / ');
  return `${head('チームのタスク','',`<span>登録 ${data.tasks.length}件</span><button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="tasks">${icon('plus',16)} タスクを追加</button>`)}
@@ -1473,6 +1502,7 @@ function renderTasks(){
  <div class="origin-task-filterbar">
  <div class="status-rail" id="originTaskStatusRail" data-mobile-advanced="${taskAdvancedOpen}" data-origin-scroll-key="task-status" aria-label="タスクの状態別件数">${statusMarkers}</div>
  <div class="work-toolbar origin-task-toolbar" data-mobile-advanced="${taskAdvancedOpen}"><div class="tab-pills" data-origin-scroll-key="task-tabs" role="group" aria-label="タスクの表示条件">${filterOptions.map(([id,label])=>`<button type="button" class="${taskFilter===id?'active':''}" data-action="task-filter" data-value="${id}" aria-pressed="${taskFilter===id}">${label}</button>`).join('')}</div></div>
+ ${originConditions.markup(originSavedFilters.barMarkup())}
  <div class="origin-task-summary"><span>表示 ${visible.length}件 ／ 全体 ${data.tasks.length}件${renderedCount<visible.length?' · 画面に'+renderedCount+'件':''}${selectedBulk.size?' · '+selectedBulk.size+'件選択中':''}${taskFilterSummary?`<span class="origin-filter-current">${taskFilterSummary}</span>`:''}</span><div class="origin-task-summary-actions">
  ${gantt?'':`<span class="origin-task-select-hint">${tooManyShown?'一括選択は200件まで。表示条件を絞ってください。':hiddenCount?'残り'+hiddenCount+'件は対象外':''}</span>
  <button type="button" class="origin-task-select-shown" id="originTaskSelectShown" data-action="task-select-shown"
@@ -1480,19 +1510,31 @@ function renderTasks(){
   ${renderedCount&&!tooManyShown?'':'disabled'}>${allShownSelected?'表示中'+renderedCount+'件の選択解除':'表示中'+renderedCount+'件を選択'}</button>`}
  ${filtered?'<button type="button" data-action="task-reset">絞り込みを解除</button>':''}
  </div></div>
+ ${originConditions.panelMarkup()}
  </div>
  <div id="originTaskWriteFeedback" class="origin-task-write-feedback" role="status" aria-live="polite" hidden><span class="origin-task-write-message"></span><button type="button" data-action="task-write-dismiss" hidden>閉じる</button></div>
  ${selectedBulk.size?`<div class="bulkbar" role="group" aria-label="タスクの一括操作"><span class="origin-bulk-count" role="status" aria-live="polite" aria-atomic="true">${icon('check',16)} ${selectedBulk.size}件選択中</span> <div class="spacer"></div><div class="origin-bulk-status-controls"><label for="originBulkStatus">状態 <select id="originBulkStatus" aria-label="選択タスクの変更先の状態"><option value="">変更先を選択</option>${snapshot.statuses.filter(status=>status!=='完了').map(status=>`<option value="${esc(status)}" ${bulkStatusTarget===status?'selected':''}>${esc(status)}</option>`).join('')}</select></label><button type="button" data-action="bulk-status-apply" ${bulkStatusTarget?'':'disabled'}>状態を変更</button></div><button type="button" data-action="bulk-edit">担当・期限などを変更</button><button data-action="bulk-done">まとめて完了</button><button data-action="bulk-clear">選択解除</button></div>`:''}
  ${boardLaneNavigation}
  ${gantt&&visible.length?`<section class="origin-task-collection origin-task-layout-timeline">${originProjects.taskGantt.markup(visible)}</section>`
- :`<section class="surface work-collection origin-task-collection origin-task-layout-${taskLayoutMode} ${taskDensity==='compact'?'origin-tasks-compact':''}" ${taskLayoutMode==='board'?'data-origin-scroll-key="task-board"':''}>${groupList||originTaskEmptyState()}</section>`}
+ :`<section class="surface work-collection origin-task-collection origin-task-layout-${taskLayoutMode} ${taskDensity==='compact'?'origin-tasks-compact':''}" ${taskLayoutMode==='board'?'data-origin-scroll-key="task-board"':taskLayoutMode==='list'?`style="${originColumns.style()}"`:''}>${taskLayoutMode==='list'?originColumns.headMarkup()+originColumns.panelMarkup():''}${groupList||originTaskEmptyState()}</section>`}
  ${gantt?'':'<p class="quiet-small origin-task-tip">件名から詳細を確認できます。チェックして選ぶと、状態・担当・期限の変更や完了をまとめて操作できます。</p>'}`;
+}
+// 状態を1つだけ選んでいるときは、表示の切り替えと同じ扱いで外す。複数選んだ条件は残す。
+function clearOriginTaskStatus(){
+ if(originConditions.status())originConditions.set({...originConditions.get(),status:[]},{silent:true});
+}
+// いまのタスク画面の絞り込みを、URLと保存した条件で使う1つの形にまとめる。
+function taskUrlValue(){return {...originConditions.get(),words:taskQuery.trim(),scope:taskFilter}}
+function applyOriginTaskFilter(value){
+ taskQuery=value.words||'';taskFilter=value.scope;
+ originConditions.set(value,{silent:true});
+ taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
 }
 // Clear Origin-only view state; keep canonical tasks and the user's active view intact.
 function resetOriginTaskFilters(mode='active'){
  const anchor=captureOriginTaskViewAnchor();
  renderOriginTaskViewKeepingAnchor(()=>{
-  taskQuery='';taskFilter=mode;taskStatusChoice='';
+  taskQuery='';taskFilter=mode;originConditions.clear();originSavedFilters.forget();restoreOriginUsualTaskView();
   taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
  },{filterChange:true});
  if(!anchor){
@@ -1507,7 +1549,7 @@ function resetOriginTaskFilters(mode='active'){
 }
 function originTaskEmptyState(){
  const hasTasks=data.tasks.length>0;
- const searching=Boolean(taskQuery.trim()||taskStatusChoice||taskFilter!=='active');
+ const searching=Boolean(taskQuery.trim()||originConditions.count()||taskFilter!=='active');
  const label=!hasTasks?'タスクはまだ登録されていません'
    :searching?'条件に一致するタスクはありません':'進行中のタスクはありません';
  const detail=!hasTasks?'最初のタスクを登録すると、期限や担当者をここで管理できます。'
@@ -1521,11 +1563,12 @@ function originTaskEmptyState(){
  return '<div class="empty origin-task-empty" role="status">'+icon('layers',28)
   +'<strong>'+label+'</strong><p>'+detail+'</p>'+action+'</div>';
 }
+function originDueText(t){return t.due?humanDue(t.due)+(t.dueTime?' '+t.dueTime:''):'期限なし'}
 function taskRow(t){
  const urgent=!t.completed&&t.due&&t.due<base;
  const staleDays=originTaskStaleDays(t);
  const staleBadge=staleDays?`<span class="origin-task-stale-badge" title="最終更新から${staleDays}日経過">更新なし ${staleDays}日</span>`:'';
- const dateText=t.due?humanDue(t.due)+(t.dueTime?' '+t.dueTime:''):'期限なし';
+ const dateText=originDueText(t);
   const statusSelect=`<select class="origin-task-inline-status" data-action="task-inline-status" data-id="${esc(t.id)}" aria-label="${esc(t.title)}の状態を変更">${snapshot.statuses.map(name=>`<option value="${esc(name)}" ${t.status===name?'selected':''}>${esc(name)}</option>`).join('')}</select>`;
  const due=t.due?`<span class="origin-task-mobile-due ${urgent?'urgent':''}">${esc(dateText)}</span>`:'';
  const notes=String(t.desc||'').trim();
@@ -1536,7 +1579,8 @@ function taskRow(t){
  const facts=[
   t.requester?`<span>依頼者：${esc(t.requester)}</span>`:'',
   checklist.length?`<span>チェックリスト ${doneChecks} / ${checklist.length}</span>`:'',
-  ...tags.map(tag=>`<span>#${esc(tag)}</span>`)
+  ...tags.map(tag=>`<span>#${esc(tag)}</span>`),
+  ...(taskLayoutMode==='list'?originColumns.facts(t,['requester','tags']):[])
  ].filter(Boolean);
  const progressPill=checklistProgress
   ?'<span class="origin-task-progress-pill" data-complete="'+(checklistProgress.remaining===0)+'" aria-label="チェックリスト '+checklistProgress.done+' / '+checklistProgress.total+' 完了">'+(checklistProgress.remaining?'残り'+checklistProgress.remaining+'件':checklistProgress.done+' / '+checklistProgress.total+' 完了')+'</span>'
@@ -1558,7 +1602,8 @@ function taskRow(t){
   ?`<div class="origin-board-card-brief">${notes?`<p class="origin-board-card-description">${esc(notes)}</p>`:''}${checklistProgress?.next?`<p class="origin-board-card-next"><strong>次に確認</strong><span>${esc(checklistProgress.next)}</span></p>`:''}</div>`
   :'';
  const actions=`<div class="row-last">${statusSelect}<button type="button" class="origin-list-quick-edit" data-action="list-quick-edit" data-kind="tasks" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を編集" title="タスクを編集">${icon('edit',15)}<span class="origin-task-edit-label">編集</span></button><button type="button" class="primary-mini" data-action="task-done" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を${t.completed?'未完了に戻す':'完了にする'}">${t.completed?'戻す':'完了'}</button></div>`;
- const side=`<span class="item-assignee"><span class="origin-task-fact-label">担当</span><strong>${esc(t.assignee||'未設定')}</strong></span><span class="item-date ${urgent?'urgent':''}"><span class="origin-task-fact-label">期限</span><strong>${esc(dateText)}</strong></span>`;
+ const side=taskDensity==='compact'?originColumns.cells(t,urgent)
+  :`<span class="item-assignee"><span class="origin-task-fact-label">担当</span><strong>${esc(t.assignee||'未設定')}</strong></span><span class="item-date ${urgent?'urgent':''}"><span class="origin-task-fact-label">期限</span><strong>${esc(dateText)}</strong></span>`;
  return `<div class="item-row ${board?'origin-board-card':''} ${selectedBulk.has(t.id)?'origin-task-selected':''}"><label class="origin-task-select-hit"><input type="checkbox" class="todo-check task-select-check" data-action="bulk-toggle" data-id="${esc(t.id)}" aria-label="一括選択：${esc(t.title)}" ${selectedBulk.has(t.id)?'checked':''}/></label><div class="origin-task-main"><button type="button" class="item-name" data-action="open" data-kind="tasks" data-id="${esc(t.id)}" title="${esc(t.title)}" aria-label="${esc(t.title)}の詳細を開く"><span class="origin-task-title-text">${board&&t.number?`<span class="origin-board-card-number">#${t.number}</span>`:''}${esc(t.title)}</span><span class="origin-task-detail-arrow" aria-hidden="true">${icon('right',14)}</span></button><div class="row-under">${taskTag(t)} <span class="origin-task-meta">${esc(t.category||'分類なし')} · ${esc(t.priority||'中')}優先</span>${due}${progressPill}${board?'':staleBadge}<span class="origin-task-mobile-assignee">${esc(t.assignee||'担当未設定')}</span></div>${board?boardBrief:insight}</div>${board?`<div class="origin-board-card-foot">${boardFacts}${actions}</div>`:side+actions}</div>`;
 }
 // Pending and completed ToDos use bounded initial rendering, like tasks and notes.
@@ -2130,7 +2175,7 @@ function originInboxDisplay(row){
  if(!subject&&body){
   // A deleted or inaccessible target has no available title. Prefer useful
   // content to repeating a generic event phrase.
-  subject=['mention','reply','comment','reaction'].includes(row.type)?removeActor(body)||body:body;
+  subject=['mention','reply','comment','reaction','watch'].includes(row.type)?removeActor(body)||body:body;
   detail='';
  }
  if(!subject&&!templated)subject=title;
@@ -2144,7 +2189,7 @@ function originInboxDisplay(row){
 }
 function originInboxData(){
  const inbox=window.WorkBoardWorkflowV152?.inboxFor?.()||{};
- const priority=new Set(['mention','reply','comment','reaction','assign']);
+ const priority=new Set(['mention','reply','comment','reaction','assign','watch']);
  // Task references in the canonical inbox are ID-only. Resolve accessible
  // names from the current shared snapshot without persisting derived fields.
  const taskNames=new Map((snapshot?.tasks||[]).filter(t=>t?.id)
@@ -2158,14 +2203,14 @@ function originInboxData(){
   important.push({id:'messaging:unread-summary',type:'message',createdAt:0,readAt:0,notification:true,
    title:parts.join(' / '),body:'',actor:'',label:'メッセージ',targetTitle:'',category:'message',kind:'messaging',targetId:'',messageCount});
  }
- const labels={mention:'メンション',reply:'返信',comment:'コメント',reaction:'リアクション',assign:'担当依頼',status:'状態変更',update:'通知',create:'新規作成'};
+ const labels={mention:'メンション',reply:'返信',comment:'コメント',reaction:'リアクション',assign:'担当依頼',watch:'見守り',status:'状態変更',update:'通知',create:'新規作成'};
  for(const [id,x] of Object.entries(inbox)){
   if(!x||typeof x!=='object')continue;
   const type=String(x.type||'update'),isImportant=priority.has(type);
   const row={id:String(id),type,createdAt:originInboxStamp(x.createdAt),readAt:Number(x.readAt)||0,notification:true,
    title:String(x.title||'お知らせ'),body:String(x.body||''),actor:String(x.actor||''),label:labels[type]||'通知',
    targetTitle:taskNames.get(String(x.taskId||''))||'',
-   category:isImportant?(type==='reaction'||type==='comment'?'conversation':type):(type==='status'?'status':'notice'),
+   category:isImportant?(['reaction','comment','watch'].includes(type)?'conversation':type):(type==='status'?'status':'notice'),
    kind:'tasks',targetId:String(x.taskId||'')};
   (isImportant?important:activity).push(row);
  }
@@ -2399,7 +2444,50 @@ const originProjects=window.WorkBoardOriginProjects.create({
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,setStatus:setOriginTaskStatus,
  openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,
- inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)
+ inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
+});
+const originConditions=window.WorkBoardOriginTaskConditions.create({
+ mount,esc,icon,dateControl:originDateControl,today:()=>base,getData:()=>data,getSnapshot:()=>snapshot,
+ onChange:change=>renderOriginTaskViewKeepingAnchor(()=>{change();taskVisibleLimits.clear();selectedBulk.clear()},{filterChange:true})
+});
+const originColumns=window.WorkBoardOriginTaskColumns.create({
+ mount,esc,icon,getSnapshot:()=>snapshot,dueText:originDueText,shortDate:day=>day?(day.slice(0,4)===base.slice(0,4)?'':day.slice(0,4)+'/')+Number(day.slice(5,7))+'/'+Number(day.slice(8)):'',
+ onChange(){queueOriginTaskViewSave();render()},
+ // 画面に出ている条件と並び順のまま書き出す。
+ exportCsv(chosenOnly){
+  const tasks=taskVisible(),csv=window.WorkBoardTaskCsv;
+  if(!tasks.length)return notify('書き出すタスクがありません。条件を変えてください。');
+  const source=new Map(snapshot.tasks.map(task=>[task.id,task]));
+  originWorkTools.download('タスク一覧',chosenOnly?csv.stringify(originColumns.table(tasks)):csv.exportTasks(tasks.map(task=>source.get(task.id))));
+ }
+});
+// 名前を付けて残した条件。並び順も残した条件を開いている間だけ、普段の並び順を控えておく。
+let originUsualTaskView=null;
+const originSavedFilters=window.WorkBoardOriginSavedFilters.create({
+ mount,esc,icon,notify,getSnapshot:()=>snapshot,getFilter:taskUrlValue,getView:originCurrentTaskView,isActive:()=>view==='tasks',
+ describe:filter=>[TASK_SCOPES[filter.scope]||'',filter.words?'検索：'+filter.words:'',...window.WorkBoardTaskFilterCore.describe(filter,originConditions.name).map(item=>item.label+'：'+item.text)].filter(Boolean).join(' ／ '),
+ countOf:filter=>originTasksMatching(filter).length,
+ open(filter,savedView){
+  if(view!=='tasks'){handleRoute('tasks');if(view!=='tasks')return}
+  else if(panelOpen&&!closePanel(false,false))return;
+  closeSideNav();
+  if(savedView){originUsualTaskView||=originCurrentTaskView();useOriginTaskView(savedView)}else restoreOriginUsualTaskView();
+  applyOriginTaskFilter(filter);originConditions.close();
+  render();window.scrollTo({top:0,behavior:'instant'});
+  $('#originTasksHeading')?.focus({preventScroll:true});
+ },
+ refresh(){if(view==='tasks')render();else renderSideProjects()}
+});
+// 条件つきのURLで開いたときは、その条件のタスク画面から始める。
+let originTaskUrlShown=false;
+const originUrlFilter=originConditions.readUrl();
+if(originUrlFilter){view='tasks';applyOriginTaskFilter(originUrlFilter)}
+window.addEventListener('popstate',()=>{
+ const value=originConditions.readUrl();
+ if(!value&&view!=='tasks')return;
+ if(view!=='tasks')handleRoute('tasks');
+ if(view==='tasks'){applyOriginTaskFilter(value||window.WorkBoardTaskFilterCore.normalize(null));originTaskUrlShown=false}
+ render();
 });
 const originIntake=window.WorkBoardOriginIntake.create({
  mount,esc,icon,notify,dateLabel,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,
@@ -2410,7 +2498,18 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,showProject:originProjects.show,
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start'
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginTaskColumns.css+`
+.origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
+.origin-full-search .origin-search-snippet{margin-top:3px;font-size:13px}
+.search-hit mark,.origin-full-search mark{padding:0 1px;border-radius:3px;background:var(--warn-bg);color:inherit}
+.origin-search-filters button{flex:1 0 auto}
+.origin-today-groups{margin:2px 0 8px;max-width:100%;overflow-x:auto}
+.origin-today-groups small{font-variant-numeric:tabular-nums}
+.origin-task-watch{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.origin-task-watch button{display:inline-flex;align-items:center;gap:7px}
+.origin-task-watch button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-dark)}
+.origin-task-watch button{flex:none}
+.origin-task-watch p{flex:1 1 240px;margin:0;color:var(--muted);font-size:12px;line-height:1.65;overflow-wrap:anywhere}`));
 const originPeople=window.WorkBoardOriginPeoplePicker.create({esc,getSnapshot:()=>snapshot});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
@@ -2422,9 +2521,9 @@ const originComments=window.WorkBoardOriginComments.create({
 function renderSideProjects(){
  const box=$('#sideProjects'),markup=originProjects.sideMarkup(view);
  if(box.dataset.markup===markup)return;
- const top=box.querySelector('.side-list')?.scrollTop||0;
+ const last=()=>[...box.querySelectorAll('.side-list')].at(-1),top=last()?.scrollTop||0;
  box.innerHTML=markup;box.dataset.markup=markup;
- const list=box.querySelector('.side-list');if(list)list.scrollTop=top;
+ if(last())last().scrollTop=top;
 }
 // 電話の幅で、左メニューを引き出しとして開く。
 function openSideNav(){
@@ -2667,7 +2766,7 @@ function taskPanel(t){
  <div><dt>依頼者</dt><dd>${esc(t.requester||'未設定')}</dd></div>
  <div><dt>状態</dt><dd>${esc(t.status||'未設定')}</dd></div>${t.completed?`<div><dt>完了の理由</dt><dd>${snapshot.canEdit?`<select class="origin-done-reason" data-action="task-reason" data-id="${esc(t.id)}" aria-label="完了の理由">${window.WorkBoardOriginBulkEdit.REASONS.map((reason,index)=>`<option ${reason===t.completedReason||(!t.completedReason&&!index)?'selected':''}>${esc(reason)}</option>`).join('')}</select>`:esc(t.completedReason||window.WorkBoardOriginBulkEdit.REASONS[0])}</dd></div>${t.completedMemo?`<div><dt>完了メモ</dt><dd>${esc(t.completedMemo)}</dd></div>`:''}`:''}${t.startDate?`<div><dt>開始日・予約</dt><dd>${esc(dateLabel(t.startDate))}</dd></div>`:''}${t.recurrence&&t.recurrence!=='none'?`<div class="origin-recurrence-fact"><dt>繰り返し</dt><dd>${esc(originRecurrenceSummary(t))}</dd></div>`:''}${originProjects.detailFacts(t)}</dl>
  ${items.length?`<div class="origin-task-check-progress"><div class="origin-progress-head"><strong>作業項目の進捗</strong><b>${pct}%</b></div><div class="origin-progress"><i style="width:${pct}%"></i></div><small>${done} / ${items.length} 完了</small></div>`:''}
- </section></aside><div class="origin-task-detail-main">
+ </section>${taskWatchMarkup(t)}</aside><div class="origin-task-detail-main">
  ${t.desc?`<section class="origin-task-section origin-detail-section" id="originTaskWork"><h3>説明</h3><div class="record-description rich-text">${window.WorkBoardRichText.markup(t.desc,t.descFormat)}</div></section>`:''}
  ${items.length?`<section class="origin-task-section" ${!t.desc?'id="originTaskWork"':''}><h3>作業項目 <small>${done}/${items.length}</small></h3>${items.map((x,i)=>`<label class="origin-task-check"><input data-action="task-check" data-id="${esc(t.id)}" data-index="${i}" data-revision="${t.revision}" type="checkbox" ${x.done?'checked':''}/><span class="${x.done?'is-done':''}">${esc(x.text)}</span></label>`).join('')}</section>`:''}
  ${t.tags?.length?`<section class="origin-task-section"><h3>タグ</h3><div class="record-meta">${t.tags.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></section>`:''}
@@ -2689,6 +2788,30 @@ function taskPanel(t){
  </div></div>
  <p class="origin-task-last-updated">最終更新：${t.updatedAt?esc(new Date(t.updatedAt).toLocaleString('ja-JP')):'未記録'}</p>
  </div>`;
+}
+// お気に入りは自分の目印、見守りは受信箱へのお知らせ。違いが分かるよう、説明をそばに置く。
+function taskWatchMarkup(t){
+ const names=window.WorkBoardTaskWatch.names(t.id).map(name=>name===snapshot.currentUser?'自分':name);
+ return `<section class="origin-task-watch" aria-label="見守り"><button type="button" class="secondary-button" id="originTaskWatch" data-action="task-watch" data-id="${esc(t.id)}" aria-pressed="${t.watching}">${icon('eye',16)} ${t.watching?'見守り中':'見守る'}</button>
+ <p>${t.watching?'変更とコメントを受信箱でお知らせしています。もう一度押すと止まります。':'担当でなくても、変更とコメントが受信箱に届きます。お気に入りは目印だけで、お知らせは届きません。'}</p>${names.length?`<p>見守っている人：${esc(names.join('、'))}</p>`:''}</section>`;
+}
+async function toggleTaskWatch(id){
+ const task=findItem('tasks',id),watching=!window.WorkBoardTaskWatch.isWatching(id);
+ if(!task)return;
+ const result=await window.WorkBoardTaskWatch.set(id,watching);
+ if(!result.ok)return notify({limit:`1件のタスクを見守れるのは${window.WorkBoardTaskWatch.LIMIT}人までです。`,'not-ready':'見守りを読み込めていません。通信を確認して、もう一度お試しください。'}[result.error]||'見守りを変更できませんでした。通信を確認して、もう一度お試しください。');
+ notify(watching?'見守りを始めました。変更とコメントを受信箱でお知らせします。':'見守りをやめました。お知らせは届かなくなります。');
+}
+// 見守りの変更は、開いている詳細の該当部分と一覧だけを直す。
+function refreshTaskWatch(){
+ for(const task of data.tasks)task.watching=window.WorkBoardTaskWatch.isWatching(task.id);
+ data.tasks=[...data.tasks];
+ if(['tasks','today'].includes(view))render();else renderSideProjects();
+ const box=$('#sheet .origin-task-watch'),task=panelOpen&&panelKind==='tasks'&&panelMode==='detail'&&findItem('tasks',panelId);
+ if(!box||!task)return;
+ const focused=box.contains(mount.activeElement);
+ box.outerHTML=taskWatchMarkup(task);
+ if(focused)$('#originTaskWatch')?.focus({preventScroll:true});
 }
 async function taskCheckToggle(el){
  const t=findItem('tasks',el.dataset.id),index=Number(el.dataset.index);
@@ -2961,7 +3084,8 @@ function restorePanelReturnPosition(kind,id){
  }else if(panelReturnSearch&&search?.value.trim()){
    renderSearch(search.value);
    const hits=Array.from($('#searchResults').querySelectorAll('.search-hit'));
-   const target=hits.find(hit=>hit.dataset.kind===kind&&hit.dataset.id===id)
+   const target=hits.find(hit=>hit.dataset.id===id&&panelReturnSearch.comment&&hit.dataset.comment===panelReturnSearch.comment)
+     ||hits.find(hit=>hit.dataset.kind===kind&&hit.dataset.id===id)
      ||hits.find(hit=>hit.dataset.kind===panelReturnSearch.kind
        &&hit.dataset.id===panelReturnSearch.id)
      ||hits[0];
@@ -3663,11 +3787,11 @@ function captureOriginTaskRowAction(id,control){
    .filter(el=>el.getClientRects().length).map(el=>el.dataset.id);
  if(!order.includes(id))return null;
  return {id,action:control.dataset.action,order,top:row.getBoundingClientRect().top,
-   filter:taskFilter,status:taskStatusChoice,query:taskQuery,group:taskGrouping,layout:taskLayoutMode};
+   filter:taskUrlValue(),query:taskQuery,group:taskGrouping,layout:taskLayoutMode};
 }
 function restoreOriginTaskRowAction(anchor){
  if(!anchor||view!=='tasks'||panelOpen
-   ||taskFilter!==anchor.filter||taskStatusChoice!==anchor.status
+   ||!window.WorkBoardTaskFilterCore.same(taskUrlValue(),anchor.filter)
    ||taskQuery!==anchor.query||taskGrouping!==anchor.group||taskLayoutMode!==anchor.layout)return;
  const index=anchor.order.indexOf(anchor.id);
  const ids=[anchor.id,...anchor.order.slice(index+1),...anchor.order.slice(0,index).reverse()];
@@ -3822,26 +3946,61 @@ function originCompletionHint(action,current,counts,labels={}){
  const name=current==='open'?labels.done||'完了したもの':labels.open||'未完了のもの';
  return `<p class="origin-completion-hint">${name}には${other}件の一致があります。<button type="button" class="text-button" data-action="${action}" data-value="all">全表示にする</button></p>`;
 }
+// 見つかった言葉の前後を1行で返す。長い本文は、言葉が見える位置から切り出す。
+function originSearchSnippet(value,tokens){
+ const text=String(value||'').replace(/\s+/g,' ').trim(),lower=text.toLocaleLowerCase();
+ const at=Math.min(...tokens.map(token=>lower.indexOf(token)).filter(index=>index>=0));
+ if(!Number.isFinite(at))return '';
+ const from=at>24?at-16:0;
+ return (from?'…':'')+text.slice(from,from+110)+(text.length>from+110?'…':'');
+}
+function originSearchMark(value,term){
+ const tokens=term.split(/\s+/).filter(Boolean).map(token=>token.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+ if(!tokens.length)return esc(value);
+ return String(value).split(new RegExp('('+tokens.join('|')+')','gi')).map((part,index)=>index%2?'<mark>'+esc(part)+'</mark>':esc(part)).join('');
+}
+// 検索結果の押す場所に付ける、開く先。コメントは、そのタスクのコメントの位置まで移る。
+function originSearchTarget(item){
+ return ' data-kind="'+(item.kind==='comments'?'tasks':item.kind)+'" data-id="'+esc(item.kind==='comments'?item.taskId:item.id)+'"'
+  +(item.kind==='comments'?' data-comment="'+esc(item.id)+'"':'');
+}
 function originSearchMatches(term){
  const tokens=term.split(/\s+/);
- const types=[['tasks','タスク'],['todos','ToDo'],['events','予定'],['memos','メモ']];
+ // 「#12」は番号だけで探す。「12」は、番号の一致を先頭に置いて、ほかの一致も出す。
+ const numbered=/^(#?)(\d{1,9})$/.exec(term.normalize('NFKC')),number=Number(numbered?.[2]||0),numberOnly=Boolean(numbered?.[1]);
+ const types=[['tasks','タスク'],['todos','ToDo'],['events','予定'],['memos','メモ'],['comments','コメント'],['links','資料']];
  const found=[],counts=Object.fromEntries(types.map(([kind])=>[kind,0]));
  for(const [order,[kind,label]] of term?types.entries():[]){
-   for(const item of data[kind]||[]){
+   for(const item of numberOnly&&kind!=='tasks'?[]:data[kind]||[]){
      const title=String(item.title||''),lower=title.toLocaleLowerCase();
      const fields=[title,item.desc,item.body,item.memo,item.category,item.assignee,
        item.status,item.location,item.date,item.due,...(item.tags||[])];
      const text=fields.map(v=>String(v||'')).join(' ').toLocaleLowerCase();
-     if(!tokens.every(token=>text.includes(token)))continue;
-     const score=lower.startsWith(term)?0:lower.includes(term)?1
+     const byNumber=kind==='tasks'&&number>0&&item.number===number;
+     if(!byNumber&&(numberOnly||!tokens.every(token=>text.includes(token))))continue;
+     const score=byNumber?-1:lower.startsWith(term)?0:lower.includes(term)?1
        :tokens.every(token=>lower.includes(token))?2:3;
      let details='';
-     if(kind==='tasks')details=[item.status,item.due?humanDue(item.due):''].filter(Boolean).join(' · ');
+     if(kind==='tasks')details=[item.number?'#'+item.number:'',item.status,item.due?humanDue(item.due):''].filter(Boolean).join(' · ');
      if(kind==='todos')details=item.done?'完了':'未完了';
      const finished=originIsFinished(kind,item);
      if(kind==='events')details=[item.date,item.time,finished?'終了':''].filter(Boolean).join(' ');
      if(kind==='memos')details=item.category||'';
-     found.push({kind,id:item.id,label,title,details,score,order,finished});
+     const snippet=score>2?originSearchSnippet(item.desc||item.body||item.memo,tokens)||originSearchSnippet((item.tags||[]).map(tag=>'#'+tag).join(' '),tokens):'';
+     found.push({kind,id:item.id,label,title,details,snippet,score,order,finished});
+   }
+ }
+ if(term&&!numberOnly){
+   const tasks=new Map(data.tasks.map(task=>[task.id,task]));
+   for(const comment of bridge.searchComments(tokens)){
+     const task=tasks.get(comment.taskId);
+     if(task)found.push({kind:'comments',id:comment.id,taskId:task.id,label:'コメント',title:task.title,details:[comment.author,comment.createdAt?dateLabel(key(new Date(comment.createdAt))):''].filter(Boolean).join(' · '),
+       snippet:originSearchSnippet(window.WorkBoardRichText.plain(comment.text),tokens),score:4,order:4,finished:Boolean(task.completed)});
+   }
+   for(const project of snapshot.projects||[])for(const [index,link] of (project.links||[]).entries()){
+     const title=String(link.title||link.url),lower=title.toLocaleLowerCase();
+     if(!tokens.every(token=>(lower+' '+String(link.url).toLocaleLowerCase()).includes(token)))continue;
+     found.push({kind:'links',id:project.id+'/'+index,label:'資料',title,details:project.name,snippet:'',score:lower.startsWith(term)?0:lower.includes(term)?1:3,order:5,finished:Boolean(project.archived)});
    }
  }
  const completion=originCompletionCounts(found.filter(item=>searchKind==='all'||item.kind===searchKind).map(item=>item.finished));
@@ -3862,16 +4021,16 @@ function renderOriginFullSearch(){
  const total=matches.length,visible=filtered.slice(0,originFullSearchLimit);
  const facets=[['all','すべて'],...types].map(([id,label])=>
   `<button type="button" data-action="full-search-kind" data-value="${id}" aria-pressed="${searchKind===id}">${esc(label)} <small>${id==='all'?total:counts[id]}</small></button>`).join('');
- const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="open" data-kind="${item.kind}" data-id="${esc(item.id)}">
+ const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.kind==='links'?'search-link':'open'}"${originSearchTarget(item)}>
   <span class="origin-full-search-kind">${esc(item.label)}</span>
-  <span class="origin-full-search-hit-body"><strong>${esc(item.title)}</strong><small>${esc(item.details||'詳細を開いて確認')}</small></span>
+  <span class="origin-full-search-hit-body"><strong>${originSearchMark(item.title,originFullSearchQuery.trim())}</strong><small>${esc(item.details||'詳細を開いて確認')}</small>${item.snippet?`<span class="origin-search-snippet">${originSearchMark(item.snippet,originFullSearchQuery.trim())}</span>`:''}</span>
   <span class="origin-full-search-chevron">${icon('right',16)}</span>
  </button>`).join('');
  const more=filtered.length>visible.length
   ?`<div class="origin-full-search-more"><span>${visible.length} / ${filtered.length}件表示</span>
    <button type="button" data-action="full-search-more">さらに${Math.min(30,filtered.length-visible.length)}件</button>
    <button type="button" data-action="full-search-show-all">残りすべて表示</button></div>`:'';
- return `${head('詳細検索','仕事・予定・ToDo・メモをまとめて探せます。')}
+ return `${head('詳細検索','タスク・予定・ToDo・メモと、コメント、プロジェクトの資料をまとめて探せます。')}
  <div class="origin-full-search">
   <button type="button" class="origin-full-search-back" data-action="full-search-back">${icon('left',16)} 元の画面に戻る</button>
   <section class="surface origin-full-search-shell" aria-label="横断検索の全結果">
@@ -3933,9 +4092,10 @@ function renderSearch(q){
    +'<span class="origin-search-count">'+(kind==='all'?total:counts[kind])+'</span></button>'
  ).join('');
  const results=visible.map(item=>'<button type="button" class="search-hit"'
-   +' data-action="search-open" data-kind="'+item.kind+'" data-id="'+esc(item.id)+'">'
-   +'<strong>'+esc(item.title)+'</strong><span>'+esc(item.label)
-   +(item.details?' · '+esc(item.details):'')+'</span></button>').join('');
+   +' data-action="'+(item.kind==='links'?'search-link':'search-open')+'"'+originSearchTarget(item)+'>'
+   +'<strong>'+originSearchMark(item.title,term)+'</strong><span>'+esc(item.label)
+   +(item.details?' · '+esc(item.details):'')+'</span>'
+   +(item.snippet?'<span class="origin-search-snippet">'+originSearchMark(item.snippet,term)+'</span>':'')+'</button>').join('');
  sr.innerHTML='<div class="origin-search-filters" role="group" aria-label="検索結果の種類">'
    +buttons+'</div>'+originCompletionFilter('search-completion',searchCompletion,completion)
    +'<div class="origin-search-summary" role="status">'
@@ -4266,6 +4426,9 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
+ if(a.startsWith('condition-'))return originConditions.action(el,render);
+ if(a.startsWith('columns-'))return originColumns.action(el,render);
+ if(a.startsWith('saved-filter-'))return originSavedFilters.action(el);
  if(/^(project|milestone|link|gantt)-/.test(a))return originProjects.action(el);
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
@@ -4315,6 +4478,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    const seed={...source,recurrenceSeriesId:'',date:source.date};
    return panelShow('events',null,true,seed);
  }
+ if(a==='task-watch')return toggleTaskWatch(id);
  if(a==='task-star'){
    if(busy)return;
    const wasOpen=Boolean(el.closest('.origin-task-more-actions')?.open);
@@ -4512,10 +4676,20 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
   if(first){first.focus({preventScroll:true});next.scrollIntoView({block:'nearest',behavior:'instant'});}
   return;
  }
+ if(a==='today-group'){originTodayGroup=value;render();return $('[data-action="today-group"][data-value="'+value+'"]')?.focus({preventScroll:true})}
+ if(a==='today-group-open'){
+   const group=TODAY_GROUPS.find(item=>item.id===originTodayGroup);
+   if(!group)return;
+   viewScrollPositions.tasks=0;handleRoute('tasks');
+   if(view!=='tasks')return;
+   originSavedFilters.forget();restoreOriginUsualTaskView();applyOriginTaskFilter(window.WorkBoardTaskFilterCore.normalize(group.filter));render();
+   return $('#originTasksHeading')?.focus({preventScroll:true});
+ }
  if(a==='today-task-filter'){
    if(!['all','active','late','waiting'].includes(value))return;
    taskFilter=value==='waiting'?'active':value;
-   taskStatusChoice=value==='waiting'?'確認待ち':'';
+   originConditions.clear();
+   if(value==='waiting')originConditions.set({status:['確認待ち']},{silent:true});
    taskQuery='';taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
    viewScrollPositions.tasks=0;
    handleRoute('tasks');
@@ -4634,16 +4808,19 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    captureDetailSequence(kind,id,card);
    return panelShow(kind,id,true);
  }
+ if(a==='search-link'){closeSearch();return originProjects.show(id.slice(0,id.lastIndexOf('/')),'links')}
  if(a==='open'||a==='search-open'){
    if(!panelOpen){
-     detailTrail=[];panelReturnSearch=a==='search-open'?{kind,id}:null;
+     detailTrail=[];panelReturnSearch=a==='search-open'?{kind,id,comment:el.dataset.comment||''}:null;
      panelReturnAnchor=a==='open'?captureOriginReturnAnchor(kind,id,el):null;
      const row=a==='open'&&kind==='events'&&view==='calendar'?el.closest('.origin-schedule-global-item'):null;
      scheduleGlobalReturn=row?{id,top:row.getBoundingClientRect().top}:null;
    }
    captureDetailSequence(kind,id,el);
    if(a==='search-open')closeSearch();
-   return panelShow(kind,id,false);
+   const comment=el.dataset.comment||'',shown=panelShow(kind,id,false);
+   if(comment&&panelOpen&&panelId===id)originComments.reveal(comment);
+   return shown;
  }
  if(a==='schedule-move-dismiss'){
    originScheduleMoveNotice=null;render();
@@ -4682,10 +4859,10 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
   return;
  }
  if(a==='task-filter'){
-  if(!['active','all','mine','late','done','starred','reserved'].includes(value))return;
-  if(taskFilter===value&&!taskStatusChoice)return;
+  if(!Object.hasOwn(TASK_SCOPES,value))return;
+  if(taskFilter===value&&!originConditions.status())return;
   return renderOriginTaskViewKeepingAnchor(()=>{
-   taskFilter=value;taskStatusChoice='';taskVisibleLimits.clear();selectedBulk.clear();
+   taskFilter=value;clearOriginTaskStatus();taskVisibleLimits.clear();selectedBulk.clear();
   },{filterChange:true});
  }
  if(a==='task-sort-advanced'){taskSortAdvancedOpen=!taskSortAdvancedOpen;render();$('#workspace [data-action="task-sort-advanced"]')?.focus({preventScroll:true});return;}
@@ -4727,7 +4904,9 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
   const status=el.dataset.status||'';
   if(!snapshot.statuses.includes(status))return;
   return renderOriginTaskViewKeepingAnchor(()=>{
-   taskStatusChoice=taskStatusChoice===status?'':status;
+   const chosen=originConditions.status()===status;
+   clearOriginTaskStatus();
+   if(!chosen)originConditions.set({...originConditions.get(),status:[status]},{silent:true});
    taskFilter='all';taskVisibleLimits.clear();selectedBulk.clear();
   },{filterChange:true});
  }
@@ -4888,6 +5067,7 @@ function refreshFromCanonical(){
 bridge.subscribe(s=>{snapshot=s;refreshFromCanonical()});
 memoBridge?.subscribe?.(items=>{memoItems=items;refreshFromCanonical()});
 window.addEventListener('workboard:task-starts-changed',refreshFromCanonical);
+window.WorkBoardTaskWatch.subscribe(refreshTaskWatch);
 let originWorkflowRenderPending=false;
 for(const event of ['workflow-v150-update','workflow-v152-update'])window.addEventListener(event,()=>{
  if(originWorkflowRenderPending)return;

@@ -86,7 +86,7 @@ test('Origin task filtering survives layout, sort and navigation changes without
     // ガントチャートは開始の早い順に固定し、並び替えを出さない。戻れば元の並び替えが残る。
     if(mode==='timeline')await expect(root.locator('#originTaskSort')).toHaveCount(0);
     else await expect(root.locator('#originTaskSort')).toHaveValue('updated');
-    await expect(root.locator('.origin-task-summary')).toContainText('状態：未着手');
+    await expect(root.locator('.condition-chip')).toContainText('状態 未着手');
     await expect(active()).toHaveCount(2);
   }
   await root.locator('#mobileNav [data-route="today"]').click();

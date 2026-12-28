@@ -143,7 +143,7 @@ test('Origin Today dashboard keeps quick add above preview and links to detail',
  assert.match(origin,/origin-today-todo-add/);
  assert.match(origin,/data-action="open" data-kind="todos" data-id="\$\{esc\(t\.id\)\}"/);
  assert.match(origin,/data-action="todo-check" data-id="\$\{esc\(t\.id\)\}"/);
- assert.match(origin,/priorityPool\.length>priority\.length/);
+ assert.match(origin,/pool\.length>shown\.length/);
  assert.match(origin,/pendingTodos\.length>todos\.length/);
  assert.match(origin,/humanDue\(t\.due\)/);
  assert.doesNotMatch(origin,/<div class="banner-quiet">/);
@@ -213,7 +213,7 @@ test('Origin global search uses ranked view-only results with accessible mobile 
  assert.match(origin,/matches\.sort\(\(a,b\)=>a\.score-b\.score/);
  assert.match(origin,/const filtered=searchKind==='all'\?matches:matches\.filter/);
  assert.match(origin,/data-action="search-kind"/);
- assert.match(origin,/data-action="search-open"/);
+ assert.match(origin,/'search-link':'search-open'/);
  assert.match(origin,/if\(e\.key==='ArrowDown'/);
  assert.match(origin,/if\(e\.key==='ArrowUp'/);
  assert.match(origin,/if\(e\.key==='Enter'&&e\.target===input&&hits\.length\)/);
@@ -267,7 +267,7 @@ test('Origin restores list focus only after save repaint and keeps search-origin
  assert.ok(deferred>=0&&repaint>deferred&&restore>repaint,'save must focus after repaint');
  assert.match(origin,/const replacing=panelOpen;[\s\S]*?if\(!replacing\)panelReturnScrollY=window\.scrollY/);
  assert.match(origin,/restorePanelReturnPosition\(origin\?\.kind\|\|kind,origin\?\.id\|\|id\)/);
- assert.ok(origin.includes("panelReturnSearch=a==='search-open'?{kind,id}:null"));
+ assert.ok(origin.includes("panelReturnSearch=a==='search-open'?{kind,id,comment:el.dataset.comment||''}:null"));
  assert.ok(origin.includes("if(panelReturnSearch&&search?.value.trim()){"));
  assert.ok(origin.includes("renderSearch(search.value);"));
  assert.ok(origin.includes("if(target)focusSearchResult(target);"));
@@ -336,7 +336,7 @@ test('Origin Today summary opens the matching task filter and selected-day calen
  assert.ok(origin.includes('data-action="today-task-filter" data-value="waiting"'));
  assert.ok(origin.includes('data-action="today-calendar-day"'));
  assert.match(origin,/taskFilter=value==='waiting'\?'active':value/);
- assert.match(origin,/taskStatusChoice=value==='waiting'\?'確認待ち':''/);
+ assert.match(origin,/if\(value==='waiting'\)originConditions\.set\(\{status:\['確認待ち'\]\}/);
  assert.match(origin,/taskQuery='';taskCollapsedGroups\.clear\(\);taskVisibleLimits\.clear\(\);selectedBulk\.clear\(\)/);
  assert.match(origin,/viewScrollPositions\.tasks=0/);
  assert.match(origin,/scheduleView='day'/);
@@ -412,7 +412,7 @@ test('Origin 320px hides only secondary task and memo controls while keeping sea
 });
 test('Origin shows conditions from view-only filter state, not data fields',()=>{
  assert.match(origin,/const taskConditionCount=Number\(taskFilter!=='active'&&taskFilter!=='all'\)/);
- assert.match(origin,/Number\(Boolean\(taskStatusChoice\)\)/);
+ assert.match(origin,/originConditions\.count\(\)/);
  assert.match(origin,/const memoConditionCount=Number\(memoFilter!=='all'\)/);
  assert.match(origin,/Number\(memoColorFilter!=='all'\)/);
  assert.match(origin,/origin-advanced-count/);

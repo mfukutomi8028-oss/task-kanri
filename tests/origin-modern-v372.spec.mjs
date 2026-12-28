@@ -845,7 +845,7 @@ test('Origin global search ranks results, filters types and supports keyboard an
  const input=host.locator('#originSearchInput'),results=host.locator('#searchResults');
  await input.fill('統合検索検証');
  await expect(results).toBeVisible();
- await expect(results.locator('.origin-search-filters button')).toHaveCount(5);
+ await expect(results.locator('.origin-search-filters button')).toHaveCount(7);
  await expect(results.locator('.search-hit')).toHaveCount(3);
  await expect(results.locator('.origin-search-summary')).toContainText('3件');
  await results.locator('[data-action="search-kind"][data-value="memos"]').click();
@@ -1618,7 +1618,7 @@ test('Origin Today routes status counts into matching tasks and opens the select
  await metric.locator('[data-value="waiting"]').click();
  await expect(host.locator('.origin-task-collection')).toContainText('確認待ちの依頼事項');
  await expect(host.locator('.origin-task-collection')).not.toContainText('期限超過の点検確認');
- await expect(host.locator('.origin-task-summary')).toContainText('状態：確認待ち');
+ await expect(host.locator('.condition-chip')).toContainText('状態 確認待ち');
  await host.locator('#mobileNav [data-route="today"]').click();
  await host.locator('[data-action="today-calendar-day"]').click();
  await expect(host.locator('.origin-day-focus')).toBeVisible();
@@ -1790,7 +1790,7 @@ test('Origin 320px advanced filter drawers reduce unused controls without changi
  await toggler.click();
  await expect(host.locator('.status-rail')).toBeHidden();
  await expect(toggler).toHaveAttribute('aria-expanded','false');
- await expect(host.locator('.origin-task-summary')).toContainText('状態：'+chosen);
+ await expect(host.locator('.condition-chip')).toContainText('状態 '+chosen);
  await host.locator('[data-action="task-reset"]').click();
  await expect(toggler).not.toContainText('適用中');
  await host.locator('#mobileNav [data-route="notes"]').click();

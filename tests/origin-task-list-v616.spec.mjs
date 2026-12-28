@@ -164,6 +164,7 @@ for(const width of [320,390,1366]){
    window.WorkBoardPaletteBridge.readSnapshot().tasks.find(t=>t.title==='閲覧対象の点検記録')?.completed
   )).toBe(true);
   await expect(status).toContainText('進行中のタスクはありません');
+  await root.locator('#originDoneNotice [data-done-close]').click();
   await status.getByRole('button',{name:'すべてのタスクを表示'}).click();
   await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(1);
   await expect(root.locator('.origin-task-collection .item-row')).toContainText('閲覧対象の点検記録');
