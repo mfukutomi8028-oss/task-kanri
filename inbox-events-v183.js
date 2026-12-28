@@ -110,47 +110,75 @@
     if(remoteReady)void flushPending();
     const current=raw&&typeof raw==='object'?raw:{};
     if(previous===null){previous=current;return}
-    const jobs=[];
+    const jobs=[],assigned=new Map();
     for(const [id,next] of Object.entries(current)){
       if(!next||typeof next!=='object')continue;
       const before=previous[id]||null,actor=String(next.updatedBy||next.createdBy||'');
-      if(!before){
-        // ファイルから取り込んだタスクは、件数分の通知で受信箱を埋めないよう知らせない。
-        if(next.importedAs===id)continue;
-        const assignee=String(next.assignee||'');
-        if(assignee&&assignee!==actor)jobs.push(deliver(assignee,eventId('assign',id,next.revision||next.createdAt),{taskId:id,type:'assign',title:'担当になりました',body:next.title||'',actor,createdAt:Number(next.updatedAt||next.createdAt||Date.now())}));
-        continue;
+      // ファイルや表から取り込んだタスクは、件数分の通知で受信箱を埋めないよう知らせない。
+      if(!before&&next.importedAs===id)continue;
+      const createdAt=Number(next.updatedAt||next.createdAt||Date.now()),revision=next.revision||next.createdAt;
+      const assignee=String(next.assignee||'');
+      const newAssignee=assignee&&(!before||String(before.assignee||'')!==assignee);
+      // 1回の保存につき、1人に届けるお知らせは1通。コメントがあれば、変更の内容もその1通に含める。
+      const told=commentJobs(jobs,id,before,next,newAssignee?assignee:'');
+      if(newAssignee&&!told.has(assignee)&&assignee!==actor){
+        told.add(assignee);
+        const key=JSON.stringify([assignee,actor]);
+        if(!assigned.has(key))assigned.set(key,[]);
+        assigned.get(key).push({id,revision,title:String(next.title||''),createdAt});
       }
-      if(String(before.assignee||'')!==String(next.assignee||'')){
-        const assignee=String(next.assignee||'');
-        if(assignee&&assignee!==actor)jobs.push(deliver(assignee,eventId('assign',id,next.revision),{taskId:id,type:'assign',title:'担当になりました',body:next.title||'',actor,createdAt:Number(next.updatedAt||Date.now())}));
+      if(before&&String(before.status||'')!==String(next.status||'')&&assignee&&!told.has(assignee)&&assignee!==actor){
+        told.add(assignee);
+        jobs.push(deliver(assignee,eventId('status',id,next.revision),{taskId:id,type:'status',title:'状態が変更されました',body:`${before.status||'--'} → ${next.status||'--'}｜${next.title||''}`,actor,createdAt}));
       }
-      if(String(before.status||'')!==String(next.status||'')){
-        const assignee=String(next.assignee||'');
-        if(assignee&&assignee!==actor)jobs.push(deliver(assignee,eventId('status',id,next.revision),{taskId:id,type:'status',title:'状態が変更されました',body:`${before.status||'--'} → ${next.status||'--'}｜${next.title||''}`,actor,createdAt:Number(next.updatedAt||Date.now())}));
+      const notice=next.notice;
+      if(notice?.id&&notice.id!==before?.notice?.id)for(const recipient of listOf(notice.to)){
+        if(told.has(recipient)||recipient===actor)continue;
+        told.add(recipient);
+        jobs.push(deliver(recipient,eventId('notice',id,notice.id,recipient),{taskId:id,type:'mention',title:before?'タスクの更新のお知らせです':'タスクの登録のお知らせです',body:next.title||'',actor,createdAt}));
       }
-      const oldIds=new Set((Array.isArray(before.comments)?before.comments:[]).map(c=>String(c?.id||'')));
-      const nextComments=Array.isArray(next.comments)?next.comments:[];
-      const commentMap=new Map(nextComments.map(c=>[String(c?.id||''),c]));
-      for(const comment of nextComments){
-        const cid=String(comment?.id||'');if(!cid||oldIds.has(cid))continue;
-        const author=String(comment.author||actor||''),reply=replyInfo(comment),mentioned=mentions(reply.text),recipients=new Set(mentioned),assignee=String(next.assignee||'');
-        if(!reply.replyTo&&assignee)recipients.add(assignee);
-        const parent=reply.replyTo?commentMap.get(reply.replyTo):null;
-        const replyAuthor=String(parent?.author||'');
-        if(replyAuthor)recipients.add(replyAuthor);
-        for(const recipient of recipients){
-          if(!recipient||recipient===author)continue;
-          const isMention=mentioned.includes(recipient),isReply=Boolean(reply.replyTo&&recipient===replyAuthor);
-          const kind=isReply?'reply':isMention?'mention':'comment';
-          const title=isReply?'コメントに返信がありました':isMention?'@メンションされました':'コメントが追加されました';
-          jobs.push(deliver(recipient,eventId(kind,id,cid,recipient),{taskId:id,type:kind,title,body:`${author||'ユーザー'}：${short(reply.text,100)}`,actor:author,createdAt:Number(comment.createdAt||next.updatedAt||Date.now())}));
-        }
+      if(before)queueReactionAdditions(jobs,id,before,next,Number(next.revision||0));
+    }
+    // まとめて担当を変えたときは、件数分ではなく1通にする。
+    for(const [key,items] of assigned){
+      const [recipient,actor]=JSON.parse(key),groups=items.length>ASSIGN_DIGEST?[items]:items.map(item=>[item]);
+      for(const group of groups){
+        const first=group[0],rest=group.length-1;
+        jobs.push(deliver(recipient,eventId('assign',first.id,first.revision),{taskId:first.id,type:'assign',title:'担当になりました',body:rest?`${short(first.title,60)} ほか${rest}件`:first.title,actor,createdAt:first.createdAt}));
       }
-      queueReactionAdditions(jobs,id,before,next,Number(next.revision||0));
     }
     previous=current;
     if(jobs.length)await Promise.allSettled(jobs);
+  }
+  const ASSIGN_DIGEST=3;
+  const listOf=value=>Object.values(value&&typeof value==='object'?value:{}).map(String).filter(Boolean);
+  // 新しいコメントのお知らせを追加し、変更も含めて知らせた相手を返す。
+  function commentJobs(jobs,id,before,next,newAssignee){
+    const told=new Set();
+    if(!before)return told;
+    const oldIds=new Set((Array.isArray(before.comments)?before.comments:[]).map(c=>String(c?.id||'')));
+    const nextComments=Array.isArray(next.comments)?next.comments:[];
+    const commentMap=new Map(nextComments.map(c=>[String(c?.id||''),c]));
+    for(const comment of nextComments){
+      const cid=String(comment?.id||'');if(!cid||oldIds.has(cid)||comment.deletedAt)continue;
+      const author=String(comment.author||next.updatedBy||''),reply=replyInfo(comment),mentioned=mentions(reply.text),chosen=listOf(comment.notify),assignee=String(next.assignee||'');
+      const changes=(Array.isArray(comment.changes)?comment.changes:[]).map(c=>`${c.label}：${c.from} → ${c.to}`);
+      const recipients=new Set([...mentioned,...chosen]);
+      if((!reply.replyTo||changes.length)&&assignee)recipients.add(assignee);
+      const parent=reply.replyTo?commentMap.get(reply.replyTo):null;
+      const replyAuthor=String(parent?.author||'');
+      if(replyAuthor)recipients.add(replyAuthor);
+      for(const recipient of recipients){
+        if(!recipient||recipient===author)continue;
+        const isReply=Boolean(reply.replyTo&&recipient===replyAuthor),isMention=mentioned.includes(recipient)||chosen.includes(recipient);
+        const kind=isReply?'reply':isMention?'mention':'comment';
+        const title=isReply?'コメントに返信がありました':mentioned.includes(recipient)?'@メンションされました':isMention?'コメントのお知らせです':'コメントが追加されました';
+        if(changes.length)told.add(recipient);
+        const lead=changes.length&&recipient===newAssignee?'担当になりました。':'';
+        jobs.push(deliver(recipient,eventId(kind,id,cid,recipient),{taskId:id,type:kind,title,body:`${author||'ユーザー'}：${lead}${short(reply.text,100)}${changes.length?`（${changes.join('、')}）`:''}`,actor:author,createdAt:Number(comment.createdAt||next.updatedAt||Date.now())}));
+      }
+    }
+    return told;
   }
   async function bindRemote(){
     const r=await W.ensureRemote?.();

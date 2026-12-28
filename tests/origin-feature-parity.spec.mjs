@@ -48,21 +48,21 @@ test('Origin comments use canonical data, reject stale writes, and protect draft
  await root.locator('#desktopNav [data-route="tasks"]').click();
  await root.locator('.item-name',{hasText:'コメント対象'}).click();
  const comment=root.locator('#originCommentForm');
- await comment.locator('[name="text"]').fill('申し送りを保持');
+ await comment.locator('#originCommentText').fill('申し送りを保持');
  page.once('dialog',d=>d.dismiss());
  await root.locator('#sheet .sheet-close').click();
- await expect(comment.locator('[name="text"]')).toHaveValue('申し送りを保持');
+ await expect(comment.locator('#originCommentText')).toHaveText('申し送りを保持');
  await comment.locator('[name="commentType"]').selectOption('申し送り');
- await comment.locator('button').click();
+ await comment.locator('[type="submit"]').click();
  await expect(root.locator('.origin-comment-list')).toContainText('申し送りを保持');
- await expect(comment.locator('[name="text"]')).toHaveValue('');
+ await expect(comment.locator('#originCommentText')).toHaveText('');
  const stored=await page.evaluate(()=>{const b=window.WorkBoardPaletteBridge,s=b.readSnapshot(),t=s.tasks.find(x=>x.title==='コメント対象');return b.readCommentTask(t.id).comments});
  expect(stored).toHaveLength(1);expect(stored[0].type).toBe('申し送り');
- await comment.locator('[name="text"]').fill('競合後の入力');
- await comment.evaluate(el=>el.dataset.revision='0');
- await comment.locator('button').click();
+ await comment.locator('#originCommentText').fill('競合後の入力');
+ await comment.evaluate(el=>el.dataset.ownerUser='別の人');
+ await comment.locator('[type="submit"]').click();
  await expect(comment.locator('[role="alert"]')).toBeVisible();
- await expect(comment.locator('[name="text"]')).toHaveValue('競合後の入力');
+ await expect(comment.locator('#originCommentText')).toHaveText('競合後の入力');
 });
 
 test('Origin duplicates a schedule with unsaved edits and saves memo tags',async({page})=>{

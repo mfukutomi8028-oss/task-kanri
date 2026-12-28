@@ -2544,7 +2544,7 @@ test('Origin task, ToDo and note rows edit directly and restore the inspected li
  await expect(taskForm).toBeVisible();
  const taskOptional=taskForm.locator('.origin-task-optional:not(.origin-recurrence)');
  await expect(taskOptional).toHaveJSProperty('open',false);
- await expect(taskForm.locator('[name="desc"]')).toBeVisible();
+ await expect(taskForm.locator('#originTaskDescription')).toBeVisible();
  const taskColumns=await taskForm.locator('.origin-editor-planning .form-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
  expect(taskColumns).toBe(2);
  await taskOptional.locator('summary').click();

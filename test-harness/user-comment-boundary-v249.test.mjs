@@ -272,7 +272,7 @@ test('Ver.235 personal notifications route replies and reaction additions withou
   assert.match(inbox, /function queueReactionAdditions/);
   assert.match(inbox, /eventId\('reaction',taskId,cid,emoji,reactor,nextRevision\)/,
     'observer fallback must use the same revision-scoped idempotent reaction event shape');
-  assert.match(inbox, /if\(!reply\.replyTo&&assignee\)recipients\.add\(assignee\)/,
+  assert.match(inbox, /if\(\(!reply\.replyTo\|\|changes\.length\)&&assignee\)recipients\.add\(assignee\)/,
     'directed replies must not fan out as generic comment notifications to an unrelated assignee');
   assert.match(inbox, /const kind=isReply\?'reply':isMention\?'mention':'comment'/,
     'the replied-to author gets one reply event even if they are also mentioned');

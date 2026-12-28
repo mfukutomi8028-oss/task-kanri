@@ -50,11 +50,11 @@
     catch { return new TextDecoder('shift_jis').decode(bytes); }
   }
 
-  function parse(source) {
+  function parse(source, fixedDelimiter = '') {
     const text = String(source || '').replace(/^\ufeff/, '');
     const firstLine = text.slice(0, (text.search(/[\r\n]/) + 1 || text.length + 1) - 1);
-    const delimiter = firstLine.includes('\t') && !firstLine.includes(',') ? '\t'
-      : firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
+    const delimiter = fixedDelimiter || (firstLine.includes('\t') && !firstLine.includes(',') ? '\t'
+      : firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',');
     const rows = [];
     let row = [], cell = '', quoted = false, wasQuoted = false;
     const endCell = () => { row.push(cell); cell = ''; wasQuoted = false; };
@@ -94,11 +94,11 @@
 
   function exportTasks(tasks) {
     return stringify([
-      ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日'],
+      ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日', '完了の理由'],
       ...tasks.map(task => [task.title, task.description, task.status, task.priority, task.category, task.assignee,
         task.requester, task.dueDate, task.dueTime, (task.tags || []).join(', '),
         (task.checklist || []).map(item => `[${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),
-        toStamp(task.createdAt), toStamp(task.completedAt)])
+        toStamp(task.createdAt), toStamp(task.completedAt), task.completed ? task.completedReason || '対応済み' : ''])
     ]);
   }
   const exportSchedules = items => stringify([
@@ -188,6 +188,7 @@
     return candidates.length === 1 ? candidates[0] : '';
   }
   const MATCHERS = { status: matchStatus, category: matchCategory, assignee: matchAssignee, priority: matchPriority };
+  const matchValue = (field, value, board) => value ? MATCHERS[field](value, board) : '';
 
   function fallbackFor(field, board) {
     if (field === 'status') return board.statuses.find(status => status === '未着手')
@@ -304,6 +305,6 @@
 
   root.WorkBoardTaskCsv = Object.freeze({
     LIMITS, FIELDS, PRIORITIES, decode, parse, stringify, exportTasks, exportSchedules, exportMemos, exportKnowledge,
-    guessMapping, parseMoment, plan
+    guessMapping, parseMoment, matchValue, fallbackFor, duplicateKey, plan
   });
 })(globalThis);

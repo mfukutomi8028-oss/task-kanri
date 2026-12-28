@@ -57,7 +57,11 @@ async function boot(page, viewport = { width: 1366, height: 900 }, extraSchedule
   await expect(page.locator('#scheduleView')).toBeVisible();
   await expect(page.locator(`[data-schedule-id="${SOURCE_ID}"]`)).toBeVisible();
   // 起動直後の左メニューは、広い状態から縮む。途中で押すとポインターがメニューに乗り、開いたままになって先へ進めない。
-  await page.waitForFunction(() => !document.querySelector('.sidebar')?.getAnimations().length);
+  // 動きの有無だけでは、縮み始める前に通り過ぎることがあるため、実際に縮んだ幅まで見る。
+  if (viewport.width > 860) await expect.poll(() => page.evaluate(() => {
+    const sidebar = document.querySelector('.sidebar');
+    return [document.body.dataset.desktopSidebarState, sidebar.getAnimations().length, sidebar.getBoundingClientRect().right < 100].join();
+  })).toBe('collapsed,0,true');
 }
 
 async function openCopy(page) {

@@ -46,6 +46,11 @@
         .forEach(key => localStorage.removeItem(key));
     } catch { /* 保存領域が使えない端末には控えも無い。 */ }
   }
+  // 書きかけ（origin-drafts.js）は、ログインし直しても続けられるよう、ログアウトの操作をしたときだけ消す。
+  function clearDrafts() {
+    try { Object.keys(localStorage).filter(key => key.startsWith('work-board-draft:')).forEach(key => localStorage.removeItem(key)); }
+    catch { /* 同上 */ }
+  }
   function withTimeout(promise) {
     let timer = 0;
     const limit = new Promise((_, reject) => {
@@ -372,6 +377,7 @@
   async function leave() {
     await connection.sdk.auth.signOut(connection.auth);
     clearCachedBoardData();
+    clearDrafts();
     try { [USER_KEY, OWNER_KEY].forEach(key => localStorage.removeItem(key)); } catch { /* 同上 */ }
     location.reload();
   }

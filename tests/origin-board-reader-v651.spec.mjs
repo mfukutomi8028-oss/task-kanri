@@ -128,11 +128,11 @@ test('Origin comment navigation always aligns the composer from work and related
  });
  await move('originTaskWork');
  await move('originTaskComments');
- await expect(root.locator('#originCommentForm textarea[name="text"]')).toBeFocused();
+ await expect(root.locator('#originCommentText')).toBeFocused();
  const fromWork=await placement();
  await move('originTaskLinks');
  await move('originTaskComments');
- await expect(root.locator('#originCommentForm textarea[name="text"]')).toBeFocused();
+ await expect(root.locator('#originCommentText')).toBeFocused();
  const fromRelated=await placement();
  expect(Math.abs(fromRelated.top-fromWork.top)).toBeLessThanOrEqual(5);
  expect(fromRelated.formTop).toBeGreaterThanOrEqual(fromRelated.navBottom-2);

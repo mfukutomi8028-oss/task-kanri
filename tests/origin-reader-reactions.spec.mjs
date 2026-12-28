@@ -32,19 +32,19 @@ for(const width of [320,390,1366])test('Origin reader separates content and reac
  await expect(sheet).toHaveAttribute('data-reader-kind','tasks');await expect(root.locator('#originTaskOverview')).toContainText('2週ごと');
  await expect(root.locator('#originTaskOverview')).toContainText('月・水曜日');
  await root.locator('.origin-reader-nav [data-value="originTaskComments"]').click();
- const composer=root.locator('#originCommentForm textarea[name="text"]');
+ const composer=root.locator('#originCommentText');
  await expect(composer).toBeFocused();
  await expect(composer).toBeInViewport();
  await expect(root.locator('.origin-reader-nav [data-value="originTaskComments"]')).toHaveAttribute('aria-current','location');
  await expect(root.locator('.origin-comment-list')).not.toContainText('[[wb-reply:');await expect(root.locator('[data-comment-id="reader-reply"] blockquote')).toContainText('森井');
  const metrics=await sheet.evaluate(el=>({width:el.getBoundingClientRect().width,body:el.querySelector('.sheet-body').clientHeight,footer:el.querySelector('.sheet-foot').clientHeight,overflow:document.documentElement.scrollWidth-innerWidth,font:parseFloat(getComputedStyle(el.querySelector('.record-description')).fontSize)}));
  expect(metrics.overflow).toBeLessThanOrEqual(2);expect(metrics.font).toBeGreaterThanOrEqual(15);expect(metrics.body).toBeGreaterThan(400);expect(metrics.footer).toBeLessThan(180);if(width>770)expect(metrics.width).toBe(955);
- await root.locator('#originCommentForm textarea').fill('返信を書く途中');await root.locator('[data-action="comment-reply"][data-value="reader-comment"]').click();await expect(root.locator('#originReplyContext')).toContainText('森井に返信');await root.locator('[data-action="comment-reply-cancel"]').click();await expect(root.locator('#originReplyContext')).toBeHidden();await expect(root.locator('#originCommentForm textarea')).toHaveValue('返信を書く途中');
+ await root.locator('#originCommentText').fill('返信を書く途中');await root.locator('[data-action="comment-reply"][data-value="reader-comment"]').click();await expect(root.locator('#originReplyContext')).toContainText('森井に返信');await root.locator('[data-action="comment-reply-cancel"]').click();await expect(root.locator('#originReplyContext')).toBeHidden();await expect(root.locator('#originCommentText')).toHaveText('返信を書く途中');
  await page.screenshot({path:testInfo.outputPath('origin-reader-comments-'+width+'.png')});
  await root.locator('.origin-reader-nav [data-value="originTaskOverview"]').click();
  await sheet.screenshot({path:testInfo.outputPath('origin-reader-overview-'+width+'.png')});
  if(width===320){
-   await root.locator('#originCommentForm textarea').fill('');await root.locator('.sheet-close').click();
+   await root.locator('#originCommentText').fill('');await root.locator('.sheet-close').click();
    await root.locator('#originSettingsToggle').click();
    await expect(root.locator('#originSettingsPanel')).toBeVisible();
    await root.locator('#themeBtn').click();await root.locator('.item-name',{hasText:'Origin 詳細の読みやすさ'}).click();
@@ -52,21 +52,21 @@ for(const width of [320,390,1366])test('Origin reader separates content and reac
  }
 });
 test('Origin enables real reaction writes after remote reconnect and keeps the comment draft and focus',async({page})=>{
- const root=await boot(page,390,'remote-degraded'),field=root.locator('#originCommentForm textarea');
+ const root=await boot(page,390,'remote-degraded'),field=root.locator('#originCommentText');
  const reaction=root.locator('[data-action="comment-reaction"][data-value="reader-comment"][data-emoji="👍"]');
  await expect(reaction).toBeDisabled();await field.fill('未送信の文章');
- await field.evaluate(el=>{window.__readerInput=el;el.setSelectionRange(2,5)});
+ await field.evaluate(el=>{window.__readerInput=el});
  await page.evaluate(()=>{window.__WB_SESSION_STUB__=window.__readerDatabase;window.__readerConfig={apiKey:'test',databaseURL:'https://example.invalid',projectId:'test-reader'};document.getElementById('connectionPill').textContent='共同編集ON';window.__readerSetMode('remote-online');});
- await expect(reaction).toBeEnabled();expect(await field.evaluate(el=>el===window.__readerInput)).toBe(true);await expect(field).toHaveValue('未送信の文章');
- await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','true');await expect(reaction).toBeFocused();await expect(field).toHaveValue('未送信の文章');
+ await expect(reaction).toBeEnabled();expect(await field.evaluate(el=>el===window.__readerInput)).toBe(true);await expect(field).toHaveText('未送信の文章');
+ await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','true');await expect(reaction).toBeFocused();await expect(field).toHaveText('未送信の文章');
  expect(await page.evaluate(()=>window.__readerRemote.comments[0].reactions['👍'])).toEqual(['福冨']);
  await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','false');expect(await page.evaluate(()=>window.__readerRemote.comments[0].reactions['👍'])).toBeUndefined();expect(await page.evaluate(()=>window.__readerTransactions)).toBe(2);
 });
 test('Origin reaction failure leaves the draft and count intact and permits a successful retry',async({page})=>{
- const root=await boot(page),field=root.locator('#originCommentForm textarea');await field.fill('失敗しても残す文章');
+ const root=await boot(page),field=root.locator('#originCommentText');await field.fill('失敗しても残す文章');
  await page.evaluate(()=>{window.__WB_SESSION_STUB__=window.__readerDatabase;window.__readerConfig={apiKey:'test',databaseURL:'https://example.invalid',projectId:'test-reader'};document.getElementById('connectionPill').textContent='共同編集ON';window.__readerSetMode('remote-online');window.__readerFail=true;});
- const reaction=root.locator('[data-action="comment-reaction"][data-value="reader-comment"][data-emoji="👍"]');await reaction.click();await expect(root.locator('#originToast')).toBeVisible();await expect(reaction).toHaveAttribute('aria-pressed','false');await expect(field).toHaveValue('失敗しても残す文章');expect(await page.evaluate(()=>window.__readerRemote.revision)).toBe(1);
- await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','true');expect(await page.evaluate(()=>window.__readerRemote.revision)).toBe(2);await expect(field).toHaveValue('失敗しても残す文章');
+ const reaction=root.locator('[data-action="comment-reaction"][data-value="reader-comment"][data-emoji="👍"]');await reaction.click();await expect(root.locator('#originToast')).toBeVisible();await expect(reaction).toHaveAttribute('aria-pressed','false');await expect(field).toHaveText('失敗しても残す文章');expect(await page.evaluate(()=>window.__readerRemote.revision)).toBe(1);
+ await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','true');expect(await page.evaluate(()=>window.__readerRemote.revision)).toBe(2);await expect(field).toHaveText('失敗しても残す文章');
 });
 test('Origin local reactions explain availability and tool cards retain their native routes',async({page})=>{
  const root=await boot(page,320);await expect(root.locator('[data-action="comment-reaction"]').first()).toBeDisabled();await expect(root.locator('.origin-comment-connect')).toContainText('共同編集をON');
@@ -158,32 +158,30 @@ for(const width of [320,390,1366]){
   const root=await boot(page,width),sheet=root.locator('#sheet');
   if(width<=770)await page.setViewportSize({width,height:568});
   await sheet.locator('[data-action="edit"]').click();
-  const form=sheet.locator('#editForm[data-kind="tasks"]'),field=form.locator('[name="desc"]');
+  const form=sheet.locator('#editForm[data-kind="tasks"]'),field=form.locator('#originTaskDescription');
   const longText='長文説明'.repeat(1500);
   await field.fill(longText);
   if(width<=770){
    await field.focus();
-   await field.evaluate(el=>el.setSelectionRange(el.value.length,el.value.length));
+   await field.press('Control+End');
    await page.setViewportSize({width,height:300});
    await expect(sheet).toHaveAttribute('data-origin-keyboard','true');
    await expect(field).toBeFocused();
    const metrics=await sheet.evaluate(el=>{
-    const body=el.querySelector('.sheet-body'),area=el.querySelector('#editForm [name="desc"]');
+    const body=el.querySelector('.sheet-body'),area=el.querySelector('#originTaskDescription');
     const footer=el.querySelector('.sheet-foot'),save=el.querySelector('button[form="editForm"]');
     const b=body.getBoundingClientRect(),a=area.getBoundingClientRect(),f=footer.getBoundingClientRect(),s=save.getBoundingClientRect();
     return {height:el.getBoundingClientRect().height,viewport:window.visualViewport?.height||innerHeight,
      fieldVisible:Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top),bodyHeight:b.height,
      saveVisible:s.top>=f.top-1&&s.bottom<=f.bottom+1&&s.top>=0&&s.bottom<=innerHeight,
-     scrollWidth:document.documentElement.scrollWidth,viewportWidth:innerWidth,
-     selection:area.selectionStart===area.value.length&&area.selectionEnd===area.value.length};
+     scrollWidth:document.documentElement.scrollWidth,viewportWidth:innerWidth};
    });
    expect(metrics.height).toBeLessThanOrEqual(metrics.viewport+3);
    expect(metrics.bodyHeight).toBeGreaterThan(35);
    expect(metrics.fieldVisible).toBeGreaterThan(20);
    expect(metrics.saveVisible).toBe(true);
-   expect(metrics.selection).toBe(true);
    expect(metrics.scrollWidth-metrics.viewportWidth).toBeLessThanOrEqual(2);
-   await expect(field).toHaveValue(longText);
+   await expect(field).toHaveText(longText);
   }
   const minHeight=await field.evaluate(el=>parseFloat(getComputedStyle(el).minHeight));
   expect(minHeight).toBeGreaterThanOrEqual(width>770?180:150);

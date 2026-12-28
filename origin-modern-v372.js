@@ -382,10 +382,7 @@
 .origin-workflow-list li,.origin-workflow-add{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .origin-workflow-list li>.text-button,.origin-workflow-add>label{flex:1;min-width:0;overflow-wrap:anywhere}
 .origin-workflow-list li>.text-button{text-align:left}
-#originCommentForm{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px;padding:16px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
-#originCommentForm>.form-field:has(textarea),#originReplyContext,#originCommentForm>[role="alert"],#originCommentForm>button{grid-column:1/-1}
-#originCommentForm textarea{min-height:116px;resize:vertical;font-size:15px;line-height:1.8}
-#originCommentForm button{justify-self:start}
+#originCommentForm{margin-top:18px;padding:16px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
 #originReplyContext{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;padding:9px 11px;background:var(--accent-bg);border-radius:8px;color:var(--accent-dark);font-size:12px}
 #originReplyContext[hidden]{display:none}
 .origin-comment-more{margin:14px 0 0}.origin-comment-more>summary{padding:12px 0;font-size:12px;color:var(--accent-dark);cursor:pointer}
@@ -523,7 +520,7 @@ function syncSnapshot(){
    due:t.dueDate||'',dueTime:t.dueTime||'',startDate:starts[t.id]?.date||'',startRevision:starts[t.id]?.revision||0,completed:Boolean(t.completed),assignee:t.assignee===user?'自分':t.assignee,
    projectId:t.projectId||'',milestoneId:t.milestoneId||'',parentId:t.parentId||'',estimate:t.estimate||0,actual:t.actual||0,number:t.number||0,
    completedAt:Number(t.completedAt||0),updatedBy:t.updatedBy||'',changeSummary:t.changeSummary||'',changeLabel:t.changeLabel||'',
-   category:t.category,desc:t.description||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),
+   category:t.category,desc:t.description||'',descFormat:t.descriptionFormat||null,completedReason:t.completedReason||'',completedMemo:t.completedMemo||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),
    pinned:t.pinned,favorite:Boolean(t.favorite),recurrence:t.recurrence||'none',recurrenceRule:t.recurrenceRule||{},hasSeries:t.hasSeries,knowledgeId:t.knowledgeId||'',requester:t.requester||'',tags:t.tags||[],checklist:t.checklist||[],history:t.history||[]}));
  data.todos=snapshot.todos.map(t=>({id:t.id,title:t.text,due:'',done:t.completed,
    memo:t.memo||'',revision:t.revision,completedAt:Number(t.completedAt||0),updatedAt:Number(t.updatedAt||0)}));
@@ -536,46 +533,17 @@ function syncSnapshot(){
 }
 let busy=false;
 
-// The canonical bulk writer validates this same upper bound. Mirror it in
-// Origin so oversized selections are rejected before a destructive action.
-const ORIGIN_BULK_MAX_ITEMS=200;
-let originBulkReview=null;
-const originBulkReviewDialog=document.createElement('dialog');
-originBulkReviewDialog.id='originBulkReviewDialog';
-originBulkReviewDialog.className='origin-bulk-review-dialog';
-originBulkReviewDialog.setAttribute('aria-labelledby','originBulkReviewTitle');
-originBulkReviewDialog.setAttribute('aria-describedby','originBulkReviewDescription');
-originBulkReviewDialog.innerHTML=[
- '<header class="origin-bulk-review-head">',
- '<h2 id="originBulkReviewTitle">一括操作の確認</h2>',
- '<p id="originBulkReviewDescription">対象と実行内容を確認してください。戻ると選択内容は保持されます。</p>',
- '</header>',
- '<div class="origin-bulk-review-body">',
- '<dl class="origin-bulk-review-summary">',
- '<div><dt>対象</dt><dd id="originBulkReviewCount"></dd></div>',
- '<div><dt>実行する操作</dt><dd id="originBulkReviewTarget"></dd></div>',
- '</dl>',
- '<p class="origin-bulk-review-caption">対象タスク（すべて表示）</p>',
- '<ol class="origin-bulk-review-items" aria-label="今回更新するタスク"></ol>',
- '</div>',
- '<footer class="origin-bulk-review-footer">',
- '<button type="button" id="originBulkReviewCancel" data-origin-bulk-review="cancel">一覧に戻る</button>',
- '<button type="button" id="originBulkReviewConfirm" data-origin-bulk-review="confirm">確認して実行</button>',
- '</footer>'
-].join('');
-mount.appendChild(originBulkReviewDialog);
-function closeOriginBulkReview(restoreFocus=true){
- const review=originBulkReview;
- originBulkReview=null;
- if(originBulkReviewDialog.open)originBulkReviewDialog.close();
- if(restoreFocus){
-  const selector=review?.action==='complete'?'bulk-done':'bulk-status-apply';
-  const trigger=$('#workspace [data-action="'+selector+'"]')||$('#originTaskSelectShown');
-  trigger?.focus({preventScroll:true});
- }
-}
+// 一度に選べる件数は、保存側の上限と同じにする。
+const ORIGIN_BULK_MAX_ITEMS=window.WorkBoardOriginBulkEdit.LIMIT;
+const originBulkEdit=window.WorkBoardOriginBulkEdit.create({
+ mount,esc,notify,getSnapshot:()=>snapshot,getStart:id=>data.tasks.find(task=>task.id===id)?.startDate||'',
+ send:(command,label)=>send(command,label),isBusy:()=>busy,dateControl:originDateControl,attachDates:attachOriginDateControls,
+ onChanged(ids){if(panelOpen&&panelMode==='detail'&&panelKind==='tasks'&&ids.includes(panelId))refreshDetailAfterStatusWrite('tasks',panelId,'');}
+});
 function openOriginBulkReview(action,target=''){
- if(busy||view!=='tasks'||originBulkReviewDialog.open)return;
+ if(busy||originBulkEdit.isOpen())return;
+ if(view==='project')return originBulkEdit.open({action,target,ids:originProjects.selection(),onSaved:()=>{originProjects.clearSelection()},onClosed:()=>{$('#workspace [data-action="bulk-'+(action==='complete'?'done':'edit')+'"]')?.focus({preventScroll:true})}});
+ if(view!=='tasks')return;
  if(action==='status'&&(target==='完了'||!snapshot.statuses.includes(target))){
   notify('変更先の状態を選択してください。');return;
  }
@@ -588,79 +556,22 @@ function openOriginBulkReview(action,target=''){
  if(ids.length!==selectedBulk.size){
   notify('選択内容が変わりました。画面のタスクを確認して選び直してください。');return;
  }
- if(!ids.length){notify('タスクを選択してください。');return;}
- if(ids.length>ORIGIN_BULK_MAX_ITEMS){
-  notify('一括操作は200件までです。表示条件を絞ってください。');return;
- }
- const byId=new Map(snapshot.tasks.map(task=>[task.id,task]));
- const chosen=ids.map(id=>byId.get(id));
- if(chosen.some(task=>!task)){
-  notify('選択したタスクが更新されています。選び直してください。');return;
- }
- if(action==='status'&&chosen.every(task=>task.status===target)){
-  notify('選択したタスクはすべて「'+target+'」です。');return;
- }
- originBulkReview={
-  action,target,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser,
-  items:chosen.map(task=>({id:task.id,revision:task.revision}))
- };
- originBulkReviewDialog.querySelector('#originBulkReviewCount').textContent=chosen.length+'件';
- originBulkReviewDialog.querySelector('#originBulkReviewTarget').textContent=
-  action==='complete'?'タスクを完了にする':'状態を「'+target+'」へ変更';
- originBulkReviewDialog.querySelector('.origin-bulk-review-items').innerHTML=chosen.map(task=>
-  '<li><strong>'+esc(task.title)+'</strong><span>現在：'+esc(task.status||'未設定')+
-  (task.due?' ／ 期限：'+esc(task.due):'')+'</span></li>').join('');
- originBulkReviewDialog.showModal();
- originBulkReviewDialog.querySelector('#originBulkReviewCancel')?.focus({preventScroll:true});
+ const button={complete:'bulk-done',status:'bulk-status-apply',edit:'bulk-edit'}[action];
+ originBulkEdit.open({action,target,ids,beforeSave:captureOriginTaskBulkReturn,
+  onSaved(returnAnchor){
+   selectedBulk.clear();
+   if(action==='status')bulkStatusTarget='';
+   render();
+   if(returnAnchor&&!originReturnCard('tasks',returnAnchor.id))
+    revealOriginReturnCard('tasks',returnAnchor.id);
+   restoreOriginTaskRowAction(returnAnchor);
+  },
+  onClosed(_,reason){
+   if(reason==='changed'){syncSnapshot();render()}
+   ($('#workspace [data-action="'+button+'"]')||$('#originTaskSelectShown'))?.focus({preventScroll:true});
+  }
+ });
 }
-async function confirmOriginBulkReview(){
- const review=originBulkReview;
- if(!review||!originBulkReviewDialog.open||busy)return;
- const latest=bridge.readSnapshot(),latestById=new Map(latest.tasks.map(task=>[task.id,task]));
- const sameSelection=selectedBulk.size===review.items.length&&review.items.every(item=>selectedBulk.has(item.id));
- const unchanged=review.items.length<=ORIGIN_BULK_MAX_ITEMS
-  &&latest.roomId===review.ownerRoom&&latest.currentUser===review.ownerUser
-  &&review.items.every(item=>latestById.get(item.id)?.revision===item.revision)
-  &&(review.action==='complete'||latest.statuses.includes(review.target));
- if(!sameSelection||!unchanged){
-  closeOriginBulkReview(false);
-  syncSnapshot();render();
-  notify('対象タスクが更新されています。内容を再確認してから一括操作をやり直してください。');
-  $('#workspace [data-action="bulk-status-apply"]')?.focus({preventScroll:true});
-  return;
- }
- const items=review.items,returnAnchor=captureOriginTaskBulkReturn(items);
- closeOriginBulkReview(false);
- const complete=review.action==='complete';
- const command=complete?{type:'task.bulk.complete',items,
-   ownerRoom:review.ownerRoom,ownerUser:review.ownerUser}
-  :{type:'task.bulk.update',action:'status',target:review.target,items,
-    ownerRoom:review.ownerRoom,ownerUser:review.ownerUser};
- const label=complete?items.length+'件のタスクを完了しました':
-  items.length+'件のタスクの状態を「'+review.target+'」に変更しました';
- const ok=await send(command,label);
- if(!ok){
-  $('#workspace [data-action="'+(complete?'bulk-done':'bulk-status-apply')+'"]')?.focus({preventScroll:true});
-  return;
- }
- selectedBulk.clear();
- if(!complete)bulkStatusTarget='';
- render();
- if(returnAnchor&&!originReturnCard('tasks',returnAnchor.id))
-  revealOriginReturnCard('tasks',returnAnchor.id);
- restoreOriginTaskRowAction(returnAnchor);
-}
-originBulkReviewDialog.addEventListener('cancel',event=>{
- event.preventDefault();closeOriginBulkReview();
-});
-originBulkReviewDialog.addEventListener('click',event=>{
- if(event.target===originBulkReviewDialog){closeOriginBulkReview();return;}
- const control=event.target.closest?.('[data-origin-bulk-review]');
- if(!control)return;
- event.preventDefault();event.stopPropagation();
- if(control.dataset.originBulkReview==='cancel')closeOriginBulkReview();
- else if(control.dataset.originBulkReview==='confirm')void confirmOriginBulkReview();
-});
 
 // Task-list writes use the canonical bridge; this state is presentation-only.
 // Keep failed selections/targets available so users can decide whether to retry.
@@ -674,6 +585,7 @@ const originTaskListWriteControls=[
  '.bulkbar [data-action="bulk-done"]',
  '.bulkbar [data-action="bulk-clear"]',
  '.bulkbar [data-action="bulk-status-apply"]',
+ '.bulkbar [data-action="bulk-edit"]',
  '.bulkbar #originBulkStatus'
 ].join(',');
 function syncOriginTaskListWriteFeedback(){
@@ -708,8 +620,8 @@ function setOriginTaskListWriteFeedback(state,message=''){
 }
 function originTaskListWriteError(command,conflict=false){
  if(conflict)return 'ほかの端末でタスクが更新されています。内容を確認してから再操作してください。';
- if(command.type==='task.bulk.update')
-  return '保存できませんでした。選択と変更先は保持されています。接続状況を確認して、もう一度「状態を変更」を押してください。';
+ if(command.type==='task.plan')
+  return '保存できませんでした。どのタスクも変わっていません。接続状況を確認して、もう一度操作してください。';
  if(command.type==='task.bulk.complete')
   return '完了を保存できませんでした。選択は保持されています。接続状況を確認して、もう一度「まとめて完了」を押してください。';
  return '保存できませんでした。タスクは変更前の状態です。接続状況を確認してもう一度操作してください。';
@@ -786,7 +698,10 @@ async function send(command,label,{close=false,returnToTask=false}={}){
  if(busy)return false;
  const completing=command.type==='task.complete'||command.type==='task.bulk.complete'
    ||(command.type==='task.update'&&command.status==='完了')
-   ||(command.type==='task.bulk.update'&&command.action==='status'&&command.target==='完了');
+   ||(command.type==='task.status'&&command.status==='完了')
+   ||command.changes?.status==='完了';
+ // 完了のお知らせで「元に戻す」を使えるよう、変える前の内容を控える。
+ const beforeDone=completing?(command.items?.map(item=>item.id)||[command.id]).map(id=>snapshot.tasks.find(task=>task.id===id)).filter(task=>task&&!task.completed):[];
  if(completing){
    const ids=command.items?.map(item=>item.id)||[command.id];
    const guard=window.WorkBoardCompletionGuardV149;
@@ -795,12 +710,12 @@ async function send(command,label,{close=false,returnToTask=false}={}){
    }
  }
  const taskListWrite=view==='tasks'&&!panelOpen
-  &&['task.status','task.complete','task.reopen','task.bulk.update','task.bulk.complete'].includes(command.type);
+  &&['task.status','task.complete','task.reopen','task.plan','task.bulk.complete'].includes(command.type);
  busy=true;
  if(taskListWrite){
   const count=command.items?.length||1;
   const text=command.type==='task.bulk.complete'?count+'件の完了を保存中…':
-    command.type==='task.bulk.update'?count+'件の状態を保存中…':'タスクを保存中…';
+    command.type==='task.plan'?count+'件の変更を保存中…':'タスクを保存中…';
   setOriginTaskListWriteFeedback('saving',text+' ほかの更新操作は完了後に行えます。');
  }
  const savingPanel=Boolean((close||returnToTask)&&panelOpen&&panelMode==='edit');
@@ -821,7 +736,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
  const dispatched=linkType&&typeof originMessagingEntry?.reserveRecordIds==='function'
    ?{...command,reserveRecordIds:count=>originMessagingEntry.reserveRecordIds({roomId:snapshot.roomId,type:linkType,count})}:command;
  try{
-   const result=command.type.startsWith('comment.')
+   const result=command.type==='comment.reaction'
      ?await window.WorkBoardOriginCommentBridge?.dispatch(command):command.type.startsWith('memo.')
      ? await memoBridge?.dispatch?.(command) : await bridge.dispatch(dispatched);
    if(result?.ok){
@@ -877,7 +792,9 @@ async function send(command,label,{close=false,returnToTask=false}={}){
        }else restorePanelReturnPosition(returning.kind,returning.id);
      }
      if(returnToMessaging)void originMessagingEntry?.resume();
-     notify(linkNotice||label);return true;
+     notify(linkNotice||label);
+     if(beforeDone.length)originBulkEdit.completed(beforeDone);
+     return true;
    }
    if(result?.error==='cancelled'||result?.pending){
      if(taskListWrite&&result?.pending)
@@ -1196,6 +1113,7 @@ function renderOriginTaskViewKeepingAnchor(change,{filterChange=false}={}){
 function render(){
  // 棒やカードを動かしている間は描き直さない。終わった時点で最新の内容にする。
  if((view==='project'||originTaskGanttOpen())&&originProjects.isHeld())return;
+ if(view==='tools'&&originTool==='transfer'&&originWorkTools.isHeld())return;
  // The personal sticky editor owns its own selected-user snapshots. Do not
  // recreate its live input when tasks, schedules or shared memos synchronize.
  if(view==='notes'&&originStickyMemoModeV659==='personal'&&originStickyControllerV659&&$('#originStickyMountV659')){
@@ -1220,6 +1138,7 @@ function render(){
  window.WorkBoardReminderCenter?.hold('intake',view==='intake');
  if(['project','start'].includes(view))attachOriginDateControls($('#workspace'));
  if(view==='project'||originTaskGanttOpen())originProjects.afterRender();
+ if(view==='tools')originWorkTools.afterRender();
  if(view==='notes'){
    // Desktop selection is in the header. Touch selection shares the heading.
    const heading=$('#workspace .page-heading');
@@ -1563,11 +1482,11 @@ function renderTasks(){
  </div></div>
  </div>
  <div id="originTaskWriteFeedback" class="origin-task-write-feedback" role="status" aria-live="polite" hidden><span class="origin-task-write-message"></span><button type="button" data-action="task-write-dismiss" hidden>閉じる</button></div>
- ${selectedBulk.size?`<div class="bulkbar" role="group" aria-label="タスクの一括操作"><span class="origin-bulk-count" role="status" aria-live="polite" aria-atomic="true">${icon('check',16)} ${selectedBulk.size}件選択中</span> <div class="spacer"></div><div class="origin-bulk-status-controls"><label for="originBulkStatus">状態 <select id="originBulkStatus" aria-label="選択タスクの変更先の状態"><option value="">変更先を選択</option>${snapshot.statuses.filter(status=>status!=='完了').map(status=>`<option value="${esc(status)}" ${bulkStatusTarget===status?'selected':''}>${esc(status)}</option>`).join('')}</select></label><button type="button" data-action="bulk-status-apply" ${bulkStatusTarget?'':'disabled'}>状態を変更</button></div><button data-action="bulk-done">まとめて完了</button><button data-action="bulk-clear">選択解除</button></div>`:''}
+ ${selectedBulk.size?`<div class="bulkbar" role="group" aria-label="タスクの一括操作"><span class="origin-bulk-count" role="status" aria-live="polite" aria-atomic="true">${icon('check',16)} ${selectedBulk.size}件選択中</span> <div class="spacer"></div><div class="origin-bulk-status-controls"><label for="originBulkStatus">状態 <select id="originBulkStatus" aria-label="選択タスクの変更先の状態"><option value="">変更先を選択</option>${snapshot.statuses.filter(status=>status!=='完了').map(status=>`<option value="${esc(status)}" ${bulkStatusTarget===status?'selected':''}>${esc(status)}</option>`).join('')}</select></label><button type="button" data-action="bulk-status-apply" ${bulkStatusTarget?'':'disabled'}>状態を変更</button></div><button type="button" data-action="bulk-edit">担当・期限などを変更</button><button data-action="bulk-done">まとめて完了</button><button data-action="bulk-clear">選択解除</button></div>`:''}
  ${boardLaneNavigation}
  ${gantt&&visible.length?`<section class="origin-task-collection origin-task-layout-timeline">${originProjects.taskGantt.markup(visible)}</section>`
  :`<section class="surface work-collection origin-task-collection origin-task-layout-${taskLayoutMode} ${taskDensity==='compact'?'origin-tasks-compact':''}" ${taskLayoutMode==='board'?'data-origin-scroll-key="task-board"':''}>${groupList||originTaskEmptyState()}</section>`}
- ${gantt?'':'<p class="quiet-small origin-task-tip">件名から詳細を確認できます。チェックして選ぶと、状態変更や完了をまとめて操作できます。</p>'}`;
+ ${gantt?'':'<p class="quiet-small origin-task-tip">件名から詳細を確認できます。チェックして選ぶと、状態・担当・期限の変更や完了をまとめて操作できます。</p>'}`;
 }
 // Clear Origin-only view state; keep canonical tasks and the user's active view intact.
 function resetOriginTaskFilters(mode='active'){
@@ -2491,6 +2410,15 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,showProject:originProjects.show,
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start'
 });
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css));
+const originPeople=window.WorkBoardOriginPeoplePicker.create({esc,getSnapshot:()=>snapshot});
+const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
+originDrafts.purge();
+const originComments=window.WorkBoardOriginComments.create({
+ mount,esc,notify,getSnapshot:()=>snapshot,findTask:id=>findItem('tasks',id),
+ send:(command,label)=>send(command,label),isBusy:()=>busy,confirm:message=>window.confirm(message),
+ people:originPeople,drafts:originDrafts,dateControl:originDateControl,attachDates:attachOriginDateControls
+});
 function renderSideProjects(){
  const box=$('#sideProjects'),markup=originProjects.sideMarkup(view);
  if(box.dataset.markup===markup)return;
@@ -2516,7 +2444,7 @@ const originManagementDrafts=Object.create(null);
 function renderOriginTools(){
  const workflow=window.WorkBoardWorkflowV152,q=originToolQuery.trim().toLocaleLowerCase();
  const match=values=>!q||values.join(' ').toLocaleLowerCase().includes(q);
- const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','期間ごとの実績と報告文','tasks'],['transfer','取り込み・書き出し','CSVで移行・保存','arrow'],['settings','管理','分類・状態・利用者','filter']];
+ const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','期間ごとの実績と報告文','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
  let body='';
  if(originTool==='templates')body=`<div class="section-head"><h2>タスクテンプレート</h2><button type="button" class="primary-button" data-action="template-new">テンプレートを追加</button></div><div class="origin-tool-list">${data.templates.filter(t=>match([t.name,t.title,t.description])).map(t=>`<button type="button" class="origin-tool-row" data-action="template-edit" data-id="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${esc(t.title)} · ${esc(t.category)}</small></span>${icon('edit',16)}</button>`).join('')}</div>`;
  if(originTool==='knowledge'){
@@ -2577,6 +2505,7 @@ function applyOriginTemplate(){
  for(const [field,key] of [['title','title'],['priority','priority'],['category','category'],['tags','tags'],['desc','description']]){
    const control=form.elements[field];if(control.tagName!=='SELECT'||Array.from(control.options).some(x=>x.value===template[key]))control.value=template[key]||'';
  }
+ form.elements.desc.dispatchEvent(new Event('input',{bubbles:true}));
  $('#originTaskChecks').innerHTML=String(template.checklist||'').split('\n').filter(x=>x.trim()).map(text=>taskCheckRow({text,done:false})).join('');
  updateOriginDraftState();form.elements.title.focus();
 }
@@ -2678,80 +2607,25 @@ async function writeOriginWorkflow(button,picked=''){
  }catch(errorObject){error.hidden=false;error.textContent='保存に失敗しました。入力内容は保持しています。';}
  finally{busy=false;root.inert=false}
 }
-function originCommentsFor(t){
- if(window.WorkBoardOriginCommentBridge?.readComments)return window.WorkBoardOriginCommentBridge.readComments(t.id).slice().reverse();
- const source=window.WorkBoardOriginCommentBridge?.readTask(t.id)||bridge.readCommentTask?.(t.id);
- return (Array.isArray(source?.comments)?source.comments:Object.values(source?.comments||{})).slice().reverse();
-}
-function originTaskComments(t){
- const comments=originCommentsFor(t);
- const commentRevision=window.WorkBoardOriginCommentBridge?.readTask(t.id)?.revision??t.revision;
- const reactions=window.WorkBoardOriginCommentBridge?.reactions||[];
- const entries=rows=>rows.map(c=>{const parent=comments.find(x=>x.id===c.replyTo);return `<li data-comment-id="${esc(c.id)}"><div class="record-meta"><span class="origin-comment-avatar" aria-hidden="true">${esc(Array.from(c.author||'?')[0])}</span><strong>${esc(c.author)}</strong><span class="tag">${esc(c.type||'作業メモ')}</span><time>${c.createdAt?esc(new Date(c.createdAt).toLocaleString('ja-JP')):''}</time></div>${c.replyTo?`<blockquote>${esc(parent?.author||'以前のコメント')}への返信：${esc(String(parent?.text||'').slice(0,80))}</blockquote>`:''}<p class="record-description">${esc(c.text||'')}</p><div class="origin-comment-actions"><button type="button" class="secondary-button" data-action="comment-reply" data-value="${esc(c.id)}">返信</button>${reactions.map(({emoji,label})=>{const users=Object.values(c.reactions?.[emoji]||{}),pressed=users.includes(snapshot.currentUser);return `<button type="button" class="secondary-button" data-action="comment-reaction" data-value="${esc(c.id)}" data-emoji="${emoji}" aria-label="${esc(label)}" aria-pressed="${pressed}" ${snapshot.connectionMode!=='remote-online'?'disabled title="共同編集接続時に利用できます"':''}>${emoji}${users.length?'<small>'+users.length+'</small>':''}</button>`}).join('')}</div></li>`}).join('');
- return `<section class="origin-task-section origin-comments" id="originTaskComments"><h3>対応履歴・コメント <small>${comments.length}件</small></h3>
- <p class="origin-comment-connect" role="status" ${snapshot.connectionMode==='remote-online'?'hidden':''}>${snapshot.connectionMode==='local-only'?'リアクションは共同編集をONにすると使えます。':'接続を確認しています。リアクションは接続が戻ると使えます。'}</p>
-<form id="originCommentForm" data-id="${esc(t.id)}" data-revision="${commentRevision}" data-owner-room="${esc(snapshot.roomId)}" data-owner-user="${esc(snapshot.currentUser)}">
- <label class="form-field">種類<select name="commentType">${['作業メモ','業者回答','確認依頼','申し送り'].map(x=>`<option>${x}</option>`).join('')}</select></label>
- <input type="hidden" name="replyTo"/><p id="originReplyContext" class="quiet-small" hidden></p><label class="form-field">メンション<select name="mention" data-origin-mention><option value="">通知する利用者を選択</option>${(snapshot.users||[]).filter(x=>x!==snapshot.currentUser).map(x=>`<option>${esc(x)}</option>`).join('')}</select></label><label class="form-field">コメント<textarea name="text" required maxlength="6000" placeholder="対応状況や申し送りを入力"></textarea></label>
- <p class="origin-schedule-error" role="alert" hidden></p><button class="secondary-button" type="submit">コメントを送信</button></form>
- <div class="origin-comment-history"><h4>投稿履歴 <small>${comments.length}件</small></h4>
- ${comments.length?`<ol class="origin-comment-list">${entries(comments.slice(0,5))}</ol>${comments.length>5?`<details class="origin-comment-more"><summary>以前のコメント ${comments.length-5}件</summary><ol class="origin-comment-list">${entries(comments.slice(5))}</ol></details>`:''}`:'<p class="origin-detail-empty">コメントはまだありません。</p>'}
- </div></section>`;
-}
-function setOriginReplyContext(form,replyTo){
- if(!form)return;
- form.elements.replyTo.value=replyTo||'';
- const hint=form.querySelector('#originReplyContext');hint.hidden=!replyTo;
- if(!replyTo){hint.replaceChildren();return;}
- const parent=originCommentsFor({id:form.dataset.id}).find(x=>x.id===replyTo);
- hint.innerHTML=`<span>${esc(parent?.author||'選択したコメント')}に返信</span><button type="button" class="text-button" data-action="comment-reply-cancel">返信をやめる</button>`;
-}
-function refreshOriginComments(){
- const form=$('#originCommentForm'),task=form&&findItem('tasks',form.dataset.id);if(!form||!task)return;
- const current=mount.activeElement,section=form.closest('.origin-comments');
- const anchor=current&&section.contains(current)?{action:current.dataset.action,comment:current.dataset.value,emoji:current.dataset.emoji,name:current.name,top:current.getBoundingClientRect().top,start:current.selectionStart,end:current.selectionEnd}:null;
- const expanded=Boolean(section.querySelector('.origin-comment-more')?.open);
- const draft={text:form.elements.text.value,commentType:form.elements.commentType.value,replyTo:form.elements.replyTo.value};
- const root=document.createElement('div');root.innerHTML=originTaskComments(task);
- section.replaceWith(root.firstElementChild);
- const next=$('#originCommentForm');for(const [name,value]of Object.entries(draft))next.elements[name].value=value;
- setOriginReplyContext(next,draft.replyTo);
- const more=$('#originTaskComments .origin-comment-more');if(more)more.open=expanded;
- const count=$('.origin-reader-nav [data-value="originTaskComments"] small');if(count)count.textContent=String(originCommentsFor(task).length);
- if(anchor){
-   const candidates=[...$('#originTaskComments').querySelectorAll('button,input,select,textarea')];
-   const target=candidates.find(el=>anchor.action?el.dataset.action===anchor.action&&el.dataset.value===anchor.comment&&el.dataset.emoji===anchor.emoji:anchor.name&&el.name===anchor.name);
-   if(target){target.focus({preventScroll:true});if(anchor.start!=null)try{target.setSelectionRange(anchor.start,anchor.end)}catch{};const body=$('#sheet .sheet-body');if(body)body.scrollTop+=target.getBoundingClientRect().top-anchor.top;}
- }
-}
-// Connection transitions update controls in place, without replacing IME or drafts.
+// 接続や他端末の更新は、書いている途中の欄を作り直さずに反映する。
 function syncOriginSharedControls(){
  if(!panelOpen||panelMode!=='detail'||panelKind!=='tasks')return;
  const online=snapshot.connectionMode==='remote-online';
- // Follow fresh revisions before typing; an existing draft keeps its conflict base.
- const composer=$('#originCommentForm'),current=findItem('tasks',panelId);
- if(composer&&current&&!composer.elements.text.value.trim())composer.dataset.revision=String(current.revision);
  $('#sheet').querySelectorAll('[data-action="comment-reaction"],[data-action="duplicate-merge"]').forEach(button=>{button.disabled=!online;});
- const status=$('#originTaskComments .origin-comment-connect');if(status){status.hidden=online;status.textContent=snapshot.connectionMode==='local-only'?'リアクションは共同編集をONにすると使えます。':'接続を確認しています。リアクションは接続が戻ると使えます。';}
+ originComments.sync(panelId);
 }
 async function submitOriginComment(form){
- if(busy||!form.reportValidity())return;
- const fd=new FormData(form),text=String(fd.get('text')||'').trim();if(!text)return;
- form.inert=true;
- const replyTo=String(fd.get('replyTo')||'');
- const ok=await send({type:replyTo?'comment.reply':'task.comment',commentId:replyTo,id:form.dataset.id,revision:Number(form.dataset.revision),ownerRoom:form.dataset.ownerRoom,ownerUser:form.dataset.ownerUser,text,commentType:String(fd.get('commentType'))},'コメントを追加しました');
- if(!form.isConnected)return;
- form.inert=false;
- if(ok){
-   const scroll=$('#sheet .sheet-body')?.scrollTop||0;
-   const container=document.createElement('div');
-   container.innerHTML=originTaskComments(findItem('tasks',form.dataset.id));
-   form.closest('.origin-comments').replaceWith(container.firstElementChild);
-   $('#originCommentForm [name="text"]')?.focus({preventScroll:true});
-   const body=$('#sheet .sheet-body');if(body)body.scrollTop=scroll;
- }else{
-   const error=form.querySelector('[role="alert"]');error.hidden=false;error.textContent='追加できませんでした。入力は保持しています。他端末で更新された場合は、入力をコピーして詳細を開き直してください。';
+ const id=form.dataset.id,result=await originComments.submit(form);
+ // 状態や期限も変えたときは、詳細の上の部分も新しい内容にする。
+ if(result==='changed'&&panelOpen&&panelMode==='detail'&&panelId===id){
+  refreshDetailAfterStatusWrite('tasks',id,'');
+  originComments.focus();
  }
+}
+async function changeOriginDoneReason(select){
+ const id=select.dataset.id,previous=findItem('tasks',id)?.completedReason||window.WorkBoardOriginBulkEdit.REASONS[0];
+ originBulkEdit.hide();
+ if(!await originBulkEdit.saveReason([id],select.value)&&select.isConnected)select.value=previous;
 }
 function originRecurrenceSummary(t){
  const r=t.recurrenceRule||{},labels={daily:'日ごと',weekly:'週ごと',monthlyDay:'か月ごと',monthlyNth:'か月ごと',monthEnd:'か月ごとの月末',lastWeekday:'か月ごとの最終平日',yearly:'年ごと'};
@@ -2783,7 +2657,7 @@ function taskPanel(t){
  </div></div>`;
  const formatHistory=events=>events.map(x=>`<li>${esc(x.text)}<small>${esc(x.author)} · ${x.createdAt?esc(new Date(x.createdAt).toLocaleString('ja-JP')):''}</small></li>`).join('');
  const due=t.due?dateLabel(t.due)+(t.dueTime?' '+t.dueTime:''):'期限なし';
- const count=history.length,commentCount=originCommentsFor(t).length;
+ const count=history.length,commentCount=originComments.count(t.id);
  return `<div class="origin-task-detail">
  <nav class="origin-reader-nav" aria-label="タスク詳細の目次"><button type="button" data-action="detail-jump" data-value="originTaskOverview" aria-current="location">概要</button>${t.desc||items.length?'<button type="button" data-action="detail-jump" data-value="originTaskWork">作業内容</button>':''}<button type="button" data-action="detail-jump" data-value="originTaskComments">コメント<small>${commentCount}</small></button><button type="button" data-action="detail-jump" data-value="originTaskLinks">関連予定</button>${window.WorkBoardWorkflowV152?'<button type="button" data-action="detail-jump" data-value="originWorkflow">前提・設定</button>':''}</nav>
  <div class="record-meta">${originProjects.number(t)}${badge(t)}<span class="tag">${esc(t.priority||'中')}優先</span><span class="tag">${esc(t.category||'分類なし')}</span></div>
@@ -2791,14 +2665,14 @@ function taskPanel(t){
  <dl class="detail-list origin-task-facts"><div class="origin-detail-main-fact ${t.due&&!t.completed&&t.due<base?'is-overdue':t.due?'':'is-undated'}"><dt>期限日・時刻</dt><dd>${esc(due)}</dd></div>
  <div><dt>担当者</dt><dd>${esc(t.assignee||'未設定')}</dd></div>
  <div><dt>依頼者</dt><dd>${esc(t.requester||'未設定')}</dd></div>
- <div><dt>状態</dt><dd>${esc(t.status||'未設定')}</dd></div>${t.startDate?`<div><dt>開始日・予約</dt><dd>${esc(dateLabel(t.startDate))}</dd></div>`:''}${t.recurrence&&t.recurrence!=='none'?`<div class="origin-recurrence-fact"><dt>繰り返し</dt><dd>${esc(originRecurrenceSummary(t))}</dd></div>`:''}${originProjects.detailFacts(t)}</dl>
+ <div><dt>状態</dt><dd>${esc(t.status||'未設定')}</dd></div>${t.completed?`<div><dt>完了の理由</dt><dd>${snapshot.canEdit?`<select class="origin-done-reason" data-action="task-reason" data-id="${esc(t.id)}" aria-label="完了の理由">${window.WorkBoardOriginBulkEdit.REASONS.map((reason,index)=>`<option ${reason===t.completedReason||(!t.completedReason&&!index)?'selected':''}>${esc(reason)}</option>`).join('')}</select>`:esc(t.completedReason||window.WorkBoardOriginBulkEdit.REASONS[0])}</dd></div>${t.completedMemo?`<div><dt>完了メモ</dt><dd>${esc(t.completedMemo)}</dd></div>`:''}`:''}${t.startDate?`<div><dt>開始日・予約</dt><dd>${esc(dateLabel(t.startDate))}</dd></div>`:''}${t.recurrence&&t.recurrence!=='none'?`<div class="origin-recurrence-fact"><dt>繰り返し</dt><dd>${esc(originRecurrenceSummary(t))}</dd></div>`:''}${originProjects.detailFacts(t)}</dl>
  ${items.length?`<div class="origin-task-check-progress"><div class="origin-progress-head"><strong>作業項目の進捗</strong><b>${pct}%</b></div><div class="origin-progress"><i style="width:${pct}%"></i></div><small>${done} / ${items.length} 完了</small></div>`:''}
  </section></aside><div class="origin-task-detail-main">
- ${t.desc?`<section class="origin-task-section origin-detail-section" id="originTaskWork"><h3>説明</h3><p class="record-description">${esc(t.desc)}</p></section>`:''}
+ ${t.desc?`<section class="origin-task-section origin-detail-section" id="originTaskWork"><h3>説明</h3><div class="record-description rich-text">${window.WorkBoardRichText.markup(t.desc,t.descFormat)}</div></section>`:''}
  ${items.length?`<section class="origin-task-section" ${!t.desc?'id="originTaskWork"':''}><h3>作業項目 <small>${done}/${items.length}</small></h3>${items.map((x,i)=>`<label class="origin-task-check"><input data-action="task-check" data-id="${esc(t.id)}" data-index="${i}" data-revision="${t.revision}" type="checkbox" ${x.done?'checked':''}/><span class="${x.done?'is-done':''}">${esc(x.text)}</span></label>`).join('')}</section>`:''}
  ${t.tags?.length?`<section class="origin-task-section"><h3>タグ</h3><div class="record-meta">${t.tags.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></section>`:''}
  ${originProjects.detailChildren(t)}
- ${originTaskComments(t)}
+ ${originComments.markup(t)}
  <section class="origin-task-section origin-task-related-section" id="originTaskLinks">
  <div class="origin-task-related-head"><h3>関連する予定 <small>${related.length}件</small></h3>
  <button type="button" class="secondary-button origin-task-schedule-add" data-action="task-schedule-new" data-id="${esc(t.id)}" aria-label="このタスクに関連する予定を作成">${icon('plus',14)} 予定を作成</button></div>
@@ -3299,7 +3173,7 @@ function panelShow(kind,id,edit=false,seed={}){
  panelOpen=true;panelMode=edit?'edit':'detail';panelKind=kind;panelId=id||'';
  const freshObj=obj||{},v={...freshObj,...seed};
  if(edit){
- const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><span>01 / CONTENT</span><h3>仕事の内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label><label class="form-field full">説明<textarea name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項">${esc(v.desc||'')}</textarea></label></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><span>02 / PLAN</span><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status">${snapshot.statuses.map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><span>03 / PROJECT</span><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><span>04 / OPTIONS</span><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div><button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
+ const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><span>01 / CONTENT</span><h3>仕事の内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label><div class="form-field full"><label for="originTaskDescription">説明</label><textarea id="originTaskDescription" name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項"></textarea></div></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><span>02 / PLAN</span><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status">${snapshot.statuses.map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><span>03 / PROJECT</span><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><span>04 / OPTIONS</span><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div><button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}${originPeople.markup()}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
  kind==='templates'?originTemplateEditor(v):kind==='knowledge'?originKnowledgeEditor(v):
  kind==='todos'?`<div class="origin-todo-edit-fields"><label class="form-field">やること <span class="help">必須</span><input name="title" value="${esc(v.title||'')}" maxlength="${snapshot.todoTitleMaxLength}" required placeholder="何をしますか？"/></label><label class="form-field origin-todo-status-field"><span>状態</span><select name="done"><option value="false" ${!v.done?'selected':''}>未完了</option><option value="true" ${v.done?'selected':''}>完了</option></select></label><label class="form-field">補足メモ<textarea name="memo" maxlength="${snapshot.todoMemoMaxLength}" placeholder="必要な情報を記録（任意）">${esc(v.memo||'')}</textarea></label></div>`:
  kind==='events'?originScheduleEditor(v,id):
@@ -3327,9 +3201,12 @@ function panelShow(kind,id,edit=false,seed={}){
    const editor=originNoteEditor?.attach(textarea,{format:v.bodyFormat,onChange:updateOriginDraftState});
    if(editor)originMemoEditors.set(form,editor);
  }
+ if(kind==='tasks')attachOriginDescription($('#editForm'),v.desc,v.descFormat);
  if(kind==='events')$('#editForm').dataset.startAt=$('#editForm').elements.namedItem('startAt').value;
  attachOriginDateControls($('#editForm'));
- initialFormSnapshot=formSnapshot($('#editForm'));updateOriginDraftState();
+ initialFormSnapshot=formSnapshot($('#editForm'));
+ if(kind==='tasks')offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId));
+ updateOriginDraftState();
  }else{
  const t=obj;let body='';
  if(kind==='tasks'){body=taskPanel(t);}
@@ -3370,6 +3247,7 @@ function panelShow(kind,id,edit=false,seed={}){
  }
  $('#sheet').dataset.readerKind=edit?'':kind;
  if(!edit)attachOriginDateControls($('#sheet'));
+ if(!edit&&kind==='tasks')originComments.mounted();
  if(!edit&&id&&(kind==='tasks'||kind==='events'))showOriginMessageLink(kind,id);
  $('#overlay').hidden=false;document.body.style.overflow='hidden';syncOriginEditorViewport();if(edit&&window.innerWidth>770)$('#editForm [name="title"]')?.focus();else $('#sheet .sheet-close')?.focus();
 }
@@ -3394,6 +3272,73 @@ function showOriginMessageLink(kind,id){
   if(status!=='opened'){notify(originMessageLinkNotice[status]||originMessageLinkNotice.unavailable);if(button.isConnected&&status!=='locked')button.focus({preventScroll:true});}
  });
  anchor.after(button);
+}
+function attachOriginDescription(form,text,format){
+ originMemoEditors.get(form)?.destroy();
+ const textarea=form.elements.desc;textarea.value=text||'';
+ const editor=originNoteEditor?.attach(textarea,{format,onChange:updateOriginDraftState,showInstruction:false,choicesBar:false,lineTools:true});
+ if(editor)originMemoEditors.set(form,editor);
+}
+// ---- タスクの書きかけ ------------------------------------------------------
+// 編集のときは変えた項目だけを残し、続けるときに今の内容へ重ねる。ほかの人の更新を古い値で戻さないため。
+let originTaskDraftBase=null,originTaskDraftPending=null,originTaskDraftTimer=0;
+function originTaskDraftFields(form){
+ const fields={};
+ for(const field of form.elements){
+  if(!field.name||['checkText','checkDone','desc','intakeId'].includes(field.name))continue;
+  const toggle=['checkbox','radio'].includes(field.type);
+  fields[field.name]=[...(fields[field.name]||[]),...(toggle&&!field.checked?[]:[field.value])];
+ }
+ const editor=originMemoEditors.get(form);
+ fields.desc={text:form.elements.desc.value,format:editor?.getFormat()||null};
+ fields.checks=[...form.querySelectorAll('.origin-checkrow')].map(row=>({text:row.querySelector('[name="checkText"]').value,done:row.querySelector('[name="checkDone"]').checked}));
+ return fields;
+}
+function offerOriginTaskDraft(form,seeded){
+ originTaskDraftBase=originTaskDraftFields(form);originTaskDraftPending=null;
+ // メッセージや受付から作るタスクは内容が決まっているため、ほかの書きかけと混ぜない。
+ if(seeded){form.dataset.noDraft='true';return;}
+ const draft=originDrafts.read('task',form.dataset.id);
+ if(!draft)return;
+ originTaskDraftPending=draft;
+ const moved=form.dataset.id&&Number(draft.revision)!==Number(form.dataset.revision);
+ form.insertAdjacentHTML('afterbegin',originDrafts.banner(draft,'task',moved?'そのあとタスクが更新されています。続けると、前回変えた項目だけを今の内容に重ねます':''));
+}
+function saveOriginTaskDraft(form){
+ window.clearTimeout(originTaskDraftTimer);
+ originTaskDraftTimer=window.setTimeout(()=>{
+  if(!form.isConnected||busy)return;
+  if(formSnapshot(form)===initialFormSnapshot){if(!originTaskDraftPending)originDrafts.clear('task',form.dataset.id);return;}
+  const now=originTaskDraftFields(form);
+  const fields=form.dataset.id?Object.fromEntries(Object.entries(now).filter(([name,value])=>JSON.stringify(value)!==JSON.stringify(originTaskDraftBase[name]))):now;
+  originDrafts.write('task',form.dataset.id,{revision:Number(form.dataset.revision),fields});
+ },400);
+}
+function restoreOriginTaskDraft(){
+ const form=$('#editForm'),fields=originTaskDraftPending?.fields;
+ form?.querySelector('.draft-banner')?.remove();originTaskDraftPending=null;
+ if(!form||!fields)return;
+ const controls=name=>[...form.elements].filter(field=>field.name===name);
+ const put=(name,values)=>{
+  for(const field of controls(name)){
+   if(['checkbox','radio'].includes(field.type))field.checked=values.includes(field.value);
+   else if(field.tagName==='SELECT'){if([...field.options].some(option=>option.value===values[0]))field.value=values[0];}
+   else if(['date','datetime-local'].includes(field.type))window.WorkBoardDateSegments?.setValue(field,values[0]||'');
+   else field.value=values[0]||'';
+  }
+ };
+ // プロジェクトを先に選ぶと、マイルストーンと親タスクの候補がそろう。
+ if(fields.projectId){put('projectId',fields.projectId);originProjects.syncEditor(form,form.elements.projectId);}
+ for(const [name,values] of Object.entries(fields))if(!['projectId','desc','checks'].includes(name)&&Array.isArray(values))put(name,values);
+ if(fields.desc)attachOriginDescription(form,fields.desc.text,fields.desc.format);
+ if(fields.checks){$('#originTaskChecks').innerHTML=fields.checks.map(taskCheckRow).join('');if(fields.checks.length)form.querySelector('.origin-task-optional').open=true;}
+ syncOriginRecurrenceFields(form);updateOriginDraftState();form.elements.title.focus({preventScroll:true});
+}
+function discardOriginTaskDraft(){
+ const form=$('#editForm');if(!form)return;
+ originTaskDraftPending=null;form.querySelector('.draft-banner')?.remove();
+ originDrafts.clear('task',form.dataset.id);saveOriginTaskDraft(form);
+ form.elements.title.focus({preventScroll:true});
 }
 function formSnapshot(f){
  if(!f)return '';
@@ -3453,7 +3398,7 @@ function clearOriginFieldError(form){
  const field=form.querySelector('[data-origin-field-invalid="true"]');
  if(field){
    field.removeAttribute('aria-invalid');
-   if(field.name==='body'){
+   if(['body','desc'].includes(field.name)){
      const surface=originMemoEditors.get(form)?.surface;
      surface?.removeAttribute('aria-invalid');
      surface?.removeAttribute('aria-describedby');
@@ -3523,7 +3468,7 @@ function markOriginInvalidField(form,name,message){
  field.setAttribute('aria-invalid','true');
  const existing=field.getAttribute('aria-describedby');
  field.setAttribute('aria-describedby',[existing,note.id].filter(Boolean).join(' '));
- const target=segments?.field||(name==='body'?(originMemoEditors.get(form)?.surface||field):field);
+ const target=segments?.field||(['body','desc'].includes(name)?(originMemoEditors.get(form)?.surface||field):field);
  if(target!==field){target.setAttribute('aria-invalid','true');target.setAttribute('aria-describedby',note.id);}
  segments?.wrapper.classList.add('is-invalid');
  target.focus({preventScroll:true});
@@ -3539,6 +3484,7 @@ function updateOriginDraftState(){
  const unsaved=formSnapshot(form)!==initialFormSnapshot;
  indicator.dataset.unsaved=String(unsaved);
  indicator.textContent=unsaved?'未保存の変更があります':'変更はありません';
+ if(form.dataset.kind==='tasks'&&!form.dataset.noDraft&&form.dataset.messagingSource!=='true')saveOriginTaskDraft(form);
 }
 function markOriginEditorSaving(saving,command){
  const form=$('#editForm'),indicator=$('#originDraftState');
@@ -3611,7 +3557,7 @@ function handleOriginModalKeys(e){
  return false;
 }
 function originDetailHasDraft(){
- return Boolean($('#originCommentForm [name="text"]')?.value.trim()
+ return Boolean(originComments.hasDraft()
    ||Array.from($('#originWorkflow')?.querySelectorAll('input[name]')||[]).some(input=>input.value!==input.defaultValue));
 }
 function closePanel(force=false,restoreFocus=true){
@@ -3630,6 +3576,13 @@ function closePanel(force=false,restoreFocus=true){
    if(!window.confirm('入力中の変更を破棄して閉じますか？'))return false;
  }
  const kind=panelKind,id=panelId;
+ // 保存できたとき、または破棄を選んだときに、書きかけも消す。まだ選んでいない前回の書きかけは残す。
+ if(kind==='tasks'&&panelMode==='edit'){
+  window.clearTimeout(originTaskDraftTimer);
+  const form=$('#editForm');
+  if(!form.dataset.noDraft&&(!originTaskDraftPending||force||formSnapshot(form)!==initialFormSnapshot))originDrafts.clear('task',id);
+ }
+ if(kind==='tasks'&&panelMode==='detail'&&originComments.hasDraft())originComments.forgetDraft();
  originDetailEditReturn=null;
  const returnToInbox=Boolean(restoreFocus&&originInboxReturn&&originInboxReturn.user===snapshot.currentUser);
  originTaskScheduleSource=null;
@@ -3680,8 +3633,9 @@ async function quickTodo(title){const value=String(title||'').trim();if(!value)r
 }
 function refreshDetailAfterStatusWrite(kind,id,action){
  if(!panelOpen||panelMode!=='detail'||panelKind!==kind||panelId!==id)return;
- const scroll=$('#sheet .sheet-body')?.scrollTop||0;
+ const scroll=$('#sheet .sheet-body')?.scrollTop||0,writing=kind==='tasks'&&originComments.keep();
  panelShow(kind,id,false);
+ if(writing)originComments.restoreDraft();
  const body=$('#sheet .sheet-body');
  if(body)body.scrollTop=scroll;
  // Updating status should not move the operator away from the same action.
@@ -4074,7 +4028,7 @@ function openCreateMenu(keyboard=false){
  if(!menu.hidden){closeCreateMenu();return;}
  closeOriginSettings();closeSearch();
  menu.innerHTML=[['tasks','共有タスク','tasks'],['todos','個人ToDo','todo'],['events','予定','calendar'],['memos','業務メモ','notes']]
-   .map(([k,n,ic])=>`<button class="pop-row" type="button" data-action="new" data-kind="${k}">${icon(ic,19)} ${n}を作成</button>`).join('');
+   .map(([k,n,ic])=>`<button class="pop-row" type="button" data-action="new" data-kind="${k}">${icon(ic,19)} ${n}を作成</button>`).join('')+(snapshot.canEdit?`<button class="pop-row" type="button" data-action="tasks-grid">${icon('tasks',19)} 共有タスクをまとめて登録</button>`:'');
  menu.hidden=false;trigger.setAttribute('aria-expanded','true');
  if(keyboard)menu.querySelector('button')?.focus({preventScroll:true});
 }
@@ -4151,10 +4105,12 @@ async function saveForm(f){
   const command={type:'task.'+(id?'update':'create'),id,revision:rev,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser,title,
    assignee:String(fd.get('assignee'))==='自分'?snapshot.currentUser:String(fd.get('assignee')),
    status:String(fd.get('status')),priority:String(fd.get('priority')),category:String(fd.get('category')),
-   dueDate:String(fd.get('due')||''),dueTime:fd.get('due')?String(fd.get('dueTime')||''):'',description:String(fd.get('desc')||''),
+   dueDate:String(fd.get('due')||''),dueTime:fd.get('due')?String(fd.get('dueTime')||''):'',description:String(fd.get('desc')||''),descriptionFormat:originMemoEditors.get(f)?.getFormat()||null,notify:originPeople.read(f),
    requester:String(fd.get('requester')||''),tags:String(fd.get('tags')||''),checklist:rows.map(x=>x.text).join('\n'),
    checklistDone:rows.map(x=>x.done),pinned:fd.has('pinned'),startDate:String(fd.get('startDate')||''),startRevision:Number(f.dataset.startRevision),...originRecurrenceValues(f),...originProjects.editorValues(fd),...(fd.get('intakeId')?{intakeId:String(fd.get('intakeId'))}:{})};
-  return send(command,id?'タスクを更新しました':'タスクを登録しました',{close:true});
+  const saved=await send(command,id?'タスクを更新しました':'タスクを登録しました',{close:true});
+  if(saved)originPeople.remember(command.notify);
+  return saved;
  }
  if(kind==='todos'){
   const completed=String(fd.get('done'))==='true';
@@ -4257,7 +4213,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    // Workflow settings live inside a closed details element. Open it before scrolling and focus its native summary.
    const summary=target.matches('details')?target.querySelector(':scope > summary'):null;
    if(summary)target.open=true;
-   const composer=value==='originTaskComments'?target.querySelector('#originCommentForm textarea[name="text"]'):null;
+   const composer=value==='originTaskComments'?target.querySelector('#originCommentForm [data-origin-note-editor]'):null;
    const heading=summary||target.querySelector('h3')||target;
    if(!summary&&!composer)heading.tabIndex=-1;
    (composer||heading).focus({preventScroll:true});
@@ -4309,6 +4265,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='account'){window.WorkBoardAccount?.open();return;}
  if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
+ if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
  if(/^(project|milestone|link|gantt)-/.test(a))return originProjects.action(el);
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
@@ -4326,8 +4283,10 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    const form=$('#editForm');if(!form?.dataset.deleteToken)return;
    return send({type:'series.delete',token:form.dataset.deleteToken,scope:form.querySelector('[name="deleteScope"]:checked')?.value,ownerRoom:form.dataset.ownerRoom,ownerUser:form.dataset.ownerUser},'指定範囲を削除しました',{close:true});
  }
- if(a==='comment-reply'||a==='comment-reply-cancel'){const form=$('#originCommentForm');if(!form||busy)return;setOriginReplyContext(form,a==='comment-reply'?value:'');form.elements.text.focus({preventScroll:true});form.elements.text.scrollIntoView({block:'nearest'});return;}
- if(a==='comment-reaction'){const form=$('#originCommentForm');if(!form||busy)return;return send({type:'comment.reaction',id:form.dataset.id,commentId:value,emoji:el.dataset.emoji,expectedPressed:el.getAttribute('aria-pressed')==='true',ownerRoom:form.dataset.ownerRoom,ownerUser:form.dataset.ownerUser},'リアクションを更新しました').then(ok=>{if(ok)refreshOriginComments()});}
+ if(a.startsWith('comment-'))return originComments.action(el);
+ if(a==='people-last')return originPeople.useLast(el);
+ if(a==='draft-restore')return kind==='comment'?originComments.restoreDraft():restoreOriginTaskDraft();
+ if(a==='draft-discard')return kind==='comment'?originComments.discardDraft():discardOriginTaskDraft();
  if(a==='template-new')return panelShow('templates',null,true);
  if(a==='template-edit')return panelShow('templates',id,true);
  if(a==='template-apply')return applyOriginTemplate();
@@ -4851,6 +4810,7 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
  }
  if(a==='bulk-status-apply')return openOriginBulkReview('status',bulkStatusTarget);
  if(a==='bulk-done')return openOriginBulkReview('complete');
+ if(a==='bulk-edit')return openOriginBulkReview('edit');
  if(a==='memo-task'){const m=findItem('memos',id);if(!m)return;return panelShow('tasks',null,true,{title:m.title,desc:m.body,category:snapshot.categories[0]||'その他'})}
  if(a==='undo')return;
 }
@@ -4957,13 +4917,13 @@ mount.addEventListener('click',e=>{
   }
  }
  const route=target.closest('[data-route]');if(route){handleRoute(route.dataset.route);return}
- const action=target.closest('[data-action]');if(action){if(['todo-check','bulk-toggle','task-check'].includes(action.dataset.action))return;handleAction(action,e);return}
+ const action=target.closest('[data-action]');if(action){if(['todo-check','bulk-toggle','task-check','task-reason'].includes(action.dataset.action))return;handleAction(action,e);return}
  if(!target.closest('#searchbox'))closeSearch();
  if(target.id==='overlay')closePanel();
 });
 mount.addEventListener('change',e=>{
  if(e.target.id==='originInboxReadFilter'){originInboxReadFilter=['all','unread','read'].includes(e.target.value)?e.target.value:'all';originInboxLimit=40;renderOriginInbox();return}
- if(e.target.matches('[data-origin-mention]')&&e.target.value){const form=$('#originCommentForm');form.elements.text.value+=(form.elements.text.value?' ':'')+'@'+e.target.value+' ';e.target.value='';form.elements.text.focus();return;}
+ if(originComments.change(e.target))return;
 
  if(e.target.closest?.('#editForm')){
    const form=e.target.closest('#editForm');
@@ -5022,6 +4982,7 @@ mount.addEventListener('change',e=>{
  }
   if(t.dataset.action==='task-inline-status'){updateOriginInlineStatus(t);return}
  if(t.dataset.action==='task-check'){taskCheckToggle(t);return}
+ if(t.dataset.action==='task-reason'){void changeOriginDoneReason(t);return}
  if(t.dataset.action==='todo-check'){toggleTodo(t.dataset.id,t.checked);return}
  if(t.dataset.action==='bulk-toggle'){
   if(t.checked&&!selectedBulk.has(t.dataset.id)&&selectedBulk.size>=ORIGIN_BULK_MAX_ITEMS){
@@ -5162,7 +5123,7 @@ mount.addEventListener('input',e=>{
  }
 });
 mount.addEventListener('submit',e=>{const form=e.target;
- if(form.id==='originCommentForm'){e.preventDefault();submitOriginComment(form);return}
+ if(form.matches('.comment-form')){e.preventDefault();void submitOriginComment(form);return}
  if(form.matches('[data-form="quick-todo"]')){e.preventDefault();const inp=form.querySelector('[name="title"]');const title=inp.value;quickTodo(title);return}
  if(form.id==='editForm'){e.preventDefault();saveForm(form);return}
 });

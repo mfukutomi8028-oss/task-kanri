@@ -93,7 +93,7 @@ for(const width of [320,1366]){
   await root.locator('#originTaskQuery').fill('書き込み状態を確認');
   await selectTwo(root,data.ids);
   await root.locator('#originBulkStatus').selectOption(data.target);
-  await armGate(page,'task.bulk.update');
+  await armGate(page,'task.plan');
   await root.locator('[data-action="bulk-status-apply"]').click();
   await expect(root.locator('#originBulkReviewDialog')).toBeVisible();
   await root.locator('#originBulkReviewConfirm').click();
@@ -125,7 +125,7 @@ test('Origin retains selected tasks, target and an actionable error after a fail
  await root.locator('#originTaskQuery').fill('書き込み状態を確認');
  await selectTwo(root,data.ids);
  await root.locator('#originBulkStatus').selectOption(data.target);
- await armGate(page,'task.bulk.update',true);
+ await armGate(page,'task.plan',true);
  await root.locator('[data-action="bulk-status-apply"]').click();
   await expect(root.locator('#originBulkReviewDialog')).toBeVisible();
   await root.locator('#originBulkReviewConfirm').click();

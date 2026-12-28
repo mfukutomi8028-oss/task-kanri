@@ -352,7 +352,7 @@ ${rows.length > limit ? `<button type="button" class="secondary-button project-m
       return `<div class="project-selection project-bar" role="group" aria-label="選択したタスクの操作"><strong>${picked.size}件を選択中</strong>
 <select id="projectMove" data-project-move="projectId" aria-label="移動先のプロジェクト">${option('', 'プロジェクト：変えない', drafts.move?.projectId || '')}${projects().filter(project => !project.archived).map(project => option(project.id, project.name, drafts.move?.projectId || '')).join('')}${option('none', 'プロジェクトから外す', drafts.move?.projectId || '')}</select>
 ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" aria-label="マイルストーン">${option('', 'マイルストーン：変えない', drafts.move?.milestoneId || '')}${core.milestoneList(target).map(item => option(item.id, item.name, drafts.move?.milestoneId || '')).join('')}${option('none', 'マイルストーンから外す', drafts.move?.milestoneId || '')}</select>` : ''}
-<button type="button" class="primary-button" data-action="project-move">まとめて変更</button><button type="button" class="text-button" data-action="project-unpick">選択を解除</button></div>`;
+<button type="button" class="primary-button" data-action="project-move">所属を変更</button><button type="button" class="secondary-button" data-action="bulk-edit">担当・期限などを変更</button><button type="button" class="secondary-button" data-action="bulk-done">まとめて完了</button><button type="button" class="text-button" data-action="project-unpick">選択を解除</button></div>`;
     }
     async function movePicked() {
       const move = drafts.move || {}, patch = {};
@@ -735,6 +735,7 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
     }
 
     return Object.freeze({
+      selection: () => scoped().filter(task => picked.has(task.id)).map(task => task.id), clearSelection() { picked.clear(); refresh(); },
       render, action, sideMarkup, editorFields, editorValues, syncEditor, seed, detailFacts, detailChildren, show, taskGantt,
       afterRender: placeGantt, isHeld: () => Boolean(dragging || keyMove), number, ALL
     });

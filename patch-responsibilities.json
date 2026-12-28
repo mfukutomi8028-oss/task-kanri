@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "690",
+  "baselineRelease": "691",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -254,6 +254,21 @@
         "qr-code.js",
         "task-csv-core.js",
         "work-report-core.js"
+      ]
+    },
+    {
+      "id": "origin-task-input-and-comments",
+      "label": "Originのコメント・宛先・下書き・一括変更・表からの登録",
+      "risk": "medium",
+      "consolidation": "hold",
+      "reason": "画面の部品だけを受け持つ。保存はapp.jsのtask.comment・comment.edit・comment.delete・task.plan・task.importに集約し、部品側に別の保存経路を持たない。",
+      "assets": [
+        "rich-text.js",
+        "origin-people-picker.js",
+        "origin-drafts.js",
+        "origin-comments.js",
+        "origin-bulk-edit.js",
+        "origin-task-grid.js"
       ]
     },
     {

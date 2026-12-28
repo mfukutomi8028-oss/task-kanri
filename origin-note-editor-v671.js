@@ -80,6 +80,12 @@
     [1,'太字','B','strong','b'],[2,'斜体','I','em','i'],
     [4,'下線','U','u','u'],[8,'取り消し線','S','s','']
   ];
+  const LINE_BUTTONS=[['ul','箇条書き','・箇条書き'],['ol','番号つきの箇条書き','1. 番号'],['quote','引用','> 引用']];
+  const LINE_PREFIX={ul:'・',quote:'> '};
+  function linePrefix(line){
+    const match=line.match(/^(?:(・) ?|(\d{1,3})\. |(>) ?)/);
+    return {kind:!match?'':match[1]?'ul':match[2]?'ol':'quote',length:match?match[0].length:0,number:Number(match?.[2])||0};
+  }
   const COLOR_LABELS={red:'赤',blue:'青',green:'緑',purple:'紫',amber:'茶'};
   const SIZE_LABELS={small:'87.5%',large:'125%',xlarge:'150%',xxlarge:'175%',huge:'200%',display:'250%'};
   const documentFor=node=>node.ownerDocument||node;
@@ -133,7 +139,8 @@
   }
   // The editable DOM is a projection of canonical plain text and validated runs.
   // The original textarea remains the form value/constraint owner, not a second UI.
-  function attach(textarea,{format=null,onChange=()=>{},toolbar=true,showInstruction=true}={}){
+  // lineTools は、行の先頭の記号（・、1. 、> ）を付け外しする道具。タスクの説明とコメントで使う。
+  function attach(textarea,{format=null,onChange=()=>{},toolbar=true,showInstruction=true,choicesBar=true,lineTools=false}={}){
     installStyles(textarea);
     const doc=documentFor(textarea),element=(name,value)=>{const e=doc.createElement(name);if(value)e.textContent=value;return e;};
     const instructionText=showInstruction?'本文の文字を選択してから書式を変更できます。':'';
@@ -157,10 +164,24 @@
     const controller=new AbortController();
     const listen=(target,name,f)=>target.addEventListener(name,f,{signal:controller.signal});
     const selection=()=>surface.getRootNode().getSelection?.()||doc.getSelection();
+    // Safari（iPhoneを含む）は、画面の部品の中の選択位置を通常の方法では返さない。
+    // 専用の読み取り方があるときはそれを使い、文字が古い位置へ入らないようにする。
+    function composedRange(s){
+      const root=surface.getRootNode();
+      if(root===doc||typeof s?.getComposedRanges!=='function')return null;
+      for(const args of [{shadowRoots:[root]},root]){
+        try{const [r]=s.getComposedRanges(args);if(r&&surface.contains(r.startContainer)&&surface.contains(r.endContainer))return r;}
+        catch{/* 引数の形は版によって違うため、もう一方を試す */}
+      }
+      return null;
+    }
     function readSelection(){
       const s=selection();
-      if(!s?.anchorNode||!s.focusNode||!surface.contains(s.anchorNode)||!surface.contains(s.focusNode))return null;
       const offset=(node,pos)=>{const r=doc.createRange();r.selectNodeContents(surface);r.setEnd(node,pos);return r.toString().length;};
+      if(!s?.anchorNode||!s.focusNode||!surface.contains(s.anchorNode)||!surface.contains(s.focusNode)){
+        const r=composedRange(s);
+        return r?{start:offset(r.startContainer,r.startOffset),end:offset(r.endContainer,r.endOffset),backward:s.direction==='backward'}:null;
+      }
       const a=offset(s.anchorNode,s.anchorOffset),b=offset(s.focusNode,s.focusOffset);
       return {start:Math.min(a,b),end:Math.max(a,b),backward:a>b};
     }
@@ -269,6 +290,32 @@
       setState(text,model.apply(text,value,a,b,patch),r);
       hint.textContent=instructionText;
     }
+    // 選んだ行すべてに同じ記号が付いていれば外し、そうでなければ付け替える。
+    function toggleLines(kind,r=remember()){
+      if(composing)return;
+      const from=text.lastIndexOf('\n',r.start-1)+1,to=text.indexOf('\n',Math.max(r.start,r.end-(r.end>r.start?1:0)));
+      const lines=[];
+      for(let at=from,end=to<0?text.length:to;at<=end;){const stop=text.indexOf('\n',at),line=text.slice(at,stop<0?text.length:stop);lines.push({at,...linePrefix(line)});at+=line.length+1;}
+      const remove=lines.every(line=>line.kind===kind);
+      let next=text,format=value,shift=0;
+      lines.forEach((line,index)=>{
+        const start=line.at+shift,prefix=remove?'':kind==='ol'?(index+1)+'. ':LINE_PREFIX[kind];
+        const changed=clipped(next.slice(0,start)+prefix+next.slice(start+line.length),limit);
+        format=model.retarget(next,changed,format,{start,end:start+line.length});
+        shift+=changed.length-next.length;next=changed;
+      });
+      const end=(to<0?text.length:to)+shift;
+      setState(next,format,r.start===r.end?{start:end,end,backward:false}:{start:from,end,backward:false});
+    }
+    // 箇条書きの途中で改行したら次の項目を始め、空の項目で改行したら終える。
+    function continueLine(r){
+      if(!lineTools||r.start!==r.end)return false;
+      const from=text.lastIndexOf('\n',r.start-1)+1,stop=text.indexOf('\n',from),line=text.slice(from,stop<0?text.length:stop),prefix=linePrefix(line);
+      if(!prefix.length||r.start<from+prefix.length)return false;
+      if(line.length===prefix.length)replaceSelection('',{start:from,end:from+prefix.length});
+      else replaceSelection('\n'+(prefix.kind==='ol'?(prefix.number+1)+'. ':LINE_PREFIX[prefix.kind]),r);
+      return true;
+    }
     const toggler=flag=>(a,b)=>model.hasFlag(text,value,a,b,flag)?{removeFlag:flag}:{flags:flag};
     function applyToolbar(change){
       const range=toolbarRange||{...remember()};
@@ -294,10 +341,16 @@
         field.append(title,control,mixed);return field;
       }
       const pickers=element('div');pickers.className='origin-note-format-choices';
-      pickers.append(choices('文字色','color',[['default','標準色'],...model.COLORS.map(c=>[c,COLOR_LABELS[c]])]));
-      pickers.append(choices('文字サイズ','size',[['small',SIZE_LABELS.small],['default','100%（標準）'],...model.SIZES.filter(id=>id!=='small').map(id=>[id,SIZE_LABELS[id]])]));
+      if(lineTools)for(const [kind,label,glyph] of LINE_BUTTONS){
+        const button=element('button',glyph);
+        button.type='button';button.setAttribute('aria-label',label);button.title=label;button.dataset.noteLine=kind;
+        listen(button,'click',()=>{const range=toolbarRange||{...remember()};toolbarRange=null;toggleLines(kind,range);});
+        commands.append(button);
+      }
+      if(choicesBar)pickers.append(choices('文字色','color',[['default','標準色'],...model.COLORS.map(c=>[c,COLOR_LABELS[c]])]));
+      if(choicesBar)pickers.append(choices('文字サイズ','size',[['small',SIZE_LABELS.small],['default','100%（標準）'],...model.SIZES.filter(id=>id!=='small').map(id=>[id,SIZE_LABELS[id]])]));
       const clear=element('button','書式解除');clear.className='origin-note-format-clear';clear.type='button';clear.setAttribute('aria-label','書式を解除する');listen(clear,'click',()=>applyToolbar({clear:true}));
-      commands.append(clear);holder.append(commands,pickers);
+      commands.append(clear);holder.append(commands);if(choicesBar)holder.append(pickers);
       // Capture before the browser changes focus, including native color and
       // size pickers. Preserve mouse selection when pressing a toolbar button;
       // keyboard/touch controls and native selects retain their default focus.
@@ -320,7 +373,7 @@
       const r=remember();edit={...r,type:ev.inputType};
       if(!ev.cancelable)return;
       if(ev.inputType==='historyUndo'||ev.inputType==='historyRedo'){ev.preventDefault();history(ev.inputType==='historyUndo');return;}
-      if(ev.inputType==='insertParagraph'||ev.inputType==='insertLineBreak'){ev.preventDefault();edit=null;replaceSelection('\n',r);return;}
+      if(ev.inputType==='insertParagraph'||ev.inputType==='insertLineBreak'){ev.preventDefault();edit=null;if(!continueLine(r))replaceSelection('\n',r);return;}
       if(ev.inputType==='insertText'&&typeof ev.data==='string'){ev.preventDefault();edit=null;replaceSelection(ev.data,r);return;}
       if(ev.inputType.startsWith('format'))ev.preventDefault();
     });
@@ -362,5 +415,5 @@
     return {surface,getText:()=>text,getFormat:()=>value,getSelection:()=>({...remember()}),focusSelection,
       destroy(){controller.abort();holder.remove();surface.remove();textarea.hidden=false;delete textarea.dataset.originNoteBacking;if(originalId)textarea.id=originalId;if(stickyId)textarea.dataset.stickyText=stickyId;}};
   }
-  root.WorkBoardOriginNoteEditorV671=Object.freeze({attach,renderInto,markup,installStyles});
+  root.WorkBoardOriginNoteEditorV671=Object.freeze({attach,renderInto,markup,installStyles,linePrefix});
 })(window);

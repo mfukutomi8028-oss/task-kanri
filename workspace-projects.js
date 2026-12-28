@@ -5,10 +5,12 @@ import './project-core.js';
 const core = globalThis.WorkBoardProjectCore;
 const PLAN_LIMIT = 200, STARTER_TASKS = 40;
 const NUMBERING_DELAY = 1200;
+const VALUE_LABELS = { status: '状態', assignee: '担当', priority: '優先度', category: '分類' };
+const CHANGE_NAMES = { bulk: '一括変更', undo: '変更の取り消し' };
 
 export function createProjectStore({
   sharedPath, localKey, api, canEdit, mode, tasks, currentUser, revisionOf, newId,
-  executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange,
+  choices, isCompleted, executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange,
   isValidTaskInput, defaultStatus, addCategories, starts, onChange
 }) {
   let projects = [], numbering = { next: 1, ids: {} }, timer = 0;
@@ -98,12 +100,43 @@ export function createProjectStore({
     if (before.estimate !== after.estimate) names.push(`予定時間: ${after.estimate || 0}時間`);
     if (before.actual !== after.actual) names.push(`実績時間: ${after.actual || 0}時間`);
     if (start) names.push(`開始日: ${start.before || 'なし'} → ${start.after || 'なし'}`);
-    if ((before.dueDate || '') !== (after.dueDate || '')) names.push(`期限: ${before.dueDate || 'なし'} → ${after.dueDate || 'なし'}`);
+    const due = task => [task.dueDate, task.dueTime].filter(Boolean).join(' ') || 'なし';
+    if (due(before) !== due(after)) names.push(`期限: ${due(before)} → ${due(after)}`);
+    const reason = task => task.completedReason || choices().completedReason[0];
+    if (isCompleted(before.status) && isCompleted(after.status) && reason(before) !== reason(after)) names.push(`完了の理由: ${reason(before)} → ${reason(after)}`);
+    for (const [key, label] of Object.entries(VALUE_LABELS)) if (before[key] !== after[key]) names.push(`${label}: ${before[key]} → ${after[key]}`);
     return names;
   }
 
-  // 複数のタスクの計画を、1回の更新でまとめて保存する。1件でも他の端末と重なれば、全体を保存しない。
-  async function plan(items) {
+  // 状態・担当・優先度・分類・時刻。選べる値だけを受け付ける。
+  // 完了にする操作は定期タスクの次回分も作るため、ここでは受け付けない。取り消しで完了へ戻すときだけ許す。
+  function valuesOf(patch, existing) {
+    const values = {}, options = choices();
+    for (const key of Object.keys(VALUE_LABELS)) {
+      if (patch[key] === undefined || patch[key] === existing[key]) continue;
+      if (!options[key].includes(patch[key])) return null;
+      values[key] = patch[key];
+    }
+    if (patch.completedReason !== undefined) {
+      if (!isCompleted(existing.status) || !options.completedReason.includes(patch.completedReason)) return null;
+      values.completedReason = patch.completedReason;
+    }
+    if (patch.dueTime !== undefined) {
+      if (patch.dueTime && !/^\d{2}:\d{2}$/.test(patch.dueTime)) return null;
+      values.dueTime = patch.dueTime;
+    }
+    if (values.status !== undefined) {
+      const done = isCompleted(values.status);
+      if (done && !patch.completion) return null;
+      Object.assign(values, done
+        ? { completedAt: Number(patch.completion.at) || 0, completedMemo: String(patch.completion.memo || ''), completedReason: String(patch.completion.reason || '') }
+        : { completedAt: 0, completedMemo: '', completedReason: '' });
+    }
+    return values;
+  }
+
+  // 複数のタスクを、1回の更新でまとめて保存する。1件でも他の端末と重なれば、全体を保存しない。
+  async function plan(items, source = '') {
     if (!Array.isArray(items) || !items.length || items.length > PLAN_LIMIT) return { ok: false, error: 'invalid-input' };
     const known = starts()?.readSnapshot?.() || {}, now = Date.now(), user = currentUser();
     const queue = items.map(item => ({ id: String(item?.id || ''), revision: item?.revision, patch: item?.patch || {} }));
@@ -130,16 +163,20 @@ export function createProjectStore({
       if ((startDate && !core.isDate(startDate)) || (dueDate && !core.isDate(dueDate)) || (startDate && dueDate && startDate > dueDate))
         return { ok: false, error: 'invalid-input' };
       const startChanged = startDate !== (before.date || '');
-      const draft = normalizeTask({ ...existing, ...planned.fields, dueDate, dueTime: dueDate ? existing.dueTime : '', updatedAt: now, updatedBy: user });
-      const details = describe({ ...core.planFields(existing), dueDate: existing.dueDate }, draft, startChanged ? { before: before.date, after: startDate } : null);
+      const values = follow ? {} : valuesOf(patch, existing);
+      if (!values) return { ok: false, error: 'invalid-input' };
+      const draft = normalizeTask({ ...existing, ...planned.fields, dueTime: existing.dueTime, ...values, dueDate, updatedAt: now, updatedBy: user });
+      if (!dueDate) draft.dueTime = '';
+      const details = describe({ ...existing, ...core.planFields(existing) }, draft, startChanged ? { before: before.date, after: startDate } : null);
       if (!details.length) continue;
-      draft.lastChange = makeActivityChange('計画の変更', details);
-      draft.history = appendHistory(draft.history, `計画を変更しました（${details.join('、')}）。`);
+      const name = CHANGE_NAMES[source];
+      draft.lastChange = makeActivityChange(name || '計画の変更', details);
+      draft.history = appendHistory(draft.history, `${name || '計画を変更しました'}（${details.join('、')}）。`);
       drafts[id] = { ...draft, revision: revision + 1 };
       guard[id] = revision;
       if (startChanged) startChanges[id] = { date: startDate, updatedAt: now, updatedBy: user, revision: (Number(before.revision) || 0) + 1 };
     }
-    if (!Object.keys(drafts).length) return { ok: true, changed: 0 };
+    if (!Object.keys(drafts).length) return { ok: true, changed: 0, ids: [] };
     return save('task-plan', drafts, guard, startChanges);
   }
   async function save(kind, drafts, guard, startChanges, project = null) {
@@ -154,7 +191,7 @@ export function createProjectStore({
       if (Object.keys(startChanges).length) starts()?.storeLocal?.(startChanges);
       if (project) { setProjects({ ...Object.fromEntries(projects.map(item => [item.id, item])), [project.id]: project }); saveLocal(); }
     }
-    return { ok: true, changed: Object.keys(drafts).length };
+    return { ok: true, changed: Object.keys(drafts).length, ids: Object.keys(drafts) };
   }
 
   // ---- プロジェクト --------------------------------------------------------
@@ -242,7 +279,7 @@ export function createProjectStore({
     if (command.type === 'project.save') return saveProject(command);
     if (command.type === 'project.delete') return deleteProject(command);
     if (command.type === 'project.start') return startProject(command);
-    if (command.type === 'task.plan') return plan(command.items);
+    if (command.type === 'task.plan') return plan(command.items, command.source);
     return { ok: false, error: 'unsupported-action' };
   }
 

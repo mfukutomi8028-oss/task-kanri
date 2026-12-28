@@ -32,11 +32,11 @@ test('local-only directed reply delegates through dataset without embedding prot
 test('canonical local-only reply stores structured replyTo and does not churn task-wide update metadata', () => {
   const app = read('app.js');
   assert.match(app, /async function addComment\(id, text, type = "作業メモ", options = \{\}\)/);
-  assert.match(app, /const replyTo = state\.connectionMode === 'local-only' \? requestedReplyTo : ''/);
+  assert.match(app, /if \(replyTo && !\(task\.comments \|\| \[\]\)\.some\(/, '返信先が無くなっていたら保存しない');
   assert.match(app, /if \(replyTo\) comment\.replyTo = replyTo/);
-  assert.match(app, /if \(!replyTo\) \{[\s\S]*draft\.lastChange = makeActivityChange\([\s\S]*draft\.updatedAt = Date\.now\(\);[\s\S]*draft\.updatedBy = getCurrentUser\(\);[\s\S]*\}/,
+  assert.match(app, /if \(!replyTo \|\| changes\.length\) \{[\s\S]*draft\.lastChange = makeActivityChange\([\s\S]*draft\.updatedAt = Date\.now\(\);[\s\S]*draft\.updatedBy = getCurrentUser\(\);[\s\S]*\}/,
     'ordinary comments keep task-wide metadata while directed local replies do not');
-  assert.match(app, /const result = await persistTask\(draft\);[\s\S]*return result;/,
+  assert.match(app, /: await persistTask\(draft\);[\s\S]*return result\.ok \?/,
     'submitter must be able to keep the draft when persistence fails');
 });
 

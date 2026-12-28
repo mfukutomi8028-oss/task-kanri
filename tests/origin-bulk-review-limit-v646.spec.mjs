@@ -129,7 +129,7 @@ test('Review blocks stale revisions without changing the other selected tasks',a
  expect(output?.ok).toBe(true);
  await dialog.locator('#originBulkReviewConfirm').click();
  await expect(dialog).not.toBeVisible();
- await expect(root.locator('#originToast')).toContainText('再確認');
+ await expect(root.locator('#originToast')).toContainText('対象のタスクが更新されています');
  const current=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks);
  expect(current.find(t=>t.id===ids[1]).status).toBe(data.initial);
 });

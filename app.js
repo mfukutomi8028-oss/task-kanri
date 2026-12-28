@@ -847,9 +847,15 @@ function setupEvents() {
   });
 }
 
-function normalizeTask(task) {
+// 空は「対応済み」として扱う。以前に完了したタスクも、そのまま同じ意味になる。
+const COMPLETION_REASONS = ["対応済み", "対応しない", "重複", "再現しない", "その他"];
+
+function normalizeTask({ notice, descriptionFormat, ...task }) {
   return {
     ...task,
+    // 使っていないときは項目ごと持たない。
+    ...(notice ? { notice } : {}),
+    ...(descriptionFormat ? { descriptionFormat } : {}),
     ...window.WorkBoardProjectCore.planFields(task),
     id: task.id,
     title: task.title || "",
@@ -891,6 +897,7 @@ function normalizeTask(task) {
     updatedAt: finiteTimestamp(task.updatedAt, Date.now()),
     completedAt: task.completedAt ? finiteTimestamp(task.completedAt, 0) : 0,
     completedMemo: String(task.completedMemo || ""),
+    completedReason: COMPLETION_REASONS.includes(task.completedReason) ? task.completedReason : "",
     knowledgeId: String(task.knowledgeId || ""),
     lastChange: normalizeActivityChange(task.lastChange)
   };
@@ -1726,7 +1733,7 @@ function renderActivity(task, mode = "comments") {
         <span class="activity-left">${userBadge(item.author)}<span class="activity-label inline-label">${escapeHtml(label)}</span></span>
         <span class="activity-time">${formatDateTime(item.createdAt)}</span>
       </div>
-      <div class="activity-text">${escapeHtml(item.text)}</div>
+      <div class="activity-text">${item.deletedAt ? "削除されました" : escapeHtml(item.text)}</div>
     </div>`;
   }).join("");
 }
@@ -1754,6 +1761,8 @@ async function duplicateTask(id) {
     pinned: false,
     completedAt: 0,
     completedMemo: "",
+    completedReason: "",
+    notice: null,
     knowledgeId: "",
     actual: 0,
     comments: [],
@@ -6056,6 +6065,7 @@ async function moveTaskByDrag(id, { status, dueDate, source = "board" } = {}) {
   } else {
     draft.completedAt = 0;
     draft.completedMemo = "";
+    draft.completedReason = "";
   }
 
   const changes = [];
@@ -6157,20 +6167,14 @@ async function applyBulkAction(options = null) {
   // synthesizing or touching the hidden Classic list's selection controls.
   const fromOrigin = options?.source === 'origin';
   const ids = fromOrigin ? options.ids : selectedBulkIds();
-  const action = fromOrigin ? String(options.action || 'complete')
+  // Originの項目の一括変更は task.plan が受け持ち、ここへ来るのは一括完了だけ。
+  const action = fromOrigin ? 'complete'
     : elements.listView.querySelector("[data-bulk-action]")?.value;
-  const target = fromOrigin ? String(options.target || '')
+  const target = fromOrigin ? ''
     : elements.listView.querySelector("[data-bulk-target]")?.value;
   if (fromOrigin) {
     if (!Array.isArray(ids) || ids.length > 200 || new Set(ids).size !== ids.length)
       return { ok: false, error: 'invalid-bulk-selection' };
-    if (!['status', 'assignee', 'category', 'complete', 'delete'].includes(action))
-      return { ok: false, error: 'unsupported-bulk-action' };
-    const values = action === 'status' ? getStatusList()
-      : action === 'assignee' ? getAssigneeOptions()
-      : action === 'category' ? state.categories : [];
-    if (values.length && !values.includes(target))
-      return { ok: false, error: 'invalid-bulk-target' };
   }
   if (!ids.length) {
     if (fromOrigin) return { ok: false, error: 'empty-selection' };
@@ -6192,17 +6196,15 @@ async function applyBulkAction(options = null) {
         base: captureDeleteBase(selected[0].id)
       });
     }
-    if (fromOrigin) return { ok: false, error: 'recurring-series-requires-individual-delete' };
     return toast("繰り返しタスクを含む複数選択は一括削除できません。繰り返しの削除範囲を個別画面で指定してください。", true);
   }
   // Continue using the current canonical conflict check and one transaction.
   const deleteBases = action === 'delete'
     ? new Map(ids.map(id => [id, captureDeleteBase(id)])) : null;
   if (deleteBases && [...deleteBases.values()].some(base => !base))
-    return fromOrigin ? { ok: false, error: 'revision-or-relation-mismatch' }
-      : toast("削除対象が変わりました。再読込して選び直してください", true);
+    return toast("削除対象が変わりました。再読込して選び直してください", true);
   if (action === 'delete' && !confirm(ids.length + "件のタスクを削除しますか？"))
-    return fromOrigin ? { ok: false, error: 'cancelled' } : undefined;
+    return;
   const affectedBulkPaths = snapshot => [
     ...ids.map(id => `${SHARED_PATH}/tasks/${id}`),
     ...(deleteBases
@@ -6239,7 +6241,7 @@ async function applyBulkAction(options = null) {
         if (action === 'category') task.category = normalizeCategory(target);
         if (action === 'complete') task.status = COMPLETED_STATUS;
         if (isCompletedStatus(task.status)) task.completedAt = task.completedAt || Date.now();
-        else { task.completedAt = 0; task.completedMemo = ''; }
+        else { task.completedAt = 0; task.completedMemo = ''; task.completedReason = ''; }
         task.updatedAt = Date.now(); task.updatedBy = getCurrentUser();
         task.lastChange = makeTaskChangeInfo(before, task);
         task.history = appendHistory(task.history, `一括操作で${bulkActionLabel(action)}しました。`);
@@ -6417,7 +6419,7 @@ function renderDetail() {
         <input type="radio" name="activityTab-${escapeHtml(task.id)}" id="activityComments-${escapeHtml(task.id)}" checked>
         <input type="radio" name="activityTab-${escapeHtml(task.id)}" id="activityHistory-${escapeHtml(task.id)}">
         <div class="activity-tab-buttons">
-          <label for="activityComments-${escapeHtml(task.id)}">コメント <span>${(task.comments || []).length}</span></label>
+          <label for="activityComments-${escapeHtml(task.id)}">コメント <span>${(task.comments || []).filter(item => !item.deletedAt).length}</span></label>
           <label for="activityHistory-${escapeHtml(task.id)}">対応履歴 <span>${(task.history || []).length}</span></label>
         </div>
         <div class="activity-tab-panel activity-comments-panel">
@@ -6597,6 +6599,7 @@ async function confirmTimelineMove() {
   } else {
     draft.completedAt = 0;
     draft.completedMemo = "";
+    draft.completedReason = "";
   }
 
   const changes = [];
@@ -6690,6 +6693,7 @@ async function saveTaskFromForm() {
     updatedAt: now,
     completedAt: isCompletedStatus(status) ? (existing?.completedAt || now) : 0,
     completedMemo: isCompletedStatus(status) ? (existing?.completedMemo || "") : "",
+    completedReason: isCompletedStatus(status) ? (existing?.completedReason || "") : "",
     knowledgeId: existing?.knowledgeId || ""
   });
 
@@ -6779,7 +6783,7 @@ function nextRecurringChild(parent) {
         occurrenceDate: repeatDate,
         generatedCount: rule.generatedCount + 1
       },
-      completedAt: 0, completedMemo: "",
+      completedAt: 0, completedMemo: "", completedReason: "", notice: null,
       knowledgeId: "", pinned: false, comments: [], actual: 0,
       checklist: (parent.checklist || []).map(item => ({ text: item.text, done: false })),
       history: appendHistory([], "定期タスクとして「" + parent.title + "」から作成されました（繰り返し予定日：" + repeatDate + "）。"),
@@ -7280,6 +7284,7 @@ async function transitionTaskStatus(task, status, memo = "") {
   } else {
     draft.completedAt = 0;
     draft.completedMemo = "";
+    draft.completedReason = "";
   }
   draft.lastChange = makeActivityChange("状態変更", [`状態: ${beforeStatus} → ${status}`, memo ? `完了メモ: ${shortText(memo, 40)}` : ""], {
     historyText: `状態を「${beforeStatus}」から「${status}」へ変更しました。${memo ? " 完了メモ：" + memo : ""}`
@@ -7313,12 +7318,58 @@ async function toggleChecklist(id, index, done) {
   if (!result.ok) showWriteFailure(result, 'チェックリストを保存できませんでした。');
 }
 
+// 書式は本文とは別に持つ。本文と合わない書式は捨て、本文だけを残す。
+function textFormat(text, value) {
+  const model = window.WorkBoardNoteTextFormatV671;
+  if (!model || !value || typeof value !== 'object') return null;
+  const source = String(value.text || '');
+  if (source === text) return model.envelope(text, value.runs || []);
+  // 保存時に前後の空白を取り除いた分だけ、書式の位置をずらす。
+  return source.trim() === text ? model.retarget(source, text, value) : null;
+}
+
+// お知らせする相手は、いまこのボードを使っている人だけ。自分には知らせない。
+function noticeRecipients(names) {
+  const chosen = new Set((Array.isArray(names) ? names : []).map(String));
+  return state.users.filter(name => name !== getCurrentUser() && chosen.has(name));
+}
+function noticeOf(names) {
+  const to = noticeRecipients(names);
+  return to.length ? { id: generateId(), to } : null;
+}
+
+// コメントと一緒に変える項目を、下書きのタスクへ反映する。変わった項目だけを返す。
+function applyCommentChanges(draft, values, original) {
+  const next = {
+    status: values.status === undefined ? original.status : String(values.status),
+    assignee: values.assignee === undefined ? original.assignee : String(values.assignee),
+    dueDate: values.dueDate === undefined ? original.dueDate : String(values.dueDate || ''),
+    dueTime: values.dueTime === undefined ? original.dueTime : String(values.dueTime || '')
+  };
+  if (!next.dueDate) next.dueTime = '';
+  const date = next.dueDate ? parseISODate(next.dueDate) : null;
+  if (!getStatusList().concat(original.status).includes(next.status)
+    || !getAssigneeOptions().concat(original.assignee).includes(next.assignee)
+    || (next.dueDate && !(/^\d{4}-\d{2}-\d{2}$/.test(next.dueDate) && date && toISODate(date) === next.dueDate))
+    || (next.dueTime && !/^\d{2}:\d{2}$/.test(next.dueTime))) return null;
+  const changes = [];
+  const add = (label, from, to) => { if (from !== to) changes.push({ label, from: from || 'なし', to: to || 'なし' }); };
+  const due = value => [value.dueDate, value.dueTime].filter(Boolean).join(' ');
+  add('状態', original.status, next.status);
+  add('担当', original.assignee, next.assignee);
+  add('期限', due(original), due(next));
+  Object.assign(draft, next);
+  if (isCompletedStatus(next.status)) draft.completedAt = draft.completedAt || Date.now();
+  else Object.assign(draft, { completedAt: 0, completedMemo: '', completedReason: '' });
+  return changes;
+}
+
+// コメントと、状態・担当・期限の変更は、必ず1回の保存にまとめる。どちらか片方だけが残ることはない。
 async function addComment(id, text, type = "作業メモ", options = {}) {
   const task = state.tasks.find(t => t.id === id);
   if (!task) return { ok: false, error: 'not-found' };
   const body = String(text || '').trim();
-  const requestedReplyTo = String(options?.replyTo || '').trim().slice(0, 120);
-  const replyTo = state.connectionMode === 'local-only' ? requestedReplyTo : '';
+  const replyTo = String(options?.replyTo || '').trim().slice(0, 120);
   if (replyTo && !(task.comments || []).some(comment => String(comment?.id || '') === replyTo)) {
     const failure = { ok: false, error: 'revision-or-relation-mismatch' };
     showWriteFailure(failure, `${type}を保存できませんでした。`);
@@ -7327,15 +7378,53 @@ async function addComment(id, text, type = "作業メモ", options = {}) {
   const draft = cloneTask(task);
   const comment = { id: generateId(), author: getCurrentUser(), type, text: body, createdAt: Date.now() };
   if (replyTo) comment.replyTo = replyTo;
+  const format = textFormat(body, options?.format), notify = noticeRecipients(options?.notify);
+  if (format) comment.format = format;
+  if (notify.length) comment.notify = notify;
+  const changes = options?.changes ? applyCommentChanges(draft, options.changes, task) : [];
+  if (!changes) return { ok: false, error: 'invalid-input' };
+  if (changes.length) comment.changes = changes;
   draft.comments = [...(draft.comments || []), comment];
-  draft.history = appendHistory(draft.history, `${type}を追加しました。`);
-  if (!replyTo) {
-    draft.lastChange = makeActivityChange(`${type}追加`, [`${type}: ${shortText(body, 48)}`], { summary: `${type}が追加されました` });
+  const summary = changes.map(item => `${item.label}: ${item.from} → ${item.to}`);
+  draft.history = appendHistory(draft.history, `${type}を追加しました${summary.length ? `（${summary.join('、')}）` : ''}。`);
+  // 返信だけなら相手へのお知らせで足りるので、ボード全体の更新としては扱わない。
+  if (!replyTo || changes.length) {
+    draft.lastChange = makeActivityChange(`${type}追加`, [...summary, `${type}: ${shortText(body, 48)}`],
+      summary.length ? {} : { summary: `${type}が追加されました` });
     draft.updatedAt = Date.now();
     draft.updatedBy = getCurrentUser();
   }
-  const result = await persistTask(draft);
+  // 状態が変わるときは、定期タスクの次回分も同じ保存で作る。
+  const result = draft.status !== task.status ? await commitTaskDraft('task-comment', task, draft) : await persistTask(draft);
   if (!result.ok) showWriteFailure(result, `${type}を保存できませんでした。`);
+  return result.ok ? { ...result, commentId: comment.id } : result;
+}
+
+// 直すのは本人だけ。消すのは本人と管理者。返信が付いていても、返信は残す。
+async function changeComment(command) {
+  const task = state.tasks.find(item => item.id === String(command.id || ''));
+  const comment = task?.comments.find(item => item.id && item.id === String(command.commentId || ''));
+  if (!comment || comment.deletedAt) return { ok: false, error: 'not-found' };
+  const removing = command.type === 'comment.delete', mine = comment.author === getCurrentUser();
+  if (session.role === 'viewer' || !(mine || (removing && session.role === 'admin'))) return { ok: false, error: 'permission-denied' };
+  const text = String(command.text || '').trim();
+  if (!removing && (!text || text.length > 6000)) return { ok: false, error: 'invalid-input' };
+  // 開いてから別の人や別の端末で直されていたら、黙って上書きしない。
+  if (!removing && Number(command.editedAt || 0) !== Number(comment.editedAt || 0)) return { ok: false, error: 'revision-or-relation-mismatch' };
+  const draft = cloneTask(task), target = draft.comments.find(item => item.id === comment.id);
+  const legacy = String(target.text || '').match(/^\[\[wb-reply:([A-Za-z0-9_-]{1,120})\]\]/);
+  if (legacy && !target.replyTo) target.replyTo = legacy[1];
+  delete target.format;
+  if (removing) {
+    Object.assign(target, { text: '', deletedAt: Date.now(), deletedBy: getCurrentUser() });
+    delete target.reactions; delete target.notify;
+  } else {
+    const format = textFormat(text, command.format);
+    Object.assign(target, { text, editedAt: Date.now(), ...(format ? { format } : {}) });
+  }
+  draft.history = appendHistory(draft.history, removing ? 'コメントを削除しました。' : 'コメントを編集しました。');
+  const result = await persistTask(draft);
+  if (!result.ok) showWriteFailure(result, `コメントを${removing ? '削除' : '編集'}できませんでした。`);
   return result;
 }
 
@@ -9242,7 +9331,7 @@ function paletteNextSnapshot() {
       id: task.id, title: task.title, status: task.status, priority: task.priority,
       category: task.category, assignee: task.assignee, requester: task.requester || '',
       dueDate: task.dueDate || '', dueTime: task.dueTime || '',
-      description: task.description || '', requester: task.requester || '',
+      description: task.description || '', descriptionFormat: task.descriptionFormat || null, completedReason: task.completedReason, completedMemo: task.completedMemo,
       tags: [...(task.tags || [])], checklist: (task.checklist || []).map(item => ({ text: item.text, done: Boolean(item.done) })),
       history: (task.history || []).slice(-5).map(h => ({ text: String(h.text || ''), author: String(h.author || ''), createdAt: Number(h.createdAt) || 0 })),
       recurrence: task.recurrence || 'none', recurrenceRule: {...task.recurrenceRule}, hasSeries:isRecurringDeleteCandidate('task',task),knowledgeId:task.knowledgeId||'', pinned: Boolean(task.pinned),
@@ -9568,7 +9657,7 @@ async function importTasks(command) {
       importedAs: item.id
     });
     task.lastChange = makeTaskChangeInfo(null, task);
-    task.history = appendHistory([], 'ファイルから取り込みました。');
+    task.history = appendHistory([], command.source === 'grid' ? '表からまとめて登録しました。' : 'ファイルから取り込みました。');
     tasks[item.id] = { ...task, revision: 1 };
   }
   const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])));
@@ -9671,6 +9760,9 @@ async function savePaletteNextTaskV370(command) {
     updatedBy: getCurrentUser(), updatedAt: now,
     completedAt: isCompletedStatus(status) ? (existing?.completedAt || now) : 0,
     completedMemo: isCompletedStatus(status) ? (existing?.completedMemo || '') : '',
+    completedReason: isCompletedStatus(status) ? (existing?.completedReason || '') : '',
+    descriptionFormat: textFormat(description, command.descriptionFormat === undefined ? existing?.descriptionFormat : command.descriptionFormat),
+    notice: noticeOf(command.notify),
     knowledgeId: existing?.knowledgeId || ''
   });
   const change = makeTaskChangeInfo(existing, draft);
@@ -9694,7 +9786,8 @@ const projectStore = createProjectStore({
   sharedPath: SHARED_PATH, localKey: `system-task-projects:${ROOM_ID}`,
   api: { db: session.db, ref, onValue, runTransaction },
   canEdit: () => session.role !== 'viewer', mode: () => state.connectionMode, tasks: () => state.tasks,
-  currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId,
+  currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId, isCompleted: isCompletedStatus,
+  choices: () => ({ status: getStatusList(), assignee: getAssigneeOptions(), priority: ['緊急', '高', '中', '低'], category: state.categories, completedReason: COMPLETION_REASONS }),
   executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange, isValidTaskInput,
   defaultStatus: getDefaultOpenStatus, addCategories,
   starts: () => window.WorkBoardOriginStartBridge, onChange: notifyPaletteNextSubscribers
@@ -9930,10 +10023,15 @@ window.WorkBoardPaletteBridge = Object.freeze({
         if (!text || text.length > 6000
           || !['作業メモ','業者回答','確認依頼','申し送り'].includes(command.commentType))
           return {ok:false,error:'invalid-input'};
-        result = await addComment(id, text, command.commentType, {replyTo:command.replyTo||''});
+        result = await addComment(id, text, command.commentType, {replyTo:command.replyTo||'',
+          format:command.format, notify:command.notify, changes:command.changes});
         break;
       }
-      case 'task.bulk.update':
+      case 'comment.edit':
+      case 'comment.delete':
+        if (!paletteScheduleOwnerV372(command)) return {ok:false,error:'owner-mismatch'};
+        result = await changeComment(command);
+        break;
       case 'task.bulk.complete': {
         // Validate the caller's ownership and every original revision before
         // entering the existing atomic, CAS-checked bulk write.
@@ -9952,8 +10050,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
           [item.id, item.revision]));
         result = await applyBulkAction({
           source: 'origin', ids, expectedRevisions,
-          action: command.type === 'task.bulk.complete' ? 'complete' : command.action,
-          target: command.target || ''
+          action: 'complete'
         });
         break;
       }
