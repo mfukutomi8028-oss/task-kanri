@@ -123,7 +123,7 @@ for(const width of [320,390,1366]){
   await tab.click();
   const chart=root.locator('.origin-task-layout-timeline #projectGantt');
   await expect(chart).toBeVisible();
-  await expect(chart.locator('.gantt-row:not(.gantt-group) .gantt-name button')).toHaveText([/期限切れの対応/,/今日の対応/,/将来の確認/,/来週から始める更新/]);
+  await expect(chart.locator('.gantt-row:not(.gantt-group) .gantt-name [data-action="open"]')).toHaveText([/期限切れの対応/,/今日の対応/,/将来の確認/,/来週から始める更新/]);
   await expect(chart.locator('.gantt-task.is-late')).toHaveCount(1);
   await expect(root.locator('.gantt-undated')).toContainText('期限なしの棚卸し');
   await expect(root.locator('.origin-task-summary')).toContainText('表示 5件');
@@ -171,3 +171,36 @@ test('Origin task gantt moves dates and keeps grouping, scale and scroll positio
  await expect(root.locator('#projectGroup')).toHaveValue('status');
  await expect(root.locator('[data-action="project-scale"][data-value="week"]')).toHaveAttribute('aria-pressed','true');
 });
+// 完了の処理は一覧と同じもの（task-done）を使う。
+for(const width of [390,1366]){
+ test('Origin '+width+'px gantt rows complete and reopen a task without opening it',async({page})=>{
+  test.setTimeout(90000);
+  const root=await launch(page,width,'gantt-done');
+  // 残ったチェック項目があると、一覧と同じ確認が出る。
+  const asked=[];page.on('dialog',dialog=>{asked.push(dialog.message());void dialog.accept();});
+  const [first,second]=await addTasks(page,[{title:'先に終える作業',days:1},{title:'次の作業',days:3}]);
+  const completed=id=>page.evaluate(key=>window.WorkBoardPaletteBridge.readSnapshot().tasks.find(t=>t.id===key).completed,id);
+  await root.locator('[data-action="task-layout"][data-value="timeline"]').click();
+  const done=root.locator('.gantt-done[data-id="'+first+'"]');
+  await expect(done).toHaveAccessibleName('先に終える作業を完了にする');
+  const box=await done.boundingBox();
+  if(width<768){expect(box.width).toBeGreaterThanOrEqual(44);expect(box.height).toBeGreaterThanOrEqual(42);}
+  await done.click();
+  await expect.poll(()=>completed(first)).toBe(true);
+  expect(asked).toHaveLength(1);
+  await expect(root.locator('#overlay')).toBeHidden();
+  await expect(done).toHaveCount(0);
+  // 行が消えたあとは、次の行から続けられる。
+  await expect(root.locator('.gantt-name [data-action="open"][data-id="'+second+'"]')).toBeFocused();
+  await expect(root.locator('#originDoneNotice')).toContainText('理由');
+  await root.locator('#originDoneNotice [data-done-undo]').click();
+  await expect.poll(()=>completed(first)).toBe(false);
+  await done.click();
+  await expect.poll(()=>completed(first)).toBe(true);
+  await root.locator('[data-action="task-filter"][data-value="done"]').click();
+  await expect(done).toHaveText('戻す');
+  await done.click();
+  await expect.poll(()=>completed(first)).toBe(false);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
+ });
+}
