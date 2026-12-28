@@ -756,6 +756,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      ? await memoBridge?.dispatch?.(command) : await dispatchWithStatusChoice(dispatched);
    if(result?.ok){
      let linkNotice='';
+     if(command.documentId)originProjects.documents.taskCreated(command.documentId,result.id);
      if(createFromMessage)originMessagingEntry?.finishRecordDraft?.();
      if(linkType){
        if(result.linkStatus!=='linked')linkNotice=label+'。元メッセージへのリンクは付けずに保存しました。';
@@ -2447,6 +2448,13 @@ const originWorkload=window.WorkBoardOriginWorkload.create({
  holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,
  refresh:()=>{if(view==='tools'&&originTool==='report')render();}
 });
+mount.addEventListener('change',event=>{
+ const memoId=event.target.dataset?.memoDocument,projectId=event.target.value;
+ if(memoId===undefined||!projectId)return;
+ const memo=findItem('memos',memoId);
+ event.target.value='';
+ if(memo&&closePanel(false,false))originProjects.documents.fromMemo(projectId,{title:memo.title,body:memo.body||'',runs:window.WorkBoardNoteTextFormatV671.read(memo.body||'',memo.bodyFormat)});
+});
 mount.addEventListener('change',event=>{if(!originWorkTools.change(event.target))void originWorkload.change(event.target)});
 // 保存の順番を守るため、ほかの保存が終わるまで受け付けない。
 async function dispatchFromTool(command){
@@ -2463,7 +2471,7 @@ function openSideView(route){
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
  handleRoute(route);
 }
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginTaskLinks.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginTaskLinks.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginDocuments.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
 const originCategoryStyle=window.WorkBoardOriginCategoryStyle.create({
  mount,esc,getSnapshot:()=>snapshot,send,refresh:()=>render(),
  attach:attachOriginDescription,formatOf:form=>originMemoEditors.get(form)?.getFormat()||null,onApplied:()=>updateOriginDraftState()
@@ -2473,6 +2481,10 @@ const originProjects=window.WorkBoardOriginProjects.create({
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,setStatus:setOriginTaskStatus,
  openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,holidayName:date=>bridge.holidayName?.(date)||'',
  copySection:project=>originStart.projectSection(project),
+ deviceDrafts:{read:(...args)=>originDrafts.read(...args),write:(...args)=>originDrafts.write(...args),clear:(...args)=>originDrafts.clear(...args)},
+ newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)},
+ // 検索の画面に、後から届いた文書の題名を加える。
+ onDocuments:()=>{if(view==='search')render()},
  inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
 });
 const originConditions=window.WorkBoardOriginTaskConditions.create({
@@ -2813,7 +2825,7 @@ function taskPanel(t){
  ${t.desc?`<section class="origin-task-section origin-detail-section" id="originTaskWork"><h3>説明</h3><div class="record-description rich-text">${window.WorkBoardRichText.markup(t.desc,t.descFormat)}</div></section>`:''}
  ${items.length?`<section class="origin-task-section" ${!t.desc?'id="originTaskWork"':''}><h3>作業項目 <small>${done}/${items.length}</small></h3>${items.map((x,i)=>`<label class="origin-task-check"><input data-action="task-check" data-id="${esc(t.id)}" data-index="${i}" data-revision="${t.revision}" type="checkbox" ${x.done?'checked':''}/><span class="${x.done?'is-done':''}">${esc(x.text)}</span></label>`).join('')}</section>`:''}
  ${t.tags?.length?`<section class="origin-task-section"><h3>タグ</h3><div class="record-meta">${t.tags.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></section>`:''}
- ${originProjects.detailFields(t)}${originProjects.detailChildren(t)}
+ ${originProjects.detailFields(t)}${originProjects.detailChildren(t)}${originProjects.documents.citing(t)}
  ${originWorkLogs.markup(t)}
  ${originComments.markup(t)}
  <section class="origin-task-section origin-task-related-section" id="originTaskLinks">
@@ -3309,7 +3321,7 @@ function originPanelFooter(kind,id,editing,item){
      const rows=data.todos.filter(t=>t.done===item.done),index=rows.findIndex(t=>t.id===id);
      secondary=`<button type="button" class="secondary-button" data-action="todo-toggle" data-id="${safeId}">${item.done?'未完了に戻す':'完了にする'}</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="up" ${index<=0?'disabled':''}>上へ移動</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="down" ${index>=rows.length-1?'disabled':''}>下へ移動</button>`;
    }
-   if(kind==='memos')secondary=`<button type="button" class="secondary-button" data-action="memo-task" data-id="${safeId}">タスクにする</button>`;
+   if(kind==='memos')secondary=`<button type="button" class="secondary-button" data-action="memo-task" data-id="${safeId}">タスクにする</button>${snapshot.canEdit&&snapshot.projects?.some(p=>!p.archived)?`<select class="secondary-button" data-memo-document="${safeId}" aria-label="このメモを文書にするプロジェクト"><option value="">文書にする…</option>${snapshot.projects.filter(p=>!p.archived).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`:''}`;
    if(originMessagingEntry&&['tasks','events','memos'].includes(kind)){
      secondary+='<button type="button" class="secondary-button" data-action="message-share" data-kind="'+kind+'" data-id="'+safeId+'">メッセージに共有</button>';
    }
@@ -3341,7 +3353,7 @@ function panelShow(kind,id,edit=false,seed={}){
  panelOpen=true;panelMode=edit?'edit':'detail';panelKind=kind;panelId=id||'';
  const freshObj=obj||{},v={...freshObj,...seed};
  if(edit){
- const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><span>01 / CONTENT</span><h3>仕事の内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label><div class="form-field full"><label for="originTaskDescription">説明</label><textarea id="originTaskDescription" name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項"></textarea>${originCategoryStyle.slot}</div></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><span>02 / PLAN</span><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status" required>${originStatusChoices({...v,status:v.status||'未着手'}).map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><span>03 / PROJECT</span><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><span>04 / OPTIONS</span><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div><button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}${originPeople.markup()}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
+ const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}${v.documentId?`<input type="hidden" name="documentId" value="${esc(v.documentId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><span>01 / CONTENT</span><h3>仕事の内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label><div class="form-field full"><label for="originTaskDescription">説明</label><textarea id="originTaskDescription" name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項"></textarea>${originCategoryStyle.slot}</div></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><span>02 / PLAN</span><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status" required>${originStatusChoices({...v,status:v.status||'未着手'}).map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><span>03 / PROJECT</span><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><span>04 / OPTIONS</span><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div><button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}${originPeople.markup()}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
  kind==='templates'?originTemplateEditor(v):kind==='knowledge'?originKnowledgeEditor(v):
  kind==='todos'?`<div class="origin-todo-edit-fields"><label class="form-field">やること <span class="help">必須</span><input name="title" value="${esc(v.title||'')}" maxlength="${snapshot.todoTitleMaxLength}" required placeholder="何をしますか？"/></label><label class="form-field origin-todo-status-field"><span>状態</span><select name="done"><option value="false" ${!v.done?'selected':''}>未完了</option><option value="true" ${v.done?'selected':''}>完了</option></select></label><label class="form-field">補足メモ<textarea name="memo" maxlength="${snapshot.todoMemoMaxLength}" placeholder="必要な情報を記録（任意）">${esc(v.memo||'')}</textarea></label></div>`:
  kind==='events'?originScheduleEditor(v,id):
@@ -3373,7 +3385,7 @@ function panelShow(kind,id,edit=false,seed={}){
  if(kind==='events')$('#editForm').dataset.startAt=$('#editForm').elements.namedItem('startAt').value;
  attachOriginDateControls($('#editForm'));
  initialFormSnapshot=formSnapshot($('#editForm'));
- if(kind==='tasks'){offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId));originCategoryStyle.offer($('#editForm'));}
+ if(kind==='tasks'){offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId||seed.documentId));originCategoryStyle.offer($('#editForm'));}
  updateOriginDraftState();
  }else{
  const t=obj;let body='';
@@ -3415,7 +3427,7 @@ function panelShow(kind,id,edit=false,seed={}){
  }
  $('#sheet').dataset.readerKind=edit?'':kind;
  if(!edit)attachOriginDateControls($('#sheet'));
- if(!edit&&kind==='tasks'){originComments.mounted();originWorkLogs.mounted(id);}else originWorkLogs.closed();
+ if(!edit&&kind==='tasks'){originComments.mounted();originWorkLogs.mounted(id);originProjects.documents.fillCiting();}else originWorkLogs.closed();
  if(!edit&&id&&(kind==='tasks'||kind==='events'))showOriginMessageLink(kind,id);
  $('#overlay').hidden=false;document.body.style.overflow='hidden';syncOriginEditorViewport();if(edit&&window.innerWidth>770)$('#editForm [name="title"]')?.focus();else $('#sheet .sheet-close')?.focus();
 }
@@ -3453,7 +3465,7 @@ let originTaskDraftBase=null,originTaskDraftPending=null,originTaskDraftTimer=0;
 function originTaskDraftFields(form){
  const fields={};
  for(const field of form.elements){
-  if(!field.name||['checkText','checkDone','desc','intakeId'].includes(field.name))continue;
+  if(!field.name||['checkText','checkDone','desc','intakeId','documentId'].includes(field.name))continue;
   const toggle=['checkbox','radio'].includes(field.type);
   fields[field.name]=[...(fields[field.name]||[]),...(toggle&&!field.checked?[]:[field.value])];
  }
@@ -4046,7 +4058,11 @@ function originSearchMatches(term){
    for(const project of snapshot.projects||[])for(const [index,link] of (project.links||[]).entries()){
      const title=String(link.title||link.url),lower=title.toLocaleLowerCase();
      if(!tokens.every(token=>(lower+' '+String(link.url).toLocaleLowerCase()).includes(token)))continue;
-     found.push({kind:'links',id:project.id+'/'+index,label:'資料',title,details:project.name,snippet:'',score:lower.startsWith(term)?0:lower.includes(term)?1:3,order:5,finished:Boolean(project.archived)});
+     found.push({kind:'links',action:'search-link',id:project.id+'/'+index,label:'資料',title,details:project.name,snippet:'',score:lower.startsWith(term)?0:lower.includes(term)?1:3,order:5,finished:Boolean(project.archived)});
+   }
+   for(const paper of originProjects.documents.titles()){
+     const lower=paper.title.toLocaleLowerCase(),project=(snapshot.projects||[]).find(item=>item.id===paper.project);
+     if(project&&tokens.every(token=>lower.includes(token)))found.push({kind:'links',action:'document-show',id:paper.id,label:'文書',title:paper.title,details:project.name,snippet:'',score:lower.startsWith(term)?0:1,order:5,finished:Boolean(project.archived)});
    }
  }
  const completion=originCompletionCounts(found.filter(item=>searchKind==='all'||item.kind===searchKind).map(item=>item.finished));
@@ -4067,7 +4083,7 @@ function renderOriginFullSearch(){
  const total=matches.length,visible=filtered.slice(0,originFullSearchLimit);
  const facets=[['all','すべて'],...types].map(([id,label])=>
   `<button type="button" data-action="full-search-kind" data-value="${id}" aria-pressed="${searchKind===id}">${esc(label)} <small>${id==='all'?total:counts[id]}</small></button>`).join('');
- const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.kind==='links'?'search-link':'open'}"${originSearchTarget(item)}>
+ const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.kind==='links'?item.action:'open'}"${originSearchTarget(item)}>
   <span class="origin-full-search-kind">${esc(item.label)}</span>
   <span class="origin-full-search-hit-body"><strong>${originSearchMark(item.title,originFullSearchQuery.trim())}</strong><small>${esc(item.details||'詳細を開いて確認')}</small>${item.snippet?`<span class="origin-search-snippet">${originSearchMark(item.snippet,originFullSearchQuery.trim())}</span>`:''}</span>
   <span class="origin-full-search-chevron">${icon('right',16)}</span>
@@ -4138,7 +4154,7 @@ function renderSearch(q){
    +'<span class="origin-search-count">'+(kind==='all'?total:counts[kind])+'</span></button>'
  ).join('');
  const results=visible.map(item=>'<button type="button" class="search-hit"'
-   +' data-action="'+(item.kind==='links'?'search-link':'search-open')+'"'+originSearchTarget(item)+'>'
+   +' data-action="'+(item.kind==='links'?item.action:'search-open')+'"'+originSearchTarget(item)+'>'
    +'<strong>'+originSearchMark(item.title,term)+'</strong><span>'+esc(item.label)
    +(item.details?' · '+esc(item.details):'')+'</span>'
    +(item.snippet?'<span class="origin-search-snippet">'+originSearchMark(item.snippet,term)+'</span>':'')+'</button>').join('');
@@ -4315,7 +4331,7 @@ async function saveForm(f){
    status:String(fd.get('status')),priority:String(fd.get('priority')),category:String(fd.get('category')),
    dueDate:String(fd.get('due')||''),dueTime:fd.get('due')?String(fd.get('dueTime')||''):'',description:String(fd.get('desc')||''),descriptionFormat:originMemoEditors.get(f)?.getFormat()||null,notify:originPeople.read(f),
    requester:String(fd.get('requester')||''),tags:String(fd.get('tags')||''),checklist:rows.map(x=>x.text).join('\n'),
-   checklistDone:rows.map(x=>x.done),pinned:fd.has('pinned'),startDate:String(fd.get('startDate')||''),startRevision:Number(f.dataset.startRevision),...originRecurrenceValues(f),...originProjects.editorValues(fd),...(fd.get('intakeId')?{intakeId:String(fd.get('intakeId'))}:{})};
+   checklistDone:rows.map(x=>x.done),pinned:fd.has('pinned'),startDate:String(fd.get('startDate')||''),startRevision:Number(f.dataset.startRevision),...originRecurrenceValues(f),...originProjects.editorValues(fd),...(fd.get('intakeId')?{intakeId:String(fd.get('intakeId'))}:{}),...(fd.get('documentId')?{documentId:String(fd.get('documentId'))}:{})};
   const saved=await send(command,id?'タスクを更新しました':'タスクを登録しました',{close:true});
   if(saved)originPeople.remember(command.notify);
   return saved;
@@ -4478,7 +4494,8 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a.startsWith('condition-'))return originConditions.action(el,render);
  if(a.startsWith('columns-'))return originColumns.action(el,render);
  if(a.startsWith('saved-filter-'))return originSavedFilters.action(el);
- if(/^(project|milestone|link|gantt|setup)-/.test(a))return originProjects.action(el);
+ if(/^(project|milestone|link|gantt|setup|doc)-/.test(a))return originProjects.action(el);
+ if(a==='document-show'){const paper=originProjects.documents.find(id);if(!paper||(panelOpen&&!closePanel(false,false)))return;closeSearch();originProjects.documents.open(paper.project,id);return originProjects.show(paper.project,'links');}
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
  if(a.startsWith('start-'))return void originStart.action(el);
@@ -5117,6 +5134,7 @@ function refreshFromCanonical(){
  }
 }
 bridge.subscribe(s=>{snapshot=s;refreshFromCanonical()});
+bridge.subscribe(()=>originProjects.documents.onData());
 memoBridge?.subscribe?.(items=>{memoItems=items;refreshFromCanonical()});
 window.addEventListener('workboard:task-starts-changed',refreshFromCanonical);
 window.WorkBoardTaskWatch.subscribe(refreshTaskWatch);

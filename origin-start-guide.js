@@ -162,7 +162,7 @@
         .map(([stage, tasks]) => `<li><h3>${esc(stage.name)}</h3><ul>${tasks.map(task => `<li${known.has(task.parentKey) ? ' class="is-child"' : ''}><span>${esc(task.title)}</span><time>${dates(task)}</time></li>`).join('')}</ul></li>`).join('');
     }
     const noteOf = next => copy
-      ? `タスク${next.tasks.length}件を、すべて未完了で作ります。${copy.body.base ? '一番早い日付が、始める日になります。' : '日付のあるタスクが無いため、日付は入りません。'}コメント、作業時間、完了の記録、繰り返しの設定は引き継ぎません。`
+      ? `タスク${next.tasks.length}件を、すべて未完了で作ります。${copy.body.base ? '一番早い日付が、始める日になります。' : '日付のあるタスクが無いため、日付は入りません。'}コメント、作業時間、完了の記録、繰り返しの設定、文書は引き継ぎません。`
       : `タスク${next.tasks.length}件を、あなたの担当で作ります。日程は土日を除いた目安で、祝日は考慮していません。作成後に変更できます。`;
     const check = (name, label) => `<label class="start-check"><input type="checkbox" name="${name}" value="1"${draft[name] ? ' checked' : ''}>${label}</label>`;
     function previewMarkup() {

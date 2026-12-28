@@ -241,7 +241,7 @@
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink, copySection, holidayName }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink, copySection, holidayName, deviceDrafts, newTask, onDocuments }) {
     let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     // 注意のあるものだけに絞っているか。shown は、いま表に出ている内容（印刷に使う）。
     let alertOnly = false, shown = null;
@@ -297,6 +297,9 @@
     const links = root.WorkBoardOriginTaskLinks.create({ mount, esc, notify, getData, getSnapshot, dispatch });
     const setup = root.WorkBoardOriginProjectSetup.create({ mount, esc, icon, dateControl, getData, getSnapshot, write, refresh });
 
+    const documents = root.WorkBoardOriginDocuments.create({ mount, esc, icon, notify, confirm: message => root.confirm(message), drafts: deviceDrafts, today, dateLabel, getProject: current, getProjects: projects, getTasks: () => getData().tasks, canWork: canEdit, refresh, onLoaded: () => onDocuments(),
+      isActive: () => isActive() && !creating && tab === 'links' && Boolean(current()), openProject: id => show(id, 'links'), newTask, linksMarkup: () => linksMarkup(), linkCount: () => current().links.length });
+
     // ---- 左メニュー --------------------------------------------------------
     function sideMarkup(activeView) {
       const active = projects().filter(project => !project.archived), tasks = getData().tasks;
@@ -317,7 +320,7 @@
       if (!project && ['milestones', 'links', 'settings'].includes(tab)) tab = 'home';
       const tabs = TABS.filter(([id]) => project || !['milestones', 'links', 'settings'].includes(id));
       const chooser = `<select data-project-change="project" class="select-small" aria-label="表示するプロジェクト">${option(ALL, '全体', selected)}${projects().map(item => option(item.id, item.name + (item.archived ? '（アーカイブ）' : ''), selected)).join('')}</select>`;
-      const bodies = { home: homeMarkup, tasks: tasksMarkup, board: boardMarkup, gantt: ganttMarkup, milestones: milestonesMarkup, links: linksMarkup, settings: settingsMarkup };
+      const bodies = { home: homeMarkup, tasks: tasksMarkup, board: boardMarkup, gantt: ganttMarkup, milestones: milestonesMarkup, links: documents.markup, settings: settingsMarkup };
       return `<div class="page-heading"><div><h1 class="project-title">${dot(project)}${esc(project?.name || 'すべてのタスク')}</h1></div><div class="heading-meta"><span class="project-chooser">${chooser}</span>${addButton('タスクを追加', '', 'origin-page-primary')}</div></div>
 <div class="project-view"><nav class="project-tabs" aria-label="プロジェクトの表示" data-origin-scroll-key="project-tabs">${tabs.map(([id, label, glyph]) => `<button type="button" data-action="project-tab" data-value="${id}" ${tab === id ? 'aria-current="page"' : ''}>${icon(glyph, 17)}${label}</button>`).join('')}</nav>
 ${project?.archived ? '<p class="project-note">このプロジェクトはアーカイブ中です。左の一覧には出ません。設定から戻せます。</p>' : ''}${bodies[tab]()}</div>`;
@@ -638,15 +641,16 @@ ${copySection(project)}
     }
 
     // ---- 操作の受け口 ------------------------------------------------------
-    function show(id, next = tab) { selected = id; tab = next; creating = false; limit = LIST_STEP; formError = ''; editMilestone = closing = ''; pendingMove = null; alertOnly = false; picked.clear(); filters.query = ''; filters.assignee = ''; filters.milestone = ''; filters.scope = ''; openView('project'); }
+    function show(id, next = tab) { documents.leave(); selected = id; tab = next; creating = false; limit = LIST_STEP; formError = ''; editMilestone = closing = ''; pendingMove = null; alertOnly = false; picked.clear(); filters.query = ''; filters.assignee = ''; filters.milestone = ''; filters.scope = ''; openView('project'); }
     async function action(element) {
       const { action: name, id, value } = element.dataset;
+      if (name.startsWith('doc-')) return documents.action(element);
       if (name.startsWith('setup-')) return setup.action(element, current());
       if (name === 'project-fold') { if (!folded.delete(id)) folded.add(id); return refresh(); }
       if (name === 'project-open') return show(id, selected === id && isActive() ? 'home' : tab);
-      if (name === 'project-new') { creating = true; formError = ''; openView('project'); mount.querySelector('#projectName')?.focus({ preventScroll: true }); return; }
+      if (name === 'project-new') { documents.leave(); creating = true; formError = ''; openView('project'); mount.querySelector('#projectName')?.focus({ preventScroll: true }); return; }
       if (name === 'project-new-cancel') { creating = false; delete drafts.new; return refresh(); }
-      if (name === 'project-tab') { tab = value; formError = ''; pendingMove = null; editMilestone = closing = ''; return refresh(); }
+      if (name === 'project-tab') { documents.leave(); tab = value; formError = ''; pendingMove = null; editMilestone = closing = ''; return refresh(); }
       if (name === 'project-more') { limit += LIST_STEP; return refresh(); }
       if (name === 'project-lane') { openLanes.add(value); return refresh(); }
       if (name === 'project-scale') { view.scale = value; saveGantt(); delete ganttScroll[ganttKey()]; return refresh(); }
@@ -680,7 +684,9 @@ ${copySection(project)}
       if (name === 'link-delete') { await saveProject({ links: current().links.filter((_, index) => index !== Number(value)) }, '資料を一覧から外しました'); return refresh(); }
       if (name === 'project-archive') { await saveProject({ archived: !current().archived }, current().archived ? '一覧へ戻しました' : 'アーカイブしました'); return refresh(); }
       if (name === 'project-delete') {
-        const project = current();
+        const project = current(), papers = documents.count(project.id);
+        if (papers === null) return notify('文書があるかを確かめています。少し待って、もう一度押してください。');
+        if (papers) return notify(`文書が${papers}件残っているため削除できません。文書を移すか消すか、アーカイブしてください。`);
         if (!root.confirm(`プロジェクト「${project.name}」を削除しますか？マイルストーンと資料のリンクも消え、元に戻せません。`)) return;
         if (await write({ type: 'project.delete', id: project.id, revision: project.revision }, 'プロジェクトを削除しました')) show(ALL, 'home');
       }
@@ -877,7 +883,7 @@ ${copySection(project)}
     return Object.freeze({
       selection: () => scoped().filter(task => picked.has(task.id)).map(task => task.id), clearSelection() { picked.clear(); refresh(); },
       render, action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, show, taskGantt,
-      afterRender: placeGantt, offerShift: links.offer, waiting: links.waiting, isHeld: () => Boolean(dragging || keyMove || links.isDragging()), number, ALL
+      afterRender: placeGantt, offerShift: links.offer, waiting: links.waiting, documents, isHeld: () => documents.isHeld() || Boolean(dragging || keyMove || links.isDragging()), number, ALL
     });
   }
 
