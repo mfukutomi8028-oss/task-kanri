@@ -4,7 +4,7 @@
   'use strict';
   if (root.WorkBoardProjectCore) return;
 
-  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999, weekHours: 100,
+  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999, weekHours: 100, groups: 30, groupName: 20, groupMembers: 100,
     statuses: 10, statusName: 20, fields: 20, fieldName: 30, fieldOptions: 30, optionName: 40, fieldText: 200, fieldLong: 2000, fieldRestoreDays: 30, categoryTemplate: 1000 });
   // 先頭と最後の状態は、どのプロジェクトでも同じ。間だけをプロジェクトごとに決める。
   const FIRST_STATUS = '未着手', DONE_STATUS = '完了';
@@ -44,6 +44,13 @@
       if (name && amount) rows.set(name, { name, hours: amount });
     }
     return [...rows.values()];
+  }
+  // お知らせの相手をまとめたグループ。人は名前で持ち、いなくなった人は使うときに除く。
+  function normalizePeopleGroups(value) {
+    const seen = new Set();
+    return (Array.isArray(value) ? value : Object.values(value || {})).map(item => ({ id: String(item?.id || ''), name: String(item?.name || '').trim().slice(0, LIMITS.groupName),
+      members: [...new Set(Object.values(item?.members || {}).map(name => String(name || '').trim().slice(0, 40)).filter(Boolean))].slice(0, LIMITS.groupMembers) }))
+      .filter(item => /^[A-Za-z0-9-]{3,60}$/.test(item.id) && item.name && !seen.has(item.id) && seen.add(item.id)).slice(0, LIMITS.groups);
   }
   const isLink = value => /^https?:\/\/[^\s]+$/i.test(String(value || ''));
 
@@ -394,6 +401,6 @@
   }
 
   root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
-    normalizeWeekHours, normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
+    normalizeWeekHours, normalizePeopleGroups, normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
     planFields, buildTree, canBeParent, progress, burndown, milestoneResult, barRange, ganttRows, ganttRange, moveBar, shiftFollowers, MARKS, ganttMarks });
 })(globalThis);

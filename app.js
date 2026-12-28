@@ -129,6 +129,7 @@ const state = {
   categories: loadCategories(),
   categoryStyles: loadCategoryStyles(),
   weekHours: loadWeekHours(),
+  peopleGroups: loadPeopleGroups(),
   taskTemplates: loadTaskTemplates(),
   // 本人が決めた状態の一覧。未設定なら、ボード共通の初期値（sharedStatuses）を使う。
   statusSettings: { list: null, revision: 0 },
@@ -451,6 +452,7 @@ function setupFirebase() {
     if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
     setCategoryStyles(meta.categoryStyles);
     setWeekHours(meta.weekHours);
+    setPeopleGroups(meta.peopleGroups);
     if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
     state.sharedStatuses = Array.isArray(meta.statuses) ? uniqueStatuses(meta.statuses) : null;
     syncCurrentUserStatuses();
@@ -8050,6 +8052,18 @@ function setWeekHours(values) {
   state.weekHours = window.WorkBoardProjectCore.normalizeWeekHours(values);
   localStorage.setItem(weekHoursKey(), JSON.stringify(state.weekHours));
 }
+// お知らせの相手をまとめたグループ。
+function peopleGroupsKey() {
+  return `system-task-people-groups:${ROOM_ID}`;
+}
+function loadPeopleGroups() {
+  try { return window.WorkBoardProjectCore.normalizePeopleGroups(JSON.parse(localStorage.getItem(peopleGroupsKey()) || '[]')); }
+  catch { return []; }
+}
+function setPeopleGroups(values) {
+  state.peopleGroups = window.WorkBoardProjectCore.normalizePeopleGroups(values);
+  localStorage.setItem(peopleGroupsKey(), JSON.stringify(state.peopleGroups));
+}
 // 分類の名前を変える・消すとき、色とひな形も同じ保存で合わせる。無いときは書き込みの対象に含めない。
 function categoryStyleFields(name, next = '') {
   if (!state.categoryStyles.some(item => item.name === name)) return {};
@@ -9302,6 +9316,8 @@ function paletteNextSnapshot() {
     categoryStyleRevision: normalizeRevision(state.metaRevisions.categoryStyles),
     weekHours: state.weekHours.map(item => ({ ...item })),
     weekHoursRevision: normalizeRevision(state.metaRevisions.weekHours),
+    peopleGroups: state.peopleGroups.map(item => ({ ...item, members: [...item.members] })),
+    peopleGroupsRevision: normalizeRevision(state.metaRevisions.peopleGroups),
     templates: state.taskTemplates.map(item=>({...item})),
     templateRevision: normalizeRevision(state.metaRevisions.taskTemplates),
     management:{users:[...state.users],categories:[...state.categories],statuses:getStatusList({includeTaskOnly:false}),protectedStatuses:getStatusList({includeTaskOnly:false}).filter(isProtectedDeleteStatus),colors:{...state.userColors}},
@@ -9970,6 +9986,18 @@ window.WorkBoardPaletteBridge = Object.freeze({
         const values = window.WorkBoardProjectCore.normalizeWeekHours(command.values);
         result = await persistMetaFields({ weekHours: values });
         if (result?.ok) { setWeekHours(values); render(); }
+        break;
+      }
+      case 'groups.save': {
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        if (command.revision !== normalizeRevision(state.metaRevisions.peopleGroups)) return { ok: false, error: 'revision-or-relation-mismatch' };
+        const values = window.WorkBoardProjectCore.normalizePeopleGroups(command.values);
+        // 担当者の名前や、全員を指す名前と混ざらないようにする。
+        const reserved = new Set([...getAssigneeOptions(), ...state.tasks.map(task => task.assignee).filter(Boolean), 'システム', '全員', '共通'].map(normalizeUser));
+        const before = new Map(state.peopleGroups.map(item => [item.id, item.name]));
+        if (values.some(item => before.get(item.id) !== item.name && reserved.has(normalizeUser(item.name)))) return { ok: false, error: 'name-taken' };
+        result = await persistMetaFields({ peopleGroups: values });
+        if (result?.ok) { setPeopleGroups(values); render(); }
         break;
       }
       case 'management.write': {
