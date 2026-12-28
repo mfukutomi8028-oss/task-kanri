@@ -372,6 +372,30 @@ try {
   await database(PROJECT, `${I}/${code('c')}`, 'PUT', { ...invitation(), createdAt: 1, expiresAt: Date.now() - 1000 });
   await deny('期限の過ぎた番号での参加', () => fresh.update(joining(fresh, code('c'))));
   await deny('無いボードへの申請', () => fresh.set(`roomsV2/test-none/access/requests/${fresh.uid}`, { email: emailOf('新人'), name: '新人', requestedAt: stamp }));
+  // 限定プロジェクト。移すときの印がある間だけ、管理者が、ほかの人の記録を日時ごと写せる。
+  const PRIVATE = `p-${'a'.repeat(12)}${Date.now().toString(36)}`.padEnd(26, 'b'), PB = `roomsV2/${PRIVATE}`;
+  const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });
+  await deny('編集者の限定プロジェクトの作成', () => editor.update(making(editor)));
+  await allow('管理者の限定プロジェクトの作成', () => admin.update(making(admin)));
+  await allow('中の人の、元のボードの確認', () => admin.get(`${PB}/access/origin/from`));
+  for (const user of [editor, viewer, other, nobody]) for (const child of ['access/origin', 'shared/projects', 'access/members']) await deny(`選ばれていない人の ${child}`, () => user.get(`${PB}/${child}`));
+  await allow('選んだ人の追加', () => admin.update({ [`${PB}/access/members/${editor.uid}`]: { role: 'editor', name: '編集' }, [`userBoards/${editor.uid}/${PRIVATE}`]: true }));
+  await allow('選ばれた人の読取', () => editor.get(`${PB}/shared`));
+  const oldLog = { task: 't1', uid: editor.uid, by: '編集', date: '2027-01-05', minutes: 30, createdAt: 1000, updatedAt: 2000 };
+  const carry = { [`${PB}/worklogs/log-carried1`]: oldLog, [`${PB}/worklogs/log-carried2`]: { ...oldLog, minutes: 15 }, [`${PB}/workTotals/t1`]: 45 };
+  await deny('印の無い、ほかの人の記録の写し', () => admin.update(carry));
+  await deny('編集者の印', () => editor.set(`${PB}/access/moving/${editor.uid}`, stamp));
+  await deny('ほかの人の印', () => admin.set(`${PB}/access/moving/${editor.uid}`, stamp));
+  await deny('先の時刻の印', () => admin.set(`${PB}/access/moving/${admin.uid}`, Date.now() + HOURS));
+  await allow('管理者の印', () => admin.set(`${PB}/access/moving/${admin.uid}`, stamp));
+  await deny('印があっても、編集者の写し', () => editor.update({ [`${PB}/worklogs/log-carried3`]: { ...oldLog, uid: admin.uid, by: '管理' } }));
+  await allow('印のある間の写し', () => admin.update(carry));
+  await deny('写した記録の、日時の書き換え', () => admin.update({ [`${PB}/worklogs/log-carried1/createdAt`]: 5 }));
+  await allow('印を消す', () => admin.set(`${PB}/access/moving/${admin.uid}`, null));
+  await deny('印を消した後の写し', () => admin.update({ [`${PB}/worklogs/log-carried4`]: oldLog, [`${PB}/workTotals/t1`]: 75 }));
+  await database(PROJECT, `${PB}/access/moving/${admin.uid}`, 'PUT', Date.now() - 180000);
+  await deny('古い印での写し', () => admin.update({ [`${PB}/worklogs/log-carried4`]: oldLog, [`${PB}/workTotals/t1`]: 75 }));
+  await database(PROJECT, `userBoards/${admin.uid}/${PRIVATE}`, 'DELETE'); await database(PROJECT, `userBoards/${editor.uid}/${PRIVATE}`, 'DELETE');
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

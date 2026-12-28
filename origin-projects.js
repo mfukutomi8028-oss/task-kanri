@@ -241,7 +241,7 @@
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink, copySection, holidayName, deviceDrafts, files, newTask, onDocuments, exportCalendar }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, sideChanged, inboxLink, copySection, holidayName, deviceDrafts, files, newTask, onDocuments, exportCalendar }) {
     let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     // 注意のあるものだけに絞っているか。shown は、いま表に出ている内容（印刷に使う）。
     let alertOnly = false, shown = null;
@@ -300,16 +300,21 @@
     const documents = root.WorkBoardOriginDocuments.create({ mount, esc, icon, notify, confirm: message => root.confirm(message), drafts: deviceDrafts, today, dateLabel, getProject: current, getProjects: projects, getTasks: () => getData().tasks, files, canWork: canEdit, refresh, onLoaded: () => onDocuments(),
       isActive: () => isActive() && !creating && tab === 'links' && Boolean(current()), openProject: id => show(id, 'links'), newTask, linksMarkup: () => linksMarkup(), linkCount: () => current().links.length });
 
+    const privacy = { inside: Boolean(root.WorkBoardProjectPrivacy?.inside()), ...root.WorkBoardOriginProjectPrivacy.create({ mount, esc, notify, getSnapshot,
+      refresh: () => { sideChanged(); if (isActive() && (creating || tab === 'settings')) refresh(); }, isShown: () => isActive() && (creating || tab === 'settings') }) };
+
     // ---- 左メニュー --------------------------------------------------------
+    let opening = privacy.takeOpening();
     function sideMarkup(activeView) {
+      if (opening && projects().length) { opening = false; setTimeout(() => show(projects()[0].id, 'home')); }
       const active = projects().filter(project => !project.archived), tasks = getData().tasks;
       const count = id => tasks.filter(task => !task.completed && (id === ALL || task.projectId === id)).length;
       const isOpen = id => activeView === 'project' && !creating && selected === id;
       const row = (id, label, mark) => `<button type="button" class="side-link" data-action="project-open" data-id="${esc(id)}" ${isOpen(id) ? 'aria-current="page"' : ''}>${mark}<span title="${esc(label)}">${esc(label)}</span><small aria-label="未完了${count(id)}件">${count(id)}</small></button>`;
-      return `${inboxLink(activeView)}
+      return `${privacy.inside ? privacy.sideMarkup() : ''}${inboxLink(activeView)}
 <button type="button" class="side-link side-rail" data-action="project-open" data-id="${esc(selected)}" ${activeView === 'project' ? 'aria-current="page"' : ''}>${icon('folder', 19)}<span>プロジェクト</span></button>
-<div class="side-heading"><span>プロジェクト</span>${canEdit() ? `<button type="button" data-action="project-new" title="新しいプロジェクト" aria-label="新しいプロジェクト">${icon('plus', 17)}</button>` : ''}</div>
-<div class="side-list">${row(ALL, '全体', icon('layers', 17))}${active.map(project => row(project.id, project.name, dot(project))).join('')}</div>`;
+<div class="side-heading"><span>プロジェクト</span>${canEdit() && !privacy.inside ? `<button type="button" data-action="project-new" title="新しいプロジェクト" aria-label="新しいプロジェクト">${icon('plus', 17)}</button>` : ''}</div>
+<div class="side-list">${row(ALL, '全体', icon('layers', 17))}${active.map(project => row(project.id, project.name, dot(project))).join('')}${privacy.inside ? '' : privacy.sideMarkup()}</div>`;
     }
 
     // ---- 画面全体 ----------------------------------------------------------
@@ -593,10 +598,11 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
       return `<section class="project-panel"><form class="project-form" data-project-form="settings" data-key="settings:${esc(project.id)}">${projectFields(`settings:${project.id}`, project)}${errorMarkup()}<div class="project-actions"><button class="primary-button">保存</button></div></form></section>
 ${setup.settings(project)}
 ${copySection(project)}
+${privacy.settingsMarkup(project)}
 <section class="project-panel"><h2>${project.archived ? 'アーカイブから戻す' : '終わったプロジェクト'}</h2><p class="project-note" style="margin:6px 0 12px">${project.archived ? '左の一覧へ戻します。' : 'アーカイブすると左の一覧から外れます。タスクは残り、いつでも戻せます。'}</p><div class="project-actions"><button type="button" class="secondary-button" data-action="project-archive">${project.archived ? '一覧へ戻す' : 'アーカイブする'}</button><button type="button" class="text-button project-danger" data-action="project-delete" ${count ? 'disabled' : ''}>削除</button>${count ? `<span class="project-note">タスクが${count}件あるため削除できません。</span>` : ''}</div></section>`;
     }
     function newMarkup() {
-      return `<div class="page-heading"><div><h1>新しいプロジェクト</h1></div></div><div class="project-view"><section class="project-panel"><form class="project-form" data-project-form="new" data-key="new">${projectFields('new', null)}${errorMarkup()}<div class="project-actions"><button class="primary-button">作成</button><button type="button" class="secondary-button" data-action="project-new-cancel">やめる</button></div></form></section><p class="project-note">仕事の種類に合わせたタスクも一緒に用意したいときは、<button type="button" class="text-button" data-action="start-open">ひな形から始める</button></p></div>`;
+      return `<div class="page-heading"><div><h1>新しいプロジェクト</h1></div></div><div class="project-view"><section class="project-panel"><form class="project-form" data-project-form="new" data-key="new">${projectFields('new', null)}${privacy.newMarkup()}${errorMarkup()}<div class="project-actions"><button class="primary-button">作成</button><button type="button" class="secondary-button" data-action="project-new-cancel">やめる</button></div></form></section><p class="project-note">仕事の種類に合わせたタスクも一緒に用意したいときは、<button type="button" class="text-button" data-action="start-open">ひな形から始める</button></p></div>`;
     }
 
     async function saveProject(values, label) {
@@ -611,6 +617,7 @@ ${copySection(project)}
         const next = { name: values.name.trim(), color: values.color, description: values.description.trim() };
         if (!next.name) formError = 'プロジェクト名を入力してください。';
         else if (projects().some(project => project.name === next.name && project.id !== (kind === 'new' ? '' : selected))) formError = '同じ名前のプロジェクトがあります。';
+        else if (kind === 'new' && privacy.isPrivateNew()) return void privacy.submitNew(next);
         else result = kind === 'new' ? await write({ type: 'project.save', values: next }, 'プロジェクトを作成しました') : await saveProject(next, 'プロジェクトを保存しました');
         if (result && kind === 'new') { creating = false; selected = result.id; tab = 'home'; }
       }
@@ -648,7 +655,7 @@ ${copySection(project)}
       if (name.startsWith('setup-')) return setup.action(element, current());
       if (name === 'project-fold') { if (!folded.delete(id)) folded.add(id); return refresh(); }
       if (name === 'project-open') return show(id, selected === id && isActive() ? 'home' : tab);
-      if (name === 'project-new') { documents.leave(); creating = true; formError = ''; openView('project'); mount.querySelector('#projectName')?.focus({ preventScroll: true }); return; }
+      if (name === 'project-new') { documents.leave(); creating = true; formError = ''; privacy.reset(); openView('project'); mount.querySelector('#projectName')?.focus({ preventScroll: true }); return; }
       if (name === 'project-new-cancel') { creating = false; delete drafts.new; return refresh(); }
       if (name === 'project-tab') { documents.leave(); tab = value; formError = ''; pendingMove = null; editMilestone = closing = ''; return refresh(); }
       if (name === 'project-more') { limit += LIST_STEP; return refresh(); }
@@ -697,6 +704,7 @@ ${copySection(project)}
       if (box) { box.innerHTML = tab === 'board' ? lanes() : tab === 'gantt' ? projectChart() : taskList(); placeGantt(); }
     };
     function change(target) {
+      if (privacy.change(target)) return;
       const set = target.dataset;
       if (set.projectChange === 'project') return show(target.value);
       if (set.projectChange === 'group') { if (isTaskGantt()) { view.taskGroup = target.value; saveGantt(); } else view.group = target.value; return refresh(); }
@@ -883,7 +891,7 @@ ${copySection(project)}
 
     return Object.freeze({
       selection: () => scoped().filter(task => picked.has(task.id)).map(task => task.id), clearSelection() { picked.clear(); refresh(); },
-      render, action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, show, taskGantt,
+      render, action, privacyAction: privacy.action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, show, taskGantt,
       afterRender: placeGantt, offerShift: links.offer, waiting: links.waiting, documents, isHeld: () => documents.isHeld() || Boolean(dragging || keyMove || links.isDragging()), number, ALL
     });
   }

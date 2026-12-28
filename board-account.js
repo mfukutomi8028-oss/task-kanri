@@ -10,7 +10,7 @@
 
   const { element: el, sanitizeName, ROLES } = board;
   const { ref, update, onValue } = session.sdk.database;
-  const isAdmin = session.role === 'admin';
+  const isAdmin = session.role === 'admin', isPrivate = board.isPrivateBoard(session.roomId);
   const path = child => board.accessPath(session.roomId, child);
   const INVITE_DAYS = 7;
   // 管理者にするのは、参加した後に改めて行う。リンクが別の人に渡ったときの影響を小さくするため。
@@ -29,7 +29,7 @@
       el('dt', {}, '名前'), el('dd', {}, session.user),
       el('dt', {}, 'メールアドレス'), el('dd', {}, session.email),
       el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
-    isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
+    isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人はプロジェクトの「設定」で、権限と名前は元のボードで変えます。') : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
       el('section', {}, el('h3', {}, 'メンバー'), list,
         el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
       inviteSection(),
@@ -151,17 +151,19 @@
     return select;
   }
 
+  // 限定プロジェクトの側の権限も、同じ更新でそろえる。外した人が、限定プロジェクトだけ見られるまま残らないようにするため。
+  const follow = (uid, member) => root.WorkBoardProjectPrivacy?.follow(uid, member) || {};
   function memberRow([uid, member]) {
     const own = uid === session.uid;
     const role = roleSelect(member.role, `${member.name}の権限`);
     role.disabled = own;
     role.addEventListener('change', () => void save(
-      { [`${path('members')}/${uid}/role`]: role.value }, `${member.name}の権限を「${ROLES[role.value]}」に変更しました。`));
+      { [`${path('members')}/${uid}/role`]: role.value, ...follow(uid, { role: role.value, name: member.name }) }, `${member.name}の権限を「${ROLES[role.value]}」に変更しました。`));
     return el('li', {}, el('strong', {}, member.name), role,
       own ? el('span', { class: 'account-self' }, '自分')
         : el('button', { type: 'button', class: 'ghost-button', onclick: () => {
           if (!root.confirm(`${member.name}の利用を停止しますか？\n本人の付箋やToDoは残り、もう一度承認すると使えるようになります。`)) return;
-          void save({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null },
+          void save({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...follow(uid, null) },
             `${member.name}の利用を停止しました。`);
         } }, '利用を停止'));
   }
@@ -203,7 +205,7 @@
     await save({
       [`${path('members')}/${uid}`]: { role, name },
       [`userBoards/${uid}/${session.roomId}`]: true,
-      [`${path('requests')}/${uid}`]: null
+      [`${path('requests')}/${uid}`]: null, ...follow(uid, { role, name })
     }, `${name}の利用を承認しました。`);
   }
 
@@ -218,7 +220,7 @@
   }
   // 申請とメンバーの一覧は、管理者が画面を開いている間だけ取得する。
   function watch() {
-    if (!isAdmin || stop) return;
+    if (!isAdmin || isPrivate || stop) return;
     const failed = error => {
       console.warn('Member list is unavailable', error);
       report('メンバーの一覧を取得できませんでした。', true);
@@ -236,6 +238,7 @@
     if (dialog.open) return;
     report('');
     watch();
+    if (isAdmin && !isPrivate) void root.WorkBoardProjectPrivacy?.load();
     dialog.showModal();
   }
 

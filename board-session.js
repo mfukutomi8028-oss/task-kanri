@@ -27,6 +27,8 @@
 
   const sanitizeRoomId = value => String(value || '').replace(/[.#$/\[\]]/g, '-').slice(0, 60);
   const sanitizeName = value => String(value || '').normalize('NFKC').replace(/\s+/g, '').slice(0, 12);
+  // 選んだ人だけが見られる限定プロジェクトの場所。ボードの一覧には出さず、元のボードの左メニューから開く。
+  const isPrivateBoard = roomId => /^p-[a-z0-9]{20,40}$/.test(roomId);
   const sharedPath = (roomId, child = '') => `roomsV2/${roomId}/shared${child ? `/${child}` : ''}`;
   const personalPath = (roomId, uid, child = '') => `roomsV2/${roomId}/personal/${uid}${child ? `/${child}` : ''}`;
   const accessPath = (roomId, child = '') => `roomsV2/${roomId}/access${child ? `/${child}` : ''}`;
@@ -76,7 +78,7 @@
     const localHost = host === '127.0.0.1' || host === 'localhost';
     const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
     if (!localHost || !validPort(port) || !validPort(authPort) || productionUrl
-      || !(requestedRoom() === '' || /^(?:test|b)-/.test(requestedRoom()))) {
+      || !(requestedRoom() === '' || /^(?:test|b|p)-/.test(requestedRoom()))) {
       throw new Error('test-emulator-configuration-rejected');
     }
     sdk.auth.connectAuthEmulator(auth, `http://${host}:${authPort}`, { disableWarnings: true });
@@ -332,6 +334,13 @@
       signedInNote(accountOf(connection.auth).email));
   }
 
+  // 限定プロジェクトは、申請では入れない。見られる人は、元のボードの管理者が選ぶ。
+  function showPrivate(account) {
+    clearCachedBoardData();
+    show('このプロジェクトは開けません', el('p', {}, '選ばれた人だけが見られるプロジェクトです。必要なときは、ボードの管理者へ相談してください。'),
+      button('自分のボードへ戻る', () => location.assign(location.pathname), 'board-session-primary'), signedInNote(account.email));
+  }
+
   // 利用を停止された人の端末にも、ボードの控えを残さない。
   function showRequest(roomId, pending, notice = '') {
     clearCachedBoardData();
@@ -388,18 +397,19 @@
       if (!account) return invite?.open ? showSignUp(invite) : showLogin(closed);
       const assigned = Object.entries(await read(`userBoards/${account.uid}`) || {})
         .filter(([, allowed]) => allowed === true).map(([id]) => ({ id, name: '' }));
-      const requested = requestedRoom();
-      if (requested && assigned.some(board => board.id === requested)) { if (invite) forgetInvite(); return await openBoard(requested, assigned); }
+      const requested = requestedRoom(), boards = assigned.filter(board => !isPrivateBoard(board.id));
+      if (requested && assigned.some(board => board.id === requested)) { if (invite) forgetInvite(); return await openBoard(requested, boards); }
       if (invite?.open) return showJoin(invite);
-      if (!requested && assigned.length === 1) return await openBoard(assigned[0].id, assigned);
-      if (!assigned.length) {
+      if (!requested && boards.length === 1) return await openBoard(boards[0].id, boards);
+      if (isPrivateBoard(requested)) return showPrivate(account);
+      if (!boards.length) {
         const target = requested || sanitizeRoomId(readStorage(ROOM_KEY));
         return showRequest(target, Boolean(target && await read(accessPath(target, `requests/${account.uid}`))), closed);
       }
-      await Promise.all(assigned.map(async board => {
+      await Promise.all(boards.map(async board => {
         board.name = String(await read(sharedPath(board.id, 'meta/roomName')).catch(() => '') || '');
       }));
-      showBoards(assigned, requested);
+      showBoards(boards, requested);
     } catch (error) { showFailure(error); }
   }
 
@@ -439,7 +449,7 @@
       hide();
       resolveReady(current);
     } catch (error) {
-      if (isDenied(error)) return showRequest(roomId, false);
+      if (isDenied(error)) return isPrivateBoard(roomId) ? showPrivate(accountOf(connection.auth)) : showRequest(roomId, false);
       showFailure(error);
     }
   }
@@ -484,7 +494,7 @@
   }
 
   root.WorkBoardSession = Object.freeze({
-    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard
+    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard, isPrivateBoard
   });
   void start();
 })(window);

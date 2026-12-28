@@ -30,7 +30,8 @@ const unchanged = target => {
 // 新しいボードは、いまのボードの管理者だけが、まだ何も無い場所にだけ作れる。
 // 作る人・元のボード・最初の管理者・使用ボードの4か所を、1回の更新でまとめて書く。
 const boardIsNew = "!root.child('roomsV2/' + $board).exists()";
-const boardId = '/^b-[a-z0-9]{20,40}$/';
+// b- は別の組織のボード、p- は選んだ人だけが見られる限定プロジェクト。
+const boardId = '/^[bp]-[a-z0-9]{20,40}$/';
 const creates = access => `${signedIn} && ${boardIsNew} && ${access}.child('origin/by').val() === auth.uid`;
 
 // 受付フォーム。リンクを知っている人は、ログインせずに1件ずつ送れる。送った内容は外からは読めない。
@@ -44,12 +45,17 @@ const HOUR = 3600000, INTAKE_GAP = 3000, INTAKE_PER_DAY = 100;
 const gateOpen = `(data.parent().child('from').isNumber() && now < data.parent().child('from').val() + ${24 * HOUR})`;
 const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child}`;
 
+// プロジェクトを限定の場所へ移す・戻す間だけ、管理者が、ほかの人の作った記録を日時や名前ごと写せるようにする。
+// 印は2分で切れ、移す更新と同時に消す。印があっても、すでにある記録は書き換えられない。
+const moving = `(${isAdmin} && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).isNumber() && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).val() > now - 120000)`;
+const movedIn = `(!data.exists() && ${moving})`;
+
 // 作業時間の記録と、タスクごとの合計（分）。2つは同じ更新で書き、合計の増減が記録の増減と同じときだけ認める。
 const logTask = "(newData.exists() ? newData : data).child('task').val()";
 const minutesIn = snapshot => `(${snapshot}.child('minutes').isNumber() ? ${snapshot}.child('minutes').val() : 0)`;
 const totalIn = base => `${base}.child('workTotals/' + ${logTask})`;
 const oldTotal = totalIn("root.child('roomsV2/' + $board)"), newTotal = totalIn('newData.parent().parent()');
-const totalMatches = `${newTotal}.val() === (${oldTotal}.isNumber() ? ${oldTotal}.val() : 0) + ${minutesIn('newData')} - ${minutesIn('data')}`;
+const totalMatches = `(${moving} || ${newTotal}.val() === (${oldTotal}.isNumber() ? ${oldTotal}.val() : 0) + ${minutesIn('newData')} - ${minutesIn('data')})`;
 
 // プロジェクトの文書。本文・一覧・版を1回の更新で書き、版の番号が1つずつ続くときだけ認める。
 const docBody = "newData.parent().parent().child('body/' + $id)", pastBody = "newData.parent().parent().parent().child('body/' + $id)";
@@ -69,12 +75,15 @@ export const accountRules = {
     $board: {
       access: {
         origin: {
+          // 限定プロジェクトがどのボードのものかを、中の人が知るため。
+          '.read': canRead,
           '.write': `${signedIn} && ${boardIsNew} && $board.matches(${boardId}) && newData.child('by').val() === auth.uid && ${adminOf("newData.child('from').val()")}`,
           '.validate': "newData.hasChildren(['from', 'by'])",
           from: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,60}$/)' },
           by: { '.validate': 'newData.isString()' },
           ...noOther
         },
+        moving: { $uid: { '.write': `${isAdmin} && auth.uid === $uid`, '.validate': 'newData.val() === now' } },
         members: {
           // 担当者名から通知の届け先を引くため、同じボードの利用者どうしは一覧を読める。
           '.read': canRead,
@@ -141,7 +150,7 @@ export const accountRules = {
         '.read': canRead,
         $task: {
           $uid: {
-            '.write': isOwner,
+            '.write': `(${isOwner}) || ${moving}`,
             '.validate': `newData.val() === ${member('$uid')}.child('name').val()`
           }
         }
@@ -151,16 +160,16 @@ export const accountRules = {
         '.read': canRead,
         '.indexOn': ['task', 'date'],
         $id: {
-          '.write': `${canEdit} && (data.exists() ? (data.child('uid').val() === auth.uid || ${role} === 'admin') : newData.child('uid').val() === auth.uid) && ${totalMatches}`,
+          '.write': `${canEdit} && (data.exists() ? (data.child('uid').val() === auth.uid || ${role} === 'admin') : (newData.child('uid').val() === auth.uid || ${moving})) && ${totalMatches}`,
           '.validate': "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['task', 'uid', 'by', 'date', 'minutes', 'createdAt', 'updatedAt'])",
           task: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,80}$/) && (!data.exists() || newData.val() === data.val())' },
           uid: { '.validate': '!data.exists() || newData.val() === data.val()' },
-          by: { '.validate': `newData.val() === (data.exists() ? data.val() : ${member('auth.uid')}.child('name').val())` },
+          by: { '.validate': `newData.val() === (data.exists() ? data.val() : ${member('auth.uid')}.child('name').val()) || ${movedIn}` },
           date: { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' },
           minutes: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 1440 && newData.val() % 1 === 0' },
           note: text(1, 100),
-          createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
-          updatedAt: { '.validate': 'newData.val() === now' },
+          createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now) || ${movedIn}` },
+          updatedAt: { '.validate': `newData.val() === now || ${movedIn}` },
           ...noOther
         }
       },
@@ -195,9 +204,9 @@ export const accountRules = {
             project: text(1, 80), title: text(1, 100), parent: text(1, 80), tasks: text(1, 1400),
             order: { '.validate': 'newData.isNumber()' }, size: { '.validate': 'newData.isNumber()' },
             revision: { '.validate': "newData.val() === newData.parent().parent().parent().child('body/' + $id + '/revision').val()" },
-            by: { '.validate': `${kept} || ${memberName}` },
-            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now)` },
-            updatedAt: { '.validate': `${kept} || newData.val() === now` },
+            by: { '.validate': `${kept} || ${memberName} || ${movedIn}` },
+            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now) || ${movedIn}` },
+            updatedAt: { '.validate': `${kept} || newData.val() === now || ${movedIn}` },
             ...noOther
           }
         },
@@ -206,9 +215,9 @@ export const accountRules = {
             '.write': canEdit,
             '.validate': "newData.hasChildren(['text', 'revision', 'by', 'uid', 'at', 'since']) && newData.parent().parent().child('index/' + $id + '/revision').val() === newData.child('revision').val()",
             text: text(0, 100000),
-            revision: { '.validate': 'newData.val() === (data.exists() ? data.val() + 1 : 1)' },
-            by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' },
-            at: { '.validate': 'newData.val() === now' }, since: { '.validate': `newData.val() === now || ${kept}` },
+            revision: { '.validate': `newData.val() === (data.exists() ? data.val() + 1 : 1) || (newData.isNumber() && ${movedIn})` },
+            by: { '.validate': `${memberName} || ${movedIn}` }, uid: { '.validate': `newData.val() === auth.uid || ${movedIn}` },
+            at: { '.validate': `newData.val() === now || ${movedIn}` }, since: { '.validate': `newData.val() === now || ${kept} || ${movedIn}` },
             ...noOther
           }
         },
@@ -218,14 +227,14 @@ export const accountRules = {
             '.write': removeOnly,
             $revision: {
               '.write': addOrRemove,
-              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && ${isLatest}`,
-              by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' }, at: { '.validate': 'newData.val() === now' },
+              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && (${isLatest} || ${moving})`,
+              by: { '.validate': `${memberName} || ${movedIn}` }, uid: { '.validate': `newData.val() === auth.uid || ${movedIn}` }, at: { '.validate': `newData.val() === now || ${movedIn}` },
               size: { '.validate': 'newData.isNumber()' }, from: { '.validate': 'newData.isNumber()' },
               ...noOther
             }
           }
         },
-        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `${isLatest} && newData.val() === ${pastBody}.child('text').val()` } } },
+        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `(${isLatest} && newData.val() === ${pastBody}.child('text').val()) || (newData.isString() && ${movedIn})` } } },
         // 編集中の印。付ける・外すのは本人だけ。文書を消すときは一緒に消す。
         editing: {
           $id: {

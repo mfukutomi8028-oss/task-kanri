@@ -2495,7 +2495,7 @@ const originProjects=window.WorkBoardOriginProjects.create({
  newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)},
  // 検索の画面に、後から届いた文書の題名を加える。
  onDocuments:()=>{if(view==='search')render()},
- inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
+ sideChanged:()=>renderSideProjects(),inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
 });
 const originConditions=window.WorkBoardOriginTaskConditions.create({
  mount,esc,icon,dateControl:originDateControl,today:()=>base,getData:()=>data,getSnapshot:()=>snapshot,
@@ -2552,7 +2552,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
 .origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
 .origin-full-search .origin-search-snippet{margin-top:3px;font-size:13px}
 .search-hit mark,.origin-full-search mark{padding:0 1px;border-radius:3px;background:var(--warn-bg);color:inherit}
@@ -4510,6 +4510,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a.startsWith('condition-'))return originConditions.action(el,render);
  if(a.startsWith('columns-'))return originColumns.action(el,render);
  if(a.startsWith('saved-filter-'))return originSavedFilters.action(el);
+ if(a.startsWith('privacy-'))return void originProjects.privacyAction(el);
  if(/^(project|milestone|link|gantt|setup|doc)-/.test(a))return originProjects.action(el);
  if(a==='document-show'){const paper=originProjects.documents.find(id);if(!paper||(panelOpen&&!closePanel(false,false)))return;closeSearch();originProjects.documents.open(paper.project,id);return originProjects.show(paper.project,'links');}
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
