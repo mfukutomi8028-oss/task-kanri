@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "709",
+  "baselineRelease": "710",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -293,6 +293,8 @@
         "task-filter-core.js",
         "origin-task-conditions.js",
         "origin-saved-filters.js",
+        "origin-keys.js",
+        "origin-guide.js",
         "backup-core.js",
         "board-backup.js",
         "origin-backup.js",
