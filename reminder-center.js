@@ -108,9 +108,11 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
   }
 
   // Windows側の通知。消すまで残す指定にし、使えない端末では画面内の表示だけにする。
-  function systemNotification(title, body, tag, onclick) {
+  function systemNotification(title, body, tag, onclick, item) {
     if (!('Notification' in win) || win.Notification.permission !== 'granted') return false;
     try {
+      // 閉じていても受け取る端末では、同じお知らせが二重に並ばないよう、そちらの窓口から出す。
+      if (item && options.desktop?.(title, { body, tag, requireInteraction: true }, item)) return true;
       const notification = new win.Notification(title, { body, tag, renotify: true, requireInteraction: true });
       notification.onclick = () => { win.focus(); onclick?.(); notification.close(); };
       return true;
@@ -120,7 +122,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     const allowed = policy(item);
     const timing = reminderTiming(item, now());
     const title = `${kindName(item)}：${item.title}`;
-    if (allowed.desktop) systemNotification(title, [timing.label, item.note].filter(Boolean).join('\n'), item.key, () => openAndSettle(item));
+    if (allowed.desktop) systemNotification(title, [timing.label, item.note].filter(Boolean).join('\n'), item.key, () => openAndSettle(item), item);
     if (allowed.sound) options.sound(title);
   }
   // 同じ項目は、画面を読み込み直しても一度だけ鳴らす。
@@ -135,7 +137,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     useCurrentScope();
     if (records[item.key]?.alerted) return;
     record(item.key, { alerted: true });
-    if (policy(item).desktop) systemNotification(item.title, item.note, item.key, () => open(item));
+    if (policy(item).desktop) systemNotification(item.title, item.note, item.key, () => open(item), item);
   }
 
   function ensureHost() {
@@ -241,6 +243,11 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     hold(source, on) { if (held.has(source) === Boolean(on)) return; if (on) held.add(source); else held.delete(source); render(); },
     alertOnce,
     notifyOnce,
+    // 閉じているときの通知を押して開いた項目。画面に残っているものなら、確認した扱いにする。
+    openKey({ key, kind, id }) {
+      const item = [...sources.values()].flat().find(entry => entry.key === key || entry.kind === kind && entry.id === id);
+      if (item) openAndSettle(item); else open({ kind, id });
+    },
     refresh: render,
     refreshAppearance: place,
     permission: () => ('Notification' in win ? win.Notification.permission : 'unsupported'),

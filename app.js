@@ -4024,6 +4024,7 @@ reminderCenter.configure({
   // 確認リマインダーは、予定と同じ設定にまとめる。
   policy: item => window.WorkBoardNoticeSettings?.policy(item.notice || (item.kind === "intake" ? "intake" : "schedule"),
     { holiday: Boolean(getJapaneseHolidayName(new Date())) }),
+  desktop: (title, options, item) => window.WorkBoardPush?.show(title, options, item) === true,
   sound: title => {
     flashReminderTitle(title);
     playReminderBeep();

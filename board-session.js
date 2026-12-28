@@ -375,6 +375,8 @@
   }
 
   async function leave() {
+    // この端末への届け先は、ログインの印があるうちに消す。
+    await root.WorkBoardPush?.release().catch(error => console.warn('お知らせの届け先を消せませんでした', error));
     await connection.sdk.auth.signOut(connection.auth);
     clearCachedBoardData();
     clearDrafts();

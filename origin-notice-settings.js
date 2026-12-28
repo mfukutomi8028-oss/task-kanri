@@ -6,7 +6,7 @@
 
   const css = `
 .notice-dialog{width:min(600px,calc(100% - 28px))}
-.notice-dialog form{display:grid;gap:20px}
+.notice-dialog form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
 .notice-table{width:100%;border-collapse:collapse;font-size:14px}
 .notice-table th{font-weight:650;text-align:left}
 .notice-table thead th{padding:0 0 8px;color:var(--muted);font-size:12px}
@@ -17,17 +17,24 @@
 .notice-table td label{display:grid;place-items:center;min-height:44px;cursor:pointer}
 .notice-dialog input[type=checkbox]{flex:none;width:19px;height:19px;margin:0;accent-color:var(--accent)}
 .notice-dialog input:disabled{cursor:not-allowed;opacity:.5}
-.notice-quiet{display:grid;gap:2px;margin:0;padding:0;border:0}
+.notice-quiet{display:grid;min-width:0;gap:2px;margin:0;padding:0;border:0}
 .notice-quiet legend{padding:0;margin-bottom:2px;font-size:14px;font-weight:650}
 .notice-quiet>label{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;cursor:pointer}
 .notice-times span{flex:none;white-space:nowrap}
 @media(max-width:480px){.notice-table thead th+th,.notice-table td{width:62px}}
-.notice-times{display:flex;align-items:center;gap:8px;padding-left:29px}
+.notice-times{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-left:29px}
 .notice-times input{width:auto;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}
 .notice-dialog p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}
 .notice-dialog .notice-error{color:var(--red);font-size:13px;font-weight:650}
 .notice-dialog .notice-error:empty{display:none}
 .notice-dialog .origin-bulk-review-footer .is-main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.notice-push{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.notice-push[hidden]{display:none}
+.notice-push h3{margin:0;font-size:14px;font-weight:650}
+.notice-push .notice-push-state{color:var(--ink);font-size:14px}
+.notice-push div{display:flex;flex-wrap:wrap;gap:8px}
+.notice-push button{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.notice-push button:disabled{opacity:.55;cursor:default}
 .origin-inbox-muted{margin:14px 0 4px;text-align:center;color:var(--muted);font-size:12px}
 .origin-inbox-muted button{min-height:44px;padding:0 6px;border:0;background:none;color:var(--accent-dark);font:inherit;text-decoration:underline;cursor:pointer}`;
 
@@ -37,6 +44,18 @@
     denied: 'PCの通知は、ブラウザの設定で止められています。アドレス欄の左のマークから「通知」を許可すると届きます。',
     unsupported: 'このブラウザは、PCの通知に対応していません。'
   };
+
+  // 閉じていても受け取れるか。端末ごとの話なので、保存ボタンとは分けて、その場で入れる・止める。
+  const PUSH = {
+    'needs-home': 'iPhoneやiPadでは、先にホーム画面へ追加し、そこから開くと使えます。',
+    'needs-keep': 'この端末は、ブラウザを閉じるとログアウトします。ログインし直すときに「ログインしたままにする」を選ぶと使えます。',
+    unsupported: 'このブラウザは、閉じている間のお知らせに対応していません。',
+    denied: '通知がブラウザの設定で止められています。アドレス欄の左のマークから「通知」を許可すると使えます。',
+    off: 'この端末では、ボードを開いている間だけ届きます。',
+    on: 'この端末では、ボードを閉じていても届きます。'
+  };
+  const PUSH_ERRORS = { denied: '通知が許可されなかったため、変えていません。', limit: '登録できる端末の上限（1人10台）か、短い時間の回数の上限に達しました。', forbidden: 'ログインを確かめられませんでした。読み込み直してください。',
+    missing: 'この端末の登録が見つかりません。いったん止めてから、もう一度受け取るようにしてください。', browser: 'ブラウザが受け取る準備をできませんでした。時間をおいてお試しください。' };
 
   function create({ mount, esc, notify, returnFocus }) {
     const dialog = document.createElement('dialog');
@@ -57,14 +76,38 @@ ${store.KINDS.map(kind => `<tr><th scope="row">${kind.label}${kind.note ? `<smal
 <td>${check(`on-${kind.id}`, `${kind.label}を受け取る`, kinds[kind.id].on, kind.fixed)}</td><td>${check(`pc-${kind.id}`, `${kind.label}をPCの通知でも知らせる`, kinds[kind.id].pc, !kinds[kind.id].on)}</td></tr>`).join('')}
 </tbody></table>
 <p>PCの通知は、ボードを開いている間、ほかの作業をしていても届きます。${esc(PERMISSION[permission()] || '')}</p>
-<fieldset class="notice-quiet"><legend>音とPCの通知を止める時間</legend>
+<section class="notice-push" aria-labelledby="noticePushTitle" hidden></section>
+<fieldset class="notice-quiet"><legend>音と通知を止める時間</legend>
 <label><input type="checkbox" name="quiet" ${quiet.on ? 'checked' : ''}/>毎日、決めた時間は止める</label>
 <div class="notice-times"><input type="time" name="from" aria-label="止め始める時刻" value="${quiet.from}" required/><span>から</span><input type="time" name="to" aria-label="終わる時刻" value="${quiet.to}" required/><span>まで</span></div>
 <label><input type="checkbox" name="holidays" ${quiet.holidays ? 'checked' : ''}/>土日と祝日は1日中止める</label>
 <p>止めている間に届いたお知らせも、受信箱と画面には残ります。</p></fieldset>
 <p class="notice-error" role="alert"></p></form></div>
 <footer class="origin-bulk-review-footer"><button type="button" data-notice="close">閉じる</button><button type="button" data-notice="save" class="is-main">保存</button></footer>`;
-      syncFields();
+      syncFields(); drawPush();
+    }
+    let pushing = false;
+    function drawPush() {
+      const box = dialog.querySelector('.notice-push'), push = root.WorkBoardPush, state = push?.state() || 'off-server';
+      if (!box) return;
+      box.hidden = state === 'off-server';
+      const focused = box.contains(mount.getRootNode().activeElement);
+      box.innerHTML = `<h3 id="noticePushTitle">ボードを閉じていても受け取る</h3><p class="notice-push-state" role="status">${PUSH[state] || ''}</p>
+${state === 'on' || state === 'off' ? `<div>${state === 'on' ? '<button type="button" data-notice="push-test">試しに送る</button><button type="button" data-notice="push-off">この端末では止める</button>' : '<button type="button" data-notice="push-on">この端末で受け取る</button>'}</div>
+<p>届くのは、予定の15分前、担当になったとき、メンション・返信です。受け取らない種類と、止める時間は、ここでも効きます。ブラウザ会社の配信を通るため、件名や名前は送らず「担当になりました」のように出ます。PCでは、ブラウザを完全に終わらせている間は届きません。</p>` : ''}`;
+      if (pushing) for (const button of box.querySelectorAll('button')) button.disabled = true;
+      else if (focused) box.querySelector('button')?.focus();
+    }
+    root.WorkBoardPush?.subscribe(drawPush);
+    async function runPush(command) {
+      if (pushing) return;
+      const push = root.WorkBoardPush;
+      pushing = true; fail(''); drawPush();
+      const { status } = await (command === 'push-on' ? push.enable() : command === 'push-off' ? push.disable() : push.test());
+      pushing = false; drawPush();
+      dialog.querySelector('.notice-push button')?.focus();
+      if (status !== 'ok') return fail(PUSH_ERRORS[status] || 'サーバーに届きませんでした。通信を確認して、もう一度お試しください。');
+      notify(command === 'push-on' ? 'この端末で、閉じていても受け取ります。' : command === 'push-off' ? 'この端末では、開いている間だけ受け取ります。' : 'お知らせを送りました。数秒で届きます。');
     }
     const field = name => dialog.querySelector(`[name="${name}"]`);
     function syncFields() {
@@ -100,6 +143,7 @@ ${store.KINDS.map(kind => `<tr><th scope="row">${kind.label}${kind.note ? `<smal
       event.stopPropagation();
       const command = event.target === dialog ? 'close' : event.target.closest('[data-notice]')?.dataset.notice;
       if (command === 'save') void save();
+      else if (command?.startsWith('push-')) void runPush(command);
       else if (command === 'close' && !saving) close();
     });
     for (const type of ['input', 'change']) dialog.addEventListener(type, event => { event.stopPropagation(); fail(''); syncFields(); });

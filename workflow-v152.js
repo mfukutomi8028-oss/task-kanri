@@ -93,7 +93,8 @@
     applyLocal:applyInboxEventLocal,
     ensureRemote,
     getRemoteState:()=>remoteState,
-    log:(...args)=>console.warn(...args)
+    log:(...args)=>console.warn(...args),
+    onDelivered:(uid,id,type)=>window.WorkBoardPush?.announce(uid,id,type)
   });
   async function writeInboxEvent(recipient,eventId,event){
     return inboxEventPersistence.write(recipient,eventId,event);
