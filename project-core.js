@@ -33,6 +33,9 @@
     const number = Number(value);
     return Number.isFinite(number) && number > 0 ? Math.min(LIMITS.hours, Math.round(number * 4) / 4) : 0;
   };
+  // 作業時間の記録を含む実績は、分の端数があるため丸めない。
+  const spent = value => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
+  const cents = value => Math.round(value * 100) / 100;
   const isLink = value => /^https?:\/\/[^\s]+$/i.test(String(value || ''));
 
   function normalizeMilestone(id, value) {
@@ -224,7 +227,7 @@
     const total = tasks.length, done = tasks.filter(task => task.completed).length;
     const open = tasks.filter(task => !task.completed);
     const estimate = tasks.reduce((sum, task) => sum + hours(task.estimate), 0);
-    const actual = tasks.reduce((sum, task) => sum + hours(task.actual), 0);
+    const actual = cents(tasks.reduce((sum, task) => sum + spent(task.actual), 0));
     return { total, done, open: open.length, percent: total ? Math.floor(done / total * 100) : 0,
       overdue: open.filter(task => task.due && task.due < today).length,
       dueSoon: open.filter(task => task.due && task.due >= today && task.due <= addDays(today, 7)).length,
@@ -254,8 +257,8 @@
   }
   // マイルストーンを終えたときに残す結果。tasks は、残りを移す前の全件。
   function milestoneResult(milestone, tasks, { endedAt, movedTo = '', by = '' }) {
-    const done = tasks.filter(task => task.completed).length, sum = key => Math.round(tasks.reduce((value, task) => value + hours(task[key]), 0) * 100) / 100;
-    return { endedAt, total: tasks.length, done, moved: tasks.length - done, movedTo, estimate: sum('estimate'), actual: sum('actual'), by, log: workLog(milestone, tasks) };
+    const done = tasks.filter(task => task.completed).length, sum = (key, read) => cents(tasks.reduce((value, task) => value + read(task[key]), 0));
+    return { endedAt, total: tasks.length, done, moved: tasks.length - done, movedTo, estimate: sum('estimate', hours), actual: sum('actual', spent), by, log: workLog(milestone, tasks) };
   }
   function normalizeResult(value) {
     if (!value || typeof value !== 'object' || !isDate(value.endedAt)) return null;

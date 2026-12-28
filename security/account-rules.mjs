@@ -44,6 +44,13 @@ const HOUR = 3600000, INTAKE_GAP = 3000, INTAKE_PER_DAY = 100;
 const gateOpen = `(data.parent().child('from').isNumber() && now < data.parent().child('from').val() + ${24 * HOUR})`;
 const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child}`;
 
+// 作業時間の記録と、タスクごとの合計（分）。2つは同じ更新で書き、合計の増減が記録の増減と同じときだけ認める。
+const logTask = "(newData.exists() ? newData : data).child('task').val()";
+const minutesIn = snapshot => `(${snapshot}.child('minutes').isNumber() ? ${snapshot}.child('minutes').val() : 0)`;
+const totalIn = base => `${base}.child('workTotals/' + ${logTask})`;
+const oldTotal = totalIn("root.child('roomsV2/' + $board)"), newTotal = totalIn('newData.parent().parent()');
+const totalMatches = `${newTotal}.val() === (${oldTotal}.isNumber() ? ${oldTotal}.val() : 0) + ${minutesIn('newData')} - ${minutesIn('data')}`;
+
 export const accountRules = {
   roomsV2: {
     $board: {
@@ -106,6 +113,28 @@ export const accountRules = {
             '.validate': `newData.val() === ${member('$uid')}.child('name').val()`
           }
         }
+      },
+      // 記録できるのは編集者以上。直す・消すのは記録した本人と管理者。
+      worklogs: {
+        '.read': canRead,
+        '.indexOn': ['task', 'date'],
+        $id: {
+          '.write': `${canEdit} && (data.exists() ? (data.child('uid').val() === auth.uid || ${role} === 'admin') : newData.child('uid').val() === auth.uid) && ${totalMatches}`,
+          '.validate': "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['task', 'uid', 'by', 'date', 'minutes', 'createdAt', 'updatedAt'])",
+          task: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,80}$/) && (!data.exists() || newData.val() === data.val())' },
+          uid: { '.validate': '!data.exists() || newData.val() === data.val()' },
+          by: { '.validate': `newData.val() === (data.exists() ? data.val() : ${member('auth.uid')}.child('name').val())` },
+          date: { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' },
+          minutes: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 1440 && newData.val() % 1 === 0' },
+          note: text(1, 100),
+          createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
+          updatedAt: { '.validate': 'newData.val() === now' },
+          ...noOther
+        }
+      },
+      workTotals: {
+        '.read': canRead,
+        $task: { '.write': canEdit, '.validate': 'newData.isNumber() && newData.val() >= 0' }
       },
       intake: {
         '.read': canRead,

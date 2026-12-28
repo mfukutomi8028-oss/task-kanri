@@ -116,7 +116,7 @@ export function createProjectStore({
     if (before.milestoneId !== after.milestoneId) names.push(`マイルストーン: ${find(after.projectId)?.milestones[after.milestoneId]?.name || 'なし'}`);
     if (before.parentId !== after.parentId) names.push(`親タスク: ${taskById(after.parentId)?.title || 'なし'}`);
     if (before.estimate !== after.estimate) names.push(`予定時間: ${after.estimate || 0}時間`);
-    if (before.actual !== after.actual) names.push(`実績時間: ${after.actual || 0}時間`);
+    if (before.actual !== after.actual) names.push(`記録とは別の実績時間: ${after.actual || 0}時間`);
     if (start) names.push(`開始日: ${start.before || 'なし'} → ${start.after || 'なし'}`);
     const due = task => [task.dueDate, task.dueTime].filter(Boolean).join(' ') || 'なし';
     if (due(before) !== due(after)) names.push(`期限: ${due(before)} → ${due(after)}`);
@@ -378,7 +378,7 @@ export function createProjectStore({
       guard[task.id] = revisionOf(task.revision);
     }
     if (Object.keys(drafts).length > PLAN_LIMIT) return { ok: false, error: 'too-many' };
-    const view = mine.map(task => ({ due: task.dueDate, completed: isCompleted(task.status), completedAt: task.completedAt, estimate: task.estimate, actual: task.actual }));
+    const view = mine.map(task => ({ due: task.dueDate, completed: isCompleted(task.status), completedAt: task.completedAt, estimate: task.estimate, actual: window.WorkBoardTaskWorkLogs.hoursOf(task) }));
     const ended = { ...milestone, done: true, result: core.milestoneResult(milestone, view, { endedAt: command.endedAt, movedTo: Object.keys(drafts).length ? target?.name || '' : '', by: user }) };
     const stamp = { updatedAt: now, updatedBy: user, revision: project.revision + 1 };
     if (!Object.keys(drafts).length) return writeProject(project.id, project.revision, current => ({ ...current, milestones: { ...current.milestones, [id]: ended }, updatedAt: now, updatedBy: user }));

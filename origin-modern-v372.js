@@ -524,7 +524,7 @@ function syncSnapshot(){
  const projectCore=window.WorkBoardProjectCore,projectById=new Map((snapshot.projects||[]).map(project=>[project.id,project]));
  data.tasks=snapshot.tasks.map(t=>({id:t.id,title:t.title,status:t.status,priority:t.priority,
    due:t.dueDate||'',dueTime:t.dueTime||'',startDate:starts[t.id]?.date||'',startRevision:starts[t.id]?.revision||0,completed:Boolean(t.completed),assignee:t.assignee===user?'自分':t.assignee,
-   projectId:t.projectId||'',milestoneId:t.milestoneId||'',parentId:t.parentId||'',estimate:t.estimate||0,actual:t.actual||0,number:t.number||0,fields:t.fields||{},fieldWords:projectCore.fieldWords(projectById.get(t.projectId),t.fields),fieldTags:projectCore.fieldTags(projectById.get(t.projectId),t.fields),
+   projectId:t.projectId||'',milestoneId:t.milestoneId||'',parentId:t.parentId||'',estimate:t.estimate||0,actual:window.WorkBoardTaskWorkLogs.hoursOf(t),actualBase:t.actual||0,number:t.number||0,fields:t.fields||{},fieldWords:projectCore.fieldWords(projectById.get(t.projectId),t.fields),fieldTags:projectCore.fieldTags(projectById.get(t.projectId),t.fields),
    completedAt:Number(t.completedAt||0),updatedBy:t.updatedBy||'',changeSummary:t.changeSummary||'',changeLabel:t.changeLabel||'',
    category:t.category,desc:t.description||'',descFormat:t.descriptionFormat||null,completedReason:t.completedReason||'',completedMemo:t.completedMemo||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),createdByMe:t.createdBy===user,watching:Boolean(window.WorkBoardTaskWatch?.isWatching(t.id)),
    pinned:t.pinned,favorite:Boolean(t.favorite),recurrence:t.recurrence||'none',recurrenceRule:t.recurrenceRule||{},hasSeries:t.hasSeries,knowledgeId:t.knowledgeId||'',requester:t.requester||'',tags:t.tags||[],checklist:t.checklist||[],history:t.history||[]}));
@@ -2535,6 +2535,19 @@ mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoar
 const originPeople=window.WorkBoardOriginPeoplePicker.create({esc,getSnapshot:()=>snapshot});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
+const originWorkLogs=window.WorkBoardOriginWorkLogs.create({
+ mount,esc,icon,notify,dateLabel,confirm:message=>window.confirm(message),dateControl:originDateControl,attachDates:attachOriginDateControls,
+ today:()=>base,findTask:id=>findItem('tasks',id),getTasks:()=>data.tasks,
+ isOpen:id=>panelOpen&&panelMode==='detail'&&panelKind==='tasks'&&panelId===id,
+ openTask(id){if(!panelOpen||closePanel(false,false))panelShow('tasks',id);},
+ // 実績時間が変わる一覧だけを直す。開いている詳細は、作業時間の部分だけを直す。
+ onTotals(){
+  const actual=new Map(snapshot.tasks.map(task=>[task.id,window.WorkBoardTaskWorkLogs.hoursOf(task)]));
+  data.tasks=data.tasks.map(task=>({...task,actual:actual.get(task.id)??task.actual}));
+  if((view==='tasks'||(view==='project'&&!originProjects.isHeld())||(view==='tools'&&originTool==='report'))&&document.documentElement.dataset.wbDisplay==='modern')render();
+ }
+});
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkLogs.css));
 const originComments=window.WorkBoardOriginComments.create({
  mount,esc,notify,getSnapshot:()=>snapshot,findTask:id=>findItem('tasks',id),
  send:(command,label)=>send(command,label),isBusy:()=>busy,confirm:message=>window.confirm(message),
@@ -2793,6 +2806,7 @@ function taskPanel(t){
  ${items.length?`<section class="origin-task-section" ${!t.desc?'id="originTaskWork"':''}><h3>作業項目 <small>${done}/${items.length}</small></h3>${items.map((x,i)=>`<label class="origin-task-check"><input data-action="task-check" data-id="${esc(t.id)}" data-index="${i}" data-revision="${t.revision}" type="checkbox" ${x.done?'checked':''}/><span class="${x.done?'is-done':''}">${esc(x.text)}</span></label>`).join('')}</section>`:''}
  ${t.tags?.length?`<section class="origin-task-section"><h3>タグ</h3><div class="record-meta">${t.tags.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></section>`:''}
  ${originProjects.detailFields(t)}${originProjects.detailChildren(t)}
+ ${originWorkLogs.markup(t)}
  ${originComments.markup(t)}
  <section class="origin-task-section origin-task-related-section" id="originTaskLinks">
  <div class="origin-task-related-head"><h3>関連する予定 <small>${related.length}件</small></h3>
@@ -3393,7 +3407,7 @@ function panelShow(kind,id,edit=false,seed={}){
  }
  $('#sheet').dataset.readerKind=edit?'':kind;
  if(!edit)attachOriginDateControls($('#sheet'));
- if(!edit&&kind==='tasks')originComments.mounted();
+ if(!edit&&kind==='tasks'){originComments.mounted();originWorkLogs.mounted(id);}else originWorkLogs.closed();
  if(!edit&&id&&(kind==='tasks'||kind==='events'))showOriginMessageLink(kind,id);
  $('#overlay').hidden=false;document.body.style.overflow='hidden';syncOriginEditorViewport();if(edit&&window.innerWidth>770)$('#editForm [name="title"]')?.focus();else $('#sheet .sheet-close')?.focus();
 }
@@ -3703,7 +3717,7 @@ function handleOriginModalKeys(e){
  return false;
 }
 function originDetailHasDraft(){
- return Boolean(originComments.hasDraft()
+ return Boolean(originComments.hasDraft()||originWorkLogs.hasDraft()
    ||Array.from($('#originWorkflow')?.querySelectorAll('input[name]')||[]).some(input=>input.value!==input.defaultValue));
 }
 function closePanel(force=false,restoreFocus=true){
@@ -3722,6 +3736,7 @@ function closePanel(force=false,restoreFocus=true){
    if(!window.confirm('入力中の変更を破棄して閉じますか？'))return false;
  }
  const kind=panelKind,id=panelId;
+ originWorkLogs.closed();
  // 保存できたとき、または破棄を選んだときに、書きかけも消す。まだ選んでいない前回の書きかけは残す。
  if(kind==='tasks'&&panelMode==='edit'){
   window.clearTimeout(originTaskDraftTimer);
@@ -4473,6 +4488,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    const form=$('#editForm');if(!form?.dataset.deleteToken)return;
    return send({type:'series.delete',token:form.dataset.deleteToken,scope:form.querySelector('[name="deleteScope"]:checked')?.value,ownerRoom:form.dataset.ownerRoom,ownerUser:form.dataset.ownerUser},'指定範囲を削除しました',{close:true});
  }
+ if(a.startsWith('worklog-'))return void originWorkLogs.action(el);
  if(a.startsWith('comment-'))return originComments.action(el);
  if(a==='people-last')return originPeople.useLast(el);
  if(a==='draft-restore')return kind==='comment'?originComments.restoreDraft():restoreOriginTaskDraft();
@@ -5095,6 +5111,7 @@ bridge.subscribe(s=>{snapshot=s;refreshFromCanonical()});
 memoBridge?.subscribe?.(items=>{memoItems=items;refreshFromCanonical()});
 window.addEventListener('workboard:task-starts-changed',refreshFromCanonical);
 window.WorkBoardTaskWatch.subscribe(refreshTaskWatch);
+originWorkLogs.paintTimer();
 let originWorkflowRenderPending=false;
 for(const event of ['workflow-v150-update','workflow-v152-update'])window.addEventListener(event,()=>{
  if(originWorkflowRenderPending)return;
@@ -5291,6 +5308,7 @@ mount.addEventListener('focusin',e=>{
  markOriginInvalidField(form,e.target.name,message);
 },true);
 mount.addEventListener('input',e=>{
+ if(originWorkLogs.input(e.target))return;
  if(e.target.dataset.managementDraft){originManagementDrafts[e.target.dataset.managementDraft]=e.target.value;return;}
  if(e.target.id==='originToolQuery'&&!e.isComposing){originToolQuery=e.target.value;originToolLimit=60;render();return;}
 
@@ -5332,6 +5350,7 @@ mount.addEventListener('input',e=>{
 mount.addEventListener('submit',e=>{const form=e.target;
  if(form.matches('.comment-form')){e.preventDefault();void submitOriginComment(form);return}
  if(form.matches('[data-form="quick-todo"]')){e.preventDefault();const inp=form.querySelector('[name="title"]');const title=inp.value;quickTodo(title);return}
+ if(form.id==='workLogForm'){e.preventDefault();void originWorkLogs.submit(form);return}
  if(form.id==='editForm'){e.preventDefault();saveForm(form);return}
 });
 $('#originColorSelect').addEventListener('change',e=>{

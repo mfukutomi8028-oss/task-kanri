@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
 import {
-  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp
+  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp, increment
 } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
 
@@ -255,6 +255,34 @@ try {
   await deny('見守りをまとめて書き換える', () => admin.set(`${B1}/watchers/t1`, null));
   await allow('見守る人の読取', () => editor.get(`${B1}/watchers`));
   await allow('自分で見守りをやめる', () => viewer.set(`${B1}/watchers/t1/${viewer.uid}`, null));
+
+  // 作業時間の記録と合計
+  const L = id => `${B1}/worklogs/log-0000000${id}`, total = `${B1}/workTotals/t1`;
+  const log = (user, by, minutes, extra = {}) => ({ task: 't1', uid: user.uid, by, date: '2027-01-15', minutes, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...extra });
+  const put = (id, value, delta, extra = {}) => ({ [L(id)]: value, [total]: increment(delta), ...extra });
+  await deny('未ログインの記録', () => nobody.update(put(1, { ...log(editor, '編集', 30) }, 30)));
+  await deny('別ボードの人の記録', () => other.update(put(1, log(other, '別部署', 30), 30)));
+  await deny('別ボードの人の合計の読取', () => other.get(`${B1}/workTotals`));
+  await deny('閲覧者の記録', () => viewer.update(put(1, log(viewer, '閲覧', 30), 30)));
+  await deny('他の人としての記録', () => editor.update(put(1, log(admin, '管理', 30), 30)));
+  await deny('名前を偽った記録', () => editor.update(put(1, log(editor, '管理', 30), 30)));
+  await deny('合計と合わない記録', () => editor.update(put(1, log(editor, '編集', 30), 60)));
+  await deny('合計を書かない記録', () => editor.set(L(1), log(editor, '編集', 30)));
+  await deny('1日を超える記録', () => editor.update(put(1, log(editor, '編集', 1441), 1441)));
+  await deny('端数の分', () => editor.update(put(1, log(editor, '編集', 1.5), 1.5)));
+  await deny('知らない項目の記録', () => editor.update(put(1, log(editor, '編集', 30, { other: 1 }), 30)));
+  await allow('編集者の記録', () => editor.update(put(1, log(editor, '編集', 30), 30)));
+  await allow('管理者の記録', () => admin.update(put(2, log(admin, '管理', 60, { note: '現地調査' }), 60)));
+  await allow('閲覧者の記録の読取', () => viewer.get(`${B1}/worklogs`));
+  const created = (await editor.get(`${L(1)}/createdAt`)).val(), byOther = (await editor.get(`${L(2)}/createdAt`)).val();
+  await deny('古い内容からの変更', () => editor.update(put(1, log(editor, '編集', 45, { createdAt: created }), 5)));
+  await allow('本人の変更', () => editor.update(put(1, log(editor, '編集', 45, { createdAt: created }), 15)));
+  await deny('他の人の記録の変更', () => editor.update(put(2, log(admin, '管理', 10, { createdAt: byOther }), -50)));
+  await deny('他の人の記録の削除', () => editor.update(put(2, null, -60)));
+  await deny('別のタスクへの付け替え', () => editor.update(put(1, log(editor, '編集', 45, { createdAt: created, task: 't2' }), 0)));
+  await deny('合計を減らさない削除', () => editor.set(L(1), null));
+  await allow('管理者による削除', () => admin.update(put(1, null, -45)));
+  await allow('合計の読取', async () => { if ((await viewer.get(total)).val() !== 60) throw new Error('合計が違います'); });
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

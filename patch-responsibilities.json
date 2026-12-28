@@ -250,6 +250,7 @@
         "origin-category-style.js",
         "origin-gantt-print.js",
         "origin-task-links.js",
+        "origin-work-logs.js",
         "origin-project-setup.js",
         "origin-projects.js",
         "origin-intake.js",
@@ -286,7 +287,8 @@
         "origin-task-conditions.js",
         "origin-saved-filters.js",
         "origin-task-columns.js",
-        "task-watch-store.js"
+        "task-watch-store.js",
+        "task-work-logs.js"
       ]
     },
     {
