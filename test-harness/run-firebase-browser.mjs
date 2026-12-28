@@ -74,6 +74,7 @@ const cases = [
   { spec: 'tests/firebase-emulator-task-import-v686.spec.mjs' },
   { spec: 'tests/firebase-emulator-intake.spec.mjs' },
   { spec: 'tests/firebase-emulator-task-input-v691.spec.mjs' },
+  { spec: 'tests/firebase-emulator-find-overview-v693.spec.mjs' },
 ];
 
 for (const testCase of cases) {

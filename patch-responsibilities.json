@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "692",
+  "baselineRelease": "693",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -269,6 +269,20 @@
         "origin-comments.js",
         "origin-bulk-edit.js",
         "origin-task-grid.js"
+      ]
+    },
+    {
+      "id": "origin-find-and-watch",
+      "label": "Originの検索条件・保存した条件・一覧の列・見守り",
+      "risk": "medium",
+      "consolidation": "hold",
+      "reason": "絞り込みの判定はtask-filter-core.jsだけが持ち、一覧・ボード・ガントチャート・件数・CSVが同じ関数を使う。保存した条件はviewsとpersonal/savedFilters、見守りはwatchersへ書き、タスク本体には書かない。列は個人の表示設定に残す。",
+      "assets": [
+        "task-filter-core.js",
+        "origin-task-conditions.js",
+        "origin-saved-filters.js",
+        "origin-task-columns.js",
+        "task-watch-store.js"
       ]
     },
     {

@@ -4,7 +4,8 @@
   'use strict';
   if (root.WorkBoardOriginTaskColumns) return;
 
-  const LIMIT = 8, WIDTHS = Object.freeze({ s: ['狭い', 72], m: ['標準', 116], l: ['広い', 176] }), DEFAULT = 'assignee:m,due:m';
+  // 幅の名前・広がる割合・これより狭くしない幅(px)
+  const LIMIT = 8, WIDTHS = Object.freeze({ s: ['狭い', 72, 46], m: ['標準', 116, 72], l: ['広い', 176, 104] }), DEFAULT = 'assignee:m,due:m';
   const stamp = value => value ? new Date(value).toLocaleDateString('sv') : '';
   const hours = value => value ? `${Math.round(value * 100) / 100}時間` : '';
   // of: CSVにも使う値。show: 画面だけの短い書き方
@@ -55,6 +56,7 @@
 .task-columns-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .task-columns-foot .spacer{flex:1}
 @media(min-width:771px){
+.origin-task-collection.origin-task-layout-list{container:task-list/inline-size}
 .origin-task-collection.origin-task-layout-list.origin-tasks-compact :is(.item-row,.task-columns-head){display:grid;grid-template-columns:44px minmax(200px,400fr) var(--task-columns) 214px;gap:10px}
 .origin-task-collection.origin-tasks-compact .task-columns-head{position:sticky;top:60px;z-index:4;align-items:center;margin:0 12px 4px;padding:4px 17px;border-radius:9px;background:var(--bg);color:var(--muted);font-size:12px}
 .origin-tasks-compact .task-columns-head>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -73,11 +75,20 @@
     const values = () => sharedFor === getSnapshot() ? shared : (sharedFor = getSnapshot(), shared = context());
     const text = (column, task) => column.show ? column.show(task, values()) : column.date ? shortDate(column.of(task)) : String(column.of(task, values()));
 
-    const style = () => `--task-columns:${columns.map(({ width }) => `minmax(0,${WIDTHS[width][1]}fr)`).join(' ') || "0px"}`;
+    const track = list => list.map(({ width }) => `minmax(0,${WIDTHS[width][1]}fr)`).join(' ') || '0px';
+    const style = () => `--task-columns:${track(columns)}`;
+    // 一覧の幅に入りきらない列は、読めないほど縮めずに後ろから隠す。500pxは件名・選択・操作と余白の分。
+    function narrowCss() {
+      let need = 500;
+      return columns.map((column, index) => {
+        need += WIDTHS[column.width][2] + 10;
+        return `@container task-list (max-width:${need}px){.origin-tasks-compact :is(.item-row,.task-columns-head){--task-columns:${track(columns.slice(0, index))}}.origin-tasks-compact :is(.item-row,.task-columns-head) .task-column-${index}{display:none!important}}`;
+      }).reverse().join('');
+    }
     function cells(task, urgent) {
-      return columns.map(column => {
+      return columns.map((column, index) => {
         const value = text(column, task), kind = column.id === 'assignee' ? 'item-assignee' : column.id === 'due' ? `item-date ${urgent ? 'urgent' : ''}` : 'item-cell';
-        return `<span class="${kind}" title="${esc(value)}"><span class="origin-task-fact-label">${column.label}</span><strong>${esc(value)}</strong></span>`;
+        return `<span class="${kind} task-column-${index}" title="${esc(value)}"><span class="origin-task-fact-label">${column.label}</span><strong>${esc(value)}</strong></span>`;
       }).join('');
     }
     // 詳細表示では、担当と期限のほかの列を説明の下に並べる。
@@ -85,7 +96,7 @@
       .map(([label, value]) => `<span>${label}：${esc(value)}</span>`);
 
     function headMarkup() {
-      return `<div class="task-columns-head"><span class="is-title">件名</span>${columns.map(({ label }) => `<span title="${label}">${label}</span>`).join('')}<button type="button" class="task-columns-button" id="taskColumnsButton" data-action="columns-open" aria-expanded="${open}" aria-controls="taskColumnsPanel">${icon('columns', 15)} 列</button></div>`;
+      return `<style>${narrowCss()}</style><div class="task-columns-head"><span class="is-title">件名</span>${columns.map(({ label }, index) => `<span class="task-column-${index}" title="${label}">${label}</span>`).join('')}<button type="button" class="task-columns-button" id="taskColumnsButton" data-action="columns-open" aria-expanded="${open}" aria-controls="taskColumnsPanel">${icon('columns', 15)} 列</button></div>`;
     }
     function panelMarkup() {
       if (!open) return '';
@@ -94,8 +105,8 @@
         return `<li><label><input type="checkbox" id="taskColumn-${column.id}" data-task-column="${column.id}" ${on ? 'checked' : columns.length >= LIMIT ? 'disabled' : ''}/>${column.label}</label>${on ? `<select id="taskColumnWidth-${column.id}" data-task-column-width="${column.id}" aria-label="${column.label}の幅">${Object.entries(WIDTHS).map(([key, [label]]) => `<option value="${key}" ${column.width === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
 <button type="button" id="taskColumnUp-${column.id}" data-action="columns-up" data-id="${column.id}" aria-label="${column.label}を前へ" ${at ? '' : 'disabled'}>${icon('arrowUp', 15)}</button><button type="button" id="taskColumnDown-${column.id}" data-action="columns-down" data-id="${column.id}" aria-label="${column.label}を後ろへ" ${at < columns.length - 1 ? '' : 'disabled'}>${icon('arrowUp', 15)}</button>` : ''}</li>`;
       }).join('');
-      return `<section class="task-columns-panel" id="taskColumnsPanel" aria-label="一覧に出す列"><h2>一覧に出す列</h2><p>${LIMIT}列まで選べます。あなただけの設定です。スマートフォンでは件名・担当・期限を表示します。</p><ol>${rows}</ol>
-<div class="task-columns-foot"><button type="button" class="secondary-button" data-action="columns-reset">最初の列に戻す</button><span class="spacer"></span><button type="button" class="secondary-button" data-action="columns-csv" data-value="visible">見えている列をCSVで保存</button><button type="button" class="secondary-button" data-action="columns-csv" data-value="all">全部の列をCSVで保存</button><button type="button" class="secondary-button" data-action="columns-close">閉じる</button></div></section>`;
+      return `<section class="task-columns-panel" id="taskColumnsPanel" aria-label="一覧に出す列"><h2>一覧に出す列</h2><p>${LIMIT}列まで選べます。あなただけの設定です。幅が足りないときは後ろの列から隠れます。スマートフォンでは件名・担当・期限を表示します。</p><ol>${rows}</ol>
+<div class="task-columns-foot"><button type="button" class="secondary-button" data-action="columns-reset">最初の列に戻す</button><span class="spacer"></span><button type="button" class="secondary-button" data-action="columns-csv" data-value="chosen">選んだ列をCSVで保存</button><button type="button" class="secondary-button" data-action="columns-csv" data-value="all">全部の列をCSVで保存</button><button type="button" class="secondary-button" data-action="columns-close">閉じる</button></div></section>`;
     }
 
     function apply(next) { columns = next; onChange(); }
@@ -103,7 +114,7 @@
       const { action: name, id, value } = element.dataset, focus = selector => mount.querySelector(selector)?.focus({ preventScroll: true });
       if (name === 'columns-open' || name === 'columns-close') { open = name === 'columns-open' && !open; refresh(); return focus(open ? '#taskColumnsPanel input' : '#taskColumnsButton'); }
       if (name === 'columns-reset') { apply(parse(DEFAULT)); return focus('[data-action="columns-reset"]'); }
-      if (name === 'columns-csv') return exportCsv(value === 'visible');
+      if (name === 'columns-csv') return exportCsv(value === 'chosen');
       const at = columns.findIndex(column => column.id === id), to = at + (name === 'columns-up' ? -1 : 1), next = [...columns];
       if (at < 0 || !next[to]) return;
       [next[at], next[to]] = [next[to], next[at]];
@@ -116,7 +127,7 @@
       if (taskColumn) apply(event.target.checked ? parse(`${format(columns)},${taskColumn}`) : columns.filter(({ id }) => id !== taskColumn));
       else if (taskColumnWidth) apply(columns.map(column => column.id === taskColumnWidth ? { ...column, width: event.target.value } : column));
     });
-    // 見えている列だけの表。件名はいつも先頭に入れる。
+    // 選んだ列だけの表。件名はいつも先頭に入れる。
     const table = tasks => [['件名', ...columns.map(({ label }) => label)], ...tasks.map(task => [task.title, ...columns.map(column => column.of(task, values()))])];
     return Object.freeze({ style, cells, facts, headMarkup, panelMarkup, action, table, get: () => format(columns), use(value) { columns = typeof value === 'string' ? parse(value) : parse(DEFAULT); }, close() { open = false; } });
   }

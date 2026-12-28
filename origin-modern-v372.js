@@ -2454,11 +2454,11 @@ const originColumns=window.WorkBoardOriginTaskColumns.create({
  mount,esc,icon,getSnapshot:()=>snapshot,dueText:originDueText,shortDate:day=>day?(day.slice(0,4)===base.slice(0,4)?'':day.slice(0,4)+'/')+Number(day.slice(5,7))+'/'+Number(day.slice(8)):'',
  onChange(){queueOriginTaskViewSave();render()},
  // 画面に出ている条件と並び順のまま書き出す。
- exportCsv(visibleOnly){
+ exportCsv(chosenOnly){
   const tasks=taskVisible(),csv=window.WorkBoardTaskCsv;
   if(!tasks.length)return notify('書き出すタスクがありません。条件を変えてください。');
   const source=new Map(snapshot.tasks.map(task=>[task.id,task]));
-  originWorkTools.download('タスク一覧',visibleOnly?csv.stringify(originColumns.table(tasks)):csv.exportTasks(tasks.map(task=>source.get(task.id))));
+  originWorkTools.download('タスク一覧',chosenOnly?csv.stringify(originColumns.table(tasks)):csv.exportTasks(tasks.map(task=>source.get(task.id))));
  }
 });
 // 名前を付けて残した条件。並び順も残した条件を開いている間だけ、普段の並び順を控えておく。
@@ -4859,7 +4859,7 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
   return;
  }
  if(a==='task-filter'){
-  if(!['active','all','mine','late','done','starred','reserved'].includes(value))return;
+  if(!Object.hasOwn(TASK_SCOPES,value))return;
   if(taskFilter===value&&!originConditions.status())return;
   return renderOriginTaskViewKeepingAnchor(()=>{
    taskFilter=value;clearOriginTaskStatus();taskVisibleLimits.clear();selectedBulk.clear();
