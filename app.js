@@ -9943,6 +9943,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         break;
       case 'project.save':
       case 'project.statuses':
+      case 'milestone.close':
       case 'project.delete':
       case 'project.start':
       case 'task.plan':

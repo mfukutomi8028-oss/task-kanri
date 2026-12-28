@@ -141,6 +141,12 @@
 .gantt-group .gantt-name,.gantt-group{background:color-mix(in srgb,var(--ink) 3%,var(--paper))}
 .gantt-track{position:relative;flex:1}
 .gantt-due{position:absolute;top:12px;width:13px;height:13px;margin-left:-7px;transform:rotate(45deg);border-radius:2px;background:var(--ink-soft)}
+.project-step .step-result{display:flex;flex-wrap:wrap;gap:4px 22px;margin:9px 0 0;font-size:13px}
+.step-result div{display:flex;gap:8px}.step-result dt{color:var(--muted)}.step-result dd{margin:0;font-weight:650}
+.step-left{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:9px}
+.step-left li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;padding:7px 12px;border-bottom:1px solid var(--line-soft);font-size:13px}
+.step-left li:last-child{border-bottom:0}.step-left small{margin-left:auto;color:var(--muted);font-size:12px}
+.project-form h3{margin:0;font-size:16px}
 .gantt-notes{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .gantt-notes p{flex:1 1 200px;margin:0;color:var(--muted);font-size:13px}
 .gantt-notes strong,.gantt-sign,.gantt-mark,.gantt-alerts{color:var(--red)}
@@ -239,7 +245,7 @@
     let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     // 注意のあるものだけに絞っているか。shown は、いま表に出ている内容（印刷に使う）。
     let alertOnly = false, shown = null;
-    let limit = LIST_STEP, formError = '', editMilestone = '', chosenMilestone = '';
+    let limit = LIST_STEP, formError = '', editMilestone = '', closing = '', chosenMilestone = '';
     // たたんだ親タスク。一覧とガントチャートで同じものを使う。
     const folded = new Set();
     const filters = { query: '', state: 'open', assignee: '', milestone: '', scope: '' };
@@ -521,15 +527,30 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
     function milestonesMarkup() {
       const project = current(), tasks = scoped(), list = core.milestoneList(project), editable = canEdit();
       const chosen = list.find(item => item.id === chosenMilestone) || list.find(item => !item.done && item.startDate && item.dueDate) || null;
+      const shownPeriod = item => item.done && item.result ? `予定 ${period(item)}` : period(item);
       const chartBox = chosen ? `<section class="project-panel"><div class="project-panel-head"><h2>${esc(chosen.name)}の残り作業</h2>${list.length > 1 ? `<select data-project-change="chart" id="projectChart" aria-label="グラフにするマイルストーン" class="select-small">${list.map(item => option(item.id, item.name, chosen.id)).join('')}</select>` : ''}</div>${burndownMarkup(chosen, tasks.filter(task => task.milestoneId === chosen.id))}</section>` : '';
       const items = list.map(item => {
         if (editMilestone === item.id) return `<li class="project-step">${milestoneForm(item)}</li>`;
-        const mine = tasks.filter(task => task.milestoneId === item.id), part = core.progress(mine, today()), over = !item.done && item.dueDate && item.dueDate < today();
-        return `<li class="project-step ${item.done ? 'is-done' : ''}" style="${colorOf(project)}"><div><div class="project-line"><strong style="font-size:16px">${esc(item.name)}${item.done ? ' <span class="tag done">終了</span>' : ''}</strong><span class="${over ? 'is-late' : ''}">${period(item)}${over ? '（超過）' : ''}</span></div>${meter(part.percent, item.name)}<p class="project-note" style="margin-top:7px">${part.total ? `${part.done}/${part.total}件が完了${part.overdue ? `・期限切れ${part.overdue}件` : ''}` : 'タスクはまだありません'}</p></div>
-<div class="project-actions"><button type="button" class="text-button" data-action="milestone-tasks" data-id="${esc(item.id)}">タスクを見る</button>${editable ? `${item.done ? '' : addButton('タスクを追加', `data-milestone="${esc(item.id)}"`)}<button type="button" class="secondary-button" data-action="milestone-edit" data-id="${esc(item.id)}">編集</button><button type="button" class="secondary-button" data-action="milestone-done" data-id="${esc(item.id)}">${item.done ? '再開する' : '終了にする'}</button>` : ''}</div></li>`;
+        if (closing === item.id && !item.done && editable) return `<li class="project-step">${closeForm(item, list, tasks.filter(task => task.milestoneId === item.id))}</li>`;
+        const result = item.result, mine = tasks.filter(task => task.milestoneId === item.id), part = result ? { total: result.total, done: result.done, percent: result.total ? Math.floor(result.done / result.total * 100) : 0 } : core.progress(mine, today()), over = !item.done && item.dueDate && item.dueDate < today();
+        return `<li class="project-step ${item.done ? 'is-done' : ''}" style="${colorOf(project)}"><div><div class="project-line"><strong style="font-size:16px">${esc(item.name)}${item.done ? ' <span class="tag done">終了</span>' : ''}</strong><span class="${over ? 'is-late' : ''}">${shownPeriod(item)}${over ? '（超過）' : ''}</span></div>${meter(part.percent, item.name)}${result ? resultMarkup(item) : `<p class="project-note" style="margin-top:7px">${part.total ? `${part.done}/${part.total}件が完了${part.overdue ? `・期限切れ${part.overdue}件` : ''}` : 'タスクはまだありません'}</p>`}</div>
+<div class="project-actions"><button type="button" class="text-button" data-action="milestone-tasks" data-id="${esc(item.id)}">タスクを見る</button>${editable ? `${item.done ? '' : addButton('タスクを追加', `data-milestone="${esc(item.id)}"`)}<button type="button" class="secondary-button" data-action="milestone-edit" data-id="${esc(item.id)}">編集</button><button type="button" class="secondary-button" data-action="milestone-done" data-id="${esc(item.id)}">${item.done ? '再開する' : '終了にする…'}</button>` : ''}</div></li>`;
       }).join('');
       return `${chartBox}<div class="project-panel-head" style="margin:0"><h2>マイルストーン</h2>${editable && editMilestone !== 'new' ? `<button type="button" class="secondary-button" data-action="milestone-edit" data-id="new">${icon('plus', 16)} マイルストーンを追加</button>` : ''}</div>${editMilestone === 'new' ? `<section class="project-panel">${milestoneForm(null)}</section>` : ''}
 ${items ? `<ul class="project-steps">${items}</ul>` : editMilestone === 'new' ? '' : '<section class="project-panel"><p class="project-note">「設計」「テスト」「公開」のように、いつまでに何を終えるかの区切りです。期間を決めると、残り作業のグラフも表示されます。</p></section>'}`;
+    }
+    // 終えたときの結果。その後にタスクが動いても、終えた時点の数を示し続ける。
+    function resultMarkup({ dueDate, result }) {
+      const gap = dueDate ? core.daysBetween(dueDate, result.endedAt) : 0;
+      const hours = result.estimate || result.actual ? `<div><dt>時間</dt><dd>予定 ${amount(result.estimate)}・実績 ${amount(result.actual)}時間</dd></div>` : '';
+      return `<dl class="step-result"><div><dt>終えた日</dt><dd>${short(result.endedAt)}${dueDate ? `（${gap > 0 ? `予定より${gap}日遅れ` : gap < 0 ? `予定より${-gap}日早い` : '予定どおり'}）` : ''}</dd></div><div><dt>完了</dt><dd>${result.done}/${result.total}件</dd></div><div><dt>残り</dt><dd>${result.moved ? `${result.moved}件を${result.movedTo ? `「${esc(result.movedTo)}」へ移動` : 'マイルストーンから外しました'}` : 'なし'}</dd></div>${hours}</dl>`;
+    }
+    function closeForm(item, list, mine) {
+      const left = mine.filter(task => !task.completed), next = list.filter(other => !other.done && other.id !== item.id), key = `close:${item.id}`;
+      const later = next.find(other => (other.dueDate || '9999') >= (item.dueDate || '')) || next[0], chosen = drafts[key]?.to ?? later?.id ?? '';
+      return `<form class="project-form" data-project-form="close" data-key="${esc(key)}" data-id="${esc(item.id)}"><h3>「${esc(item.name)}」を終了にする</h3><p class="project-note">完了 ${mine.length - left.length}件・残り ${left.length}件。終えた時点の件数と時間、残り作業のグラフを、結果として残します。</p>
+${left.length ? `<ul class="step-left">${left.slice(0, 8).map(task => `<li>${number(task)}${esc(task.title)}<small>${esc(task.assignee || '担当者なし')}・${task.due ? short(task.due) : '期限なし'}</small></li>`).join('')}${left.length > 8 ? `<li><small>ほか${left.length - 8}件</small></li>` : ''}</ul><label>残った${left.length}件の移す先<select name="to">${next.map(other => option(other.id, `${other.name}（${period(other)}）`, chosen)).join('')}${option('', 'マイルストーンから外す（プロジェクトには残ります）', chosen)}</select></label>` : ''}
+<label>終えた日${dateControl('endedAt', drafts[key]?.endedAt ?? today())}</label>${errorMarkup()}<div class="project-actions"><button class="primary-button">終了にする</button><button type="button" class="secondary-button" data-action="milestone-close-cancel">やめる</button></div></form>`;
     }
     const field = (key, name, fallback) => esc(drafts[key]?.[name] ?? fallback ?? '');
     function milestoneForm(item) {
@@ -539,14 +560,14 @@ ${items ? `<ul class="project-steps">${items}</ul>` : editMilestone === 'new' ? 
     const errorMarkup = () => formError ? `<p class="project-error" role="alert">${esc(formError)}</p>` : '';
 
     function burndownMarkup(milestone, tasks) {
-      const chart = core.burndown(milestone, tasks, today());
+      const chart = core.burndown(milestone, tasks, today()), ended = Boolean(milestone.result);
       if (!chart) return `<p class="project-note">${!tasks.length ? 'このマイルストーンにタスクを入れると、残り作業のグラフが表示されます。' : '開始日と期限の両方を決めると、残り作業のグラフが表示されます。'}</p>`;
       const W = root.innerWidth <= 770 ? 350 : 720, H = 230, L = 38, B = 26, T = 10, R = 8, count = chart.points.length - 1, unit = chart.unit === 'hours' ? '時間' : '件';
       const px = index => L + (W - L - R) * index / count, py = value => T + (H - T - B) * (1 - value / chart.total);
       const path = (key, step) => chart.points.filter(point => point[key] !== null).map((point, index) => `${index ? (step ? `H${px(index).toFixed(1)}V` : `L${px(index).toFixed(1)} `) : `M${px(0)} `}${py(point[key]).toFixed(1)}`).join('');
       const marks = [0, .5, 1].map(rate => chart.total * rate), every = Math.max(1, Math.ceil(count / (W < 500 ? 3 : 6)));
       const seen = chart.points.filter(point => point.actual !== null), now = seen[seen.length - 1];
-      const summary = now ? chart.late > 0 ? `計画より${amount(chart.late)}${unit}遅れています。残りは${amount(now.actual)}${unit}です。` : `計画どおり、または早く進んでいます。残りは${amount(now.actual)}${unit}です。` : 'まだ開始前です。';
+      const summary = now ? chart.late > 0 ? `${ended ? '終えた時点で' : ''}計画より${amount(chart.late)}${unit}遅れて${ended ? 'いました' : 'います'}。残りは${amount(now.actual)}${unit}${ended ? 'でした' : 'です'}。` : `計画どおり、または早く${ended ? '終わりました' : '進んでいます'}。残りは${amount(now.actual)}${unit}${ended ? 'でした' : 'です'}。` : 'まだ開始前です。';
       return `<p class="project-note" style="margin-bottom:10px;color:var(--ink-soft)">${summary}</p><div class="burndown" data-burndown="${esc(JSON.stringify(chart.points))}" data-unit="${unit}" data-width="${W}"><div class="burndown-legend"><span><i style="--line-color:var(--actual)"></i>実績</span><span><i style="--line-color:var(--plan)"></i>各タスクの期限どおりの場合</span><span><i class="is-dash" style="--line-color:var(--muted)"></i>均等に進めた場合</span></div>
 <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(milestone.name)}の残り作業。${summary}">${marks.map(value => `<line x1="${L}" x2="${W - R}" y1="${py(value)}" y2="${py(value)}" stroke="var(--line)"/><text x="${L - 7}" y="${py(value) + 4}" text-anchor="end">${amount(value)}</text>`).join('')}${chart.points.map((point, index) => index % every === 0 && (count - index >= every * .6 || index === count) || index === count ? `<text x="${px(index)}" y="${H - 7}" text-anchor="${index ? index === count ? 'end' : 'middle' : 'start'}">${short(point.date)}</text>` : '').join('')}<path class="is-ideal" d="${path('ideal')}"/><path class="is-plan" d="${path('plan', true)}"/>${now ? `<path class="is-actual" d="${path('actual', true)}"/><circle cx="${px(seen.length - 1)}" cy="${py(now.actual)}" r="4.5" fill="var(--actual)" stroke="var(--paper)" stroke-width="2"/>` : ''}<line class="burndown-guide" y1="${T}" y2="${H - B}" stroke="var(--muted)" visibility="hidden"/></svg><div class="burndown-tip" hidden></div>
 <details><summary>数値を表で見る</summary><div class="burndown-table"><table class="project-table"><thead><tr><th>日付</th><th>実績</th><th>期限どおり</th><th>均等</th></tr></thead><tbody>${chart.points.map(point => `<tr><td data-label="日付">${short(point.date)}</td><td data-label="実績">${point.actual === null ? '—' : amount(point.actual)}</td><td data-label="期限どおり">${amount(point.plan)}</td><td data-label="均等">${amount(point.ideal)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
@@ -600,6 +621,12 @@ ${setup.settings(project)}
           if (result) editMilestone = '';
         }
       }
+      if (kind === 'close') {
+        const project = current(), left = scoped().filter(task => task.milestoneId === form.dataset.id && !task.completed).length;
+        if (!core.isDate(values.endedAt) || values.endedAt > today()) formError = '終えた日は、今日までの日付を入れてください。';
+        else result = await write({ type: 'milestone.close', id: project.id, revision: project.revision, milestoneId: form.dataset.id, to: values.to || '', endedAt: values.endedAt }, left ? `マイルストーンを終了にし、残り${left}件を${values.to ? '移しました' : '外しました'}` : 'マイルストーンを終了にしました');
+        if (result) closing = '';
+      }
       if (kind === 'link') {
         const url = values.url.trim();
         if (!core.isLink(url)) formError = 'https:// から始まるURLを入力してください。';
@@ -610,7 +637,7 @@ ${setup.settings(project)}
     }
 
     // ---- 操作の受け口 ------------------------------------------------------
-    function show(id, next = tab) { selected = id; tab = next; creating = false; limit = LIST_STEP; formError = ''; editMilestone = ''; pendingMove = null; alertOnly = false; picked.clear(); filters.query = ''; filters.assignee = ''; filters.milestone = ''; filters.scope = ''; openView('project'); }
+    function show(id, next = tab) { selected = id; tab = next; creating = false; limit = LIST_STEP; formError = ''; editMilestone = closing = ''; pendingMove = null; alertOnly = false; picked.clear(); filters.query = ''; filters.assignee = ''; filters.milestone = ''; filters.scope = ''; openView('project'); }
     async function action(element) {
       const { action: name, id, value } = element.dataset;
       if (name.startsWith('setup-')) return setup.action(element, current());
@@ -618,7 +645,7 @@ ${setup.settings(project)}
       if (name === 'project-open') return show(id, selected === id && isActive() ? 'home' : tab);
       if (name === 'project-new') { creating = true; formError = ''; openView('project'); mount.querySelector('#projectName')?.focus({ preventScroll: true }); return; }
       if (name === 'project-new-cancel') { creating = false; delete drafts.new; return refresh(); }
-      if (name === 'project-tab') { tab = value; formError = ''; pendingMove = null; editMilestone = ''; return refresh(); }
+      if (name === 'project-tab') { tab = value; formError = ''; pendingMove = null; editMilestone = closing = ''; return refresh(); }
       if (name === 'project-more') { limit += LIST_STEP; return refresh(); }
       if (name === 'project-lane') { openLanes.add(value); return refresh(); }
       if (name === 'project-scale') { view.scale = value; saveGantt(); delete ganttScroll[ganttKey()]; return refresh(); }
@@ -632,9 +659,16 @@ ${setup.settings(project)}
         return savePlan(move.task, move.mode, move.days, { 'gantt-move-all': move.together, 'gantt-move-children': move.together.slice(0, move.children) }[name]);
       }
       if (name === 'milestone-tasks') { filters.milestone = id; filters.state = 'all'; tab = 'tasks'; return refresh(); }
-      if (name === 'milestone-edit') { editMilestone = id; formError = ''; refresh(); mount.querySelector('#milestoneName')?.focus(); return; }
+      if (name === 'milestone-edit') { editMilestone = id; closing = ''; formError = ''; refresh(); mount.querySelector('#milestoneName')?.focus(); return; }
       if (name === 'milestone-cancel') { delete drafts[`milestone:${editMilestone}`]; editMilestone = ''; formError = ''; return refresh(); }
-      if (name === 'milestone-done') { const item = current().milestones[id]; await saveProject({ milestones: { ...current().milestones, [id]: { ...item, done: !item.done } } }, item.done ? 'マイルストーンを再開しました' : 'マイルストーンを終了にしました'); return refresh(); }
+      if (name === 'milestone-close-cancel') { delete drafts[`close:${closing}`]; closing = ''; formError = ''; return refresh(); }
+      if (name === 'milestone-done') {
+        const { result, ...item } = current().milestones[id];
+        if (!item.done) { closing = id; editMilestone = ''; formError = ''; refresh(); mount.querySelector('[data-project-form="close"] :is(select,input,button)')?.focus({ preventScroll: true }); return; }
+        if (result && !root.confirm(`「${item.name}」を再開しますか？\n終えたときの結果の記録は消えます。${result.moved ? '移したタスクは、移した先に残ります。' : ''}`)) return;
+        await saveProject({ milestones: { ...current().milestones, [id]: { ...item, done: false } } }, 'マイルストーンを再開しました');
+        return refresh();
+      }
       if (name === 'milestone-delete') {
         const used = scoped().filter(task => task.milestoneId === id).length;
         if (!root.confirm(`「${current().milestones[id].name}」を削除しますか？${used ? `\n${used}件のタスクは「マイルストーンなし」になります。タスクは削除されません。` : ''}`)) return;

@@ -143,3 +143,17 @@ test('ガントの注意は、休みをまたいでも正しい日から付く',
   assert.deepEqual(marks({ startDate: '2027-01-08' }, '2027-01-08', open('')), ['wait']);
   assert.deepEqual(marks({ startDate: '2027-01-08' }, '2027-01-08', [{ id: 'b', due: '2027-01-08', completed: true }]), []);
 });
+
+test('終えたマイルストーンのグラフは、タスクを移しても過去の線が変わらない', () => {
+  const at = day => new Date(`${day}T12:00:00`).getTime();
+  const milestone = { name: '第1期', startDate: '2027-01-01', dueDate: '2027-01-10', done: false };
+  const tasks = [{ due: '2027-01-03', completed: true, completedAt: at('2027-01-04'), estimate: 2, actual: 3 }, { due: '2027-01-08', completed: false, estimate: 1.5, actual: 1 }, { due: '', completed: true, completedAt: '', estimate: 1, actual: 0 }];
+  const before = core.burndown(milestone, tasks, '2027-01-09');
+  const result = core.milestoneResult(milestone, tasks, { endedAt: '2027-01-09', movedTo: '第2期', by: '田中' });
+  const saved = core.normalizeProject(JSON.parse(JSON.stringify({ id: 'p', name: 'x', milestones: { m: { ...milestone, done: true, result } } }))).milestones.m;
+  assert.deepEqual([saved.result.total, saved.result.done, saved.result.moved, saved.result.estimate, saved.result.actual, saved.result.movedTo], [3, 2, 1, 4.5, 4, '第2期']);
+  const after = core.burndown(saved, tasks.filter(task => task.completed), '2027-02-20');
+  assert.deepEqual(after, before, '残りを移して日がたっても同じ');
+  assert.equal(after.points.at(-1).actual, null, '終えた日より後の実績は描かない');
+  assert.equal('result' in core.normalizeProject({ id: 'p', name: 'x', milestones: { m: { ...milestone, result } } }).milestones.m, false, '再開すると結果は持たない');
+});

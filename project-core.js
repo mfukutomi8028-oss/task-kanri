@@ -38,7 +38,8 @@
   function normalizeMilestone(id, value) {
     const startDate = dateOr(value?.startDate), dueDate = dateOr(value?.dueDate);
     return { id: String(id), name: text(value?.name, LIMITS.milestoneName) || '名称未設定',
-      startDate: startDate && dueDate && startDate > dueDate ? '' : startDate, dueDate, done: Boolean(value?.done) };
+      startDate: startDate && dueDate && startDate > dueDate ? '' : startDate, dueDate, done: Boolean(value?.done),
+      ...(value?.done && normalizeResult(value.result) ? { result: normalizeResult(value.result) } : {}) };
   }
   const same = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
   function normalizeStatuses(list) {
@@ -230,29 +231,53 @@
       unscheduled: open.filter(task => !task.due).length, estimate, actual };
   }
 
+  // 残り作業のグラフのもと。日ごとの、期限を迎える量（plan）と終わった量（done）。
+  // 終えたマイルストーンにはこれを残しておき、タスクを次へ移しても過去の線が変わらないようにする。
   // 全件に予定時間があるときだけ時間で数える。混ざっていると、残量を正しく比べられない。
+  function workLog(milestone, tasks) {
+    const unit = tasks.length && tasks.every(task => hours(task.estimate) > 0) ? 'hours' : 'count', plan = new Map(), done = new Map();
+    const add = (map, date, value) => map.set(date, Math.round(((map.get(date) || 0) + value) * 100) / 100);
+    let total = 0;
+    for (const task of tasks) {
+      const value = unit === 'hours' ? hours(task.estimate) : 1;
+      total += value;
+      if (isDate(task.due)) add(plan, task.due, value);
+      // 完了日の分からない完了は、最初から終わっていたものとして数える。
+      if (task.completed) add(done, dayOf(task.completedAt) || milestone.startDate || task.due || '2000-01-01', value);
+    }
+    const rows = map => [...map].sort(([x], [y]) => x.localeCompare(y));
+    return { unit, total: Math.round(total * 100) / 100, plan: rows(plan), done: rows(done) };
+  }
+  function normalizeLog(value) {
+    const rows = list => (Array.isArray(list) ? list : Object.values(list || {})).map(row => [dateOr(row?.[0]), Number(row?.[1]) || 0]).filter(([date, amount]) => date && amount > 0);
+    return { unit: value?.unit === 'hours' ? 'hours' : 'count', total: Math.max(0, Number(value?.total) || 0), plan: rows(value?.plan), done: rows(value?.done) };
+  }
+  // マイルストーンを終えたときに残す結果。tasks は、残りを移す前の全件。
+  function milestoneResult(milestone, tasks, { endedAt, movedTo = '', by = '' }) {
+    const done = tasks.filter(task => task.completed).length, sum = key => Math.round(tasks.reduce((value, task) => value + hours(task[key]), 0) * 100) / 100;
+    return { endedAt, total: tasks.length, done, moved: tasks.length - done, movedTo, estimate: sum('estimate'), actual: sum('actual'), by, log: workLog(milestone, tasks) };
+  }
+  function normalizeResult(value) {
+    if (!value || typeof value !== 'object' || !isDate(value.endedAt)) return null;
+    const count = key => Number.isSafeInteger(value[key]) && value[key] >= 0 ? value[key] : 0, amount = key => Math.max(0, Number(value[key]) || 0);
+    return { endedAt: value.endedAt, total: count('total'), done: count('done'), moved: count('moved'), movedTo: text(value.movedTo, LIMITS.milestoneName),
+      estimate: amount('estimate'), actual: amount('actual'), by: text(value.by, 80), log: normalizeLog(value.log) };
+  }
+
   function burndown(milestone, tasks, today) {
-    if (!isDate(milestone?.startDate) || !isDate(milestone?.dueDate) || !tasks.length) return null;
-    const { startDate, dueDate } = milestone;
-    const span = daysBetween(startDate, dueDate);
+    const { unit, total, plan, done } = milestone?.result?.log || workLog(milestone || {}, tasks);
+    if (!isDate(milestone?.startDate) || !isDate(milestone?.dueDate) || !total) return null;
+    const { startDate, dueDate, result } = milestone, span = daysBetween(startDate, dueDate);
     if (span < 1 || span > 730) return null;
-    const unit = tasks.every(task => hours(task.estimate) > 0) ? 'hours' : 'count';
-    const weight = task => unit === 'hours' ? hours(task.estimate) : 1;
-    const total = tasks.reduce((sum, task) => sum + weight(task), 0);
-    const remaining = (day, finished) => total - tasks.reduce((sum, task) => {
-      const at = finished(task);
-      return sum + (at && at <= day ? weight(task) : 0);
-    }, 0);
-    // 完了日の分からない完了は、最初から終わっていたものとして数える。
-    const doneOn = task => task.completed ? dayOf(task.completedAt) || startDate : '';
+    const until = result && result.endedAt < today ? result.endedAt : today;
+    const remaining = (day, rows) => total - rows.reduce((sum, [date, value]) => sum + (date <= day ? value : 0), 0);
     const points = [];
     for (let index = 0; index <= span; index += 1) {
       const date = addDays(startDate, index);
-      points.push({ date, ideal: total * (1 - index / span), plan: remaining(date, task => task.due),
-        actual: date <= today ? remaining(date, doneOn) : null });
+      points.push({ date, ideal: total * (1 - index / span), plan: remaining(date, plan), actual: date <= until ? remaining(date, done) : null });
     }
-    return { unit, total, points, late: Math.max(0, remaining(today < startDate ? startDate : today > dueDate ? dueDate : today, doneOn)
-      - (points.find(point => point.date === today)?.plan ?? (today > dueDate ? 0 : total))) };
+    return { unit, total, points, late: Math.max(0, remaining(until < startDate ? startDate : until > dueDate ? dueDate : until, done)
+      - (points.find(point => point.date === until)?.plan ?? (until > dueDate ? 0 : total))) };
   }
 
   // 棒の範囲。開始日が無ければ期限の日だけを1日の棒で表し、期限が無ければ棒を出さない。
@@ -358,5 +383,5 @@
 
   root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
     normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
-    planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar, shiftFollowers, MARKS, ganttMarks });
+    planFields, buildTree, canBeParent, progress, burndown, milestoneResult, barRange, ganttRows, ganttRange, moveBar, shiftFollowers, MARKS, ganttMarks });
 })(globalThis);

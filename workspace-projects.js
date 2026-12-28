@@ -223,11 +223,13 @@ export function createProjectStore({
     if (!Object.keys(drafts).length) return { ok: true, changed: 0, ids: [] };
     return save('task-plan', drafts, guard, startChanges);
   }
-  async function save(kind, drafts, guard, startChanges, project = null) {
+  // paths を渡すと、プロジェクトのうち変えた所だけを書く。ほかの人が同時に直した所を上書きしない。
+  async function save(kind, drafts, guard, startChanges, project = null, paths = null) {
     const extra = Object.fromEntries(Object.entries(startChanges).map(([id, value]) => [`${sharedPath}/taskStarts/${id}`, value]));
     if (project) {
       const { id, ...record } = project;
-      extra[`${sharedPath}/projects/${id}`] = record;
+      if (paths) for (const [path, value] of Object.entries(paths)) extra[`${sharedPath}/projects/${id}/${path}`] = value;
+      else extra[`${sharedPath}/projects/${id}`] = record;
     }
     const result = await commitTaskSet(kind, drafts, guard, extra);
     if (!result.ok) return result;
@@ -358,7 +360,32 @@ export function createProjectStore({
     return result.ok ? { ok: true, id: project.id, count: items.length } : result;
   }
 
+  // マイルストーンを終える。残ったタスクの移動と、終えた日の結果を1回で保存する。
+  // to は移す先のマイルストーン。空にすると、どのマイルストーンにも入れない。
+  async function closeMilestone(command) {
+    if (!canEdit()) return { ok: false, error: 'permission-denied' };
+    const project = find(String(command.id || '')), id = String(command.milestoneId || ''), milestone = project?.milestones[id], to = String(command.to || '');
+    if (!project || !milestone) return { ok: false, error: 'not-found' };
+    if (project.revision !== command.revision || milestone.done) return { ok: false, error: 'revision-or-relation-mismatch' };
+    const target = project.milestones[to];
+    if ((to && (!target || target.done || to === id)) || !core.isDate(command.endedAt)) return { ok: false, error: 'invalid-input' };
+    const now = Date.now(), user = currentUser(), drafts = {}, guard = {};
+    const mine = tasks().filter(task => task.projectId === project.id && task.milestoneId === id);
+    for (const task of mine.filter(item => !isCompleted(item.status))) {
+      const details = [`マイルストーン: ${milestone.name} → ${target?.name || 'なし'}`];
+      drafts[task.id] = { ...task, milestoneId: to, updatedAt: now, updatedBy: user, lastChange: makeActivityChange('計画の変更', details),
+        history: appendHistory(task.history, `「${milestone.name}」を終え、残りを移しました（${details[0]}）。`), revision: revisionOf(task.revision) + 1 };
+      guard[task.id] = revisionOf(task.revision);
+    }
+    if (Object.keys(drafts).length > PLAN_LIMIT) return { ok: false, error: 'too-many' };
+    const view = mine.map(task => ({ due: task.dueDate, completed: isCompleted(task.status), completedAt: task.completedAt, estimate: task.estimate, actual: task.actual }));
+    const ended = { ...milestone, done: true, result: core.milestoneResult(milestone, view, { endedAt: command.endedAt, movedTo: Object.keys(drafts).length ? target?.name || '' : '', by: user }) };
+    const stamp = { updatedAt: now, updatedBy: user, revision: project.revision + 1 };
+    if (!Object.keys(drafts).length) return writeProject(project.id, project.revision, current => ({ ...current, milestones: { ...current.milestones, [id]: ended }, updatedAt: now, updatedBy: user }));
+    return save('milestone-close', drafts, guard, {}, { ...project, milestones: { ...project.milestones, [id]: ended }, ...stamp }, { [`milestones/${id}`]: ended, ...stamp });
+  }
   async function dispatch(command) {
+    if (command.type === 'milestone.close') return closeMilestone(command);
     if (command.type === 'project.save') return saveProject(command);
     if (command.type === 'project.statuses') return saveStatuses(command);
     if (command.type === 'project.delete') return deleteProject(command);
