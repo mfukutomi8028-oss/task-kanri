@@ -35,7 +35,7 @@ test('application emulator hook rejects unsafe hosts and non-test rooms', () => 
   assert.match(app, /host === '127\.0\.0\.1' \|\| host === 'localhost'/);
   assert.match(app, /value >= 1 && value <= 65535/);
   assert.match(app, /productionUrl/);
-  assert.match(app, /requestedRoom\(\)\.startsWith\('test-'\)/);
+  assert.match(app, /requestedRoom\(\) === '' \|\| \/\^\(\?:test\|b\)-\/\.test\(requestedRoom\(\)\)/);
   assert.match(app, /test-emulator-configuration-rejected/);
 });
 
@@ -54,7 +54,15 @@ test('browser emulator suites use demo projects, test rooms, and block productio
   const scheduleCopySuite = read('tests/firebase-emulator-schedule-copy-v225.spec.mjs');
   const bulkSuite = read('tests/firebase-emulator-bulk-actions-v243.spec.mjs');
   const recurringDeleteSuite = read('tests/firebase-emulator-recurring-delete-v658.spec.mjs');
+  const taskImportSuite = read('tests/firebase-emulator-task-import-v686.spec.mjs');
   const runner = read('test-harness/run-firebase-browser.mjs');
+
+  assert.match(taskImportSuite, /demo-task-kanri/);
+  assert.match(taskImportSuite, /test-task-import-v686/);
+  assert.match(taskImportSuite, /127\.0\.0\.1/);
+  assert.match(taskImportSuite, /firebaseio\\\.com\|firebasedatabase\\\.app/);
+  assert.match(taskImportSuite, /productionRequests/);
+  assert.match(runner, /firebase-emulator-task-import-v686\.spec\.mjs/);
 
   for (const source of [suite, duplicateSuite, todoSuite, workSuite, userCommentSuite, replySuite, notificationSuite, scheduleCopySuite]) {
     assert.match(source, /demo-task-kanri/);
@@ -131,7 +139,7 @@ test('browser emulator suites use demo projects, test rooms, and block productio
   assert.equal((runner.match(/firebase-emulator-comment-notifications-v235\.spec\.mjs/g) || []).length, 1);
   assert.equal((runner.match(/firebase-emulator-schedule-copy-v225\.spec\.mjs/g) || []).length, 1);
   assert.equal((runner.match(/firebase-emulator-bulk-actions-v243\.spec\.mjs/g) || []).length, 4);
-  assert.equal((runner.match(/\{\s*spec:/g) || []).length, 39);
+  assert.equal((runner.match(/\{\s*spec:/g) || []).length, 41);
   assert.equal((runner.match(/firebase-emulator-work-features\.spec\.mjs/g) || []).length, 4);
   assert.doesNotMatch(runner, /firebase-emulator-modern-|Ver\.563|Ver\.564/);
   assert.match(runner, /stale business-memo revision is rejected/);

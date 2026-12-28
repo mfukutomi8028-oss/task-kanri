@@ -66,7 +66,7 @@
     const localHost = host === '127.0.0.1' || host === 'localhost';
     const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
     if (!localHost || !validPort(port) || !validPort(authPort) || productionUrl
-      || !(requestedRoom() === '' || requestedRoom().startsWith('test-'))) {
+      || !(requestedRoom() === '' || /^(?:test|b)-/.test(requestedRoom()))) {
       throw new Error('test-emulator-configuration-rejected');
     }
     sdk.auth.connectAuthEmulator(auth, `http://${host}:${authPort}`, { disableWarnings: true });

@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 async function boot(page, room) {
   await page.addInitScript(roomId => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', roomId);
     localStorage.setItem('system-task-users:' + roomId, JSON.stringify(['福冨']));

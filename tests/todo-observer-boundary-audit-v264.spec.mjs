@@ -6,6 +6,7 @@ const SOURCES = ['todo-controls-v144.js', 'todo-tools-v145.js', 'todo-preview-v1
 async function installAuditBoundary(page) {
   await page.addInitScript(({ room, sources }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
 

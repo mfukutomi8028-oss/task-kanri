@@ -12,6 +12,8 @@ import {
 } from './recurrence-series-v354.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createReminderCenter } from './reminder-center.js';
+import { createProjectStore } from './workspace-projects.js';
+import { createIntakeStore } from './workspace-intake.js';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
 import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
 
@@ -417,8 +419,6 @@ function toggleTaskFavorite(taskId) {
   toast(starred ? "スターを外しました" : "スターを付けました");
 }
 
-
-
 function setupFirebase() {
   if (!session.account) {
     setConnectionMode("local-only");
@@ -426,6 +426,7 @@ function setupFirebase() {
     loadLocalSchedules();
     loadLocalKnowledge();
     loadLocalTodos();
+    projectStore.start();
     return;
   }
   state.db = session.db;
@@ -500,6 +501,8 @@ function setupFirebase() {
     markCollectionReady('statusSettings');
     render();
   }, error => markCollectionError('statusSettings', error));
+  projectStore.start();
+  intakeStore.start();
 }
 
 function markCollectionReady(name) {
@@ -648,20 +651,8 @@ function setupEvents() {
   elements.closeActivityDialog?.addEventListener("click", () => elements.activityDialog.close());
 
   elements.closeScheduleDialog.addEventListener("click", () => elements.scheduleDialog.close());
-  elements.scheduleDialog.addEventListener('close',()=>{
-    // Closing the editor to open its copy flow is not a return to the page.
-    const action=journalNoteDialogReturnV479?.action;
-    if(!['edit','calendar'].includes(action)||$("scheduleCopyDialog")?.open)return;
-    journalRestoreNoteV479();
-  });
   $("scheduleStart").addEventListener("input", syncScheduleEndFromStart);
   $("scheduleStart").addEventListener("change", syncScheduleEndFromStart);
-  $("scheduleEnd").addEventListener("input", () => {
-    journalSchedulePresetExplicitV565 = false;
-    journalRefreshScheduleDurationButtonsV565();
-  });
-  elements.scheduleDialog.querySelectorAll('[data-j565-schedule-minutes]').forEach(button =>
-    button.addEventListener('click', () => journalApplyScheduleDurationV565(Number(button.dataset.j565ScheduleMinutes))));
   elements.openRelatedTaskFromSchedule.addEventListener("click", () => {
     const taskId = $("scheduleRelatedTask").value;
     if (!taskId) return toast("関連タスクが選択されていません", true);
@@ -727,9 +718,6 @@ function setupEvents() {
       expectedRevision: Number(elements.scheduleForm.dataset.baseRevision)
     });
     if (result?.ok) {
-      if (journalNoteDialogReturnV479?.action==='calendar'
-        && journalNoteDialogReturnV479.id===id)
-        journalNoteDialogReturnV479.deleted=true;
       elements.scheduleDialog.close();
     }
   });
@@ -862,6 +850,7 @@ function setupEvents() {
 function normalizeTask(task) {
   return {
     ...task,
+    ...window.WorkBoardProjectCore.planFields(task),
     id: task.id,
     title: task.title || "",
     description: task.description || "",
@@ -953,6 +942,7 @@ function applyDeleteSyncAction(action, { refreshDetail = false } = {}) {
       .map(([id, record]) => RECORD_NORMALIZERS[collection]({ id, ...record }));
     persistCollectionCache(collection);
   }
+  if (touched.has('tasks')) { projectStore.assignNumbers(); intakeStore.follow(); }
   if (refreshDetail && state.selectedId && touched.size) state.detailDeleteBase = captureDeleteBase(state.selectedId);
   if (touched.size) {
     syncScheduleRelatedTaskOptions();
@@ -996,6 +986,7 @@ function applyCommittedResult({ snapshot, snapshotScope = 'root', affectedPaths 
     touched.add(collection);
   }
   touched.forEach(persistCollectionCache);
+  if (touched.has('tasks')) { projectStore.assignNumbers(); intakeStore.follow(); }
   // A locally committed edit becomes the new deletion base.  Subscription data
   // never refreshes this snapshot, so another user's update is still a conflict.
   if (state.selectedId && touched.size) state.detailDeleteBase = captureDeleteBase(state.selectedId);
@@ -1423,8 +1414,6 @@ function clampWeekday(value) {
   return Math.min(6, Math.max(0, num));
 }
 
-
-
 function normalizeComments(comments) {
   // RTDB may return sparse numeric-key arrays as objects. Preserve server
   // comment order and IDs instead of silently dropping the entire thread.
@@ -1766,6 +1755,7 @@ async function duplicateTask(id) {
     completedAt: 0,
     completedMemo: "",
     knowledgeId: "",
+    actual: 0,
     comments: [],
     history: appendHistory([], `「${source.title}」を複製して作成しました。`),
     lastChange: makeActivityChange("新規タスク", [`「${source.title}」を複製`], { summary: "既存タスクから複製して作成" }),
@@ -1797,7 +1787,6 @@ function clearTodoPromotionContext() { state.todoPromotionContext = null; }
 function clearTaskDialogContexts() {
   clearTodoPromotionContext();
   state.pendingScheduleTaskLink = "";
-  journalClearTaskSaveFeedbackV607();
 }
 
 function promoteTodo(todo) {
@@ -1967,35 +1956,15 @@ function normalizeTaskLayout(layout) {
 // Merge concurrent Firebase collection snapshots into one animation frame.
 // Direct user navigation and committed writes still render immediately.
 let subscriptionRenderFrame = null;
-// JOURNAL V528: transient indication that a render originated in a remote
-// subscription. Direct navigation and task saves must keep their own anchors.
-let journalSubscribedRenderV528 = false;
-// JOURNAL V530: an in-progress Japanese IME conversion must not lose its
-// actual input node when a remote snapshot arrives.
-let journalSearchComposingV530 = null;
-let journalSearchSyncDeferredV530 = false;
-function journalFinishSearchCompositionV530(input) {
-  if (journalSearchComposingV530 !== input) return;
-  journalSearchComposingV530 = null;
-  if (journalSearchSyncDeferredV530) {
-    journalSearchSyncDeferredV530 = false;
-    scheduleSubscribedRender();
-  }
-}
+// 他端末の更新による描き直しの間だけ true。直接の操作や保存は、自分で位置を戻す。
+let subscribedRenderActive = false;
 function scheduleSubscribedRender() {
   if (subscriptionRenderFrame !== null) return;
   subscriptionRenderFrame = requestAnimationFrame(() => {
     subscriptionRenderFrame = null;
-    if (journalSearchComposingV530?.isConnected
-      && document.activeElement === journalSearchComposingV530
-      && journalTaskV411() && state.layout === 'tasks'
-      && (state.taskLayout === 'board' || state.taskLayout === 'list')) {
-      journalSearchSyncDeferredV530 = true;
-      return;
-    }
-    journalSubscribedRenderV528 = true;
+    subscribedRenderActive = true;
     try { render(); }
-    finally { journalSubscribedRenderV528 = false; }
+    finally { subscribedRenderActive = false; }
   });
 }
 
@@ -2118,9 +2087,7 @@ function renderCore() {
     renderTodayView();
   }
 
-  // JOURNAL can open its live case notebook from the record shelf on any page.
-  // Refresh that existing notebook after canonical saves as well.
-  if (state.layout === "tasks" || (journalTaskV411() && state.selectedId && elements.detailPanel.classList.contains("open"))) renderDetail();
+  if (state.layout === "tasks") renderDetail();
   notifyPaletteNextSubscribers();
 }
 
@@ -2156,9 +2123,6 @@ function renderSummary() {
   elements.todayCount.textContent = `${today}件`;
   elements.myCount.textContent = `${mine}件`;
 }
-
-
-
 
 function getActivityReadAt() {
   const key = activityReadAtKey();
@@ -2480,160 +2444,7 @@ function openActivityDialog() {
   elements.activityDialog.showModal();
 }
 
-// Reuse this work cue in Today and Atelier without inventing new task state.
-function journalWorkIsWaitingV591(task) {
-  return /確認待|回答待|承認待|レビュー待|検収待|材料待|準備待|部品待|資料待|納品待|手配待|依頼中|対応待|外部依頼/.test(String(task?.status||''));
-}
-// An urgent due date does not make a blocked or held case immediately actionable.
-// This is presentation-only; the canonical priority, status and due date stay intact.
-function journalAtelierCanAdvanceV602(task) {
-  return !journalWorkIsWaitingV591(task)&&!/保留/.test(String(task?.status||''));
-}
-function journalWorkCueV591(task) {
-  if(journalWorkIsWaitingV591(task))return {kind:'waiting',label:'返答・準備を待つ案件'};
-  if(isOverdue(task))return {kind:'late',label:'期限を過ぎています'};
-  if(isDueToday(task))return {kind:'today',label:'今日が期限'};
-  if(task?.pinned)return {kind:'pinned',label:'固定している案件'};
-  if(['高','緊急'].includes(task?.priority))return {kind:'priority',label:'優先度の高い案件'};
-  return {kind:'normal',label:'続きを確認する案件'};
-}
-function journalFirstPendingCheck(task) {
-  return (task?.checklist||[]).find(entry=>!entry.done&&String(entry.text||'').trim());
-}
-function journalWorkNextV591(task) {
-  const item=journalFirstPendingCheck(task);
-  if(item)return {label:'次のチェック項目',text:String(item.text).trim()};
-  const description=String(task?.description||'').trim();
-  if(description)return {label:'まず確認する内容',text:description.slice(0,160)};
-  return {label:'次にすること',text:'案件ノートを開いて、作業内容と進行状況を確認する'};
-}
-
-function journalTodayTaskCardV420(task, index, featured=false) {
-  const p=checklistProgress(task);
-  const cue=journalWorkCueV591(task),next=journalWorkNextV591(task);
-  const due=task.dueDate?(isOverdue(task)?"期限超過":isDueToday(task)?"今日まで":task.dueDate.slice(5).replace("-","/")):"期限なし";
-  return `<article class="j420-work-note ${featured?'j591-featured-work ':''}${isOverdue(task)?'is-late':''}" data-task-id="${escapeHtml(task.id)}" data-task-drag-id="${escapeHtml(task.id)}" draggable="true" role="button" tabindex="0" aria-label="${escapeHtml(task.title)}のタスク詳細">
-     <svg class="j425-today-card-fastener" aria-hidden="true"><use href="./assets/journal-fasteners-v425.svg#${index%2?'pin':'binder'}"></use></svg>
-     ${featured?`<div class="j591-featured-marker"><span>まず、ここから</span><em class="j591-urgency j591-urgency-${cue.kind}">${escapeHtml(cue.label)}</em></div>`:''}
-     <div class="j420-note-top"><span class="j420-note-index">${String(index+1).padStart(2,'0')}</span><span class="j420-note-due">${escapeHtml(due)}</span></div>
-     <strong>${escapeHtml(task.title)}</strong>
-     <span class="j420-note-category">${escapeHtml(task.category||'未分類')} / ${escapeHtml(task.status)}</span>
-     ${featured?`<div class="j591-work-next"><small>${escapeHtml(next.label)}</small><p>${escapeHtml(next.text)}</p></div>`:''}
-     <div class="j420-note-tags"><span>優先 ${escapeHtml(task.priority)}</span><span>担当 ${escapeHtml(task.assignee||'未割当')}</span></div>
-     ${p.total?`<div class="j420-note-progress"><span style="width:${p.percent}%"></span></div><small class="j420-note-count">${p.done}/${p.total} 確認</small>`:''}
-     ${featured?'<span class="j591-open-hint">案件の詳細を開く <span aria-hidden="true">→</span></span>':''}
-     ${favoriteButton(task,'j420-note-favorite')}
-   </article>`;
-}
-
-
-function journalTodayV420() {
-  const today=todayISO();
-  const assignee=elements.assigneeFilter?.value||'';
-  const category=elements.categoryFilter?.value||'';
-  const allowed=x=>(!assignee||x.assignee===assignee)&&(!category||x.category===category)
-    &&(!scopeHasMine()||isCurrentUserOrGroupAssignee(x.assignee));
-  const schedules=state.schedules.filter(s=>scheduleLocalDate(s)===today&&allowed(s))
-    .sort((a,b)=>new Date(a.startAt)-new Date(b.startAt));
-  const all=state.tasks.filter(t=>!isCompletedStatus(t.status)&&allowed(t));
-  const late=all.filter(isOverdue).sort(compareSmartTasks);
-  const todayTasks=all.filter(isDueToday).sort(compareSmartTasks);
-  const important=all.filter(t=>!(/保留/.test(t.status)) && (isOverdue(t)||isDueToday(t)||t.pinned||['緊急','高'].includes(t.priority)))
-    .sort(compareSmartTasks);
-  // Keep actionable cases ahead of waiting cases before applying the six-card limit.
-  const orderedTasksV600=important.concat(all.filter(t=>!important.includes(t)).sort(compareSmartTasks));
-  const top=orderedTasksV600.filter(task=>!journalWorkIsWaitingV591(task))
-    .concat(orderedTasksV600.filter(journalWorkIsWaitingV591)).slice(0,6);
-  const hiddenWorkCountV600=Math.max(0,all.length-top.length);
-  const leadTaskV591=top[0]||null;
-  const followingTasksV591=top.filter(task=>task.id!==leadTaskV591?.id);
-  const alerts=getActivityItems().filter(x=>x.important).slice(0,4);
-  const unfinishedTodos=visibleTodos().filter(x=>!x.completed);
-  const todos=unfinishedTodos.slice(0,4);
-  const waiting=all.filter(t=>/確認待|回答待|承認待|依頼中|材料待|待機/.test(t.status)).slice(0,3);
-  const filters=[scopeHasMine()?'自分の担当':'',assignee?'担当：'+assignee:'',category?'分類：'+category:''].filter(Boolean);
-  const d=startOfToday();
-  const dateLabel=`${d.getMonth()+1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`;
-  const agenda=schedules.map(s=>{
-    const time=formatScheduleTime(s.startAt),end=formatScheduleTime(s.endAt);
-    return `<article class="j420-agenda-item" data-schedule-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-label="${escapeHtml(s.title)}の予定を編集">
-      <time>${escapeHtml(time)}</time><div class="j420-agenda-track"><i></i></div>
-      <div class="j420-agenda-paper"><strong>${escapeHtml(s.title)}</strong><small>${escapeHtml(s.category||'予定')} ・ 終了 ${escapeHtml(end)}</small>${s.location?`<span>${escapeHtml(s.location)}</span>`:''}</div>
-    </article>`;
-  }).join('')||'<div class="j420-empty">今日の予定はまだありません。時間が決まったらここへ記録できます。</div>';
-  const updateItems=alerts.map(a=>{
-    return `<button type="button" class="j420-update-item" data-j420-update-kind="${a.kind}" data-j420-update-id="${escapeHtml(a.id)}"><span class="j420-update-dot"></span><span><strong>${escapeHtml(a.title)}</strong><small>${escapeHtml(a.action)}　${escapeHtml(formatDateTime(a.at))}</small></span></button>`;
-  }).join('')||'<p class="j420-pocket-empty">新しい重要なお知らせはありません。</p>';
-  const todoItems=todos.map(t=>`<label class="j420-todo-item"><input type="checkbox" data-j420-todo="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.text)}を完了"><span>${escapeHtml(t.text)}</span></label>`).join('')||'<p class="j420-pocket-empty">未完了のToDoはありません。</p>';
-  const waitingItems=waiting.map(t=>`<article class="j420-waiting-item" data-task-id="${escapeHtml(t.id)}" data-task-drag-id="${escapeHtml(t.id)}" tabindex="0" role="button"><strong>${escapeHtml(t.title)}</strong><small>${escapeHtml(t.status)}</small></article>`).join('')||'<p class="j420-pocket-empty">現在、確認待ちの案件はありません。</p>';
-  elements.todayView.innerHTML=`
-    <div class="j420-today">
-      <header class="j420-masthead">
-        <div><span class="j420-eyebrow" lang="en">DAYBOOK</span><h2>本日の綴り</h2><p>${escapeHtml(dateLabel)}</p></div>
-        <nav class="j-day-index" aria-label="今日の紙面の目次">
-          <button type="button" aria-controls="journalDayWork"><strong>優先案件</strong><small>本日期限 ${todayTasks.length} · 超過 ${late.length}</small></button>
-          <button type="button" aria-controls="journalDayPlan"><strong>予定表</strong><small>今日の予定 ${schedules.length}件</small></button>
-          <button type="button" aria-controls="journalDayPocket"><strong>受信・ToDo</strong><small>未完了ToDo ${unfinishedTodos.length}件</small></button>
-        </nav>
-      </header>
-      ${filters.length?`<div class="j420-filter-summary" role="status">表示条件：${filters.map(escapeHtml).join('・')} <button type="button" data-j420-clear-filters>条件をクリア</button></div>`:''}
-      <p class="j-day-search-result" role="status"></p>
-      <div class="j420-today-spread">
-        <section class="j420-focus" id="journalDayWork" tabindex="-1" aria-label="今日の優先案件">
-          <div class="j420-paper-head"><div><span>WORKDAY / FIRST THING FIRST</span><h3>今日、まず開く1件</h3></div><button type="button" data-j420-to-tasks>案件アトリエへ →</button></div>
-          ${leadTaskV591?`<div class="j591-focus-lead">${journalTodayTaskCardV420(leadTaskV591,0,true)}</div>`:'<div class="j420-empty">進行中の案件はありません。新しいタスクから登録できます。</div>'}
-          ${followingTasksV591.length?`<div class="j591-following-work">
-            <div class="j591-following-heading"><h4>次に控える案件</h4><span>${followingTasksV591.length} 件</span></div>
-            <div class="j420-note-grid">${followingTasksV591.slice(0,2).map((task,index)=>journalTodayTaskCardV420(task,index+1)).join('')}</div>
-          </div>`:''}
-          ${followingTasksV591.length>2?`<details class="j-today-more" data-journal-today-more ${journalTodayMoreOpen?'open':''}><summary>ほかの進行中の案件（${followingTasksV591.length-2}件）</summary><div class="j420-note-grid">${followingTasksV591.slice(2).map((task,index)=>journalTodayTaskCardV420(task,index+3)).join('')}</div></details>`:''}
-          ${hiddenWorkCountV600?`<div class="j600-hidden-work" data-j600-hidden-work><span>さらに${hiddenWorkCountV600}件の進行中案件があります</span><button type="button" data-j420-to-tasks>すべての案件を確認 <span aria-hidden="true">→</span></button></div>`:''}
-          <button type="button" class="j420-add-task" data-j420-create-task>＋ 新しい案件を書き込む</button>
-          <div class="j420-stationery j425-today-stationery" aria-hidden="true"><img class="j440-today-bookmark" src="./assets/journal-bookmark-seal-v440.svg" alt="" decoding="async"></div>
-        </section>
-        <section class="j420-planner" id="journalDayPlan" tabindex="-1" aria-label="今日の流れ">
-          <span class="j420-ribbon" aria-hidden="true"></span>
-          <div class="j420-paper-head"><div><span>DAY PLAN / ${escapeHtml(dateLabel)}</span><h3>今日の流れ</h3></div><span class="j420-paper-head-icon" aria-hidden="true">✦</span></div>
-          <div class="j420-agenda">${agenda}</div>
-          <button type="button" class="j420-add-appointment" data-j420-create-schedule>＋ 予定を追加</button>
-        </section>
-        <aside class="j420-pockets" id="journalDayPocket" tabindex="-1" aria-label="更新・メモ・確認待ち">
-          <div class="j420-pocket j420-pocket-activity"><h3><span aria-hidden="true">✉</span> 受信・更新 <small>${alerts.length}</small></h3><div class="j420-pocket-items">${updateItems}</div><button type="button" data-j420-show-activity>お知らせを見る →</button></div>
-          <div class="j420-pocket j420-pocket-todos"><h3><span aria-hidden="true">☷</span> メモ・ToDo <small>${todos.length}</small></h3><div class="j420-pocket-items">${todoItems}</div><button type="button" data-j420-to-todos>ToDoを開く →</button></div>
-          <div class="j420-pocket j420-pocket-wait"><h3><span aria-hidden="true">⌛</span> 待ち <small>${waiting.length}</small></h3><div class="j420-pocket-items">${waitingItems}</div></div>
-        </aside>
-      </div>
-    </div>`;
-  const root=elements.todayView;
-  root.querySelector('.j-day-index').addEventListener('click',event=>{
-    const button=event.target.closest('button[aria-controls]');
-    if(!button)return;
-    const section=document.getElementById(button.getAttribute('aria-controls'));
-    section.focus({preventScroll:true});
-    section.scrollIntoView({block:'start',behavior:'instant'});
-  });
-  const more=root.querySelector('[data-journal-today-more]');
-  more?.addEventListener('toggle',()=>{if(more.isConnected)journalTodayMoreOpen=more.open;});
-  bindTaskCards(root);
-  bindScheduleCardsInRoot(root);
-  root.querySelectorAll('.j420-agenda-item').forEach(el=>el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();const s=state.schedules.find(x=>x.id===el.dataset.scheduleId);if(s)openScheduleDialog(s)}}));
-  root.querySelectorAll('[data-j420-todo]').forEach(el=>el.addEventListener('change',()=>toggleTodo(el.dataset.j420Todo)));
-  root.querySelectorAll('[data-j420-update-id]').forEach(b=>b.addEventListener('click',()=>{
-    if(b.dataset.j420UpdateKind==='task')selectTask(b.dataset.j420UpdateId);
-    else {const s=state.schedules.find(x=>x.id===b.dataset.j420UpdateId);if(s)openScheduleDialog(s)}
-  }));
-  root.querySelector('[data-j420-create-schedule]')?.addEventListener('click',()=>openScheduleDialog());
-  root.querySelector('[data-j420-create-task]')?.addEventListener('click',()=>openTaskDialog());
-  root.querySelector('[data-j420-show-activity]')?.addEventListener('click',openActivityDialog);
-  root.querySelector('[data-j420-clear-filters]')?.addEventListener('click',()=>elements.resetFilters.click());
-  root.querySelectorAll('[data-j420-to-tasks]').forEach(button=>button.addEventListener('click',()=>{
-    state.layout='tasks';state.taskLayout='board';render();
-  }));
-  root.querySelector('[data-j420-to-todos]')?.addEventListener('click',()=>{state.layout='todos';render()});
-}
-
 function renderTodayView() {
-  if (typeof document !== 'undefined' && document.documentElement?.dataset?.wbDisplay === 'journal') return journalTodayV420();
   const today = startOfToday();
   const todayIso = todayISO();
   // Only the Today schedule/task panels participate in sidebar filtering.
@@ -2776,172 +2587,7 @@ function bindTodayTodoPreview() {
   });
 }
 
-// Local-only presentation controls. All ToDo persistence stays in the canonical CRUD.
-let journalTodoFilterV425 = 'all';
-let journalTodoSortV425 = 'manual';
-let journalTodoQueryV425 = '';
-let journalTodoSelectedV425 = '';
-let journalIndexSearchOpen = false;
-let journalTodoIndexOpen = false;
-let journalTodayMoreOpen = false;
-const journalTodoCollapsedV430 = new Set(); // Presentation only; no changes to stored ToDo records.
-
-// JOURNAL V491: one existing detail reader moves alongside its selected row on
-// phones. No cloned editors, listeners, business writes or persisted view state.
-const journalInlineDetailMediaV491=window.matchMedia('(max-width:760px)');
-let journalTodoInlineSelectedV491='';
-let journalTaskInlineSelectedV491='';
-function journalPositionSelectedReaderV491(kind){
-  if(document.documentElement.dataset.wbDisplay!=='journal')return;
-  const todo=kind==='todo';
-  const root=todo?elements.todoView:elements.listView;
-  const layout=root?.querySelector(todo?'.j425-todo-layout':'.j425-task-index-layout');
-  const reader=root?.querySelector(todo?'#j450TodoNote':'.j425-task-preview');
-  if(!layout||!reader)return;
-  const selectedId=todo?journalTodoInlineSelectedV491:journalTaskInlineSelectedV491;
-  const row=[...root.querySelectorAll(todo?'.j425-todo-record.is-selected':'.j425-index-record.is-selected')]
-    .find(node=>todo?node.dataset.j425Todo===selectedId:node.dataset.j425Row===selectedId);
-  const inline=Boolean(journalInlineDetailMediaV491.matches&&selectedId&&row&&!row.closest('[hidden]'));
-  const focused=reader.contains(document.activeElement)?document.activeElement:null;
-  if(inline){
-    if(reader.previousElementSibling!==row||reader.parentElement!==row.parentElement)row.after(reader);
-  }else if(reader.parentElement!==layout)layout.append(reader);
-  reader.classList.toggle('j491-inline-detail',inline);
-  focused?.focus({preventScroll:true});
-}
-journalInlineDetailMediaV491.addEventListener('change',()=>{
-  journalPositionSelectedReaderV491('todo');
-  journalPositionSelectedReaderV491('task');
-  const index=elements.todoView?.querySelector('[data-journal-todo-index]');
-  if(index)index.open=!journalInlineDetailMediaV491.matches||journalTodoIndexOpen;
-});
-
-
-// Keep one canonical editor. On stacked JOURNAL pages move to its note after selection.
-function journalTodoFocusV450(id) {
-  requestAnimationFrame(() => {
-    const view = elements.todoView;
-    const note = view.querySelector('#j450TodoNote');
-    if (!note || !view.querySelector('.j425-todo-detail')) return;
-    if (window.matchMedia('(max-width:1190px)').matches) {
-      const heading = note.querySelector('.j425-todo-detail h3');
-      if (heading) { heading.tabIndex = -1; heading.focus({preventScroll:true}); }
-      note.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'});
-    }
-  });
-}
-
-function journalTodoV425() {
-  const todos=visibleTodos();
-  const open=todos.filter(t=>!t.completed);
-  const completed=todos.filter(t=>t.completed);
-  const filter=journalTodoFilterV425;
-  const q=normalizeText(journalTodoQueryV425);
-  let visible=todos.filter(t=>(filter==='all'||filter==='open'&&!t.completed||filter==='memo'&&Boolean(t.memo)||filter==='done'&&t.completed)&&(!q||normalizeText(t.text+' '+(t.memo||'')).includes(q)));
-  if(journalTodoSortV425==='title')visible=[...visible].sort((a,b)=>a.text.localeCompare(b.text,'ja'));
-  const focus=visible.filter(t=>!t.completed).slice(0,5);
-  const later=visible.filter(t=>!t.completed).slice(5);
-  const done=visible.filter(t=>t.completed);
-  if(!visible.some(t=>t.id===journalTodoSelectedV425))journalTodoSelectedV425=visible[0]?.id||'';
-  const selected=visible.find(t=>t.id===journalTodoSelectedV425);
-  const groups=[{id:'focus',title:'今日やること',subtitle:'先頭5件を今日の候補として表示',items:focus},{id:'later',title:'このあと',subtitle:'順番に確認して進めるToDo',items:later},{id:'done',title:'完了の控え',subtitle:'完了済みのToDo',items:done}];
-  // Empty trays only create extra scrolling; keep one explicit empty state.
-  const populatedGroups=groups.filter(group=>group.items.length>0);
-  const card=(t,index,section)=>{
-    const busy=['todo-toggle','todo-delete','todo-update','todo-reorder','todo-promote'].some(k=>state.inFlightOperations.has(operationKey(k,t.id)));
-    const moveAllowed=journalTodoSortV425==='manual';
-    return `<article class="j425-todo-record ${t.id===journalTodoSelectedV425?'is-selected':''} ${t.completed?'is-done':''}" data-j425-todo="${escapeHtml(t.id)}">
-      <label class="j425-todo-check"><input type="checkbox" data-j425-todo-toggle="${escapeHtml(t.id)}" ${t.completed?'checked':''} ${busy?'disabled':''} aria-label="${escapeHtml(t.text)}を${t.completed?'未完了':'完了'}に変更"></label>
-      <button type="button" class="j425-todo-record-title" data-j425-todo-select="${escapeHtml(t.id)}" aria-controls="j450TodoNote" aria-current="${t.id===journalTodoSelectedV425?'true':'false'}" ${busy?'disabled':''}><strong>${escapeHtml(t.text)}</strong><small>${t.memo?'メモあり':'詳細メモなし'}　/　${t.completed?'完了':'未完了'}</small></button>
-      <span class="j425-todo-record-state">${t.memo?'メモあり':'ToDo'}</span>
-      <div class="j425-todo-record-move"><button type="button" data-j425-todo-move="${escapeHtml(t.id)}" data-direction="-1" data-segment="${t.completed?'completed-today':'open'}" ${!moveAllowed||busy||index===0?'disabled':''} aria-label="上へ移動">↑</button><button type="button" data-j425-todo-move="${escapeHtml(t.id)}" data-direction="1" data-segment="${t.completed?'completed-today':'open'}" ${!moveAllowed||busy?'disabled':''} aria-label="下へ移動">↓</button></div>
-    </article>`;
-  };
-  const note=selected?`<div class="j425-todo-detail">
-      <span class="j425-detail-category">PERSONAL NOTE / ${selected.completed?'完了':'未完了'}</span><h3>${escapeHtml(selected.text)}</h3>
-      <form data-j425-todo-edit>
-        <label>やること<input name="title" maxlength="${TODO_MAX_LENGTH}" required value="${escapeHtml(selected.text)}"></label>
-        <label>補足メモ<textarea name="memo" rows="7" maxlength="${TODO_MEMO_MAX_LENGTH}" placeholder="補足・確認事項を記録">${escapeHtml(selected.memo||'')}</textarea></label>
-        <p class="j425-todo-data-note">ToDoは個人用の簡易記録です。期限・優先度は正式タスクに切り替えて管理できます。</p>
-        <button type="submit" class="j425-action-primary">変更を保存</button>
-      </form>
-      <div class="j425-todo-detail-actions"><button type="button" data-j425-todo-promote>正式タスクにする</button><button type="button" data-j425-todo-delete>削除</button></div>
-    </div>`:'<p class="j425-blank">左のToDoを選択すると、ここにメモと編集欄が表示されます。</p>';
-  elements.todoView.innerHTML=`<div class="j425-todo">
-    <header class="j425-editorial-head"><div><span>02 / DAILY CHECKLIST</span><h2>ToDo</h2></div>
-      <form data-j425-todo-create class="j425-todo-create"><input id="todayTodoInput" type="text" required maxlength="${TODO_MAX_LENGTH}" placeholder="新しいToDoを記入"><button type="submit" class="j425-action-primary">＋ 追加</button><details><summary>メモを添える</summary><textarea id="todayTodoMemo" rows="2" maxlength="${TODO_MEMO_MAX_LENGTH}" placeholder="補足メモ"></textarea></details></form>
-    </header>
-    <div class="j425-editorial-layout j425-todo-layout">
-      <nav class="j425-index-rail" aria-label="ToDoの分類"><div class="j-index-filter-state"><span data-journal-todo-filter-state>分類：${({all:"すべて",open:"未完了",memo:"メモあり",done:"完了"})[filter]}${filter!=="all"?"（1件適用）":""}</span><button type="button" data-journal-todo-clear ${filter==="all"?"hidden":""}>分類を解除</button></div><details class="j-index-disclosure" data-journal-todo-index ${!journalInlineDetailMediaV491.matches||journalTodoIndexOpen?"open":""}><summary>索引・絞り込み</summary><div class="j-todo-index-options"><h3>ToDo索引</h3><small>PERSONAL INDEX</small><h4>作業のしおり</h4>
-        ${[{id:'all',label:'すべて',n:todos.length},{id:'open',label:'未完了',n:open.length},{id:'memo',label:'メモあり',n:todos.filter(t=>t.memo).length},{id:'done',label:'完了',n:completed.length}].map(v=>`<button type="button" class="j425-index-option" data-j425-todo-filter="${v.id}" aria-pressed="${filter===v.id}">${v.label}<span>${v.n}</span></button>`).join('')}
-        </div></details>
-      </nav>
-      <section class="j425-todo-trays" aria-label="ToDoの作業トレイ"><div class="j425-workbench-toolbar">
-        <label>検索<input type="search" data-j425-todo-search value="${escapeHtml(journalTodoQueryV425)}" placeholder="ToDo・メモを検索"></label>
-        <label>表示順<select data-j425-todo-sort><option value="manual" ${journalTodoSortV425==='manual'?'selected':''}>手動順</option><option value="title" ${journalTodoSortV425==='title'?'selected':''}>タイトル順</option></select></label>
-      </div>
-      ${populatedGroups.map(g=>`<section class="j425-todo-tray j425-todo-${g.id} ${journalTodoCollapsedV430.has(g.id)?'is-collapsed':''}">
-        <header><div class="j430-todo-ribbon"><span class="j430-todo-ribbon-mark" aria-hidden="true">${g.id==='focus'?'✳':g.id==='later'?'◇':'✓'}</span>
-          <h3>${g.title}<span>${g.items.length}</span></h3></div>
-          <div class="j430-todo-tray-side"><small>${g.subtitle}</small><button type="button" data-j430-todo-fold="${g.id}" aria-expanded="${!journalTodoCollapsedV430.has(g.id)}" aria-label="${g.title}を${journalTodoCollapsedV430.has(g.id)?'展開':'折りたたむ'}">${journalTodoCollapsedV430.has(g.id)?'開く':'閉じる'}</button></div>
-        </header><div class="j425-todo-items" ${journalTodoCollapsedV430.has(g.id)?'hidden':''}>${g.items.map((t,i)=>card(t,i,g)).join('')||'<p class="j425-todo-empty">このトレイのToDoはありません</p>'}</div>
-      </section>`).join('')||'<p class="j447-todo-empty-state" role="status">該当するToDoはありません。検索・分類を変更するか、新しく追加してください。</p>'}
-      <div class="j425-stationery-row j425-todo-props" aria-hidden="true"><img class="j442-todo-stationery" src="./assets/journal-todo-stationery-v442.svg" alt="" decoding="async"></div>
-      </section>
-      <aside id="j450TodoNote" class="j425-reading-rail j425-todo-reading" aria-label="選択したToDoの記録"><div class="j425-notebook-holes" aria-hidden="true"></div><div class="j450-todo-note-heading"><h3>ToDoノート</h3><button type="button" class="j450-todo-back" data-j450-todo-back>← 一覧へ戻る</button></div>${note}</aside>
-    </div></div>`;
-  const root=elements.todoView;
-  journalPositionSelectedReaderV491('todo');
-  root.querySelector('[data-j425-todo-create]')?.addEventListener('submit',async e=>{
-    e.preventDefault();const form=e.currentTarget,inp=form.querySelector('#todayTodoInput'),memo=form.querySelector('#todayTodoMemo');const result=await createTodo(inp.value,memo?.value||'');
-    if(result?.ok){inp.value='';if(memo)memo.value='';inp.focus();}else if(result?.ok===false && result.error!=='invalid-input')showWriteFailure(result,'ToDoを追加できませんでした。');
-  });
-  root.querySelectorAll('[data-j430-todo-fold]').forEach(b=>b.addEventListener('click',()=>{
-    const id=b.dataset.j430TodoFold;
-    journalTodoCollapsedV430.has(id)?journalTodoCollapsedV430.delete(id):journalTodoCollapsedV430.add(id);
-    const section=b.closest('.j425-todo-tray'),list=section?.querySelector('.j425-todo-items');
-    section?.classList.toggle('is-collapsed',journalTodoCollapsedV430.has(id));
-    if(list)list.hidden=journalTodoCollapsedV430.has(id);
-    b.setAttribute('aria-expanded',String(!journalTodoCollapsedV430.has(id)));
-    b.setAttribute('aria-label',section?.querySelector('h3')?.textContent+'を'+(journalTodoCollapsedV430.has(id)?'展開':'折りたたむ'));
-    b.textContent=journalTodoCollapsedV430.has(id)?'開く':'閉じる';
-    journalPositionSelectedReaderV491('todo');
-  }));
-  const todoIndex=root.querySelector('[data-journal-todo-index]');
-  todoIndex?.addEventListener('toggle',()=>{
-    if(todoIndex.isConnected&&journalInlineDetailMediaV491.matches)journalTodoIndexOpen=todoIndex.open;
-  });
-  root.querySelector('[data-journal-todo-clear]')?.addEventListener('click',()=>{
-    journalTodoFilterV425='all';journalTodoV425();
-    elements.todoView.querySelector(journalInlineDetailMediaV491.matches?'[data-journal-todo-index] > summary':'[data-j425-todo-filter="all"]')?.focus({preventScroll:true});
-  });
-  root.querySelectorAll('[data-j425-todo-filter]').forEach(b=>b.addEventListener('click',()=>{
-    journalTodoFilterV425=b.dataset.j425TodoFilter;journalTodoV425();
-    elements.todoView.querySelector('[data-j425-todo-filter="'+journalTodoFilterV425+'"]')?.focus({preventScroll:true});
-  }));
-  root.querySelector('[data-j425-todo-sort]')?.addEventListener('change',e=>{journalTodoSortV425=e.target.value;journalTodoV425()});
-  root.querySelectorAll('[data-j425-todo-toggle]').forEach(b=>b.addEventListener('change',()=>toggleTodo(b.dataset.j425TodoToggle)));
-  root.querySelectorAll('[data-j425-todo-select]').forEach(b=>b.addEventListener('click',()=>{journalTodoSelectedV425=b.dataset.j425TodoSelect;journalTodoInlineSelectedV491=journalTodoSelectedV425;journalTodoV425();journalTodoFocusV450(journalTodoSelectedV425)}));
-  root.querySelector('[data-j450-todo-back]')?.addEventListener('click',()=>{
-    const button=[...elements.todoView.querySelectorAll('[data-j425-todo-select]')].find(el=>el.dataset.j425TodoSelect===journalTodoSelectedV425);
-    if(!button)return;
-    const list=button.closest('.j425-todo-items');
-    if(journalInlineDetailMediaV491.matches){journalTodoInlineSelectedV491='';journalPositionSelectedReaderV491('todo');}
-    if(list?.hidden)button.closest('.j425-todo-tray')?.querySelector('[data-j430-todo-fold]')?.click();
-    button.focus({preventScroll:true});
-    button.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'});
-  });
-  root.querySelectorAll('[data-j425-todo-move]').forEach(b=>b.addEventListener('click',()=>reorderTodo(b.dataset.j425TodoMove,Number(b.dataset.direction),b.dataset.segment)));
-  root.querySelector('[data-j425-todo-edit]')?.addEventListener('submit',async e=>{e.preventDefault();if(!journalTodoSelectedV425)return;const f=e.currentTarget;await updateTodoDetails(journalTodoSelectedV425,f.elements.title.value,f.elements.memo.value)});
-  root.querySelector('[data-j425-todo-promote]')?.addEventListener('click',()=>{const t=visibleTodos().find(x=>x.id===journalTodoSelectedV425);if(t)promoteTodo(t)});
-  root.querySelector('[data-j425-todo-delete]')?.addEventListener('click',()=>deleteTodo(journalTodoSelectedV425));
-  const search=root.querySelector('[data-j425-todo-search]');
-  if(search){
-    let composing=false;
-    const apply=()=>{journalTodoQueryV425=search.value;const cursor=search.selectionStart??search.value.length;journalTodoV425();requestAnimationFrame(()=>{const n=elements.todoView.querySelector('[data-j425-todo-search]');if(n){n.focus({preventScroll:true});try{n.setSelectionRange(cursor,cursor)}catch{}}})};
-    search.addEventListener('compositionstart',()=>composing=true);search.addEventListener('compositionend',()=>{composing=false;apply()});search.addEventListener('input',e=>{if(!composing&&!e.isComposing)apply()});
-  }
-}
+ // Presentation only; no changes to stored ToDo records.
 
 let classicTodoRenderedPage = null;
 let classicTodoRenderedSignature = '';
@@ -3502,7 +3148,6 @@ function restoreClassicTodoDraftState(page, snapshot, { fromNavigation = false, 
 }
 
 function renderTodoView() {
-  if(typeof document!=='undefined' && document.documentElement?.dataset?.wbDisplay==='journal') return journalTodoV425();
   // Other collection subscriptions also call renderCore(). Reuse the Classic
   // ToDo DOM when its own canonical data and write state are unchanged, so a
   // background task/schedule update cannot erase an unsaved ToDo draft.
@@ -3537,7 +3182,7 @@ function renderTodoView() {
       ? navigationDraft : null);
   // Direct saves and user navigation already own their focus restoration.
   // Capture this anchor only for subscribed updates to the current user's list.
-  const subscribedListAnchor = isClassicTodo && journalSubscribedRenderV528
+  const subscribedListAnchor = isClassicTodo && subscribedRenderActive
     && currentPage?.dataset.todoOwner === currentOwner && !elements.todoView.hidden
     ? captureClassicTodoListAnchor(currentPage) : null;
   classicTodoCommittedEditIds.clear();
@@ -4073,928 +3718,12 @@ function bindScheduleSearchProxy() {
   input.addEventListener('search', sync);
 }
 
-// JOURNAL calendar state does not change Classic's saved date range or display.
-const journalScheduleStateV425 = {mode:'week',anchor:''};
+ 
 
-let journalScheduleCategoryV430=''; // JOURNAL view-only filter; shared records unchanged.
-let journalScheduleOptionsExpandedV451=false; // Only the compact-page calendar/filter fold.
-const journalGapDurationV466=30; // Minimum selectable free slot; actual duration is chosen in the schedule editor.
-const journalGapStartByDateV469=new Map(); // Temporary per-day selection; never persisted.
-const journalGapWindowByDateV470=new Map(); // Unsaved per-day window choice.
-const journalExplicitGapDaysV475=new Set(); // Only show a selected block after a real interaction.
-const journalMobileGapOpenDaysV475=new Set(); // Keep phone disclosures open after draft handoff.
-const journalMobilePrecisionOpenDaysV476=new Set(); // Preserve optional mobile time controls.
-let journalSchedulePreviewIdV459=''; // JOURNAL-only reading selection; never persisted.
-let journalSchedulePreviewOwnerV459=''; // Clear the selection when room / user changes.
-let journalNoteDialogReturnV479=null; // Unpersisted note origin for editor/copy.
-let journalScheduleReturnNoticeV586=null; // Unsaved destination/deletion hint, scoped to the originating page.
-let journalExpandedMemoIdV481=''; // Ephemeral long-note disclosure; not a schedule field.
-const journalScheduleCompactMediaV451=window.matchMedia('(max-width:760px)');
-journalScheduleCompactMediaV451.addEventListener('change',event=>{
-  const details=elements.scheduleView?.querySelector('[data-j451-schedule-options]');
-  if(details&&document.documentElement.dataset.wbDisplay==='journal')
-    details.open=!event.matches||journalScheduleOptionsExpandedV451;
-});
-
-// Move the single canonical reading note beside the selected day record on phones
-// and tablets. Desktop keeps the same note in its sticky sidebar.
-// This moves an existing element, not a second rendered copy or editor.
-const journalScheduleInlineMediaV478=window.matchMedia('(max-width:1190px)');
-function journalPositionDayPreviewV478(){
-  if(document.documentElement.dataset.wbDisplay!=='journal')return;
-  const root=elements.scheduleView;
-  const preview=root?.querySelector('#j459SchedulePreview');
-  if(!preview)return;
-  const inline=journalScheduleStateV425.mode==='day'&&journalScheduleInlineMediaV478.matches;
-  const row=[...root.querySelectorAll('[data-j459-record]')]
-    .find(node=>node.dataset.j459Record===journalSchedulePreviewIdV459);
-  const sidebar=root.querySelector('.j425-schedule-sidebar');
-  if(inline&&!row)return;
-  if(!inline&&!sidebar)return;
-  // Moving a focused element can blur it; preserve keyboard control across resize.
-  const focused=preview.contains(document.activeElement)?document.activeElement:null;
-  if(inline)row.after(preview);
-  else{
-    const holes=sidebar.querySelector('.j425-notebook-holes');
-    if(holes)holes.after(preview);
-    else sidebar.prepend(preview);
-  }
-  preview.classList.toggle('j478-inline-preview',inline);
-  focused?.focus({preventScroll:true});
-}
-journalScheduleInlineMediaV478.addEventListener('change',journalPositionDayPreviewV478);
-
-// Keep the date and actions visible before the memo on narrow paper slips.
-// Long notes show a short excerpt, with the full escaped content accessible.
-function journalPreviewMemoMarkupV481(memo,expanded=false){
-  const source=String(memo??'');
-  if(!source.trim())return '';
-  const full=escapeHtml(source);
-  if(Array.from(source).length<=240)
-    return `<section class="j481-memo-block" aria-label="予定のメモ">
-      <h4 class="j481-memo-label">メモ</h4>
-      <p class="j459-preview-memo">${full}</p>
-    </section>`;
-  const excerpt=escapeHtml(Array.from(source).slice(0,96).join(''));
-  return `<section class="j481-memo-block" aria-label="予定のメモ">
-    <details class="j481-memo-details" ${expanded?'open':''}>
-      <summary><span class="j481-memo-label">メモ <small class="j488-memo-open-label">全文を見る</small><small class="j488-memo-close-label">折りたたむ</small></span>
-        <span class="j481-memo-excerpt">${excerpt}…</span></summary>
-      <p class="j459-preview-memo">${full}</p>
-      <button type="button" class="j488-memo-collapse" data-j488-memo-collapse>↑ メモを閉じて見出しへ</button>
-    </details>
-  </section>`;
-}
-
-// Only carry the visible day note back through the existing edit/copy dialogs.
-// No new editor, persisted field, or write path is created.
-function journalPrepareNoteReturnV479(record,action){
-  journalNoteDialogReturnV479=record && ['edit','copy'].includes(action)
-    && document.documentElement.dataset.wbDisplay==='journal'
-    && journalScheduleStateV425.mode==='day'
-    && journalSchedulePreviewIdV459===record.id
-    ? {id:record.id,room:ROOM_ID,user:getCurrentUser(),action}
-    : null;
-}
-// Direct week/list/sidebar cards use the same temporary return context as
-// the day reading note. No second editor, database field or save path is added.
-function journalPrepareCalendarReturnV584(card,record){
-  const root=elements.scheduleView;
-  if(!record?.id||!root?.contains(card)||root.hidden
-    ||document.documentElement.dataset.wbDisplay!=='journal'
-    ||state.layout!=='schedule')return;
-  journalNoteDialogReturnV479={
-    id:record.id,room:ROOM_ID,user:getCurrentUser(),action:'calendar',
-    mode:journalScheduleStateV425.mode,anchor:journalScheduleStateV425.anchor,
-    originDate:scheduleLocalDate(record),
-    region:card.closest('.j425-schedule-sidebar')?'sidebar'
-      :card.closest('.j425-schedule-ledger')?'ledger':'week',
-    pageX:window.scrollX,pageY:window.scrollY,
-    gridLeft:root.querySelector('.j425-week-scroll')?.scrollLeft||0,
-    sidebarTop:root.querySelector('.j425-schedule-sidebar')?.scrollTop||0
-  };
-}
-// The destination is a view-only date selection; it never changes shared records.
-function journalDateInPeriodV586(date,mode,anchor){
-  const d=parseISODate(date),a=parseISODate(anchor)||startOfToday();
-  if(!d)return false;
-  if(mode==='day')return toISODate(d)===toISODate(a);
-  if(mode==='month')return d>=startOfMonth(a)&&d<addMonths(startOfMonth(a),1);
-  const week=startOfWeekMonday(a);
-  return d>=week&&d<addDays(week,7);
-}
-function journalRestoreNoteV479(){
-  const context=journalNoteDialogReturnV479;
-  journalNoteDialogReturnV479=null;
-  if(!context || document.documentElement.dataset.wbDisplay!=='journal'
-    || context.room!==ROOM_ID || context.user!==getCurrentUser()
-    || state.layout!=='schedule' || elements.scheduleView.hidden)return;
-  if(context.action==='calendar'){
-    // Rebuild from canonical records: a save may replace the card and a
-    // successful deletion must never return focus to a removed element.
-    if(context.mode!==journalScheduleStateV425.mode
-      ||context.anchor!==journalScheduleStateV425.anchor)return;
-    const record=state.schedules.find(item=>item.id===context.id);
-    const movedDate=record && context.savedDate===scheduleLocalDate(record)
-      && context.originDate!==context.savedDate
-      && !journalDateInPeriodV586(context.savedDate,context.mode,context.anchor)
-      ?context.savedDate:null;
-    journalScheduleReturnNoticeV586=movedDate
-      ?{kind:'moved',id:context.id,date:movedDate,title:record.title,
-          room:context.room,user:context.user,mode:context.mode,anchor:context.anchor}
-      :context.deleted
-        ?{kind:'deleted',room:context.room,user:context.user,
-            mode:context.mode,anchor:context.anchor}
-        :null;
-    journalScheduleV425();
-    requestAnimationFrame(()=>{
-      if(document.documentElement.dataset.wbDisplay!=='journal'
-        || state.layout!=='schedule' || elements.scheduleView.hidden
-        ||context.room!==ROOM_ID ||context.user!==getCurrentUser()
-        ||context.mode!==journalScheduleStateV425.mode
-        ||context.anchor!==journalScheduleStateV425.anchor
-        ||document.querySelector('dialog[open]'))return;
-      const root=elements.scheduleView;
-      const region=context.region==='sidebar'?'.j425-schedule-sidebar'
-        :context.region==='ledger'?'.j425-schedule-ledger':'.j425-week-scroll';
-      const card=[...root.querySelectorAll(region+' [data-schedule-id]')]
-        .find(node=>node.dataset.scheduleId===context.id&&node.getClientRects().length);
-      const target=(movedDate?root.querySelector('[data-j586-follow-moved]'):null)
-        ||card||root.querySelector('[data-j425-today]');
-      const grid=root.querySelector('.j425-week-scroll');
-      if(grid)grid.scrollLeft=context.gridLeft;
-      const sidebar=root.querySelector('.j425-schedule-sidebar');
-      if(sidebar)sidebar.scrollTop=context.sidebarTop;
-      target?.focus({preventScroll:true});
-      window.scrollTo({left:context.pageX,top:context.pageY,behavior:'instant'});
-      if(!card && target && window.matchMedia('(max-width:760px)').matches)
-        target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    });
-    return;
-  }
-  if(journalScheduleStateV425.mode!=='day')return;
-  const record=state.schedules.find(item=>item.id===context.id);
-  if(record){
-    journalScheduleStateV425.anchor=scheduleLocalDate(record);
-    journalSchedulePreviewIdV459=record.id;
-  }else journalSchedulePreviewIdV459='';
-  // The existing note is rebuilt from canonical state; search and filters survive.
-  journalScheduleV425();
-  requestAnimationFrame(()=>{
-    if(document.documentElement.dataset.wbDisplay!=='journal'
-      || context.room!==ROOM_ID || context.user!==getCurrentUser())return;
-    const root=elements.scheduleView;
-    const note=root.querySelector('#j459SchedulePreview');
-    const card=[...root.querySelectorAll('[data-j459-review]')]
-      .find(item=>item.dataset.j459Review===context.id);
-    const target=note||card||root.querySelector('[data-j425-mode="day"]');
-    target?.focus({preventScroll:true});
-    if(target && window.matchMedia('(max-width:1190px)').matches)
-      target.scrollIntoView({behavior:'auto',block:'start'});
-  });
-}
-
-// JOURNAL-only visible schedule summary for the 08:00-20:00 paper grid.
-// Merge intervals before measuring gaps so overlapping meetings do not double-count.
-function journalWeekAvailabilityV463(day, records) {
-  const opening = new Date(day); opening.setHours(8,0,0,0);
-  const closing = new Date(day); closing.setHours(20,0,0,0);
-  const start = opening.getTime(), end = closing.getTime();
-  const intervals = records.flatMap(entry => {
-    const from = new Date(entry.startAt).getTime();
-    const until = new Date(entry.endAt).getTime();
-    if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from
-      || from >= end || until <= start) return [];
-    return [{start:Math.max(start,from),end:Math.min(end,until)}];
-  }).sort((a,b)=>a.start-b.start || a.end-b.end);
-  const points = intervals.flatMap(item => [
-    {time:item.start,delta:1},{time:item.end,delta:-1}
-  ]).sort((a,b)=>a.time-b.time || a.delta-b.delta);
-  let concurrent = 0, maxConcurrent = 0;
-  for (const point of points) {
-    concurrent += point.delta;
-    maxConcurrent = Math.max(maxConcurrent,concurrent);
-  }
-  let cursor = start, busy = 0, largest = null;
-  const gaps=[];
-  const offerGap = (from,until) => {
-    if (until <= from) return;
-    gaps.push({start:from,end:until});
-    if (!largest || until-from > largest.end-largest.start)
-      largest = {start:from,end:until};
-  };
-  for (const part of intervals) {
-    if (part.start > cursor) offerGap(cursor,part.start);
-    if (part.end > cursor) {
-      busy += part.end-Math.max(part.start,cursor);
-      cursor = part.end;
-    }
-  }
-  offerGap(cursor,end);
-  return {busyMinutes:Math.round(busy/60000),maxConcurrent,largestGap:largest,gaps};
-}
-
-// Build a draft only; the normal schedule dialog owns validation, conflicts and saving.
-function journalGapScheduleSeedV464(day, gap, minimumGapMinutes=45) {
-  if (!gap || !Number.isFinite(gap.start) || !Number.isFinite(gap.end)
-      || gap.end-gap.start < minimumGapMinutes*60000) return null;
-  // Round forward to the next minute so a hidden sub-minute overlap is not introduced.
-  const startMs = Math.ceil(gap.start/60000)*60000;
-  const durationMinutes = Math.min(60,Math.floor((gap.end-startMs)/60000));
-  if (durationMinutes < 30) return null;
-  const start = new Date(startMs);
-  if (toISODate(start)!==toISODate(day)) return null;
-  return {...newScheduleSeedForDate(toISODate(day)),
-    startAt:start.toISOString(),
-    endAt:new Date(startMs+durationMinutes*60000).toISOString()};
-}
-
-// The V464 helper remains the single source of gap and start-time validation.
-function journalGapScheduleSeedV466(day, gap, minutes) {
-  if (minutes !== 30 && minutes !== 60) return null;
-  const base = journalGapScheduleSeedV464(day, gap, minutes);
-  if (!base) return null;
-  const start = new Date(base.startAt).getTime();
-  if (!Number.isFinite(start) || gap.end-start < minutes*60000) return null;
-  return {...base,endAt:new Date(start+minutes*60000).toISOString()};
-}
 
  
-// Only expose starts that fit entirely within the longest unregistered span.
-function journalGapStartOptionsV469(gap, minutes) {
-  if(!gap || ![30,60].includes(minutes) || !Number.isFinite(gap.start)
-      || !Number.isFinite(gap.end))return [];
-  const first=Math.ceil(gap.start/60000)*60000;
-  const last=gap.end-minutes*60000;
-  if(first>last)return [];
-  const options=[first], step=30*60000;
-  for(let point=Math.ceil((first+1)/step)*step;point<=last;point+=step)
-    options.push(point);
-  return options;
-}
-
-// Reject stale or fabricated choices before opening the normal schedule form.
-function journalGapScheduleSeedV469(day, gap, minutes, chosenStart) {
-  if(!journalGapStartOptionsV469(gap,minutes).includes(chosenStart))return null;
-  const base=journalGapScheduleSeedV466(day,gap,minutes);
-  if(!base || chosenStart+minutes*60000>gap.end
-      || toISODate(new Date(chosenStart))!==toISODate(day))return null;
-  return {...base,startAt:new Date(chosenStart).toISOString(),
-    endAt:new Date(chosenStart+minutes*60000).toISOString()};
-}
-
- 
-// Only include unregistered windows in which the requested duration actually fits.
-function journalEligibleGapWindowsV470(summary, minutes) {
-  return (summary?.gaps||[]).filter(gap=>journalGapStartOptionsV469(gap,minutes).length>0);
-}
-
-// Map a click within a free strip to the nearest feasible start.
-// Keyboard activation and invalid pointer positions use the first start.
-function journalGridStartFromPointV473(gap,minutes,fraction) {
-  const options=journalGapStartOptionsV469(gap,minutes);
-  if(!options.length)return null;
-  const ratio=Number.isFinite(fraction)?Math.max(0,Math.min(1,fraction)):0;
-  const target=gap.start+(gap.end-gap.start)*ratio;
-  return options.reduce((nearest,start)=>Math.abs(start-target)<Math.abs(nearest-target)
-    ?start:nearest,options[0]);
-}
-
-// Clearing a draft selection must not create, update, or delete any records.
-function journalClearGapChoiceV476(iso) {
-  journalExplicitGapDaysV475.delete(iso);
-  journalGapWindowByDateV470.delete(iso);
-  journalGapStartByDateV469.delete(iso);
-}
-
-function journalScheduleV425(){
- const owner=ROOM_ID+'|'+getCurrentUser();
- if(journalSchedulePreviewOwnerV459!==owner){
-   journalSchedulePreviewIdV459='';
-   journalNoteDialogReturnV479=null;
-   journalScheduleReturnNoticeV586=null;
-   journalExpandedMemoIdV481='';
-   journalGapWindowByDateV470.clear();
-   journalGapStartByDateV469.clear();
-   journalExplicitGapDaysV475.clear();
-   journalMobileGapOpenDaysV475.clear();
-   journalMobilePrecisionOpenDaysV476.clear();
-   journalSchedulePreviewOwnerV459=owner;
- }
- const mode=journalScheduleStateV425.mode;
- const notice=journalScheduleReturnNoticeV586;
- if(notice&&(notice.room!==ROOM_ID||notice.user!==getCurrentUser()
-   ||notice.mode!==mode||notice.anchor!==journalScheduleStateV425.anchor))
-   journalScheduleReturnNoticeV586=null;
- const returnNotice=journalScheduleReturnNoticeV586;
- const anchor=parseISODate(journalScheduleStateV425.anchor)||startOfToday();
- const weekStart=startOfWeekMonday(anchor),monthStart=startOfMonth(anchor);
- const range=mode==='month'?{start:monthStart,end:addMonths(monthStart,1)}:mode==='day'?{start:anchor,end:addDays(anchor,1)}:{start:weekStart,end:addDays(weekStart,7)};
- const matchesCategory=s=>!journalScheduleCategoryV430||s.category===journalScheduleCategoryV430;
- const canonical=getFilteredSchedules(range);
- const schedules=canonical.filter(matchesCategory);
- const days=mode==='month'?Array.from({length:daysInMonth(monthStart)},(_,i)=>addDays(monthStart,i)):mode==='day'?[anchor]:Array.from({length:7},(_,i)=>addDays(weekStart,i));
- const today=todayISO();
- const targetToday=getFilteredSchedules({start:startOfToday(),end:addDays(startOfToday(),1)}).filter(matchesCategory);
- const upcoming=getFilteredSchedules({start:startOfToday(),end:addDays(startOfToday(),21)}).filter(s=>scheduleLocalDate(s)>today&&matchesCategory(s)).slice(0,6);
- const categories=[...new Set(getFilteredSchedules({start:addDays(startOfToday(),-45),end:addDays(startOfToday(),365)}).map(s=>s.category).filter(Boolean))];
- const related=getFilteredTasks().filter(t=>t.dueDate&&t.dueDate>=toISODate(range.start)&&t.dueDate<toISODate(range.end));
- const notes=schedules.filter(s=>s.memo).slice(0,3);
- const monthDates=Array.from({length:42},(_,i)=>addDays(monthStart,i-monthStart.getDay()));
- const relatedHeading=({day:'この日の関連タスク',month:'この月の関連タスク'})[mode]||'この週の関連タスク';
- const weekdayNames=Array.from('日月火水木金土');
- const calendarDateName=d=>d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日（'+weekdayNames[d.getDay()]+'曜日）';
- const monthPanel=`<div class="j425-mini-calendar"><div class="j425-mini-month-head"><button type="button" data-j425-shift-month="-1" aria-label="前の月">‹</button><strong>${anchor.getFullYear()}年${anchor.getMonth()+1}月</strong><button type="button" data-j425-shift-month="1" aria-label="次の月">›</button></div><div class="j425-mini-grid">${'日月火水木金土'.split('').map(d=>`<span class="j425-mini-weekday">${d}</span>`).join('')}${monthDates.map(d=>`<button type="button" data-j425-day="${toISODate(d)}" aria-label="${calendarDateName(d)}" ${toISODate(d)===today?'aria-current="date"':''} class="${d.getMonth()!==anchor.getMonth()?'is-muted':''} ${toISODate(d)===today?'is-today':''} ${toISODate(d)===toISODate(anchor)?'is-selected':''}">${d.getDate()}</button>`).join('')}</div></div>`;
- const interval=52,dayHeight=interval*12;
- const byDay=iso=>schedules.filter(s=>scheduleLocalDate(s)===iso);
- // Include older multi-day schedules when calculating a day's registered gaps.
- // getFilteredSchedules retains the existing scope, assignee, category and search filters.
- const weekAnalysisRecordsV463=mode==='week'
-   ?getFilteredSchedules({start:new Date(0),end:addDays(weekStart,7)}).filter(matchesCategory):[];
- // The timetable and mobile day slips share precisely the same free windows.
- const weekInsightByDateV473=mode==='week'
-   ?new Map(days.map(day=>[toISODate(day),journalWeekAvailabilityV463(day,weekAnalysisRecordsV463)]))
-   :new Map();
- const fmtTimeV463=timestamp=>{
-   const t=new Date(timestamp);
-   return String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');
- };
- const renderEvent=(s,i)=>{
-    const st=new Date(s.startAt),ed=new Date(s.endAt);
-    let startMinutes=st.getHours()*60+st.getMinutes(),endMinutes=ed.getHours()*60+ed.getMinutes();
-    if(toISODate(ed)!==toISODate(st))endMinutes=20*60;
-    const top=Math.min(dayHeight-43,Math.max(0,(Math.max(480,startMinutes)-480)*interval/60));
-    const height=Math.max(31,(Math.min(1200,Math.max(endMinutes,startMinutes+30))-Math.max(480,startMinutes))*interval/60-3);
-    const palette=['sage','sand','blue','rose'][i%4];
-    return `<button type="button" class="j425-week-event is-${palette}" data-schedule-id="${escapeHtml(s.id)}" style="top:${top}px;height:${height}px" title="${escapeHtml(s.title)}"><small>${escapeHtml(formatScheduleTime(s.startAt))}–${escapeHtml(formatScheduleTime(s.endAt))}</small><strong>${escapeHtml(s.title)}</strong>${s.location?`<span>${escapeHtml(s.location)}</span>`:''}</button>`;
- };
-
- // Overlapping week slots use one readable marker, not superimposed buttons.
- // The original event buttons are still present in the day / compact view.
- const renderJournalDayEventsV456=(items,iso)=>{
-   const ordered=[...items].sort((a,b)=>new Date(a.startAt)-new Date(b.startAt)
-     || String(a.id).localeCompare(String(b.id)));
-   const groups=[];
-   let group=null;
-   for(const entry of ordered){
-     const st=new Date(entry.startAt),ed=new Date(entry.endAt);
-     const actualStart=st.getHours()*60+st.getMinutes();
-     let actualEnd=ed.getHours()*60+ed.getMinutes();
-     if(toISODate(ed)!==toISODate(st))actualEnd=1440;
-     const start=Math.max(480,Math.min(1140,actualStart));
-     const end=Math.min(1200,Math.max(start+42,actualEnd));
-     if(!group||start>=group.end){
-       group={start,end,entries:[entry]};
-       groups.push(group);
-     }else{
-       group.entries.push(entry);
-       group.end=Math.max(group.end,end);
-     }
-   }
-   return groups.map((cluster,index)=>{
-     if(cluster.entries.length===1)return renderEvent(cluster.entries[0],index);
-     const top=Math.round((cluster.start-480)*interval/60);
-     const first=cluster.entries[0];
-     const titles=cluster.entries.map(entry=>entry.title).join('、');
-     return `<div class="j456-overlap-cluster" style="--j456-overlap-top:${top}px">
-       <button type="button" class="j456-overlap-summary" data-j456-day-focus="${iso}"
-         aria-label="${escapeHtml(cluster.entries.length+'件の予定を日別で確認: '+titles)}">
-         <small>${escapeHtml(formatScheduleTime(first.startAt))}付近</small>
-         <strong>重複・近接 ${cluster.entries.length}件</strong>
-         <span>${escapeHtml(first.title)} ほか${cluster.entries.length-1}件</span>
-       </button>
-       <div class="j456-overlap-entries">${cluster.entries.map((entry,i)=>renderEvent(entry,i)).join('')}</div>
-     </div>`;
-   }).join('');
- };
- // The original event button continues to open the canonical editor. A separate
- // review action opens the read-only paper slip without creating a second editor.
- const orderJournalDayEventsV460=items=>[...items]
-   .sort((a,b)=>new Date(a.startAt)-new Date(b.startAt)
-     || String(a.id).localeCompare(String(b.id)));
- const renderJournalDayRecordsV459=items=>orderJournalDayEventsV460(items)
-   .map((item,i)=>`<div class="j459-day-record ${journalSchedulePreviewIdV459===item.id?'is-selected':''}"
-     data-j459-record="${escapeHtml(item.id)}">
-     ${renderEvent(item,i)}
-     <button type="button" class="j459-day-review" data-j459-review="${escapeHtml(item.id)}"
-       aria-label="${escapeHtml(item.title)}の内容を${journalSchedulePreviewIdV459===item.id?'閉じる':'手帳で確認'}"
-       aria-pressed="${journalSchedulePreviewIdV459===item.id}"
-       aria-expanded="${journalSchedulePreviewIdV459===item.id}"
-       ${journalSchedulePreviewIdV459===item.id?'aria-controls="j459SchedulePreview"':''}>
-       ${journalSchedulePreviewIdV459===item.id?'閉じる':'確認'}
-     </button>
-   </div>`).join('');
- // Desktop: one unobtrusive actionable strip per free window on the timed grid.
- // Phone: retain compact day slips and disclose choices only on demand.
- const renderJournalWeekGapsV473=(day,iso)=>{
-   if(mode!=='week')return '';
-   const gaps=journalEligibleGapWindowsV470(weekInsightByDateV473.get(iso),journalGapDurationV466);
-   if(!gaps.length)return '';
-   const opening=new Date(day);opening.setHours(8,0,0,0);
-   const openingMs=opening.getTime();
-   const explicit=journalExplicitGapDaysV475.has(iso);
-   const rememberedGap=journalGapWindowByDateV470.get(iso);
-   const rememberedStart=journalGapStartByDateV469.get(iso);
-   const desktop=gaps.map(gap=>{
-     const top=(gap.start-openingMs)/60000*interval/60;
-     const height=(gap.end-gap.start)/60000*interval/60;
-     const selected=explicit && rememberedGap===gap.start &&
-       journalGapStartOptionsV469(gap,journalGapDurationV466).includes(rememberedStart);
-     const slot=selected?`<span class="j475-grid-selection" aria-hidden="true"
-       style="top:${(100*(rememberedStart-gap.start)/(gap.end-gap.start)).toFixed(3)}%;
-         height:${(100*journalGapDurationV466*60000/(gap.end-gap.start)).toFixed(3)}%">
-       ${fmtTimeV463(rememberedStart)}〜${fmtTimeV463(rememberedStart+journalGapDurationV466*60000)}
-     </span>`:'';
-     return `<button type="button" class="j473-grid-gap" data-j473-free-date="${iso}"
-       data-j473-free-start="${gap.start}" data-j473-selected="${selected}"
-       style="top:${top}px;height:${height}px"
-       aria-label="${escapeHtml((day.getMonth()+1)+'月'+day.getDate()+'日の空き時間 '+fmtTimeV463(gap.start)+'〜'+fmtTimeV463(gap.end)+'を選んで予定を作成')}">
-       <span>＋ 予定</span><small>${fmtTimeV463(gap.start)}〜${fmtTimeV463(gap.end)}</small>
-       ${slot}
-     </button>`;
-   }).join('');
-   const mobile=gaps.map(gap=>{
-     const selected=explicit && rememberedGap===gap.start &&
-       journalGapStartOptionsV469(gap,journalGapDurationV466).includes(rememberedStart);
-     return `<button type="button" data-j473-free-date="${iso}" data-j473-free-start="${gap.start}"
-       data-j475-selected="${selected}">
-       ${selected?'選択中 · ':'＋ '}${fmtTimeV463(gap.start)}〜${fmtTimeV463(gap.end)}
-     </button>`;
-   }).join('');
-   const selectedGap=gaps.find(gap=>gap.start===rememberedGap)||gaps[0];
-   const starts=journalGapStartOptionsV469(selectedGap,journalGapDurationV466);
-   const chosen=starts.includes(rememberedStart)?rememberedStart:starts[0];
-   return `<div class="j473-grid-gap-layer">${desktop}</div>
-     <details class="j473-mobile-gaps" data-j475-mobile-date="${iso}"
-       ${journalMobileGapOpenDaysV475.has(iso)?'open':''}>
-       <summary>時刻を細かく指定${gaps.length>1?` <span>${gaps.length}候補</span>`:''}</summary>
-       <div class="j473-mobile-gap-options">${mobile}</div>
-       ${explicit?`<div class="j476-mobile-choice">
-         <span>選択中 ${fmtTimeV463(chosen)}〜${fmtTimeV463(chosen+journalGapDurationV466*60000)}</span>
-         <button type="button" data-j476-clear-date="${iso}" aria-label="選択を解除">解除</button>
-       </div>`:''}
-       <details class="j476-mobile-precision" data-j476-mobile-precision="${iso}"
-         ${journalMobilePrecisionOpenDaysV476.has(iso)?'open':''}>
-         <summary>${explicit?'開始時刻を変更して追加':'開始時刻を指定して追加'}</summary>
-         <div class="j476-precision-fields">
-           ${gaps.length>1?`<label>空き枠
-             <select data-j476-mobile-gap="${iso}" aria-label="${iso}の空き枠">
-               ${gaps.map(gap=>`<option value="${gap.start}" ${gap.start===selectedGap.start?'selected':''}>${fmtTimeV463(gap.start)}〜${fmtTimeV463(gap.end)}</option>`).join('')}
-             </select>
-           </label>`:''}
-           <label>開始時刻
-             <select data-j476-mobile-start="${iso}" aria-label="${iso}の開始時刻">
-               ${starts.map(start=>`<option value="${start}" ${start===chosen?'selected':''}>${fmtTimeV463(start)}</option>`).join('')}
-             </select>
-           </label>
-           <button type="button" data-j476-mobile-create="${iso}">＋ 選んだ時間で作成</button>
-         </div>
-       </details>
-     </details>`;
- };
- const dayColumn=(d,i)=>{const iso=toISODate(d),items=byDay(iso);return `<section class="j425-week-column ${iso===today?'is-today':''}"><header><span>${d.getMonth()+1}/${d.getDate()}（${'日月火水木金土'[d.getDay()]}）</span><small>${items.length}件</small><button type="button" class="j443-add-on-date" data-j443-add-schedule-date="${iso}" aria-label="${d.getMonth()+1}月${d.getDate()}日に予定を追加">＋ 予定</button></header><div class="j425-week-column-body" data-j425-empty-date="${iso}" style="--day-height:${dayHeight}px">${mode==='day'?renderJournalDayRecordsV459(items):renderJournalDayEventsV456(items,iso)+renderJournalWeekGapsV473(d,iso)}</div></section>`};
- const weekBody=mode==='month'?`<div class="j425-month-grid">${weekdayNames.map(day=>`<span class="j425-month-weekday" aria-hidden="true">${day}</span>`).join('')}${Array.from({length:monthDates.length},(_,i)=>{const d=monthDates[i],iso=toISODate(d),count=byDay(iso).length;return `<button type="button" data-j425-day="${iso}" aria-label="${escapeHtml([calendarDateName(d),...(d.getMonth()===anchor.getMonth()?[count+'件']:[]),...byDay(iso).slice(0,2).map(s=>s.title)].join('、'))}" ${iso===today?'aria-current="date"':''} class="${d.getMonth()!==anchor.getMonth()?'is-outside':''} ${iso===today?'is-today':''}"><span>${d.getDate()}</span><small>${count?count+'件':'　'}</small>${byDay(iso).slice(0,2).map(s=>`<i>${escapeHtml(s.title)}</i>`).join('')}</button>`}).join('')}</div>`:
- mode==='list'?`<div class="j425-schedule-ledger">${days.map(d=>{const iso=toISODate(d);return `<section><h4>${d.getMonth()+1}/${d.getDate()}（${'日月火水木金土'[d.getDay()]}）</h4>${byDay(iso).map(s=>`<button type="button" data-schedule-id="${escapeHtml(s.id)}"><time>${escapeHtml(formatScheduleTime(s.startAt))}</time><strong>${escapeHtml(s.title)}</strong><small>${escapeHtml(s.category||'予定')}</small></button>`).join('')||'<p>予定なし</p>'}</section>`}).join('')}</div>`:
- `<div class="j425-week-scroll" role="region" aria-label="週間の時間割" tabindex="0"><div class="j425-week-grid ${mode==='day'?'is-single-day':''}"><div class="j425-week-hours"><header>時間</header><div>${Array.from({length:12},(_,i)=>`<span style="top:${i*interval}px">${String(i+8).padStart(2,'0')}:00</span>`).join('')}</div></div>${days.map(dayColumn).join('')}</div></div>`;
- const rangeLabel=mode==='month'?`${monthStart.getFullYear()}年${monthStart.getMonth()+1}月`:
- `${days[0].getMonth()+1}/${days[0].getDate()} 〜 ${days[days.length-1].getMonth()+1}/${days[days.length-1].getDate()}`;
- // V598: surface a direct path to today's existing day reader on a populated
- // current mobile week. It is a read-only summary of canonical filtered records.
- const showTodayShortcutV598=mode==='week'&&targetToday.length>0
-   &&today>=toISODate(weekStart)&&today<toISODate(addDays(weekStart,7));
- const firstTodayV598=targetToday[0];
- const todayShortcutV598=showTodayShortcutV598
-   ?`<section class="j598-today-shortcut" data-j598-today-shortcut aria-label="今日の予定への近道">
-      <div class="j598-today-summary"><small>今日の予定 · ${escapeHtml(today.slice(5).replace('-','/'))}</small>
-        <strong>${targetToday.length}件</strong>
-        <span>${escapeHtml(formatScheduleTime(firstTodayV598.startAt))}　${escapeHtml(firstTodayV598.title)}</span>
-      </div>
-      <button type="button" data-j598-open-today>今日の予定を見る</button>
-    </section>`:'';
- const returnNoticeHtml=returnNotice?.kind==='moved'
-   ?`<div class="j586-schedule-return" data-j586-move-notice role="status">
-       <p><strong>予定の移動先</strong> 「${escapeHtml(returnNotice.title)}」は
-       ${escapeHtml(returnNotice.date.replace(/-/g,'/'))} に変更されました。</p>
-       <button type="button" data-j586-follow-moved>変更後の予定を見る</button>
-     </div>`
-   :returnNotice?.kind==='deleted'&&!schedules.length
-     ?`<div class="j586-schedule-return" role="status"><p>この表示期間の予定はありません。</p>
-       <button type="button" data-j586-add-after-delete>予定を追加</button></div>`:'';
- const todayList=targetToday.map(s=>`<button type="button" data-schedule-id="${escapeHtml(s.id)}"><time>${escapeHtml(formatScheduleTime(s.startAt))}</time><strong>${escapeHtml(s.title)}</strong></button>`).join('')||'<p>今日の予定はありません</p>';
- const orderedDayV460=mode==='day'?orderJournalDayEventsV460(byDay(toISODate(anchor))):[];
- const selectedPositionV460=orderedDayV460.findIndex(s=>s.id===journalSchedulePreviewIdV459);
- const pagingV460=mode==='day'&&selectedPositionV460>=0?`<nav class="j460-preview-paging"
-   aria-label="同じ日の予定を前後に確認">
-   <button type="button" data-j460-preview-step="-1" aria-label="前の予定へ"
-     ${selectedPositionV460===0?'disabled':''}>‹ 前の予定</button>
-   <span role="status" aria-live="polite">${selectedPositionV460+1} / ${orderedDayV460.length}件</span>
-   <button type="button" data-j460-preview-step="1" aria-label="次の予定へ"
-     ${selectedPositionV460===orderedDayV460.length-1?'disabled':''}>次の予定 ›</button>
- </nav>`:'';
- const selectedSchedule=schedules.find(s=>s.id===journalSchedulePreviewIdV459);
- const previewHtml=selectedSchedule?`<section class="j459-schedule-preview" id="j459SchedulePreview"
-     tabindex="-1" aria-label="選択した予定の確認">
-   <div class="j459-preview-heading"><span>選択中の予定</span>
-     <button type="button" class="j478-preview-close" data-j459-back
-       aria-label="予定の確認を閉じて一覧に戻る">閉じる</button>
-   </div>
-   ${pagingV460}
-   <h3>${escapeHtml(selectedSchedule.title||'無題の予定')}</h3>
-   <div class="j481-date-row">
-     <p class="j459-preview-datetime">${escapeHtml(formatScheduleDateTimeRange(selectedSchedule))}</p>
-     <span class="j481-category" aria-label="予定の分類">${escapeHtml(selectedSchedule.category||'その他')}</span>
-   </div>
-   <div class="j459-preview-actions">
-     <button type="button" data-j459-edit>編集</button>
-     <button type="button" data-j459-copy>コピー</button>
-   </div>
-   <dl class="j459-preview-meta j481-preview-meta">
-     <div><dt>担当</dt><dd>${escapeHtml(selectedSchedule.assignee||'未設定')}</dd></div>
-     <div><dt>場所</dt><dd>${escapeHtml(selectedSchedule.location||'未設定')}</dd></div>
-   </dl>
-   ${journalPreviewMemoMarkupV481(selectedSchedule.memo,journalExpandedMemoIdV481===selectedSchedule.id)}
- </section>`:'';
- elements.scheduleView.innerHTML=`<div class="j425-schedule">
-  <header class="j425-editorial-head"><div><span>04 / WEEKLY PLANNER</span><h2>スケジュール</h2></div>
-    <div class="j425-schedule-actions"><label>検索<input type="search" data-j425-schedule-query placeholder="予定・場所・分類を検索" value="${escapeHtml(elements.searchInput.value)}"></label><button type="button" class="j425-action-primary" data-j425-add-schedule>＋ 予定を追加</button></div></header>
-  <div class="j425-editorial-layout j425-schedule-layout">
-    <aside class="j425-index-rail j425-schedule-index"><h3>カレンダー</h3>
-      <h4>表示期間</h4><nav>${[['day','日'],['week','週'],['month','月'],['list','一覧']].map(([k,label])=>`<button type="button" class="j425-index-option" data-j425-mode="${k}" aria-pressed="${mode===k}">${label}</button>`).join('')}</nav>
-      <details class="j451-schedule-options" data-j451-schedule-options ${!window.matchMedia('(max-width:760px)').matches||journalScheduleOptionsExpandedV451?'open':''}>
-      <summary>日付・分類を選ぶ${journalScheduleCategoryV430?'（'+escapeHtml(journalScheduleCategoryV430)+'）':''}</summary>
-      <div class="j451-schedule-options-content">${monthPanel}
-      <h4>予定の分類</h4><div class="j430-schedule-categories" role="group" aria-label="予定の分類">
-        <button type="button" data-j430-schedule-category="" aria-pressed="${!journalScheduleCategoryV430}">すべての予定</button>
-        ${categories.map(cat=>`<button type="button" data-j430-schedule-category="${escapeHtml(cat)}" aria-pressed="${journalScheduleCategoryV430===cat}"><span class="j430-category-dot" aria-hidden="true"></span>${escapeHtml(cat)}</button>`).join('')}
-      </div></div></details>
-    </aside>
-    <section class="j425-schedule-planner"><div class="j425-schedule-datebar"><button type="button" data-j425-shift="-1">‹ 前へ</button><strong>${escapeHtml(rangeLabel)}</strong><button type="button" data-j425-shift="1">次へ ›</button><button type="button" data-j425-today>今日</button>${mode==='day'?'<button type="button" class="j459-return-week" data-j459-return-week>週へ戻る</button>':''}</div>
-      ${returnNoticeHtml}
-      ${todayShortcutV598}
-      ${weekBody}
-      <div class="j425-schedule-footnotes"><section><h3 id="j425RelatedTasks" tabindex="-1">${relatedHeading} <small>${related.length}件</small></h3>${related.map(t=>`<button type="button" data-related-task-id="${escapeHtml(t.id)}"><span>□</span>${escapeHtml(t.title)}<small>${escapeHtml(t.dueDate)}</small></button>`).join('')||'<p>表示期間に期限があるタスクはありません</p>'}</section><section><h3>予定のメモ</h3>${notes.map(s=>`<p><strong>${escapeHtml(s.title)}</strong>：${escapeHtml(s.memo)}</p>`).join('')||'<p>表示期間の予定にメモはありません</p>'}</section></div>
-      <div class="j425-stationery-row j425-schedule-props" aria-hidden="true"><img class="j442-schedule-botanical" src="./assets/journal-schedule-botanical-v442.svg" alt="" decoding="async"></div>
-    </section>
-    <aside class="j425-reading-rail j425-schedule-sidebar"><div class="j425-notebook-holes" aria-hidden="true"></div>${previewHtml}<h3>今日の予定</h3><small>${today} / ${targetToday.length}件</small><div class="j425-side-schedule-list">${todayList}</div><h4>今後の予定</h4>${upcoming.map(s=>`<button type="button" data-schedule-id="${escapeHtml(s.id)}"><time>${escapeHtml(scheduleLocalDate(s))}</time><strong>${escapeHtml(s.title)}</strong></button>`).join('')||'<p>近日中の予定はありません</p>'}<h4>${relatedHeading}</h4>${related.slice(0,4).map(t=>`<button type="button" data-related-task-id="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button>`).join('')||'<p>関連タスクはありません</p>'}${related.length>4?`<button type="button" data-j425-all-related>関連タスク全${related.length}件を見る</button>`:''}</aside>
-  </div></div>`;
- const root=elements.scheduleView;
- root.querySelector('[data-j425-all-related]')?.addEventListener('click',()=>root.querySelector('#j425RelatedTasks')?.focus());
- // Calendar controls are rebuilt from canonical records after each date or
- // filter change. Keep the same control and reading position without caching
- // or duplicating schedules, and never restore focus after leaving JOURNAL.
- const refreshJournalNavigationV582=(attribute,value)=>{
-   const pageX=window.scrollX,pageY=window.scrollY;
-   const gridLeft=root.querySelector('.j425-week-scroll')?.scrollLeft||0;
-   const sidebarTop=root.querySelector('.j425-schedule-sidebar')?.scrollTop||0;
-   journalScheduleV425();
-   requestAnimationFrame(()=>{
-     if(document.documentElement.dataset.wbDisplay!=='journal'
-       || elements.scheduleView.hidden
-       || owner!==ROOM_ID+'|'+getCurrentUser()
-       || document.querySelector('dialog[open]'))return;
-     const updated=elements.scheduleView;
-     const grid=updated.querySelector('.j425-week-scroll');
-     if(grid)grid.scrollLeft=gridLeft;
-     const sidebar=updated.querySelector('.j425-schedule-sidebar');
-     if(sidebar)sidebar.scrollTop=sidebarTop;
-     const focusTarget=[...updated.querySelectorAll('['+attribute+']')]
-       .find(node=>node.getAttribute(attribute)===String(value)
-         &&node.getClientRects().length);
-     focusTarget?.focus({preventScroll:true});
-     window.scrollTo({left:pageX,top:pageY,behavior:'instant'});
-   });
- };
- journalPositionDayPreviewV478();
- root.querySelector('#j459SchedulePreview .j481-memo-details')?.addEventListener('toggle',event=>{
-   if(!event.currentTarget.isConnected)return;
-   journalExpandedMemoIdV481=event.currentTarget.open?journalSchedulePreviewIdV459:'';
- });
- // Use the native details disclosure; closing from the memo foot returns to its summary.
- root.querySelector('#j459SchedulePreview [data-j488-memo-collapse]')?.addEventListener('click',event=>{
-   const details=event.currentTarget.closest('.j481-memo-details');
-   if(!details||!details.open)return;
-   details.open=false;
-   journalExpandedMemoIdV481='';
-   const summary=details.querySelector('summary');
-   summary?.focus({preventScroll:true});
-   summary?.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
- });
- const compactOptions=root.querySelector('[data-j451-schedule-options]');
- compactOptions?.addEventListener('toggle',()=>{
-   if (window.matchMedia('(max-width:760px)').matches)
-     journalScheduleOptionsExpandedV451=compactOptions.open;
- });
- root.querySelectorAll('[data-j430-schedule-category]').forEach(b=>b.addEventListener('click',()=>{
-    journalScheduleCategoryV430=b.dataset.j430ScheduleCategory;
-    refreshJournalNavigationV582('data-j430-schedule-category',b.dataset.j430ScheduleCategory);
-  }));
- root.querySelectorAll('[data-j425-mode]').forEach(b=>b.addEventListener('click',()=>{
-   journalScheduleStateV425.mode=b.dataset.j425Mode;
-   refreshJournalNavigationV582('data-j425-mode',b.dataset.j425Mode);
- }));
- // The daily shortcut reuses the same mode selector and navigation restoration.
- root.querySelector('[data-j598-open-today]')?.addEventListener('click',()=>{
-   journalScheduleStateV425.mode='day';
-   journalScheduleStateV425.anchor=today;
-   refreshJournalNavigationV582('data-j425-mode','day');
- });
- // Use the existing successful gap-booking return for the main creation
- // action too. A day-cell draft remains on its originating calendar.
- const openJournalCreateWithFollowV568=(seed=null)=>{
-   openScheduleDialog(seed);
-   elements.scheduleForm.dataset.journalCreateFocus='1';
- };
- root.querySelector('[data-j425-add-schedule]')?.addEventListener('click',
-   ()=>openJournalCreateWithFollowV568());
- root.querySelector('[data-j586-follow-moved]')?.addEventListener('click',()=>{
-   const hint=journalScheduleReturnNoticeV586;
-   if(!hint||hint.kind!=='moved'||hint.room!==ROOM_ID||hint.user!==getCurrentUser())return;
-   const moved=state.schedules.find(item=>item.id===hint.id);
-   if(!moved||scheduleLocalDate(moved)!==hint.date){
-     journalScheduleReturnNoticeV586=null;
-     journalScheduleV425();
-     toast('予定が再度変更されたため、最新の予定を確認してください。',true);
-     return;
-   }
-   journalScheduleReturnNoticeV586=null;
-   journalScheduleStateV425.anchor=hint.date;
-   journalScheduleStateV425.mode='day';
-   // Never silently clear search, assignee, or category constraints.
-   const day=parseISODate(hint.date);
-   const visible=getFilteredSchedules({start:day,end:addDays(day,1)})
-     .some(item=>item.id===moved.id&&(!journalScheduleCategoryV430
-       ||item.category===journalScheduleCategoryV430));
-   journalSchedulePreviewIdV459=visible?moved.id:'';
-   journalScheduleV425();
-   requestAnimationFrame(()=>{
-     if(document.documentElement.dataset.wbDisplay!=='journal'
-       ||state.layout!=='schedule'||elements.scheduleView.hidden
-       ||ROOM_ID!==hint.room||getCurrentUser()!==hint.user
-       ||journalScheduleStateV425.mode!=='day'||journalScheduleStateV425.anchor!==hint.date
-       ||document.querySelector('dialog[open]'))return;
-     const root=elements.scheduleView;
-     const card=[...root.querySelectorAll('.j459-day-record [data-schedule-id]')]
-       .find(node=>node.dataset.scheduleId===hint.id);
-     const target=card||root.querySelector('[data-j425-today]');
-     target?.focus({preventScroll:true});
-     target?.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
-     if(!card)toast('移動先の日付を表示しました。予定が見えない場合は検索・分類・担当の条件をご確認ください。');
-   });
- });
- root.querySelector('[data-j586-add-after-delete]')?.addEventListener('click',()=>{
-   journalScheduleReturnNoticeV586=null;
-   openJournalCreateWithFollowV568();
- });
- root.querySelectorAll('[data-j425-day]').forEach(b=>b.addEventListener('click',()=>{
-   journalScheduleStateV425.anchor=b.dataset.j425Day;
-   journalScheduleStateV425.mode='day';
-   refreshJournalNavigationV582('data-j425-day',b.dataset.j425Day);
- }));
- // Preserve the real timetable's horizontal position and focused control.
- const refreshWeekChoicesV470=focusSelector=>{
-  const gridLeft=root.querySelector('.j425-week-scroll')?.scrollLeft||0;
-  journalScheduleV425();
-  requestAnimationFrame(()=>{
-   const nextRoot=elements.scheduleView,grid=nextRoot.querySelector('.j425-week-scroll');
-   if(grid)grid.scrollLeft=gridLeft;
-   nextRoot.querySelector(focusSelector)?.focus({preventScroll:true});
-  });
- };
- // The timed grid and phone day slips share one verified draft path.
- const openJournalGapDraftV473=(dateIso,chosenWindow,chosen,syncGridChoice=false)=>{
-   const date=parseISODate(dateIso);
-   if(!date || mode!=='week' || date<weekStart || date>=addDays(weekStart,7))return;
-   // Recheck immediately before the existing dialog, including overlapping updates.
-   const current=getFilteredSchedules({start:new Date(0),end:addDays(weekStart,7)})
-     .filter(matchesCategory);
-   const eligible=journalEligibleGapWindowsV470(
-     journalWeekAvailabilityV463(date,current),journalGapDurationV466);
-   const gap=eligible.find(item=>item.start===chosenWindow);
-   const suggestion=journalGapScheduleSeedV469(date,gap,journalGapDurationV466,chosen);
-   if(!suggestion){
-     journalScheduleV425();
-     toast("表示条件が変わったため、未登録時間帯を再確認してください。",true);
-     return;
-   }
-   if(syncGridChoice){
-     journalGapWindowByDateV470.set(dateIso,chosenWindow);
-     journalGapStartByDateV469.set(dateIso,chosen);
-     journalExplicitGapDaysV475.add(dateIso);
-     if(root.querySelector('[data-j475-mobile-date="'+dateIso+'"]')?.open)
-       journalMobileGapOpenDaysV475.add(dateIso);
-     const weekLeft=root.querySelector('.j425-week-scroll')?.scrollLeft||0;
-     journalScheduleV425();
-      const grid=elements.scheduleView.querySelector('.j425-week-scroll');
-      if(grid)grid.scrollLeft=weekLeft;
-   }
-   if(journalScheduleCategoryV430 && state.categories.includes(journalScheduleCategoryV430))
-     suggestion.category=journalScheduleCategoryV430;
-   // Save success opens the created record in the existing day note.
-   openJournalCreateWithFollowV568(suggestion);
- };
- root.querySelectorAll('[data-j475-mobile-date]').forEach(details=>details.addEventListener('toggle',()=>{
-   // A replaced <details> may deliver an old queued toggle after the redraw.
-   if(!details.isConnected)return;
-   const iso=details.dataset.j475MobileDate;
-   if(details.open)journalMobileGapOpenDaysV475.add(iso);
-   else journalMobileGapOpenDaysV475.delete(iso);
- }));
- root.querySelectorAll('[data-j476-mobile-precision]').forEach(details=>details.addEventListener('toggle',()=>{
-   if(!details.isConnected)return;
-   const iso=details.dataset.j476MobilePrecision;
-   if(details.open)journalMobilePrecisionOpenDaysV476.add(iso);
-   else journalMobilePrecisionOpenDaysV476.delete(iso);
- }));
- const keepMobileChoicesV476=iso=>{
-   journalMobileGapOpenDaysV475.add(iso);
-   journalMobilePrecisionOpenDaysV476.add(iso);
- };
- // Both phone selects only prepare a draft; common validation and saving remain untouched.
- root.querySelectorAll('[data-j476-mobile-gap]').forEach(picker=>picker.addEventListener('change',()=>{
-   const iso=picker.dataset.j476MobileGap;
-   const chosenWindow=Number(picker.value);
-   const gap=journalEligibleGapWindowsV470(weekInsightByDateV473.get(iso),journalGapDurationV466)
-     .find(item=>item.start===chosenWindow);
-   if(!gap)return;
-   const starts=journalGapStartOptionsV469(gap,journalGapDurationV466);
-   if(!starts.length)return;
-   journalGapWindowByDateV470.set(iso,chosenWindow);
-   journalGapStartByDateV469.set(iso,starts[0]);
-   journalExplicitGapDaysV475.add(iso);
-   keepMobileChoicesV476(iso);
-   refreshWeekChoicesV470('[data-j476-mobile-gap="'+iso+'"]');
- }));
- root.querySelectorAll('[data-j476-mobile-start]').forEach(picker=>picker.addEventListener('change',()=>{
-   const iso=picker.dataset.j476MobileStart;
-   const start=Number(picker.value);
-   const eligible=journalEligibleGapWindowsV470(weekInsightByDateV473.get(iso),journalGapDurationV466);
-   // The removed week overview used to seed this map. Use the same first
-   // available window shown in the phone picker until a user chooses one.
-   const selectedGap=eligible.find(gap=>gap.start===journalGapWindowByDateV470.get(iso))||eligible[0];
-   if(!selectedGap || !journalGapStartOptionsV469(selectedGap,journalGapDurationV466).includes(start))return;
-   journalGapWindowByDateV470.set(iso,selectedGap.start);
-   journalGapStartByDateV469.set(iso,start);
-   journalExplicitGapDaysV475.add(iso);
-   keepMobileChoicesV476(iso);
-   refreshWeekChoicesV470('[data-j476-mobile-start="'+iso+'"]');
- }));
- root.querySelectorAll('[data-j476-mobile-create]').forEach(button=>button.addEventListener('click',()=>{
-   const iso=button.dataset.j476MobileCreate;
-   const eligible=journalEligibleGapWindowsV470(weekInsightByDateV473.get(iso),journalGapDurationV466);
-   const gap=eligible.find(item=>item.start===journalGapWindowByDateV470.get(iso))||eligible[0];
-   const chosen=Number(root.querySelector('[data-j476-mobile-start="'+iso+'"]')?.value);
-   if(!gap || !journalGapStartOptionsV469(gap,journalGapDurationV466).includes(chosen))return;
-   keepMobileChoicesV476(iso);
-   openJournalGapDraftV473(iso,gap.start,chosen,true);
- }));
- root.querySelectorAll('[data-j476-clear-date]').forEach(button=>button.addEventListener('click',()=>{
-   const iso=button.dataset.j476ClearDate;
-   journalClearGapChoiceV476(iso);
-    journalMobileGapOpenDaysV475.add(iso);
-    refreshWeekChoicesV470('[data-j475-mobile-date="'+iso+'"]>summary');
- }));
- root.querySelectorAll('[data-j473-free-date]').forEach(button=>button.addEventListener('click',event=>{
-   const iso=button.dataset.j473FreeDate;
-   const start=Number(button.dataset.j473FreeStart);
-   const gap=journalEligibleGapWindowsV470(weekInsightByDateV473.get(iso),journalGapDurationV466)
-     .find(item=>item.start===start);
-   if(!gap)return;
-   const rect=button.getBoundingClientRect();
-   const fraction=button.classList.contains('j473-grid-gap') && event.detail>0 && rect.height>0
-     ?(event.clientY-rect.top)/rect.height:0;
-   const chosen=journalGridStartFromPointV473(gap,journalGapDurationV466,fraction);
-   if(chosen!==null)openJournalGapDraftV473(iso,start,chosen,true);
- }));
-
- root.querySelectorAll('[data-j456-day-focus]').forEach(button=>button.addEventListener('click',()=>{
-   journalScheduleStateV425.anchor=button.dataset.j456DayFocus;
-   journalScheduleStateV425.mode='day';
-   journalScheduleV425();
-   requestAnimationFrame(()=>{
-     const first=elements.scheduleView.querySelector('.j425-week-grid.is-single-day [data-schedule-id]');
-     if(!first)return;
-     first.focus({preventScroll:true});
-     first.scrollIntoView({
-       behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',
-       block:'center'
-     });
-   });
- }));
- root.querySelector('[data-j425-today]')?.addEventListener('click',()=>{
-   journalScheduleStateV425.anchor=todayISO();
-   refreshJournalNavigationV582('data-j425-today','');
- });
- root.querySelector('[data-j459-return-week]')?.addEventListener('click',()=>{
-   journalScheduleStateV425.mode='week';
-   journalScheduleV425();
-   requestAnimationFrame(()=>elements.scheduleView.querySelector('[data-j425-mode="week"]')?.focus({preventScroll:true}));
- });
- root.querySelectorAll('[data-j425-shift]').forEach(b=>b.addEventListener('click',()=>{
-   const step=Number(b.dataset.j425Shift);
-   const date=parseISODate(journalScheduleStateV425.anchor)||startOfToday();
-   journalScheduleStateV425.anchor=toISODate(journalScheduleStateV425.mode==='month'
-     ?addMonths(date,step):addDays(date,step*(journalScheduleStateV425.mode==='day'?1:7)));
-   refreshJournalNavigationV582('data-j425-shift',b.dataset.j425Shift);
- }));
- root.querySelectorAll('[data-j425-shift-month]').forEach(b=>b.addEventListener('click',()=>{
-   const date=parseISODate(journalScheduleStateV425.anchor)||startOfToday();
-   journalScheduleStateV425.anchor=toISODate(addMonths(date,Number(b.dataset.j425ShiftMonth)));
-   refreshJournalNavigationV582('data-j425-shift-month',b.dataset.j425ShiftMonth);
- }));
- root.querySelectorAll('[data-j425-empty-date]').forEach(el=>el.addEventListener('dblclick',e=>{if(!e.target.closest('[data-schedule-id],[data-j456-day-focus],[data-j473-free-date]'))openScheduleDialog(newScheduleSeedForDate(el.dataset.j425EmptyDate))}));
- // A dedicated button works on touch and keyboard; double-click remains an optional shortcut.
- root.querySelectorAll('[data-j443-add-schedule-date]').forEach(button=>button.addEventListener('click',()=>openScheduleDialog(newScheduleSeedForDate(button.dataset.j443AddScheduleDate))));
- bindScheduleCardEvents();
- // Canonical edit/copy functions retain room, owner and revision checks.
- const previewRecord=()=>journalSchedulePreviewOwnerV459===ROOM_ID+'|'+getCurrentUser()
-   ? state.schedules.find(s=>s.id===journalSchedulePreviewIdV459):null;
- root.querySelectorAll('[data-j459-review]').forEach(button=>button.addEventListener('click',()=>{
-   const id=button.dataset.j459Review;
-   if(!schedules.some(s=>s.id===id))return;
-   if(journalSchedulePreviewIdV459===id){
-     journalSchedulePreviewIdV459='';
-     journalScheduleV425();
-     requestAnimationFrame(()=>{
-       const back=[...elements.scheduleView.querySelectorAll('[data-j459-review]')]
-         .find(el=>el.dataset.j459Review===id);
-       back?.focus({preventScroll:true});
-     });
-     return;
-   }
-   journalSchedulePreviewIdV459=id;
-   journalScheduleV425();
-   requestAnimationFrame(()=>{
-     const preview=elements.scheduleView.querySelector('#j459SchedulePreview');
-     if(!preview)return;
-     if(journalScheduleInlineMediaV478.matches){
-       preview.focus({preventScroll:true});
-       // Tall notes must open at their heading, not halfway down the memo.
-       preview.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-     } else {
-       const selected=[...elements.scheduleView.querySelectorAll('[data-j459-review]')]
-         .find(el=>el.dataset.j459Review===id);
-       selected?.focus({preventScroll:true});
-     }
-   });
- }));
- root.querySelectorAll('[data-j460-preview-step]').forEach(button=>button.addEventListener('click',()=>{
-   if(mode!=='day')return;
-   const current=orderedDayV460.findIndex(item=>item.id===journalSchedulePreviewIdV459);
-   const direction=Number(button.dataset.j460PreviewStep);
-   if(![-1,1].includes(direction)||current<0)return;
-   const next=orderedDayV460[current+direction];
-   if(!next)return;
-   journalSchedulePreviewIdV459=next.id;
-   journalScheduleV425();
-   requestAnimationFrame(()=>{
-     const preview=elements.scheduleView.querySelector('#j459SchedulePreview');
-     if(!preview)return;
-     const compact=journalScheduleInlineMediaV478.matches;
-     // The previous pager button was destroyed by the render. Keep its
-     // direction keyboard-accessible instead of forcing Tab from the top.
-     const continueButton=compact?preview.querySelector(
-       '[data-j460-preview-step="'+direction+'"]:not([disabled])'):null;
-     if(compact){
-       // On phones, always reveal the next appointment's heading, even when
-       // the old memo was longer than the viewport.
-       preview.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-     }
-     (continueButton||preview).focus({preventScroll:true});
-   });
- }));
- root.querySelector('[data-j459-edit]')?.addEventListener('click',()=>{
-   const record=previewRecord();
-   if(!record)return;
-   journalPrepareNoteReturnV479(record,'edit');
-   openScheduleDialog(record);
- });
- root.querySelector('[data-j459-copy]')?.addEventListener('click',()=>{
-   const record=previewRecord();
-   if(!record)return;
-   journalPrepareNoteReturnV479(record,'copy');
-   openScheduleCopyDialog(record);
- });
- root.querySelector('[data-j459-back]')?.addEventListener('click',()=>{
-   const id=journalSchedulePreviewIdV459;
-   journalSchedulePreviewIdV459='';
-   journalScheduleV425();
-   requestAnimationFrame(()=>{
-     const back=[...elements.scheduleView.querySelectorAll('[data-j459-review]')]
-       .find(button=>button.dataset.j459Review===id);
-     if(!back)return;
-     back.focus({preventScroll:true});
-     back.scrollIntoView({
-       behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',
-       block:'center'
-     });
-   });
- });
- const input=root.querySelector('[data-j425-schedule-query]');
- if(input){let composing=false;const apply=()=>{const cursor=input.selectionStart??input.value.length;elements.searchInput.value=input.value;elements.searchInput.dispatchEvent(new Event('input',{bubbles:true}));requestAnimationFrame(()=>{const next=elements.scheduleView.querySelector('[data-j425-schedule-query]');if(next){next.focus({preventScroll:true});try{next.setSelectionRange(cursor,cursor)}catch{}}})};input.addEventListener('compositionstart',()=>composing=true);input.addEventListener('compositionend',()=>{composing=false;apply()});input.addEventListener('input',e=>{if(!composing&&!e.isComposing)apply()})}
-}
 
 function renderScheduleView(schedules) {
-  if(typeof document!=='undefined' && document.documentElement?.dataset?.wbDisplay==='journal')return journalScheduleV425();
   syncScheduleTodayAnchor();
   const rangeLabel = formatScheduleRangeLabel();
   const body = state.scheduleDisplayMode === "calendar"
@@ -5104,29 +3833,7 @@ function renderScheduleCalendar(schedules) {
     </div>`);
   }
 
-  const journalMonth = document.documentElement.dataset.wbDisplay === 'journal';
-  const todayInMonth = today.slice(0,7) === toISODate(monthStart).slice(0,7);
-  const todayItems = todayInMonth
-    ? schedules.filter(schedule => scheduleLocalDate(schedule) === today) : [];
-  // Use the canonical filtered schedules and existing card-click handler, not
-  // a second editor or an unfiltered read of the shared room data.
-  const dailyPaper = journalMonth ? `<aside class="j-calendar-today-v389" aria-label="今日の予定">
-    <div class="j-calendar-today-heading-v389">
-      <small>DAILY NOTE / 今日の予定</small>
-      <h4>${escapeHtml(today.replace(/-/g,' / '))}</h4>
-      <span>${todayInMonth ? todayItems.length + ' 件' : '月を移動中'}</span>
-    </div>
-    <button type="button" class="j-calendar-go-today-v389" data-schedule-move="today">今日の月へ戻る</button>
-    <div class="j-calendar-today-list-v389">
-      ${todayInMonth ? (todayItems.length ? todayItems.map(item => `<button type="button" class="j-calendar-today-item-v389" data-schedule-id="${escapeHtml(item.id)}">
-        <time>${escapeHtml(formatScheduleTime(item.startAt))}</time>
-        <strong>${escapeHtml(item.title || '名称未設定の予定')}</strong>
-        ${item.location ? `<span>${escapeHtml(item.location)}</span>` : ''}
-      </button>`).join('') : '<p class="j-calendar-today-empty-v389">今日の予定はありません。<br>空いている時間を自由に使えます。</p>')
-      : '<p class="j-calendar-today-empty-v389">表示月が異なります。<br>「今日の月へ戻る」で本日の予定を確認できます。</p>'}
-    </div>
-  </aside>` : '';
-  return `${journalMonth ? '<div class="j-calendar-layout-v389">' : ''}<section class="schedule-calendar">
+  return `<section class="schedule-calendar">
     <div class="calendar-head">
       <h4>${monthStart.getFullYear()}年 ${monthStart.getMonth()+1}月</h4>
       <span>${schedules.filter(s => {
@@ -5138,7 +3845,7 @@ function renderScheduleCalendar(schedules) {
       ${["日","月","火","水","木","金","土"].map((d, index) => `<span class="${index === 0 ? "sunday" : index === 6 ? "saturday" : ""}">${d}</span>`).join("")}
     </div>
     <div class="calendar-grid">${cells.join("")}</div>
-  </section>${dailyPaper}${journalMonth ? '</div>' : ''}`;
+  </section>`;
 }
 
 function setScheduleDisplayMode(mode) {
@@ -5179,7 +3886,6 @@ function bindScheduleCardEvents() {
     card.addEventListener("click", () => {
       const schedule = state.schedules.find(s => s.id === card.dataset.scheduleId);
       if (schedule) {
-        journalPrepareCalendarReturnV584(card,schedule);
         openScheduleDialog(schedule);
       }
     });
@@ -5565,11 +4271,8 @@ function groupSchedulesByDate(schedules) {
 }
 
 function openScheduleDialog(schedule = null) {
-  // Fresh dialogs never inherit a cancelled JOURNAL creation handoff.
-  delete elements.scheduleForm.dataset.journalCreateFocus;
   const editing = Boolean(schedule?.id);
   elements.scheduleDialogTitle.textContent = editing ? "予定を編集" : "新しい予定";
-  journalSchedulePresetExplicitV565 = false;
   syncAssigneeOptions($("scheduleAssignee"));
   syncCategoryOptions($("scheduleCategory"));
   syncScheduleRelatedTaskOptions();
@@ -5594,7 +4297,6 @@ function openScheduleDialog(schedule = null) {
   $("copySchedule").textContent = editing ? "コピー" : "まとめて作成";
   elements.deleteSchedule.hidden = !editing;
   elements.scheduleDialog.showModal();
-  journalRefreshScheduleDurationButtonsV565();
   $("scheduleTitle").focus();
 }
 
@@ -5665,13 +4367,6 @@ function openScheduleCopyDialog(source, { fromNewForm = false } = {}) {
 function closeScheduleCopyDialog(reopenSource = false) {
   const source = scheduleCopySource();
   const fromNewForm = scheduleCopyFromNewForm;
-  const returnToJournalNote = !fromNewForm
-    && journalNoteDialogReturnV479?.id===scheduleCopySourceId
-    && journalNoteDialogReturnV479.room===ROOM_ID
-    && journalNoteDialogReturnV479.user===getCurrentUser()
-    // Direct note -> copy returns to the note. Edit -> copy -> back still
-    // returns to the editor; a completed edit-origin copy returns to the note.
-    && (!reopenSource || journalNoteDialogReturnV479.action==='copy');
   $("scheduleCopyDialog")?.close();
   scheduleCopySelectedDates = new Set();
   scheduleCopySourceId = "";
@@ -5679,10 +4374,6 @@ function closeScheduleCopyDialog(reopenSource = false) {
   scheduleCopyFromNewForm = false;
   scheduleCopyBaseRevision = 0;
   scheduleCopyOwnerUser = "";
-  if(returnToJournalNote){
-    journalRestoreNoteV479();
-    return;
-  }
   if (reopenSource) {
     if (fromNewForm) {
       elements.scheduleDialog.showModal();
@@ -6216,101 +4907,22 @@ async function saveScheduleFromForm() {
   schedule.lastChange = changeInfo;
   const result = await persistSchedule(schedule);
   if (!result.ok) return showWriteFailure(result, "予定を保存できませんでした。入力内容はそのままです。");
-  // JOURNAL Today needs evidence of a successful write before showing a
-  // moved-date shortcut. Never fire for cancelled, failed or other-mode edits.
-  if (editingId && journalTaskV411() && state.layout === 'today') {
-    document.dispatchEvent(new CustomEvent('workboard:journal-today-schedule-saved', {
-      detail: {id:schedule.id,title:schedule.title,previousDate:previousDateV639,
-        date:scheduleLocalDate(schedule)}
-    }));
-  }
-  // Mark only an actually persisted calendar edit; cancelling or failed writes
-  // must never show a destination that may not exist.
-  if (editingId && journalNoteDialogReturnV479?.action==='calendar'
-    && journalNoteDialogReturnV479.id===editingId)
-    journalNoteDialogReturnV479.savedDate=scheduleLocalDate(schedule);
-  // Only deliberate JOURNAL planner creation (top action or verified gap)
-  // follows the new record. The canonical write path and other entry points
-  // retain their existing behavior, including direct day-cell creation.
-  const followJournalCreationV568 = !editingId
-    && elements.scheduleForm.dataset.journalCreateFocus === '1'
-    && elements.scheduleForm.dataset.roomId === ROOM_ID
-    && elements.scheduleForm.dataset.selectedUser === getCurrentUser()
-    && document.documentElement.dataset.wbDisplay === 'journal'
-    && state.layout === 'schedule';
-  delete elements.scheduleForm.dataset.journalCreateFocus;
   elements.scheduleDialog.close();
-  if (followJournalCreationV568) {
-    journalScheduleStateV425.anchor=toISODate(new Date(schedule.startAt));
-    journalScheduleStateV425.mode='day';
-    journalSchedulePreviewIdV459=schedule.id;
-    journalScheduleV425();
-    requestAnimationFrame(()=>{
-      const view=elements.scheduleView;
-      const record=[...view.querySelectorAll('[data-j459-record]')]
-        .find(item=>item.dataset.j459Record===schedule.id);
-      const note=view.querySelector('#j459SchedulePreview');
-      if (record && note) {
-        note.focus({preventScroll:true});
-        if (window.matchMedia('(max-width:1190px)').matches)
-          note.scrollIntoView({
-            behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',
-            block:'start'
-          });
-        toast("予定を保存しました。日別ノートで確認できます");
-      } else {
-        toast("予定を保存しました。表示条件により一覧に見えない場合は検索・担当をご確認ください");
-      }
-    });
-    return;
-  }
   toast("予定を保存しました");
 }
 
-// JOURNAL duration controls edit only the existing start/end inputs. The
-// task and schedule data models and the canonical save path stay unchanged.
-const JOURNAL_SCHEDULE_DURATIONS_V565 = [30, 60, 90, 120];
-let journalSchedulePresetExplicitV565 = false;
-let journalSchedulePresetMinutesV565 = 60;
-function journalRefreshScheduleDurationButtonsV565() {
-  const start = new Date($("scheduleStart").value);
-  const end = new Date($("scheduleEnd").value);
-  const elapsed = Number.isFinite(start.getTime()) && Number.isFinite(end.getTime())
-    ? (end.getTime() - start.getTime()) / 60000 : NaN;
-  elements.scheduleDialog.querySelectorAll('[data-j565-schedule-minutes]').forEach(button => {
-    const selected = elapsed === Number(button.dataset.j565ScheduleMinutes);
-    button.setAttribute('aria-pressed', String(selected));
-  });
-}
-function journalApplyScheduleDurationV565(minutes) {
-  if (document.documentElement.dataset.wbDisplay !== 'journal'
-    || !JOURNAL_SCHEDULE_DURATIONS_V565.includes(minutes)) return;
-  const start = new Date($("scheduleStart").value);
-  if (!Number.isFinite(start.getTime())) return;
-  journalSchedulePresetExplicitV565 = true;
-  journalSchedulePresetMinutesV565 = minutes;
-  $("scheduleEnd").value = toDateTimeLocalValue(new Date(start.getTime() + minutes * 60000).toISOString());
-  journalRefreshScheduleDurationButtonsV565();
-}
 function syncScheduleEndFromStart() {
   const startValue = $("scheduleStart").value;
   if (!startValue) return;
   const start = new Date(startValue);
   if (!Number.isFinite(start.getTime())) return;
 
-  if (document.documentElement.dataset.wbDisplay === 'journal' && journalSchedulePresetExplicitV565) {
-    $("scheduleEnd").value = toDateTimeLocalValue(new Date(start.getTime()
-      + journalSchedulePresetMinutesV565 * 60000).toISOString());
-    journalRefreshScheduleDurationButtonsV565();
-    return;
-  }
   const endValue = $("scheduleEnd").value;
   const end = endValue ? new Date(endValue) : null;
   // Preserve a deliberately longer appointment; correct only invalid/end-before-start.
   if (!end || !Number.isFinite(end.getTime()) || end <= start) {
     $("scheduleEnd").value = toDateTimeLocalValue(addHours(start, 1).toISOString());
   }
-  journalRefreshScheduleDurationButtonsV565();
 }
 
 function getScheduleAnchorDate() {
@@ -6819,51 +5431,7 @@ function dashboardScopeText() {
   return parts.length ? parts.join(" / ") : "全体";
 }
 
-// JOURNAL shortcuts invoke the existing reserved-task dialog. No separate
-// future-task data store or second dialog is introduced.
-function journalReservedTaskShortcutV565(){
-  return '<button type="button" class="j565-reserved-shortcut" data-j565-reserved-open hidden>'+
-    '予約タスク <small data-j565-reserved-count></small></button>';
-}
-let journalReservedObserverV565=null;
-function journalBindReservedTaskShortcutV565(root){
-  journalReservedObserverV565?.disconnect();
-  const shortcuts=[...root.querySelectorAll('[data-j565-reserved-open]')];
-  if(!shortcuts.length)return;
-  const update=()=>{
-    const source=document.querySelector('[data-reserved-task-open]');
-    const count=source?.querySelector('span')?.textContent?.trim()||'0';
-    shortcuts.forEach(button=>{
-      if(!button.isConnected)return;
-      button.hidden=!source||source.hidden;
-      const counter=button.querySelector('[data-j565-reserved-count]');
-      if(counter)counter.textContent=count+'件';
-    });
-  };
-  shortcuts.forEach(button=>button.addEventListener('click',()=>{
-    document.querySelector('[data-reserved-task-open]')?.click();
-  }));
-  // Restrict observation to the existing reserved-button owner.
-  const owner=document.querySelector('.task-control-row');
-  if(owner){
-    journalReservedObserverV565=new MutationObserver(update);
-    journalReservedObserverV565.observe(owner,{attributes:true,subtree:true,
-      childList:true,characterData:true,attributeFilter:['hidden']});
-  }
-  update();
-}
-function journalDashboardNavigationV565(){
-  if(document.documentElement.dataset.wbDisplay!=='journal')return '';
-  return '<nav class="j565-dashboard-navigation" aria-label="JOURNALのタスク画面切替">'+
-    '<div class="j425-mode-switch" role="group" aria-label="タスク表示形式">'+
-    '<button type="button" data-j565-task-layout="board">机上</button>'+
-    '<button type="button" data-j565-task-layout="list">一覧</button>'+
-    '<button type="button" data-j565-task-layout="timeline">日誌</button>'+
-    '<button type="button" aria-pressed="true">ダッシュボード</button></div>'+
-    journalReservedTaskShortcutV565()+'</nav>';
-}
 function renderDashboard(tasks) {
-  if (journalTaskV411()) return renderJournalReview(tasks);
   // ダッシュボードも、左メニューの「自分の担当」「完了」や各種絞り込みを反映する。
   // 以前は state.tasks を直接参照していたため、常に全体集計になっていた。
   const sourceTasks = Array.isArray(tasks) ? tasks : [];
@@ -6877,7 +5445,6 @@ function renderDashboard(tasks) {
   const scopeText = dashboardScopeText();
 
   elements.dashboardView.innerHTML = `
-    ${journalDashboardNavigationV565()}
     <div class="dashboard-head">
       <div>
         <h3>ダッシュボード</h3>
@@ -6903,9 +5470,6 @@ function renderDashboard(tasks) {
   `;
 
   elements.dashboardView.querySelector("[data-dashboard-refresh]")?.addEventListener("click", render);
-  elements.dashboardView.querySelectorAll('[data-j565-task-layout]').forEach(button=>
-    button.addEventListener('click',()=>journalSwitchTaskPageV509(button.dataset.j565TaskLayout)));
-  journalBindReservedTaskShortcutV565(elements.dashboardView);
   elements.dashboardView.querySelectorAll("[data-task-id]").forEach(el => {
     el.addEventListener("click", () => selectTask(el.dataset.taskId));
     el.addEventListener("dblclick", (event) => {
@@ -6915,43 +5479,6 @@ function renderDashboard(tasks) {
   });
 }
 
-// JOURNAL owns the review composition. Canonical predicates and the shared
-// insights extension still supply the same metrics, workload and assist rules.
-function renderJournalReview(tasks = []) {
-  const open = tasks.filter(t => !isCompletedStatus(t.status));
-  const counters = [
-    ['未完了', open.length, 'open'],
-    ['期限超過', open.filter(isOverdue).length, 'overdue'],
-    ['今日まで', open.filter(isDueToday).length, 'today'],
-    ['放置気味', open.filter(isStale).length, 'stale'],
-    ['今月完了', tasks.filter(t => isCompletedStatus(t.status) && isCompletedThisMonth(t)).length, 'done']
-  ];
-  const attention = [...open].filter(t => isOverdue(t) || isDueToday(t) || isStale(t) || t.priority === '緊急')
-    .sort(compareSmartTasks).slice(0, 8);
-  const ledger = (label, key) => {
-    const rows = Object.entries(countBy(open, key)).sort((a,b) => b[1]-a[1]);
-    return `<section class="j-review-ledger"><h4>${label}</h4><dl>${rows.map(([name,count]) =>
-      `<div><dt>${escapeHtml(name)}</dt><dd>${count}<small>件</small></dd></div>`).join('')
-      || '<p>対象はありません。</p>'}</dl></section>`;
-  };
-  elements.dashboardView.innerHTML = `${journalDashboardNavigationV565()}
-    <section class="j-review-book" aria-label="業務の振り返り">
-      <header class="j-review-heading"><div><small>REVIEW / 業務の記録</small><h3>振り返りノート</h3>
-        <p>${escapeHtml(dashboardScopeText())}</p></div><button type="button" data-dashboard-refresh>集計を更新</button></header>
-      <dl class="j-review-counts">${counters.map(([label,count,kind]) => `<div data-review-count="${kind}"><dt>${label}</dt><dd>${count}<small>件</small></dd></div>`).join('')}</dl>
-      <div class="j-review-spread"><section class="j-review-attention"><header><small>01 / 確認する記録</small><h4>見落としを防ぐ</h4></header>
-        ${attention.map(t => `<button type="button" data-j-review-task="${escapeHtml(t.id)}"><span><strong>${escapeHtml(t.title)}</strong><small>${escapeHtml(t.assignee || '未割当')} · ${escapeHtml(t.dueDate || '期限なし')}</small></span><em>${isOverdue(t) ? '期限超過' : isDueToday(t) ? '今日まで' : isStale(t) ? '更新なし' : '緊急'}</em></button>`).join('') || '<p class="j-shelf-empty">注意が必要なタスクはありません。</p>'}</section>
-        <section class="j-review-breakdown"><header><small>02 / 未完了の内訳</small><h4>担当と進み具合</h4></header>${ledger('担当者','assignee')}${ledger('分類','category')}${ledger('状態','status')}</section></div>
-      <section class="j-review-insights"><header><small>03 / 全体の見通し</small><h4>担当負荷と自動アシスト</h4><p>この欄は絞り込みにかかわらず全体を集計します。</p></header>
-        <div class="dashboard-grid j-review-insight-pages"></div></section>
-    </section>`;
-  elements.dashboardView.querySelector('[data-dashboard-refresh]').addEventListener('click', render);
-  elements.dashboardView.querySelectorAll('[data-j565-task-layout]').forEach(button =>
-    button.addEventListener('click', () => journalSwitchTaskPageV509(button.dataset.j565TaskLayout)));
-  elements.dashboardView.querySelectorAll('[data-j-review-task]').forEach(button =>
-    button.addEventListener('click', () => selectTask(button.dataset.jReviewTask)));
-  journalBindReservedTaskShortcutV565(elements.dashboardView);
-}
 
 function dashboardKpi(label, value, note, type = "") {
   return `<article class="dashboard-kpi ${type}">
@@ -7010,2056 +5537,7 @@ function countBy(tasks, key) {
   }, {});
 }
 
-
-// JOURNAL read-only presentation state. No duplicate task record writer.
-let journalSortV411 = { key:'', dir:1 };
-let journalAtelierViewV420 = 'all';
-let journalAtelierCategoryV420 = '';
-let journalAtelierSelectedV420 = '';
-function journalTaskV411(){return document.documentElement.dataset.wbDisplay==='journal'}
-
-// JOURNAL V509: keep only read-position state per task page. No task data,
-// Firebase listener or canonical navigation state is duplicated.
-const journalTaskPagePositionsV509={board:null,list:null,timeline:null};
-let journalTaskPageSwitchTokenV509=0;
-// JOURNAL V525: a date remains stable when earlier entries expand or shrink.
-// This is transient reading position only, never task data or a second layout state.
-let journalChronicleReadAnchorV525=null;
-function journalCaptureChronicleReadAnchorV525(view){
-  const bookmark=view.querySelector('.j511-chronicle-travel')?.getBoundingClientRect();
-  const visibleTop=bookmark&&bookmark.bottom>0&&bookmark.top<window.innerHeight
-    ?Math.max(0,bookmark.bottom+8):0;
-  const days=[...view.querySelectorAll('.jv-chronicle-day')];
-  // An explicitly selected date remains the reading anchor while visible,
-  // including near the document end where it cannot reach the top shelf.
-  const picked=days.find(element=>element.querySelector('[data-jv-date]')?.dataset.jvDate===journalChronicleSelectedDateV523);
-  const pickedRect=picked?.getBoundingClientRect();
-  const day=pickedRect&&pickedRect.bottom>visibleTop&&pickedRect.top<window.innerHeight?picked:days.find(element=>{
-    const rect=element.getBoundingClientRect();
-    const visibleHeight=Math.min(rect.bottom,window.innerHeight)
-      -Math.max(rect.top,visibleTop);
-    return visibleHeight>=Math.min(32,Math.max(12,rect.height*.2));
-  });
-  const date=day?.querySelector('.jv-day-records[data-jv-date]')?.dataset.jvDate;
-  journalChronicleReadAnchorV525=date?{
-    date,top:day.getBoundingClientRect().top,
-    width:journalChronicleReadAnchorV525?.date===date
-      ?journalChronicleReadAnchorV525.width:window.innerWidth,
-    start:toISODate(getTimelineStartDate()),range:state.timelineRange
-  }:null;
-}
-function journalTaskPageV509(layout){
-  return layout==='board'?elements.boardView:
-    layout==='list'?elements.listView:
-    layout==='timeline'?elements.timelineView:null;
-}
-// JOURNAL V534: one transient user-picked case links desk, index and diary.
-// Neither filters nor canonical task records are changed by this view-only handoff.
-let journalTaskNavigationSelectionV534={layout:'',id:''};
-function journalRememberTaskNavigationV534(layout,id){
-  journalTaskNavigationSelectionV534={layout,id};
-}
-function journalTaskNavigationTargetV534(root,layout,id){
-  if(!root||!id)return null;
-  const attr=layout==='board'?'data-j420-task-id':
-    layout==='list'?'data-j425-row':'data-task-id';
-  return [...root.querySelectorAll('['+attr+']')]
-    .find(node=>node.getAttribute(attr)===id)||null;
-}
-function journalTaskNavigationSourceV534(layout,root){
-  if(!root||root.hidden)return null;
-  // Only list rows defer their read click for double-click editing.
-  // Keep board/diary source selection unchanged; use the latest explicit
-  // list-row click if the 240ms preview timer has not finished yet.
-  const pendingListId=layout==='list'
-    &&journalTaskNavigationSelectionV534.layout==='list'
-    &&journalTaskNavigationTargetV534(root,'list',journalTaskNavigationSelectionV534.id)
-    ?journalTaskNavigationSelectionV534.id:'';
-  const id=layout==='board'?journalAtelierSelectedV420:
-    layout==='list'?(pendingListId||journalIndexStateV425.selected):
-    (journalTaskNavigationSelectionV534.layout==='timeline'
-      ?journalTaskNavigationSelectionV534.id:'');
-  if(!id||!state.tasks.some(task=>task.id===id))return null;
-  const row=journalTaskNavigationTargetV534(root,layout,id);
-  const rect=row?.getBoundingClientRect();
-  const explicit=journalTaskNavigationSelectionV534.layout===layout
-    &&journalTaskNavigationSelectionV534.id===id;
-  return {id,explicit,follow:Boolean(explicit&&rect&&rect.width>0&&rect.height>0
-    &&rect.bottom>32&&rect.top<window.innerHeight-32)};
-}
-function journalSwitchTaskPageV509(next){
-  if(document.documentElement.dataset.wbDisplay!=='journal'
-    ||!['tasks','dashboard'].includes(state.layout)
-    ||!['board','list','timeline','dashboard'].includes(next))return;
-  const previous=state.layout==='dashboard'?'dashboard':state.taskLayout;
-  if(previous===next)return;
-  const oldView=previous==='dashboard'?elements.dashboardView:journalTaskPageV509(previous);
-  const handoffV534=previous==='dashboard'?null:journalTaskNavigationSourceV534(previous,oldView);
-  if(oldView&&!oldView.hidden){
-    // Relative to the top of this paper page, not the document's absolute Y.
-    // This survives differing headers, card counts and responsive layouts.
-    journalTaskPagePositionsV509[previous]=Math.max(0,-oldView.getBoundingClientRect().top);
-    if(previous==='timeline')journalCaptureChronicleReadAnchorV525(oldView);
-  }
-  if(handoffV534?.id&&next==='board'&&journalAtelierSelectedV420!==handoffV534.id){
-    journalAtelierSelectedV420=handoffV534.id;
-    journalAtelierInlineOpenV494=false;
-    journalAtelierReturnAnchorV516=null;
-  }
-  if(handoffV534?.id&&next==='list'&&journalIndexStateV425.selected!==handoffV534.id){
-    journalIndexStateV425.selected=handoffV534.id;
-    journalTaskInlineSelectedV491='';
-    journalIndexReturnAnchorV513=null;
-  }
-  if(next==='dashboard'){
-    state.layout='dashboard';
-    closeDetail();
-    render();
-    requestAnimationFrame(()=>elements.dashboardView
-      .querySelector('.j565-dashboard-navigation [aria-pressed="true"]')
-      ?.focus({preventScroll:true}));
-    return;
-  }
-  state.layout='tasks';
-  state.taskLayout=next;
-  localStorage.setItem(taskLayoutKey(),state.taskLayout);
-  render();
-  const token=++journalTaskPageSwitchTokenV509;
-  requestAnimationFrame(()=>{
-    if(token!==journalTaskPageSwitchTokenV509||!journalTaskV411()
-      ||state.layout!=='tasks'||state.taskLayout!==next)return;
-    const view=journalTaskPageV509(next);
-    if(!view||view.hidden)return;
-    // Reveal a deliberately selected case even when clicking the switch has
-    // scrolled the source row out of view. The separate follow flag still
-    // controls whether the destination is auto-scrolled and focused.
-    if(next==='board'&&handoffV534?.explicit)
-      journalRevealAtelierTaskV567(view,handoffV534.id);
-    const offset=journalTaskPagePositionsV509[next]??0;
-    const pageTop=window.scrollY+view.getBoundingClientRect().top;
-    const maxTop=Math.max(0,(document.scrollingElement?.scrollHeight||0)-window.innerHeight);
-    let restoredDayV525=null;
-    const anchor=next==='timeline'?journalChronicleReadAnchorV525:null;
-    if(anchor&&anchor.start===toISODate(getTimelineStartDate())&&anchor.range===state.timelineRange){
-      const day=[...view.querySelectorAll('.jv-chronicle-day')]
-        .find(element=>element.querySelector('[data-jv-date]')?.dataset.jvDate===anchor.date);
-      if(day){
-        const heading=day.querySelector('.jv-date');
-        if(anchor.width===window.innerWidth){
-          const correctedTop=window.scrollY+day.getBoundingClientRect().top-anchor.top;
-          window.scrollTo({top:Math.min(maxTop,Math.max(0,correctedTop)),behavior:'auto'});
-          restoredDayV525=heading;
-        }else if(heading){
-          // Width changes alter wrapping and shelf heights; use the date itself.
-          heading.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-          restoredDayV525=heading;
-        }
-      }
-    }
-    if(!restoredDayV525)
-      window.scrollTo({top:Math.min(maxTop,Math.max(0,pageTop+offset)),behavior:'auto'});
-    // Follow an explicitly picked, currently visible case only if the target
-    // exists in the destination's OWN filters or diary period. Otherwise keep
-    // the saved page/day reading position instead of changing any filters.
-    const handoffTargetV534=handoffV534
-      ?journalTaskNavigationTargetV534(view,next,handoffV534.id):null;
-    const handoffVisibleV534=handoffTargetV534
-      &&(next==='timeline'||handoffTargetV534.classList.contains('is-selected'));
-    if(handoffV534?.follow&&handoffVisibleV534){
-      handoffTargetV534.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
-      handoffTargetV534.focus({preventScroll:true});
-      journalRememberTaskNavigationV534(next,handoffV534.id);
-      return;
-    }
-    // Give the keyboard a useful anchor inside the restored viewport.
-    const items=[...view.querySelectorAll(
-      '[data-j420-task-id],[data-j425-row],[data-j494-open-task]')];
-    const visible=items.find(el=>{
-      const rect=el.getBoundingClientRect();
-      return rect.top>=0&&rect.bottom<=window.innerHeight&&rect.height>0;
-    });
-    const active=visible||restoredDayV525||view.querySelector(
-      '.j420-atelier-switch [aria-pressed="true"],'+
-      '.j425-mode-switch [aria-pressed="true"],'+
-      '.j509-chronicle-switch [aria-pressed="true"]');
-    if(active&&!active.matches('button,select,input,a,[tabindex]'))active.tabIndex=-1;
-    active?.focus({preventScroll:true});
-  });
-}
-
-// JOURNAL V494: one existing paper note follows its selected case on a phone.
-const journalAtelierInlineMediaV494=window.matchMedia('(max-width:760px)');
-let journalAtelierInlineOpenV494=false;
-// V562: the original note is a dismissible side reader on wide screens.
-let journalAtelierDeskNoteOpenV562=false;
-// JOURNAL V516: temporary mobile reading anchor; never saved in task data.
-let journalAtelierReturnAnchorV516=null;
-// V556: remember only the visible part of an open phone note.
-// Never persist it to user records, filters, or the shared task store.
-let journalAtelierReaderAnchorV556=null;
-let journalAtelierReaderScrollFrameV556=null;
-let journalAtelierReaderResizeFrameV556=null;
-const journalAtelierReaderSectionsV556=[
-  '.j553-atelier-pager','.j420-note-lead','.j420-next-step',
-  '.j420-note-checks','.j420-note-description'
-];
-function journalCaptureAtelierReaderAnchorV556(){
-  if(!journalTaskV411()||state.layout!=='tasks'||state.taskLayout!=='board'
-    ||!journalAtelierInlineMediaV494.matches||!journalAtelierInlineOpenV494
-    ||elements.boardView.hidden){
-    journalAtelierReaderAnchorV556=null;
-    return;
-  }
-  // Preserve the underlying reading anchor while a detail panel/editor is
-  // open; modal scroll/resize activity must not rewrite the source position.
-  if(elements.detailPanel?.classList.contains('open')||elements.taskDialog?.open)return;
-  const note=elements.boardView.querySelector('#j494AtelierNote.j494-inline-note');
-  if(!note){journalAtelierReaderAnchorV556=null;return;}
-  // The heading can be far above the viewport in a long memo. Pick the
-  // first visible notebook section, and retain its viewport coordinate.
-  const section=journalAtelierReaderSectionsV556.find(selector=>{
-    const node=note.querySelector(selector);
-    if(!node)return false;
-    const rect=node.getBoundingClientRect();
-    return rect.bottom>72&&rect.top<window.innerHeight-20;
-  });
-  if(!section){journalAtelierReaderAnchorV556=null;return;}
-  const top=note.querySelector(section).getBoundingClientRect().top;
-  journalAtelierReaderAnchorV556={
-    id:journalAtelierSelectedV420,selector:section,top,width:window.innerWidth
-  };
-}
-window.addEventListener('scroll',()=>{
-  if(!journalTaskV411()||state.layout!=='tasks'||state.taskLayout!=='board'
-    ||!journalAtelierInlineOpenV494||!journalAtelierInlineMediaV494.matches
-    ||journalAtelierReaderScrollFrameV556!==null)return;
-  journalAtelierReaderScrollFrameV556=requestAnimationFrame(()=>{
-    journalAtelierReaderScrollFrameV556=null;
-    // A scroll event caused by width reflow must not replace the old-width
-    // anchor before the resize handler can restore it.
-    if(journalAtelierReaderAnchorV556
-      &&journalAtelierReaderAnchorV556.width!==window.innerWidth)return;
-    journalCaptureAtelierReaderAnchorV556();
-  });
-},{passive:true});
-window.addEventListener('resize',()=>{
-  const anchor=journalAtelierReaderAnchorV556;
-  if(!anchor||anchor.width===window.innerWidth)return;
-  if(journalAtelierReaderResizeFrameV556!==null)
-    cancelAnimationFrame(journalAtelierReaderResizeFrameV556);
-  journalAtelierReaderResizeFrameV556=requestAnimationFrame(()=>{
-    journalAtelierReaderResizeFrameV556=null;
-    if(anchor!==journalAtelierReaderAnchorV556||!journalTaskV411()
-      ||state.layout!=='tasks'||state.taskLayout!=='board'
-      ||!journalAtelierInlineMediaV494.matches||!journalAtelierInlineOpenV494
-      ||elements.detailPanel?.classList.contains('open')||elements.taskDialog?.open
-      ||elements.boardView.hidden||anchor.id!==journalAtelierSelectedV420)return;
-    const note=elements.boardView.querySelector('#j494AtelierNote.j494-inline-note');
-    const target=note?.querySelector(anchor.selector);
-    const current=document.activeElement;
-    // Do not move the page when the user is operating outside the note.
-    if(!target||(current&&current!==document.body
-      &&current!==document.documentElement&&current.isConnected
-      &&!note.contains(current)))return;
-    const delta=target.getBoundingClientRect().top-anchor.top;
-    if(Number.isFinite(delta)&&document.scrollingElement)
-      document.scrollingElement.scrollTop+=delta;
-    journalCaptureAtelierReaderAnchorV556();
-  });
-});
-// V553: invalidate queued mobile note navigation when the user selects again.
-let journalAtelierPageTokenV553=0;
-// V554: the pager delegates selection to the existing card click, but owns
-// its own focus. Do not also schedule a heading-focus jump during paging.
-let journalAtelierPagingV554=false;
-// JOURNAL V502: view-only mobile index state; task data and filters stay canonical.
-let journalIndexExpandedV502=false;
-function journalPositionAtelierNoteV494(root){
-  if(!root||!journalTaskV411())return;
-  const note=root.querySelector('#j494AtelierNote');
-  if(!note)return;
-  const card=[...root.querySelectorAll('[data-j420-task-id]')]
-    .find(el=>el.dataset.j420TaskId===journalAtelierSelectedV420);
-  const inline=Boolean(journalAtelierInlineMediaV494.matches&&journalAtelierInlineOpenV494&&card);
-  const desktopOpen=Boolean(!journalAtelierInlineMediaV494.matches&&journalAtelierDeskNoteOpenV562&&card);
-  if(inline){
-    if(note.previousElementSibling!==card||note.parentElement!==card.parentElement)card.after(note);
-  }else{
-    const desktop=root.querySelector('.j420-atelier')||root;
-    if(note.parentElement!==desktop)desktop.append(note);
-  }
-  note.classList.toggle('j494-inline-note',inline);
-  note.classList.toggle('j562-desk-open',desktopOpen);
-  note.hidden=!inline&&!desktopOpen;
-  note.setAttribute('aria-hidden',String(note.hidden));
-  if(!inline)journalAtelierReaderAnchorV556=null;
-  root.querySelectorAll('[data-j420-task-id]').forEach(el=>
-    el.setAttribute('aria-expanded',String((inline||desktopOpen)&&el===card)));
-  // V553: the real rendered card order, not the filtered task array, owns
-  // mobile note paging across the different desk shelves.
-  const pager=note.querySelector('.j553-atelier-pager');
-  if(pager){
-    const cards=[...root.querySelectorAll('[data-j420-task-id]')];
-    const index=cards.indexOf(card);
-    pager.hidden=!inline;
-    const position=pager.querySelector('[data-j553-case-position]');
-    if(position)position.textContent=inline?(index+1)+' / '+cards.length+' 件':'';
-    pager.querySelectorAll('[data-j553-case-step]').forEach(button=>{
-      const step=Number(button.dataset.j553CaseStep);
-      button.disabled=!inline||index<0||!cards[index+step];
-    });
-    // The native picker mirrors the rendered shelf order, including folded
-    // shelves. Rebuild only when the option identities change.
-    const picker=pager.querySelector('[data-j603-case-jump]');
-    if(picker){
-      if(picker.options.length!==cards.length
-        ||cards.some((el,i)=>picker.options[i]?.value!==el.dataset.j420TaskId)){
-        picker.replaceChildren(...cards.map((el,i)=>{
-          const title=el.querySelector('.j420-card-content strong')?.textContent?.trim()||'案件';
-          return new Option(String(i+1).padStart(2,'0')+' / '+title,el.dataset.j420TaskId);
-        }));
-      }
-      picker.value=card?.dataset.j420TaskId||'';
-      const wrap=picker.closest('.j603-case-jump');
-      if(wrap)wrap.hidden=!inline||cards.length<=6;
-    }
-  }
-}
-journalAtelierInlineMediaV494.addEventListener('change',()=>{
-  if(journalAtelierInlineMediaV494.matches&&journalAtelierDeskNoteOpenV562)
-    journalAtelierInlineOpenV494=true;
-  journalPositionAtelierNoteV494(elements.boardView?.querySelector('.j420-atelier'));
-});
-
-// The existing detail panel remains the single owner of open/close and editing.
-// Only the originating journal row is remembered for keyboard focus restoration.
-let journalTimelineReturnTaskV494='';
-let journalTimelineReturnDateV504='';
-let journalTimelineReturnUndatedV504=false;
-let journalTimelineReturnTopV505=null;
-// V536: a vanished timeline row returns to its original day, not the top.
-// The anchor is view-only and cleared along with the existing detail origin.
-let journalTimelineReturnDayV536=null;
-// JOURNAL V519: one transient origin for desk / index detail modals.
-// The existing close observer below handles all three JOURNAL task pages.
-let journalTaskNoteReturnV519=null;
-function journalOpenTaskNoteV519(id,layout,action,source,edit=false){
-  if(!source||!id||!state.tasks.some(task=>task.id===id))return;
-  const top=source.getBoundingClientRect().top;
-  const root=journalTaskPageV509(layout);
-  const rowAttr=layout==='board'?'data-j420-task-id':'data-j425-row';
-  const row=journalTaskNavigationTargetV534(root,layout,id);
-  const rowTop=row?.getBoundingClientRect().top??null;
-  // V538: keep the visible case order only while this folio is open. A
-  // completed edit can remove the case from its filter or delete it entirely.
-  const order=[...(root?.querySelectorAll('['+rowAttr+']')||[])]
-    .map(node=>node.getAttribute(rowAttr));
-  // V544: keep the same inline reader active after a successful edit, even
-  // when the edited case no longer matches the list's own filters.
-  const inlineReader=layout==='list'
-    &&journalTaskInlineSelectedV491===id
-    &&Boolean(source.closest('.j425-task-preview.j491-inline-detail'));
-  // The desk note may need to continue on the next filtered case after a
-  // committed edit. Remember only this view state, never duplicate task data.
-  const atelierReader=layout==='board'&&Boolean(source.closest('#j494AtelierNote'))
-    &&(journalAtelierInlineMediaV494.matches
-      ?journalAtelierInlineOpenV494:journalAtelierDeskNoteOpenV562);
-  // V558: keep the opening button's relative viewport position when the
-  // mobile width or height changes while the canonical panel is open.
-  journalTaskNoteReturnV519={id,selected:id,order,layout,action,top,rowTop,
-    width:window.innerWidth,viewportHeight:window.innerHeight,inlineReader,atelierReader};
-  // Only one return owner may be pending for the shared task detail panel.
-  journalTimelineReturnTaskV494='';
-  journalTimelineReturnDateV504='';
-  journalTimelineReturnUndatedV504=false;
-  journalTimelineReturnTopV505=null;
-  journalTimelineReturnDayV536=null;
-  if(edit){
-    // A double click bypasses the delayed read click. Keep the edited row
-    // selected so a concurrent removal resolves its nearest surviving row.
-    if(layout==='list')journalIndexStateV425.selected=id;
-    else if(layout==='board')journalAtelierSelectedV420=id;
-    openTaskEditorById(id);
-  }else selectTask(id);
-}
-function journalRestoreTaskNoteV519(){
-  const origin=journalTaskNoteReturnV519;
-  journalTaskNoteReturnV519=null;
-  if(!origin||!journalTaskV411()||state.taskLayout!==origin.layout)return;
-  const board=origin.layout==='board';
-  if(!board&&origin.layout!=='list')return;
-  const view=board?elements.boardView:elements.listView;
-  if(!view||view.hidden)return;
-  const selected=board?journalAtelierSelectedV420:journalIndexStateV425.selected;
-  const action=board
-    ?(origin.action==='edit'?'[data-j420-note-edit]':'[data-j420-note-detail]')
-    :(origin.action==='edit'?'[data-j425-preview-edit]':'[data-j425-preview-detail]');
-  const preview=view.querySelector(board?'#j494AtelierNote':'.j425-task-preview');
-  const button=origin.action!=='row'&&selected===origin.id?preview?.querySelector(action):null;
-  const row=[...view.querySelectorAll(board?'[data-j420-task-id]':'[data-j425-row]')]
-    .find(el=>(board?el.dataset.j420TaskId:el.dataset.j425Row)===origin.id);
-  // A changed filter or deleted record cannot leave focus in a hidden note.
-  const nearRow=view.querySelector(board?'[data-j420-task-id].is-selected':'[data-j425-row].is-selected');
-  // If an edited case leaves the filter, announce the new adjacent note
-  // rather than focusing the edit action of a different task.
-  const continuedReader=!board&&origin.inlineReader
-    &&journalTaskInlineSelectedV491===selected
-    ?view.querySelector('.j425-task-preview.j491-inline-detail'):null;
-  const changedHeading=continuedReader&&selected!==origin.id
-    ?continuedReader.querySelector('.j425-index-preview h3'):null;
-  const continuedDeskNote=board&&origin.atelierReader&&selected!==origin.id
-    ?view.querySelector('#j494AtelierNote:not([hidden]) .j420-note-lead h4'):null;
-  const target=(button?.getClientRects().length?button:null)||continuedDeskNote||changedHeading||row||nearRow||
-    document.getElementById('wbJournalSearchV393')||
-    view.querySelector(board?'[data-j420-new-task]':'[data-j425-new-task]');
-  if(!target)return;
-  // V558: closing a panel may defer this restoration by a frame. If the
-  // person has already focused another visible control in the task page,
-  // that newer action wins instead of restoring the old detail action.
-  const current=document.activeElement;
-  if(current&&current!==target&&(view.contains(current)||document.getElementById('wbJournalHeaderV367')?.contains(current))&&current.isConnected
-    &&current.getClientRects().length
-    &&current.matches('button,input,select,textarea,a,[tabindex]')){
-    if(board&&journalAtelierInlineOpenV494)
-      journalCaptureAtelierReaderAnchorV556();
-    return;
-  }
-  if(!target.matches('button,select,input,a,[tabindex]'))target.tabIndex=-1;
-  target.focus({preventScroll:true});
-  const scrolling=document.scrollingElement;
-  // The action and its case row are different phone anchors. On direct
-  // double-click editing, use the row's original position rather than
-  // treating the editor as though it had been opened from a note button.
-  // The selected replacement stands where the vanished case was. Keep the
-  // old row's viewport coordinate on phones instead of jumping to row one.
-  const sourceTop=target===button?origin.top:
-    target===row||(!row&&target===nearRow)?origin.rowTop:null;
-  if(scrolling&&origin.width===window.innerWidth
-    &&origin.viewportHeight===window.innerHeight
-    &&Number.isFinite(sourceTop)&&sourceTop>=0&&sourceTop<=window.innerHeight){
-    scrolling.scrollTop+=target.getBoundingClientRect().top-sourceTop;
-  }else if(scrolling&&board&&target===button
-    &&Number.isFinite(origin.top)&&origin.top>=0
-    &&Number.isFinite(origin.viewportHeight)&&origin.viewportHeight>0){
-    // V558: the same note action remains available after a phone rotation
-    // or a 390px <-> 320px resize. Restore its *relative* on-screen height
-    // rather than sending the reader to an arbitrary edge of the notebook.
-    const rect=target.getBoundingClientRect();
-    const maxY=Math.max(12,window.innerHeight-rect.height-12);
-    const wanted=origin.top/origin.viewportHeight*window.innerHeight;
-    const desired=Math.min(maxY,Math.max(12,wanted));
-    scrolling.scrollTop+=rect.top-desired;
-    const after=target.getBoundingClientRect();
-    if(after.bottom<=0||after.top>=window.innerHeight)
-      target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-  }else target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-  // Rebase the V556 reading anchor at the final restored location; an old
-  // 390px anchor must not override a later 320px scroll or Firebase repaint.
-  if(board&&journalAtelierInlineOpenV494)
-    journalCaptureAtelierReaderAnchorV556();
-}
-// JOURNAL V507: transient source for the existing canonical date-change dialog.
-let journalTimelineMoveSourceV507=null;
-let journalTimelineMoveCommittedV507=false;
-// The original row and its viewport offset are owned by the JOURNAL reader,
-// not by a separate editor or persistence path.
-function journalRememberTimelineSourceV505(id){
-  journalRememberTaskNavigationV534('timeline',id);
-  journalTaskNoteReturnV519=null;
-  journalTimelineReturnTaskV494=id;
-  const source=[...elements.timelineView.querySelectorAll('.jv-day-item')]
-    .find(row=>row.dataset.taskId===id);
-  journalTimelineReturnDateV504=source?.closest('[data-jv-date]')?.dataset.jvDate||'';
-  journalTimelineReturnUndatedV504=Boolean(source?.closest('[data-jv-undated]'));
-  journalTimelineReturnTopV505=source?source.getBoundingClientRect().top:null;
-  const day=source?.closest('.jv-chronicle-day,[data-jv-undated]');
-  journalTimelineReturnDayV536=day?{
-    top:day.getBoundingClientRect().top,width:window.innerWidth
-  }:null;
-}
-function journalOpenTimelineDetailV494(id){
-  journalRememberTimelineSourceV505(id);
-  selectTask(id);
-  if(elements.detailPanel.classList.contains('open')){
-    elements.detailPanel.scrollTop=0;
-    const heading=elements.detailBody.querySelector('.detail-title');
-    if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
-  }
-}
-function journalOpenTimelineEditorV505(id){
-  journalRememberTimelineSourceV505(id);
-  openTaskEditorById(id);
-}
-// JOURNAL V536: one return resolver runs after either the detail panel closes
-// or a direct row double-click editor closes. No second modal/data owner.
-function journalRestoreTaskOriginV536(){
-    if(elements.detailPanel?.classList.contains('open')||elements.taskDialog?.open)return;
-    if(journalTaskNoteReturnV519){journalRestoreTaskNoteV519();return;}
-    if(!journalTimelineReturnTaskV494)return;
-    const id=journalTimelineReturnTaskV494;
-    const date=journalTimelineReturnDateV504;
-    const undated=journalTimelineReturnUndatedV504;
-    const sourceTop=journalTimelineReturnTopV505;
-    const dayAnchor=journalTimelineReturnDayV536;
-    journalTimelineReturnTaskV494='';
-    journalTimelineReturnDateV504='';
-    journalTimelineReturnUndatedV504=false;
-    journalTimelineReturnTopV505=null;
-    journalTimelineReturnDayV536=null;
-    if(!journalTaskV411()||elements.timelineView.hidden)return;
-    const original=[...elements.timelineView.querySelectorAll('.jv-day-item')]
-      .find(row=>row.dataset.taskId===id);
-    const originalDay=date?[...elements.timelineView.querySelectorAll('[data-jv-date]')]
-      .find(day=>day.dataset.jvDate===date):null;
-    const sourceDay=originalDay?.closest('.jv-chronicle-day')
-      ||(undated?elements.timelineView.querySelector('[data-jv-undated]'):null);
-    const fallback=sourceDay?.querySelector('.jv-date')
-      ||sourceDay?.querySelector('h4')
-      ||elements.timelineView.querySelector('[data-j505-date-jump]');
-    const target=original?.querySelector('[data-j494-open-task]')||original||fallback
-      ||elements.timelineView.querySelector('[data-timeline-range]');
-    // Fallback headings and date shelves are not normally focusable.
-    if(target&&!target.matches('button,select,input,a,[tabindex]'))target.tabIndex=-1;
-    target?.focus({preventScroll:true});
-    const scrolling=document.scrollingElement;
-    if(original&&scrolling&&Number.isFinite(sourceTop)
-      &&sourceTop>=0&&sourceTop<=window.innerHeight){
-      scrolling.scrollTop+=original.getBoundingClientRect().top-sourceTop;
-    }else if(!original&&sourceDay&&scrolling&&dayAnchor
-      &&dayAnchor.width===window.innerWidth
-      &&Number.isFinite(dayAnchor.top)&&dayAnchor.top>=0&&dayAnchor.top<=window.innerHeight){
-      // The task vanished. Preserve the original DAY rather than an unrelated row.
-      scrolling.scrollTop+=sourceDay.getBoundingClientRect().top-dayAnchor.top;
-    }else target?.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-}
-if(typeof MutationObserver!=='undefined'&&elements.detailPanel){
-  new MutationObserver(journalRestoreTaskOriginV536)
-    .observe(elements.detailPanel,{attributes:true,attributeFilter:['class']});
-}
-elements.taskDialog?.addEventListener('close',()=>{
-  if(!journalTaskNoteReturnV519&&!journalTimelineReturnTaskV494)return;
-  // Direct notebook editing returns to its inline note or row. The shared
-  // editor's detail preview must not cover that original reading surface.
-  if(journalTaskV411()&&journalTaskNoteReturnV519
-    &&['edit','row'].includes(journalTaskNoteReturnV519.action))closeDetail();
-  requestAnimationFrame(journalRestoreTaskOriginV536);
-});
-// Escape belongs to JOURNAL's existing folio keyboard handler (v411).
-// Detail and direct-editor close events share the same return resolver.
-
-// JOURNAL V500: share the jump into the selected paper note between the
-// actual desk cards and the recent-activity log. No editor state is duplicated.
-function journalFocusAtelierNoteV500(root,includeDesktop=false){
-  if(!includeDesktop&&!journalAtelierInlineMediaV494.matches)return;
-  const token=journalAtelierPageTokenV553;
-  const activeAtRequestV554=document.activeElement;
-  requestAnimationFrame(()=>{
-    if(token!==journalAtelierPageTokenV553||!root?.isConnected||!journalTaskV411())return;
-    // A new click/Tab/focus after opening a card outranks this queued jump.
-    const current=document.activeElement;
-    if(current&&current!==activeAtRequestV554
-      &&current!==document.body&&current!==document.documentElement
-      &&current.isConnected)return;
-    const note=root.querySelector('#j494AtelierNote');
-    if(!note||(journalAtelierInlineMediaV494.matches&&!note.classList.contains('j494-inline-note'))
-      ||(!journalAtelierInlineMediaV494.matches&&!note.classList.contains('j562-desk-open')))return;
-    const heading=note.querySelector('.j420-note-lead h4');
-    if(!heading)return;
-    if(journalAtelierInlineMediaV494.matches)
-      note.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-    else note.scrollTop=0;
-    heading.tabIndex=-1;
-    heading.focus({preventScroll:true});
-    journalCaptureAtelierReaderAnchorV556();
-  });
-}
-
-function journalAtelierCardV420(t) {
-  const due=t.dueDate?escapeHtml(t.dueDate.slice(5).replace('-','/')):'期限なし';
-  const pending=journalAtelierCanAdvanceV602(t)&&!isCompletedStatus(t.status)&&journalFirstPendingCheck(t);
-  const detailsId='journalCardInfo-'+escapeHtml(encodeURIComponent(t.id));
-  return `<article class="j420-atelier-task ${journalAtelierSelectedV420===t.id?'is-selected':''} ${isOverdue(t)?'is-overdue':''}" data-j420-task-id="${escapeHtml(t.id)}" tabindex="0" role="button" aria-controls="j494AtelierNote" aria-expanded="false" aria-describedby="${detailsId} ${detailsId}-due" aria-label="${escapeHtml(t.title)}を案件ノートで見る">
-    <span class="j420-card-dot" aria-hidden="true"></span>
-    <span class="j420-card-content"><strong>${escapeHtml(t.title)}</strong>
-      <span id="${detailsId}"><small>${escapeHtml(t.category||'未分類')} / ${escapeHtml(t.status)} · ${escapeHtml(t.assignee||'未割当')}</small>
-      ${pending?`<span class="j-card-next">次 · ${escapeHtml(pending.text)}</span>`:''}</span></span>
-    <span id="${detailsId}-due" class="j420-card-date">${isOverdue(t)?'超過 ':''}${due}</span>
-  </article>`;
-}
-
-function journalAtelierNoteV420(t){
-  if(!t)return `<div class="j420-note-empty">案件を選択すると、ここに要約と進捗が表示されます。</div>`;
-  const p=checklistProgress(t);
-  const pending=t.checklist.filter(item=>!item.done);
-  const completed=t.checklist.filter(item=>item.done);
-  const next=pending[0]?.text;
-  const rows=items=>items.map(item=>
-    `<li class="${item.done?'is-done':''}"><span aria-hidden="true">${item.done?'☑':'□'}</span>${escapeHtml(item.text)}</li>`
-  ).join('');
-  return `<div class="j420-note-card">
-    <div class="j420-note-lead"><span>案件の概要</span><h4>${escapeHtml(t.title)}</h4><small>${escapeHtml(t.category||'未分類')}　/　${escapeHtml(t.status)}　/　${escapeHtml(t.assignee||'未割当')}</small>
-      <div class="j420-note-actions"><button type="button" data-j420-note-detail>全文・コメントを開く</button><button type="button" data-j420-note-edit>編集</button></div>
-    </div>
-    <div class="j420-next-step"><span>次の一手</span><p>${escapeHtml(next||(p.total?'チェック項目はすべて完了しました。必要なら詳細を確認してください。':'詳細を開いて次の作業を確認しましょう。'))}</p>${t.dueDate?`<small>期限 ${escapeHtml(t.dueDate)}</small>`:''}</div>
-    <div class="j420-note-checks">
-      <div class="j611-note-check-header"><strong>チェック項目</strong><small>${p.done}/${p.total} 完了 · 残り${pending.length}件</small></div>
-      ${p.total?`<progress class="j611-note-progress" value="${p.done}" max="${p.total}" aria-label="チェック項目の完了状況"></progress>
-        ${pending.length?`<ul class="j611-note-pending-list">${rows(pending.slice(0,4))}</ul>`:'<p class="j611-note-all-done">チェック項目はすべて完了しています。</p>'}
-        ${pending.length>4?`<details class="j611-note-remaining-extra" data-j611-note-section="remaining"><summary data-j611-note-disclosure="remaining">残り${pending.length-4}件を表示</summary><ul>${rows(pending.slice(4))}</ul></details>`:''}
-        ${completed.length?`<details class="j611-note-completed-extra" data-j611-note-section="completed"><summary data-j611-note-disclosure="completed">完了済み${completed.length}件を表示</summary><ul>${rows(completed)}</ul></details>`:''}
-      `:'<p class="j611-note-empty">チェック項目はまだありません。</p>'}
-    </div>
-    <div class="j420-note-description"><strong>案件の要約</strong><p>${escapeHtml(t.description||'詳しい内容はまだ登録されていません。')}</p></div>
-  </div>`;
-}
-
-function bindJournalAtelierNoteActionsV420(root){
-  root.querySelector('[data-j420-note-detail]')?.addEventListener('click',event=>{
-    journalOpenTaskNoteV519(journalAtelierSelectedV420,'board','detail',event.currentTarget);
-  });
-  root.querySelector('[data-j420-note-edit]')?.addEventListener('click',event=>{
-    journalOpenTaskNoteV519(journalAtelierSelectedV420,'board','edit',event.currentTarget,true);
-  });
-}
-
-// JOURNAL V516: keep the tapped index control at its original reading
-// position when rebuilding the desk after changing a view or category.
-let journalAtelierRefreshTokenV516=0;
-// V551: a later user action must outrank a queued desk/search focus restore.
-let journalAtelierSearchFocusTokenV551=0;
-function journalRefreshAtelierControlV516(tasks,source,locate){
-  const top=source.getBoundingClientRect().top;
-  const visible=top>=0&&top<=window.innerHeight;
-  const token=++journalAtelierRefreshTokenV516;
-  journalAtelierReturnAnchorV516=null;
-  journalAtelierV420(tasks);
-  requestAnimationFrame(()=>{
-    if(token!==journalAtelierRefreshTokenV516||!journalTaskV411()||elements.boardView.hidden)return;
-    const target=locate();
-    if(!target)return;
-    const current=document.activeElement;
-    if(current&&current!==document.body&&current!==document.documentElement
-      &&current.isConnected&&current!==target)return;
-    target.focus({preventScroll:true});
-    if(visible&&document.scrollingElement){
-      document.scrollingElement.scrollTop+=target.getBoundingClientRect().top-top;
-    }else target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-  });
-}
-// JOURNAL V530: one transient reading/focus descriptor serves both the desk
-// and the task index; explicit filter/navigation actions keep V515/V516 owners.
-let journalTaskSyncTokenV530 = 0;
-const journalTaskSyncAttrsV530 = {
-  board:['data-j420-task-id','data-j420-search','data-j420-view',
-    'data-j565-atelier-sort','data-j565-island-toggle','data-j565-reserved-open',
-    'data-j420-category','data-j420-reset-view','data-j502-toggle-index',
-    'data-j420-log-task','data-j420-layout','data-j420-new-task',
-    'data-j520-empty-reset','data-j520-empty-new','data-j420-note-detail',
-    'data-j420-note-edit','data-j494-atelier-back','data-j553-case-step',
-    'data-j603-case-jump','data-j611-note-disclosure'],
-  list:['data-j425-row','data-j425-query','data-j425-sort','data-j565-reserved-open',
-    'data-j430-facet','data-j425-due','data-j425-preset',
-    'data-j425-task-layout','data-j425-new-task','data-j447-toggle-filters',
-    'data-j425-reset','data-j518-empty-reset','data-bulk-id','data-bulk-all',
-    'data-bulk-action','data-bulk-apply','data-j425-preview-detail',
-    'data-j425-preview-edit','data-j540-case-step','data-j491-task-return']
-};
-function journalTaskSyncDescriptorV530(root,layout,node){
-  if(!node)return null;
-  for(const name of journalTaskSyncAttrsV530[layout]){
-    if(!node.hasAttribute(name))continue;
-    const value=node.getAttribute(name);
-    const extra=name==='data-j430-facet'?node.getAttribute('data-j430-value'):null;
-    const candidates=[...root.querySelectorAll('['+name+']')]
-      .filter(el=>el.getAttribute(name)===value
-        &&(extra===null||el.getAttribute('data-j430-value')===extra));
-    return {kind:'attr',name,value,extra,index:candidates.indexOf(node)};
-  }
-  const owner=node.closest(layout==='board'?'[data-j420-task-id]':'[data-j425-row]');
-  if(owner)return journalTaskSyncDescriptorV530(root,layout,owner);
-  if(layout==='board'&&node.closest('#j494AtelierNote'))
-    return {kind:'fixed',selector:node.matches('h4')?'#j494AtelierNote h4':'#j494AtelierNote'};
-  if(layout==='list'&&node.closest('.j425-task-preview'))
-    return {kind:'fixed',selector:node.matches('h3')?'.j425-task-preview h3':'.j425-task-preview'};
-  const fallback=layout==='board'
-    ?['.j420-atelier-tools','.j420-atelier-index','.j520-atelier-empty']
-    :['.j425-workbench-toolbar','.j425-index-rail','.j518-index-empty'];
-  const selector=fallback.find(sel=>node.matches(sel));
-  return selector?{kind:'fixed',selector}:null;
-}
-function journalTaskSyncLocateV530(root,descriptor){
-  if(!descriptor)return null;
-  if(descriptor.kind==='fixed')return root.querySelector(descriptor.selector);
-  const matches=[...root.querySelectorAll('['+descriptor.name+']')]
-    .filter(el=>el.getAttribute(descriptor.name)===descriptor.value
-      &&(descriptor.extra===null||el.getAttribute('data-j430-value')===descriptor.extra));
-  return matches[descriptor.index]||null;
-}
-function journalCaptureTaskPageSyncAnchorV530(layout){
-  const token=++journalTaskSyncTokenV530;
-  const root=layout==='board'?elements.boardView:elements.listView;
-  if(!journalSubscribedRenderV528||!journalTaskV411()
-    ||state.layout!=='tasks'||state.taskLayout!==layout||root.hidden
-    ||elements.taskDialog?.open||elements.timelineMoveDialog?.open
-    ||elements.detailPanel?.classList.contains('open'))return null;
-  const active=root.contains(document.activeElement)?document.activeElement:null;
-  // V549: a remote repaint can arrive before V515's pending filter-focus
-  // frame. If the user has focused a DIFFERENT control in the meantime,
-  // invalidate the old request and let this subscription restore the latest.
-  if(layout==='list'&&active&&journalIndexPendingFocusV549
-    &&active!==journalIndexPendingFocusV549.findNextControl()){
-    ++journalIndexRefreshTokenV515;
-    journalIndexPendingFocusV549=null;
-  }
-  const focus=journalTaskSyncDescriptorV530(root,layout,active);
-  const visible=el=>{
-    const rect=el.getBoundingClientRect();
-    return rect.width>0&&rect.height>0&&rect.bottom>8&&rect.top<window.innerHeight-8;
-  };
-  const candidates=layout==='board'
-    ?'[data-j420-task-id],#j494AtelierNote,.j420-atelier-tools,.j420-atelier-index'
-    :'[data-j425-row],.j425-task-preview,.j425-workbench-toolbar,.j425-index-rail';
-  const anchorNode=active&&focus&&visible(active)?active:
-    [...root.querySelectorAll(candidates)].find(visible);
-  const search=active?.matches('[data-j420-search],[data-j425-query]')?{
-    value:active.value,start:active.selectionStart,end:active.selectionEnd,
-    direction:active.selectionDirection
-  }:null;
-  // V532: remember the previous order only during remote repaint. IDs remain
-  // canonical; deleted items resolve to the following row, then preceding row.
-  const rowAttr=layout==='board'?'data-j420-task-id':'data-j425-row';
-  const rows=[...root.querySelectorAll('['+rowAttr+']')];
-  const order=rows.map(el=>el.getAttribute(rowAttr));
-  const selected=layout==='board'?journalAtelierSelectedV420:journalIndexStateV425.selected;
-  // V546: the phone's inline reader is a viewing choice. Keep it alive when
-  // a remote update removes its selected row but leaves another visible case.
-  const inlineReader=layout==='list'&&journalInlineDetailMediaV491.matches
-    &&journalTaskInlineSelectedV491===selected
-    &&Boolean(root.querySelector('.j425-task-preview.j491-inline-detail'));
-  // V552: preserve an explicitly opened phone desk note only for remote
-  // snapshots. Local view/search changes still close it as before.
-  const atelierInlineReaderV552=layout==='board'&&journalAtelierInlineMediaV494.matches
-    &&journalAtelierInlineOpenV494
-    &&Boolean(root.querySelector('#j494AtelierNote.j494-inline-note'));
-  const selectedRow=inlineReader?rows.find(el=>el.getAttribute(rowAttr)===selected):null;
-  // V556: the reading section is a better remote-repaint anchor than an
-  // offscreen focused heading when the note contains several screens of text.
-  const readerAnchorV556=layout==='board'&&atelierInlineReaderV552
-    &&journalAtelierReaderAnchorV556?.id===selected
-    &&journalAtelierReaderAnchorV556.width===window.innerWidth
-    ?{...journalAtelierReaderAnchorV556}:null;
-  // A subscribed repaint must not collapse an expanded reading section.
-  // This is a transient view snapshot, never part of the shared task record.
-  const openNoteSectionsV611=layout==='board'
-    ?[...root.querySelectorAll('#j494AtelierNote details[data-j611-note-section][open]')]
-      .map(node=>node.dataset.j611NoteSection)
-    :[];
-  return {token,layout,focus,anchor:journalTaskSyncDescriptorV530(root,layout,anchorNode),
-    top:anchorNode?.getBoundingClientRect().top??null,width:window.innerWidth,search,
-    order,selected,inlineReader,rowTop:selectedRow?.getBoundingClientRect().top??null,
-    atelierInlineReaderV552,readerAnchorV556,openNoteSectionsV611,
-    focusWasVisibleV556:Boolean(active&&visible(active))};
-}
-function journalNearestSurvivingTaskV532(snapshot,available){
-  const existing=new Set(available);
-  if(existing.has(snapshot.selected))return snapshot.selected;
-  const index=snapshot.order.indexOf(snapshot.selected);
-  if(index<0)return available[0]||'';
-  for(let i=index+1;i<snapshot.order.length;i++)
-    if(existing.has(snapshot.order[i]))return snapshot.order[i];
-  for(let i=index-1;i>=0;i--)
-    if(existing.has(snapshot.order[i]))return snapshot.order[i];
-  return available[0]||'';
-}
-function journalRestoreTaskPageSyncAnchorV530(snapshot){
-  if(!snapshot)return;
-  requestAnimationFrame(()=>{
-    if(snapshot.token!==journalTaskSyncTokenV530||!journalTaskV411()
-      ||state.layout!=='tasks'||state.taskLayout!==snapshot.layout)return;
-    const root=snapshot.layout==='board'?elements.boardView:elements.listView;
-    if(root.hidden)return;
-    if(snapshot.layout==='board'&&snapshot.selected===journalAtelierSelectedV420){
-      for(const section of snapshot.openNoteSectionsV611||[]){
-        const disclosure=root.querySelector(
-          '#j494AtelierNote details[data-j611-note-section="'+section+'"]');
-        if(disclosure)disclosure.open=true;
-      }
-    }
-    // If a different control gained focus after the snapshot, leave it alone.
-    const current=document.activeElement;
-    if(current&&current!==document.body&&current!==document.documentElement
-      &&current.isConnected)return;
-    const rowAttr=snapshot.layout==='board'?'data-j420-task-id':'data-j425-row';
-    // If the last matching case disappears while the phone reader is open,
-    // bring its existing empty-state recovery action into the same viewport.
-    const emptyReaderV546=snapshot.layout==='list'&&snapshot.inlineReader
-      &&!root.querySelector('[data-j425-row]');
-    const emptyTargetV546=emptyReaderV546
-      ?root.querySelector('[data-j518-empty-reset]')||root.querySelector('.j518-index-empty')
-      :null;
-    // V552: when the last desk case disappears, the open phone note is
-    // hidden. Move to its existing reset/create action instead of a hidden h4.
-    const emptyAtelierV552=snapshot.layout==='board'&&snapshot.atelierInlineReaderV552
-      &&!root.querySelector('[data-j420-task-id]');
-    const emptyTargetV552=emptyAtelierV552
-      ?root.querySelector('[data-j520-empty-reset],[data-j520-empty-new]')
-        ||root.querySelector('.j520-atelier-empty')
-      :null;
-    const selectedNode=[...root.querySelectorAll('['+rowAttr+']')]
-      .find(el=>el.getAttribute(rowAttr)===snapshot.selected);
-    const anchor=emptyTargetV546||emptyTargetV552||journalTaskSyncLocateV530(root,snapshot.anchor)
-      ||(snapshot.anchor?.name===rowAttr&&!selectedNode
-        ?root.querySelector('['+rowAttr+'].is-selected'):null);
-    if(anchor&&document.scrollingElement&&Number.isFinite(snapshot.top)
-      &&snapshot.width===window.innerWidth)
-      document.scrollingElement.scrollTop+=anchor.getBoundingClientRect().top-snapshot.top;
-    else if(anchor)anchor.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    // V556: when the same long phone note survives sync, keep the visible
-    // section at its prior reading coordinate even if earlier text reflows.
-    const savedReadingV556=snapshot.readerAnchorV556;
-    if(savedReadingV556&&savedReadingV556.id===journalAtelierSelectedV420
-      &&savedReadingV556.width===window.innerWidth&&document.scrollingElement){
-      const section=root.querySelector('#j494AtelierNote.j494-inline-note '+savedReadingV556.selector);
-      if(section){
-        document.scrollingElement.scrollTop+=section.getBoundingClientRect().top-savedReadingV556.top;
-      }
-    }
-    let target=emptyTargetV546||emptyTargetV552||journalTaskSyncLocateV530(root,snapshot.focus);
-    // V605: an open note can shrink from seven cases to six. The direct
-    // picker is then hidden; never restore focus to that inaccessible control.
-    if(target?.matches('[data-j603-case-jump]')&&!target.getClientRects().length){
-      target=root.querySelector('#j494AtelierNote.j494-inline-note .j420-note-lead h4')
-        ||root.querySelector('[data-j553-case-step="1"]:not(:disabled)')
-        ||root.querySelector('[data-j420-search]');
-    }
-    if(target?.matches('[data-j540-case-step]')&&target.disabled){
-      // A subscription may leave the reader at the first/last visible case.
-      // Never put keyboard focus on a now-disabled navigation button.
-      const opposite=String(-Number(target.dataset.j540CaseStep));
-      target=root.querySelector('[data-j540-case-step="'+opposite+'"]:not(:disabled)')
-        ||root.querySelector('.j425-task-preview h3')
-        ||root.querySelector('[data-j425-query]');
-    }
-    if(target?.matches('[data-j553-case-step]')&&target.disabled){
-      // V553: a remote update can move the reader to the first/last case.
-      // The old page direction must not receive focus while disabled.
-      const opposite=String(-Number(target.dataset.j553CaseStep));
-      target=root.querySelector('[data-j553-case-step="'+opposite+'"]:not(:disabled)')
-        ||root.querySelector('#j494AtelierNote.j494-inline-note .j420-note-lead h4')
-        ||root.querySelector('[data-j420-search]');
-    }
-    if(!target&&snapshot.focus){
-      // A deleted or filtered-out row must not send keyboard focus to a
-      // stale note or the first unrelated record.
-      target=snapshot.focus.name===rowAttr
-        ?root.querySelector('['+rowAttr+'].is-selected')
-        :null;
-      target ||=journalTaskSyncLocateV530(root,snapshot.anchor)
-        ||root.querySelector(snapshot.layout==='board'?'[data-j420-search]':'[data-j425-query]');
-    }
-    if(!target)return;
-    if(!target.matches('button,input,select,a,summary,[tabindex]'))target.tabIndex=-1;
-    target.focus({preventScroll:true});
-    if(snapshot.search&&target.matches('[data-j420-search],[data-j425-query]')){
-      if(target.value!==snapshot.search.value)target.value=snapshot.search.value;
-      try{target.setSelectionRange(snapshot.search.start,snapshot.search.end,
-        snapshot.search.direction)}catch{}
-    }
-    const rect=target.getBoundingClientRect();
-    // An offscreen heading remains the keyboard focus but must not yank a
-    // person reading halfway down a long note back to the beginning.
-    const readingOffscreenV556=snapshot.layout==='board'
-      &&snapshot.atelierInlineReaderV552&&!snapshot.focusWasVisibleV556
-      &&Boolean(target.closest('#j494AtelierNote'));
-    if((rect.top<0||rect.bottom>window.innerHeight)&&!readingOffscreenV556)
-      target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    if(snapshot.layout==='board'&&journalAtelierInlineOpenV494)
-      journalCaptureAtelierReaderAnchorV556();
-  });
-}
-// Collapse state is presentation-only and resets when the room/user changes.
-const journalAtelierCollapsedGroupsV565=new Set();
-let journalAtelierGroupOwnerV565='';
-// V567: one canonical shelf toggle serves both the user and explicit case
-// navigation. A folded shelf keeps its preference until its task is opened.
-function journalSetAtelierShelfExpandedV567(island,expanded){
-  const items=island?.querySelector('.j420-island-items');
-  const button=island?.querySelector('[data-j565-island-toggle]');
-  if(!items||!button)return false;
-  items.hidden=!expanded;
-  island.dataset.j565Expanded=String(expanded);
-  button.setAttribute('aria-expanded',String(expanded));
-  button.setAttribute('aria-label',
-    island.getAttribute('aria-label')+(expanded?'を折りたたむ':'を展開する'));
-  const key=island.dataset.j565Island;
-  if(expanded)journalAtelierCollapsedGroupsV565.delete(key);
-  else journalAtelierCollapsedGroupsV565.add(key);
-  return true;
-}
-function journalRevealAtelierTaskV567(root,id){
-  if(!root||!id)return null;
-  const card=[...root.querySelectorAll('[data-j420-task-id]')]
-    .find(el=>el.dataset.j420TaskId===id);
-  const island=card?.closest('[data-j565-island]');
-  if(island?.querySelector('.j420-island-items')?.hidden)
-    journalSetAtelierShelfExpandedV567(island,true);
-  return card;
-}
-function journalAtelierV420(tasks){
-  const groupOwnerV565=ROOM_ID+'|'+getCurrentUser();
-  if(groupOwnerV565!==journalAtelierGroupOwnerV565){
-    journalAtelierCollapsedGroupsV565.clear();
-    journalAtelierGroupOwnerV565=groupOwnerV565;
-  }
-  // A new local or subscribed render supersedes all older note-page focus work.
-  ++journalAtelierPageTokenV553;
-  const syncAnchorV530=journalCaptureTaskPageSyncAnchorV530('board');
-  const formerNoteV562=elements.boardView.querySelector('#j494AtelierNote.j562-desk-open');
-  const readerScrollV562=formerNoteV562?.scrollTop||0;
-  const readerTaskV562=journalAtelierSelectedV420;
-  const waitingRe=/確認待|回答待|承認待|レビュー待|検収待/;
-  const supplyRe=/材料待|準備待|部品待|資料待|納品待|手配待/;
-  const requestRe=/依頼中|対応待|外部依頼/;
-  const now=new Date(todayISO()+'T00:00:00').getTime();
-  const week=t=>t.dueDate&&!isOverdue(t)&&new Date(t.dueDate+'T00:00:00').getTime()-now<=7*86400000;
-  const viewFns={
-    all:t=>true,
-    focus:t=>journalAtelierCanAdvanceV602(t)
-      &&(isDueToday(t)||isOverdue(t)||t.pinned||['高','緊急'].includes(t.priority)),
-    waiting:t=>waitingRe.test(t.status),
-    material:t=>supplyRe.test(t.status),
-    request:t=>requestRe.test(t.status),
-    finishing:t=>{const p=checklistProgress(t);return p.total>0&&p.done>0&&p.done<p.total&&p.percent>=70},
-  };
-  const views=[
-    {id:'all',label:'すべての案件'},
-    {id:'focus',label:'今日触る'},
-    {id:'waiting',label:'確認待ち'},
-    {id:'material',label:'材料待ち'},
-    {id:'request',label:'依頼中'},
-    {id:'finishing',label:'完了間近'},
-  ];
-  if(!viewFns[journalAtelierViewV420])journalAtelierViewV420='all';
-  const viewTasks=tasks.filter(t=>viewFns[journalAtelierViewV420](t)&&(!journalAtelierCategoryV420||t.category===journalAtelierCategoryV420));
-  const used=new Set();
-  const collect=predicate=>viewTasks.filter(t=>!used.has(t.id)&&predicate(t)&&!!used.add(t.id));
-  const groups=[
-    {id:'focus',roman:'Ⅰ',title:'今すぐ進める',items:collect(t=>journalAtelierCanAdvanceV602(t)
-      &&(isDueToday(t)||isOverdue(t)||t.pinned||['高','緊急'].includes(t.priority)))},
-    {id:'waiting',roman:'Ⅱ',title:'確認待ち',items:collect(t=>waitingRe.test(t.status)||requestRe.test(t.status))},
-    {id:'materials',roman:'Ⅲ',title:'材料待ち',items:collect(t=>supplyRe.test(t.status))},
-    {id:'week',roman:'Ⅳ',title:'今週の締切',items:collect(week)},
-    {id:'other',roman:'Ⅴ',title:'その他の案件',items:collect(()=>true)},
-  ];
-  // JOURNAL V520: leave the decorative four-shelf layout on an unfiltered
-  // desktop desk, but never reserve empty shelves on phones or filtered views.
-  const compactGroups=journalAtelierViewV420!=='all'
-    ||Boolean(journalAtelierCategoryV420)||Boolean(elements.searchInput.value.trim());
-  const displayGroups=groups.filter(g=>g.id!=='other'||g.items.length)
-    .filter(g=>g.items.length||(!compactGroups&&viewTasks.length>0));
-  const activeFilterCountV520=Number(journalAtelierViewV420!=='all')
-    +Number(Boolean(journalAtelierCategoryV420))
-    +Number(Boolean(elements.searchInput.value.trim()));
-  const categories=[...new Set([...(state.categories||[]),...tasks.map(t=>t.category)].filter(Boolean))];
-  const counts=views.map(v=>({ ...v,count:tasks.filter(viewFns[v.id]).length }));
-  const dueSoon=tasks.filter(t=>t.dueDate&&week(t)).length;
-  const activities=[...tasks].filter(t=>Number(t.updatedAt)>0).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,6);
-  const briefingCandidatesV591=groups.flatMap(group=>group.items).filter(task=>!isCompletedStatus(task.status));
-  const briefingTaskV591=briefingCandidatesV591.find(journalAtelierCanAdvanceV602)
-    ||briefingCandidatesV591[0]||null;
-  const briefingCueV591=briefingTaskV591?journalWorkCueV591(briefingTaskV591):null;
-  const briefingNextV591=briefingTaskV591?journalWorkNextV591(briefingTaskV591):null;
-  if(!viewTasks.some(t=>t.id===journalAtelierSelectedV420)){
-    const returnAnchorV538=journalTaskNoteReturnV519?.layout==='board'
-      &&journalTaskNoteReturnV519.id===journalAtelierSelectedV420
-      ?journalTaskNoteReturnV519:null;
-    journalAtelierSelectedV420=syncAnchorV530
-      ?journalNearestSurvivingTaskV532(syncAnchorV530,viewTasks.map(t=>t.id))
-      :returnAnchorV538
-        ?journalNearestSurvivingTaskV532(returnAnchorV538,viewTasks.map(t=>t.id))
-        :viewTasks[0]?.id||'';
-    // V605: a local edit can move a case out of its active index.
-    // Continue the same notebook on the nearest surviving case, just as
-    // subscribed updates and the list reader already do.
-    const continueNoteV605=Boolean(returnAnchorV538?.atelierReader&&journalAtelierSelectedV420);
-    journalAtelierDeskNoteOpenV562=continueNoteV605&&!journalAtelierInlineMediaV494.matches;
-    journalAtelierInlineOpenV494=Boolean(syncAnchorV530?.atelierInlineReaderV552
-      &&journalAtelierSelectedV420)
-      ||Boolean(continueNoteV605&&journalAtelierInlineMediaV494.matches);
-    journalAtelierReturnAnchorV516=null;
-  }
-  const chosen=viewTasks.find(t=>t.id===journalAtelierSelectedV420);
-  const renderGroup=g=>{
-    const expanded=!journalAtelierCollapsedGroupsV565.has(g.id);
-    return `<section class="j420-island j420-island-${g.id} ${g.items.length?'':'j520-empty-island'}"
-      aria-label="${g.title}" data-j565-island="${g.id}" data-j565-expanded="${expanded}">
-      <header><span class="j420-island-roman">${g.roman}</span>
-        <button type="button" class="j565-island-toggle" data-j565-island-toggle="${g.id}"
-          aria-expanded="${expanded}" aria-controls="j565IslandItems-${g.id}"
-          aria-label="${escapeHtml(g.title)}を${expanded?'折りたたむ':'展開する'}">
-          <span class="j565-island-title">${g.title}</span>
-          <small>${g.items.length} 件</small><span class="j565-island-chevron" aria-hidden="true">⌄</span>
-        </button><svg class="j425-island-pin" aria-hidden="true"><use href="./assets/journal-fasteners-v425.svg#pin"></use></svg>
-      </header>
-      <div class="j420-island-items" id="j565IslandItems-${g.id}" ${expanded?'':'hidden'}>
-        ${g.items.map(journalAtelierCardV420).join('')||'<p class="j420-island-empty">この棚の案件はありません</p>'}
-      </div>
-    </section>`;
-  };
-  elements.boardView.innerHTML=`<div class="j420-atelier">
-    <header class="j420-atelier-hero">
-      <div><span class="j420-eyebrow">03 / TASK ATELIER</span><h2>案件アトリエ</h2></div>
-      <div class="j420-atelier-stats"><span><small>表示中</small><strong>${viewTasks.length}<em>件</em></strong></span><span><small>今日動かす</small><strong>${counts[1].count}<em>件</em></strong></span><span><small>確認待ち</small><strong>${counts[2].count}<em>件</em></strong></span><span class="j420-late"><small>今週の期限</small><strong>${dueSoon}<em>件</em></strong></span></div>
-    </header>
-    <div class="j420-atelier-workbench">
-      <aside class="j420-atelier-index" aria-label="案件索引" data-j502-index-open="${journalIndexExpandedV502}">
-        <span class="j420-ribbon" aria-hidden="true"></span>
-        <button type="button" class="j502-index-toggle" data-j502-toggle-index aria-expanded="${journalIndexExpandedV502}" aria-controls="j502IndexContents"><span>案件索引・絞り込み${activeFilterCountV520?'<small class="j520-index-filter-count">'+activeFilterCountV520+'条件適用中</small>':''}</span><span class="j502-index-state">${journalIndexExpandedV502?'閉じる':'開く'}</span></button>
-        <div class="j502-index-contents" id="j502IndexContents">
-        <h3>案件索引</h3><small>VIEW & CATEGORY</small>
-        <h4>作業のしおり</h4>
-        <nav aria-label="作業のしおり">${counts.map((v,i)=>`<button type="button" data-j420-view="${v.id}" aria-pressed="${journalAtelierViewV420===v.id}"><span class="j420-index-num">${String(i+1).padStart(2,'0')}</span>${v.label}<strong>${v.count}</strong></button>`).join('')}</nav>
-        <h4>案件カテゴリ</h4>
-        <nav class="j420-atelier-categories" aria-label="案件カテゴリ">
-          <button type="button" data-j420-category="" aria-pressed="${!journalAtelierCategoryV420}">すべての分類</button>
-          ${categories.map((c,i)=>`<button type="button" data-j420-category="${escapeHtml(c)}" aria-pressed="${journalAtelierCategoryV420===c}"><span class="j420-index-num">${String(i+1).padStart(2,'0')}</span>${escapeHtml(c)}<strong>${tasks.filter(t=>t.category===c).length}</strong></button>`).join('')}
-        </nav>
-        <label class="j565-atelier-sort">表示順<select data-j565-atelier-sort>
-          ${[['smart','おすすめ順'],['due','期限が近い順'],['updated','更新日時（新しい順）'],['priority','優先度順']].map(([k,v])=>`<option value="${k}" ${elements.sortSelect.value===k?'selected':''}>${v}</option>`).join('')}
-        </select></label>
-        <button type="button" class="j420-index-reset" data-j420-reset-view>索引をリセット</button>
-        </div>
-      </aside>
-      <section class="j420-atelier-desk" aria-label="案件の作業机">
-        <div class="j420-atelier-tools"><span class="j420-desk-flourish" aria-hidden="true">✦</span>
-          <button type="button" class="j420-create-task" data-j420-new-task${!viewTasks.length&&!activeFilterCountV520?' data-j520-empty-new':''}>＋ 新しいタスク</button>
-          <label class="j420-atelier-search"><span aria-hidden="true">⌕</span><input type="search" data-j420-search value="${escapeHtml(elements.searchInput.value)}" placeholder="案件・タスクを検索" aria-label="案件を検索"></label>
-          <button type="button" data-j420-reset-view>絞り込み解除</button>
-          <div class="j420-atelier-switch" role="group" aria-label="タスク表示形式">
-            <button type="button" aria-pressed="true" title="アトリエ">机上</button>
-            <button type="button" data-j420-layout="list" title="索引一覧">一覧</button>
-            <button type="button" data-j420-layout="timeline" title="日付日誌">日誌</button>
-            <button type="button" data-j420-layout="dashboard" title="集計ダッシュボード">集計</button>
-          </div>
-          ${journalReservedTaskShortcutV565()}
-        </div>
-        ${briefingTaskV591?`<section class="j591-atelier-brief" aria-label="次に進める案件">
-          <div class="j591-atelier-brief-top"><span>今日の先頭ページ</span><em class="j591-urgency j591-urgency-${briefingCueV591.kind}">${escapeHtml(briefingCueV591.label)}</em></div>
-          <div class="j591-atelier-brief-main"><div><h3>${escapeHtml(briefingTaskV591.title)}</h3><p>担当 ${escapeHtml(briefingTaskV591.assignee||'未割当')}　/　期限 ${escapeHtml(briefingTaskV591.dueDate||'なし')}</p></div>
-            <button type="button" data-j420-log-task="${escapeHtml(briefingTaskV591.id)}">案件ノートを開く <span aria-hidden="true">→</span></button>
-          </div>
-          <div class="j591-atelier-brief-next"><strong>${escapeHtml(briefingNextV591.label)}</strong><p>${escapeHtml(briefingNextV591.text)}</p></div>
-        </section>`:''}
-        <div class="j420-island-grid">${displayGroups.map(renderGroup).join('')||`<div class="j420-atelier-empty j520-atelier-empty" role="status">
-          <strong>${syncAnchorV530?.atelierInlineReaderV552
-            ?'閲覧中の案件が同期更新で表示対象から外れました'
-            :activeFilterCountV520?'条件に合う案件がありません':'登録された案件はありません'}</strong>
-          <p>${activeFilterCountV520?'表示条件を解除すると、他の案件を確認できます。':'新しいタスクを作成すると、机上に表示されます。'}</p>
-          ${activeFilterCountV520?'<button type="button" data-j520-empty-reset>条件を解除して案件を表示</button>':''}
-        </div>`}</div>
-        <div class="j420-stationery j420-atelier-stationery" aria-hidden="true"><img class="j441-atelier-cards" src="./assets/journal-atelier-cards-v441.svg" alt="" decoding="async"><span class="j420-stamp">JOURNAL / TASK ATELIER</span></div>
-      </section>
-      <aside class="j420-atelier-log" aria-label="進行ログ">
-        <span class="j420-clip-top" aria-hidden="true"></span><h3>進行ログ</h3><small>RECENT ACTIVITY</small>
-        <div class="j420-log-entries">${activities.map(t=>`<button type="button" data-j420-log-task="${escapeHtml(t.id)}"><time>${escapeHtml(formatDateTime(t.updatedAt))}</time><span><strong>${escapeHtml(t.title)}</strong><small>${escapeHtml(t.lastChange?.label||'更新')} / ${escapeHtml(t.status)}</small></span></button>`).join('')||'<p>最近更新された案件はありません。</p>'}</div>
-        <button type="button" class="j420-log-all" data-j420-layout="timeline">日付日誌を開く →</button>
-      </aside>
-    </div>
-    <section class="j420-project-note" id="j494AtelierNote" aria-label="選択中の案件ノート" hidden>
-      <div class="j420-note-binding" aria-hidden="true"></div>
-      <header><span aria-hidden="true">▣</span><strong>案件ノート</strong><small>PROJECT NOTE</small><button type="button" class="j494-atelier-back" data-j494-atelier-back>← 机上へ戻る</button><button type="button" class="j562-desk-note-close" data-j562-close-desk aria-label="案件ノートを閉じる">閉じる ×</button></header>
-      <div class="j553-atelier-pager" role="group" aria-label="案件ノートの前後移動" hidden>
-        <button type="button" data-j553-case-step="-1">前の案件</button>
-        <span data-j553-case-position aria-live="polite"></span>
-        <button type="button" data-j553-case-step="1">次の案件</button>
-        <label class="j603-case-jump" hidden><span>案件を直接選ぶ</span><select data-j603-case-jump aria-label="案件ノートから開く案件を選択"></select></label>
-      </div>
-      ${journalAtelierNoteV420(chosen)}
-      <svg class="j425-note-pin" aria-hidden="true"><use href="./assets/journal-fasteners-v425.svg#clip"></use></svg>
-    </section>
-  </div>`;
-  const root=elements.boardView;
-  // Preserve an already-open reader when a subscribed update regroups its case.
-  // A normally folded, closed shelf remains folded across ordinary renders.
-  if(journalAtelierInlineOpenV494||journalAtelierDeskNoteOpenV562)
-    journalRevealAtelierTaskV567(root,journalAtelierSelectedV420);
-  root.querySelectorAll('[data-j420-task-id]').forEach(card=>{
-    const select=()=>{
-      // Mobile paging can deliberately select a card from a folded next shelf.
-      journalRevealAtelierTaskV567(root,card.dataset.j420TaskId);
-      ++journalAtelierPageTokenV553;
-      journalAtelierReaderAnchorV556=null;
-      journalAtelierSelectedV420=card.dataset.j420TaskId;
-      journalRememberTaskNavigationV534('board',journalAtelierSelectedV420);
-      journalAtelierReturnAnchorV516=journalAtelierInlineMediaV494.matches
-        ?{id:journalAtelierSelectedV420,top:card.getBoundingClientRect().top,width:window.innerWidth}:null;
-      journalAtelierInlineOpenV494=journalAtelierInlineMediaV494.matches;
-      journalAtelierDeskNoteOpenV562=true;
-      root.querySelectorAll('[data-j420-task-id]').forEach(el=>
-        el.classList.toggle('is-selected',el.dataset.j420TaskId===journalAtelierSelectedV420));
-      const chosenTask=viewTasks.find(t=>t.id===journalAtelierSelectedV420);
-      const currentNote=root.querySelector('.j420-note-card,.j420-note-empty');
-      if(currentNote)currentNote.outerHTML=journalAtelierNoteV420(chosenTask);
-      bindJournalAtelierNoteActionsV420(root);
-      journalPositionAtelierNoteV494(root);
-      if(!journalAtelierPagingV554)journalFocusAtelierNoteV500(root,true);
-    };
-    card.addEventListener('click',select);
-    card.addEventListener('dblclick',e=>{e.preventDefault();journalOpenTaskNoteV519(card.dataset.j420TaskId,'board','row',card,true)});
-    card.addEventListener('keydown',e=>{if(e.target!==card)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();select()}});
-  });
-  root.querySelectorAll('[data-j420-log-task]').forEach(btn=>btn.addEventListener('click',()=>{
-    const task=tasks.find(t=>t.id===btn.dataset.j420LogTask);
-    if(!task)return;
-    // The recent log is available even while a view/category hides this task.
-    // Clear only the incompatible filters, so the requested record is never
-    // silently replaced by the first record in the narrowed view.
-    if(!viewFns[journalAtelierViewV420]?.(task))journalAtelierViewV420='all';
-    if(journalAtelierCategoryV420&&task.category!==journalAtelierCategoryV420)journalAtelierCategoryV420='';
-    journalAtelierSelectedV420=task.id;
-    journalRememberTaskNavigationV534('board',task.id);
-    journalAtelierReturnAnchorV516=null;
-    journalAtelierInlineOpenV494=journalAtelierInlineMediaV494.matches;
-    journalAtelierDeskNoteOpenV562=true;
-    journalAtelierV420(tasks);
-    journalFocusAtelierNoteV500(elements.boardView,true);
-  }));
-  root.querySelector('[data-j502-toggle-index]')?.addEventListener('click',event=>{
-    journalIndexExpandedV502=!journalIndexExpandedV502;
-    const toggle=event.currentTarget;
-    toggle.setAttribute('aria-expanded',String(journalIndexExpandedV502));
-    toggle.closest('.j420-atelier-index').dataset.j502IndexOpen=String(journalIndexExpandedV502);
-    toggle.querySelector('.j502-index-state').textContent=journalIndexExpandedV502?'閉じる':'開く';
-  });
-  root.querySelector('[data-j420-new-task]')?.addEventListener('click',()=>openTaskDialog());
-  root.querySelectorAll('[data-j420-view]').forEach(btn=>btn.addEventListener('click',()=>{
-    const value=btn.dataset.j420View;
-    journalAtelierViewV420=value;
-    journalRefreshAtelierControlV516(tasks,btn,()=>[...elements.boardView.querySelectorAll('[data-j420-view]')].find(el=>el.dataset.j420View===value));
-  }));
-  root.querySelectorAll('[data-j420-category]').forEach(btn=>btn.addEventListener('click',()=>{
-    const value=btn.dataset.j420Category;
-    journalAtelierCategoryV420=value;
-    journalRefreshAtelierControlV516(tasks,btn,()=>[...elements.boardView.querySelectorAll('[data-j420-category]')].find(el=>el.dataset.j420Category===value));
-  }));
-  root.querySelector('[data-j565-atelier-sort]')?.addEventListener('change',event=>{
-    elements.sortSelect.value=event.currentTarget.value;
-    journalRefreshAtelierControlV516(getFilteredTasks(),event.currentTarget,
-      ()=>elements.boardView.querySelector('[data-j565-atelier-sort]'));
-  });
-  root.querySelectorAll('[data-j565-island-toggle]').forEach(button=>button.addEventListener('click',()=>{
-    const island=button.closest('[data-j565-island]');
-    const items=island?.querySelector('.j420-island-items');
-    if(!items)return;
-    const expanded=items.hidden;
-    const top=button.getBoundingClientRect().top;
-    if(!journalSetAtelierShelfExpandedV567(island,expanded))return;
-    if(!expanded){
-      // A hidden origin cannot own a visible desktop or mobile note.
-      const containsSelected=[...island.querySelectorAll('[data-j420-task-id]')]
-        .some(card=>card.dataset.j420TaskId===journalAtelierSelectedV420);
-      if(containsSelected){
-        journalAtelierInlineOpenV494=false;
-        journalAtelierDeskNoteOpenV562=false;
-        journalPositionAtelierNoteV494(root);
-      }
-    }
-    // Keep the clicked shelf heading stationary when the notebook unmounts
-    // or another tall shelf below/above it changes height.
-    if(top>=0&&top<=window.innerHeight&&document.scrollingElement){
-      const offset=button.getBoundingClientRect().top-top;
-      if(Number.isFinite(offset))document.scrollingElement.scrollTop+=offset;
-    }
-  }));
-  // The toolbar and the empty-state recovery share a single reset path.
-  const resetAtelierV520=(source,focusSearch)=>{
-    const previousTop=source.getBoundingClientRect().top;
-    const wasVisible=previousTop>=0&&previousTop<=window.innerHeight;
-    const token=++journalAtelierRefreshTokenV516;
-    journalAtelierReturnAnchorV516=null;
-    journalAtelierViewV420='all';
-    journalAtelierCategoryV420='';
-    // Capture the explicit reset, not the previous input value, in the
-    // subscribed-render focus snapshot.
-    const visibleSearch=document.getElementById('wbJournalSearchV393');
-    if(visibleSearch){
-      const hadQuery=Boolean(elements.searchInput.value);
-      visibleSearch.value='';
-      // Bubble through JOURNAL's existing shared-query owner before repaint.
-      visibleSearch.dispatchEvent(new Event('input',{bubbles:true}));
-      if(!hadQuery)journalAtelierV420(tasks);
-    }else if(elements.searchInput.value){
-      elements.searchInput.value='';
-      elements.searchInput.dispatchEvent(new Event('input',{bubbles:true}));
-    }else journalAtelierV420(tasks);
-    requestAnimationFrame(()=>{
-      if(token!==journalAtelierRefreshTokenV516||!journalTaskV411()||elements.boardView.hidden)return;
-      const target=(focusSearch?document.getElementById('wbJournalSearchV393'):null)
-        ||[...elements.boardView.querySelectorAll('[data-j420-reset-view]')].find(el=>el.getClientRects().length>0)
-        ||elements.boardView.querySelector('[data-j420-new-task]');
-      if(!target)return;
-      const current=document.activeElement;
-      if(current&&current!==document.body&&current!==document.documentElement
-        &&current.isConnected&&current!==target)return;
-      target.focus({preventScroll:true});
-      if(!focusSearch&&wasVisible&&document.scrollingElement){
-        document.scrollingElement.scrollTop+=target.getBoundingClientRect().top-previousTop;
-      }else target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    });
-  };
-  root.querySelectorAll('[data-j420-reset-view]').forEach(btn=>btn.addEventListener('click',event=>
-    resetAtelierV520(event.currentTarget,false)));
-  root.querySelector('[data-j520-empty-reset]')?.addEventListener('click',event=>
-    resetAtelierV520(event.currentTarget,true));
-  // Empty-state creation reuses [data-j420-new-task] above; no duplicate handler.
-  root.querySelectorAll('[data-j420-layout]').forEach(btn=>btn.addEventListener('click',()=>journalSwitchTaskPageV509(btn.dataset.j420Layout)));
-  journalBindReservedTaskShortcutV565(root);
-  bindJournalAtelierNoteActionsV420(root);
-  journalPositionAtelierNoteV494(root);
-  if(journalAtelierDeskNoteOpenV562&&readerTaskV562===journalAtelierSelectedV420)
-    root.querySelector('#j494AtelierNote.j562-desk-open')?.scrollTo({top:readerScrollV562,behavior:'instant'});
-  const closeDeskNoteV562=()=>{
-    if(!journalAtelierDeskNoteOpenV562||journalAtelierInlineMediaV494.matches)return;
-    journalAtelierDeskNoteOpenV562=false;
-    journalPositionAtelierNoteV494(root);
-    const source=[...root.querySelectorAll('[data-j420-task-id]')]
-      .find(el=>el.dataset.j420TaskId===journalAtelierSelectedV420);
-    source?.focus({preventScroll:true});
-  };
-  root.querySelector('[data-j562-close-desk]')?.addEventListener('click',closeDeskNoteV562);
-  root.querySelector('#j494AtelierNote')?.addEventListener('keydown',event=>{
-    if(event.key!=='Escape'||journalAtelierInlineMediaV494.matches
-      ||elements.detailPanel?.classList.contains('open')||elements.taskDialog?.open)return;
-    event.preventDefault();event.stopPropagation();closeDeskNoteV562();
-  });
-  // V553: reuse the same real card click path as ordinary selection.
-  root.querySelectorAll('[data-j553-case-step]').forEach(button=>button.addEventListener('click',()=>{
-    if(!journalAtelierInlineMediaV494.matches||!journalAtelierInlineOpenV494
-      ||button.disabled)return;
-    const cards=[...root.querySelectorAll('[data-j420-task-id]')];
-    const index=cards.findIndex(el=>el.dataset.j420TaskId===journalAtelierSelectedV420);
-    const step=Number(button.dataset.j553CaseStep);
-    const next=index>=0?cards[index+step]:null;
-    if(!next)return;
-    const top=button.getBoundingClientRect().top;
-    const width=window.innerWidth;
-    const id=next.dataset.j420TaskId;
-    journalAtelierPagingV554=true;
-    try{next.click();}
-    finally{journalAtelierPagingV554=false;}
-    const activeAtRequestV554=document.activeElement;
-    const token=journalAtelierPageTokenV553;
-    requestAnimationFrame(()=>{
-      if(token!==journalAtelierPageTokenV553||!journalTaskV411()
-        ||state.layout!=='tasks'||state.taskLayout!=='board'
-        ||elements.boardView.hidden||!journalAtelierInlineMediaV494.matches
-        ||!journalAtelierInlineOpenV494||journalAtelierSelectedV420!==id)return;
-      const note=root.querySelector('#j494AtelierNote.j494-inline-note');
-      if(!note)return;
-      // A newer action wins even if it focuses a different control *inside*
-      // the same notebook; the previous note/heading focus is not queued.
-      const current=document.activeElement;
-      if(current&&current!==activeAtRequestV554
-        &&current!==document.body&&current!==document.documentElement
-        &&current.isConnected)return;
-      const forward=note.querySelector('[data-j553-case-step="'+step+'"]');
-      const reverse=note.querySelector('[data-j553-case-step="'+(-step)+'"]');
-      const target=forward&&!forward.disabled?forward:
-        reverse&&!reverse.disabled?reverse:note.querySelector('.j420-note-lead h4');
-      if(!target)return;
-      if(!target.matches('button,input,select,a,[tabindex]'))target.tabIndex=-1;
-      target.focus({preventScroll:true});
-      if(width===window.innerWidth&&Number.isFinite(top)
-        &&top>=0&&top<=window.innerHeight&&document.scrollingElement){
-        document.scrollingElement.scrollTop+=target.getBoundingClientRect().top-top;
-      }
-      const rect=target.getBoundingClientRect();
-      if(rect.top<0||rect.bottom>window.innerHeight)
-        target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-      journalCaptureAtelierReaderAnchorV556();
-    });
-  }));
-  // V603: jump to any case without walking every previous/next page. Keep
-  // the existing card click as the only selection and shelf-opening owner.
-  root.querySelector('[data-j603-case-jump]')?.addEventListener('change',event=>{
-    const picker=event.currentTarget;
-    const id=picker.value;
-    const target=journalRevealAtelierTaskV567(root,id);
-    if(!target){picker.value=journalAtelierSelectedV420;return;}
-    journalAtelierPagingV554=true;
-    try{target.click();}finally{journalAtelierPagingV554=false;}
-    const token=journalAtelierPageTokenV553;
-    const activeAtRequest=document.activeElement;
-    requestAnimationFrame(()=>{
-      if(token!==journalAtelierPageTokenV553||!journalTaskV411()
-        ||state.layout!=='tasks'||state.taskLayout!=='board'||elements.boardView.hidden
-        ||!journalAtelierInlineMediaV494.matches||!journalAtelierInlineOpenV494
-        ||journalAtelierSelectedV420!==id)return;
-      const selected=root.querySelector('#j494AtelierNote.j494-inline-note [data-j603-case-jump]');
-      if(!selected)return;
-      const current=document.activeElement;
-      if(current&&current!==activeAtRequest
-        &&current!==document.body&&current!==document.documentElement
-        &&current.isConnected)return;
-      selected.focus({preventScroll:true});
-      selected.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-      journalCaptureAtelierReaderAnchorV556();
-    });
-  });
-  root.querySelector('[data-j494-atelier-back]')?.addEventListener('click',()=>{
-    ++journalAtelierPageTokenV553;
-    journalAtelierInlineOpenV494=false;
-    // A closed phone notebook must remain closed after returning to a PC width.
-    journalAtelierDeskNoteOpenV562=false;
-    journalPositionAtelierNoteV494(root);
-    const source=[...root.querySelectorAll('[data-j420-task-id]')]
-      .find(el=>el.dataset.j420TaskId===journalAtelierSelectedV420);
-    const anchor=journalAtelierReturnAnchorV516;
-    journalAtelierReturnAnchorV516=null;
-    source?.focus({preventScroll:true});
-    requestAnimationFrame(()=>{
-      if(!source?.isConnected||!journalTaskV411()||elements.boardView.hidden)return;
-      if(anchor?.id===journalAtelierSelectedV420&&anchor.width===window.innerWidth
-        &&anchor.top>=0&&anchor.top<=window.innerHeight&&document.scrollingElement){
-        // Reparenting the notebook changes the page height. Restore the source
-        // card's original viewport coordinate instead of centering it.
-        document.scrollingElement.scrollTop+=source.getBoundingClientRect().top-anchor.top;
-      }else source.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    });
-  });
-  const input=root.querySelector('[data-j420-search]');
-  if(input){
-    let composing=false;
-    const apply=()=>{
-      if(elements.searchInput.value===input.value)return;
-      const start=input.selectionStart??input.value.length;
-      const end=input.selectionEnd??start;
-      const direction=input.selectionDirection||'none';
-      const token=++journalAtelierSearchFocusTokenV551;
-      elements.searchInput.value=input.value;
-      elements.searchInput.dispatchEvent(new Event('input',{bubbles:true}));
-      requestAnimationFrame(()=>{
-        if(token!==journalAtelierSearchFocusTokenV551||!journalTaskV411()
-          ||state.layout!=='tasks'||state.taskLayout!=='board'
-          ||elements.boardView.hidden)return;
-        const next=elements.boardView.querySelector('[data-j420-search]');
-        const current=document.activeElement;
-        // The source search was rebuilt; focus only when no newer control won.
-        if(!next||(current&&current!==document.body
-          &&current!==document.documentElement&&current.isConnected
-          &&current!==next))return;
-        next.focus({preventScroll:true});
-        try{next.setSelectionRange(start,end,direction)}catch{}
-      });
-    };
-    input.addEventListener('compositionstart',()=>{composing=true;journalSearchComposingV530=input});
-    input.addEventListener('compositionend',()=>{
-      composing=false;apply();journalFinishSearchCompositionV530(input);
-    });
-    input.addEventListener('blur',()=>journalFinishSearchCompositionV530(input));
-    input.addEventListener('input',e=>{if(!composing&&!e.isComposing)apply()});
-  }
-  journalRestoreTaskPageSyncAnchorV530(syncAnchorV530);
-}
-
-// State is view-only, scoped to JOURNAL; business data remains canonical.
-const journalIndexStateV425 = {status:'',category:'',assignee:'',due:'all',query:'',sort:'default',selected:''};
-// Presentation-only expansion state; never stored in shared task records.
-let journalIndexFiltersExpandedV447=false;
-// JOURNAL V513: temporary viewport anchor for the currently expanded list note.
-let journalIndexReturnAnchorV513=null;
-
-function journalIndexPreviewV425(t,index){
- const p=checklistProgress(t);
- // V614: reorder a display copy only; never change the shared checklist order.
- const unfinished=(t.checklist||[]).filter(item=>!item.done);
- const finished=(t.checklist||[]).filter(item=>item.done);
- const pending=unfinished[0];
- const previewChecks=[...unfinished,...finished];
- const nextText=pending?.text
-   ||(p.total?'チェック項目はすべて完了しました。':'チェック項目はまだありません。');
- const notes=(t.comments||[]).filter(item=>String(item.text||'').trim());
- const note=notes.length?notes[notes.length-1]:null;
- return `<div class="j425-index-preview">
-   <button type="button" class="j491-task-return" data-j491-task-return>← 一覧へ戻る</button>
-   <span class="j425-preview-ref">SELECTED CASE / No.${String(index).padStart(2,'0')}</span>
-   <div class="j540-case-pager" role="group" aria-label="一覧の案件を続けて確認">
-     <button type="button" data-j540-case-step="-1">前の案件</button>
-     <button type="button" data-j540-case-step="1">次の案件</button>
-   </div>
-   <h3>${escapeHtml(t.title)}</h3><div class="j425-preview-label">${escapeHtml(t.category||'未分類')}　/　${escapeHtml(t.status)}</div>
-   <section class="j430-next-work"><h4>次の一手</h4><p>${escapeHtml(nextText)}</p></section>
-   <dl><div><dt>担当</dt><dd>${escapeHtml(t.assignee||'未割当')}</dd></div>
-   <div><dt>優先度</dt><dd>${escapeHtml(t.priority)}</dd></div>
-   <div><dt>期限</dt><dd class="${isOverdue(t)?'is-overdue':''}">${escapeHtml(t.dueDate||'期限なし')}${isOverdue(t)?'（期限超過）':''}</dd></div>
-   <div><dt>進捗</dt><dd>${p.done} / ${p.total}（${p.percent}%）</dd></div></dl>
-   <div class="j425-preview-progress" role="progressbar" aria-label="チェックリストの進捗" aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${p.percent}%"></span></div>
-   <section><h4>チェックリスト（${p.done}/${p.total}）</h4>${previewChecks.slice(0,6).map(item=>`<p class="j425-preview-check ${item.done?'is-done':''}"><span aria-hidden="true">${item.done?'✓':'○'}</span>${escapeHtml(item.text)}</p>`).join('')||'<p>まだチェック項目はありません。</p>'}${p.total>6?`<small>ほか${p.total-6}件は詳細画面で確認できます。</small>`:''}</section>
-   <section><h4>概要</h4><p>${escapeHtml(t.description||'説明は登録されていません。')}</p></section>
-   ${note?`<section class="j430-case-note"><h4>直近の作業メモ</h4><p>${escapeHtml(String(note.text).slice(0,220))}</p></section>`:''}
-   <p class="j430-case-updated">最終更新：${escapeHtml(formatDateTime(t.updatedAt))}</p>
-   <div class="j425-preview-actions"><button type="button" data-j425-preview-detail>詳細を見る</button><button type="button" data-j425-preview-edit>編集する</button></div>
-   <button type="button" class="j491-task-return j511-task-return-end" data-j491-task-return>← 一覧へ戻る</button></div>`;
-}
-// JOURNAL V515: all index controls return to their replacement after the
-// canonical paper-list rerender. No extra filter state or saved record is used.
-let journalIndexRefreshTokenV515=0;
-// V549: only a still-current filter action may restore its control focus.
-// The subscription snapshot may cancel it when a later user focus wins.
-let journalIndexPendingFocusV549=null;
-// V548: a one-render, view-only reading anchor for *explicit* search/filter/
-// sort operations. Subscription updates keep their separate V530 owner.
-let journalIndexExplicitReaderV548=null;
-function journalRefreshIndexV515(tasks,previousControl,findNextControl,onRestore){
-  const previousTop=previousControl.getBoundingClientRect().top;
-  const wasVisible=previousTop>=0&&previousTop<=window.innerHeight;
-  const token=++journalIndexRefreshTokenV515;
-  const pendingFocusV549={token,findNextControl};
-  journalIndexPendingFocusV549=pendingFocusV549;
-  const root=elements.listView;
-  const selectedId=journalIndexStateV425.selected;
-  const oldRows=[...root.querySelectorAll('[data-j425-row]')];
-  const selectedRow=oldRows.find(row=>row.dataset.j425Row===selectedId);
-  const readerOpen=Boolean(journalInlineDetailMediaV491.matches&&selectedId
-    &&journalTaskInlineSelectedV491===selectedId
-    &&root.querySelector('.j425-task-preview.j491-inline-detail'));
-  journalIndexExplicitReaderV548=readerOpen?{
-    selected:selectedId,order:oldRows.map(row=>row.dataset.j425Row),
-    inlineReader:true,rowTop:selectedRow?.getBoundingClientRect().top??null,
-    width:window.innerWidth
-  }:null;
-  try{journalIndexV425(tasks);}
-  finally{journalIndexExplicitReaderV548=null;}
-  requestAnimationFrame(()=>{
-    if(journalIndexPendingFocusV549===pendingFocusV549)
-      journalIndexPendingFocusV549=null;
-    if(token!==journalIndexRefreshTokenV515||!journalTaskV411()
-      ||elements.listView.hidden)return;
-    const target=findNextControl();
-    if(!target)return;
-    // An explicit click/Tab after this filter changed is newer than the
-    // scheduled focus recovery. Do not steal it back, even after sync.
-    const current=document.activeElement;
-    if(current&&current!==document.body&&current!==document.documentElement
-      &&current.isConnected&&current!==target)return;
-    target.focus({preventScroll:true});
-    onRestore?.(target);
-    if(wasVisible&&document.scrollingElement){
-      document.scrollingElement.scrollTop+=target.getBoundingClientRect().top-previousTop;
-    }else target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    // The search/sort control's final scroll correction can move the case
-    // row too. Record its FINAL position for the existing "back to list".
-    if(readerOpen&&journalTaskInlineSelectedV491===journalIndexStateV425.selected){
-      const id=journalIndexStateV425.selected;
-      const row=[...root.querySelectorAll('[data-j425-row]')]
-        .find(el=>el.dataset.j425Row===id);
-      if(row)journalIndexReturnAnchorV513={
-        id,top:row.getBoundingClientRect().top,width:window.innerWidth
-      };
-    }
-  });
-}
-function journalIndexV425(tasks){
-  const syncAnchorV530=journalCaptureTaskPageSyncAnchorV530('list');
-  const explicitReaderV548=journalIndexExplicitReaderV548;
-  const filters=journalIndexStateV425;
-  const appliedFilters=[filters.status,filters.category,filters.assignee].filter(Boolean).length+(filters.due!=='all'?1:0);
-  const overdue=t=>isOverdue(t),soon=t=>t.dueDate&&!isOverdue(t)&&new Date(t.dueDate+'T00:00:00')<=addDays(startOfToday(),7);
-  const has=t=>(!filters.status||t.status===filters.status)&&(!filters.category||t.category===filters.category)&&(!filters.assignee||t.assignee===filters.assignee)
-    &&(filters.due==='all'||filters.due==='overdue'&&overdue(t)||filters.due==='week'&&soon(t)||filters.due==='none'&&!t.dueDate)
-    &&(!filters.query||normalizeText([t.title,t.description,t.status,t.category,t.assignee,t.tags?.join(' ')||''].join(' ')).includes(normalizeText(filters.query)));
-  const ordered=tasks.filter(has);
-  if(filters.sort==='due')ordered.sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999'));
-  if(filters.sort==='updated')ordered.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
-  if(filters.sort==='title')ordered.sort((a,b)=>a.title.localeCompare(b.title,'ja'));
-  if(filters.sort==='priority'){const rank={緊急:0,高:1,中:2,低:3};ordered.sort((a,b)=>(rank[a.priority]??4)-(rank[b.priority]??4))}
-  if(!ordered.some(t=>t.id===filters.selected)){
-    const previousSelectedV546=filters.selected;
-    const returnAnchorV538=journalTaskNoteReturnV519?.layout==='list'
-      &&journalTaskNoteReturnV519.id===filters.selected
-      ?journalTaskNoteReturnV519:null;
-    filters.selected=syncAnchorV530
-      ?journalNearestSurvivingTaskV532(syncAnchorV530,ordered.map(t=>t.id))
-      :returnAnchorV538
-        ?journalNearestSurvivingTaskV532(returnAnchorV538,ordered.map(t=>t.id))
-        :explicitReaderV548?.inlineReader
-          ?journalNearestSurvivingTaskV532(explicitReaderV548,ordered.map(t=>t.id))
-          :ordered[0]?.id||'';
-    // Reuse the V544 edit return and the V532 nearby choice for a remote
-    // deletion. Explicit search/filter actions still close the old reader.
-    const continueReaderV544=Boolean(filters.selected&&(
-      returnAnchorV538?.inlineReader
-      ||(syncAnchorV530?.inlineReader&&syncAnchorV530.selected===previousSelectedV546)
-      ||(explicitReaderV548?.inlineReader&&explicitReaderV548.selected===previousSelectedV546)));
-    const readerAnchorV546=returnAnchorV538?.inlineReader?returnAnchorV538:
-      syncAnchorV530?.inlineReader?syncAnchorV530:explicitReaderV548;
-    journalTaskInlineSelectedV491=continueReaderV544?filters.selected:'';
-    journalIndexReturnAnchorV513=continueReaderV544
-      ?{id:filters.selected,top:readerAnchorV546?.rowTop,width:readerAnchorV546?.width}
-      :null;
-  }
-  const selected=ordered.find(t=>t.id===filters.selected);
-  const statuses=[...new Set(tasks.map(t=>t.status).filter(Boolean))];
-  const categories=[...new Set(tasks.map(t=>t.category).filter(Boolean))];
-  const assignees=[...new Set(tasks.map(t=>t.assignee).filter(Boolean))];
-  const facet=(key,title,values,selected)=>`<section class="j430-filter-section">
-    <h4>${title}</h4><div class="j430-filter-options" role="group" aria-label="${title}">
-      ${[{value:'',count:tasks.length},...values.map(value=>({value,count:tasks.filter(t=>String(t[key]||'')===value).length}))].map(({value,count})=>
-      `<button type="button" class="j430-filter-option" data-j430-facet="${key}" data-j430-value="${escapeHtml(value)}" aria-pressed="${selected===value}"><span class="j430-option-marker" aria-hidden="true"></span><span>${escapeHtml(value||'すべて')}</span><small>${count}</small></button>`).join('')}
-    </div></section>`;
-  const preview=selected?journalIndexPreviewV425(selected,ordered.indexOf(selected)+1):'<p class="j425-blank">一覧で案件を選ぶと、詳細の概要をこちらに表示します。</p>';
-  const record=(t,i)=>{const p=checklistProgress(t);return `<article class="j425-index-record ${t.id===filters.selected?'is-selected':''}" role="button" tabindex="0" data-j425-row="${escapeHtml(t.id)}">
-    <label class="j425-index-checkbox"><input type="checkbox" data-bulk-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)}を選択"></label>
-    <span class="j425-index-record-number">${String(i+1).padStart(2,'0')}</span>
-    <div class="j425-index-record-main"><div class="j425-index-record-top"><span>${escapeHtml(t.category||'未分類')}</span><span class="j425-index-record-status">${escapeHtml(t.status)}</span></div>
-      <strong>${escapeHtml(t.title)}</strong>${(t.checklist||[]).some(item=>!item.done)
-        ?`<p class="j614-index-next"><span>次の一手</span>${escapeHtml(t.checklist.find(item=>!item.done).text)}</p>`
-        :p.total?`<p class="j614-index-next is-complete"><span>チェック</span>すべて完了</p>`
-        :''}${String(t.description||'').trim()?`<p class="j614-index-description">${escapeHtml(String(t.description).trim().slice(0,115))}</p>`:''}</div>
-    <div class="j425-index-record-meta"><small>担当 ${escapeHtml(t.assignee||'未割当')}</small><small>優先 ${escapeHtml(t.priority)}</small><small class="${overdue(t)?'is-overdue':''}">${escapeHtml(t.dueDate||'期限なし')}</small>${p.total?`<div class="j425-index-bar"><span style="width:${p.percent}%"></span></div><small>${p.done}/${p.total} 確認</small>`:''}</div>
-    ${favoriteButton(t,'j425-list-star')}
-    </article>`};
-  // JOURNAL V518: keep a contextual, accessible recovery action next to
-  // empty results; do not create another data/filter owner.
-  const emptiedReaderV546=Boolean(syncAnchorV530?.inlineReader&&!ordered.length);
-  const emptyResultsV518=`<div class="j425-blank j518-index-empty" role="status">
-    <strong>${tasks.length?'一致する案件がありません':'登録された案件はありません'}</strong>
-    <p>${emptiedReaderV546
-      ?(tasks.length
-        ?'閲覧中の案件が同期更新で表示対象から外れました。検索条件はそのままです。条件を解除すると他の案件を表示できます。'
-        :'閲覧中の案件が同期更新で削除されました。上部の「タスクを追加」から登録できます。')
-      :(tasks.length?'検索・絞り込み条件を見直してください。':'上部の「タスクを追加」から登録できます。')}</p>
-    ${tasks.length?'<button type="button" data-j518-empty-reset>条件を解除して一覧を表示</button>':''}
-  </div>`;
-  elements.listView.innerHTML=`<div class="j425-task-index">
-    <header class="j425-editorial-head"><div><span>03 / TASK INDEX</span><h2>タスク一覧</h2></div>
-    <div class="j425-index-head-controls"><button type="button" class="j425-action-primary" data-j425-new-task>＋ タスクを追加</button>
-      <div class="j425-mode-switch"><button type="button" data-j425-task-layout="board">机上</button><button type="button" aria-pressed="true">一覧</button><button type="button" data-j425-task-layout="timeline">日誌</button><button type="button" data-j425-task-layout="dashboard">ダッシュボード</button></div>
-      ${journalReservedTaskShortcutV565()}</div></header>
-    <div class="j425-editorial-layout j425-task-index-layout">
-      <aside class="j425-index-rail" aria-label="案件の絞り込み"><span class="j430-index-edge-tab" aria-hidden="true"></span>
-       <div class="j447-task-filter-heading"><h3>絞り込み</h3><button type="button" data-j447-toggle-filters aria-expanded="${journalIndexFiltersExpandedV447}" aria-controls="j447TaskFilterPanel">${journalIndexFiltersExpandedV447?'条件を閉じる':'条件を選ぶ'}${appliedFilters?' ('+appliedFilters+'件適用)':''}</button></div>
-       <label class="j565-index-sort">表示順<select data-j425-sort>${[['default','現在の順番'],['updated','更新が新しい順'],['due','期限が近い順'],['priority','優先度順'],['title','タイトル順']].map(([k,v])=>`<option value="${k}" ${filters.sort===k?'selected':''}>${v}</option>`).join('')}</select></label>
-       <div id="j447TaskFilterPanel" class="j447-task-filter-panel ${journalIndexFiltersExpandedV447?'is-open':''}"><small>INDEX & FILTER</small>
-       ${facet('status','状態',statuses,filters.status)}
-       ${facet('category','分類',categories,filters.category)}
-       ${facet('assignee','担当',assignees,filters.assignee)}
-       <h4>期限</h4>${[{id:'all',label:'すべて'},{id:'week',label:'今週まで'},{id:'overdue',label:'期限超過'},{id:'none',label:'期限なし'}].map(v=>`<button type="button" class="j425-index-option" data-j425-due="${v.id}" aria-pressed="${filters.due===v.id}">${v.label}<span>${v.id==='all'?tasks.length:tasks.filter(t=>v.id==='week'?soon(t):v.id==='overdue'?overdue(t):!t.dueDate).length}</span></button>`).join('')}
-       <h4>作業のしおり</h4><button type="button" class="j425-index-option" data-j425-preset="mine">自分の担当</button><button type="button" class="j425-index-option" data-j425-preset="priority">高優先度から</button>
-       <button type="button" class="j425-clear-filters" data-j425-reset>絞り込みを解除</button></div>
-      </aside>
-      <main class="j425-index-workpaper" aria-label="案件の記録一覧">
-       <div class="j425-workbench-toolbar"><details class="j-index-query-refinement" ${journalIndexSearchOpen?"open":""}><summary>一覧だけをさらに絞る${filters.query?"（適用中）":""}</summary><label>一覧内のキーワード<input type="search" data-j425-query value="${escapeHtml(filters.query)}" placeholder="タイトル・内容・分類をさらに絞る"></label></details>
-
-       <span class="j425-index-counter">${ordered.length} 件</span></div>
-       <div class="bulk-bar j425-index-bulk" data-bulk-bar hidden><strong><span data-bulk-count>0</span>件選択中</strong><select data-bulk-action><option value="">操作を選択</option><option value="status">状態を変更</option><option value="assignee">担当者を変更</option><option value="category">分類を変更</option><option value="complete">完了にする</option><option value="delete">削除</option></select><select data-bulk-target hidden></select><button type="button" data-bulk-apply>適用</button></div>
-       <div class="j425-index-results-head"><label><input type="checkbox" data-bulk-all> すべて選択</label><span>表示 ${ordered.length}件 ／ 全体 ${tasks.length}件</span></div>
-       <div class="j425-index-records">${ordered.map(record).join('')||emptyResultsV518}</div>
-       <div class="j425-stationery-row j425-list-props" aria-hidden="true"><img class="j430-list-plant" src="./assets/journal-plant-v425.svg" alt=""><span class="j430-list-paper-tag">TASK JOURNAL</span><img class="j430-list-pen" src="./assets/journal-pen-v425.svg" alt=""></div>
-      </main>
-      <aside class="j425-reading-rail j425-task-preview" aria-label="選択中の案件の概要"><div class="j425-notebook-holes" aria-hidden="true"></div>${preview}</aside>
-    </div></div>`;
-  const root=elements.listView;
-  journalPositionSelectedReaderV491('task');
-  root.querySelector('[data-j447-toggle-filters]')?.addEventListener('click',event=>{
-    journalIndexFiltersExpandedV447=!journalIndexFiltersExpandedV447;
-    const toggle=event.currentTarget;
-    toggle.setAttribute('aria-expanded',String(journalIndexFiltersExpandedV447));
-    toggle.textContent=(journalIndexFiltersExpandedV447?'条件を閉じる':'条件を選ぶ')
-      +(appliedFilters?' ('+appliedFilters+'件適用)':'');
-    root.querySelector('#j447TaskFilterPanel')?.classList.toggle('is-open',journalIndexFiltersExpandedV447);
-  });
-  const bindPreview=()=>{
-    // V540: reuse the selected row's existing click path so the filtered
-    // order, inline reader placement and return anchor have a single owner.
-    root.querySelectorAll('[data-j540-case-step]').forEach(button=>{
-      const step=Number(button.dataset.j540CaseStep);
-      const index=ordered.findIndex(task=>task.id===filters.selected);
-      const adjacent=ordered[index+step];
-      button.disabled=!(index>=0&&adjacent);
-      button.addEventListener('click',()=>{
-        if(!adjacent||filters.selected===adjacent.id)return;
-        const row=[...root.querySelectorAll('[data-j425-row]')]
-          .find(el=>el.dataset.j425Row===adjacent.id);
-        if(!row)return;
-        const beforeTop=button.getBoundingClientRect().top;
-        const width=window.innerWidth;
-        row.click();
-        requestAnimationFrame(()=>{
-          if(!journalTaskV411()||elements.listView.hidden
-            ||journalIndexStateV425.selected!==adjacent.id)return;
-          // Keep the same button under the finger for consecutive reading.
-          // At the end of the list, focus the available reverse direction.
-          const forward=root.querySelector('[data-j540-case-step="'+step+'"]');
-          const reverse=root.querySelector('[data-j540-case-step="'+(-step)+'"]');
-          const target=forward&&!forward.disabled?forward:
-            reverse&&!reverse.disabled?reverse:root.querySelector('.j425-index-preview h3');
-          if(!target)return;
-          if(!target.matches('button,select,input,a,[tabindex]'))target.tabIndex=-1;
-          target.focus({preventScroll:true});
-          if(width===window.innerWidth&&Number.isFinite(beforeTop)
-            &&beforeTop>=0&&beforeTop<=window.innerHeight
-            &&document.scrollingElement){
-            document.scrollingElement.scrollTop+=target.getBoundingClientRect().top-beforeTop;
-          }
-          const rect=target.getBoundingClientRect();
-          if(rect.top<0||rect.bottom>window.innerHeight)
-            target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-        });
-      });
-    });
-    // Header and footer return controls use the same list-row restoration.
-    root.querySelectorAll('[data-j491-task-return]').forEach(button=>button.addEventListener('click',()=>{
-      const id=filters.selected;
-      const anchor=journalIndexReturnAnchorV513;
-      journalIndexReturnAnchorV513=null;
-      journalTaskInlineSelectedV491='';
-      journalPositionSelectedReaderV491('task');
-      requestAnimationFrame(()=>{
-        if(!journalTaskV411()||elements.listView.hidden)return;
-        const row=[...root.querySelectorAll('[data-j425-row]')].find(node=>node.dataset.j425Row===id);
-        const target=row||document.getElementById('wbJournalSearchV393')||root.querySelector('[data-j425-new-task]');
-        if(!target)return;
-        target.focus({preventScroll:true});
-        if(row&&anchor?.id===id&&anchor.width===window.innerWidth
-          &&anchor.top>=0&&anchor.top<=window.innerHeight&&document.scrollingElement){
-          // Closing the inline note changes document height; use the clicked
-          // row's former viewport position instead of centering every time.
-          document.scrollingElement.scrollTop+=row.getBoundingClientRect().top-anchor.top;
-        }else target.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
-      });
-    }));
-    root.querySelector('[data-j425-preview-detail]')?.addEventListener('click',event=>{
-      journalOpenTaskNoteV519(filters.selected,'list','detail',event.currentTarget);
-    });
-    root.querySelector('[data-j425-preview-edit]')?.addEventListener('click',event=>{
-      journalOpenTaskNoteV519(filters.selected,'list','edit',event.currentTarget,true);
-    });
-  };
-  bindPreview();
-  bindFavoriteButtons(root);
-  root.querySelectorAll('[data-j425-row]').forEach(row=>{
-    const select=()=>{filters.selected=row.dataset.j425Row;
-      journalRememberTaskNavigationV534('list',filters.selected);
-      journalIndexReturnAnchorV513=journalInlineDetailMediaV491.matches
-        ?{id:filters.selected,top:row.getBoundingClientRect().top,width:window.innerWidth}:null;
-      journalTaskInlineSelectedV491=filters.selected;root.querySelectorAll('[data-j425-row]').forEach(el=>el.classList.toggle('is-selected',el.dataset.j425Row===filters.selected));
-      const candidate=ordered.find(t=>t.id===filters.selected);if(!candidate)return;
-      // Only the preview is rebuilt; checked bulk selections stay intact.
-      const card=root.querySelector('.j425-task-preview');
-      if(card){
-        card.innerHTML='<div class="j425-notebook-holes" aria-hidden="true"></div>'+journalIndexPreviewV425(candidate,ordered.indexOf(candidate)+1);
-        bindPreview();
-        journalPositionSelectedReaderV491('task');
-        if(journalInlineDetailMediaV491.matches)requestAnimationFrame(()=>{
-          const note=elements.listView.querySelector('.j425-task-preview.j491-inline-detail');
-          const heading=note?.querySelector('.j425-index-preview h3');
-          if(heading){
-            heading.tabIndex=-1;heading.focus({preventScroll:true});
-            heading.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-          }
-        });
-      }
-    };
-    journalBindReadAndEditPointer(row,select,
-      ()=>journalOpenTaskNoteV519(row.dataset.j425Row,'list','row',row,true),
-      ()=>journalRememberTaskNavigationV534('list',row.dataset.j425Row));
-    row.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&!e.target.closest('input,button,label,select')){e.preventDefault();select()}});
-  });
-  root.querySelectorAll('[data-j430-facet]').forEach(button=>button.addEventListener('click',()=>{
-    const key=button.dataset.j430Facet,value=button.dataset.j430Value;
-    filters[key]=value;
-    journalRefreshIndexV515(tasks,button,()=>[...root.querySelectorAll('[data-j430-facet]')]
-      .find(node=>node.dataset.j430Facet===key&&node.dataset.j430Value===value));
-  }));
-  root.querySelectorAll('[data-j425-due]').forEach(b=>b.addEventListener('click',()=>{
-    const due=b.dataset.j425Due;filters.due=due;
-    journalRefreshIndexV515(tasks,b,()=>[...root.querySelectorAll('[data-j425-due]')]
-      .find(node=>node.dataset.j425Due===due));
-  }));
-  root.querySelector('[data-j425-sort]')?.addEventListener('change',e=>{
-    filters.sort=e.target.value;
-    journalRefreshIndexV515(tasks,e.target,()=>root.querySelector('[data-j425-sort]'));
-  });
-  root.querySelectorAll('[data-j425-task-layout]').forEach(b=>b.addEventListener('click',()=>journalSwitchTaskPageV509(b.dataset.j425TaskLayout)));
-  journalBindReservedTaskShortcutV565(root);
-  root.querySelector('[data-j425-new-task]')?.addEventListener('click',()=>openTaskDialog());
-  root.querySelectorAll('[data-j425-preset]').forEach(b=>b.addEventListener('click',()=>{
-    const preset=b.dataset.j425Preset;
-    if(preset==='mine'){filters.assignee=getCurrentUser();filters.sort='default';}else{filters.sort='priority';}
-    journalRefreshIndexV515(tasks,b,()=>[...root.querySelectorAll('[data-j425-preset]')]
-      .find(node=>node.dataset.j425Preset===preset));
-  }));
-  const resetIndexFiltersV518=()=>Object.assign(filters,{
-    status:'',category:'',assignee:'',due:'all',query:'',sort:'default'
-  });
-  root.querySelector('[data-j425-reset]')?.addEventListener('click',event=>{
-    resetIndexFiltersV518();
-    journalRefreshIndexV515(tasks,event.currentTarget,()=>root.querySelector('[data-j425-reset]'));
-  });
-  root.querySelector('[data-j518-empty-reset]')?.addEventListener('click',event=>{
-    resetIndexFiltersV518();
-    // The empty-state action disappears after the list redraw. Return to the
-    // persistent search field so another query can begin immediately.
-    journalIndexSearchOpen=true;
-    journalRefreshIndexV515(tasks,event.currentTarget,()=>root.querySelector('[data-j425-query]'));
-  });
-  root.querySelector('[data-bulk-all]')?.addEventListener('change',e=>{root.querySelectorAll('[data-bulk-id]').forEach(input=>input.checked=e.target.checked);updateBulkBar()});
-  root.querySelectorAll('[data-bulk-id]').forEach(x=>x.addEventListener('change',updateBulkBar));
-  root.querySelector('[data-bulk-action]')?.addEventListener('change',updateBulkTarget);
-  root.querySelector('[data-bulk-apply]')?.addEventListener('click',applyBulkAction);
-  const refinement=root.querySelector('.j-index-query-refinement');
-  refinement?.addEventListener('toggle',()=>{if(refinement.isConnected)journalIndexSearchOpen=refinement.open;});
-  const input=root.querySelector('[data-j425-query]');
-  if(input){let composing=false;const apply=()=>{
-    filters.query=input.value;
-    const cursor=input.selectionStart??input.value.length;
-    journalRefreshIndexV515(tasks,input,()=>root.querySelector('[data-j425-query]'),el=>{
-      try{el.setSelectionRange(cursor,cursor)}catch{}
-    });
-  };
-    input.addEventListener('compositionstart',()=>{composing=true;journalSearchComposingV530=input});
-    input.addEventListener('compositionend',()=>{
-      composing=false;apply();journalFinishSearchCompositionV530(input);
-    });
-    input.addEventListener('blur',()=>journalFinishSearchCompositionV530(input));
-    input.addEventListener('input',e=>{if(!composing&&!e.isComposing)apply()});
-  }
-  journalRestoreTaskPageSyncAnchorV530(syncAnchorV530);
-}
-
-// JOURNAL V504: paging rerenders the toolbar. Re-focus its replacement and
-// show the beginning of the selected period rather than losing keyboard context.
-function journalNavigateChronicleV504(selector,changePeriod){
-  changePeriod();
-  requestAnimationFrame(()=>{
-    if(!journalTaskV411()||elements.timelineView.hidden)return;
-    elements.timelineView.querySelector('.jv-section-head')
-      ?.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-    elements.timelineView.querySelector(selector)?.focus({preventScroll:true});
-  });
-}
-
-// The date-change dialog still uses the canonical task transaction. Only its
-// source position, post-save navigation and cancel focus belong to JOURNAL.
-function journalOpenTimelineMoveV507(id){
-  journalRememberTaskNavigationV534('timeline',id);
-  const row=[...elements.timelineView.querySelectorAll('.jv-day-item')]
-    .find(item=>item.dataset.taskId===id);
-  journalTimelineMoveSourceV507=row?{
-    id,fromDate:row.closest('[data-jv-date]')?.dataset.jvDate||'',
-    fromStart:toISODate(getTimelineStartDate()),fromRange:state.timelineRange
-  }:null;
-  journalTimelineMoveCommittedV507=false;
-  openTimelineMoveDialog(id);
-}
-elements.timelineMoveDialog?.addEventListener('close',()=>{
-  const source=journalTimelineMoveSourceV507;
-  const committed=journalTimelineMoveCommittedV507;
-  journalTimelineMoveSourceV507=null;
-  journalTimelineMoveCommittedV507=false;
-  if(!source||committed||!journalTaskV411()||elements.timelineView.hidden)return;
-  requestAnimationFrame(()=>{
-    if(!journalTaskV411()||elements.timelineView.hidden)return;
-    const row=[...elements.timelineView.querySelectorAll('.jv-day-item')]
-      .find(item=>item.dataset.taskId===source.id);
-    const target=row?.querySelector('[data-move-to-timeline]');
-    target?.focus({preventScroll:true});
-    target?.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-  });
-});
-function journalReturnTimelinePeriodV507(source){
-  if(!source||!journalTaskV411()||state.layout!=='tasks'||state.taskLayout!=='timeline')return;
-  state.timelineRange=source.fromRange;
-  state.timelineStart=source.fromStart;
-  localStorage.setItem(timelineRangeKey(),state.timelineRange);
-  localStorage.setItem(timelineStartKey(),state.timelineStart);
-  render();
-  requestAnimationFrame(()=>{
-    if(!journalTaskV411()||elements.timelineView.hidden)return;
-    const records=[...elements.timelineView.querySelectorAll('[data-jv-date]')]
-      .find(day=>day.dataset.jvDate===source.fromDate);
-    const target=records?.closest('.jv-chronicle-day')?.querySelector('.jv-date')
-      ||(source.fromDate?'':elements.timelineView.querySelector('[data-jv-undated] h4'))
-      ||elements.timelineView.querySelector('[data-j505-date-jump]');
-    if(!target)return;
-    if(!target.matches('button,select,input,a,[tabindex]'))target.tabIndex=-1;
-    target.focus({preventScroll:true});
-    target.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
-  });
-}
-function journalRevealTimelineMoveV507(source,id,dueDate,dueChanged){
-  if(!source||!journalTaskV411()||state.layout!=='tasks'||state.taskLayout!=='timeline')return;
-  const start=getTimelineStartDate();
-  const first=toISODate(start);
-  const last=toISODate(addDays(start,getTimelineDays(start)-1));
-  // A moved task outside the current period needs the real destination,
-  // not a stale source date or a silently missing row.
-  if(dueDate<first||dueDate>last)setTimelineStart(dueDate);
-  requestAnimationFrame(()=>{
-    if(!journalTaskV411()||elements.timelineView.hidden)return;
-    const root=elements.timelineView;
-    const row=[...root.querySelectorAll('.jv-day-item')].find(item=>item.dataset.taskId===id);
-    const records=[...root.querySelectorAll('[data-jv-date]')].find(day=>day.dataset.jvDate===dueDate);
-    const dateHeading=records?.closest('.jv-chronicle-day')?.querySelector('.jv-date');
-    if(dueChanged){
-      const notice=document.createElement('div');
-      notice.className='j507-move-result';
-      notice.setAttribute('role','status');
-      const label=document.createElement('span');
-      label.textContent=row?'期限を'+dueDate+'へ変更しました。':
-        '期限を'+dueDate+'へ変更しました。現在の表示条件では対象タスクを表示できません。';
-      const back=document.createElement('button');
-      back.type='button';
-      back.textContent='元の日誌へ戻る';
-      back.addEventListener('click',()=>journalReturnTimelinePeriodV507(source));
-      const dismiss=document.createElement('button');
-      dismiss.type='button';
-      dismiss.className='j507-move-dismiss';
-      dismiss.textContent='閉じる';
-      dismiss.addEventListener('click',()=>notice.remove());
-      notice.append(label,back,dismiss);
-      if(row)row.after(notice);
-      else if(records)records.prepend(notice);
-      else root.querySelector('.jv-time-controls')?.after(notice);
-    }
-    const target=row?.querySelector('[data-j494-open-task]')
-      ||dateHeading||root.querySelector('[data-timeline-range]');
-    if(target){
-      if(!target.matches('button,select,input,a,[tabindex]'))target.tabIndex=-1;
-      target.focus({preventScroll:true});
-      target.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
-    }
-  });
-}
-
-// JOURNAL V522: remember the date action when opening the canonical task
-// dialog. Save and cancel both return to the same day without another writer.
-let journalChronicleCreateAnchorV522=null;
-function journalOpenChronicleCreateV522(source,date,status){
-  if(!journalTaskV411())return openTaskDialogFromTimeline(date,status);
-  const day=source?.closest('.jv-chronicle-day');
-  journalChronicleCreateAnchorV522={
-    date,top:day?.getBoundingClientRect().top??null,
-    width:window.innerWidth,selectedBefore:state.selectedId
-  };
-  openTaskDialogFromTimeline(date,status);
-}
-function journalRestoreChronicleCreateV522(){
-  const anchor=journalChronicleCreateAnchorV522;
-  journalChronicleCreateAnchorV522=null;
-  if(!anchor||!journalTaskV411())return;
-  requestAnimationFrame(()=>{
-    if(!journalTaskV411()||state.layout!=='tasks'||state.taskLayout!=='timeline'
-      ||elements.timelineView.hidden)return;
-    const root=elements.timelineView;
-    const day=[...root.querySelectorAll('.jv-chronicle-day')]
-      .find(el=>el.querySelector('[data-jv-date]')?.dataset.jvDate===anchor.date);
-    const saved=state.selectedId!==anchor.selectedBefore
-      &&state.tasks.some(task=>task.id===state.selectedId&&task.dueDate===anchor.date);
-    const row=saved?[...root.querySelectorAll('.jv-day-item')]
-      .find(el=>el.dataset.taskId===state.selectedId):null;
-    // Empty days switch to the populated-day '+' button after saving.
-    const target=row||day?.querySelector('[data-jv-add-date]')
-      ||day?.querySelector('.jv-date')
-      ||root.querySelector('[data-j505-date-jump]');
-    if(!target)return;
-    if(!target.matches('button,select,input,a,[tabindex]'))target.tabIndex=-1;
-    const scrolling=document.scrollingElement;
-    if(day&&scrolling&&anchor.width===window.innerWidth
-      &&Number.isFinite(anchor.top)&&anchor.top>=0&&anchor.top<=window.innerHeight){
-      scrolling.scrollTop+=day.getBoundingClientRect().top-anchor.top;
-    }else target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    target.focus({preventScroll:true});
-    // A new row may sit below several existing entries on a busy day.
-    const bounds=target.getBoundingClientRect();
-    if(bounds.top<0||bounds.bottom>window.innerHeight){
-      target.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-    }
-  });
-}
-// One close listener serves native Escape, Cancel and successful save.
-// Canonical form, persistence and other displays are unchanged.
-elements.taskDialog?.addEventListener('close',journalRestoreChronicleCreateV522);
-
-// JOURNAL V523: transient date-index choice survives task-list rerenders, but
-// never enters canonical tasks, Firebase or persistent settings.
-let journalChronicleSelectedDateV523='';
-// JOURNAL V528: preserve the visible day and keyboard control across remote
-// snapshots. Unlike explicit page navigation this re-render has no new target.
-let journalChronicleSyncRestoreTokenV528=0;
-function journalCaptureChronicleSyncAnchorV528(root){
-  if(!journalSubscribedRenderV528||!journalTaskV411()||root.hidden
-    ||!root.querySelector('.jv-chronicle-day'))return null;
-  // Modal and detail actions have their own V522/V519 return owners.
-  if(elements.taskDialog?.open||elements.timelineMoveDialog?.open
-    ||elements.detailPanel?.classList.contains('open'))return null;
-  const active=root.contains(document.activeElement)?document.activeElement:null;
-  const attrs=['data-j505-date-jump','data-j511-date-picker',
-    'data-timeline-range','data-timeline-prev','data-timeline-today',
-    'data-timeline-next','data-jv-add-date','data-j494-open-task',
-    'data-move-to-timeline','data-task-id'];
-  const focusAttr=attrs.find(attr=>active?.hasAttribute(attr))||'';
-  const sticky=root.querySelector('.j511-chronicle-travel')?.getBoundingClientRect();
-  const visibleTop=sticky&&sticky.bottom>0&&sticky.top<window.innerHeight
-    ?Math.max(0,sticky.bottom):0;
-  const day=[...root.querySelectorAll('.jv-chronicle-day')].find(element=>{
-    const rect=element.getBoundingClientRect();
-    return rect.bottom>visibleTop+12&&rect.top<window.innerHeight-12;
-  });
-  return {
-    date:day?.querySelector('[data-jv-date]')?.dataset.jvDate||'',
-    top:day?.getBoundingClientRect().top??null,
-    width:window.innerWidth,
-    period:toISODate(getTimelineStartDate()),range:state.timelineRange,
-    focusAttr,focusValue:focusAttr?active.getAttribute(focusAttr):'',
-    focusDate:active?.classList.contains('jv-date')
-      ?active.closest('.jv-chronicle-day')?.querySelector('[data-jv-date]')?.dataset.jvDate||'':''
-  };
-}
-function journalRestoreChronicleSyncAnchorV528(anchor,root){
-  const token=++journalChronicleSyncRestoreTokenV528;
-  if(!anchor)return;
-  requestAnimationFrame(()=>{
-    if(token!==journalChronicleSyncRestoreTokenV528||!journalTaskV411()
-      ||state.layout!=='tasks'||state.taskLayout!=='timeline'||root.hidden
-      ||anchor.period!==toISODate(getTimelineStartDate())
-      ||anchor.range!==state.timelineRange)return;
-    // Do not steal the user's focus if another control has been activated.
-    const current=document.activeElement;
-    if(current&&current!==document.body&&current!==document.documentElement
-      &&current.isConnected)return;
-    const day=anchor.date?[...root.querySelectorAll('.jv-chronicle-day')]
-      .find(element=>element.querySelector('[data-jv-date]')?.dataset.jvDate===anchor.date):null;
-    const scrolling=document.scrollingElement;
-    if(day&&scrolling&&anchor.width===window.innerWidth
-      &&Number.isFinite(anchor.top)){
-      scrolling.scrollTop+=day.getBoundingClientRect().top-anchor.top;
-    }else if(day&&anchor.width!==window.innerWidth){
-      day.querySelector('.jv-date')?.scrollIntoView({
-        behavior:'auto',block:'nearest',inline:'nearest'
-      });
-    }
-    let focus=null;
-    if(anchor.focusAttr){
-      focus=[...root.querySelectorAll('['+anchor.focusAttr+']')]
-        .find(el=>el.getAttribute(anchor.focusAttr)===anchor.focusValue);
-    }else if(anchor.focusDate){
-      focus=[...root.querySelectorAll('.jv-chronicle-day')]
-        .find(el=>el.querySelector('[data-jv-date]')?.dataset.jvDate===anchor.focusDate)
-        ?.querySelector('.jv-date');
-    }
-    if(!focus&&(anchor.focusAttr||anchor.focusDate))
-      focus=day?.querySelector('.jv-date')||root.querySelector('[data-j505-date-jump]');
-    // V532: when a task is removed or its due date changes, its old
-    // action no longer exists. Stay in the original day instead of
-    // focusing an unrelated action on another day.
-    if(focus&&anchor.focusAttr&&['data-task-id','data-j494-open-task','data-move-to-timeline'].includes(anchor.focusAttr)
-      &&anchor.date){
-      const owner=focus.closest('.jv-chronicle-day');
-      const ownerDate=owner?.querySelector('[data-jv-date]')?.dataset.jvDate;
-      if(ownerDate&&ownerDate!==anchor.date)
-        focus=day?.querySelector('.jv-date')||focus;
-    }
-    if(focus){
-      if(!focus.matches('button,select,input,a,[tabindex]'))focus.tabIndex=-1;
-      focus.focus({preventScroll:true});
-    }
-  });
-}
-function journalChronicleV411(tasks){
-const syncAnchorV528=journalCaptureChronicleSyncAnchorV528(elements.timelineView);
-const start=getTimelineStartDate(),dates=Array.from({length:getTimelineDays(start)},(_,i)=>addDays(start,i));
-if(journalChronicleSelectedDateV523&&!dates.some(d=>toISODate(d)===journalChronicleSelectedDateV523))
-  journalChronicleSelectedDateV523='';
-const selectedDayV523=journalChronicleSelectedDateV523
-  ?journalChronicleSelectedDateV523.slice(5).replace('-','/') :'';
-const dateRows=dates.map(d=>{const date=toISODate(d),items=tasks.filter(t=>t.dueDate===date);return `<section class="jv-chronicle-day ${isTodayDate(d)?'is-today':''} ${items.length?'':'is-empty'}"><div class="jv-date"><strong>${d.getDate()}</strong><span>${['日','月','火','水','木','金','土'][d.getDay()]}曜</span><small>${d.getMonth()+1}月</small>${items.length?`<button type="button" class="j504-day-add" data-jv-add-date="${date}" aria-label="${date}にタスクを追加" title="この日にタスクを追加"><span aria-hidden="true">＋</span><span aria-hidden="true">追加</span></button>`:""}</div><div class="jv-day-records" data-jv-date="${date}">${items.map(journalDayItemV411).join('')||`<button type="button" class="j434-chronicle-add" data-jv-add-date="${date}">＋ この日にタスクを書く</button>`}</div></section>`}).join('');
-const undated=tasks.filter(t=>!t.dueDate);
-const dayJumpOptions=dates.map(d=>{
-  const date=toISODate(d);
-  const count=tasks.filter(t=>t.dueDate===date).length;
-  const weekday=['日','月','火','水','木','金','土'][d.getDay()];
-  return `<option value="${date}" ${date===journalChronicleSelectedDateV523?'selected':''}>${d.getMonth()+1}/${d.getDate()}（${weekday}） ${count}件</option>`;
-}).join('');
-elements.timelineView.innerHTML=`<header class="jv-section-head"><span>DAILY CHRONICLE</span><h3>日付日誌 <small>${tasks.length}件</small></h3></header><div class="jv-time-controls"><span>${formatMonthDay(dates[0])} - ${formatMonthDay(dates[dates.length-1])}</span><select aria-label="表示範囲" data-timeline-range><option value="14" ${state.timelineRange==='14'?'selected':''}>14日</option><option value="month" ${state.timelineRange==='month'?'selected':''}>1か月</option></select><label class="j505-date-jump"><span>日付へ移動</span><select data-j505-date-jump aria-label="移動先の日付" id="j523ChronicleDateSelect"><option value="">日付を選ぶ</option>${dayJumpOptions}</select></label><button type="button" data-timeline-prev>← 前</button><button type="button" data-timeline-today>今日</button><button type="button" data-timeline-next>次 →</button></div><nav class="j511-chronicle-travel" aria-label="日誌内の画面切替"><div class="j509-chronicle-switch" role="group" aria-label="タスク表示形式"><button type="button" data-j509-layout="board">机上</button><button type="button" data-j509-layout="list">一覧</button><button type="button" aria-pressed="true">日誌</button><button type="button" data-j509-layout="dashboard">ダッシュボード</button></div>${journalReservedTaskShortcutV565()}<button type="button" class="j511-date-picker" data-j511-date-picker aria-controls="j523ChronicleDateSelect">日付を選ぶ<small class="j523-selected-date">${selectedDayV523}</small></button></nav>${dateRows}<section class="jv-undated" data-jv-undated="true"><h4>期限のない記録 <small>${undated.length}件</small></h4><div>${undated.map(journalDayItemV411).join('')||'<p>期限なしの記録はありません。</p>'}</div></section>`;
-bindTaskDragSources(elements.timelineView);
-elements.timelineView.querySelectorAll('.jv-day-item').forEach(row=>{journalBindReadAndEditPointer(row,()=>journalOpenTimelineDetailV494(row.dataset.taskId),()=>journalOpenTimelineEditorV505(row.dataset.taskId));row.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&!e.target.closest('button,input,select')){e.preventDefault();journalOpenTimelineDetailV494(row.dataset.taskId)}})});
-elements.timelineView.querySelectorAll('[data-j494-open-task]').forEach(b=>b.addEventListener('click',e=>{
-  e.stopPropagation();journalOpenTimelineDetailV494(b.dataset.j494OpenTask);
-}));
-elements.timelineView.querySelectorAll('[data-move-to-timeline]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();journalOpenTimelineMoveV507(b.dataset.moveToTimeline)}));
-elements.timelineView.querySelectorAll('[data-jv-date]').forEach(row=>row.addEventListener('dblclick',e=>{if(!e.target.closest('[data-task-id],[data-jv-add-date]'))journalOpenChronicleCreateV522(row,row.dataset.jvDate,getDefaultOpenStatus())}));
-// Touch and keyboard entry points share the canonical task dialog and date seed.
-elements.timelineView.querySelectorAll('[data-jv-add-date]').forEach(b=>b.addEventListener('click',()=>journalOpenChronicleCreateV522(b,b.dataset.jvAddDate,getDefaultOpenStatus())));
-const root=elements.timelineView;
-root.querySelectorAll('[data-j509-layout]').forEach(button=>button.addEventListener('click',
-  ()=>journalSwitchTaskPageV509(button.dataset.j509Layout)));
-journalBindReservedTaskShortcutV565(root);
-// The sticky paper bookmark opens the existing native picker directly where
-// supported, instead of sending a phone reader back to the top of a long diary.
-// Older browsers continue using the same select via a focusable jump.
-root.querySelector('[data-j511-date-picker]')?.addEventListener('click',()=>{
-  const selector=root.querySelector('[data-j505-date-jump]');
-  if(!selector)return;
-  selector.focus({preventScroll:true});
-  if(typeof selector.showPicker==='function'){
-    try{selector.showPicker();return;}catch{} // Unsupported or blocked picker.
-  }
-  selector.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-  selector.focus({preventScroll:true});
-});
-root.querySelector('[data-j505-date-jump]')?.addEventListener('change',event=>{
-  const date=event.currentTarget.value;
-  const records=[...root.querySelectorAll('.jv-day-records[data-jv-date]')]
-    .find(day=>day.dataset.jvDate===date);
-  const dateHeading=records?.closest('.jv-chronicle-day')?.querySelector('.jv-date');
-  if(!dateHeading&&date)return;
-  journalChronicleSelectedDateV523=date;
-  const badge=root.querySelector('.j523-selected-date');
-  if(badge)badge.textContent=date?date.slice(5).replace('-','/'):'';
-  if(!dateHeading)return;
-  dateHeading.tabIndex=-1;
-  dateHeading.scrollIntoView({behavior:'auto',block:'start',inline:'nearest'});
-  dateHeading.focus({preventScroll:true});
-});
-if(root.dataset.jvDropBound!=='true'){
-root.dataset.jvDropBound='true';
-root.addEventListener('dragover',e=>{if(!isTaskDragEvent(e))return;const zone=e.target.closest('[data-jv-date],[data-jv-undated]');if(zone){e.preventDefault();zone.classList.add('jv-dropping')}});
-root.addEventListener('dragleave',e=>{const zone=e.target.closest('[data-jv-date],[data-jv-undated]');if(zone&&!zone.contains(e.relatedTarget))zone.classList.remove('jv-dropping')});
-root.addEventListener('drop',async e=>{const zone=e.target.closest('[data-jv-date],[data-jv-undated]');if(!zone)return;const payload=getTaskDragPayload(e);if(!payload)return;e.preventDefault();e.stopPropagation();zone.classList.remove('jv-dropping');try{await moveTaskByDrag(payload.id,{dueDate:zone.dataset.jvDate||'',source:'timeline'})}finally{cleanupTaskDragUi()}});
-}
-root.querySelector('[data-timeline-prev]')?.addEventListener('click',()=>journalNavigateChronicleV504('[data-timeline-prev]',()=>shiftTimeline(-1)));
-root.querySelector('[data-timeline-next]')?.addEventListener('click',()=>journalNavigateChronicleV504('[data-timeline-next]',()=>shiftTimeline(1)));
-root.querySelector('[data-timeline-today]')?.addEventListener('click',()=>journalNavigateChronicleV504('[data-timeline-today]',()=>setTimelineStart(state.timelineRange==='month'?toISODate(startOfMonth(startOfToday())):todayISO())));
-root.querySelector('[data-timeline-range]')?.addEventListener('change',e=>journalNavigateChronicleV504('[data-timeline-range]',()=>setTimelineRange(e.target.value)));
-journalRestoreChronicleSyncAnchorV528(syncAnchorV528,root);
-}
-
-// Keep the source node alive until a mouse double-click can be distinguished
-// from a read click. Touch and keyboard activation remain immediate.
-function journalBindReadAndEditPointer(row,read,edit,rememberIntent){
-  let timer=0;
-  const ignored=event=>event.target.closest('button,input,select,label');
-  row.addEventListener('click',event=>{
-    if(ignored(event))return;
-    clearTimeout(timer);
-    if(event.detail>1)return;
-    // Record the user's latest list-row navigation intent synchronously.
-    // Keep the existing 240ms read delay so double-click editing is unchanged.
-    rememberIntent?.();
-    if(event.detail===0||event.pointerType==='touch')read();
-    else timer=setTimeout(()=>{if(row.isConnected)read()},240);
-  });
-  row.addEventListener('dblclick',event=>{
-    if(ignored(event))return;
-    clearTimeout(timer);event.preventDefault();edit();
-  });
-}
-function journalDayItemV411(t){return `<article class="jv-day-item ${taskStateClasses(t)}" role="button" tabindex="0" draggable="true" data-task-drag-id="${escapeHtml(t.id)}" data-task-id="${escapeHtml(t.id)}"><strong>${escapeHtml(t.title)}</strong><span>${escapeHtml(t.status)}</span><small>${escapeHtml(t.assignee||'未割当')}</small><div class="j494-day-actions"><button type="button" data-j494-open-task="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.title)}の詳細を見る">詳細を見る</button><button type="button" data-move-to-timeline="${escapeHtml(t.id)}">日付変更</button></div></article>`}
-
 function renderBoard(tasks) {
-  if(typeof journalTaskV411 === 'function' && journalTaskV411()) return journalAtelierV420(tasks);
   const statuses = getStatusList();
   const completedView = scopeHasDone() || isCompletedStatus(elements.statusFilter.value);
   const visibleStatuses = completedView
@@ -9127,7 +5605,6 @@ function openTaskDialogFromTimeline(date, status) {
 }
 
 function renderTimeline(tasks) {
-  if(typeof journalTaskV411 === 'function' && journalTaskV411()) return journalChronicleV411(tasks);
   const start = getTimelineStartDate();
   const timelineDays = getTimelineDays(start);
   const dates = Array.from({ length: timelineDays }, (_, index) => addDays(start, index));
@@ -9347,7 +5824,6 @@ function bindTaskZeroActionsV374(container) {
 }
 
 function renderList(tasks) {
-  if(typeof journalTaskV411 === 'function' && journalTaskV411()) return journalIndexV425(tasks);
   elements.listView.innerHTML = `
     <div class="bulk-bar" data-bulk-bar hidden>
       <strong><span data-bulk-count>0</span>件選択中</strong>
@@ -10069,8 +6545,6 @@ function getDashboardFilteredTasks() {
   });
 }
 
-
-
 function openTimelineMoveDialog(taskId) {
   const task = state.tasks.find(item => item.id === taskId);
   if (!task) return toast("対象タスクが見つかりません", true);
@@ -10126,55 +6600,14 @@ async function confirmTimelineMove() {
   const result = await commitTaskDraft('timeline-move', task, draft);
   if (!result.ok) return showWriteFailure(result, 'タイムラインへ移動できませんでした。入力内容はそのままです。');
 
-  const journalSource=journalTaskV411()&&state.layout==='tasks'&&state.taskLayout==='timeline'
-    &&journalTimelineMoveSourceV507?.id===task.id?{...journalTimelineMoveSourceV507}:null;
-  if(journalSource)journalTimelineMoveCommittedV507=true;
   elements.timelineMoveDialog.close();
   state.pendingTimelineMoveTaskId = "";
   render();
-  if(journalSource)journalRevealTimelineMoveV507(journalSource,task.id,dueDate,dueChanged);
   toast("タイムラインへ移動しました");
 }
 
-// JOURNAL V607: keep a failed-save explanation next to the canonical form
-// instead of relying only on the shared 3.2-second toast. No second writer.
-function journalClearTaskSaveFeedbackV607() {
-  const feedback=elements.taskDialog?.querySelector('[data-j607-task-save-feedback]');
-  if(feedback){
-    feedback.textContent='';
-    feedback.hidden=true;
-  }
-}
-function journalShowTaskSaveFeedbackV607(result) {
-  if(!journalTaskV411()||!elements.taskDialog?.open)return;
-  const actions=elements.taskForm?.querySelector('.dialog-actions');
-  if(!actions)return;
-  let feedback=elements.taskDialog.querySelector('[data-j607-task-save-feedback]');
-  if(!feedback){
-    feedback=document.createElement('p');
-    feedback.className='j607-task-save-feedback';
-    feedback.dataset.j607TaskSaveFeedback='';
-    feedback.setAttribute('role','alert');
-    feedback.setAttribute('aria-atomic','true');
-    feedback.tabIndex=-1;
-    actions.before(feedback);
-  }
-  const error=result?.error;
-  feedback.textContent=['revision-or-relation-mismatch','remote-content-changed','already-deleted','conflict']
-    .includes(error)
-    ? '他の更新と競合したため保存できませんでした。入力内容はこの画面に残っています。閉じると未保存分は消えるため、必要な内容を控えてから閉じ、最新の案件を確認して編集し直してください。'
-    : ['network-or-read-failure','write-not-available'].includes(error)
-      ? '通信状態のため保存できませんでした。入力内容はこの画面に残っています。接続状態を確認し、回復してから再試行してください。'
-      : '保存できませんでした。入力内容はこの画面に残っています。状態を確認し、必要なら再試行してください。';
-  feedback.hidden=false;
-  // Native dialog stays open. Move only the error announcement into focus;
-  // do not clear any inputs, reset the editor, or change the selected case.
-  feedback.focus({preventScroll:true});
-  feedback.scrollIntoView({behavior:'auto',block:'nearest',inline:'nearest'});
-}
 
 function openTaskDialog(task = null, options = {}) {
-  journalClearTaskSaveFeedbackV607();
   clearTodoPromotionContext();
   if (task || !options.preserveScheduleLink) state.pendingScheduleTaskLink = "";
   elements.taskDialogTitle.textContent = task ? "タスクを編集" : "新しいタスク";
@@ -10277,7 +6710,6 @@ async function saveTaskFromForm() {
     // Keep the original promotion intent and unsaved form. The user may
     // cancel/reopen on conflict, without accidentally creating a stray task.
     showWriteFailure(saveResult, "タスクを保存できませんでした。入力内容はそのままです。");
-    journalShowTaskSaveFeedbackV607(saveResult);
     return;
   }
   state.pendingScheduleTaskLink = "";
@@ -10339,7 +6771,7 @@ function nextRecurringChild(parent) {
         generatedCount: rule.generatedCount + 1
       },
       completedAt: 0, completedMemo: "",
-      knowledgeId: "", pinned: false, comments: [],
+      knowledgeId: "", pinned: false, comments: [], actual: 0,
       checklist: (parent.checklist || []).map(item => ({ text: item.text, done: false })),
       history: appendHistory([], "定期タスクとして「" + parent.title + "」から作成されました（繰り返し予定日：" + repeatDate + "）。"),
       createdBy: getCurrentUser(), createdAt: now, updatedBy: getCurrentUser(), updatedAt: now,
@@ -11241,8 +7673,6 @@ async function saveUserSettings(remote = true) {
   if (remote) return persistMetaFields({ users: state.users, userColors: state.userColors, usersUpdatedAt: Date.now() });
 }
 
-
-
 function statusesKey(user = null) {
   const safeUser = sanitizeStatusOwner(user || localStorage.getItem("systemTaskUser") || state?.currentUser || "");
   return `system-task-statuses:${ROOM_ID}:${safeUser || "default"}`;
@@ -11533,6 +7963,16 @@ async function addCategoryFromForm(rawName = elements.newCategoryName.value) {
   syncStatusOptions(elements.statusFilter, true);
   renderCategoryManager();
   render();
+  return result;
+}
+// ひな形が使う分類のうち、まだ無いものだけをまとめて足す。
+async function addCategories(names) {
+  const missing = uniqueCategories(names).filter(name => !state.categories.some(item => normalizeText(item) === normalizeText(name)));
+  if (!missing.length) return { ok: true };
+  const previous = [...state.categories];
+  setCategories([...previous, ...missing], { persist: false, silent: true });
+  const result = await saveCategorySettings(true);
+  if (!result?.ok) setCategories(previous, { persist: false, silent: true });
   return result;
 }
 async function renameCategory(oldName, newValue) {
@@ -12778,6 +9218,8 @@ function paletteNextSnapshot() {
     roomName: state.roomName || '',
     currentUser,
     connectionMode: state.connectionMode,
+    canEdit: session.role !== 'viewer',
+    canAdmin: session.role === 'admin',
     today: todayISO(),
     users: state.users.map(user => String(user)),
     assignees: getAssigneeOptions().map(value => String(value)),
@@ -12796,8 +9238,12 @@ function paletteNextSnapshot() {
       history: (task.history || []).slice(-5).map(h => ({ text: String(h.text || ''), author: String(h.author || ''), createdAt: Number(h.createdAt) || 0 })),
       recurrence: task.recurrence || 'none', recurrenceRule: {...task.recurrenceRule}, hasSeries:isRecurringDeleteCandidate('task',task),knowledgeId:task.knowledgeId||'', pinned: Boolean(task.pinned),
       favorite: isTaskStarred(task.id), completed: isCompletedStatus(task.status), completedAt: task.completedAt || 0,
-      revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0
+      revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0,
+      projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual,
+      number: projectStore.numberOf(task.id), updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
+    projects: projectStore.snapshot(),
+    intake: intakeStore.snapshot(),
     todos: todos.map(todo => ({
       id: todo.id, text: todo.text, memo: todo.memo || '',
       completed: Boolean(todo.completed), completedAt: todo.completedAt || 0,
@@ -13065,6 +9511,92 @@ async function copyPaletteScheduleV372(command) {
   return result;
 }
 
+// 画面からの1件保存と取り込みで共通の、タスクとして保存できる値の条件。
+function isValidTaskInput(value, existing = null) {
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(value.dueDate) ? parseISODate(value.dueDate) : null;
+  return Boolean(value.title) && value.title.length <= 80 && value.requester.length <= 40 && value.tagsRaw.length <= 80
+    && value.description.length <= 6000 && value.checklistText.length <= 6000
+    && getAssigneeOptions().concat(existing?.assignee || []).includes(value.assignee)
+    && getStatusList().includes(value.status)
+    && ['緊急','高','中','低'].includes(value.priority)
+    && state.categories.concat(existing?.category || []).includes(value.category)
+    && (!value.dueDate || Boolean(parsedDate && toISODate(parsedDate) === value.dueDate))
+    && (!value.dueTime || /^\d{2}:\d{2}$/.test(value.dueTime));
+}
+
+const TASK_IMPORT_CHUNK = 100;
+// 1回分（100件まで）を、全部保存するか全部保存しないかのどちらかにする。
+// IDは呼び出し側が先に決める。結果が分からず再実行しても、同じIDなので二重に登録されない。
+async function importTasks(command) {
+  if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+  const items = Array.isArray(command.items) ? command.items : [];
+  const ids = items.map(item => String(item?.id || ''));
+  if (!items.length || items.length > TASK_IMPORT_CHUNK || new Set(ids).size !== ids.length
+    || ids.some(id => !/^[A-Za-z0-9_-]{8,80}$/.test(id))) return { ok: false, error: 'invalid-input' };
+  const stored = ids.map(id => state.tasks.find(task => task.id === id));
+  if (stored.every(task => task && task.importedAs === task.id)) return { ok: true, ids, existed: true };
+  if (stored.some(Boolean)) return { ok: false, error: 'revision-or-relation-mismatch' };
+  const now = Date.now(), user = getCurrentUser(), tasks = {};
+  for (const item of items) {
+    const checklist = normalizeChecklist(item.checklist);
+    const value = {
+      title: String(item.title || '').trim(), description: String(item.description || '').trim(),
+      requester: String(item.requester || '').trim(), tagsRaw: splitTags(item.tags).join(','),
+      checklistText: checklist.map(entry => entry.text).join('\n'),
+      assignee: String(item.assignee || ''), status: String(item.status || ''), priority: String(item.priority || ''),
+      category: String(item.category || ''), dueDate: String(item.dueDate || ''), dueTime: String(item.dueTime || '')
+    };
+    const createdAt = Number(item.createdAt), completedAt = Number(item.completedAt);
+    if (!isValidTaskInput(value) || !(createdAt > 0 && createdAt <= now) || !(completedAt >= 0 && completedAt <= now))
+      return { ok: false, error: 'invalid-input' };
+    const { tagsRaw, checklistText, ...fields } = value;
+    const task = normalizeTask({
+      ...fields, id: item.id, tags: splitTags(tagsRaw), checklist, recurrence: 'none', recurrenceRule: {},
+      comments: [], history: [], createdBy: user, createdAt, updatedBy: user, updatedAt: now,
+      // 完了日が分からない完了タスクは空のままにし、取り込んだ日の実績として数えない。
+      completedAt: isCompletedStatus(value.status) ? completedAt : 0,
+      // 自分のIDと同じ間だけ「取り込んだもの」を表す。複製すると一致しなくなり、通常の新規タスクとして扱われる。
+      importedAs: item.id
+    });
+    task.lastChange = makeTaskChangeInfo(null, task);
+    task.history = appendHistory([], 'ファイルから取り込みました。');
+    tasks[item.id] = { ...task, revision: 1 };
+  }
+  const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])));
+  return result.ok ? { ok: true, ids } : result;
+}
+
+// 取り込んだ直後の状態（版が1）のものだけを取り消す。その後に誰かが変更したものは残す。
+async function undoTaskImport(command) {
+  if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+  const ids = Array.isArray(command.ids) ? command.ids.map(String) : [];
+  if (!ids.length || ids.length > TASK_IMPORT_CHUNK) return { ok: false, error: 'invalid-input' };
+  const linked = new Set(state.schedules.map(item => item.relatedTaskId).filter(Boolean));
+  const present = ids.filter(id => state.tasks.some(task => task.id === id));
+  const removable = present.filter(id => {
+    const task = state.tasks.find(item => item.id === id);
+    return task.importedAs === id && normalizeRevision(task.revision) === 1 && !linked.has(id);
+  });
+  const kept = present.length - removable.length;
+  if (!removable.length) return { ok: true, removed: 0, kept };
+  const result = await commitTaskSet('task-import-undo', Object.fromEntries(removable.map(id => [id, null])),
+    Object.fromEntries(removable.map(id => [id, 1])));
+  return result.ok ? { ok: true, removed: removable.length, kept } : result;
+}
+
+// 複数タスクを1回の更新で送る。null は削除。guard の版が1件でも違えば、Rules が全体を拒否する。
+// extra には、同時に保存する共有データ（開始日、プロジェクト）を保存場所つきで渡す。
+function commitTaskSet(kind, tasks, guard, extra = {}) {
+  const ids = Object.keys(tasks);
+  return executeWrite(kind, ids[0], async () => {
+    const changes = Object.fromEntries(ids.map(id => [`${SHARED_PATH}/tasks/${id}`, tasks[id]]));
+    const affectedPaths = Object.keys(changes);
+    await commitGuardedUpdate({ ...changes, ...extra }, { tasks: guard });
+    applyCommittedResult({ snapshot: { tasks }, affectedPaths, mutationKind: kind });
+    return { committed: true, affectedPaths, mutationKind: kind };
+  });
+}
+
 // Palette NEXT shares the canonical business writers, including optimistic
 // revisions, history and recurring-task idempotency; no second data owner.
 async function savePaletteNextTaskV370(command) {
@@ -13092,15 +9624,7 @@ async function savePaletteNextTaskV370(command) {
   const category = String(command.category || state.categories[0] || 'その他');
   const dueDate = String(command.dueDate || '');
   const dueTime = String(command.dueTime || '');
-  const parsedDate = dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? parseISODate(dueDate) : null;
-  if (!title || title.length > 80 || requester.length > 40 || tagsRaw.length > 80
-    || description.length > 6000 || checklistText.length > 6000
-    || !getAssigneeOptions().concat(existing?.assignee || []).includes(assignee)
-    || !getStatusList().includes(status)
-    || !['緊急','高','中','低'].includes(priority)
-    || !state.categories.concat(existing?.category || []).includes(category)
-    || (dueDate && (!parsedDate || toISODate(parsedDate) !== dueDate))
-    || (dueTime && !/^\d{2}:\d{2}$/.test(dueTime)))
+  if (!isValidTaskInput({title,description,requester,tagsRaw,checklistText,assignee,status,priority,category,dueDate,dueTime}, existing))
     return { ok: false, error: 'invalid-input' };
   const parsedChecklist = parseChecklist(checklistText, existing?.checklist || []);
   if (command.checklistDone !== undefined) {
@@ -13113,6 +9637,8 @@ async function savePaletteNextTaskV370(command) {
     ? {recurrence:existing?.recurrence||'none',rule:existing?.recurrenceRule||{}}
     : originTaskRecurrence(command,existing);
   if (recurrenceConfig.error) return {ok:false,...recurrenceConfig};
+  const planned = projectStore.planOf(command, existing);
+  if (planned.error) return { ok: false, error: planned.error };
   const origin = editing ? { ids:null, linkStatus:"none" } : await reserveOriginRecordIdsV372(command, 1);
   if (origin.abort) return { ok:false, error:'origin-link-unavailable', linkStatus:origin.linkStatus };
   if (origin.ids) {
@@ -13122,7 +9648,7 @@ async function savePaletteNextTaskV370(command) {
   }
   const now = Date.now();
   const draft = normalizeTask({
-    ...existing, id, title, description, assignee, status, priority, category,
+    ...existing, ...planned.fields, id, title, description, assignee, status, priority, category,
     dueDate, dueTime, requester, tags: splitTags(tagsRaw),
     checklist: parsedChecklist,
     pinned: Boolean(command.pinned),
@@ -13146,104 +9672,30 @@ async function savePaletteNextTaskV370(command) {
   const result = editing
     ? await commitTaskDraft('task-form', existing, draft)
     : await persistTask(draft);
-  if (result.ok) return { ok: true, id, linkStatus: origin.linkStatus };
+  if (result.ok) {
+    if (editing && planned.fields.projectId !== existing.projectId) await projectStore.alignChildren(id);
+    return { ok: true, id, linkStatus: origin.linkStatus };
+  }
   if (origin.ids && result.error === 'revision-or-relation-mismatch' && await originIssuedRecordsExistV372('tasks', origin.ids))
     return { ok: true, id, linkStatus: origin.linkStatus, existed: true };
   return result;
 }
 
-// JOURNAL presentation/navigation boundary. Read-only task selection and
-// explicit return to a saved calendar context; never owns or writes records.
-window.WorkBoardJournalNavigation = Object.freeze({
-  openTask(id) {
-    if (!journalTaskV411() || !state.tasks.some(t => t.id === id)) return false;
-    selectTask(id);
-    return true;
-  },
-  // V639: explicitly open a saved event's real day using the canonical
-  // schedule renderer/navigation. Existing search, scope, user and category
-  // filters remain intact; this bridge never mutates task or schedule data.
-  openScheduleDateV639(id,date) {
-    const targetDate=String(date||'');
-    if (!journalTaskV411() || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate))return false;
-    const record=state.schedules.find(s=>s.id===String(id||''));
-    const day=parseISODate(targetDate);
-    const nav=document.querySelector('.sidebar .nav-item[data-layout="schedule"]');
-    if(!record||!day||!nav||scheduleLocalDate(record)!==targetDate)return false;
-    journalScheduleReturnNoticeV586=null;
-    journalScheduleStateV425.mode='day';
-    journalScheduleStateV425.anchor=targetDate;
-    nav.click();
-    if(state.layout!=='schedule'||elements.scheduleView.hidden)return false;
-    const shown=getFilteredSchedules({start:day,end:addDays(day,1)})
-      .some(s=>s.id===record.id&&(!journalScheduleCategoryV430
-        ||s.category===journalScheduleCategoryV430));
-    journalSchedulePreviewIdV459=shown?record.id:'';
-    journalScheduleV425();
-    requestAnimationFrame(()=>{
-      if(!journalTaskV411()||state.layout!=='schedule'||elements.scheduleView.hidden
-        ||journalScheduleStateV425.mode!=='day'||journalScheduleStateV425.anchor!==targetDate
-        ||document.querySelector('dialog[open]'))return;
-      const view=elements.scheduleView;
-      const card=[...view.querySelectorAll('.j459-day-record [data-schedule-id]')]
-        .find(node=>node.dataset.scheduleId===record.id&&node.getClientRects().length);
-      const target=card||view.querySelector('[data-j425-today]');
-      target?.focus({preventScroll:true});
-      target?.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
-      if(!card)toast('移動先の日付を表示しました。予定が見えない場合は検索・分類・担当の条件をご確認ください。');
-    });
-    return true;
-  },
-  // V616: capture the canonical display controls before navigateToTask resets
-  // task filters. The JOURNAL return bookmark stores this in memory only.
-  captureScheduleReturnV616() {
-    if (!journalTaskV411() || state.layout !== 'schedule') return null;
-    return {
-      room: ROOM_ID, user: getCurrentUser(), scope: state.scope,
-      mode: journalScheduleStateV425.mode,
-      anchor: journalScheduleStateV425.anchor,
-      previewId: journalSchedulePreviewIdV459,
-      categoryView: journalScheduleCategoryV430,
-      filters: {
-        search: elements.searchInput.value,
-        assignee: elements.assigneeFilter.value,
-        status: elements.statusFilter.value,
-        priority: elements.priorityFilter.value,
-        category: elements.categoryFilter.value,
-        overdue: elements.overdueOnly.checked,
-        today: elements.todayOnly.checked,
-        pin: elements.pinOnly.checked,
-        favorite: Boolean(elements.favoriteOnly?.checked)
-      }
-    };
-  },
-  // Called only by an explicit "return to schedule" action. The canonical
-  // sidebar navigation performs the one subsequent render.
-  restoreScheduleReturnV616(saved) {
-    if (!journalTaskV411() || !saved || saved.room !== ROOM_ID
-      || saved.user !== getCurrentUser()
-      || !['day','week','month','list'].includes(saved.mode)
-      || typeof saved.anchor !== 'string' || saved.anchor.length > 10
-      || !saved.filters || typeof saved.filters.search !== 'string') return false;
-    const f = saved.filters;
-    state.scope = saved.scope;
-    elements.searchInput.value = f.search;
-    elements.assigneeFilter.value = f.assignee;
-    elements.statusFilter.value = f.status;
-    elements.priorityFilter.value = f.priority;
-    elements.categoryFilter.value = f.category;
-    elements.overdueOnly.checked = Boolean(f.overdue);
-    elements.todayOnly.checked = Boolean(f.today);
-    elements.pinOnly.checked = Boolean(f.pin);
-    if (elements.favoriteOnly) elements.favoriteOnly.checked = Boolean(f.favorite);
-    journalScheduleStateV425.mode = saved.mode;
-    journalScheduleStateV425.anchor = saved.anchor;
-    journalScheduleCategoryV430 = saved.categoryView || '';
-    // A schedule removed while reading its task cannot leave a stale preview.
-    const id = String(saved.previewId || '');
-    journalSchedulePreviewIdV459 = state.schedules.some(s => s.id === id) ? id : '';
-    return true;
-  }
+const projectStore = createProjectStore({
+  sharedPath: SHARED_PATH, localKey: `system-task-projects:${ROOM_ID}`,
+  api: { db: session.db, ref, onValue, runTransaction },
+  canEdit: () => session.role !== 'viewer', mode: () => state.connectionMode, tasks: () => state.tasks,
+  currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId,
+  executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange, isValidTaskInput,
+  defaultStatus: getDefaultOpenStatus, addCategories,
+  starts: () => window.WorkBoardOriginStartBridge, onChange: notifyPaletteNextSubscribers
+});
+
+const intakeStore = createIntakeStore({
+  api: { db: session.db, ref, onValue, update, serverTimestamp, query: session.sdk?.database.query,
+    orderByChild: session.sdk?.database.orderByChild, limitToLast: session.sdk?.database.limitToLast }, account: Boolean(session.account),
+  roomId: ROOM_ID, sharedPath: SHARED_PATH, role: session.role, tasks: () => state.tasks.map(task => ({ id: task.id, completed: isCompletedStatus(task.status) })),
+  currentUser: getCurrentUser, isOnline: () => state.connectionMode === 'remote-online', onChange: notifyPaletteNextSubscribers
 });
 
 window.WorkBoardPaletteBridge = Object.freeze({
@@ -13295,6 +9747,31 @@ window.WorkBoardPaletteBridge = Object.freeze({
       case 'task.create':
       case 'task.update':
         result = await savePaletteNextTaskV370(command);
+        // 受付から作ったタスクは、保存できてから受付と結び付ける。
+        if (result?.ok && command.intakeId) {
+          const linked = await intakeStore.dispatch({ type: 'intake.status', id: command.intakeId, status: 'task', taskId: result.id });
+          if (!linked.ok) toast('タスクは登録しましたが、受付を「対応中」にできませんでした。受付の画面で確認してください。', true);
+        }
+        break;
+      case 'intake.status':
+      case 'intake.delete':
+      case 'intake.form.save':
+      case 'intake.form.renew':
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        result = await intakeStore.dispatch(command);
+        break;
+      case 'project.save':
+      case 'project.delete':
+      case 'project.start':
+      case 'task.plan':
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        result = await projectStore.dispatch(command);
+        break;
+      case 'task.import':
+        result = await importTasks(command);
+        break;
+      case 'task.import-undo':
+        result = await undoTaskImport(command);
         break;
       case 'task.preview-recurrence': {
         if (!paletteScheduleOwnerV372(command)) return {ok:false,error:'owner-mismatch'};

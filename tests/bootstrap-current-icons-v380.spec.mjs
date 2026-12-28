@@ -22,6 +22,7 @@ for (const width of [1366, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.addInitScript(room => {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskRoomId', room);
       localStorage.setItem('systemTaskUser', 'QA');
       Object.defineProperty(window, 'firebaseConfig', {

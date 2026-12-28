@@ -3138,7 +3138,7 @@ html[data-wb-color-theme]:not([data-wb-color-theme="default"]) body :is(
 ) {color:var(--wb-ui-muted) !important;}
 
 /* Shared feedback is themed here; historical style.css bytes are SHA-pinned.
-   Classic, Origin, Palette and JOURNAL all reuse the same #toast node. */
+   Origin and the fallback display reuse the same #toast node. */
 html .toast {
   background: var(--wb-ui-gradient, linear-gradient(145deg, #fff, #f4fbff));
   color: var(--wb-ui-ink, #132b40);

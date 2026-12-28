@@ -20,7 +20,7 @@ async function open(page, { width = 1440, height = 900, clock } = {}) {
     if (localStorage.getItem('systemTaskUser')) return;
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
-    localStorage.setItem(`workBoardDisplayV356:${room}:${encodeURIComponent('福冨')}`, 'modern');
+    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   await load(page);
   return page.locator('#modernOriginRoot');
@@ -49,7 +49,7 @@ const notices = page => page.locator('#workBoardReminderCenter');
 for (const width of [1440, 1100, 390]) test(`状態名が途切れない（${width}px）`, async ({ page }) => {
   const root = await open(page, { width });
   await addTask(page, { title: '業者回答の確認', status: '確認待ち' });
-  await root.locator(width < 771 ? '#mobileNav [data-route="tasks"]' : '.header-nav [data-route="tasks"]').click();
+  await root.locator(width < 771 ? '#mobileNav [data-route="tasks"]' : '#desktopNav [data-route="tasks"]').click();
   const status = root.locator('.origin-task-inline-status').first();
   await expect(status).toBeVisible();
   const fits = await status.evaluate(node => {
@@ -193,9 +193,9 @@ test('設定で通知の状態が分かり、試せる', async ({ page }) => {
   expect(await page.evaluate(() => window.__notifications.at(-1))).toMatchObject({ title: 'お知らせのテスト', requireInteraction: true });
 });
 
-test('Classicでは、開いているダイアログの上でもお知らせを操作できる', async ({ page }) => {
+test('予備の画面では、開いているダイアログの上でもお知らせを操作できる', async ({ page }) => {
   await open(page);
-  await page.evaluate(room => localStorage.setItem(`workBoardDisplayV356:${room}:${encodeURIComponent('福冨')}`, 'classic'), ROOM);
+  await page.evaluate(() => localStorage.setItem('workBoardFallbackDisplay', 'classic'));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30000 });
   const id = await addTask(page, { title: '回答待ちの案件' });

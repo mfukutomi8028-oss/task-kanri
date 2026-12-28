@@ -5,6 +5,7 @@ const ROOM = 'test-schedule-today-canonical-v227';
 async function installLocalState(page) {
   await page.addInitScript(({ room }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-room-name:${room}`, '情報システム共有');

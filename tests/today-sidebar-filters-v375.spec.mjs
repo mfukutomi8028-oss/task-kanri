@@ -37,6 +37,7 @@ async function boot(page,width) {
     Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null;},set(){}});
     if(localStorage.getItem('v375-fixture-ready')==='1')return;
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser',user);
     localStorage.setItem('systemTaskRoomId',room);
     localStorage.setItem('work-board-desktop-sidebar-pinned-v158','1');

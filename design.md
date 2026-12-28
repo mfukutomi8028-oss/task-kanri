@@ -1,6 +1,6 @@
 # Origin — Design system and quality contract
 
-Scope: Origin only (業務管理ボード). Baseline Ver.667; first improvement wave Ver.669 (initial candidate Ver.668), 2026-11-24. Classic and JOURNAL retain their separate identities and existing interfaces.
+Scope: Origin only (業務管理ボード). Baseline Ver.667; first improvement wave Ver.669 (initial candidate Ver.668), 2026-11-24. Origin is the only everyday display since Ver.687; Classic remains solely as the fallback when Origin cannot load.
 
 ## Product direction
 
@@ -29,7 +29,7 @@ Daily work, not a marketing landing page. Prioritize finding the next task, chec
 | Business memo | Polish | Shared heading, create action, semantic paper colors and focus. |
 | Personal sticky | Polish | Dialog width/disabled state only; keep canvas, layout, Shift gestures and save behavior. |
 | Search, other tools, details, inbox | Polish | Shared heading and specific focus/overflow/disabled fixes; preserve operation paths. |
-| Classic / JOURNAL / shared persistence | Audit boundary | No runtime change. |
+| Fallback (Classic) / shared persistence | Audit boundary | No runtime change. |
 
 No whole-screen restyle is justified by the first source pass. Further redesign requires evidence from actual rendered screens and prioritization of real usage friction.
 

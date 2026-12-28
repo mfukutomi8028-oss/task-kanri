@@ -325,19 +325,6 @@
       .sort((a, b) => compareMemoDisplayV555(a, b, memoOrder));
   }
 
-  // Shared filter adapter for JOURNAL's single search location.
-  // Uses this canonical view owner; does not introduce a data writer.
-  window.WorkBoardMemoSearchBridgeV393 = Object.freeze({
-    getPaperColors: () => MEMO_PAPER_COLORS.map((key,index) => ({key,label:MEMO_PAPER_LABELS[index]})),
-    getQuery: () => featureState.memoSearch,
-    setQuery: value => {
-      const next = String(value || '');
-      if (next === featureState.memoSearch) return;
-      featureState.memoSearch = next;
-      renderMemoView();
-    }
-  });
-
   function renderMemoView() {
     const root = document.getElementById('workMemoViewV167');
     notifyPaletteMemoPreview();
@@ -918,6 +905,7 @@
   }
 
   // Presentations share this sidecar's existing subscription and repository.
+  // storeLocal は、共有先の無い単独利用のときだけ、計画の一括変更から呼ばれる。
   window.WorkBoardOriginStartBridge = Object.freeze({
     readSnapshot:() => {
       const starts = JSON.parse(JSON.stringify(featureState.taskStarts || {}));
@@ -929,6 +917,13 @@
         }
       }
       return starts;
+    },
+    storeLocal(records) {
+      if (featureState.online) return;
+      featureState.taskStarts = { ...loadLocalStarts(), ...records };
+      localStorage.setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
+      applyFutureTaskUi();
+      window.dispatchEvent(new Event('workboard:task-starts-changed'));
     },
     async save(command={}) {
       if(command.ownerRoom!==featureState.roomId||command.ownerUser!==currentUser())

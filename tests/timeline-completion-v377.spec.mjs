@@ -40,6 +40,7 @@ async function boot(page, width) {
     });
     if (localStorage.getItem('timeline-v377-fixture-ready') === '1') return;
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     const now = new Date();
     const fmt = day => [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
     const today = fmt(now);

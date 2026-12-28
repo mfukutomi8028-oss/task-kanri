@@ -9,6 +9,7 @@ async function boot(page,room,width=1366){
     const fixture='v340-fixture-'+room;
     if (sessionStorage.getItem(fixture)!=='1') {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser','CycleQA');
       localStorage.setItem('systemTaskRoomId',room);
       localStorage.setItem('system-task-users:'+room,JSON.stringify(['CycleQA']));

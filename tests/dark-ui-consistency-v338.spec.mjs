@@ -23,6 +23,7 @@ async function boot(page, name, width=1366) {
     createdAt:now-2000,updatedAt:now-2000,revision:1,description:'通知の配色確認'}];
   await page.addInitScript(({room,todos,memos,tasks})=>{
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser','福冨');
     localStorage.setItem('systemTaskRoomId',room);
     localStorage.setItem('system-task-users:'+room,JSON.stringify(['福冨','森井']));

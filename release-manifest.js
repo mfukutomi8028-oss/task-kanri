@@ -3,26 +3,24 @@
 (function installFirstPaintGuardV304() {
   'use strict';
 
-  const VERSION = '685';
+  const VERSION = '687';
   const root = document.documentElement;
-  // Restore the same per-room/user display preference before initial paint.
-  const displayPrefix = 'workBoardDisplayV356:';
-  const validModes = new Set(['classic','modern','journal']);
-  function storageKey() {
-    let room = '', user = '';
+  // 通常はOriginを開く。Originを読み込めないときに選んだ予備の画面だけを、この端末に覚える。
+  const FALLBACK_KEY = 'workBoardFallbackDisplay';
+  let sessionFallback = false;
+  function readMode() {
+    try { return localStorage.getItem(FALLBACK_KEY) === 'classic' ? 'classic' : 'modern'; }
+    catch { return sessionFallback ? 'classic' : 'modern'; }
+  }
+  function saveMode(mode) {
+    sessionFallback = mode === 'classic';
     try {
-      room = new URLSearchParams(location.search).get('room') || localStorage.getItem('systemTaskRoomId') || 'default';
-      user = localStorage.getItem('systemTaskUser') || '';
-    } catch { room = 'default'; }
-    room = String(room).replace(/[.#$/\[\]]/g, '-').slice(0, 60);
-    return displayPrefix + encodeURIComponent(room) + ':' + encodeURIComponent(String(user));
+      if (sessionFallback) localStorage.setItem(FALLBACK_KEY, 'classic');
+      else localStorage.removeItem(FALLBACK_KEY);
+    } catch { /* 保存できない端末では、開いている間だけ切り替わる。 */ }
   }
-  function savedMode() {
-    try { const mode = localStorage.getItem(storageKey()); return validModes.has(mode) ? mode : 'classic'; }
-    catch { return 'classic'; }
-  }
-  root.dataset.wbDisplay = savedMode();
-  window.WorkBoardStartup = Object.freeze({storageKey, readMode: savedMode});
+  root.dataset.wbDisplay = readMode();
+  window.WorkBoardStartup = Object.freeze({ FALLBACK_KEY, readMode, saveMode });
   const bootClass = 'wb-first-paint-v304';
   const legacyIconMap = new Map([
     ['assets/brand.png', 'assets/brand-v184.svg'],
@@ -62,7 +60,7 @@ html.${bootClass} body { visibility: hidden !important; }
     }
     html.${bootClass} #wbBootScreen strong { font-size: 19px; font-weight: 700; }
     html.${bootClass} #wbBootScreen p { margin: 0; color: #66798c; }
-    html.${bootClass} #wbBootRetry:not([hidden]) {
+    html.${bootClass} :is(#wbBootRetry, #wbBootFallback):not([hidden]) {
       display: inline-flex; padding: 8px 17px; border-radius: 8px;
       border: 1px solid #b9c7d4; color: #344961; background: white; cursor: pointer;
     }
@@ -99,6 +97,7 @@ html.${bootClass} body { visibility: hidden !important; }
   document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('img').forEach(upgradeImage);
     document.getElementById('wbBootRetry')?.addEventListener('click', () => location.reload());
+    document.getElementById('wbBootFallback')?.addEventListener('click', () => { saveMode('classic'); location.reload(); });
   }, { once: true });
 
   let compatibilityFinalized = false;
@@ -114,12 +113,8 @@ html.${bootClass} body { visibility: hidden !important; }
   let coreReady = Boolean(window.WORK_BOARD_CORE_READY);
   let stallTimer = 0;
   function selectedDisplayReady() {
-    const mode = root.dataset.wbDisplay || 'classic';
-    if (mode === 'journal') return Boolean(document.getElementById('wbJournalHeaderV367'))
-      && Boolean(document.querySelector('link[data-workboard-style="journal-display-v367.css"][data-loaded="true"]'));
-    if (mode === 'modern') return root.dataset.modernOriginReady === 'true'
-      && Boolean(document.getElementById('modernOriginRoot'));
-    return mode === 'classic';
+    return root.dataset.wbDisplay === 'classic' || (root.dataset.modernOriginReady === 'true'
+      && Boolean(document.getElementById('modernOriginRoot')));
   }
   function revealCurrentUi() {
     if (revealed || !assetsReady || !coreReady || !selectedDisplayReady()) return;
@@ -149,29 +144,30 @@ html.${bootClass} body { visibility: hidden !important; }
     if (!window.WorkBoardSession?.current()) return watchForStall();
     const message = document.getElementById('wbBootMessage');
     if (message) message.textContent = '読み込みに時間がかかっています。通信状態をご確認ください。';
-    const retry = document.getElementById('wbBootRetry');
-    if (retry) retry.hidden = false;
+    for (const id of ['wbBootRetry', 'wbBootFallback']) {
+      const button = document.getElementById(id);
+      if (button) button.hidden = false;
+    }
   }, 18000); };
   watchForStall();
 })();
 
 window.WORK_BOARD_RELEASE = Object.freeze({
-  version: "685",
+  version: "687",
   requiredAssets: [
     "origin-task-picker.js", "reminder-center.js", "origin-messaging-entry.js", "origin-messaging-launcher.js", "origin-messaging-live.js", "origin-messaging.css", "origin-messaging.js", "workspace-messaging-activity.js", "workspace-messaging-api.js", "workspace-messaging-confirmations.js", "workspace-messaging-core.js", "workspace-messaging-directory-sync.js", "workspace-messaging-file-draft.js", "workspace-messaging-live-commands.js", "workspace-messaging-notifications.js", "workspace-messaging-personal.js", "workspace-messaging-record-links.js", "workspace-messaging-refs.js", "workspace-messaging-reference-picker.js", "workspace-messaging-inline-refs.js", "workspace-messaging-inline-editor.js", "workspace-messaging-business-draft.js", "workspace-messaging-session.js", "workspace-messaging-shared.js", "workspace-messaging-store.js", "workspace-messaging-unread-sync.js",
-    "index.html", "style.css", "color-themes-v329.css", "color-themes-v329.js", "modern-display-v356.css", "modern-display-v356.js", "note-text-format-v671.js", "origin-note-editor-v671.js", "personal-sticky-core-v659.js", "personal-sticky-store-v659.js", "origin-personal-sticky-v659.js", "origin-modern-v372.js", "journal-display-v367.css", "journal-display-v367.js", "todo-ui-v142.css", "ui-todo-light-v189.css", "ui-task-light-v189.css", "ui-schedule-mobile-v189.css", "ui-schedule-copy-v225.css", "ui-workflow-insights-v192.css", "ui-task-prerequisites-comments-v192.css", "ui-task-relations-reminders-v192.css", "ui-task-detail-responsive-v192.css", "ui-workflow-detail-v186.css", "ui-inbox-archive-v186.css", "ui-task-detail-tools-v192.css", "ui-comment-mentions-v191.css", "ui-sidebar-v180.css", "ui-task-toolbar-v179.css", "ui-comment-reactions-v191.css", "ui-work-memo-v190.css", "ui-reserved-task-v190.css", "ui-icon-system-v178.css", "ui-core-density-v188.css", "ui-brand-v185.css", "mine-icon-fix-v121.css", "ui-motion-v533.css", "app.js", "workspace-core-v537.js", "workspace-write-v538.js", "todo-sync-v136.js", "task-delete-v134.js", "recurrence-series-v354.js", "todo-controls-v144.js", "todo-tools-v145.js", "todo-history-v146.js", "dialog-lifecycle-v239.js", "todo-preview-v147.js", "workflow-core-v150.js", "workspace-archive-v540.js", "workspace-reminder-v541.js", "workspace-inbox-read-v542.js", "workspace-inbox-event-v543.js", "workspace-duplicate-meta-v545.js", "workflow-v152.js", "dependencies-v149.js", "saved-views-v148.js", "list-column-sort-v229.js", "insights-v148.js", "comments-tabs-v149.js", "completion-unpin-v150.js", "relationships-v152.js", "reminders-v152.js", "inbox-ui-v183.js", "inbox-events-v183.js", "archive-ui-v182.js", "workspace-duplicate-atomic-v544.js", "workspace-duplicate-cleanup-v546.js", "duplicate-merge-v182.js", "detail-layout-v154.js", "user-registration-v191.js", "board-account.js", "comment-mentions-v191.js", "comment-reactions-v191.js", "workspace-memo-v539.js", "workspace-start-date-v548.js", "work-features-v167.js", "work-features-ui-v190.js", "icon-system-v169.js", "workspace-bulk-update-v547.js", "bulk-actions-v243.js", "favorite-ui-v237.js", "brand-v185.js", "desktop-sidebar-v242.js", "config.js", "board-session.css", "board-session.js", "release-manifest.js",
+    "index.html", "style.css", "color-themes-v329.css", "color-themes-v329.js", "modern-display-v356.css", "modern-display-v356.js", "note-text-format-v671.js", "origin-note-editor-v671.js", "personal-sticky-core-v659.js", "personal-sticky-store-v659.js", "origin-personal-sticky-v659.js", "work-report-core.js", "task-csv-core.js", "origin-work-tools.js", "project-core.js", "workspace-projects.js", "origin-projects.js", "workspace-intake.js", "origin-intake.js", "origin-start-guide.js", "request.html", "request.css", "request.js", "origin-modern-v372.js", "todo-ui-v142.css", "ui-todo-light-v189.css", "ui-task-light-v189.css", "ui-schedule-mobile-v189.css", "ui-schedule-copy-v225.css", "ui-workflow-insights-v192.css", "ui-task-prerequisites-comments-v192.css", "ui-task-relations-reminders-v192.css", "ui-task-detail-responsive-v192.css", "ui-workflow-detail-v186.css", "ui-inbox-archive-v186.css", "ui-task-detail-tools-v192.css", "ui-comment-mentions-v191.css", "ui-sidebar-v180.css", "ui-task-toolbar-v179.css", "ui-comment-reactions-v191.css", "ui-work-memo-v190.css", "ui-reserved-task-v190.css", "ui-icon-system-v178.css", "ui-core-density-v188.css", "ui-brand-v185.css", "mine-icon-fix-v121.css", "ui-motion-v533.css", "app.js", "workspace-core-v537.js", "workspace-write-v538.js", "todo-sync-v136.js", "task-delete-v134.js", "recurrence-series-v354.js", "todo-controls-v144.js", "todo-tools-v145.js", "todo-history-v146.js", "dialog-lifecycle-v239.js", "todo-preview-v147.js", "workflow-core-v150.js", "workspace-archive-v540.js", "workspace-reminder-v541.js", "workspace-inbox-read-v542.js", "workspace-inbox-event-v543.js", "workspace-duplicate-meta-v545.js", "workflow-v152.js", "dependencies-v149.js", "saved-views-v148.js", "list-column-sort-v229.js", "insights-v148.js", "comments-tabs-v149.js", "completion-unpin-v150.js", "relationships-v152.js", "reminders-v152.js", "inbox-ui-v183.js", "inbox-events-v183.js", "archive-ui-v182.js", "workspace-duplicate-atomic-v544.js", "workspace-duplicate-cleanup-v546.js", "duplicate-merge-v182.js", "detail-layout-v154.js", "user-registration-v191.js", "board-account.js", "comment-mentions-v191.js", "comment-reactions-v191.js", "workspace-memo-v539.js", "workspace-start-date-v548.js", "work-features-v167.js", "work-features-ui-v190.js", "icon-system-v169.js", "workspace-bulk-update-v547.js", "bulk-actions-v243.js", "favorite-ui-v237.js", "brand-v185.js", "desktop-sidebar-v242.js", "config.js", "board-session.css", "board-session.js", "release-manifest.js",
     "ui-activity-dialog-v193.css", "ui-task-list-sort-v193.css", "ui-date-segment-controls-v230.css", "ui-version-display-v232.css", "ui-mobile-shell-v234.css", "date-segment-controls-v230.js",
     "assets/brand.png", "assets/brand-v184.png", "assets/brand-v184.svg", "assets/notification-brand-v319.svg", "assets/nav-todo-v168.svg", "assets/nav-memo-v168.svg",
-    "assets/nav-today-v169.svg", "assets/nav-task-v169.svg", "assets/nav-schedule-v169.svg", "assets/nav-mine-v169.svg", "assets/nav-star-v169.svg", "assets/nav-done-v169.svg", "assets/summary-open-v169.svg", "assets/summary-overdue-v169.svg", "assets/journal-bookmark-seal-v440.svg", "assets/journal-atelier-cards-v441.svg", "assets/journal-todo-stationery-v442.svg", "assets/journal-schedule-botanical-v442.svg", "assets/journal-memo-linen-v442.svg"
+    "assets/nav-today-v169.svg", "assets/nav-task-v169.svg", "assets/nav-schedule-v169.svg", "assets/nav-mine-v169.svg", "assets/nav-star-v169.svg", "assets/nav-done-v169.svg", "assets/summary-open-v169.svg", "assets/summary-overdue-v169.svg",
   ],
   optionalAssets: ["mobile-shell-v234.js"],
-  dynamicStyles: ["ui-activity-dialog-v193.css", "ui-task-list-sort-v193.css", "ui-date-segment-controls-v230.css", "ui-version-display-v232.css", "ui-todo-light-v189.css", "ui-task-light-v189.css", "ui-schedule-mobile-v189.css", "ui-schedule-copy-v225.css", "ui-workflow-insights-v192.css", "ui-task-prerequisites-comments-v192.css", "ui-task-relations-reminders-v192.css", "ui-task-detail-responsive-v192.css", "ui-workflow-detail-v186.css", "ui-inbox-archive-v186.css", "ui-task-detail-tools-v192.css", "ui-comment-mentions-v191.css", "ui-sidebar-v180.css", "ui-task-toolbar-v179.css", "ui-comment-reactions-v191.css", "ui-work-memo-v190.css", "ui-reserved-task-v190.css", "ui-icon-system-v178.css", "ui-core-density-v188.css", "ui-brand-v185.css", "color-themes-v329.css", "modern-display-v356.css", "journal-display-v367.css", "ui-motion-v533.css", "ui-mobile-shell-v234.css"],
-  dynamicScripts: ["brand-v185.js", "desktop-sidebar-v242.js", "date-segment-controls-v230.js", "todo-controls-v144.js", "todo-tools-v145.js", "todo-history-v146.js", "dialog-lifecycle-v239.js", "todo-preview-v147.js", "workflow-core-v150.js", "workspace-archive-v540.js", "workspace-reminder-v541.js", "workspace-inbox-read-v542.js", "workspace-inbox-event-v543.js", "workspace-duplicate-meta-v545.js", "workflow-v152.js", "dependencies-v149.js", "saved-views-v148.js", "list-column-sort-v229.js", "insights-v148.js", "comments-tabs-v149.js", "completion-unpin-v150.js", "relationships-v152.js", "reminders-v152.js", "inbox-ui-v183.js", "inbox-events-v183.js", "archive-ui-v182.js", "workspace-duplicate-atomic-v544.js", "workspace-duplicate-cleanup-v546.js", "duplicate-merge-v182.js", "detail-layout-v154.js", "user-registration-v191.js", "board-account.js", "comment-mentions-v191.js", "comment-reactions-v191.js", "workspace-memo-v539.js", "workspace-start-date-v548.js", "note-text-format-v671.js", "work-features-v167.js", "work-features-ui-v190.js", "icon-system-v169.js", "workspace-bulk-update-v547.js", "bulk-actions-v243.js", "favorite-ui-v237.js", "origin-note-editor-v671.js", "origin-personal-sticky-v659.js", "origin-modern-v372.js", "color-themes-v329.js", "modern-display-v356.js", "journal-display-v367.js"],
+  dynamicStyles: ["ui-activity-dialog-v193.css", "ui-task-list-sort-v193.css", "ui-date-segment-controls-v230.css", "ui-version-display-v232.css", "ui-todo-light-v189.css", "ui-task-light-v189.css", "ui-schedule-mobile-v189.css", "ui-schedule-copy-v225.css", "ui-workflow-insights-v192.css", "ui-task-prerequisites-comments-v192.css", "ui-task-relations-reminders-v192.css", "ui-task-detail-responsive-v192.css", "ui-workflow-detail-v186.css", "ui-inbox-archive-v186.css", "ui-task-detail-tools-v192.css", "ui-comment-mentions-v191.css", "ui-sidebar-v180.css", "ui-task-toolbar-v179.css", "ui-comment-reactions-v191.css", "ui-work-memo-v190.css", "ui-reserved-task-v190.css", "ui-icon-system-v178.css", "ui-core-density-v188.css", "ui-brand-v185.css", "color-themes-v329.css", "modern-display-v356.css", "ui-motion-v533.css", "ui-mobile-shell-v234.css"],
+  dynamicScripts: ["brand-v185.js", "desktop-sidebar-v242.js", "date-segment-controls-v230.js", "todo-controls-v144.js", "todo-tools-v145.js", "todo-history-v146.js", "dialog-lifecycle-v239.js", "todo-preview-v147.js", "workflow-core-v150.js", "workspace-archive-v540.js", "workspace-reminder-v541.js", "workspace-inbox-read-v542.js", "workspace-inbox-event-v543.js", "workspace-duplicate-meta-v545.js", "workflow-v152.js", "dependencies-v149.js", "saved-views-v148.js", "list-column-sort-v229.js", "insights-v148.js", "comments-tabs-v149.js", "completion-unpin-v150.js", "relationships-v152.js", "reminders-v152.js", "inbox-ui-v183.js", "inbox-events-v183.js", "archive-ui-v182.js", "workspace-duplicate-atomic-v544.js", "workspace-duplicate-cleanup-v546.js", "duplicate-merge-v182.js", "detail-layout-v154.js", "user-registration-v191.js", "board-account.js", "comment-mentions-v191.js", "comment-reactions-v191.js", "workspace-memo-v539.js", "workspace-start-date-v548.js", "note-text-format-v671.js", "work-features-v167.js", "work-features-ui-v190.js", "icon-system-v169.js", "workspace-bulk-update-v547.js", "bulk-actions-v243.js", "favorite-ui-v237.js", "origin-note-editor-v671.js", "origin-personal-sticky-v659.js", "work-report-core.js", "task-csv-core.js", "origin-work-tools.js", "origin-projects.js", "origin-intake.js", "origin-start-guide.js", "origin-modern-v372.js", "color-themes-v329.js", "modern-display-v356.js"],
   // Screen-specific bundles are kept in the full inventory for Pages, but only
   // the active display enters the blocking startup chain.
   deferredDisplayAssets: {
-    modern: { styles: [], scripts: ["origin-note-editor-v671.js", "origin-personal-sticky-v659.js", "origin-modern-v372.js"] },
-    journal: { styles: ["journal-display-v367.css"], scripts: ["journal-display-v367.js"] }
+    modern: { styles: [], scripts: ["origin-note-editor-v671.js", "origin-personal-sticky-v659.js", "work-report-core.js", "task-csv-core.js", "origin-work-tools.js", "origin-projects.js", "origin-intake.js", "origin-start-guide.js", "origin-modern-v372.js"] }
   },
   mobileScripts: ["mobile-shell-v234.js"]
 });

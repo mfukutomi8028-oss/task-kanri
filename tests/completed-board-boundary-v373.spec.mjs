@@ -44,6 +44,7 @@ async function boot(page, width, { exclusions = false } = {}) {
     Object.defineProperty(window, 'firebaseConfig', { configurable: true, get() { return null; }, set() {} });
     if (localStorage.getItem('v373-seeded')) return;
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     const now = Date.now();
     const records = [
       { id: 'mine-done', assignee: user, status: done },

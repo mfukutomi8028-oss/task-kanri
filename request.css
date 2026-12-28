@@ -1,0 +1,26 @@
+/* 受付フォーム（ログインしていない人が使う、独立した1画面） */
+:root { color-scheme: light dark; --bg: #f5f5f3; --paper: #fff; --ink: #252b37; --soft: #526071; --line: #d5dae1; --accent: #4552c4; --on: #fff; --red: #a53c4c; --note: #fff3eb; --note-ink: #7a3f20; }
+@media (prefers-color-scheme: dark) { :root { --bg: #151920; --paper: #1d222b; --ink: #ebedf4; --soft: #bdc4d2; --line: #444e5e; --accent: #a3abff; --on: #151920; --red: #e695a0; --note: #423125; --note-ink: #f0c3a2; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.75 "Noto Sans JP", "Yu Gothic", Meiryo, system-ui, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: clamp(24px, 6vw, 56px) 20px 64px; }
+h1 { margin: 0 0 8px; font-size: clamp(23px, 5vw, 28px); line-height: 1.45; overflow-wrap: anywhere; }
+h1:focus { outline: none; }
+p { margin: 0 0 16px; }
+.description { color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice { padding: 12px 16px; border-radius: 10px; background: var(--note); color: var(--note-ink); font-size: 14px; }
+form { display: grid; gap: 20px; margin-top: 24px; }
+label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
+label small { font-weight: 400; color: var(--soft); }
+input, textarea { width: 100%; min-height: 48px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; font-weight: 400; }
+textarea { min-height: 170px; resize: vertical; }
+button { min-height: 50px; padding: 12px 24px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 700; cursor: pointer; }
+button.sub { background: transparent; color: var(--accent); }
+button:disabled { opacity: .6; cursor: progress; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.error { margin: 0; color: var(--red); font-weight: 700; }
+.error:empty { display: none; }
+.status { margin: 20px 0; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.status strong { display: block; font-size: 20px; }
+.status span { color: var(--soft); font-size: 14px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }

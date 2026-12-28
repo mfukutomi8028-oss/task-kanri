@@ -11,11 +11,11 @@ test('CI scope: a Classic-only CSS change needs targeted browser, not Firebase o
   assert.equal(result.authorization, false);
 });
 
-test('CI scope: Origin and JOURNAL maintain browser contracts after Palette removal', () => {
-  const result = classifyPaths(['origin-modern-v372.js', 'journal-display-v367.css']);
+test('CI scope: Origin keeps its browser contract', () => {
+  const result = classifyPaths(['origin-modern-v372.js']);
   assert.equal(result.mode, 'targeted');
   assert.match(result.targets, /origin-modern-v372/);
-  assert.match(result.targets, /journal-display-v367/);
+  assert.deepEqual(result.shards, [1]);
   assert.equal(result.firebase, false);
 });
 
@@ -23,36 +23,12 @@ test('CI scope: removing obsolete Palette tests does not schedule deleted spec f
   const result=classifyPaths(['tests/palette-next-v369.spec.mjs','palette-next-v369.js']);
   assert.doesNotMatch(result.targets,/tests\/palette-next-v369\.spec\.mjs/);
   assert.match(result.targets,/origin-modern-v372/);
-  assert.match(result.targets,/journal-display-v367/);
-});
-
-test('CI scope: only an isolated JOURNAL change uses test-level browser sharding', () => {
-  const journal = classifyPaths(['journal-display-v367.js', 'journal-display-v367.css',
-    'tests/journal-display-v367.spec.mjs']);
-  assert.equal(journal.mode, 'targeted');
-  assert.equal(journal.targets, 'tests/journal-display-v367.spec.mjs');
-  assert.equal(journal.journalParallel, true);
-  assert.deepEqual(journal.shards, [1, 2]);
-  assert.equal(journal.shardCount, 2);
-  assert.equal(journal.firebase, false);
-  assert.equal(journal.authorization, false);
-
-  const mixed = classifyPaths(['journal-display-v367.js', 'origin-modern-v372.js']);
-  assert.equal(mixed.journalParallel, false);
-  assert.deepEqual(mixed.shards, [1]);
-  assert.equal(mixed.shardCount, 1);
-
-  const origin = classifyPaths(['origin-modern-v372.js']);
-  assert.equal(origin.journalParallel, false);
-  assert.deepEqual(origin.shards, [1]);
-  assert.equal(origin.shardCount, 1);
 });
 
 test('CI scope: shared application data code is always full-risk', () => {
   const result = classifyPaths(['app.js']);
   assert.deepEqual(result.shards, [1, 2, 3, 4]);
   assert.equal(result.shardCount, 4);
-  assert.equal(result.journalParallel, false);
   assert.equal(result.mode, 'full');
   assert.equal(result.firebase, true);
   assert.equal(result.authorization, true);
@@ -116,7 +92,7 @@ test('messaging changes require the messaging release gate; unrelated changes sk
     'security/supabase/workboard-messaging/index.ts', 'security/database.rules.messaging.candidate.json',
     'tests/origin-messaging-record-link.spec.mjs', 'test-harness/edge-boot-smoke.mjs', '.github/workflows/regression-checks.yml'])
     assert.equal(classifyPaths([file]).messaging, true, file);
-  for (const file of ['docs/messaging-operations.md', 'tests/journal-display-v367.spec.mjs', 'README.md'])
+  for (const file of ['docs/messaging-operations.md', 'tests/origin-hallmark-v668.spec.mjs', 'README.md'])
     assert.equal(classifyPaths([file]).messaging, false, file);
   assert.equal(classifyPaths([], 'schedule').messaging, true);
   assert.equal(classifyPaths([], 'workflow_dispatch').messaging, true);

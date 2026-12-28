@@ -6,6 +6,7 @@ async function installInstrumentation(page, { width = 430 } = {}) {
   await page.setViewportSize({ width, height: 900 });
   await page.addInitScript(({ room }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-tasks:${room}`, JSON.stringify([

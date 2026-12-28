@@ -41,6 +41,7 @@ async function bootLocalOnly(page, taskId) {
   const seeded = taskRecord(taskId);
   await page.addInitScript(({ room, user, task }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', user);
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '森井']));

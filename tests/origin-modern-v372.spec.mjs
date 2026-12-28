@@ -29,8 +29,7 @@ test('Modern origin renders real app data and can switch back to Classic', async
   await expect(root.locator('#workspace')).toContainText('タスク');
   await root.locator('#desktopNav [data-route="todos"]').click();
   await expect(root.locator('#workspace')).toContainText('ToDo');
-  await root.locator('#originSettingsToggle').click();
-   await root.locator('#originDisplaySelect').selectOption('classic');
+  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
   await expect(page.locator('html')).toHaveAttribute('data-wb-display','classic');
   await expect(root).toBeHidden();
   await expect(page.locator('.app-shell')).toBeVisible();
@@ -89,8 +88,7 @@ test('Origin ToDo changes appear in Classic with the same data source', async ({
   await host.locator('[data-form="quick-todo"] input[name="title"]').fill('共通データ接続の確認');
   await host.locator('[data-form="quick-todo"] button[type="submit"]').click();
   await expect(host.locator('#workspace')).toContainText('共通データ接続の確認');
-  await host.locator('#originSettingsToggle').click();
-   await host.locator('#originDisplaySelect').selectOption('classic');
+  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
   await page.locator('.nav-item[data-layout="todos"]').evaluate(el=>el.click());
   await expect(page.locator('#todoView')).toContainText('共通データ接続の確認');
 });
@@ -132,8 +130,7 @@ test('Origin schedule creates and edits in the Modern drawer, using the canonica
     window.WorkBoardPaletteBridge.readSnapshot().schedules.some(item=>item.title==='Modern予定を更新しました')
   )).toBe(true);
   await expect(page.locator('#scheduleDialog')).toBeHidden();
-  await root.locator('#originSettingsToggle').click();
-   await root.locator('#originDisplaySelect').selectOption('classic');
+  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
   await expect(page.locator('.app-shell')).toBeVisible();
 });
 
@@ -3477,7 +3474,6 @@ test('Origin header preserves all six tabs and groups appearance and user settin
  await expect(settings).toHaveAttribute('aria-expanded','true');
  await expect(panel.locator('#themeBtn')).toBeVisible();
  await expect(panel.locator('#originColorSelect')).toBeVisible();
- await expect(panel.locator('#originDisplaySelect')).toBeVisible();
  await expect(panel.locator('#originAccount')).toBeVisible();
  await panel.locator('#originColorSelect').selectOption('lavender');
  await expect(page.locator('html')).toHaveAttribute('data-wb-color-theme','lavender');
@@ -3565,7 +3561,7 @@ test('Origin independent inbox separates important messages and categorized acti
  await dialog.locator('[data-action="origin-inbox-close"]').click();
  await expect(shortcut).toBeFocused();
  await host.locator('#desktopNav [data-route="tools"]').click();
- await expect(host.locator('.origin-tool-nav button')).toHaveCount(5);
+ await expect(host.locator('.origin-tool-nav button')).toHaveCount(6);
  await expect(host.locator('.origin-tool-nav')).not.toContainText('受信箱');
 });
 
@@ -3592,7 +3588,7 @@ for(const width of [320,390]){
   await expect(dialog).toBeHidden();
   await expect(shortcut).toBeFocused();
   await host.locator('#mobileNav [data-route="tools"]').click();
-  await expect(host.locator('.origin-tool-nav button')).toHaveCount(5);
+  await expect(host.locator('.origin-tool-nav button')).toHaveCount(6);
   await expect(host.locator('.origin-tool-nav')).not.toContainText('受信箱');
  });
 }

@@ -8,6 +8,7 @@ const coreDensitySource = fs.readFileSync(new URL('../ui-core-density-v188.css',
 async function boot(page) {
   await page.addInitScript(({ room, roomName }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-room-name:${room}`, roomName);

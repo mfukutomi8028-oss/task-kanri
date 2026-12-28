@@ -37,7 +37,7 @@ for(const width of [320,390,1366]){
   });
   expect(Math.abs(positions.dx)).toBeLessThanOrEqual(2);
   expect(Math.abs(positions.dy)).toBeLessThanOrEqual(2);
-  await expect(form.locator('.origin-editor-block')).toHaveCount(3);
+  await expect(form.locator('.origin-editor-block')).toHaveCount(4);
   await expect(form.locator('.origin-editor-block').first().locator('[name="title"]')).toBeVisible();
   await expect(form.locator('.origin-editor-block').first().locator('[name="desc"]')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);

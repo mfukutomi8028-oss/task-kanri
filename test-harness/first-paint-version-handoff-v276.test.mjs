@@ -79,7 +79,7 @@ test('Ver.277+ product: first-paint reveal and legacy image compatibility stay u
   assert.doesNotMatch(manifest, /window\.setTimeout\(revealCurrentUi, 4000\)/);
   assert.match(manifest, /window\.addEventListener\('workboard:core-ready', handleCoreReady/);
   assert.match(manifest, /selectedDisplayReady\(\)/);
-  assert.match(manifest, /root\.dataset\.wbDisplay = savedMode\(\)/);
+  assert.match(manifest, /root\.dataset\.wbDisplay = readMode\(\)/);
 });
 
 test('Ver.277+ product: focus/pageshow recovery remains config-owned', () => {

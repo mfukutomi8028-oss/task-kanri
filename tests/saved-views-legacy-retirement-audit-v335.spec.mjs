@@ -47,6 +47,7 @@ async function boot(page, suffix, { baseSort = 'priority' } = {}) {
     const seedKey = `v335-saved-views-seeded:${room}`;
     if (sessionStorage.getItem(seedKey) !== '1') {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem('systemTaskUser', '福冨');
       localStorage.setItem('systemTaskRoomId', room);
       localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '土屋']));

@@ -6,6 +6,7 @@ const SOURCE = 'todo-history-v146.js';
 async function installAudit(page) {
   await page.addInitScript(({ room, source }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
 

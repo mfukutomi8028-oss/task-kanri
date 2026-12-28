@@ -132,6 +132,75 @@ try {
   await deny('停止後の共有読取', () => fresh.get(`${B1}/shared`));
   await deny('停止後の個人データ読取', () => fresh.get(`${B1}/personal/${fresh.uid}`));
   await deny('管理者が自分を停止', () => admin.set(`${B1}/access/members/${admin.uid}`, null));
+
+  // 新しいボード: 管理者だけが、何も無い場所に作れる。元のボードの人は入れない。
+  const boardOf = letter => `b-${letter.repeat(24)}`;
+  const creation = (user, id, from = 'test-rules-1', changes = {}) => ({
+    [`roomsV2/${id}/access/origin`]: { from, by: user.uid }, [`roomsV2/${id}/access/members/${user.uid}`]: { role: 'admin', name: '管理' },
+    [`userBoards/${user.uid}/${id}`]: true, ...changes
+  });
+  for (const letter of ['a', 'c', 'd', 'e']) for (const child of [`roomsV2/${boardOf(letter)}`]) await database(PROJECT, child, 'DELETE');
+  await deny('編集者によるボード作成', () => editor.update(creation(editor, boardOf('a'))));
+  await deny('管理していないボードを元にした作成', () => admin.update(creation(admin, boardOf('a'), 'test-rules-2')));
+  await deny('経路を偽った作成', () => admin.update(creation(admin, boardOf('a'), 'test-rules-1/shared')));
+  await deny('決まった形でない番号での作成', () => admin.update(creation(admin, 'other-board')));
+  await deny('他の人を最初の管理者にする作成', () => admin.update({ ...creation(admin, boardOf('a')), [`roomsV2/${boardOf('a')}/access/members/${editor.uid}`]: { role: 'admin', name: '編集' } }));
+  await deny('元を示さない管理者登録', () => admin.set(`roomsV2/${boardOf('a')}/access/members/${admin.uid}`, { role: 'admin', name: '管理' }));
+  await allow('管理者によるボード作成', () => admin.update(creation(admin, boardOf('a'))));
+  await allow('作ったボードの名前', () => admin.set(`roomsV2/${boardOf('a')}/shared/meta/roomName`, '新しい組織'));
+  await deny('既にあるボードの乗っ取り', () => admin.update(creation(admin, 'test-rules-2')));
+  await deny('作ったボードへの再作成', () => admin.update(creation(admin, boardOf('a'))));
+  await deny('元のボードの編集者による読取', () => editor.get(`roomsV2/${boardOf('a')}/shared`));
+  await deny('元のボードの編集者による参加', () => editor.set(`userBoards/${editor.uid}/${boardOf('a')}`, true));
+  await deny('元の記録の書き換え', () => admin.set(`roomsV2/${boardOf('a')}/access/origin/from`, 'test-rules-2'));
+
+  // 受付フォーム
+  const T = 'T'.repeat(32), id = letter => letter.repeat(28);
+  await database(PROJECT, `intakeForms/${T}`, 'DELETE'); await database(PROJECT, `${B1}/intake`, 'DELETE'); await database(PROJECT, 'intakeStatus/test-rules-1', 'DELETE');
+  const form = values => ({ board: 'test-rules-1', enabled: true, title: '依頼の受付', createdAt: serverTimestamp(), ...values });
+  await deny('編集者によるフォーム作成', () => editor.set(`intakeForms/${T}`, form()));
+  await deny('別ボードのフォーム作成', () => admin.set(`intakeForms/${T}`, form({ board: 'test-rules-2' })));
+  await allow('管理者によるフォーム作成', () => admin.set(`intakeForms/${T}`, form()));
+  await allow('リンクを知る人の表示', () => nobody.get(`intakeForms/${T}`));
+  await deny('フォーム一覧の読取', () => nobody.get('intakeForms'));
+  const post = (user, key, { item = {}, gate = {}, board = 'test-rules-1' } = {}) => user.update({
+    [`roomsV2/${board}/intake/${key}`]: { form: T, title: '合成の依頼', body: '本文', name: '依頼者', status: 'new', createdAt: serverTimestamp(), ...item },
+    [`intakeStatus/${board}/${key}`]: { status: 'new', updatedAt: serverTimestamp() },
+    [`intakeForms/${T}/gate`]: { at: serverTimestamp(), from: serverTimestamp(), count: 1, last: key, ...gate }
+  });
+  await deny('上限を超える長さの送信', () => post(nobody, id('a'), { item: { title: 'あ'.repeat(81) } }));
+  await deny('対応済みを装った送信', () => post(nobody, id('a'), { item: { status: 'done' } }));
+  await deny('余分な項目の送信', () => post(nobody, id('a'), { item: { admin: true } }));
+  await deny('別ボードへの送信', () => post(nobody, id('a'), { board: 'test-rules-2' }));
+  await deny('件数を数えない送信', () => nobody.set(`${B1}/intake/${id('a')}`, { form: T, title: 'x', body: 'x', name: 'x', status: 'new', createdAt: serverTimestamp() }));
+  await deny('件数だけを進める書込', () => nobody.set(`intakeForms/${T}/gate`, { at: serverTimestamp(), from: serverTimestamp(), count: 1, last: id('a') }));
+  await allow('ログインしていない人の送信', () => post(nobody, id('a')));
+  const from = (await nobody.get(`intakeForms/${T}/gate/from`)).val();
+  await deny('間隔を空けない送信', () => post(nobody, id('b'), { gate: { from, count: 2 } }));
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  await deny('件数を戻した送信', () => post(nobody, id('b')));
+  await allow('間隔を空けた送信', () => post(nobody, id('b'), { gate: { from, count: 2 } }));
+  await database(PROJECT, `intakeForms/${T}/gate`, 'PUT', { at: 1, from: Date.now() - 1000, count: 100, last: id('b') });
+  const full = (await nobody.get(`intakeForms/${T}/gate/from`)).val();
+  await deny('1日の上限を超える送信', () => post(nobody, id('c'), { gate: { from: full, count: 101 } }));
+  for (const [label, user] of [['未ログイン', nobody], ['別ボードの人', other]]) {
+    await deny(`${label} 受付の一覧`, () => user.get(`${B1}/intake`));
+    await deny(`${label} 受付の内容`, () => user.get(`${B1}/intake/${id('a')}`));
+    await deny(`${label} 受付の書き換え`, () => user.set(`${B1}/intake/${id('a')}/title`, 'x'));
+    await deny(`${label} 状況の書き換え`, () => user.set(`intakeStatus/test-rules-1/${id('a')}`, { status: 'done', updatedAt: serverTimestamp() }));
+    await allow(`${label} 控えによる状況の確認`, () => user.get(`intakeStatus/test-rules-1/${id('a')}`));
+    await deny(`${label} 状況の一覧`, () => user.get('intakeStatus/test-rules-1'));
+  }
+  const handle = { [`${B1}/intake/${id('a')}/status`]: 'task', [`${B1}/intake/${id('a')}/taskId`]: 't1', [`${B1}/intake/${id('a')}/handledBy`]: '編集', [`${B1}/intake/${id('a')}/updatedAt`]: serverTimestamp(), [`intakeStatus/test-rules-1/${id('a')}`]: { status: 'task', updatedAt: serverTimestamp() } };
+  await allow('閲覧者の受付の読取', () => viewer.get(`${B1}/intake`));
+  await deny('閲覧者の対応', () => viewer.update(handle));
+  await allow('編集者の対応', () => editor.update(handle));
+  await deny('編集者によるフォームの停止', () => editor.set(`intakeForms/${T}/enabled`, false));
+  await allow('管理者によるフォームの停止', () => admin.set(`intakeForms/${T}/enabled`, false));
+  await database(PROJECT, `intakeForms/${T}/gate`, 'DELETE');
+  await deny('停止中のフォームへの送信', () => post(nobody, id('d')));
+  await allow('受付の削除', () => editor.set(`${B1}/intake/${id('b')}`, null));
+  await allow('フォームの削除', () => admin.set(`intakeForms/${T}`, null));
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

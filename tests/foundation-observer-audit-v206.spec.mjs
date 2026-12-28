@@ -5,6 +5,7 @@ const ROOM = 'test-foundation-observer-audit-v207';
 async function installAuditBoundary(page) {
   await page.addInitScript(({ room }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
 

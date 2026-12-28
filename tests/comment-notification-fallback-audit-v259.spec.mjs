@@ -49,6 +49,7 @@ test('direct inbox failure after commit does not roll back reaction or reply sta
   await installSessionStub(page);
   await page.addInitScript(({ room, task }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '森井']));

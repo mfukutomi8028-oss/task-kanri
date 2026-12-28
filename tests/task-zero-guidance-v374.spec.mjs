@@ -27,6 +27,7 @@ async function start(page, width, seed) {
     Object.defineProperty(window, 'firebaseConfig', { configurable: true, get() { return null; }, set() {} });
     if (localStorage.getItem('v374-initialized')) return;
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     const now = Date.now();
     const items = seed === 'empty' ? [] : [
       { id: 'v374-mine-open', assignee: user, status: '未着手', title: 'V374 申し送り' },

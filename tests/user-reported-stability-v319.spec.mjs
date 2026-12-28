@@ -6,6 +6,7 @@ const FUTURE_IDS = ['future-1', 'future-2', 'future-3', 'future-4'];
 async function installSafetyBoundary(page) {
   await page.addInitScript(({ room, futureIds }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-tasks:${room}`, JSON.stringify(futureIds.map((id, index) => ({

@@ -137,3 +137,8 @@
   .account-members li:not(.account-request) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .account-members li:not(.account-request) > strong { grid-column: 1 / -1; }
 }
+.account-note { margin: 0 0 8px; font-size: 13px; line-height: 1.7; }
+.account-dialog .account-board { display: grid; gap: 6px; padding: 0; }
+.account-board label { font-size: 13px; font-weight: 700; }
+.account-board > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.account-board input { flex: 1 1 200px; min-width: 0; min-height: 44px; }

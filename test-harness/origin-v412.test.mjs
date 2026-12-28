@@ -3,12 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const origin=readFileSync('origin-modern-v372.js','utf8');
-const selector=readFileSync('modern-display-v356.js','utf8');
 const memo=readFileSync('work-features-v167.js','utf8');
 
-test('Origin is the display name while the stored modern mode remains compatible',()=>{
- assert.match(selector,/\['modern', 'Origin'/);
- assert.match(origin,/<option value=\\\"modern\\\">Origin<\/option>/);
+test('Origin has the account entry and no user switcher',()=>{
  assert.match(origin,/id=\\"originAccount\\"/);
  assert.doesNotMatch(origin,/selectUser/);
 });
@@ -51,7 +48,6 @@ test('Ver.415 Origin retains pending drafts, refocuses swatches and supports sch
  assert.match(origin,/const swatch=Array\.from\(workspace\.querySelectorAll\('\[data-action="memo-color"\]'\)\)/);
  assert.match(origin,/target\?\.focus\(\{preventScroll:true\}\)/);
  assert.match(origin,/window\.confirm\(/);
- assert.match(origin,/\.header-inner\{flex-wrap:wrap/);
  assert.doesNotMatch(origin,/localStorage\.setItem/);
 });
 
@@ -68,10 +64,10 @@ test('Origin memo library navigation keeps pinned order and adds safe view-only 
  assert.doesNotMatch(origin,/memoQuery.*localStorage\.setItem/);
 });
 
-test('Origin responsive desktop header keeps tabs on an independent row',()=>{
- assert.ok(origin.includes("@media (min-width:771px) and (max-width:1500px)"));
- assert.ok(origin.includes(".header-nav{order:2;flex:0 0 100%"));
- assert.ok(origin.includes(".header-tools{order:1;margin-left:auto"));
+test('Origin keeps navigation in the side menu, apart from the one-row header',()=>{
+ assert.match(origin,/<aside class=\\?"side-nav\\?" id=\\?"sideNav\\?"/);
+ assert.doesNotMatch(origin,/\.header-nav\{order:2/,'the former two-row header must not come back');
+ assert.ok(origin.includes('.app-body{--side-width:76px}'),'medium widths use the narrow rail');
  assert.ok(origin.includes("id=\"originMemoQuery\""));
  assert.ok(origin.includes('class="origin-memo-result"'));
 });
@@ -130,7 +126,7 @@ test('Origin keeps workspace interaction stable during canonical refresh',()=>{
  assert.match(origin,/target\.focus\(\{preventScroll:true\}\)/);
  assert.match(origin,/function refreshFromCanonical\(\)/);
  assert.match(origin,/if\(taskComposing\|\|memoComposing\|\|scheduleComposing\|\|todoComposing\)return/);
- assert.match(origin,/bridge\.subscribe\(s=>\{snapshot=s;refreshFromCanonical\(\)\}\)/);
+ assert.match(origin,/bridge\.subscribe\(s=>\{snapshot=s;originIntake\.watch\(\);refreshFromCanonical\(\)\}\)/);
  assert.match(origin,/memoBridge\?\.subscribe\?\.\(items=>\{memoItems=items;refreshFromCanonical\(\)\}\)/);
  assert.match(origin,/function handleRoute\(route\)/);
  assert.match(origin,/viewScrollPositions\[view\]=window\.scrollY/);

@@ -40,6 +40,7 @@ async function configurePage(page, initialTasks) {
     const firstBoot = sessionStorage.getItem(seedKey) !== '1';
     if (firstBoot) {
       localStorage.clear();
+      localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
       localStorage.setItem(`system-task-tasks:${room}`, JSON.stringify(tasks));
       sessionStorage.setItem(seedKey, '1');
     }

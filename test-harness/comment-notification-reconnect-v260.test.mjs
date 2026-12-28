@@ -38,7 +38,7 @@ test('failed observer deliveries are persisted per event before write and remove
 test('pending fallback queue remains bounded, expires old entries, migrates legacy storage, and does not flush without a remote connection', () => {
   assert.match(observer, /PENDING_LIMIT=200,PENDING_MAX_AGE=14\*24\*60\*60\*1000/);
   assert.match(observer, /Date\.now\(\)-queuedAt>PENDING_MAX_AGE/);
-  assert.match(observer, /entries\.slice\(0,Math\.max\(0,entries\.length-PENDING_LIMIT\)\)/);
+  assert.match(observer, /entries\.splice\(0,Math\.max\(0,entries\.length-PENDING_LIMIT\)\)/);
   assert.match(observer, /function migrateLegacyPending\(\)/);
   assert.match(observer, /localStorage\.removeItem\(legacyPendingStorageKey\)/);
   assert.match(observer, /if\(!remoteReady\)return\{ok:false,offline:true\}/);

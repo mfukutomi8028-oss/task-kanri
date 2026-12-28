@@ -5,6 +5,7 @@ const ROOM = 'test-foundation-overlap-v200';
 async function installLocalOnlyBoundary(page) {
   await page.addInitScript(({ room }) => {
     localStorage.clear();
+    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     Object.defineProperty(window, 'firebaseConfig', { configurable: true, get() { return null; }, set() {} });
