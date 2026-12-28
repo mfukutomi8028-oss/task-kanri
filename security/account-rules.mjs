@@ -136,6 +136,22 @@ export const accountRules = {
         '.read': canRead,
         $task: { '.write': canEdit, '.validate': 'newData.isNumber() && newData.val() >= 0' }
       },
+      // プロジェクトのひな形。共有データ全体を読み書きする処理（削除など）に中身を含めないよう、shared の外に置く。
+      projectTemplates: {
+        '.read': canRead,
+        index: {
+          $id: {
+            '.write': canEdit,
+            '.validate': "newData.hasChildren(['name', 'count', 'by', 'savedAt']) && newData.parent().parent().child('body/' + $id).exists()",
+            name: text(1, 40), color: text(1, 20), by: text(1, 12),
+            count: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 200' },
+            savedAt: { '.validate': 'newData.val() === now' },
+            ...noOther
+          }
+        },
+        body: { $id: { '.write': canEdit, ...text(2, 400000) } },
+        ...noOther
+      },
       intake: {
         '.read': canRead,
         '.indexOn': ['createdAt'],

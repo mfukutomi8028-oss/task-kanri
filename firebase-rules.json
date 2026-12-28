@@ -150,6 +150,42 @@
             ".validate": "newData.isNumber() && newData.val() >= 0"
           }
         },
+        "projectTemplates": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          "index": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+              ".validate": "newData.hasChildren(['name', 'count', 'by', 'savedAt']) && newData.parent().parent().child('body/' + $id).exists()",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+              },
+              "color": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+              },
+              "count": {
+                ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 200"
+              },
+              "savedAt": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "body": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+              ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 400000"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "intake": {
           ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
           ".indexOn": [

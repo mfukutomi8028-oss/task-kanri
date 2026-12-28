@@ -283,6 +283,17 @@ try {
   await deny('合計を減らさない削除', () => editor.set(L(1), null));
   await allow('管理者による削除', () => admin.update(put(1, null, -45)));
   await allow('合計の読取', async () => { if ((await viewer.get(total)).val() !== 60) throw new Error('合計が違います'); });
+
+  // プロジェクトのひな形
+  const P = `${B1}/projectTemplates`, template = (body, extra = {}) => ({ [`${P}/index/x1`]: { name: '型', count: 3, color: 'teal', by: '編集', savedAt: serverTimestamp(), ...extra }, [`${P}/body/x1`]: body });
+  for (const [label, user] of [['未ログイン', nobody], ['別ボードの人', other]]) await deny(`${label}のひな形の読取`, () => user.get(`${P}/index`));
+  await deny('閲覧者のひな形の保存', () => viewer.update(template('{}')));
+  await deny('中身の無いひな形', () => editor.update(template(null)));
+  await deny('大きすぎるひな形', () => editor.update(template('あ'.repeat(400001))));
+  await deny('知らない項目のひな形', () => editor.update(template('{}', { other: 1 })));
+  await allow('編集者のひな形の保存', () => editor.update(template('{}')));
+  await allow('閲覧者のひな形の読取', () => viewer.get(`${P}/body/x1`));
+  await allow('ひな形の削除', () => admin.update({ [`${P}/index/x1`]: null, [`${P}/body/x1`]: null }));
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

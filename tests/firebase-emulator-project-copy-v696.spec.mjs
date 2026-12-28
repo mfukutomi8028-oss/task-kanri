@@ -33,6 +33,7 @@ async function openBoard(page, name) {
   return page.locator('#modernOriginRoot');
 }
 const newPage = async browser => (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+const templates = child => readDb(`roomsV2/${ROOM}/projectTemplates/${child}`);
 const shared = () => readDb(sharedPath(ROOM));
 
 test('複製とひな形は1回の保存で関係ごと作られ、ひな形はもう1人も使える', async ({ page, browser }) => {
@@ -40,8 +41,8 @@ test('複製とひな形は1回の保存で関係ごと作られ、ひな形は�
   await editor.locator('.side-list [data-action="project-open"]').filter({ hasText: '合成の計画' }).click();
   await editor.locator('[data-action="project-tab"][data-value="settings"]').click();
   await editor.locator('[data-template-form] button').click();
-  await expect.poll(async () => Object.keys((await shared()).projectTemplates?.index || {}).length).toBe(1);
-  const template = JSON.parse(Object.values((await shared()).projectTemplates.body)[0]);
+  await expect.poll(async () => Object.keys(await templates('index') || {}).length).toBe(1);
+  const template = JSON.parse(Object.values(await templates('body'))[0]);
   expect(template.tasks.map(task => 'assignee' in task)).toEqual([false, false]);
   await editor.locator('[data-action="start-copy"]').click();
   await editor.locator('#startName').fill('合成の複製');

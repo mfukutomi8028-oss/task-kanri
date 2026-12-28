@@ -1,6 +1,7 @@
 // プロジェクトの複製と、ボードで共有する自作のひな形。
 // 元のプロジェクトから「写し」を作り、新しい開始日に合わせて並べ直す。保存は workspace-projects.js の project.start が1回で行う。
 // ひな形は、一覧に出す情報（projectTemplates/index）と中身（projectTemplates/body）を分け、中身は選んだときだけ読む。
+// 共有データ全体を読み書きする処理（削除など）を重くしないよう、shared の外に置く。
 (function installProjectTemplates(root) {
   'use strict';
   const core = root.WorkBoardProjectCore;
@@ -56,7 +57,7 @@
     session = value || { account: false };
     if (!session.account) try { local = { index: {}, body: {}, ...JSON.parse(root.localStorage?.getItem(LOCAL_KEY + board()) || '{}') }; } catch { /* 壊れた控えは空として扱う。 */ }
   });
-  const path = child => `roomsV2/${session.roomId}/shared/projectTemplates/${child}`;
+  const path = child => `roomsV2/${session.roomId}/projectTemplates/${child}`;
   async function read(child) {
     await ready;
     if (!session.account) return child.split('/').reduce((value, key) => value?.[key], local) ?? null;
@@ -72,8 +73,8 @@
       local = next;
       return;
     }
-    const { ref, update } = session.sdk.database;
-    await update(ref(session.db), { [path(`index/${id}`)]: index, [path(`body/${id}`)]: body });
+    const { ref, update, serverTimestamp } = session.sdk.database;
+    await update(ref(session.db), { [path(`index/${id}`)]: index && { ...index, savedAt: serverTimestamp() }, [path(`body/${id}`)]: body });
   }
   const list = async () => Object.entries(await read('index') || {}).map(([id, item]) => ({ id, name: String(item?.name || ''), count: Number(item?.count) || 0, color: item?.color || '', by: String(item?.by || ''), savedAt: Number(item?.savedAt) || 0 }))
     .filter(item => item.name).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
