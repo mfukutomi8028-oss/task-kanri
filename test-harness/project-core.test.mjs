@@ -59,6 +59,7 @@ test('ガントは、マイルストーン順に親子を並べ、消えたマ�
   assert.deepEqual(rows.map(item => [item.label, item.rows.map(row => `${row.depth}${row.task.id}`)]),
     [['準備', ['04']], ['一期', ['01', '15']], ['マイルストーンなし', ['02', '03']]]);
   assert.deepEqual(core.ganttRows([task({ assignee: '' }), task({ assignee: '佐藤' })], { group: 'assignee' }).map(item => item.label), ['佐藤', '担当者なし']);
+  assert.deepEqual(core.ganttRows([task({ status: '対応中' }), task({ status: '旧状態' }), task({ status: '未着手' })], { group: 'status', statuses: ['未着手', '対応中'] }).map(item => item.label), ['未着手', '対応中', '旧状態']);
 });
 
 test('棒の範囲と移動は、決めていない開始日を勝手に作らない', () => {

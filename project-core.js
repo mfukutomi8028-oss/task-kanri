@@ -130,12 +130,12 @@
     return { start, end: task.due, guessed: start !== task.startDate };
   }
 
-  // グループの並び：マイルストーン順（または担当者名順）。その中は親→子、開始の早い順。
-  function ganttRows(tasks, { group = 'milestone', project = null, projects = [] } = {}) {
+  // グループの並び：マイルストーン・プロジェクト・状態は登録順、担当者は名前順。その中は親→子、開始の早い順。
+  function ganttRows(tasks, { group = 'milestone', project = null, projects = [], statuses = [] } = {}) {
     const tree = buildTree(tasks);
     const startOf = task => barRange(task)?.start || '9999';
     const compare = (a, b) => startOf(a).localeCompare(startOf(b)) || (a.due || '9999').localeCompare(b.due || '9999') || a.title.localeCompare(b.title, 'ja');
-    const keyOf = task => group === 'assignee' ? task.assignee || '' : group === 'project' ? task.projectId : group === 'none' ? '' : task.milestoneId;
+    const keyOf = task => group === 'assignee' ? task.assignee || '' : group === 'status' ? task.status || '' : group === 'project' ? task.projectId : group === 'none' ? '' : task.milestoneId;
     const buckets = new Map();
     for (const task of tree.roots) {
       const key = keyOf(task);
@@ -146,16 +146,17 @@
     const labelOf = key => {
       if (group === 'none') return '';
       if (group === 'assignee') return key || '担当者なし';
+      if (group === 'status') return key || '状態なし';
       if (group === 'project') return projects.find(item => item.id === key)?.name || 'プロジェクトなし';
       return milestones.find(item => item.id === key)?.name || 'マイルストーンなし';
     };
     const order = key => group === 'milestone' ? milestones.findIndex(item => item.id === key)
-      : group === 'project' ? projects.findIndex(item => item.id === key) : 0;
+      : group === 'project' ? projects.findIndex(item => item.id === key) : group === 'status' ? statuses.indexOf(key) : 0;
     const rank = key => key === '' || order(key) < 0 ? Infinity : order(key);
     // 消えたマイルストーンを指すタスクも「なし」へまとめる。
     const merged = new Map();
     for (const [key, items] of buckets) {
-      const known = rank(key) !== Infinity || group === 'assignee' ? key : '';
+      const known = rank(key) !== Infinity || group === 'assignee' || group === 'status' ? key : '';
       merged.set(known, [...(merged.get(known) || []), ...items]);
     }
     return [...merged].sort(([a], [b]) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) || labelOf(a).localeCompare(labelOf(b), 'ja'))

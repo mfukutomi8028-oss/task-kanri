@@ -37,11 +37,17 @@ async function addTasks(page,records){
     title:item.title,description:'確認用の説明 '+item.title,
     status:item.status||'未着手',priority:item.priority||'中',
     assignee:s.users?.[0]||s.currentUser,category:s.categories[0],
-    requester:'',tags:'',dueDate:dateOffset(item.days),dueTime:'14:00',
+    requester:'',tags:'',dueDate:dateOffset(item.days),dueTime:item.days===null?'':'14:00',
     checklist:'設計確認\n動作確認',checklistDone:[true,false],pinned:false
    });
    if(!created?.ok)throw Error(JSON.stringify(created));
    result.push(created.id);
+   if(!item.start)continue;
+   // 開始日はタスク本体とは別に保存されるため、日程の変更として入れる。
+   const task=bridge.readSnapshot().tasks.find(x=>x.id===created.id);
+   const planned=await bridge.dispatch({type:'task.plan',ownerRoom:s.roomId,ownerUser:s.currentUser,
+    items:[{id:task.id,revision:Number(task.revision),patch:{startDate:dateOffset(item.start),dueDate:task.dueDate}}]});
+   if(!planned?.ok)throw Error(JSON.stringify(planned));
   }
   return result;
  },records);
@@ -98,34 +104,70 @@ for(const width of [320,390,1366]){
  });
 }
 
+// タスク画面のガントチャートは、プロジェクトのガントチャートと同じ部品で描く。
 for(const width of [320,390,1366]){
- test('Origin '+width+'px timeline groups by actual due date, chronologically even in priority sort',async({page})=>{
+ test('Origin '+width+'px task gantt draws dated bars, undated list and future starts',async({page})=>{
   test.setTimeout(90000);
-  const root=await launch(page,width,'timeline-dates');
-  await addTasks(page,[
+  const root=await launch(page,width,'task-gantt');
+  const ids=await addTasks(page,[
    {title:'将来の確認',days:5,priority:'高'},
    {title:'期限切れの対応',days:-2,priority:'低'},
    {title:'今日の対応',days:0,priority:'中'},
-   {title:'期限なしの棚卸し',days:null,priority:'高'}
+   {title:'期限なしの棚卸し',days:null,priority:'高'},
+   {title:'来週から始める更新',days:12,start:8}
   ]);
   const initial=await taskRevisionSnapshot(page);
-  await root.locator('[data-action="task-layout"][data-value="timeline"]').click();
-  if(width<768)await root.locator('[data-action="task-advanced-toggle"]').click();
-  await root.locator('#originTaskSort').selectOption('priority');
-  const timeline=root.locator('.origin-task-layout-timeline');
-  await expect(timeline).toBeVisible();
-  const groups=timeline.locator(':scope > .origin-task-group');
-  await expect(groups).toHaveCount(4);
-  const dates=await groups.evaluateAll(elements=>elements.map(el=>el.getAttribute('data-origin-date')));
-  const snapshot=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks.map(t=>t.dueDate));
-  expect(dates).toEqual(snapshot.filter(Boolean).sort().concat(''));
-  await expect(groups.first().locator('.origin-task-group-toggle')).toContainText('期限');
-  await expect(groups.last().locator('.origin-task-group-toggle')).toContainText('期限未設定');
-  await expect(timeline.locator('.origin-task-progress-pill')).toHaveCount(4);
+  await expect(root.locator('.origin-task-collection .item-row',{hasText:'来週から始める更新'})).toHaveCount(0);
+  const tab=root.locator('[data-action="task-layout"][data-value="timeline"]');
+  await expect(tab).toHaveText('ガントチャート');
+  await tab.click();
+  const chart=root.locator('.origin-task-layout-timeline #projectGantt');
+  await expect(chart).toBeVisible();
+  await expect(chart.locator('.gantt-row:not(.gantt-group) .gantt-name button')).toHaveText([/期限切れの対応/,/今日の対応/,/将来の確認/,/来週から始める更新/]);
+  await expect(chart.locator('.gantt-task.is-late')).toHaveCount(1);
+  await expect(root.locator('.gantt-undated')).toContainText('期限なしの棚卸し');
+  await expect(root.locator('.origin-task-summary')).toContainText('表示 5件');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
-  await timeline.locator('.item-row',{hasText:'今日の対応'}).locator('.item-name').click();
+  const opener=chart.locator('[data-action="open"][data-id="'+ids[2]+'"]');
+  await opener.click();
   await expect(root.locator('#sheet')).toContainText('今日の対応');
   await root.locator('#sheet .sheet-close').click();
+  await expect(opener).toBeFocused();
+  // 検索と表示条件は、一覧・ボードと同じものが効く。
+  await root.locator('#originTaskQuery').fill('今日');
+  await expect(chart.locator('.gantt-task')).toHaveCount(1);
+  await root.locator('#originTaskQuery').fill('');
+  await expect(chart.locator('.gantt-task')).toHaveCount(4);
   expect(await taskRevisionSnapshot(page)).toEqual(initial);
  });
 }
+test('Origin task gantt moves dates and keeps grouping, scale and scroll position',async({page})=>{
+ test.setTimeout(90000);
+ const root=await launch(page,1366,'task-gantt-move');
+ const [id]=await addTasks(page,[{title:'機器の更新',days:6,start:2,status:'対応中'},{title:'定例の確認',days:3}]);
+ const dates=()=>page.evaluate(key=>[window.WorkBoardOriginStartBridge.readSnapshot()[key]?.date||'',
+  window.WorkBoardPaletteBridge.readSnapshot().tasks.find(x=>x.id===key).dueDate],id);
+ const later=(date,days)=>new Date(Date.parse(date)+days*864e5).toISOString().slice(0,10);
+ await root.locator('[data-action="task-layout"][data-value="timeline"]').click();
+ const [start,due]=await dates(),bar=root.locator('[data-bar="'+id+'"]');
+ const box=await bar.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
+ await page.mouse.move(box.x+box.width/2+61,box.y+box.height/2,{steps:6});await page.mouse.up();
+ await expect.poll(dates).toEqual([later(start,2),later(due,2)]);
+ await bar.focus();await page.keyboard.press('Shift+ArrowRight');await page.keyboard.press('Enter');
+ await expect.poll(dates).toEqual([later(start,2),later(due,3)]);
+ await expect(bar).toBeFocused();
+ // まとめ方と目盛りは、開き直しても残る。
+ await root.locator('#projectGroup').selectOption('status');
+ await expect(root.locator('.gantt-group .gantt-name span')).toHaveText(['未着手','対応中']);
+ await root.locator('[data-action="project-scale"][data-value="week"]').click();
+ await root.locator('#desktopNav [data-route="today"]').click();
+ await root.locator('#desktopNav [data-route="tasks"]').click();
+ await expect(root.locator('#projectGroup')).toHaveValue('status');
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
+ await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await root.locator('#desktopNav [data-route="tasks"]').click();
+ await expect(root.locator('#projectGroup')).toHaveValue('status');
+ await expect(root.locator('[data-action="project-scale"][data-value="week"]')).toHaveAttribute('aria-pressed','true');
+});
