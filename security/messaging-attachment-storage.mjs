@@ -8,37 +8,50 @@ import {MESSAGING_ATTACHMENT_MAX_BYTES} from './messaging-attachment-content.mjs
 const bucket='workboard-attachments-v1',table='workboard_attachments_v1';
 const columns='attachment_id,room_id,conversation_id,uploader_id,membership_joined_at,request_id,request_slot,filename,mime,declared_bytes,state,expires_at,actual_bytes,sha256,message_id';
 const unavailable=()=>({status:'unavailable'});
-export function createFirebaseSupabaseAttachmentUploadService({auth,database,supabase,clock}={}){
-  if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function')throw new TypeError('Trusted cloud attachment adapters required');
-  const read=async path=>(await database.ref(path).get()).val();
+// 台帳と非公開の保存場所への読み書き。メッセージの添付と、タスク・文書の添付（board-files-runtime.mjs）で共用する。
+export function createFirebaseSupabaseAttachmentStore({supabase}={}){
+  if(typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function')throw new TypeError('Trusted cloud attachment adapters required');
   const scope=target=>({p_room_id:target.roomId,p_conversation_id:target.conversationId,p_uploader_id:target.uploaderId,p_joined_at:target.joinedAt,p_request_id:target.requestId,p_slot:target.slot});
   async function rpc(name,args){const {data,error}=await supabase.rpc(name,args);return error||!data||typeof data.status!=='string'?unavailable():data;}
-  const common={
-    verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
-    readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId)};
-  async function readLedger(attachmentId){
+  return Object.freeze({
+    rpc,
+    async readLedger(attachmentId){
       const {data,error}=await supabase.from(table).select(columns).eq('attachment_id',attachmentId).maybeSingle();
       if(error)throw new Error('Attachment ledger unavailable');if(!data)return null;
       return {attachmentId:data.attachment_id,roomId:data.room_id,conversationId:data.conversation_id,uploaderId:data.uploader_id,joinedAt:data.membership_joined_at,requestId:data.request_id,slot:data.request_slot,filename:data.filename,mime:data.mime,declaredBytes:data.declared_bytes,state:data.state,expiresAt:Date.parse(data.expires_at),actualBytes:data.actual_bytes,sha256:data.sha256,messageId:data.message_id};
-    }
-  async function readObject(attachmentId){
+    },
+    async readObject(attachmentId){
       const {data,error}=await supabase.storage.from(bucket).download(attachmentId);
       if(error||!Number.isSafeInteger(data?.size)||data.size<1||data.size>MESSAGING_ATTACHMENT_MAX_BYTES||typeof data.arrayBuffer!=='function')return null;
       const bytes=new Uint8Array(await data.arrayBuffer());return bytes.byteLength===data.size?bytes:null;
-    }
-  const upload=createMessagingAttachmentUploadService({clock,...common,readLedger,readObject,
-    reserve:target=>rpc('workboard_reserve_attachment_v1',{...scope(target),p_filename:target.filename,p_mime:target.mime,p_bytes:target.declaredBytes}),
+    },
     async putObject(attachmentId,bytes,mime){
       const {data,error}=await supabase.storage.from(bucket).upload(attachmentId,bytes,{upsert:false,contentType:mime,cacheControl:'0'});
       return !error&&data?.path===attachmentId?{status:'stored'}:unavailable();
     },
-    finalize:target=>rpc('workboard_finalize_attachment_v1',{p_attachment_id:target.attachmentId,...scope(target),p_actual_bytes:target.actualBytes,p_sha256:target.sha256})
+    // 無いものを消しても失敗にならないので、途中で切れたときにやり直せる。
+    async removeObject(attachmentId){
+      const {error}=await supabase.storage.from(bucket).remove([attachmentId]);
+      return error?unavailable():{status:'removed'};
+    },
+    reserve:target=>rpc('workboard_reserve_attachment_v1',{...scope(target),p_filename:target.filename,p_mime:target.mime,p_bytes:target.declaredBytes}),
+    finalize:target=>rpc('workboard_finalize_attachment_v1',{p_attachment_id:target.attachmentId,...scope(target),p_actual_bytes:target.actualBytes,p_sha256:target.sha256}),
+    readUsage:({roomId,conversationId,personId,joinedAt})=>rpc('workboard_attachment_usage_v1',{p_room_id:roomId,p_conversation_id:conversationId,p_person_id:personId,p_joined_at:joinedAt}),
+    reserveDownload:({bytes})=>rpc('workboard_reserve_attachment_download_v1',{p_bytes:bytes})
   });
+}
+export function createFirebaseSupabaseAttachmentUploadService({auth,database,supabase,clock}={}){
+  if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function')throw new TypeError('Trusted cloud attachment adapters required');
+  const {rpc,readLedger,readObject,putObject,reserve,finalize,readUsage,reserveDownload}=createFirebaseSupabaseAttachmentStore({supabase});
+  const read=async path=>(await database.ref(path).get()).val();
+  const common={
+    verifyToken:token=>auth.verifyIdToken(token,true),
+    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId)};
+  const upload=createMessagingAttachmentUploadService({clock,...common,readLedger,readObject,putObject,reserve,finalize});
   const readMessage=({roomId,conversationId,messageId})=>read('messagingV1/'+roomId+'/messages/'+conversationId+'/'+messageId);
   const access=createMessagingAttachmentAccessService({...common,readLedger,readObject,readMessage,
-    readUsage:({roomId,conversationId,personId,joinedAt})=>rpc('workboard_attachment_usage_v1',{p_room_id:roomId,p_conversation_id:conversationId,p_person_id:personId,p_joined_at:joinedAt}),
-    reserveDownload:({bytes})=>rpc('workboard_reserve_attachment_download_v1',{p_bytes:bytes}),
+    readUsage,reserveDownload,
     claimBatch:({roomId,conversationId,personId,joinedAt,requestId,messageId,attachmentIds})=>rpc('workboard_claim_attachments_v1',{p_room_id:roomId,p_conversation_id:conversationId,p_uploader_id:personId,p_joined_at:joinedAt,p_request_id:requestId,p_message_id:messageId,p_attachment_ids:attachmentIds})
   });
   async function acquireSend({roomId,conversationId,messageId}){

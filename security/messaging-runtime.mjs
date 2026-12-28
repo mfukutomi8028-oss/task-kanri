@@ -4,7 +4,8 @@ import {readApprovedMessagingActor} from './messaging-authorization.mjs';
 import {createMessagingBudget} from './messaging-budget.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-function configuration(getEnv){
+// タスクと文書への添付（board-files-runtime.mjs）も、同じ設定と同じ検査を使う。
+export function configuration(getEnv){
   if(getEnv('WORKBOARD_MESSAGING_ENABLED')!=='true')return null;
   const account=JSON.parse(getEnv('WORKBOARD_FIREBASE_SERVICE_ACCOUNT_JSON')||'null');
   if(account?.type!=='service_account'||typeof account.project_id!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(account.project_id)||typeof account.client_email!=='string'||!account.client_email.endsWith('.iam.gserviceaccount.com')||typeof account.private_key!=='string'||!account.private_key.startsWith('-----BEGIN PRIVATE KEY-----\n')||!account.private_key.includes('-----END PRIVATE KEY-----'))return null;

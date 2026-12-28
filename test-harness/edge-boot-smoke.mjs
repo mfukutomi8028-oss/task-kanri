@@ -1,4 +1,4 @@
-// Starts the real Edge entry (security/supabase/workboard-messaging/index.ts)
+// Starts the real Edge entries (workboard-messaging and workboard-files)
 // with Deno on loopback and checks that it boots and fails closed: disabled or
 // incomplete configuration answers 503 {status:'unavailable'} without any
 // Firebase/Supabase credential. Synthetic environment only; no network target.
@@ -8,15 +8,19 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const deno=process.argv[2]&&!process.argv[2].startsWith('--')?process.argv[2]:(process.env.DENO_BIN||'deno');
 const cachedOnly=process.argv.includes('--cached-only');
-const entry=fileURLToPath(new URL('../security/supabase/workboard-messaging/index.ts',import.meta.url));
+const entryPath=name=>fileURLToPath(new URL('../security/supabase/'+name+'/index.ts',import.meta.url));
 const port=18000+Math.floor(Math.random()*1000);
 const scenarios=[
   {name:'disabled',env:{}},
   {name:'enabled with incomplete configuration',env:{WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_FIREBASE_SERVICE_ACCOUNT_JSON:'{"type":"not-a-service-account"}'}},
   {name:'record links requested without configuration',env:{WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED:'true'}}
 ];
+const fileScenarios=[
+  {name:'files disabled',env:{WORKBOARD_MESSAGING_ENABLED:'true'}},
+  {name:'files enabled with incomplete configuration',env:{WORKBOARD_MESSAGING_ENABLED:'true',WORKBOARD_MESSAGING_ATTACHMENTS_ENABLED:'true'}}
+];
 const clean=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(WORKBOARD_|SUPABASE_|FIREBASE_|GOOGLE_)/.test(k)));
-async function scenario({name,env}){
+async function scenario(entry,{name,env}){
   const child=spawn(deno,['run',...(cachedOnly?['--cached-only']:[]),'--no-lock','--node-modules-dir=none','--no-prompt','--allow-env',`--allow-net=127.0.0.1:${port}`,'--allow-read',entry],
     {env:{...clean,...env,DENO_SERVE_ADDRESS:'tcp:127.0.0.1:'+port},stdio:['ignore','pipe','pipe'],windowsHide:true});
   let output='';child.stdout.on('data',d=>{output+=d;});child.stderr.on('data',d=>{output+=d;});
@@ -35,4 +39,5 @@ async function scenario({name,env}){
     console.log('EDGE_BOOT_SMOKE_OK '+name);
   }finally{child.kill();}
 }
-for(const item of scenarios)await scenario(item);
+for(const item of scenarios)await scenario(entryPath('workboard-messaging'),item);
+for(const item of fileScenarios)await scenario(entryPath('workboard-files'),item);

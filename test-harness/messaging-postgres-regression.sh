@@ -9,8 +9,11 @@ create role service_role bypassrls;
 create schema storage;
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(bucket_id text,name text,primary key(bucket_id,name));
+-- Supabase本体と同じく、サーバー用の役割は保存場所の目録を読める。
+grant usage on schema storage to service_role;
+grant select on storage.objects to service_role;
 SQL
-for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1; do
+for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
 for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2; do
@@ -116,6 +119,76 @@ begin
   if pg_temp.workboard_recover_claimed_attachment(room_key,id,maintenance,'finish',true,true)<>'ok'
     or not exists(select 1 from public.workboard_attachments_v1 a where a.attachment_id=id and a.declared_bytes=5 and a.state='deleted')
   then raise exception 'Audit retention failed'; end if;
+end $$;
+SQL
+"${db[@]}" <<'SQL'
+-- タスクと文書への添付：メッセージと同じ台帳・同じ上限を使い、他のボードからは触れない。
+truncate public.workboard_attachments_v1;
+delete from storage.objects;
+set role service_role;
+do $$
+declare
+  person text:='p_'||repeat('c',32);
+  file uuid;
+  other uuid;
+  seen jsonb;
+begin
+  if has_function_privilege('authenticated','public.workboard_attach_board_file_v1(text,uuid,text)','EXECUTE')
+     or has_function_privilege('anon','public.workboard_remove_board_file_v1(text,uuid,text)','EXECUTE')
+     or has_function_privilege('authenticated','public.workboard_reserve_attachment_v1(text,text,text,bigint,text,integer,text,text,bigint)','EXECUTE')
+     or has_function_privilege('authenticated','public.workboard_attachment_usage_v1(text,text,text,bigint)','EXECUTE')
+  then raise exception 'Unexpected client grant'; end if;
+  seen:=public.workboard_reserve_attachment_v1('board-a','board_files',person,0,'q_'||repeat('1',32),0,'a.pdf','application/pdf',4000000);
+  file:=(seen->>'attachmentId')::uuid;
+  if seen->>'status'<>'ok' or public.workboard_remove_board_file_v1('board-a',file,'start')->>'status'<>'conflict'
+  then raise exception 'An upload in progress must not be removable'; end if;
+  if public.workboard_finalize_attachment_v1(file,'board-a','board_files',person,0,'q_'||repeat('1',32),0,4000000,repeat('0',64))->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-b',file,'task:t1')->>'status'<>'conflict'
+     or public.workboard_attach_board_file_v1('board-a',file,'other:t1')->>'status'<>'invalid'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t1')->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t1')->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t2')->>'status'<>'conflict'
+  then raise exception 'Attach was not scoped to one board and one target'; end if;
+  -- メッセージの添付と合わせて、1人1日20MBまで。
+  for i in 2..5 loop
+    seen:=public.workboard_reserve_attachment_v1('board-a',case when i%2=0 then 'self_'||person else 'board_files' end,person,0,'q_'||repeat(i::text,32),0,'a.pdf','application/pdf',4000000);
+    if seen->>'status'<>'ok' then raise exception 'Reservation % refused: %',i,seen; end if;
+  end loop;
+  if public.workboard_reserve_attachment_v1('board-a','board_files',person,0,'q_'||repeat('6',32),0,'a.pdf','application/pdf',1)->>'status'<>'daily-limit'
+  then raise exception 'The daily limit must cover messages and board files together'; end if;
+  seen:=public.workboard_attachment_usage_v1('board-a','board_files',person,0);
+  if (seen->>'globalBytes')::bigint<>20000000 or (seen->>'conversationBytes')::bigint<>12000000 or (seen->>'dailyBytes')::bigint<>20000000
+  then raise exception 'Unexpected usage %',seen; end if;
+  if public.workboard_remove_board_file_v1('board-b',file,'start')->>'status'<>'missing'
+     or public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'conflict'
+     or public.workboard_remove_board_file_v1('board-a',file,'start')->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t1')->>'status'<>'conflict'
+  then raise exception 'Removal was not fenced'; end if;
+  -- メッセージの添付は、この関数では消せない。
+  select attachment_id into other from public.workboard_attachments_v1 where conversation_id<>'board_files' limit 1;
+  if public.workboard_remove_board_file_v1('board-a',other,'start')->>'status'<>'missing'
+  then raise exception 'A message attachment must stay out of reach'; end if;
+end $$;
+reset role;
+insert into storage.objects select 'workboard-attachments-v1',attachment_id::text from public.workboard_attachments_v1 where state='deleting';
+set role service_role;
+do $$
+declare file uuid:=(select attachment_id from public.workboard_attachments_v1 where state='deleting');
+begin
+  if public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'object-present'
+  then raise exception 'Capacity was returned while the object still exists'; end if;
+end $$;
+reset role;
+delete from storage.objects;
+set role service_role;
+do $$
+declare file uuid:=(select attachment_id from public.workboard_attachments_v1 where state='deleting');
+begin
+  if public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'ok'
+     or public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'ok'
+  then raise exception 'Removal could not be finished or repeated'; end if;
+  if (public.workboard_attachment_usage_v1('board-a','board_files','p_'||repeat('c',32),0)->>'globalBytes')::bigint<>16000000
+  then raise exception 'Removal did not return capacity'; end if;
 end $$;
 SQL
 echo 'MESSAGING_POSTGRES_CONCURRENT_BUDGET_AND_RECOVERY_OK'
