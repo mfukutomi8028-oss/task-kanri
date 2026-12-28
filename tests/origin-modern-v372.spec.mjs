@@ -845,7 +845,7 @@ test('Origin global search ranks results, filters types and supports keyboard an
  const input=host.locator('#originSearchInput'),results=host.locator('#searchResults');
  await input.fill('統合検索検証');
  await expect(results).toBeVisible();
- await expect(results.locator('.origin-search-filters button')).toHaveCount(5);
+ await expect(results.locator('.origin-search-filters button')).toHaveCount(7);
  await expect(results.locator('.search-hit')).toHaveCount(3);
  await expect(results.locator('.origin-search-summary')).toContainText('3件');
  await results.locator('[data-action="search-kind"][data-value="memos"]').click();

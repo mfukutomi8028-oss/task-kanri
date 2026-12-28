@@ -105,10 +105,11 @@ for(const width of [320,390]){
       return (Math.max(front,back)+.05)/(Math.min(front,back)+.05);
     });
     await expect(date.locator('small')).toBeVisible();
-    expect(await contrast(date)).toBeGreaterThanOrEqual(4.5);
+    // 切り替えの色の動きが終わった後の、実際に読む色で確かめる。
+    await expect.poll(()=>contrast(date)).toBeGreaterThanOrEqual(4.5);
     const another=root.locator('.origin-week-jump button[aria-pressed="false"]').first();
     await another.click();
-    expect(await contrast(date)).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(()=>contrast(date)).toBeGreaterThanOrEqual(4.5);
   });
 }
 
