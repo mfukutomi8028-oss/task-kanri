@@ -156,7 +156,7 @@ test('stops at a failed chunk and resumes without duplicating saved rows', async
 
 test('viewers can export but not import', async ({ page }) => {
   const { root } = await launch(page, 390, 'viewer');
-  await page.evaluate(() => { window.WorkBoardSession = { current: () => ({ role: 'viewer' }) }; });
+  await page.evaluate(() => { window.WorkBoardSession = { current: () => ({ role: 'viewer', canEdit: false, canAdd: false }) }; });
   await openTool(root, 'transfer');
   await expect(root.locator('.work-tool')).toContainText('編集の権限がある人だけ');
   await expect(root.locator('#workImportFile')).toHaveCount(0);

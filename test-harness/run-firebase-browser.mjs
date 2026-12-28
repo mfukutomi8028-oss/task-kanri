@@ -84,6 +84,7 @@ const cases = [
   { spec: 'tests/firebase-emulator-push-v701.spec.mjs' },
   { spec: 'tests/firebase-emulator-invite-v703.spec.mjs' },
   { spec: 'tests/firebase-emulator-private-project-v705.spec.mjs' },
+  { spec: 'tests/firebase-emulator-contributor-v706.spec.mjs' },
 ];
 
 for (const testCase of cases) {

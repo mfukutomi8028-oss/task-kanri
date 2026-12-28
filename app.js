@@ -1651,7 +1651,7 @@ async function commitGuardedUpdate(changes, guard) {
   } catch (error) {
     // 保存権限のある人が拒否されるのは、版が変わっていた場合だけ。
     const denied = /permission/i.test(`${error?.code || ''} ${error?.message || ''}`);
-    if (denied && session.role !== 'viewer') throw new Error('revision-or-relation-mismatch');
+    if (denied && session.canEdit !== false) throw new Error('revision-or-relation-mismatch');
     throw error;
   }
 }
@@ -7430,9 +7430,22 @@ async function addComment(id, text, type = "作業メモ", options = {}) {
     draft.updatedBy = getCurrentUser();
   }
   // 状態が変わるときは、定期タスクの次回分も同じ保存で作る。
-  const result = draft.status !== task.status ? await commitTaskDraft('task-comment', task, draft) : await persistTask(draft);
+  const result = session.canEdit === false ? await appendCommentOnly(task, comment) : draft.status !== task.status ? await commitTaskDraft('task-comment', task, draft) : await persistTask(draft);
   if (!result.ok) showWriteFailure(result, `${type}を保存できませんでした。`);
   return result.ok ? { ...result, commentId: comment.id } : result;
+}
+
+// 登録だけできる人は、タスクのほかの内容に触れず、コメントを1件足すことだけができる。
+// 版も1つ進めるので、同時に編集していた人の保存が、このコメントを消すことはない。
+async function appendCommentOnly(task, comment) {
+  const path = `${SHARED_PATH}/tasks/${task.id}`, revision = normalizeRevision(task.revision);
+  return executeWrite('task', task.id, async () => {
+    const keys = Object.keys((await state.dbApi.get(ref(state.db, `${path}/comments`))).val() || {}).filter(key => /^\d+$/.test(key)).map(Number);
+    const position = String(Math.max(-1, ...keys) + 1);
+    try { await update(ref(state.db), { [`${path}/comments/${position}`]: comment, [`${path}/lastComment`]: position, [`${path}/revision`]: revision + 1 }); }
+    catch (error) { throw /permission/i.test(`${error?.code || ''} ${error?.message || ''}`) ? new Error('revision-or-relation-mismatch') : error; }
+    return { committed: true, affectedPaths: [path] };
+  });
 }
 
 // 直すのは本人だけ。消すのは本人と管理者。返信が付いていても、返信は残す。
@@ -7441,7 +7454,7 @@ async function changeComment(command) {
   const comment = task?.comments.find(item => item.id && item.id === String(command.commentId || ''));
   if (!comment || comment.deletedAt) return { ok: false, error: 'not-found' };
   const removing = command.type === 'comment.delete', mine = comment.author === getCurrentUser();
-  if (session.role === 'viewer' || !(mine || (removing && session.role === 'admin'))) return { ok: false, error: 'permission-denied' };
+  if (session.canEdit === false || !(mine || (removing && session.role === 'admin'))) return { ok: false, error: 'permission-denied' };
   const text = String(command.text || '').trim();
   if (!removing && (!text || text.length > 6000)) return { ok: false, error: 'invalid-input' };
   // 開いてから別の人や別の端末で直されていたら、黙って上書きしない。
@@ -9304,7 +9317,7 @@ function paletteNextSnapshot() {
     roomName: state.roomName || '',
     currentUser,
     connectionMode: state.connectionMode,
-    canEdit: session.role !== 'viewer',
+    canEdit: session.canEdit !== false, canAdd: session.canAdd !== false,
     canAdmin: session.role === 'admin',
     today: todayISO(),
     users: state.users.map(user => String(user)),
@@ -9789,7 +9802,7 @@ async function savePaletteNextTaskV370(command) {
 const projectStore = createProjectStore({
   sharedPath: SHARED_PATH, localKey: `system-task-projects:${ROOM_ID}`,
   api: { db: session.db, ref, onValue, runTransaction },
-  canEdit: () => session.role !== 'viewer', mode: () => state.connectionMode, tasks: () => state.tasks,
+  canEdit: () => session.canEdit !== false, mode: () => state.connectionMode, tasks: () => state.tasks,
   currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId, isCompleted: isCompletedStatus,
   choices: projectId => ({ status: taskStatusList(projectId), assignee: getAssigneeOptions(), priority: ['緊急', '高', '中', '低'], category: state.categories, completedReason: COMPLETION_REASONS }),
   executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange, isValidTaskInput,

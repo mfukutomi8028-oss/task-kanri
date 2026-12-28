@@ -56,7 +56,7 @@
     section.querySelector('.workflow-archive-task-v152')?.addEventListener('click',async()=>{const r=await W.archiveTask(id,'manual');if(r?.ok){W.notify('完了タスクをアーカイブしました。');document.getElementById('closeDetail')?.click();renderAll()}});
     window.dispatchEvent(new CustomEvent('workboard:archive-v182-detail-rendered',{detail:{taskId:id,signature:sig}}));
   }
-  async function autoArchive(){if(window.WorkBoardSession.current().role==='viewer')return;const cutoff=Date.now()-AUTO_ARCHIVE_DAYS*DAY,targets=[...W.taskMap().values()].filter(t=>t&&W.isCompleted(t)&&Number(t.completedAt||0)>0&&Number(t.completedAt)<cutoff&&!W.isArchived?.(t.id)&&!W.duplicateOf?.(t.id)).slice(0,20);for(const task of targets)await W.archiveTask(task.id,'auto')}
+  async function autoArchive(){if(window.WorkBoardSession.current().canEdit===false)return;const cutoff=Date.now()-AUTO_ARCHIVE_DAYS*DAY,targets=[...W.taskMap().values()].filter(t=>t&&W.isCompleted(t)&&Number(t.completedAt||0)>0&&Number(t.completedAt)<cutoff&&!W.isArchived?.(t.id)&&!W.duplicateOf?.(t.id)).slice(0,20);for(const task of targets)await W.archiveTask(task.id,'auto')}
   function renderAll(){
     removeLegacyNav();ensureContext();ensureModal();patchVisibility();patchDetail();
     const count=archivedIds().length;if(badge)badge.textContent=String(count);if(context)context.hidden=!isCompletedTaskContext();

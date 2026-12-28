@@ -942,7 +942,7 @@
   });
 
   async function cleanupOrphanStarts() {
-    if (window.WorkBoardSession.current().role === 'viewer') return;
+    if (window.WorkBoardSession.current().canEdit === false) return;
     return startDateRepository.cleanupOrphans();
   }
 

@@ -26,11 +26,12 @@ export function scheduleReceivers(schedule,members,roomName){
 /** Trusted adapters only: `read` is an Admin database handle, so every path is built from validated keys. */
 export function createBoardPushService({verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,syncJobs,claimJobs,mark,send,reserveRequest,clock=Date.now}={}){
   if([verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,syncJobs,claimJobs,mark,send,reserveRequest,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted push adapters required');
-  async function guard(request,units,operation,edit=false){
+  // need は、その操作に要る権限（canEdit / canAdd）。なければ読める人みんな。
+  async function guard(request,units,operation,need=''){
     if(!token(request.token)||!board(request.board))return fail('invalid');
     try{
       const actor=await readBoardActor({verifyToken,read},request.token,request.board);
-      if(!actor||edit&&!actor.canEdit)return fail('forbidden');
+      if(!actor||need&&!actor[need])return fail('forbidden');
       const budget=await reserveRequest(units,actor.personId);
       if(budget?.status!=='ok')return fail(budget?.status==='limit'?'limit':'unavailable');
       return await operation(actor);
@@ -82,13 +83,13 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
         if(request.uid!==actor.uid&&EVENT_KINDS.includes(kind)&&!item.readAt&&Math.abs(clock()-Number(item.createdAt))<EVENT_AGE&&key(item.taskId,120))
           await deliver(request.board,request.uid,{kind,item:item.taskId,eventKey:`inbox:${request.eventId}`,ttl:EVENT_TTL});
         return {status:'ok'};
-      },true);
+      },'canAdd');
     },
     // これからの予定の時刻。だれかが画面を開くたび・予定を変えるたびに届き、送る直前にもう一度確かめる。
     schedules(request){
       if(!exact(request,['token','board','items'])||!Array.isArray(request.items)||request.items.length>MAX_ITEMS
         ||request.items.some(item=>!exact(item,['id','startAt','sendAt'])||!key(item.id,120)||typeof item.startAt!=='string'||!item.startAt||item.startAt.length>40||!Number.isSafeInteger(item.sendAt)))return fail('invalid');
-      return guard(request,8,async()=>known((await syncJobs(request.board,request.items))?.status),true);
+      return guard(request,8,async()=>known((await syncJobs(request.board,request.items))?.status),'canEdit');
     },
     async tick(){
       for(const job of await claimJobs())try{

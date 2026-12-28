@@ -147,3 +147,8 @@
 /* 下の方を見ていても、操作の結果に気づけるようにする。 */
 .account-status:not(:empty) { position: sticky; bottom: 0; padding: 9px 12px; border-radius: 8px; background: #223244; color: #fff; }
 .account-status.is-error:not(:empty) { background: #93202f; color: #fff; }
+.account-roles summary { min-height: 44px; padding: 10px 0; font-size: 13px; cursor: pointer; }
+.account-roles table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.account-roles th, .account-roles td { padding: 7px 4px; border-top: 1px solid rgba(128, 144, 160, .35); text-align: center; font-weight: 400; }
+.account-roles thead th { border-top: 0; font-size: 12px; font-weight: 700; }
+.account-roles th:first-child { text-align: left; }

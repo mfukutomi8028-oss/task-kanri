@@ -41,7 +41,7 @@ export function followTask(item, tasks) {
 
 export function createIntakeStore({ api, account, roomId, sharedPath, role, tasks, currentUser, isOnline, onChange }) {
   const { db, ref, onValue, update, serverTimestamp, query, orderByChild, limitToLast } = api;
-  const canEdit = role !== 'viewer', isAdmin = role === 'admin';
+  const canEdit = role !== 'viewer' && role !== 'contributor', isAdmin = role === 'admin';
   // local: 端末内だけの利用 / loading / ready / unavailable: まだ許可が反映されていない、または読めない
   let state = account ? 'loading' : 'local', items = [], token = '', form = null, stopForm = null, timer = 0;
 

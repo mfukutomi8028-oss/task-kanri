@@ -14,7 +14,8 @@
   const USER_KEY = 'systemTaskUser';
   const ROOM_KEY = 'systemTaskRoomId';
   const OWNER_KEY = 'work-board-session-owner-v1';
-  const ROLES = Object.freeze({ admin: '管理者', editor: '編集者', viewer: '閲覧者' });
+  const ROLES = Object.freeze({ admin: '管理者', editor: '編集者', contributor: '登録のみ', viewer: '閲覧者' });
+  const canEditAs = role => role === 'admin' || role === 'editor';
   // サーバーに正本があり、次のログイン時に取り直せる控えだけを消す。
   // スターや表示設定など、この端末にしか無いものは含めない。
   const CACHE_PREFIXES = Object.freeze([
@@ -442,6 +443,8 @@
       remember(members);
       current = Object.freeze({
         account: true, uid: account.uid, email: account.email, user, role: member.role, roleLabel: ROLES[member.role],
+        // canAdd は、タスクの登録とコメントだけができる人（登録のみ）を含む。
+        canEdit: canEditAs(member.role), canAdd: member.role !== 'viewer',
         roomId, boardCount: boards.length, app, auth, db, sdk,
         uidFor: name => directory.get(sanitizeName(name)) || ''
       });

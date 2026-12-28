@@ -372,6 +372,41 @@ try {
   await database(PROJECT, `${I}/${code('c')}`, 'PUT', { ...invitation(), createdAt: 1, expiresAt: Date.now() - 1000 });
   await deny('期限の過ぎた番号での参加', () => fresh.update(joining(fresh, code('c'))));
   await deny('無いボードへの申請', () => fresh.set(`roomsV2/test-none/access/requests/${fresh.uid}`, { email: emailOf('新人'), name: '新人', requestedAt: stamp }));
+  // 登録だけできる人。画面を通さない書き込みでも、作成とコメントのほかは断る。
+  await createAccount(PROJECT, '他部署');
+  const helper = await connect('他部署'), JOBS = `${B1}/shared/tasks`;
+  await allow('登録のみの追加', () => admin.update({ [`${B1}/access/members/${helper.uid}`]: { role: 'contributor', name: '他部署' }, [`userBoards/${helper.uid}/test-rules-1`]: true }));
+  await database(PROJECT, `${JOBS}/base`, 'PUT', { title: '元', status: '確認中', revision: 4, createdBy: '編集', comments: [{ id: 'c0', author: '編集', text: '前から' }] });
+  await database(PROJECT, `${JOBS}/plain`, 'PUT', { title: '元', status: '確認中', createdBy: '編集' });
+  const made = { title: '依頼', status: '未着手', createdBy: '他部署', revision: 1 }, note = { id: 'c1', author: '他部署', type: '作業メモ', text: '確認しました', createdAt: Date.now() };
+  const say = (id, n, revision, change = {}) => ({ [`${JOBS}/${id}/comments/${n}`]: { ...note, ...change }, [`${JOBS}/${id}/lastComment`]: String(n), [`${JOBS}/${id}/revision`]: revision });
+  await allow('登録のみの読取', () => helper.get(`${B1}/shared`));
+  await allow('登録のみのタスクの登録', () => helper.set(`${JOBS}/helper1`, made));
+  await deny('ほかの人の名前での登録', () => helper.set(`${JOBS}/helper2`, { ...made, createdBy: '編集' }));
+  await allow('登録した自分のタスクの開始日', () => helper.set(`${B1}/shared/taskStarts/helper1`, { date: '2027-01-05', revision: 1 }));
+  await deny('ほかの人のタスクの開始日', () => helper.set(`${B1}/shared/taskStarts/base`, { date: '2027-01-05', revision: 1 }));
+  for (const [label, child, value] of [['件名', 'title', 'x'], ['状態', 'status', '完了'], ['担当', 'assignee', '他部署'], ['版', 'revision', 5], ['既存のコメント', 'comments/0', { ...note }], ['既存のコメントの本文', 'comments/0/text', 'x'], ['コメントの印', 'lastComment', '0'], ['履歴', 'history/0', { text: 'x' }]])
+    await deny(`登録のみの変更: ${label}`, () => helper.set(`${JOBS}/base/${child}`, value));
+  for (const id of ['base', 'helper1']) { await deny('登録のみの削除', () => helper.set(`${JOBS}/${id}`, null)); await deny('登録のみの上書き', () => helper.set(`${JOBS}/${id}`, { ...made, title: 'y' })); }
+  await deny('版を進めないコメント', () => helper.set(`${JOBS}/base/comments/1`, note));
+  await deny('ほかの人の名前のコメント', () => helper.update(say('base', 1, 5, { author: '編集' })));
+  await deny('内容の変更を伴うコメント', () => helper.update(say('base', 1, 5, { changes: [{ label: '状態' }] })));
+  await deny('版を2つ進めるコメント', () => helper.update(say('base', 1, 6)));
+  await deny('既存のコメントを置き換えるコメント', () => helper.update(say('base', 0, 5)));
+  await deny('コメントと一緒の件名の変更', () => helper.update({ ...say('base', 1, 5), [`${JOBS}/base/title`]: 'x' }));
+  await deny('無いタスクへのコメント', () => helper.update(say('none', 0, 1)));
+  await allow('コメントの追加', () => helper.update(say('base', 1, 5)));
+  await allow('続けてのコメント', () => helper.update(say('base', 2, 6)));
+  await allow('版の無い古いタスクへのコメント', () => helper.update(say('plain', 0, 1)));
+  await deny('コメントの後の、版だけの変更', () => helper.set(`${JOBS}/base/revision`, 7));
+  for (const child of ['shared/meta/roomName', 'shared/schedules/x', 'shared/projects/x', 'shared/knowledge/x', 'shared/businessMemos/x', 'shared/workflowV148/dependencies/base', 'shared/numbering/next', 'workTotals/base', 'views/shared-view-1'])
+    await deny(`登録のみの書込 ${child}`, () => helper.set(`${B1}/${child}`, { title: 'x' }));
+  await allow('登録のみからのお知らせ', () => helper.set(`${B1}/personal/${editor.uid}/inbox/from-helper`, { from: helper.uid, title: 'x' }));
+  await allow('登録のみの付箋', () => helper.set(`${B1}/personal/${helper.uid}/stickyNotes/x`, { text: 'x' }));
+  await deny('登録のみの権限の変更', () => helper.set(`${B1}/access/members/${helper.uid}/role`, 'editor'));
+  await allow('閲覧者は、今までどおり何も書けない', () => assert.rejects(() => viewer.set(`${JOBS}/viewer1`, { ...made, createdBy: '閲覧' }), /permission/i));
+  await admin.update({ [`${B1}/access/members/${helper.uid}`]: null, [`userBoards/${helper.uid}/test-rules-1`]: null });
+
   // 限定プロジェクト。移すときの印がある間だけ、管理者が、ほかの人の記録を日時ごと写せる。
   const PRIVATE = `p-${'a'.repeat(12)}${Date.now().toString(36)}`.padEnd(26, 'b'), PB = `roomsV2/${PRIVATE}`;
   const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });

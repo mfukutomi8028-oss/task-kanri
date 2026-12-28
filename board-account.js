@@ -30,7 +30,7 @@
       el('dt', {}, 'メールアドレス'), el('dd', {}, session.email),
       el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
     isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人はプロジェクトの「設定」で、権限と名前は元のボードで変えます。') : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
-      el('section', {}, el('h3', {}, 'メンバー'), list,
+      el('section', {}, el('h3', {}, 'メンバー'), list, roleTable(),
         el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
       inviteSection(),
       newBoardSection(), message) : null,
@@ -39,6 +39,15 @@
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
   document.body.append(dialog);
+
+  // 権限の違い。どれを選べばよいかを、その場で確かめられるようにする。
+  function roleTable() {
+    const rows = [['見る', 1, 1, 1, 1], ['自分の付箋・ToDo', 1, 1, 1, 1], ['タスクの登録・コメント', 1, 1, 1, 0], ['変更・完了・削除、予定、文書', 1, 1, 0, 0], ['メンバー・招待の管理', 1, 0, 0, 0]];
+    const cell = allowed => el('td', { 'aria-label': allowed ? 'できる' : 'できない' }, allowed ? '○' : '—');
+    return el('details', { class: 'account-roles' }, el('summary', {}, '権限の違いを見る'), el('table', {},
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'できること'), ...Object.values(ROLES).map(text => el('th', { scope: 'col' }, text)))),
+      el('tbody', {}, ...rows.map(([label, ...allowed]) => el('tr', {}, el('th', { scope: 'row' }, label), ...allowed.map(cell))))));
+  }
 
   // 別の組織や部署のためのボード。人もデータも、いまのボードとは共有しない。
   function newBoardSection() {
@@ -245,7 +254,7 @@
   const panel = document.getElementById('accountPanel');
   if (panel) {
     panel.append(
-      el('p', { class: 'account-role' }, session.role === 'viewer' ? '閲覧者（変更はできません）' : session.roleLabel),
+      el('p', { class: 'account-role' }, ({ viewer: '閲覧者（変更はできません）', contributor: '登録のみ（登録とコメントだけができます）' })[session.role] || session.roleLabel),
       el('button', { type: 'button', class: 'ghost-button', id: 'openAccount', onclick: open },
         isAdmin ? 'アカウント・メンバー管理' : 'アカウント'));
     panel.hidden = false;

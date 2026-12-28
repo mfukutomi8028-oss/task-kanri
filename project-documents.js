@@ -19,7 +19,7 @@
   const me = () => session?.uid || localUser();
   const myName = () => session?.user || localUser();
   const board = () => session?.roomId || new URLSearchParams(root.location.search).get('room') || root.localStorage.getItem('systemTaskRoomId') || 'default';
-  const canEdit = () => state === 'ready' && session?.role !== 'viewer';
+  const canEdit = () => state === 'ready' && session?.canEdit !== false;
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || { account: false }; });
   const path = child => `roomsV2/${session.roomId}/documents/${child}`;
   const at = (tree, child) => child.split('/').reduce((value, key) => value?.[key], tree) ?? null;

@@ -87,7 +87,7 @@
     roomId:ROOM_ID,
     ownerUid,
     uidFor:name=>session.uidFor(name),
-    canNotifyOthers:()=>session.role!=='viewer',
+    canNotifyOthers:()=>session.canAdd!==false,
     normalizeRecipient:userKey,
     sanitizeEventId:sanitize,
     applyLocal:applyInboxEventLocal,

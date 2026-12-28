@@ -271,7 +271,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
     });
 
     // ---- 取り込み ----
-    const canImport = () => root.WorkBoardSession?.current?.()?.role !== 'viewer';
+    const canImport = () => root.WorkBoardSession?.current?.()?.canEdit !== false;
     // 取り込み先のプロジェクト。途中でアーカイブや削除をされたときは、プロジェクトなしとして扱う。
     const importProjects = () => (getSnapshot().projects || []).filter(project => !project.archived);
     const target = () => importProjects().find(project => project.id === source.projectId);

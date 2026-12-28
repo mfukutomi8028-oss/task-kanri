@@ -20,7 +20,7 @@
     }catch(e){console.warn('Ver.150 auto-unpin failed',id,e)}finally{inFlight.delete(id)}
   }
   async function bindRemote(){
-    const remote=await W.ensureRemote?.();if(remote&&window.WorkBoardSession.current().role==='viewer')return;if(!remote){localRepair();if(!localTimer)localTimer=setInterval(localRepair,1500);return}if(remoteBound)return;remoteBound=true;
+    const remote=await W.ensureRemote?.();if(remote&&window.WorkBoardSession.current().canEdit===false)return;if(!remote){localRepair();if(!localTimer)localTimer=setInterval(localRepair,1500);return}if(remoteBound)return;remoteBound=true;
     const tasksRef=remote.ref(remote.db,`roomsV2/${W.ROOM_ID}/shared/tasks`);
     remote.onValue(tasksRef,snapshot=>{const value=snapshot.val()||{};Object.entries(value).forEach(([id,t])=>repairRemoteTask({...t,id},remote))},e=>console.warn('Ver.150 auto-unpin subscription failed',e));
   }

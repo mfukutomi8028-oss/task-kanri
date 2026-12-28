@@ -28,7 +28,7 @@
     return allowed.test(value.endpoint) ? value.endpoint + (/^[a-z]{2}-[a-z]+-\d$/.test(value.region || '') ? `?forceFunctionRegion=${value.region}` : '') : null;
   }
   const available = () => Boolean(session?.account && endpoint());
-  const canEdit = () => available() && session.role !== 'viewer';
+  const canEdit = () => available() && session.canEdit !== false;
   const extension = name => /\.([a-z0-9]{1,5})$/i.exec(String(name || ''))?.[1].toLowerCase() || '';
 
   function list(key, value) {
