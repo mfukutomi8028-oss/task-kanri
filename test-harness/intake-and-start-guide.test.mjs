@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../project-core.js';
 import '../origin-start-guide.js';
-import { createIntakeStore, followTask, normalizeIntake } from '../workspace-intake.js';
+import '../qr-code.js';
+import { createIntakeStore, followTask, normalizeIntake, parseKinds } from '../workspace-intake.js';
 
 const core = globalThis.WorkBoardProjectCore, guide = globalThis.WorkBoardOriginStartGuide;
 const isWeekend = date => [0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay());
@@ -50,5 +51,45 @@ test('intake writes respect the role and the connection', async () => {
   assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付' })).ok, true);
   const token = sent[0]['roomsV2/b/shared/intakeForm'].token;
   assert.match(token, /^[A-Za-z0-9]{32}$/);
-  assert.deepEqual(sent[0][`intakeForms/${token}`], { board: 'b', enabled: true, title: '受付', description: '', createdAt: 'now' });
+  assert.deepEqual(sent[0][`intakeForms/${token}`], { board: 'b', enabled: true, title: '受付', description: '', askDept: false, askDue: false, kinds: '', createdAt: 'now' });
+  assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付', kinds: 'あ'.repeat(41) })).error, 'invalid-kinds');
+  assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付', kinds: Array.from({ length: 13 }, (_, i) => `種類${i}`).join('\n') })).error, 'invalid-kinds');
+});
+
+test('a reply stays with the public status until it is withdrawn or the intake is deleted', async () => {
+  const sent = [], listeners = [];
+  const store = createIntakeStore({
+    api: { db: {}, ref: (_, path) => path, query: path => path, orderByChild() {}, limitToLast() {}, onValue: (path, next) => { listeners.push([path, next]); }, update: async (_, changes) => { sent.push(changes); }, serverTimestamp: () => 'now' },
+    account: true, roomId: 'b', sharedPath: 'roomsV2/b/shared', role: 'editor', tasks: () => [], currentUser: () => '合成', isOnline: () => true, onChange() {}
+  });
+  store.start();
+  const receive = value => listeners.find(([path]) => path === 'roomsV2/b/intake')[1]({ val: () => ({ x: { title: '合成', status: 'new', createdAt: 1, ...value } }) });
+  receive({});
+  assert.equal((await store.dispatch({ type: 'intake.reply', id: 'x', reply: 'あ'.repeat(501) })).error, 'invalid-reply');
+  await store.dispatch({ type: 'intake.reply', id: 'x', reply: ' 明日うかがいます ' });
+  assert.equal(sent.at(-1)['roomsV2/b/intake/x/reply'], '明日うかがいます');
+  assert.deepEqual(sent.at(-1)['intakeStatus/b/x'], { status: 'new', updatedAt: 'now', reply: '明日うかがいます' });
+  receive({ reply: '明日うかがいます' });
+  await store.dispatch({ type: 'intake.status', id: 'x', status: 'done' });
+  assert.equal(sent.at(-1)['intakeStatus/b/x'].reply, '明日うかがいます');
+  await store.dispatch({ type: 'intake.reply', id: 'x', reply: '' });
+  assert.equal(sent.at(-1)['roomsV2/b/intake/x/reply'], null);
+  assert.deepEqual(sent.at(-1)['intakeStatus/b/x'], { status: 'new', updatedAt: 'now' });
+  await store.dispatch({ type: 'intake.delete', id: 'x' });
+  assert.deepEqual(sent.at(-1), { 'roomsV2/b/intake/x': null, 'intakeStatus/b/x': { status: 'new', updatedAt: 'now' } });
+});
+
+test('form questions drop blank and repeated kinds, and unusable dates', () => {
+  assert.deepEqual(parseKinds(' 端末 \r\n\n端末\nその他'), ['端末', 'その他']);
+  assert.equal(normalizeIntake('x', { due: '2027-01-15' }).due, '2027-01-15');
+  assert.equal(normalizeIntake('x', { due: '来週' }).due, '');
+});
+
+test('the QR code has the size and fixed patterns that readers look for', () => {
+  const { matrix, svg } = globalThis.WorkBoardQrCode, text = `https://example.test/request.html?f=${'A'.repeat(32)}`, grid = matrix(text);
+  assert.equal(grid.length, 37); // 68文字は型番5
+  for (const [x, y] of [[0, 0], [30, 0], [0, 30]]) assert.deepEqual(grid[y].slice(x, x + 7), Array(7).fill(true));
+  assert.ok(grid[29][8], 'the fixed dark module');
+  assert.match(svg(text), /viewBox="0 0 45 45"/);
+  assert.throws(() => matrix('a'.repeat(214)), RangeError);
 });

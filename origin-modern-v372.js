@@ -1061,7 +1061,7 @@ function restoreOriginFocus(metadata){
  if(!metadata)return;
  const container=$('#'+metadata.scope);
  if(!container)return;
- const all=Array.from(container.querySelectorAll('button,input,select,textarea,#originTasksHeading'));
+ const all=Array.from(container.querySelectorAll('button,input,select,textarea,#originTasksHeading,#workImportResult'));
  let target=null;
  if(metadata.id)target=all.find(el=>el.id===metadata.id);
  if(!target&&metadata.route)target=all.find(el=>el.dataset.route===metadata.route);
@@ -1225,6 +1225,7 @@ function render(){
  if($('#originInboxDialog')?.open)renderOriginInbox();
  const m={today:()=>originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render};
  $('#workspace').innerHTML=m[view]();
+ window.WorkBoardReminderCenter?.hold('intake',view==='intake');
  if(['project','start'].includes(view))attachOriginDateControls($('#workspace'));
  if(view==='project')originProjects.afterRender();
  if(view==='notes'){
@@ -2493,7 +2494,7 @@ const originProjects=window.WorkBoardOriginProjects.create({
  inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)
 });
 const originIntake=window.WorkBoardOriginIntake.create({
- mount,esc,icon,notify,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,
+ mount,esc,icon,notify,dateLabel,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,
  openView:openSideView,refresh:()=>{if(view==='intake')render()},isActive:()=>view==='intake'
 });
 const originStart=window.WorkBoardOriginStartGuide.create({
@@ -4935,7 +4936,7 @@ function refreshFromCanonical(){
    if(selectedHit||selectedKind||selectedAll)(target||$('#originSearchInput')).focus({preventScroll:true});
  }
 }
-bridge.subscribe(s=>{snapshot=s;originIntake.watch();refreshFromCanonical()});
+bridge.subscribe(s=>{snapshot=s;refreshFromCanonical()});
 memoBridge?.subscribe?.(items=>{memoItems=items;refreshFromCanonical()});
 window.addEventListener('workboard:task-starts-changed',refreshFromCanonical);
 let originWorkflowRenderPending=false;
@@ -5302,7 +5303,9 @@ window.addEventListener('workboard:open-reminder',e=>{
  if(document.documentElement.dataset.wbDisplay!=='modern')return;
  e.preventDefault();
  const kind=e.detail.kind==='schedule'?'events':'tasks',id=String(e.detail.id);
- closeOriginSettings();closeCreateMenu();closeSearch();panelShow(kind,id,false);
+ closeOriginSettings();closeCreateMenu();closeSearch();
+ if(e.detail.kind==='intake'){originIntake.show();e.detail.opened=view==='intake';return}
+ panelShow(kind,id,false);
  e.detail.opened=panelOpen&&panelKind===kind&&panelId===id;
  if(!findItem(kind,id))notify('この項目は見つかりません。削除された可能性があります。');
 });

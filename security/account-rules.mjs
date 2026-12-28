@@ -89,10 +89,12 @@ export const accountRules = {
         '.read': canRead,
         '.indexOn': ['createdAt'],
         $id: {
-          '.write': `(${canEdit} && data.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !newData.hasChild('taskId') && !newData.hasChild('handledBy') && ${formOf}.child('enabled').val() === true && ${formOf}.child('board').val() === $board && newData.parent().parent().parent().parent().child('intakeForms/' + newData.child('form').val() + '/gate/last').val() === $id)`,
+          '.write': `(${canEdit} && data.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !newData.hasChild('taskId') && !newData.hasChild('handledBy') && !newData.hasChild('reply') && ${formOf}.child('enabled').val() === true && ${formOf}.child('board').val() === $board && newData.parent().parent().parent().parent().child('intakeForms/' + newData.child('form').val() + '/gate/last').val() === $id)`,
           '.validate': `$id.matches(${token}) && newData.hasChildren(['form', 'title', 'body', 'name', 'status', 'createdAt'])`,
           form: { '.validate': `newData.isString() && newData.val().matches(${token}) && (!data.exists() || newData.val() === data.val())` },
           title: text(1, 80), body: text(1, 3000), name: text(1, 40), contact: text(0, 100),
+          dept: text(1, 40), kind: text(1, 40), due: { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' },
+          reply: text(1, 500),
           status: { '.validate': "newData.val() === 'new' || newData.val() === 'task' || newData.val() === 'declined' || newData.val() === 'done'" },
           createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
           taskId: text(1, 80), handledBy: text(1, 12), updatedAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
@@ -137,6 +139,8 @@ export const accountRules = {
       board: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,60}$/) && (!data.exists() || newData.val() === data.val())' },
       enabled: { '.validate': 'newData.isBoolean()' },
       title: text(1, 60), description: text(0, 500),
+      // 送る人に尋ねる項目。kinds は選択肢を改行で区切ったもの。
+      askDept: { '.validate': 'newData.isBoolean()' }, askDue: { '.validate': 'newData.isBoolean()' }, kinds: text(0, 500),
       createdAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
       gate: {
         // 新しい受付と同時にだけ進められる。間隔と件数の上限をここで守る。
@@ -154,12 +158,13 @@ export const accountRules = {
   intakeStatus: {
     $board: {
       $id: {
-        // 送った人は、控えの番号を使って状況だけを確認できる。内容は返さない。
+        // 送った人は、控えの番号を使って状況と返信だけを確認できる。送られた内容は返さない。
         '.read': true,
-        '.write': `newData.exists() && ((${canEdit} && ${intakeItem('root', '$id')}.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !${intakeItem('root', '$id')}.exists() && ${intakeItem('newData.parent().parent().parent()', '$id')}.child('createdAt').val() === now))`,
+        '.write': `newData.exists() && ((${canEdit} && ${intakeItem('root', '$id')}.exists()) || (!data.exists() && newData.child('status').val() === 'new' && !newData.hasChild('reply') && !${intakeItem('root', '$id')}.exists() && ${intakeItem('newData.parent().parent().parent()', '$id')}.child('createdAt').val() === now))`,
         '.validate': "newData.hasChildren(['status', 'updatedAt'])",
         status: { '.validate': "newData.val() === 'new' || newData.val() === 'task' || newData.val() === 'declined' || newData.val() === 'done'" },
         updatedAt: { '.validate': 'newData.val() === now' },
+        reply: text(1, 500),
         ...noOther
       }
     }

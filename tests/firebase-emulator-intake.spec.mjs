@@ -49,6 +49,8 @@ test('外から届いた依頼をタスクにし、完了すると送った人�
   await host.locator('#sideProjects [data-action="intake-open"]').click();
   await host.locator('#intakeTitle').fill('合成の受付窓口');
   await host.locator('#intakeDescription').fill('端末の困りごとを受け付けます。');
+  await host.locator('#intakeKinds').fill('PC\nその他の相談');
+  await expect(host.getByLabel('所属・部署を尋ねる')).toBeChecked();
   await host.getByRole('button', { name: '受付フォームを作る' }).click();
   const link = await host.locator('#intakeLink').inputValue();
   expect(link).toMatch(/\/request\.html\?f=[A-Za-z0-9]{32}$/);
@@ -61,9 +63,12 @@ test('外から届いた依頼をタスクにし、完了すると送った人�
   await expect(sender.getByRole('heading', { name: '合成の受付窓口' })).toBeVisible();
   await expect(sender.locator('.notice')).toContainText('患者さん');
   await sender.getByRole('button', { name: '送信する' }).click();
-  await expect(sender.getByRole('alert')).toHaveText('件名を入力してください。');
+  await expect(sender.getByRole('alert')).toHaveText('種類を選んでください。');
   const send = async title => {
+    await sender.getByLabel('種類').selectOption('PC');
     await sender.getByLabel(/件名/).fill(title);
+    await sender.getByLabel('所属・部署').fill('合成の病棟');
+    await sender.getByLabel(/希望日/).fill('2099-01-15');
     await sender.getByLabel(/^内容/).fill('電源が入りません。\n<b>合成の本文</b>');
     await sender.getByLabel(/お名前/).fill('合成 三階');
     await sender.getByLabel(/連絡先/).fill('内線000');
@@ -83,15 +88,33 @@ test('外から届いた依頼をタスクにし、完了すると送った人�
   await expect(host.locator('#sideProjects .is-new')).toHaveText('2');
   const item = host.locator('.intake-item').filter({ hasText: '端末が起動しない' });
   await expect(item).toContainText('<b>合成の本文</b>');
+  await expect(item.locator('.intake-meta')).toContainText('種類：PC');
+  // 知らせは確認するまで残る。「確認した」を押した分だけ消える。
+  const notices = page.locator('#workBoardReminderCenter article');
+  await expect(notices).toHaveCount(0); // 一覧を見ている間は重ねない。
+  await host.locator('#desktopNav').getByRole('button', { name: '今日' }).click();
+  await expect(notices).toHaveCount(2);
+  await notices.filter({ hasText: '二件目の依頼' }).getByRole('button', { name: /確認した/ }).click();
+  await expect(notices).toHaveCount(1);
+  await notices.filter({ hasText: '端末が起動しない' }).getByRole('button', { name: /開く/ }).click();
+  await item.getByRole('button', { name: '返信を書く' }).click();
+  await host.locator('#intakeReply').fill('午後にうかがいます。\n<i>合成</i>');
+  await item.getByRole('button', { name: '返信を保存' }).click();
+  await expect(item.locator('.intake-reply')).toContainText('午後にうかがいます。');
   await item.getByRole('button', { name: 'タスクにする' }).click();
   await expect(host.locator('#editForm [name=title]')).toHaveValue('端末が起動しない');
   await expect(host.locator('#editForm [name=desc]')).toHaveValue(/電源が入りません[\s\S]*内線000/);
+  await expect(host.locator('#editForm [name=category]')).toHaveValue('PC');
+  await expect(host.locator('#editForm [name=requester]')).toHaveValue('合成の病棟');
+  await expect(host.locator('#editForm [name=due]')).toHaveValue('2099-01-15');
   await host.locator('#editForm').evaluate(form => form.requestSubmit());
   await expect(host.locator('.intake-item')).toHaveCount(1);
   await host.locator('[data-action="intake-tab"][data-value="task"]').click();
   await expect(host.locator('.intake-item')).toContainText('端末が起動しない');
   await sender.goto('about:blank'); await sender.goto(receipt);
   await expect(sender.locator('.status strong')).toHaveText('対応中です');
+  await expect(sender.locator('.reply')).toContainText('<i>合成</i>');
+  await expect(notices).toHaveCount(0);
 
   await page.evaluate(async () => {
     const bridge = window.WorkBoardPaletteBridge, task = bridge.readSnapshot().tasks.find(item => item.title === '端末が起動しない');
@@ -101,6 +124,16 @@ test('外から届いた依頼をタスクにし、完了すると送った人�
   await expect(host.locator('.intake-item')).toContainText('完了', { timeout: 15_000 });
   await sender.reload();
   await expect(sender.locator('.status strong')).toHaveText('対応が終わりました');
+  await expect(sender.locator('.reply')).toContainText('午後にうかがいます。');
+  const poster = await page.evaluate(() => {
+    let sheet; const print = HTMLIFrameElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(print, 'contentWindow');
+    Object.defineProperty(print, 'contentWindow', { configurable: true, get() { const target = original.get.call(this); target.print = () => { sheet = target.document.body.innerHTML; }; return target; } });
+    document.querySelector('#modernOriginRoot').shadowRoot.querySelector('[data-action="intake-poster"]').click();
+    Object.defineProperty(print, 'contentWindow', original);
+    return sheet;
+  });
+  expect(poster).toContain('合成の受付窓口'); expect(poster).toContain('<svg'); expect(poster).toContain(link);
 
   await host.getByRole('button', { name: '受付を止める' }).click();
   await expect(host.getByRole('button', { name: '受付を再開する' })).toBeVisible();

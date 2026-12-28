@@ -192,26 +192,14 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
     }
 
     function printReport() {
-      const frame = document.createElement('iframe');
-      frame.title = '印刷用の業務レポート';
-      frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
-      document.body.append(frame);
       const data = currentReport(), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
-      const target = frame.contentDocument;
-      target.open();
-      target.write(`<!doctype html><html lang="ja"><meta charset="utf-8"><title>業務レポート ${esc(data.period.label)}</title><style>@page{margin:16mm}body{font:10.5pt/1.6 "Yu Gothic",Meiryo,"Noto Sans JP",sans-serif;color:#111}h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}</style>
-<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || '業務管理ボード')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
+      root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `業務レポート ${esc(data.period.label)}`, style: `h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}`, body: `<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || '業務管理ボード')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
 <h2>実績</h2>${table(['', '今回', data.period.current ? '前の期間の同時点' : '前の期間'], [
         ['完了', `${data.completed.length}件`, `${data.previous.completed.length}件`], ['新規', `${data.created.length}件`, `${data.previous.created.length}件`],
         ['期限内完了率', report.percent(data.onTimeRate), report.percent(data.previous.onTimeRate)], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(data.previous.medianDays)]])}
 <h2>${DIMENSIONS[view.dimension]}別</h2>${table([DIMENSIONS[view.dimension], '新規', '完了', '現在の未完了', 'うち期限超過'], data[view.dimension].map(row => [row.name, row.created, row.completed, row.open, row.overdue]))}
 <h2>完了した業務（${data.completed.length}件）</h2>${table(['完了日', '件名', '分類', '担当者'], data.completed.map(task => [day(task.completedAt), task.title, task.category, task.assignee]))}
-<h2>現在の期限超過（${data.overdue.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]))}</html>`);
-      target.close();
-      const cleanup = () => frame.remove();
-      frame.contentWindow.addEventListener('afterprint', () => setTimeout(cleanup, 0), { once: true });
-      frame.contentWindow.focus();
-      frame.contentWindow.print();
+<h2>現在の期限超過（${data.overdue.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]))}` });
     }
 
     // ---- 書き出し ----

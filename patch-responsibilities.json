@@ -250,6 +250,8 @@
         "origin-projects.js",
         "origin-intake.js",
         "origin-start-guide.js",
+        "print-sheet.js",
+        "qr-code.js",
         "task-csv-core.js",
         "work-report-core.js"
       ]
