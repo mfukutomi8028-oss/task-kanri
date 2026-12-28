@@ -56,6 +56,8 @@ async function boot(page, viewport = { width: 1366, height: 900 }, extraSchedule
   await page.evaluate(() => document.querySelector('.nav-item[data-layout="schedule"]')?.click());
   await expect(page.locator('#scheduleView')).toBeVisible();
   await expect(page.locator(`[data-schedule-id="${SOURCE_ID}"]`)).toBeVisible();
+  // 起動直後の左メニューは、広い状態から縮む。途中で押すとポインターがメニューに乗り、開いたままになって先へ進めない。
+  await page.waitForFunction(() => !document.querySelector('.sidebar')?.getAnimations().length);
 }
 
 async function openCopy(page) {
