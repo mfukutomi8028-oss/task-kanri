@@ -1,0 +1,50 @@
+// ボードの機能を受け持つサーバー（添付・閉じていても届くお知らせ）で共用する、本人と権限の確認と、HTTPの入口。
+import {createHash} from 'node:crypto';
+import {isPersonId} from '../workspace-messaging-core.js';
+export const fail=status=>({status});
+export const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+export const key=(v,max)=>typeof v==='string'&&v.length>=1&&v.length<=max&&!/[.#$/\[\]\u0000-\u001f\u007f]/.test(v);
+export const board=v=>key(v,60)&&v===v.trim();
+export const exact=(v,fields)=>record(v)&&Object.keys(v).length===fields.length&&fields.every(field=>Object.hasOwn(v,field));
+export const token=v=>typeof v==='string'&&v.length>0&&v.length<=16384;
+export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+export const isBoardMember=member=>record(member)&&['admin','editor','viewer'].includes(member.role);
+
+// メッセージの本人登録があれば同じ番号を使い、1日の上限をメッセージと合算する。
+export async function readBoardActor({verifyToken,read},value,room){
+  let identity;try{identity=await verifyToken(value);}catch(_){return null;}
+  const uid=identity?.uid;
+  if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password')return null;
+  const [member,binding]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`)]);
+  if(!isBoardMember(member))return null;
+  const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
+  return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
+}
+
+const CODES=Object.freeze({ok:200,invalid:400,forbidden:403,missing:404,conflict:409,expired:409,'storage-limit':429,'daily-limit':429,limit:429,unavailable:503});
+/** 許可した画面からの要求だけを通す。答えが決まったときは response、続けてよいときは bearer を返す。 */
+export function createBoardGate({allowedOrigins,requestHeaders}){
+  if(!Array.isArray(allowedOrigins)||!allowedOrigins.length)throw new TypeError('Allowed origins required');
+  const origins=new Set(allowedOrigins);
+  return request=>{
+    const origin=request.headers.get('Origin'),allowed=origins.has(origin);
+    const headers=new Headers({'Cache-Control':'no-store','Vary':'Origin','X-Content-Type-Options':'nosniff'});
+    if(allowed)headers.set('Access-Control-Allow-Origin',origin);
+    const json=(status,value)=>{const h=new Headers(headers);h.set('Content-Type','application/json; charset=utf-8');return new Response(JSON.stringify(value),{status,headers:h});};
+    const reply=value=>record(value)&&Object.hasOwn(CODES,value.status)?json(CODES[value.status],value):json(503,{status:'unavailable'});
+    if(!allowed)return {response:json(403,{status:'forbidden'})};
+    if(request.method==='OPTIONS'){
+      headers.set('Access-Control-Max-Age','600');headers.set('Access-Control-Allow-Methods','POST, OPTIONS');headers.set('Access-Control-Allow-Headers',requestHeaders);
+      return {response:new Response(null,{status:204,headers})};
+    }
+    if(request.method!=='POST')return {response:json(405,{status:'invalid'})};
+    const bearer=/^Bearer ([^\s,]+)$/i.exec(request.headers.get('Authorization')||'')?.[1];
+    return bearer?{bearer,headers,json,reply}:{response:json(401,{status:'forbidden'})};
+  };
+}
+/** {action,payload} の形の要求を読む。形が違えば null。 */
+export async function readBoardAction(request,actions,max){
+  const text=Number(request.headers.get('Content-Length')||0)>max?'':await request.text();
+  let body;try{body=JSON.parse(text.length>max?'':text);}catch(_){return null;}
+  return exact(body,['action','payload'])&&record(body.payload)&&!Object.hasOwn(body.payload,'token')&&actions.includes(body.action)?body:null;
+}

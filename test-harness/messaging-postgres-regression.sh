@@ -13,7 +13,7 @@ create table storage.objects(bucket_id text,name text,primary key(bucket_id,name
 grant usage on schema storage to service_role;
 grant select on storage.objects to service_role;
 SQL
-for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1; do
+for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1 workboard-push-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
 for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2; do
@@ -192,3 +192,47 @@ begin
 end $$;
 SQL
 echo 'MESSAGING_POSTGRES_CONCURRENT_BUDGET_AND_RECOVERY_OK'
+# 閉じていても届くお知らせ：表に触れる役割、端末の上限、時刻の来た予定を1回だけ渡すこと。
+"${db[@]}" <<'SQL'
+do $$
+declare role_name text;table_name text;
+begin
+  foreach role_name in array array['anon','authenticated'] loop
+    foreach table_name in array array['workboard_push_keys_v1','workboard_push_devices_v1','workboard_push_jobs_v1','workboard_push_sent_v1'] loop
+      if has_table_privilege(role_name,'public.'||table_name,'select,insert,update,delete') then raise exception '% can touch %',role_name,table_name; end if;
+    end loop;
+    if has_function_privilege(role_name,'public.workboard_push_claim_jobs_v1()','EXECUTE') then raise exception '% can claim jobs',role_name; end if;
+  end loop;
+end $$;
+set role service_role;
+insert into public.workboard_push_keys_v1(public_key,private_key) values(repeat('A',87),'{"d":"first"}');
+insert into public.workboard_push_keys_v1(public_key,private_key) values(repeat('B',87),'{"d":"second"}') on conflict(singleton) do nothing;
+do $$
+declare result jsonb;i integer;soon bigint:=(extract(epoch from clock_timestamp())*1000)::bigint+60000;
+begin
+  if (select public_key from public.workboard_push_keys_v1)<>repeat('A',87) then raise exception 'push key replaced'; end if;
+  for i in 1..10 loop
+    result:=public.workboard_push_save_device_v1('room',lpad(to_hex(i),64,'0'),'uid','https://fcm.googleapis.com/x',repeat('A',87),repeat('B',22),540);
+    if result->>'status'<>'ok' then raise exception 'device % refused',i; end if;
+  end loop;
+  if public.workboard_push_save_device_v1('room',repeat('f',64),'uid','https://fcm.googleapis.com/x',repeat('A',87),repeat('B',22),540)->>'status'<>'limit' then raise exception 'device limit'; end if;
+  if public.workboard_push_save_device_v1('room',lpad('1',64,'0'),'uid','https://fcm.googleapis.com/y',repeat('A',87),repeat('B',22),0)->>'status'<>'ok' then raise exception 'device update'; end if;
+  if public.workboard_push_save_device_v1('room',lpad('1',64,'0'),'other','https://fcm.googleapis.com/y',repeat('A',87),repeat('B',22),0)->>'status'<>'ok' then raise exception 'device owner'; end if;
+  if (select uid from public.workboard_push_devices_v1 where device_id=lpad('1',64,'0'))<>'other' then raise exception 'device kept old owner'; end if;
+  perform public.workboard_push_sync_jobs_v1('room',jsonb_build_array(
+    jsonb_build_object('id','a','startAt','1','sendAt',soon),jsonb_build_object('id','a','startAt','1','sendAt',soon),
+    jsonb_build_object('id','past','startAt','1','sendAt',soon-120000),jsonb_build_object('id','far','startAt','1','sendAt',soon+41::bigint*86400000)));
+  if (select array_agg(item_id) from public.workboard_push_jobs_v1)<>array['a'] then raise exception 'jobs outside the window'; end if;
+  if exists(select 1 from public.workboard_push_claim_jobs_v1()) then raise exception 'claimed early'; end if;
+  if public.workboard_push_mark_v1('room','uid','k')->>'status'<>'ok' or public.workboard_push_mark_v1('room','uid','k')->>'status'<>'sent' then raise exception 'mark'; end if;
+  delete from public.workboard_push_jobs_v1;
+  insert into public.workboard_push_jobs_v1 select 'room','due'||n,'1',now()-interval '1 minute' from generate_series(1,40) as n;
+  insert into public.workboard_push_jobs_v1 values('room','late','1',now()-interval '11 minutes');
+end $$;
+SQL
+pids=()
+for i in {1..8}; do "${db[@]}" -qAt -c "set role service_role; select item_id from public.workboard_push_claim_jobs_v1()" >"$folder/push-$i" & pids+=("$!"); done
+for pid in "${pids[@]}"; do wait "$pid"; done
+[[ "$(cat "$folder"/push-* | grep -c '^due')" == 40 && "$(cat "$folder"/push-* | sort -u | grep -c '^due')" == 40 ]]
+if grep -q late "$folder"/push-*; then exit 1; fi
+[[ "$("${db[@]}" -qAt -c 'select count(*) from public.workboard_push_jobs_v1')" == 0 ]]

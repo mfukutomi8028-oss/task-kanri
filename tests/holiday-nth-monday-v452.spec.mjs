@@ -1,38 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { getNthMondayDayOfMonth, buildJapaneseHolidayMap, getJapaneseHolidayName } from '../japanese-holidays.js';
 
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
-function extract(start, end) {
-  const begin = app.indexOf('function ' + start + '(');
-  const finish = app.indexOf('function ' + end + '(', begin + 1);
-  expect(begin, 'missing function ' + start).toBeGreaterThanOrEqual(0);
-  expect(finish, 'missing following function ' + end).toBeGreaterThan(begin);
-  return app.slice(begin, finish);
-}
-
-// Load only the date/holiday calculation into an isolated VM. Do not start the
-// application, connect to Firebase, or touch users' saved schedules.
-const holidaySource = extract('getNthMondayDayOfMonth', 'springEquinoxDay') +
-  extract('springEquinoxDay', 'autumnEquinoxDay') +
-  extract('autumnEquinoxDay', 'dueLabel');
-const context = runInNewContext(`(() => {
-  function toISODate(d) {
-    return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
-  }
-  function parseISODate(v) {
-    const d = new Date(v + 'T00:00:00');
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  function addDays(d, amount) {
-    const next = new Date(d);
-    next.setDate(next.getDate() + amount);
-    next.setHours(0, 0, 0, 0);
-    return next;
-  }
-  ${holidaySource}
-  return { getNthMondayDayOfMonth, buildJapaneseHolidayMap, holidayByParts: (y,m,d) => getJapaneseHolidayName(new Date(y,m-1,d)), holidayInvalid: () => getJapaneseHolidayName(new Date(NaN)) };
-})()`);
+const context = { getNthMondayDayOfMonth, buildJapaneseHolidayMap,
+  holidayByParts: (year, month, day) => getJapaneseHolidayName(new Date(year, month - 1, day)), holidayInvalid: () => getJapaneseHolidayName(new Date(NaN)) };
 
 function originalNthMonday(year, month, nth) {
   const first = new Date(year, month - 1, 1);
@@ -44,7 +16,7 @@ function iso(year, month, day) {
 }
 
 test('Ver.452: shared holiday Monday matches both former call sites for years 1900-2100', () => {
-  expect(app.match(/function getNthMondayDayOfMonth\(/g)).toHaveLength(1);
+  expect(app, '計算は japanese-holidays.js だけが持つ').not.toContain('function getNthMondayDayOfMonth(');
   expect(app).not.toContain('const nthMonday =');
   for (let year = 1900; year <= 2100; year++) {
     for (const [month, nth, label] of [[1, 2, '成人の日'], [7, 3, '海の日'], [9, 3, '敬老の日'], [10, 2, 'スポーツの日']]) {

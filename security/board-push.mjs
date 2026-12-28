@@ -1,0 +1,123 @@
+// ブラウザを閉じていても届くお知らせ。だれの、どの端末へ、何を送るかをここで決める。
+// 通知はブラウザ会社の配信サービスを通るため、件名・名前・本文は送らない。送るのは種類と、開くための番号だけ。
+import '../notice-core.js';
+import {getJapaneseHolidayName} from '../japanese-holidays.js';
+import {board,createBoardGate,exact,fail,isBoardMember,key,readBoardAction,readBoardActor,record,sha,token} from './board-access.mjs';
+import {isPushEndpoint,isPushKeys} from './web-push.mjs';
+
+const {isQuiet,kindOfType,normalize}=globalThis.WorkBoardNoticeCore;
+const EVENT_KINDS=Object.freeze(['assign','mention']);
+const EVENT_AGE=10*60*1000,EVENT_TTL=24*3600,SCHEDULE_TTL=15*60,MAX_ITEMS=200;
+const everyone=new Set(['システム','全員','共通']);
+// 利用者名とボード名は、画面と同じく12文字までで比べる。
+const plain=value=>String(value||'').normalize('NFKC').replace(/\s+/g,'').slice(0,12).toLowerCase();
+
+// サーバーの時計は世界標準時なので、端末の時差で、その人の手元の日付と時刻に直す。
+export function localTime(now,offsetMinutes){
+  const at=new Date(now+offsetMinutes*60000);
+  return new Date(at.getUTCFullYear(),at.getUTCMonth(),at.getUTCDate(),at.getUTCHours(),at.getUTCMinutes());
+}
+// 予定を知らせる相手。画面（app.js の shouldScheduleReminderNotify）と同じ決まりにする。
+export function scheduleReceivers(schedule,members,roomName){
+  const assignee=String(schedule.assignee||''),toAll=!assignee||everyone.has(assignee)||Boolean(plain(roomName))&&plain(assignee)===plain(roomName);
+  return Object.entries(members).filter(([,member])=>isBoardMember(member)&&(toAll||plain(member.name)===plain(assignee))).map(([uid])=>uid);
+}
+
+/** Trusted adapters only: `read` is an Admin database handle, so every path is built from validated keys. */
+export function createBoardPushService({verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,syncJobs,claimJobs,mark,send,reserveRequest,clock=Date.now}={}){
+  if([verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,syncJobs,claimJobs,mark,send,reserveRequest,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted push adapters required');
+  async function guard(request,units,operation,edit=false){
+    if(!token(request.token)||!board(request.board))return fail('invalid');
+    try{
+      const actor=await readBoardActor({verifyToken,read},request.token,request.board);
+      if(!actor||edit&&!actor.canEdit)return fail('forbidden');
+      const budget=await reserveRequest(units,actor.personId);
+      if(budget?.status!=='ok')return fail(budget?.status==='limit'?'limit':'unavailable');
+      return await operation(actor);
+    }catch(_){return fail('unavailable');}
+  }
+  const known=status=>fail(['ok','limit','invalid'].includes(status)?status:'unavailable');
+
+  // 1人へ送る。利用を停止された人の端末は、届け先ごと消す。設定と止める時間は、送る直前に本人の設定を読む。
+  async function deliver(room,uid,{kind,item,eventKey,ttl}){
+    const devices=await listDevices(room,uid);
+    if(!devices.length)return;
+    const member=await read(`roomsV2/${room}/access/members/${uid}`);
+    if(!isBoardMember(member)){await Promise.all(devices.map(device=>removeDevice(room,uid,device.id)));return;}
+    const settings=normalize(await read(`roomsV2/${room}/personal/${uid}/noticeSettings`));
+    if(!settings.kinds[kind].on)return;
+    const open=devices.filter(device=>{const at=localTime(clock(),device.tzOffset);return !isQuiet(settings.quiet,at.getTime(),Boolean(getJapaneseHolidayName(at)));});
+    if(!open.length||(await mark(room,uid,eventKey))?.status!=='ok')return;
+    await Promise.all(open.map(async device=>{if(await send(device,{kind,board:room,item,tag:eventKey},ttl)==='gone')await removeDevice(room,uid,device.id);}));
+  }
+
+  return Object.freeze({
+    key:request=>exact(request,['token','board'])?guard(request,2,async()=>({status:'ok',publicKey:await readPublicKey()})):fail('invalid'),
+    subscribe(request){
+      if(!exact(request,['token','board','endpoint','p256dh','auth','tzOffset'])||!isPushEndpoint(request.endpoint)||!isPushKeys(request.p256dh,request.auth)
+        ||!Number.isSafeInteger(request.tzOffset)||Math.abs(request.tzOffset)>840)return fail('invalid');
+      return guard(request,4,async actor=>known((await saveDevice({room:request.board,uid:actor.uid,id:sha(request.endpoint),endpoint:request.endpoint,p256dh:request.p256dh,auth:request.auth,tzOffset:request.tzOffset}))?.status));
+    },
+    unsubscribe(request){
+      if(!exact(request,['token','board','endpoint'])||!isPushEndpoint(request.endpoint))return fail('invalid');
+      return guard(request,4,async actor=>{await removeDevice(request.board,actor.uid,sha(request.endpoint));return {status:'ok'};});
+    },
+    // 登録した端末へ、試しに1通送る。
+    test(request){
+      if(!exact(request,['token','board','endpoint'])||!isPushEndpoint(request.endpoint))return fail('invalid');
+      return guard(request,8,async actor=>{
+        const device=(await listDevices(request.board,actor.uid)).find(item=>item.id===sha(request.endpoint));
+        if(!device)return fail('missing');
+        const result=await send(device,{kind:'test',board:request.board,item:'',tag:'test'},60);
+        if(result==='gone')await removeDevice(request.board,actor.uid,device.id);
+        return fail(result==='sent'?'ok':result==='gone'?'missing':'unavailable');
+      });
+    },
+    // 受信箱へ書いた人からの合図。中身は信用せず、受信箱に本人が書いた新しいお知らせがあるときだけ送る。
+    event(request){
+      if(!exact(request,['token','board','uid','eventId'])||!key(request.uid,128)||!key(request.eventId,180))return fail('invalid');
+      return guard(request,8,async actor=>{
+        const item=await read(`roomsV2/${request.board}/personal/${request.uid}/inbox/${request.eventId}`),kind=record(item)?kindOfType(item.type)?.id:'';
+        if(!record(item)||item.from!==actor.uid)return fail('forbidden');
+        if(request.uid!==actor.uid&&EVENT_KINDS.includes(kind)&&!item.readAt&&Math.abs(clock()-Number(item.createdAt))<EVENT_AGE&&key(item.taskId,120))
+          await deliver(request.board,request.uid,{kind,item:item.taskId,eventKey:`inbox:${request.eventId}`,ttl:EVENT_TTL});
+        return {status:'ok'};
+      },true);
+    },
+    // これからの予定の時刻。だれかが画面を開くたび・予定を変えるたびに届き、送る直前にもう一度確かめる。
+    schedules(request){
+      if(!exact(request,['token','board','items'])||!Array.isArray(request.items)||request.items.length>MAX_ITEMS
+        ||request.items.some(item=>!exact(item,['id','startAt','sendAt'])||!key(item.id,120)||typeof item.startAt!=='string'||!item.startAt||item.startAt.length>40||!Number.isSafeInteger(item.sendAt)))return fail('invalid');
+      return guard(request,8,async()=>known((await syncJobs(request.board,request.items))?.status),true);
+    },
+    async tick(){
+      for(const job of await claimJobs())try{
+        if(!board(job.room)||!key(job.id,120))continue;
+        const schedule=await read(`roomsV2/${job.room}/shared/schedules/${job.id}`);
+        if(!record(schedule)||schedule.startAt!==job.startAt)continue; // 消された、または時刻が変わった予定
+        const [members,roomName]=await Promise.all([read(`roomsV2/${job.room}/access/members`),read(`roomsV2/${job.room}/shared/meta/roomName`)]);
+        for(const uid of scheduleReceivers(schedule,members||{},roomName))await deliver(job.room,uid,{kind:'schedule',item:job.id,eventKey:`${job.id}:${job.startAt}`,ttl:SCHEDULE_TTL});
+      }catch(_){/* 1件の失敗で、ほかの予定のお知らせを止めない。 */}
+      return {status:'ok'};
+    }
+  });
+}
+
+const ACTIONS=Object.freeze(['key','subscribe','unsubscribe','test','event','schedules']),MAX_JSON=40000;
+export function createBoardPushHandler({allowedOrigins,service}={}){
+  if([...ACTIONS,'tick'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board push service required');
+  const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});
+  return async function handle(request){
+    // 1分ごとの呼び出しは画面からではないので、出所もログインの印も無い。時刻の来たものを送るだけで、何も返さない。
+    if(request.method==='POST'&&!request.headers.has('Origin')){
+      try{if((await request.text()).trim()==='{"action":"tick"}')await service.tick();}catch(_){/* 次の1分でやり直す。 */}
+      return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
+    }
+    const {response,bearer,json,reply}=gate(request);
+    if(response)return response;
+    try{
+      const body=await readBoardAction(request,ACTIONS,MAX_JSON);
+      return body?reply(await service[body.action]({...body.payload,token:bearer})):json(400,{status:'invalid'});
+    }catch(_){return json(503,{status:'unavailable'});}
+  };
+}

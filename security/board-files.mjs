@@ -2,21 +2,14 @@
 // 台帳・保存場所・上限はメッセージの添付と共用し、宛先を 'board_files' にして分ける。
 // 一覧（roomsV2/{board}/files）はサーバーだけが書き、ブラウザは読むだけにする。
 // ファイルへのリンクは発行しない。開くたびに、ログインとボードの権限を確かめて中身を渡す。
-import {createHash} from 'node:crypto';
-import {isMessagingAttachmentId,isPersonId} from '../workspace-messaging-core.js';
+import {isMessagingAttachmentId} from '../workspace-messaging-core.js';
+import {board,createBoardGate,exact,fail,key,readBoardAction,readBoardActor,record,sha,token} from './board-access.mjs';
 import {inspectMessagingAttachment,readMessagingAttachmentBody,MESSAGING_ATTACHMENT_MAX_BYTES} from './messaging-attachment-content.mjs';
 
 export const BOARD_FILES_SCOPE='board_files';
 const KINDS=Object.freeze({task:{prefix:'t_',source:(board,id)=>`roomsV2/${board}/shared/tasks/${id}/title`},document:{prefix:'d_',source:(board,id)=>`roomsV2/${board}/documents/index/${id}/title`}});
-const fail=status=>({status});
-const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
-const key=(v,max)=>typeof v==='string'&&v.length>=1&&v.length<=max&&!/[.#$/\[\]\u0000-\u001f\u007f]/.test(v);
-const board=v=>key(v,60)&&v===v.trim();
-const exact=(v,fields)=>record(v)&&Object.keys(v).length===fields.length&&fields.every(field=>Object.hasOwn(v,field));
 const requestId=v=>typeof v==='string'&&/^q_[0-9a-f]{32}$/.test(v);
-const token=v=>typeof v==='string'&&v.length>0&&v.length<=16384;
 const target=v=>Object.hasOwn(KINDS,v.kind)&&key(v.target,120);
-const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const boardFilePath=(room,kind,id)=>`roomsV2/${room}/files/${KINDS[kind].prefix}${id}`;
 
 /**
@@ -25,16 +18,7 @@ export const boardFilePath=(room,kind,id)=>`roomsV2/${room}/files/${KINDS[kind].
  */
 export function createBoardFilesService({verifyToken,read,write,reserve,readLedger,putObject,readObject,removeObject,finalize,attach,remove,readUsage,reserveRequest,reserveDownload,clock=Date.now}={}){
   if([verifyToken,read,write,reserve,readLedger,putObject,readObject,removeObject,finalize,attach,remove,readUsage,reserveRequest,reserveDownload,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted board file adapters required');
-  // メッセージの本人登録があれば同じ番号を使い、1日の上限をメッセージと合算する。
-  async function authorize(value,room){
-    let identity;try{identity=await verifyToken(value);}catch(_){return null;}
-    const uid=identity?.uid;
-    if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password')return null;
-    const [member,binding]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`)]);
-    if(!record(member)||!['admin','editor','viewer'].includes(member.role))return null;
-    const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
-    return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
-  }
+  const authorize=(value,room)=>readBoardActor({verifyToken,read},value,room);
   // 途中で権限が外れたり、別の人のログインに替わったりしたら、そこで止める。
   const still=async(actor,value,room,edit)=>{const now=await authorize(value,room);return now!==null&&now.uid===actor.uid&&now.personId===actor.personId&&(!edit||now.canEdit);};
   async function guard(request,units,edit,operation){
@@ -132,28 +116,16 @@ export function createBoardFilesService({verifyToken,read,write,reserve,readLedg
   return Object.freeze({upload,download,remove:removeFile,usage});
 }
 
-const CODES=Object.freeze({ok:200,invalid:400,forbidden:403,missing:404,conflict:409,expired:409,'storage-limit':429,'daily-limit':429,limit:429,unavailable:503});
 const MAX_JSON=4096;
 const encodeName=v=>encodeURIComponent(v).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 
 /** HTTPの入口。許可した画面からの、ログイン済みの要求だけを受け付ける。 */
 export function createBoardFilesHandler({allowedOrigins,service}={}){
-  if(!Array.isArray(allowedOrigins)||!allowedOrigins.length||[service?.upload,service?.download,service?.remove,service?.usage].some(fn=>typeof fn!=='function'))throw new TypeError('Origins and board file service required');
-  const origins=new Set(allowedOrigins);
+  if([service?.upload,service?.download,service?.remove,service?.usage].some(fn=>typeof fn!=='function'))throw new TypeError('Board file service required');
+  const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type, X-Workboard-Upload'});
   return async function handle(request){
-    const origin=request.headers.get('Origin'),allowed=origins.has(origin);
-    const headers=new Headers({'Cache-Control':'no-store','Vary':'Origin','X-Content-Type-Options':'nosniff'});
-    if(allowed)headers.set('Access-Control-Allow-Origin',origin);
-    const json=(status,value)=>{const h=new Headers(headers);h.set('Content-Type','application/json; charset=utf-8');return new Response(JSON.stringify(value),{status,headers:h});};
-    const reply=value=>record(value)&&Object.hasOwn(CODES,value.status)?json(CODES[value.status],value):json(503,{status:'unavailable'});
-    if(!allowed)return json(403,{status:'forbidden'});
-    if(request.method==='OPTIONS'){
-      headers.set('Access-Control-Max-Age','600');headers.set('Access-Control-Allow-Methods','POST, OPTIONS');headers.set('Access-Control-Allow-Headers','Authorization, Content-Type, X-Workboard-Upload');
-      return new Response(null,{status:204,headers});
-    }
-    if(request.method!=='POST')return json(405,{status:'invalid'});
-    const bearer=/^Bearer ([^\s,]+)$/i.exec(request.headers.get('Authorization')||'')?.[1];
-    if(!bearer)return json(401,{status:'forbidden'});
+    const {response,bearer,headers,json,reply}=gate(request);
+    if(response)return response;
     try{
       if(request.headers.get('Content-Type')==='application/octet-stream'){
         const raw=request.headers.get('X-Workboard-Upload');
@@ -162,9 +134,8 @@ export function createBoardFilesHandler({allowedOrigins,service}={}){
         if(!record(metadata)||Object.hasOwn(metadata,'token')||Object.hasOwn(metadata,'body'))return json(400,{status:'invalid'});
         return reply(await service.upload({...metadata,token:bearer,body:request.body}));
       }
-      const text=Number(request.headers.get('Content-Length')||0)>MAX_JSON?'':await request.text();
-      let body;try{body=JSON.parse(text.length>MAX_JSON?'':text);}catch(_){return json(400,{status:'invalid'});}
-      if(!exact(body,['action','payload'])||!record(body.payload)||Object.hasOwn(body.payload,'token')||!['download','remove','usage'].includes(body.action))return json(400,{status:'invalid'});
+      const body=await readBoardAction(request,['download','remove','usage'],MAX_JSON);
+      if(!body)return json(400,{status:'invalid'});
       const result=await service[body.action]({...body.payload,token:bearer});
       if(body.action!=='download'||result?.status!=='ok')return reply(result);
       const encoded=encodeName(result.filename);

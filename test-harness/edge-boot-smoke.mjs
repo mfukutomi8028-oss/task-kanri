@@ -1,4 +1,4 @@
-// Starts the real Edge entries (workboard-messaging and workboard-files)
+// Starts the real Edge entries (workboard-messaging, workboard-files and workboard-push)
 // with Deno on loopback and checks that it boots and fails closed: disabled or
 // incomplete configuration answers 503 {status:'unavailable'} without any
 // Firebase/Supabase credential. Synthetic environment only; no network target.
@@ -41,3 +41,4 @@ async function scenario(entry,{name,env}){
 }
 for(const item of scenarios)await scenario(entryPath('workboard-messaging'),item);
 for(const item of fileScenarios)await scenario(entryPath('workboard-files'),item);
+for(const item of scenarios.slice(0,2))await scenario(entryPath('workboard-push'),{...item,name:'push '+item.name});
