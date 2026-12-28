@@ -308,3 +308,45 @@ test('Origin shows theme-aware update age after seven days without modifying tas
   await expect(root.locator('.origin-task-layout-board .origin-task-stale-badge').first()).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
 });
+
+// Ver.689：絞り込みを開いたままでも、1列に7件ほど見えることを保つ。
+test('Origin wide desktop board shows about seven cards per lane without scrolling',async({page})=>{
+ test.setTimeout(120000);
+ const root=await openOrigin(page,1905,'density');
+ await page.setViewportSize({width:1905,height:962});
+ await page.evaluate(async()=>{
+  const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();
+  for(let i=0;i<9;i++){
+   const result=await bridge.dispatch({type:'task.create',ownerRoom:s.roomId,ownerUser:s.currentUser,revision:0,
+    title:'密度の確認 '+(i+1),description:'',status:s.statuses[0],priority:'中',assignee:s.users[0],category:s.categories[0],
+    requester:'',tags:'',checklist:'',checklistDone:[],dueDate:'2026-01-0'+(i+1),dueTime:'',pinned:false});
+   if(!result?.ok)throw Error('task.create '+JSON.stringify(result));
+  }
+ });
+ await root.locator('[data-action="task-layout"][data-value="board"]').click();
+ const cards=root.locator('.origin-task-group').first().locator('.origin-board-card');
+ await expect(cards).toHaveCount(9);
+ await page.evaluate(()=>scrollTo(0,0));
+ const shown=await cards.evaluateAll(nodes=>nodes.filter(node=>node.getBoundingClientRect().bottom<=innerHeight).length);
+ expect(shown).toBeGreaterThanOrEqual(7);
+ await expect(cards.first().locator('.origin-board-card-due')).toContainText('1/1（超過）');
+});
+for(const width of [320,390]){
+ test('Origin '+width+'px board card keeps every action touch-sized and apart',async({page})=>{
+  test.setTimeout(120000);
+  const root=await openOrigin(page,width,'touch');
+  await seedTasks(page);
+  await root.locator('[data-action="task-layout"][data-value="board"]').click();
+  const boxes=await root.locator('.origin-board-card').first().evaluate(card=>{
+   const outer=card.getBoundingClientRect();
+   const rects=['.origin-task-select-hit','.item-name .origin-task-title-text','[data-action="list-quick-edit"]','[data-action="task-inline-status"]','[data-action="task-done"]']
+    .map(selector=>card.querySelector(selector).getBoundingClientRect());
+   return {outside:rects.some(r=>r.left<outer.left-1||r.right>outer.right+1),
+    overlaps:rects.some((a,i)=>rects.slice(i+1).some(b=>a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1)),
+    sizes:rects.filter((_,i)=>i!==1).map(r=>Math.min(r.width,r.height))};
+  });
+  expect(boxes.outside).toBe(false);
+  expect(boxes.overlaps).toBe(false);
+  expect(Math.min(...boxes.sizes)).toBeGreaterThanOrEqual(44);
+ });
+}

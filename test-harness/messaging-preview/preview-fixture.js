@@ -10,8 +10,8 @@ if(new URLSearchParams(location.search).get('theme')==='dark'||document.document
 const p='p_'+'a'.repeat(32),b='p_'+'b'.repeat(32),c='p_'+'c'.repeat(32),roomId='preview-room',self='self_'+p,direct='dm_'+p+'_'+b,group='group_g_'+'d'.repeat(32),project='group_g_'+'e'.repeat(32),now=Date.now(),joinedAt=now-86400000*3;
 const users=[{personId:b,displayName:'担当者B'},{personId:c,displayName:'担当者C'}];const label=id=>id===p?'自分':users.find(u=>u.personId===id)?.displayName||'利用者';
 const tasks=[{id:'task1',title:'外来PC初期設定',assignee:'自分',completed:true,status:'完了',completedAt:now-30000},{id:'task2',title:'ネットワーク障害調査',assignee:'自分',completed:false,status:'進行中'}];
-const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
-const schedules=[{id:'schedule1',title:'外来PC設置作業',assignee:'自分',startAt:today+'T10:00:00+09:00',endAt:today+'T11:00:00+09:00'}];const memos=[{id:'memo1',title:'PC初期設定手順書',body:'架空の手順書です。'}];
+const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date()); // 予定は、試験を走らせる時刻に関係なく「終わっていない」状態にする。
+const schedules=[{id:'schedule1',title:'外来PC設置作業',assignee:'自分',startAt:today+'T10:00:00+09:00',endAt:today+'T23:59:59+09:00'}];const memos=[{id:'memo1',title:'PC初期設定手順書',body:'架空の手順書です。'}];
 // Large, isolated dataset exercises pagination without relying on real records.
 if(new URLSearchParams(location.search).get('largePicker')==='1'){
   for(let i=1;i<=125;i++)tasks.push({id:'bulk'+i,title:'大量候補'+String(i).padStart(3,'0'),assignee:i===125?'':i%2?'自分':'担当者B',status:'完了',completed:true,completedAt:now-86400000*7,createdAt:now-86400000*60,updatedAt:now-86400000*30});
