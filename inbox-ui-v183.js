@@ -141,6 +141,7 @@
     if(type==='comment'||type==='reply')return'💬';
     if(type==='reaction')return'♡';
     if(type==='assign')return'👤';
+    if(type==='watch')return'👁';
     return'↻';
   }
   // Busy state is transient UI state, independent of the notification content signature.

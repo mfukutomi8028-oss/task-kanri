@@ -5,7 +5,22 @@
   if (root.WorkBoardTaskFilterCore) return;
 
   const ME = '@me', NONE = '@none', MAX_VALUES = 40, MAX_TEXT = 80, MAX_WORDS = 200;
-  const SCOPES = Object.freeze(['active', 'all', 'mine', 'late', 'done', 'starred', 'reserved']);
+  const REVIEW = '確認待ち';
+  // 画面の「進行中」「すべて」など、1つだけ選ぶ大きな区分。task の createdByMe と watching は、開いている人から見た値。
+  const SCOPES = Object.freeze({
+    active: task => !task.completed,
+    all: () => true,
+    mine: task => task.assignee === '自分',
+    late: (task, today) => !task.completed && Boolean(task.due) && task.due < today,
+    done: task => task.completed,
+    starred: task => task.favorite,
+    reserved: (task, today) => task.startDate > today,
+    watching: task => !task.completed && task.watching,
+    delegated: task => !task.completed && task.createdByMe && task.assignee !== '自分',
+    review: task => task.status === REVIEW && (task.assignee === '自分' || task.createdByMe || task.watching)
+  });
+  // 開始日より前のタスクを隠す区分。これから始まるものは「予約」で見る。
+  const STARTED_ONLY = Object.freeze(['active', 'mine', 'late', 'done', 'starred']);
   // key: 条件の名前、code: 画面のURLで使う短い名前、of: タスクから比べる値を取り出す方法
   const LISTS = Object.freeze([
     { key: 'status', code: 'st', label: '状態', of: task => task.status },
@@ -58,7 +73,7 @@
     const source = value && typeof value === 'object' ? value : {}, result = {};
     const words = text(source.words, MAX_WORDS);
     if (words) result.words = words;
-    result.scope = SCOPES.includes(source.scope) ? source.scope : 'active';
+    result.scope = Object.hasOwn(SCOPES, source.scope) ? source.scope : 'active';
     for (const { key } of LISTS) {
       const raw = source[key], items = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : [];
       const list = [...new Set(items.map(item => text(item, MAX_TEXT)).filter(Boolean))].slice(0, MAX_VALUES);
@@ -89,6 +104,17 @@
       if (range.none) return !day;
       return Boolean(day) && (!range.from || day >= range.from) && (!range.to || day <= range.to) && !(range.open && task.completed);
     });
+  }
+
+  const searchable = task => [task.title, task.status, task.priority, task.category, task.assignee, task.requester, task.desc, ...(task.tags || [])].join(' ').toLocaleLowerCase();
+  // 区分・検索の言葉・くわしい条件をすべて合わせた判定。件数を出す場所は、必ずこれを使う。
+  // unstarted: 開始日より前のタスクも出す表示（ガントチャート）。くわしい条件で探すときは、どの表示でも出して件数をそろえる。
+  function tester(filter, { today, me = '', unstarted = false }) {
+    const value = normalize(filter), inScope = SCOPES[value.scope], detail = matcher(value, { today, me });
+    const words = (value.words || '').toLocaleLowerCase(), number = Number(/^[#＃](\d+)$/.exec(words)?.[1] || 0);
+    const hideFuture = !unstarted && !count(value) && STARTED_ONLY.includes(value.scope);
+    return task => inScope(task, today) && !(hideFuture && task.startDate > today) && detail(task)
+      && (!words || (number ? task.number === number : searchable(task).includes(words)));
   }
 
   // 画面のURLに残す短い文字列。並びを固定し、同じ条件は必ず同じ文字列になる。
@@ -143,5 +169,5 @@
     ];
   }
 
-  root.WorkBoardTaskFilterCore = Object.freeze({ ME, NONE, SCOPES, LISTS, DATES, PRESETS, normalize, count, same, matcher, rangeOf, encode, decode, prune, describe });
+  root.WorkBoardTaskFilterCore = Object.freeze({ ME, NONE, SCOPES, LISTS, DATES, PRESETS, normalize, count, same, matcher, tester, rangeOf, encode, decode, prune, describe });
 })(globalThis);

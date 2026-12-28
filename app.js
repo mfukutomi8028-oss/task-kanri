@@ -9338,7 +9338,7 @@ function paletteNextSnapshot() {
       favorite: isTaskStarred(task.id), completed: isCompletedStatus(task.status), completedAt: task.completedAt || 0,
       revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0,
       projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual,
-      number: projectStore.numberOf(task.id), updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
+      number: projectStore.numberOf(task.id), createdBy: task.createdBy, updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
     projects: projectStore.snapshot(),
     intake: intakeStore.snapshot(),
@@ -9819,6 +9819,16 @@ window.WorkBoardPaletteBridge = Object.freeze({
       revision: task.revision,
       comments: JSON.parse(JSON.stringify(task.comments || []))
     };
+  },
+  // 言葉がすべて入っているコメント。件名だけのタスクと違い本文は長いため、一致したものだけを写して渡す。
+  searchComments(tokens) {
+    const found = [];
+    for (const task of state.tasks) for (const comment of task.comments || []) {
+      if (comment.deletedAt) continue;
+      const text = `${comment.text || ''} ${comment.author || ''}`.toLocaleLowerCase();
+      if (tokens.every(token => text.includes(token))) found.push({ taskId: task.id, id: comment.id, author: comment.author || '', text: comment.text || '', createdAt: Number(comment.createdAt) || 0 });
+    }
+    return found.sort((a, b) => b.createdAt - a.createdAt);
   },
   subscribe(listener) {
     if (typeof listener !== 'function') throw new TypeError('onChange must be a function');

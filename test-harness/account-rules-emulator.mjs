@@ -216,6 +216,41 @@ try {
   await deny('停止中のフォームへの送信', () => post(nobody, id('d')));
   await allow('受付の削除', () => editor.set(`${B1}/intake/${id('b')}`, null));
   await allow('フォームの削除', () => admin.set(`intakeForms/${T}`, null));
+
+  // みんなで使う検索条件
+  const view = (by, extra = {}) => ({ name: '今週の点検', query: 'st=対応中&du=week', by, byName: '編集', updatedAt: serverTimestamp(), ...extra });
+  const V = `${B1}/views/f-00000001`;
+  for (const [label, user] of [['未ログイン', nobody], ['別ボードの人', other]]) {
+    await deny(`${label} 条件の読取`, () => user.get(`${B1}/views`));
+    await deny(`${label} 条件の作成`, () => user.set(V, view(user.uid)));
+    await deny(`${label} 見守りの読取`, () => user.get(`${B1}/watchers`));
+    await deny(`${label} 見守りの追加`, () => user.set(`${B1}/watchers/t1/${user.uid}`, '別部署'));
+  }
+  await deny('閲覧者の条件の作成', () => viewer.set(V, view(viewer.uid)));
+  await deny('作った人を偽った作成', () => editor.set(V, view(admin.uid)));
+  await deny('長すぎる名前', () => editor.set(V, view(editor.uid, { name: 'あ'.repeat(41) })));
+  await deny('知らない項目', () => editor.set(V, view(editor.uid, { other: 1 })));
+  await deny('時刻の偽り', () => editor.set(V, view(editor.uid, { updatedAt: 1 })));
+  await allow('編集者の条件の作成', () => editor.set(V, view(editor.uid, { view: '{"taskLayout":"board"}' })));
+  await allow('閲覧者の条件の読取', () => viewer.get(`${B1}/views`));
+  await deny('閲覧者の条件の削除', () => viewer.set(V, null));
+  await allow('作った人の変更', () => editor.set(V, view(editor.uid, { name: '点検' })));
+  await deny('管理者が作った人を書き換える', () => admin.set(V, view(admin.uid)));
+  await allow('管理者の変更', () => admin.set(V, view(editor.uid, { name: '管理者が直した名前' })));
+  const byAdmin = `${B1}/views/f-00000002`;
+  await allow('管理者の条件の作成', () => admin.set(byAdmin, view(admin.uid)));
+  await deny('作っていない編集者の変更', () => editor.set(byAdmin, view(admin.uid, { name: 'x' })));
+  await deny('作っていない編集者の削除', () => editor.set(byAdmin, null));
+  await allow('作った人の削除', () => editor.set(V, null));
+
+  // 見守り
+  await allow('閲覧者が自分で見守る', () => viewer.set(`${B1}/watchers/t1/${viewer.uid}`, '閲覧'));
+  await deny('他の人を見守りに加える', () => admin.set(`${B1}/watchers/t1/${editor.uid}`, '編集'));
+  await deny('他の人の見守りを外す', () => admin.set(`${B1}/watchers/t1/${viewer.uid}`, null));
+  await deny('他の人の名前での見守り', () => editor.set(`${B1}/watchers/t1/${editor.uid}`, '管理'));
+  await deny('見守りをまとめて書き換える', () => admin.set(`${B1}/watchers/t1`, null));
+  await allow('見守る人の読取', () => editor.get(`${B1}/watchers`));
+  await allow('自分で見守りをやめる', () => viewer.set(`${B1}/watchers/t1/${viewer.uid}`, null));
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

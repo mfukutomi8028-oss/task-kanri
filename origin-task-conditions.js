@@ -82,13 +82,24 @@
     function current() {
       const data = getData();
       if (cache?.filter === filter && cache.data === data.tasks) return cache;
-      const known = data.tasks.length ? Object.fromEntries(['status', 'assignee', 'category', 'project', 'milestone'].map(key =>
-        [key, new Set(key === 'milestone' ? milestones().map(item => item.id) : options(key).map(item => item.value))])) : {};
-      known.assignee?.add(me());
-      const checked = core.prune(filter, known);
-      return cache = { filter, data: data.tasks, ...checked, active: checked.filter, filter };
+      return cache = { filter, data: data.tasks, ...check(filter) };
     }
-    const matches = () => core.matcher(current().active, { today: today(), me: me() });
+    // 今のボードに無い分類や担当者を外した条件（active）と、外したもの（missing）。
+    let known = null, knownFor = null;
+    function check(value) {
+      const data = getData();
+      if (knownFor !== data.tasks) { knownFor = data.tasks; known = knownValues(data); }
+      const { filter: active, missing } = core.prune(value, known);
+      return { active, missing };
+    }
+    function knownValues(data) {
+      const result = data.tasks.length ? Object.fromEntries(['status', 'assignee', 'category', 'project', 'milestone'].map(key =>
+        [key, new Set(key === 'milestone' ? milestones().map(item => item.id) : options(key).map(item => item.value))])) : {};
+      result.assignee?.add(me());
+      return result;
+    }
+    // 画面・件数・保存した条件で同じ判定を使う。無くなった条件は外して数える。
+    const tester = (value, unstarted = false) => core.tester(check(value).active, { today: today(), me: me(), unstarted });
     const status = () => filter.status?.length === 1 ? filter.status[0] : '';
 
     function assign(next, { silent = false } = {}) {
@@ -186,7 +197,7 @@
     }
 
     return Object.freeze({
-      get: () => filter, active: () => current().active, count: () => core.count(filter), status, matches, set: assign, markup, panelMarkup, action, afterRender, readUrl, writeUrl, name,
+      get: () => filter, active: () => current().active, count: () => core.count(filter), status, tester, check, set: assign, markup, panelMarkup, action, afterRender, readUrl, writeUrl, name,
       isOpen: () => Boolean(open), close() { open = ''; }, clear() { filter = core.normalize(null); open = ''; }
     });
   }
