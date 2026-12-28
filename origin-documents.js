@@ -262,13 +262,13 @@ ${edit.restored ? `<div class="draft-banner" role="group" aria-label="前回の�
 
     // ---- 同じ段落が重なったとき --------------------------------------------
     function clashMarkup() {
-      let index = -1;
+      let index = -1, near = '';
       const block = lines => lines.length ? `<pre>${esc(lines.join('\n')) || '（空の行）'}</pre>` : '<pre class="project-note">（この部分を消した）</pre>';
       const rows = clash.parts.map(part => {
-        if (part.type === 'same') return '';
+        if (part.type === 'same') { near = part.lines.findLast(line => line.trim()) || near; return ''; }
         index += 1;
         const choice = (value, label) => `<input type="radio" name="clash${index}" data-doc-clash="${index}" value="${value}" ${clash.choices[index] === value ? 'checked' : ''}> ${label}`;
-        return `<fieldset class="doc-clash"><legend>${index + 1}か所目</legend><div><label><span>${choice('mine', 'あなたの文章')}</span>${block(part.mine)}</label><label><span>${choice('theirs', `${esc(clash.latest.by)}さんの文章`)}</span>${block(part.theirs)}</label></div><label class="is-all">${choice('all', '両方を残す')}</label></fieldset>`;
+        return `<fieldset class="doc-clash"><legend>${index + 1}か所目${near ? `（「${esc(words.plainInline(near).slice(0, 30))}」の後）` : ''}</legend><div><label><span>${choice('mine', 'あなたの文章')}</span>${block(part.mine)}</label><label><span>${choice('theirs', `${esc(clash.latest.by)}さんの文章`)}</span>${block(part.theirs)}</label></div><label class="is-all">${choice('all', '両方を残す')}</label></fieldset>`;
       }).join('');
       return `<section class="project-panel" id="documentClash" tabindex="-1" aria-label="重なった変更"><h2>${esc(clash.latest.by)}さんと、同じ所を直しました</h2><p class="project-note" style="margin:8px 0 16px">残す文章を選んでください。ほかの所の変更は、両方とも入っています。</p>${rows}
 <div class="project-actions"><button type="button" class="primary-button" data-action="doc-settle">この内容で保存</button><button type="button" class="secondary-button" data-action="doc-unsettle">編集に戻る</button></div></section>`;

@@ -133,7 +133,8 @@
   const current = () => body && { id: body.id, state: body.state, editors: body.editors, ...body.value };
 
   // ---- 版 ------------------------------------------------------------------
-  const listVersions = value => Object.entries(clean(value)).map(([revision, row]) => ({ revision: Number(revision), by: String(row?.by || ''), at: Number(row?.at) || 0, size: Number(row?.size) || 0, from: Number(row?.from) || 0 })).sort((a, b) => b.revision - a.revision);
+  // 番号の並びは配列で届くことがあり、その0番目は空になる。
+  const listVersions = value => Object.entries(clean(value)).filter(([, row]) => row).map(([revision, row]) => ({ revision: Number(revision), by: String(row?.by || ''), at: Number(row?.at) || 0, size: Number(row?.size) || 0, from: Number(row?.from) || 0 })).sort((a, b) => b.revision - a.revision);
   const versions = async id => listVersions(await read(`history/${id}`));
   const versionText = async (id, revision) => { const value = await read(`text/${id}/${revision}`); return typeof value === 'string' ? value : null; };
   // 新しい版の書き込みに添える変更。同じ人が10分以内に続けて保存した分は、1つ前の版と置き換えてまとめる。
