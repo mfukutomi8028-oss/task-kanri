@@ -1923,7 +1923,7 @@ function renderCalendar(){
      <button type="button" data-action="schedule-move-dismiss">閉じる</button>
    </div>
  </section>`:'';
- return `${head('予定を見渡す','週全体と選択日の予定を、用途に合わせて切り替えられます。',`<span>${weekCountLabel} ${weekAll.length}件</span><button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="events">${icon('plus',16)} 予定を追加</button>`)}
+ return `${head('予定を見渡す','週全体と選択日の予定を、用途に合わせて切り替えられます。',`<span>${weekCountLabel} ${weekAll.length}件</span><button type="button" class="secondary-button" data-action="calendar-export">${icon('calendar',16)} 予定表へ書き出す</button><button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="events">${icon('plus',16)} 予定を追加</button>`)}
  <div class="work-toolbar origin-schedule-toolbar"><div class="calendar-tools"><button data-action="week-prev" aria-label="前の週">${icon('left')}</button><span class="period">${rangeLabel(selectedDay)}</span><button data-action="week-next" aria-label="次の週">${icon('right')}</button></div><div class="origin-calendar-controls">
   <input type="date" id="originDateJump" aria-label="表示する日付を選ぶ" value="${selectedDay}"/>
   <div class="origin-schedule-view" role="group" aria-label="予定の表示形式">${[['week','週間'],['agenda','一覧'],['day','日別']].map(([mode,label])=>`<button type="button" data-action="calendar-view" data-value="${mode}" class="${scheduleView===mode?'active':''}" aria-pressed="${scheduleView===mode}">${label}</button>`).join('')}</div>
@@ -2482,8 +2482,11 @@ const originFiles=window.WorkBoardOriginFiles.create({
  mount,esc,icon,notify,dateLabel,confirm:message=>window.confirm(message),today:()=>base,getTasks:()=>data.tasks,
  getDocuments:()=>originProjects.documents.titles(),getProjects:()=>snapshot.projects
 });
+const originCalendarExport=window.WorkBoardOriginCalendarExport.create({
+ mount,esc,dateControl:originDateControl,attachDates:attachOriginDateControls,today:()=>base,getSnapshot:()=>snapshot,download:(...args)=>originWorkTools.download(...args)
+});
 const originProjects=window.WorkBoardOriginProjects.create({
- files:originFiles,
+ files:originFiles,exportCalendar:project=>originCalendarExport.open({project}),
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,attachDates:attachOriginDateControls,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,setStatus:setOriginTaskStatus,
  openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,holidayName:date=>bridge.holidayName?.(date)||'',
@@ -2549,7 +2552,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
 .origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
 .origin-full-search .origin-search-snippet{margin-top:3px;font-size:13px}
 .search-hit mark,.origin-full-search mark{padding:0 1px;border-radius:3px;background:var(--warn-bg);color:inherit}
@@ -4830,6 +4833,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
   $('#workspace .origin-weekday-focus[data-date="'+date+'"]')?.focus({preventScroll:true});
   return;
  }
+ if(a==='calendar-export')return originCalendarExport.open();
  if(a==='calendar-view'){scheduleView=['week','agenda','day'].includes(value)?value:'week';return render()}
  if(a==='calendar-day'){if(/^\d{4}-\d{2}-\d{2}$/.test(el.dataset.date||'')){selectedDay=el.dataset.date;scheduleView='day';return render()}}
  if(a==='schedule-day-expand'){
