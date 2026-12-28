@@ -82,7 +82,7 @@ for (const width of [1366, 390]) test(`${width}px：計測は画面を閉じて�
   await box(root).locator('[data-action="worklog-start"]').click();
   await expect(box(root)).toContainText('計測中 0:00');
   await root.locator('#sheet .sheet-close').click();
-  await page.clock.fastForward(25 * 60000);
+  await page.clock.fastForward(25 * 60000 + 30000);
   const chip = root.locator('#workTimer');
   await expect(chip).toContainText('0:25');
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/timer-${width}.png` });
