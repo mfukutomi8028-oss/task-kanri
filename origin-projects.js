@@ -1,4 +1,4 @@
-// プロジェクトの画面（ホーム、タスク、カンバン、ガント、マイルストーン、資料、設定）と、左メニューの一覧。
+// プロジェクトの画面（ホーム、タスク、ボード、ガント、マイルストーン、資料、設定）と、左メニューの一覧。
 // 計算は project-core.js、保存は app.js の project.* / task.plan が受け持つ。
 (function installOriginProjects(root) {
   'use strict';
@@ -9,7 +9,7 @@
   const SCALES = Object.freeze({ day: ['日', 30], week: ['週', 12], month: ['月', 5] });
   const GROUPS = Object.freeze({ milestone: 'マイルストーン', assignee: '担当者', project: 'プロジェクト', none: 'まとめない' });
   const COLOR_NAMES = Object.freeze({ indigo: '藍', teal: '青緑', green: '緑', amber: '黄土', orange: '橙', rose: '紅', purple: '紫', slate: '灰' });
-  const TABS = Object.freeze([['home', 'ホーム', 'home'], ['tasks', 'タスク', 'tasks'], ['board', 'カンバン', 'board'], ['gantt', 'ガントチャート', 'gantt'],
+  const TABS = Object.freeze([['home', 'ホーム', 'home'], ['tasks', 'タスク', 'tasks'], ['board', 'ボード', 'board'], ['gantt', 'ガントチャート', 'gantt'],
     ['milestones', 'マイルストーン', 'flag'], ['links', '資料', 'link'], ['settings', '設定', 'settings']]);
   const ERRORS = Object.freeze({
     busy: '保存処理中です。完了してから操作してください。',
@@ -293,7 +293,7 @@ ${late.length ? `<section class="project-panel"><div class="project-panel-head">
 ${project?.description ? `<section class="project-panel"><div class="project-panel-head"><h2>説明</h2></div><p class="project-note" style="white-space:pre-wrap;color:var(--ink-soft)">${esc(project.description)}</p></section>` : ''}</div></div>`;
     }
 
-    // ---- 絞り込み（タスク・カンバン・ガントで共通）---------------------------
+    // ---- 絞り込み（タスク・ボード・ガントで共通）---------------------------
     function filtered({ ignoreState = false } = {}) {
       const words = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
       return scoped().filter(task => (ignoreState || filters.state === 'all' || task.completed === (filters.state === 'done'))
@@ -351,7 +351,7 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
       if (result) { picked.clear(); delete drafts.move; refresh(); }
     }
 
-    // ---- カンバン ----------------------------------------------------------
+    // ---- ボード ----------------------------------------------------------
     function boardMarkup() {
       return `${filterBar({ state: false })}<div id="projectTaskList">${lanes()}</div>`;
     }
@@ -589,7 +589,7 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
     mount.addEventListener('compositionend', event => { if (isActive() && event.target.dataset?.projectInput === 'query') { filters.query = event.target.value; redrawList(); } });
     mount.addEventListener('scroll', event => { if (event.target.id === 'projectGantt') ganttScroll[selected] = { left: event.target.scrollLeft, top: event.target.scrollTop }; }, true);
 
-    // カンバンの移動
+    // ボードの移動
     mount.addEventListener('dragstart', event => {
       const card = event.target.closest?.('[data-card]');
       if (!card) return;
