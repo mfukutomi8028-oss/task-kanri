@@ -164,10 +164,24 @@
     const controller=new AbortController();
     const listen=(target,name,f)=>target.addEventListener(name,f,{signal:controller.signal});
     const selection=()=>surface.getRootNode().getSelection?.()||doc.getSelection();
+    // Safari（iPhoneを含む）は、画面の部品の中の選択位置を通常の方法では返さない。
+    // 専用の読み取り方があるときはそれを使い、文字が古い位置へ入らないようにする。
+    function composedRange(s){
+      const root=surface.getRootNode();
+      if(root===doc||typeof s?.getComposedRanges!=='function')return null;
+      for(const args of [{shadowRoots:[root]},root]){
+        try{const [r]=s.getComposedRanges(args);if(r&&surface.contains(r.startContainer)&&surface.contains(r.endContainer))return r;}
+        catch{/* 引数の形は版によって違うため、もう一方を試す */}
+      }
+      return null;
+    }
     function readSelection(){
       const s=selection();
-      if(!s?.anchorNode||!s.focusNode||!surface.contains(s.anchorNode)||!surface.contains(s.focusNode))return null;
       const offset=(node,pos)=>{const r=doc.createRange();r.selectNodeContents(surface);r.setEnd(node,pos);return r.toString().length;};
+      if(!s?.anchorNode||!s.focusNode||!surface.contains(s.anchorNode)||!surface.contains(s.focusNode)){
+        const r=composedRange(s);
+        return r?{start:offset(r.startContainer,r.startOffset),end:offset(r.endContainer,r.endOffset),backward:s.direction==='backward'}:null;
+      }
       const a=offset(s.anchorNode,s.anchorOffset),b=offset(s.focusNode,s.focusOffset);
       return {start:Math.min(a,b),end:Math.max(a,b),backward:a>b};
     }

@@ -106,6 +106,25 @@ test('説明の文字の装飾と箇条書きが残る', async ({ page }) => {
   await expect(root.locator('#sheet .record-description ul li')).toHaveText('一つ目');
 });
 
+test('選択位置を通常の方法で読めないブラウザーでも、文字が正しい位置へ入る', async ({ page }) => {
+  // Safariには部品ごとの getSelection が無い。同じ状態を作って確かめる。
+  await page.addInitScript(() => { delete ShadowRoot.prototype.getSelection; });
+  const root = await open(page), id = await addTask(page, { title: '位置の確認' });
+  await detail(root, id);
+  const surface = root.locator('#originCommentText');
+  await surface.click();
+  await page.keyboard.type('あいう');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('X');
+  await expect(surface).toHaveText('あいXう');
+  await surface.fill('書き直し');
+  await expect(surface).toHaveText('書き直し');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('最後');
+  await expect(surface).toHaveText('最後');
+});
+
 test('完了したあとに理由を選べ、元に戻せる', async ({ page }) => {
   const root = await open(page), id = await addTask(page, { title: '不要になった依頼' });
   await detail(root, id);
