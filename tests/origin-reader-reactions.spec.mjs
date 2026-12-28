@@ -181,7 +181,7 @@ for(const width of [320,390,1366]){
    expect(metrics.fieldVisible).toBeGreaterThan(20);
    expect(metrics.saveVisible).toBe(true);
    expect(metrics.scrollWidth-metrics.viewportWidth).toBeLessThanOrEqual(2);
-   await expect(field).toHaveValue(longText);
+   await expect(field).toHaveText(longText);
   }
   const minHeight=await field.evaluate(el=>parseFloat(getComputedStyle(el).minHeight));
   expect(minHeight).toBeGreaterThanOrEqual(width>770?180:150);
