@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// プロジェクト、カンバン、ガント、ひな形、左メニューを、端末内だけの合成データで確認する。
+// プロジェクト、ボード、ガント、ひな形、左メニューを、端末内だけの合成データで確認する。
 async function open(page, { width = 1366, height = 900, seed = true } = {}) {
   await page.setViewportSize({ width, height });
   await page.addInitScript(() => {
@@ -63,7 +63,7 @@ test('子タスクを追加すると、親と同じプロジェクトに入る',
   await expect.poll(async () => (await read(page, '写真を撮る')).number).toBe(4);
 });
 
-test('カンバンで状態を変え、資料には安全なURLだけを登録できる', async ({ page }) => {
+test('ボードで状態を変え、資料には安全なURLだけを登録できる', async ({ page }) => {
   const host = await open(page), task = await read(page, '見積もりを比べる');
   await project(host).click();
   await tab(host, 'board');
