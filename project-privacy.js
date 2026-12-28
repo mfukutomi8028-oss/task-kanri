@@ -15,6 +15,7 @@
   const isAdmin = () => Boolean(session?.account) && session.role === 'admin';
   const read = async path => { const { ref, get } = session.sdk.database; return (await get(ref(session.db, path))).val(); };
   const write = async changes => { const { ref, update } = session.sdk.database; await update(ref(session.db), changes); };
+  const audited = (action, target, detail) => root.WorkBoardAudit.entry(action, target, detail);
   const failure = error => {
     console.warn('限定プロジェクトを保存できませんでした', error);
     return { ok: false, error: /permission/i.test(`${error?.code || ''} ${error?.message || ''}`) ? 'conflict' : 'network' };
@@ -85,7 +86,7 @@
       id = await open();
       const projectId = `project-${crypto.randomUUID()}`;
       await write({ ...invite(id, people), [`${base(id)}/shared/meta`]: core.firstMeta(meta, { name: values.name, users: people.map(person => person.name), statuses }),
-        [`${base(id)}/shared/projects/${projectId}`]: { ...values, archived: false, createdAt: now, createdBy: session.user, updatedAt: now, updatedBy: session.user, revision: 1 } });
+        [`${base(id)}/shared/projects/${projectId}`]: { ...values, archived: false, createdAt: now, createdBy: session.user, updatedAt: now, updatedBy: session.user, revision: 1 }, ...await audited('privacy.create', projectId) });
       return { ok: true, id };
     } catch (error) { if (id) await discard(id); return failure(error); }
   }
@@ -110,7 +111,7 @@
       id = await open();
       // 権限は書き込む前の状態で判定されるため、見られる人を先に加える。中身はまだ無い。
       await write({ ...invite(id, people), [`${base(id)}/shared/meta`]: core.firstMeta(bundle.shared.meta, { name: bundle.shared.projects[projectId].name, users: people.map(person => person.name), statuses }) });
-      const result = await move(session.roomId, id, projectId, bundle, {}, names);
+      const result = await move(session.roomId, id, projectId, bundle, {}, names, await audited('privacy.restrict', projectId));
       if (!result.ok) await withdraw(id, people);
       return { ...result, id };
     } catch (error) { if (id) await withdraw(id); return failure(error); }
@@ -137,7 +138,7 @@
       const known = Object.values(target.shared.meta?.categories || {}), used = Object.values(clean(bundle.shared.tasks)).map(task => task.category).filter(Boolean);
       const missing = [...new Set(used)].filter(name => !known.includes(name));
       const result = await move(id, parent, own[0], bundle, target, Object.fromEntries(Object.entries(members).map(([uid, item]) => [uid, item.name])),
-        { ...(missing.length ? { [`${base(parent)}/shared/meta/categories`]: [...known, ...missing] } : {}), ...Object.fromEntries(here.map(uid => [`userBoards/${uid}/${id}`, null])) });
+        { ...(missing.length ? { [`${base(parent)}/shared/meta/categories`]: [...known, ...missing] } : {}), ...Object.fromEntries(here.map(uid => [`userBoards/${uid}/${id}`, null])), ...await audited('privacy.release', own[0]) });
       return { ...result, id: parent };
     } catch (error) { return failure(error); }
   }
@@ -155,7 +156,7 @@
       }
       // 担当者の一覧には、いなくなった人も残す。その人が担当だったタスクを、読めなくしないため。
       const users = Object.values(clean(await read(`${base(session.roomId)}/shared/meta/users`)));
-      if (Object.keys(changes).length) await write({ ...changes, [`${base(session.roomId)}/shared/meta/users`]: [...new Set([...users, ...names])] });
+      if (Object.keys(changes).length) await write({ ...changes, [`${base(session.roomId)}/shared/meta/users`]: [...new Set([...users, ...names])], ...await audited('privacy.people', session.roomId, `${names.length}人`) });
       return { ok: true, changed: Object.keys(changes).length / 2, members };
     } catch (error) { return failure(error); }
   }

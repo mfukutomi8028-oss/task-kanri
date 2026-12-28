@@ -262,9 +262,9 @@ export function createProjectStore({
       && (values.links || []).every(item => core.isLink(item.url) && String(item.url).length <= core.LIMITS.linkUrl);
   }
   // values には変える項目だけを渡す。null を返す変更は削除。
-  async function writeProject(id, revision, change) {
+  async function writeProject(id, revision, change, kind = 'project') {
     if (!canEdit()) return { ok: false, error: 'permission-denied' };
-    return executeWrite('project', id, async () => {
+    return executeWrite(kind, id, async () => {
       if (localOnly()) {
         const current = find(id) || null;
         if (revisionOf(current?.revision) !== revision) throw new Error('revision-or-relation-mismatch');
@@ -330,7 +330,7 @@ export function createProjectStore({
     if (!existing) return { ok: false, error: 'not-found' };
     if (tasks().some(task => task.projectId === existing.id)) return { ok: false, error: 'project-in-use' };
     if (existing.revision !== command.revision) return { ok: false, error: 'revision-or-relation-mismatch' };
-    return writeProject(existing.id, existing.revision, () => null);
+    return writeProject(existing.id, existing.revision, () => null, 'project-delete');
   }
 
   // ひな形から、プロジェクトと最初のタスクをまとめて作る。全部作るか、何も作らないかのどちらか。

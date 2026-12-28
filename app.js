@@ -10,6 +10,7 @@ import {
   captureRecurringDelete, recurringDeleteTargets, planRecurringDelete,
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
+import './audit-log.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createReminderCenter } from './reminder-center.js';
 import { getJapaneseHolidayName } from './japanese-holidays.js';
@@ -1487,8 +1488,19 @@ const sharedWriteCoordinator = createWorkspaceWriteCoordinator({
   onSettled: kind => { if (String(kind).startsWith('todo-')) render(); }
 });
 
+// 消す操作は、先に「操作の記録」へ残してから行う。記録できなければ消さない。
+const AUDITED_WRITES = Object.freeze({
+  'task-delete': 'delete.task', 'schedule-delete': 'delete.schedule', 'recurring-delete': 'delete.series', 'project-delete': 'delete.project',
+  'knowledge-delete': 'delete.knowledge', 'knowledge-unlink': 'delete.knowledge'
+});
+// 記録に書く対象。件名は書かず、番号（まだ無ければ内部の番号）だけにする。
+const auditTaskTarget = id => projectStore.numberOf(id) ? `#${projectStore.numberOf(id)}` : id;
+
 async function executeWrite(kind, id, writer) {
-  return sharedWriteCoordinator.execute(kind, id, writer);
+  const action = AUDITED_WRITES[kind];
+  if (!action) return sharedWriteCoordinator.execute(kind, id, writer);
+  const taskId = kind === 'recurring-delete' ? String(id).replace(/^(task|schedule):/, '') : id;
+  return sharedWriteCoordinator.execute(kind, id, key => window.WorkBoardAudit.around(action, auditTaskTarget(taskId), () => writer(key)));
 }
 
 function setOperationDisabled(key, disabled) {
@@ -7471,7 +7483,7 @@ async function changeComment(command) {
     Object.assign(target, { text, editedAt: Date.now(), ...(format ? { format } : {}) });
   }
   draft.history = appendHistory(draft.history, removing ? 'コメントを削除しました。' : 'コメントを編集しました。');
-  const result = await persistTask(draft);
+  const result = removing ? await window.WorkBoardAudit.around('delete.comment', auditTaskTarget(task.id), () => persistTask(draft), { refused: { ok: false, error: 'audit-failed' } }) : await persistTask(draft);
   if (!result.ok) showWriteFailure(result, `コメントを${removing ? '削除' : '編集'}できませんでした。`);
   return result;
 }
@@ -9811,6 +9823,7 @@ const projectStore = createProjectStore({
 });
 
 const intakeStore = createIntakeStore({
+  audited: window.WorkBoardAudit.around,
   api: { db: session.db, ref, onValue, update, serverTimestamp, query: session.sdk?.database.query,
     orderByChild: session.sdk?.database.orderByChild, limitToLast: session.sdk?.database.limitToLast }, account: Boolean(session.account),
   roomId: ROOM_ID, sharedPath: SHARED_PATH, role: session.role, tasks: () => state.tasks.map(task => ({ id: task.id, completed: isCompletedStatus(task.status) })),

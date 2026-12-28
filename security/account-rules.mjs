@@ -188,6 +188,20 @@ export const accountRules = {
           ...noOther
         }
       },
+      // 操作の記録。使っている人が本人の名前と今の時刻で1件ずつ足すだけで、直せない。消せるのは、1年より古い記録を管理者が整理するときだけ。
+      audit: {
+        '.read': isAdmin, '.indexOn': ['at'],
+        $id: {
+          '.write': `(${canRead} && !data.exists() && newData.exists()) || (${isAdmin} && data.exists() && !newData.exists() && data.child('at').val() < now - ${365 * 24 * HOUR})`,
+          '.validate': "newData.hasChildren(['at', 'uid', 'name', 'action', 'target'])",
+          at: { '.validate': 'newData.val() === now' },
+          uid: { '.validate': 'newData.val() === auth.uid' },
+          name: { '.validate': memberName },
+          action: { '.validate': 'newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/)' },
+          target: text(1, 120), detail: text(1, 80),
+          ...noOther
+        }
+      },
       workTotals: {
         '.read': canRead,
         $task: { '.write': canEdit, '.validate': 'newData.isNumber() && newData.val() >= 0' }

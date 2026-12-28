@@ -116,7 +116,7 @@
     return result;
   }
   async function remove(item) {
-    const result = await ask('remove', { kind: item.kind, target: item.target, id: item.id });
+    const result = await root.WorkBoardAudit.around('delete.file', item.id, () => ask('remove', { kind: item.kind, target: item.target, id: item.id }), { refused: { status: 'unavailable' } });
     if (result.status === 'ok') { forget(item.id); usageAt = 0; }
     return result;
   }

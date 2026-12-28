@@ -207,6 +207,37 @@
             }
           }
         },
+        "audit": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin'",
+          ".indexOn": [
+            "at"
+          ],
+          "$id": {
+            ".write": "(auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists() && !data.exists() && newData.exists()) || (auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin' && data.exists() && !newData.exists() && data.child('at').val() < now - 31536000000)",
+            ".validate": "newData.hasChildren(['at', 'uid', 'name', 'action', 'target'])",
+            "at": {
+              ".validate": "newData.val() === now"
+            },
+            "uid": {
+              ".validate": "newData.val() === auth.uid"
+            },
+            "name": {
+              ".validate": "newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val()"
+            },
+            "action": {
+              ".validate": "newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/)"
+            },
+            "target": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "detail": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
         "workTotals": {
           ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
           "$task": {

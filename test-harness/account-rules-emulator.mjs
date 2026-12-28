@@ -407,6 +407,23 @@ try {
   await allow('閲覧者は、今までどおり何も書けない', () => assert.rejects(() => viewer.set(`${JOBS}/viewer1`, { ...made, createdBy: '閲覧' }), /permission/i));
   await admin.update({ [`${B1}/access/members/${helper.uid}`]: null, [`userBoards/${helper.uid}/test-rules-1`]: null });
 
+  // 操作の記録。追加だけができ、管理者だけが読める。
+  const LOG = `${B1}/audit`, noted = (user, name, change = {}) => ({ at: serverTimestamp(), uid: user.uid, name, action: 'delete.task', target: '#12', ...change });
+  await allow('編集者の記録', () => editor.set(`${LOG}/a1`, noted(editor, '編集')));
+  await allow('閲覧者の書き出しの記録', () => viewer.set(`${LOG}/a2`, noted(viewer, '閲覧', { action: 'export.file', detail: 'CSV' })));
+  for (const [label, user] of [['別ボードの人', other], ['未承認の人', fresh], ['匿名', anonymous], ['未ログイン', nobody]]) await deny(`${label}の記録`, () => user.set(`${LOG}/x`, noted(user, '編集')));
+  for (const [label, change] of [['ほかの人の番号', { uid: admin.uid }], ['ほかの人の名前', { name: '管理' }], ['過去の時刻', { at: Date.now() - 86400000 }], ['決まりにない操作', { action: '消した' }], ['長すぎる対象', { target: 'x'.repeat(121) }], ['知らない項目', { title: '件名' }]])
+    await deny(`記録: ${label}`, () => editor.set(`${LOG}/x`, noted(editor, '編集', change)));
+  for (const user of [editor, admin]) { await deny('記録の書き換え', () => user.set(`${LOG}/a1/target`, '#13')); await deny('記録の上書き', () => user.set(`${LOG}/a1`, noted(user, user === admin ? '管理' : '編集'))); await deny('新しい記録の削除', () => user.set(`${LOG}/a1`, null)); await deny('記録をまとめて削除', () => user.set(LOG, null)); }
+  await allow('管理者の記録の読取', () => admin.get(LOG));
+  for (const user of [editor, viewer, other]) await deny('管理者以外の記録の読取', () => user.get(LOG));
+  await database(PROJECT, `${LOG}/old1`, 'PUT', { at: Date.now() - 366 * 86400000, uid: editor.uid, name: '編集', action: 'delete.task', target: '#1' });
+  await deny('編集者による古い記録の削除', () => editor.set(`${LOG}/old1`, null));
+  await deny('古い記録の書き換え', () => admin.set(`${LOG}/old1/target`, '#2'));
+  await allow('管理者による1年より古い記録の整理', () => admin.set(`${LOG}/old1`, null));
+  await deny('消した印を付けた、権限の変更と合わない記録', () => admin.update({ [`${B1}/access/members/${viewer.uid}/role`]: 'editor', [`${LOG}/x`]: noted(admin, '編集') }));
+  assert.equal(await database(PROJECT, `${B1}/access/members/${viewer.uid}/role`), 'viewer');
+
   // 限定プロジェクト。移すときの印がある間だけ、管理者が、ほかの人の記録を日時ごと写せる。
   const PRIVATE = `p-${'a'.repeat(12)}${Date.now().toString(36)}`.padEnd(26, 'b'), PB = `roomsV2/${PRIVATE}`;
   const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });

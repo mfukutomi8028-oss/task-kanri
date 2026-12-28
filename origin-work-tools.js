@@ -254,7 +254,9 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
 
     // ---- 書き出し ----
     const FILES = Object.freeze({ csv: { type: 'text/csv', label: 'CSV' }, ics: { type: 'text/calendar', label: '取り込み用のファイル' } });
-    function download(name, text, extension = 'csv') {
+    // 書き出しも「操作の記録」に残す。残せなければ書き出さない。
+    async function download(name, text, extension = 'csv') {
+      if (await root.WorkBoardAudit.around('export.file', name, async () => true, { refused: false }) === false) { notify('操作を記録できなかったため、書き出しませんでした。通信を確認して、もう一度お試しください。'); return false; }
       const d = new Date(), pad = value => String(value).padStart(2, '0');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([text], { type: `${FILES[extension].type};charset=utf-8` }));
@@ -262,6 +264,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       notify(`${name}を${FILES[extension].label}で保存しました。`);
+      return true;
     }
     const EXPORTS = Object.freeze({
       tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: tasks => csv.exportTasks(tasks, getSnapshot().projects) },

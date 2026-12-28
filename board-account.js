@@ -106,7 +106,7 @@
     const now = Date.now(), { serverTimestamp } = session.sdk.database;
     // 端末の時計が少し進んでいても断られないよう、期限は7日より1時間短くする。
     if (!await save({ [`${path('invites')}/${token}`]: { board: boardTitle(), role: role.value, name, by: session.user, createdAt: serverTimestamp(), expiresAt: now + INVITE_DAYS * 86400000 - 3600000 } },
-      `${name}への招待リンクを作りました。`)) return;
+      `${name}への招待リンクを作りました。`, ['member.invite', name, ROLES[role.value]])) return;
     input.value = '';
     await copy(board.inviteLink(session.roomId, token));
   }
@@ -116,7 +116,7 @@
     return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? '期限切れ' : `${until.getMonth() + 1}月${until.getDate()}日まで`}`)),
       expired ? el('span') : el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待リンクをコピー`, onclick: () => void copy(board.inviteLink(session.roomId, token)) }, 'コピー'),
       el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待を取り消す`, onclick: () => {
-        if (expired || root.confirm(`${item.name}への招待を取り消しますか？\n送ったリンクは使えなくなります。`)) void save({ [`${path('invites')}/${token}`]: null }, '招待を取り消しました。');
+        if (expired || root.confirm(`${item.name}への招待を取り消しますか？\n送ったリンクは使えなくなります。`)) void save({ [`${path('invites')}/${token}`]: null }, '招待を取り消しました。', ['member.uninvite', item.name]);
       } }, expired ? '消す' : '取り消す'));
   }
 
@@ -134,13 +134,14 @@
     } catch { return []; }
   }
 
-  async function save(changes, done) {
+  // audit は [操作, 相手の名前, 補足]。「操作の記録」も同じ更新に入れ、記録できなければ権限も変わらないようにする。
+  async function save(changes, done, audit) {
     if (busy) return false;
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
     report('保存しています…');
     try {
-      await update(ref(session.db), changes);
+      await update(ref(session.db), { ...changes, ...await root.WorkBoardAudit.entry(...audit) });
       report(done);
       return true;
     } catch (error) {
@@ -167,13 +168,13 @@
     const role = roleSelect(member.role, `${member.name}の権限`);
     role.disabled = own;
     role.addEventListener('change', () => void save(
-      { [`${path('members')}/${uid}/role`]: role.value, ...follow(uid, { role: role.value, name: member.name }) }, `${member.name}の権限を「${ROLES[role.value]}」に変更しました。`));
+      { [`${path('members')}/${uid}/role`]: role.value, ...follow(uid, { role: role.value, name: member.name }) }, `${member.name}の権限を「${ROLES[role.value]}」に変更しました。`, ['member.role', member.name, `${ROLES[member.role]}→${ROLES[role.value]}`]));
     return el('li', {}, el('strong', {}, member.name), role,
       own ? el('span', { class: 'account-self' }, '自分')
         : el('button', { type: 'button', class: 'ghost-button', onclick: () => {
           if (!root.confirm(`${member.name}の利用を停止しますか？\n本人の付箋やToDoは残り、もう一度承認すると使えるようになります。`)) return;
           void save({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...follow(uid, null) },
-            `${member.name}の利用を停止しました。`);
+            `${member.name}の利用を停止しました。`, ['member.stop', member.name]);
         } }, '利用を停止'));
   }
 
@@ -193,7 +194,7 @@
       el('button', { type: 'button', class: 'primary-button', disabled: !choices.length, onclick: () => void approve(uid, name.value, role.value) }, '承認'),
       el('button', { type: 'button', class: 'ghost-button', onclick: () => {
         if (root.confirm(`${requested}（${request.email}）の申請を却下しますか？`)) {
-          void save({ [`${path('requests')}/${uid}`]: null }, '申請を却下しました。');
+          void save({ [`${path('requests')}/${uid}`]: null }, '申請を却下しました。', ['member.reject', requested]);
         }
       } }, '却下'));
   }
@@ -215,7 +216,7 @@
       [`${path('members')}/${uid}`]: { role, name },
       [`userBoards/${uid}/${session.roomId}`]: true,
       [`${path('requests')}/${uid}`]: null, ...follow(uid, { role, name })
-    }, `${name}の利用を承認しました。`);
+    }, `${name}の利用を承認しました。`, ['member.approve', name, ROLES[role]]);
   }
 
   function renderMembers() {

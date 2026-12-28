@@ -234,7 +234,7 @@
     if (!item) return { ok: true };
     const changes = Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${kind}/${id}`, null]));
     for (const child of all().filter(other => other.parent === id)) changes[`index/${child.id}/parent`] = item.parent || null;
-    try { await write(changes); return { ok: true }; } catch (reason) { return failure(reason); }
+    return root.WorkBoardAudit.around('delete.document', id, async () => { try { await write(changes); return { ok: true }; } catch (reason) { return failure(reason); } }, { refused: { ok: false, error: 'audit-failed' } });
   }
 
   // ---- 編集中の印 ----------------------------------------------------------
