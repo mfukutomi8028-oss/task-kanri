@@ -88,7 +88,7 @@ for(const width of [320,390,1366]){
   test.setTimeout(120000);
   const root=await launch(page,width,'selection-visual');
   await seed(page,3);
-  const modes=width===390?['list','board','timeline']:['list'];
+  const modes=width===390?['list','board']:['list'];
   for(const mode of modes){
    await root.locator('[data-action="task-layout"][data-value="'+mode+'"]').click();
    const rows=root.locator('.origin-task-collection .item-row');

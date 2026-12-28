@@ -514,7 +514,7 @@ test('Origin restores edited records outside the first task or memo batch',()=>{
 test('Origin detail pager spans filtered task and memo pages without mounting all rows',()=>{
  assert.match(origin,/function originPagedDetailIds\(kind\)/);
  assert.match(origin,/if\(kind==='memos'&&view==='notes'\)return originVisibleMemos\(\)\.map\(m=>m\.id\)/);
- assert.match(origin,/if\(kind!=='tasks'\|\|view!=='tasks'\)return null/);
+ assert.match(origin,/if\(kind!=='tasks'\|\|view!=='tasks'\|\|originTaskGanttOpen\(\)\)return null/);
  assert.match(origin,/for\(const task of taskVisible\(\)\)/);
  assert.match(origin,/const name=originTaskGroupName\(task\)/);
  assert.match(origin,/if\(taskCollapsedGroups\.has\(taskGrouping\+'\|'\+name\)\)continue/);

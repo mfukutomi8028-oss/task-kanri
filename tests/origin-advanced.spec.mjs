@@ -77,10 +77,10 @@ test('Origin knowledge, archive and inbox use the canonical linked records and s
  await page.evaluate(async()=>window.WorkBoardWorkflowV152.writeInboxEvent('福冨','synthetic-notice',{taskId:window.WorkBoardPaletteBridge.readSnapshot().tasks[0].id,type:'mention',title:'確認依頼',body:'検証用のお知らせ',actor:'他利用者',createdAt:Date.now(),readAt:0}));await root.locator('#originInboxButton').click();const inbox=root.locator('#originInboxDialog');await expect(inbox).toBeVisible();await expect(inbox.locator('#originInboxList')).toContainText('検証用のお知らせ');await inbox.locator('[data-action="origin-inbox-read"][data-id="synthetic-notice"]').click();await expect.poll(()=>page.evaluate(()=>Number(window.WorkBoardWorkflowV152.inboxFor()['synthetic-notice']?.readAt||0))).toBeGreaterThan(0);
 });
 
-test('Origin board and timeline preserve actions and save the user display preference',async({page})=>{
+test('Origin board and gantt preserve actions and save the user display preference',async({page})=>{
  const root=await launch(page,320),form=await newTask(root,'表示方法の対象');await root.locator('[form="editForm"]').click();await expect(form).toHaveCount(0);await tasks(root);await root.locator('[data-action="task-layout"][data-value="board"]').click();await expect(root.locator('.origin-task-layout-board .item-name')).toContainText('表示方法の対象');expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
  await root.locator('[data-action="task-layout"][data-value="timeline"]').click();
- await expect(root.locator('.origin-task-layout-timeline .item-name')).toContainText('表示方法の対象');
+ await expect(root.locator('.origin-task-layout-timeline [data-action="open"]')).toContainText('表示方法の対象');
  await expect.poll(()=>page.evaluate(()=>{
    const workflow=window.WorkBoardWorkflowV152;
    return workflow.workflow.savedViews['origin-'+workflow.userKey()]?.taskLayout;
@@ -89,7 +89,7 @@ test('Origin board and timeline preserve actions and save the user display prefe
  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
  await tasks(root);
  await expect(root.locator('[data-action="task-layout"][data-value="timeline"]')).toHaveAttribute('aria-pressed','true');
- await expect(root.locator('.origin-task-layout-timeline .item-name')).toContainText('表示方法の対象');
+ await expect(root.locator('.origin-task-layout-timeline [data-action="open"]')).toContainText('表示方法の対象');
 });
 
 test('Origin management uses canonical category rename and keeps protected statuses',async({page})=>{
