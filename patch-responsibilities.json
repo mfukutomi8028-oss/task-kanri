@@ -251,6 +251,7 @@
         "origin-gantt-print.js",
         "origin-task-links.js",
         "origin-work-logs.js",
+        "origin-workload.js",
         "origin-project-setup.js",
         "origin-projects.js",
         "origin-intake.js",

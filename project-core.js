@@ -4,7 +4,7 @@
   'use strict';
   if (root.WorkBoardProjectCore) return;
 
-  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999,
+  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999, weekHours: 100,
     statuses: 10, statusName: 20, fields: 20, fieldName: 30, fieldOptions: 30, optionName: 40, fieldText: 200, fieldLong: 2000, fieldRestoreDays: 30, categoryTemplate: 1000 });
   // 先頭と最後の状態は、どのプロジェクトでも同じ。間だけをプロジェクトごとに決める。
   const FIRST_STATUS = '未着手', DONE_STATUS = '完了';
@@ -36,6 +36,15 @@
   // 作業時間の記録を含む実績は、分の端数があるため丸めない。
   const spent = value => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
   const cents = value => Math.round(value * 100) / 100;
+  // 1週間に使える時間。値を決めていない人は載せない（初期値は決めない）。
+  function normalizeWeekHours(value) {
+    const rows = new Map();
+    for (const item of Array.isArray(value) ? value : Object.values(value || {})) {
+      const name = String(item?.name || '').trim().slice(0, 40), amount = Math.min(LIMITS.weekHours, hours(item?.hours));
+      if (name && amount) rows.set(name, { name, hours: amount });
+    }
+    return [...rows.values()];
+  }
   const isLink = value => /^https?:\/\/[^\s]+$/i.test(String(value || ''));
 
   function normalizeMilestone(id, value) {
@@ -385,6 +394,6 @@
   }
 
   root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
-    normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
+    normalizeWeekHours, normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
     planFields, buildTree, canBeParent, progress, burndown, milestoneResult, barRange, ganttRows, ganttRange, moveBar, shiftFollowers, MARKS, ganttMarks });
 })(globalThis);

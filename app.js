@@ -127,6 +127,7 @@ const state = {
   userColors: loadUserColors(),
   categories: loadCategories(),
   categoryStyles: loadCategoryStyles(),
+  weekHours: loadWeekHours(),
   taskTemplates: loadTaskTemplates(),
   // 本人が決めた状態の一覧。未設定なら、ボード共通の初期値（sharedStatuses）を使う。
   statusSettings: { list: null, revision: 0 },
@@ -448,6 +449,7 @@ function setupFirebase() {
     if (meta.userColors && typeof meta.userColors === "object") setUserColors(meta.userColors, { persist: false, silent: true });
     if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
     setCategoryStyles(meta.categoryStyles);
+    setWeekHours(meta.weekHours);
     if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
     state.sharedStatuses = Array.isArray(meta.statuses) ? uniqueStatuses(meta.statuses) : null;
     syncCurrentUserStatuses();
@@ -8029,6 +8031,18 @@ function setCategoryStyles(styles) {
   state.categoryStyles = window.WorkBoardProjectCore.normalizeCategoryStyles(styles);
   localStorage.setItem(categoryStylesKey(), JSON.stringify(state.categoryStyles));
 }
+// 担当者ごとの、1週間に使える時間。
+function weekHoursKey() {
+  return `system-task-week-hours:${ROOM_ID}`;
+}
+function loadWeekHours() {
+  try { return window.WorkBoardProjectCore.normalizeWeekHours(JSON.parse(localStorage.getItem(weekHoursKey()) || '[]')); }
+  catch { return []; }
+}
+function setWeekHours(values) {
+  state.weekHours = window.WorkBoardProjectCore.normalizeWeekHours(values);
+  localStorage.setItem(weekHoursKey(), JSON.stringify(state.weekHours));
+}
 // 分類の名前を変える・消すとき、色とひな形も同じ保存で合わせる。無いときは書き込みの対象に含めない。
 function categoryStyleFields(name, next = '') {
   if (!state.categoryStyles.some(item => item.name === name)) return {};
@@ -9380,6 +9394,8 @@ function paletteNextSnapshot() {
     categories: [...state.categories],
     categoryStyles: state.categoryStyles.map(item => ({ ...item })),
     categoryStyleRevision: normalizeRevision(state.metaRevisions.categoryStyles),
+    weekHours: state.weekHours.map(item => ({ ...item })),
+    weekHoursRevision: normalizeRevision(state.metaRevisions.weekHours),
     templates: state.taskTemplates.map(item=>({...item})),
     templateRevision: normalizeRevision(state.metaRevisions.taskTemplates),
     management:{users:[...state.users],categories:[...state.categories],statuses:getStatusList({includeTaskOnly:false}),protectedStatuses:getStatusList({includeTaskOnly:false}).filter(isProtectedDeleteStatus),colors:{...state.userColors}},
@@ -10040,6 +10056,14 @@ window.WorkBoardPaletteBridge = Object.freeze({
         const styles = core.normalizeCategoryStyles([...state.categoryStyles.filter(item => item.name !== name), { name, color: command.color, template }]);
         result = await persistMetaFields({ categoryStyles: styles });
         if (result?.ok) { setCategoryStyles(styles); render(); }
+        break;
+      }
+      case 'capacity.save': {
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        if (command.revision !== normalizeRevision(state.metaRevisions.weekHours)) return { ok: false, error: 'revision-or-relation-mismatch' };
+        const values = window.WorkBoardProjectCore.normalizeWeekHours(command.values);
+        result = await persistMetaFields({ weekHours: values });
+        if (result?.ok) { setWeekHours(values); render(); }
         break;
       }
       case 'management.write': {

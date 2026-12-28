@@ -1129,7 +1129,7 @@ function renderOriginTaskViewKeepingAnchor(change,{filterChange=false}={}){
 function render(){
  // 棒やカードを動かしている間は描き直さない。終わった時点で最新の内容にする。
  if((view==='project'||originTaskGanttOpen())&&originProjects.isHeld())return;
- if(view==='tools'&&originTool==='transfer'&&originWorkTools.isHeld())return;
+ if(view==='tools'&&((originTool==='transfer'&&originWorkTools.isHeld())||(originTool==='report'&&originWorkload.isHeld())))return;
  // The personal sticky editor owns its own selected-user snapshots. Do not
  // recreate its live input when tasks, schedules or shared memos synchronize.
  if(view==='notes'&&originStickyMemoModeV659==='personal'&&originStickyControllerV659&&$('#originStickyMountV659')){
@@ -2441,7 +2441,13 @@ const originWorkTools=window.WorkBoardOriginWorkTools.create({
  // 取り込み中に別の画面へ移っても、そちらの入力を描き直さない。
  refresh:()=>{if(view==='tools'&&['report','transfer'].includes(originTool))render();}
 });
-mount.addEventListener('change',event=>{originWorkTools.change(event.target)});
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkload.css));
+const originWorkload=window.WorkBoardOriginWorkload.create({
+ mount,esc,icon,notify,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,today:()=>base,
+ holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,
+ refresh:()=>{if(view==='tools'&&originTool==='report')render();}
+});
+mount.addEventListener('change',event=>{if(!originWorkTools.change(event.target))void originWorkload.change(event.target)});
 // 保存の順番を守るため、ほかの保存が終わるまで受け付けない。
 async function dispatchFromTool(command){
  if(busy)return {ok:false,error:'busy'};
@@ -2578,7 +2584,7 @@ const originManagementDrafts=Object.create(null);
 function renderOriginTools(){
  const workflow=window.WorkBoardWorkflowV152,q=originToolQuery.trim().toLocaleLowerCase();
  const match=values=>!q||values.join(' ').toLocaleLowerCase().includes(q);
- const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','期間ごとの実績と報告文','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
+ const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','実績・作業時間・仕事量','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
  let body='';
  if(originTool==='templates')body=`<div class="section-head"><h2>タスクテンプレート</h2><button type="button" class="primary-button" data-action="template-new">テンプレートを追加</button></div><div class="origin-tool-list">${data.templates.filter(t=>match([t.name,t.title,t.description])).map(t=>`<button type="button" class="origin-tool-row" data-action="template-edit" data-id="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${esc(t.title)} · ${esc(t.category)}</small></span>${icon('edit',16)}</button>`).join('')}</div>`;
  if(originTool==='knowledge'){
@@ -2590,7 +2596,7 @@ function renderOriginTools(){
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
  if(originTool==='settings')body=originManagementMarkup();
- if(originTool==='report')body=originWorkTools.reportMarkup();
+ if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
  return `${head('その他の機能','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
 }
@@ -4465,6 +4471,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='account'){window.WorkBoardAccount?.open();return;}
  if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
+ if(a.startsWith('load-'))return originWorkload.action(el);
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
  if(a.startsWith('condition-'))return originConditions.action(el,render);
  if(a.startsWith('columns-'))return originColumns.action(el,render);
@@ -5308,7 +5315,7 @@ mount.addEventListener('focusin',e=>{
  markOriginInvalidField(form,e.target.name,message);
 },true);
 mount.addEventListener('input',e=>{
- if(originWorkLogs.input(e.target))return;
+ if(originWorkLogs.input(e.target)||originWorkload.input(e.target))return;
  if(e.target.dataset.managementDraft){originManagementDrafts[e.target.dataset.managementDraft]=e.target.value;return;}
  if(e.target.id==='originToolQuery'&&!e.isComposing){originToolQuery=e.target.value;originToolLimit=60;render();return;}
 
@@ -5350,6 +5357,7 @@ mount.addEventListener('input',e=>{
 mount.addEventListener('submit',e=>{const form=e.target;
  if(form.matches('.comment-form')){e.preventDefault();void submitOriginComment(form);return}
  if(form.matches('[data-form="quick-todo"]')){e.preventDefault();const inp=form.querySelector('[name="title"]');const title=inp.value;quickTodo(title);return}
+ if(form.id==='loadHoursForm'){e.preventDefault();void originWorkload.submit(form);return}
  if(form.id==='workLogForm'){e.preventDefault();void originWorkLogs.submit(form);return}
  if(form.id==='editForm'){e.preventDefault();saveForm(form);return}
 });
