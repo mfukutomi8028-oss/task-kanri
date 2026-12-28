@@ -10,6 +10,7 @@
 
   const SDK_BASE = 'https://www.gstatic.com/firebasejs/10.12.5/';
   const REQUEST_TIMEOUT_MS = 20000;
+  const PASSWORD_MIN = 8;
   const USER_KEY = 'systemTaskUser';
   const ROOM_KEY = 'systemTaskRoomId';
   const OWNER_KEY = 'work-board-session-owner-v1';
@@ -58,6 +59,10 @@
     });
     return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
   }
+  // 招待リンク（#invite=…）。番号はサーバーへ送られるアドレスに含めないよう、# の後ろに置く。
+  const inviteToken = () => /^#invite=([A-Za-z0-9]{32})$/.exec(location.hash)?.[1] || '';
+  const inviteLink = (roomId, token) => `${location.origin}${location.pathname}?room=${encodeURIComponent(roomId)}#invite=${token}`;
+  const forgetInvite = () => history.replaceState(null, '', location.pathname + location.search);
   const isDenied = error => /permission[_-]denied/i.test(`${error?.code || ''} ${error?.message || ''}`);
 
   // 自動テスト用のエミュレータ接続。本番のデータベースや一般のボードには使えない。
@@ -166,13 +171,13 @@
     return 'ログインできませんでした。もう一度お試しください。';
   }
 
-  function showLogin(notice = '') {
-    clearCachedBoardData();
+  // メールアドレスとパスワードの入力。ログインと、招待からの利用開始で共用する。
+  function accountFields(passwordKind) {
     const email = el('input', {
       id: 'boardSessionEmail', name: 'email', type: 'email', autocomplete: 'username', required: true, 'data-focus': true
     });
     const password = el('input', {
-      id: 'boardSessionPassword', name: 'password', type: 'password', autocomplete: 'current-password', required: true
+      id: 'boardSessionPassword', name: 'password', type: 'password', autocomplete: passwordKind, required: true
     });
     const reveal = el('button', { type: 'button', class: 'board-session-reveal', 'aria-pressed': 'false', onclick: () => {
       const visible = password.type === 'password';
@@ -181,12 +186,20 @@
       reveal.textContent = visible ? '隠す' : '表示';
     } }, '表示');
     const keep = el('input', { id: 'boardSessionKeep', name: 'keep', type: 'checkbox' });
-    const form = el('form', { class: 'board-session-form', novalidate: true },
-      el('label', { for: 'boardSessionEmail' }, 'メールアドレス'), email,
-      el('label', { for: 'boardSessionPassword' }, 'パスワード'),
+    const nodes = [el('label', { for: 'boardSessionEmail' }, 'メールアドレス'), email,
+      el('label', { for: 'boardSessionPassword' }, passwordKind === 'new-password' ? `パスワード（${PASSWORD_MIN}文字以上）` : 'パスワード'),
       el('div', { class: 'board-session-password' }, password, reveal),
       el('label', { class: 'board-session-check', for: 'boardSessionKeep' }, keep,
-        el('span', {}, 'ログインしたままにする', el('small', {}, '自分専用のパソコンだけで選んでください。'))),
+        el('span', {}, 'ログインしたままにする', el('small', {}, '自分専用のパソコンだけで選んでください。')))];
+    const persist = () => connection.sdk.auth.setPersistence(connection.auth, keep.checked
+      ? connection.sdk.auth.browserLocalPersistence : connection.sdk.auth.browserSessionPersistence);
+    return { email, password, nodes, persist };
+  }
+
+  function showLogin(notice = '') {
+    clearCachedBoardData();
+    const { email, password, nodes, persist } = accountFields('current-password');
+    const form = el('form', { class: 'board-session-form', novalidate: true }, ...nodes,
       status(notice, Boolean(notice)),
       el('button', { type: 'submit', class: 'board-session-primary' }, 'ログイン'));
     form.addEventListener('submit', event => {
@@ -197,8 +210,7 @@
       void whileBusy(form, async () => {
         const { auth, sdk } = connection;
         try {
-          await sdk.auth.setPersistence(auth, keep.checked
-            ? sdk.auth.browserLocalPersistence : sdk.auth.browserSessionPersistence);
+          await persist();
           await withTimeout(sdk.auth.signInWithEmailAndPassword(auth, address, secret));
         } catch (error) {
           setStatus(loginMessage(error), true);
@@ -243,6 +255,72 @@
       button('ログインへ戻る', () => showLogin()));
   }
 
+  // ---- 招待 ----------------------------------------------------------------
+  async function readInvite() {
+    const token = inviteToken(), roomId = requestedRoom();
+    if (!token || !roomId) return null;
+    const invite = await read(accessPath(roomId, `invites/${token}`));
+    return { token, roomId, ...(invite || {}), open: Boolean(invite) && !invite.usedBy && invite.expiresAt > Date.now() };
+  }
+  const inviteNote = invite => el('dl', { class: 'account-profile' }, el('dt', {}, 'ボード'), el('dd', {}, invite.board),
+    el('dt', {}, 'あなたの名前'), el('dd', {}, invite.name), el('dt', {}, '権限'), el('dd', {}, ROLES[invite.role] || invite.role));
+  // 招待を使用済みにすることと、メンバーに加わることを、1回の更新で行う。片方だけが残ることはない。
+  async function join(invite) {
+    const { db, sdk } = connection, { uid } = accountOf(connection.auth);
+    await withTimeout(sdk.database.update(sdk.database.ref(db), {
+      [accessPath(invite.roomId, `members/${uid}`)]: { role: invite.role, name: invite.name, invite: invite.token },
+      [accessPath(invite.roomId, `invites/${invite.token}/usedBy`)]: uid,
+      [accessPath(invite.roomId, `invites/${invite.token}/usedAt`)]: sdk.database.serverTimestamp(),
+      [accessPath(invite.roomId, `requests/${uid}`)]: null,
+      [`userBoards/${uid}/${invite.roomId}`]: true
+    }));
+    forgetInvite();
+  }
+  function signUpMessage(error) {
+    const code = String(error?.code || '');
+    if (/email-already-in-use/.test(code)) return 'このメールアドレスは登録済みです。下の「ログインして参加する」から進んでください。';
+    if (/invalid-email/.test(code)) return 'メールアドレスの形を確かめてください。';
+    if (/weak-password|password-does-not-meet/.test(code)) return 'もう少し長く、推測されにくいパスワードにしてください。';
+    if (/admin-restricted-operation|operation-not-allowed/.test(code)) return 'いまは新しい登録を受け付けていません。招待した管理者へご連絡ください。';
+    return loginMessage(error).replace('ログイン', '登録');
+  }
+  function showSignUp(invite) {
+    clearCachedBoardData();
+    const { email, password, nodes, persist } = accountFields('new-password');
+    const form = el('form', { class: 'board-session-form', novalidate: true }, ...nodes, status(),
+      el('button', { type: 'submit', class: 'board-session-primary' }, '登録して参加する'));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const address = email.value.trim(), secret = password.value;
+      if (!address) return setStatus('メールアドレスを入力してください。', true);
+      if (secret.length < PASSWORD_MIN) return setStatus(`パスワードは${PASSWORD_MIN}文字以上にしてください。`, true);
+      setStatus('登録しています…');
+      void whileBusy(form, async () => {
+        try {
+          await persist();
+          await withTimeout(connection.sdk.auth.createUserWithEmailAndPassword(connection.auth, address, secret));
+          return true;
+        } catch (error) { setStatus(signUpMessage(error), true); return false; }
+      }).then(ok => ok ? enterWith(invite) : undefined);
+    });
+    show('ボードに招待されています', inviteNote(invite), el('p', {}, 'ログインに使うメールアドレスと、パスワードを決めてください。'), form,
+      button('すでに登録がある方は、ログインして参加する', () => showLogin()));
+  }
+  // すでにログインしている人は、確かめてから参加する。
+  function showJoin(invite, notice = '') {
+    const confirm = el('button', { type: 'button', class: 'board-session-primary', 'data-focus': true, onclick: () => { confirm.disabled = true; void enterWith(invite); } }, '参加する');
+    show('ボードに招待されています', inviteNote(invite), status(notice, Boolean(notice)), confirm, signedInNote(accountOf(connection.auth).email));
+  }
+  async function enterWith(invite) {
+    setStatus('参加しています…');
+    try { await join(invite); }
+    catch (error) {
+      console.warn('Invitation was not accepted', error);
+      return isDenied(error) ? enter() : showJoin(invite, '参加できませんでした。通信を確認して、もう一度お試しください。');
+    }
+    await enter();
+  }
+
   function showBoards(boards, unavailable = '') {
     clearCachedBoardData();
     show('使用するボードを選ぶ', unavailable
@@ -255,7 +333,7 @@
   }
 
   // 利用を停止された人の端末にも、ボードの控えを残さない。
-  function showRequest(roomId, pending) {
+  function showRequest(roomId, pending, notice = '') {
     clearCachedBoardData();
     const account = accountOf(connection.auth);
     if (!roomId) {
@@ -263,7 +341,7 @@
         el('p', {}, '管理者から届いたボードのリンクを開くと、利用を申請できます。'), signedInNote(account.email));
     }
     if (pending) {
-      return show('承認を待っています',
+      return show('承認を待っています', notice ? status(notice, true) : null,
         el('p', {}, '管理者が承認すると、このボードを開けるようになります。'),
         el('button', { type: 'button', class: 'board-session-primary', onclick: () => void enter() }, 'もう一度確認する'),
         signedInNote(account.email));
@@ -291,7 +369,7 @@
         }
       });
     });
-    show('このボードの利用を申請する', el('p', {}, '管理者の承認後に使えるようになります。'), form, signedInNote(account.email));
+    show('このボードの利用を申請する', notice ? el('p', { class: 'board-session-status is-error', role: 'alert' }, notice) : null, el('p', {}, '管理者の承認後に使えるようになります。'), form, signedInNote(account.email));
   }
 
   function showFailure(error) {
@@ -304,16 +382,19 @@
   // ---- 進行 ----------------------------------------------------------------
   async function enter() {
     try {
-      const account = accountOf(connection.auth);
-      if (!account) return showLogin();
+      const account = accountOf(connection.auth), invite = await readInvite();
+      if (invite && !invite.open) forgetInvite();
+      const closed = invite && !invite.open ? 'この招待リンクは、期限が切れたか、使用済みです。初めての方は、招待した人に新しいリンクを頼んでください。' : '';
+      if (!account) return invite?.open ? showSignUp(invite) : showLogin(closed);
       const assigned = Object.entries(await read(`userBoards/${account.uid}`) || {})
         .filter(([, allowed]) => allowed === true).map(([id]) => ({ id, name: '' }));
       const requested = requestedRoom();
-      if (requested && assigned.some(board => board.id === requested)) return await openBoard(requested, assigned);
+      if (requested && assigned.some(board => board.id === requested)) { if (invite) forgetInvite(); return await openBoard(requested, assigned); }
+      if (invite?.open) return showJoin(invite);
       if (!requested && assigned.length === 1) return await openBoard(assigned[0].id, assigned);
       if (!assigned.length) {
         const target = requested || sanitizeRoomId(readStorage(ROOM_KEY));
-        return showRequest(target, Boolean(target && await read(accessPath(target, `requests/${account.uid}`))));
+        return showRequest(target, Boolean(target && await read(accessPath(target, `requests/${account.uid}`))), closed);
       }
       await Promise.all(assigned.map(async board => {
         board.name = String(await read(sharedPath(board.id, 'meta/roomName')).catch(() => '') || '');
@@ -403,7 +484,7 @@
   }
 
   root.WorkBoardSession = Object.freeze({
-    ready, current: () => current, ROLES, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard
+    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard
   });
   void start();
 })(window);

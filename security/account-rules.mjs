@@ -57,6 +57,13 @@ const memberName = `newData.val() === ${member('auth.uid')}.child('name').val()`
 const addOrRemove = `${canEdit} && (!data.exists() || !newData.exists())`, removeOnly = `${canEdit} && !newData.exists()`;
 const isLatest = `$revision === '' + ${pastBody}.child('revision').val()`;
 
+// 招待リンク。1つで1人だけ、期限まで使える。名前と権限は管理者が決め、参加する人は変えられない。
+// 参加する人は「招待を使用済みにする」「メンバーに加わる」「使用ボードに足す」の3か所を、1回の更新でまとめて書く。
+const inviteToken = '/^[A-Za-z0-9]{32}$/', INVITE_DAYS = 7;
+const invited = "root.child('roomsV2/' + $board + '/access/invites/' + newData.child('invite').val())";
+const joins = `${isSelf} && !data.exists() && newData.child('invite').isString() && ${invited}.exists() && !${invited}.hasChild('usedBy') && ${invited}.child('expiresAt').val() > now && ${invited}.child('role').val() === newData.child('role').val() && ${invited}.child('name').val() === newData.child('name').val() && newData.parent().parent().child('invites/' + newData.child('invite').val() + '/usedBy').val() === auth.uid`;
+const fixed = '(!data.exists() || newData.val() === data.val())';
+
 export const accountRules = {
   roomsV2: {
     $board: {
@@ -73,10 +80,29 @@ export const accountRules = {
           '.read': canRead,
           $uid: {
             // 管理者が誤って自分を外し、管理できる人がいなくなることを防ぐ。
-            '.write': `(${isAdmin} && auth.uid !== $uid) || (${creates('newData.parent().parent()')} && auth.uid === $uid && newData.child('role').val() === 'admin')`,
+            '.write': `(${isAdmin} && auth.uid !== $uid) || (${creates('newData.parent().parent()')} && auth.uid === $uid && newData.child('role').val() === 'admin') || (${joins})`,
             '.validate': "newData.hasChildren(['role', 'name'])",
             role: { '.validate': "newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'viewer'" },
             name: { '.validate': name },
+            // どの招待で加わったか。管理者が権限を変えても残してよい。
+            invite: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` },
+            ...noOther
+          }
+        },
+        invites: {
+          '.read': isAdmin,
+          $token: {
+            // リンクの文字列を知っている人だけが、その1件を開ける。一覧は管理者だけが読める。
+            '.read': true,
+            '.write': `(${isAdmin} && (!newData.exists() || (!data.exists() && !newData.hasChild('usedBy')))) || (${signedIn} && data.exists() && !data.hasChild('usedBy') && data.child('expiresAt').val() > now && newData.child('usedBy').val() === auth.uid && newData.parent().parent().child('members/' + auth.uid + '/invite').val() === $token)`,
+            '.validate': `$token.matches(${inviteToken}) && newData.hasChildren(['board', 'role', 'name', 'by', 'createdAt', 'expiresAt'])`,
+            board: { '.validate': `newData.isString() && newData.val().length <= 40 && ${fixed}` },
+            role: { '.validate': `(newData.val() === 'editor' || newData.val() === 'viewer') && ${fixed}` },
+            name: { '.validate': `${name} && ${fixed}` },
+            by: { '.validate': `data.exists() ? newData.val() === data.val() : newData.val() === ${member('auth.uid')}.child('name').val()` },
+            createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
+            expiresAt: { '.validate': `newData.isNumber() && (data.exists() ? newData.val() === data.val() : newData.val() > now && newData.val() <= now + ${INVITE_DAYS * 24} * 3600000)` },
+            usedBy: { '.validate': 'newData.val() === auth.uid' }, usedAt: { '.validate': 'newData.val() === now' },
             ...noOther
           }
         },
@@ -84,7 +110,7 @@ export const accountRules = {
           '.read': isAdmin,
           $uid: {
             '.read': isSelf,
-            '.write': `(${isSelf} && !data.exists() && newData.exists()) || (${isAdmin} && !newData.exists())`,
+            '.write': `(${isSelf} && !data.exists() && newData.exists() && root.child('roomsV2/' + $board + '/access/members').exists()) || ((${isSelf} || ${isAdmin}) && !newData.exists())`,
             '.validate': "newData.hasChildren(['email', 'name', 'requestedAt'])",
             email: { '.validate': 'newData.val() === auth.token.email' },
             name: { '.validate': name },
@@ -254,7 +280,7 @@ export const accountRules = {
     $uid: {
       '.read': isSelf,
       $board: {
-        '.write': `(${isAdmin}) || (${creates("newData.parent().parent().parent().child('roomsV2/' + $board + '/access')")} && auth.uid === $uid && newData.exists())`,
+        '.write': `(${isAdmin}) || (${creates("newData.parent().parent().parent().child('roomsV2/' + $board + '/access')")} && auth.uid === $uid && newData.exists()) || (${isSelf} && newData.exists() && newData.parent().parent().parent().child('roomsV2/' + $board + '/access/members/' + auth.uid).exists())`,
         '.validate': 'newData.val() === true'
       }
     }

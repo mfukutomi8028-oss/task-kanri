@@ -12,11 +12,15 @@
   const { ref, update, onValue } = session.sdk.database;
   const isAdmin = session.role === 'admin';
   const path = child => board.accessPath(session.roomId, child);
-  let members = {}, requests = {}, stop = null, busy = false;
+  const INVITE_DAYS = 7;
+  // 管理者にするのは、参加した後に改めて行う。リンクが別の人に渡ったときの影響を小さくするため。
+  const INVITE_ROLES = Object.freeze(Object.keys(ROLES).filter(id => id !== 'admin'));
+  let members = {}, requests = {}, invites = {}, stop = null, busy = false;
 
   const list = el('ul', { class: 'account-members' });
   const waiting = el('ul', { class: 'account-members' });
   const waitingSection = el('section', { hidden: true }, el('h3', {}, '利用の申請'), waiting);
+  const invited = el('ul', { class: 'account-members account-invites' });
   const message = el('p', { class: 'account-status', role: 'status' });
   const dialog = el('dialog', { id: 'accountDialog', class: 'dialog small-dialog account-dialog', 'aria-labelledby': 'accountTitle' },
     el('div', { class: 'dialog-head' }, el('h2', { id: 'accountTitle' }, 'アカウント'),
@@ -27,8 +31,8 @@
       el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
     isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
       el('section', {}, el('h3', {}, 'メンバー'), list,
-        el('p', { class: 'account-note' }, '新しい人を迎えるときは、ログイン用のアカウントを用意したうえで、このボードのリンクを送ります。相手が開いて申請すると、ここに表示されます。'),
-        el('button', { type: 'button', class: 'ghost-button', onclick: () => void copyLink() }, 'このボードのリンクをコピー')),
+        el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
+      inviteSection(),
       newBoardSection(), message) : null,
     el('div', { class: 'dialog-actions account-actions' },
       session.boardCount > 1
@@ -63,10 +67,48 @@
       location.assign(`${location.pathname}?room=${encodeURIComponent(id)}`);
     }
   }
-  async function copyLink() {
-    const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(session.roomId)}`;
+  const boardLink = `${location.origin}${location.pathname}?room=${encodeURIComponent(session.roomId)}`;
+  async function copy(link) {
     try { await navigator.clipboard.writeText(link); report('リンクをコピーしました。'); }
     catch { root.prompt('次のリンクをコピーしてください。', link); }
+  }
+
+  // 新しい人を招く。名前と権限はここで決め、相手は自分のメールアドレスとパスワードを決めるだけで使い始める。
+  function inviteSection() {
+    const name = el('input', { id: 'accountInviteName', name: 'inviteName', type: 'text', maxlength: '12', required: true, list: 'accountInviteNames', autocomplete: 'off' });
+    const names = el('datalist', { id: 'accountInviteNames' }), role = roleSelect('editor', '招待する人の権限', INVITE_ROLES);
+    const form = el('form', { class: 'account-board account-invite', novalidate: true },
+      el('label', { for: 'accountInviteName' }, '招待する人の名前（担当者名）'),
+      el('div', {}, name, names, role, el('button', { type: 'submit', class: 'ghost-button' }, '招待リンクを作る')));
+    name.addEventListener('focus', () => names.replaceChildren(...assignees().filter(value => !taken().has(value)).map(value => el('option', { value }))));
+    form.addEventListener('submit', event => { event.preventDefault(); void invite(name, role); });
+    return el('section', {}, el('h3', {}, '招待'),
+      el('p', { class: 'account-note' }, `リンクを本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。1つのリンクで1人、${INVITE_DAYS}日間使えます。リンクを知った人は誰でも参加できるため、本人だけに届く方法で送ってください。`), form, invited);
+  }
+  const openInvites = () => Object.entries(invites).filter(([, item]) => !item.usedBy);
+  const taken = () => new Set([...Object.values(members), ...openInvites().map(([, item]) => item)].map(item => sanitizeName(item.name)));
+  async function invite(input, role) {
+    const name = sanitizeName(input.value);
+    if (busy) return;
+    if (!name) { report('招待する人の名前を入力してください。', true); return input.focus(); }
+    if (taken().has(name)) { report(`「${name}」は、すでにメンバーか招待中です。別の名前にするか、前の招待を取り消してください。`, true); return input.focus(); }
+    if (!await ensureAssignee(name)) return;
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => (value % 36).toString(36)).join('');
+    const now = Date.now(), { serverTimestamp } = session.sdk.database;
+    // 端末の時計が少し進んでいても断られないよう、期限は7日より1時間短くする。
+    if (!await save({ [`${path('invites')}/${token}`]: { board: boardTitle(), role: role.value, name, by: session.user, createdAt: serverTimestamp(), expiresAt: now + INVITE_DAYS * 86400000 - 3600000 } },
+      `${name}への招待リンクを作りました。`)) return;
+    input.value = '';
+    await copy(board.inviteLink(session.roomId, token));
+  }
+  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || '業務管理ボード').slice(0, 40);
+  function inviteRow([token, item]) {
+    const until = new Date(item.expiresAt), expired = item.expiresAt <= Date.now();
+    return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? '期限切れ' : `${until.getMonth() + 1}月${until.getDate()}日まで`}`)),
+      expired ? el('span') : el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待リンクをコピー`, onclick: () => void copy(board.inviteLink(session.roomId, token)) }, 'コピー'),
+      el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待を取り消す`, onclick: () => {
+        if (expired || root.confirm(`${item.name}への招待を取り消しますか？\n送ったリンクは使えなくなります。`)) void save({ [`${path('invites')}/${token}`]: null }, '招待を取り消しました。');
+      } }, expired ? '消す' : '取り消す'));
   }
 
   function leaveWith(action) {
@@ -102,12 +144,12 @@
       renderMembers();
     }
   }
-  const roleSelect = (value, label) => {
+  function roleSelect(value, label, ids = Object.keys(ROLES)) {
     const select = el('select', { 'aria-label': label },
-      ...Object.entries(ROLES).map(([id, text]) => el('option', { value: id }, text)));
+      ...Object.entries(ROLES).filter(([id]) => ids.includes(id)).map(([id, text]) => el('option', { value: id }, text)));
     select.value = value;
     return select;
-  };
+  }
 
   function memberRow([uid, member]) {
     const own = uid === session.uid;
@@ -144,17 +186,20 @@
         }
       } }, '却下'));
   }
-  async function approve(uid, name, role) {
-    if (busy) return;
-    if (!assignees().includes(name)) {
-      try {
-        const added = await root.WorkBoardUserRegistration.add(name, '#7c5cff');
-        if (!added.ok && !added.duplicate) throw new Error('assignee-not-added');
-      } catch (error) {
-        console.warn('Assignee was not added', error);
-        return report('担当者を追加できませんでした。もう一度お試しください。', true);
-      }
+  async function ensureAssignee(name) {
+    if (assignees().includes(name)) return true;
+    try {
+      const added = await root.WorkBoardUserRegistration.add(name, '#7c5cff');
+      if (!added.ok && !added.duplicate) throw new Error('assignee-not-added');
+      return true;
+    } catch (error) {
+      console.warn('Assignee was not added', error);
+      report('担当者を追加できませんでした。もう一度お試しください。', true);
+      return false;
     }
+  }
+  async function approve(uid, name, role) {
+    if (busy || !await ensureAssignee(name)) return;
     await save({
       [`${path('members')}/${uid}`]: { role, name },
       [`userBoards/${uid}/${session.roomId}`]: true,
@@ -166,6 +211,7 @@
     if (!isAdmin || busy) return;
     list.replaceChildren(...Object.entries(members)
       .sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ja')).map(memberRow));
+    invited.replaceChildren(...openInvites().sort(([, a], [, b]) => b.expiresAt - a.expiresAt).map(inviteRow));
     const pending = Object.entries(requests);
     waitingSection.hidden = !pending.length;
     waiting.replaceChildren(...pending.map(requestRow));
@@ -179,6 +225,7 @@
     };
     const stops = [
       onValue(ref(session.db, path('members')), value => { members = value.val() || {}; renderMembers(); }, failed),
+      onValue(ref(session.db, path('invites')), value => { invites = value.val() || {}; renderMembers(); }, failed),
       onValue(ref(session.db, path('requests')), value => { requests = value.val() || {}; renderMembers(); }, failed)
     ];
     stop = () => { stops.forEach(end => end()); stop = null; };

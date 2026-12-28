@@ -336,6 +336,42 @@ try {
   await allow('古い版の整理', () => editor.update({ [`${D}/history/doc-0001/1`]: null, [`${D}/text/doc-0001/1`]: null }));
   await deny('閲覧者の文書の削除', () => viewer.update(Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${D}/${kind}/doc-0001`, null]))));
   await allow('文書の削除', () => admin.update(Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${D}/${kind}/doc-0001`, null]))));
+
+  // 招待リンク：1つで1人だけ。名前・権限・期限・ボードは、参加する人が変えられない。
+  const I = `${B1}/access/invites`, code = letter => letter.repeat(32), HOURS = 3600000;
+  const invitation = (change = {}) => ({ board: '合成', role: 'editor', name: '新人', by: '管理', createdAt: stamp, expiresAt: Date.now() + 24 * HOURS, ...change });
+  const joining = (user, token, change = {}, room = B1) => ({ [`${room}/access/members/${user.uid}`]: { role: 'editor', name: '新人', invite: token, ...change },
+    [`${room}/access/invites/${token}/usedBy`]: user.uid, [`${room}/access/invites/${token}/usedAt`]: stamp, [`userBoards/${user.uid}/${room.split('/')[1]}`]: true });
+  await database(PROJECT, I, 'DELETE');
+  await database(PROJECT, `${B1}/access/members/${fresh.uid}`, 'DELETE'); await database(PROJECT, `userBoards/${fresh.uid}`, 'DELETE');
+  await deny('編集者の招待', () => editor.set(`${I}/${code('a')}`, invitation({ by: '編集' })));
+  for (const [label, change] of [['管理者の権限の招待', { role: 'admin' }], ['7日を超える招待', { expiresAt: Date.now() + 8 * 24 * HOURS }], ['過ぎた期限の招待', { expiresAt: Date.now() - 1000 }], ['使用済みの印を付けた招待', { usedBy: fresh.uid }], ['別の人の名前での招待', { by: '編集' }], ['知らない項目の招待', { other: 1 }]])
+    await deny(label, () => admin.set(`${I}/${code('a')}`, invitation(change)));
+  await deny('短い番号の招待', () => admin.set(`${I}/abc`, invitation()));
+  for (const letter of ['a', 'b']) await allow('管理者の招待', () => admin.set(`${I}/${code(letter)}`, invitation(letter === 'b' ? { name: '別の人', role: 'viewer' } : {})));
+  await deny('招待の後からの変更', () => admin.set(`${I}/${code('a')}/role`, 'viewer'));
+  await allow('リンクを知っている人の確認', () => nobody.get(`${I}/${code('a')}`));
+  for (const user of [editor, fresh, nobody]) await deny('管理者以外の招待の一覧', () => user.get(I));
+  for (const [label, change] of [['権限を変えた参加', { role: 'admin' }], ['名前を変えた参加', { name: '編集' }], ['無い番号での参加', { invite: code('z') }], ['番号の無い参加', { invite: null }]])
+    await deny(label, () => fresh.update(joining(fresh, code('a'), change)));
+  await deny('招待を使用済みにしない参加', () => fresh.set(`${B1}/access/members/${fresh.uid}`, { role: 'editor', name: '新人', invite: code('a') }));
+  await deny('参加せずに使用済みにする', () => fresh.update({ [`${I}/${code('a')}/usedBy`]: fresh.uid, [`${I}/${code('a')}/usedAt`]: stamp }));
+  await deny('別のボードの番号での参加', () => fresh.update(joining(fresh, code('a'), {}, B2)));
+  await deny('ログインしていない人の参加', () => nobody.update(joining(nobody, code('a'))));
+  await deny('匿名の参加', () => anonymous.update(joining(anonymous, code('a'))));
+  await deny('別の人を参加させる', () => fresh.update({ ...joining(fresh, code('a')), [`${B1}/access/members/${other.uid}`]: { role: 'editor', name: '新人', invite: code('a') } }));
+  await allow('招待からの参加', () => fresh.update(joining(fresh, code('a'))));
+  await allow('参加した人の共有の読み書き', () => fresh.set(`${B1}/shared/meta/roomName`, '参加'));
+  await deny('使用済みの番号での参加', () => other.update(joining(other, code('a'))));
+  await deny('招待での自分の権限変更', () => fresh.update(joining(fresh, code('b'), { role: 'viewer', name: '別の人' })));
+  await allow('参加した人の権限の変更', () => admin.set(`${B1}/access/members/${fresh.uid}/role`, 'viewer'));
+  await allow('参加した人の利用の停止', () => admin.update({ [`${B1}/access/members/${fresh.uid}`]: null, [`userBoards/${fresh.uid}/test-rules-1`]: null }));
+  await deny('停止された人が、使った番号で戻る', () => fresh.update(joining(fresh, code('a'))));
+  await allow('招待の取り消し', () => admin.set(`${I}/${code('b')}`, null));
+  await deny('取り消した番号での参加', () => fresh.update(joining(fresh, code('b'), { role: 'viewer', name: '別の人' })));
+  await database(PROJECT, `${I}/${code('c')}`, 'PUT', { ...invitation(), createdAt: 1, expiresAt: Date.now() - 1000 });
+  await deny('期限の過ぎた番号での参加', () => fresh.update(joining(fresh, code('c'))));
+  await deny('無いボードへの申請', () => fresh.set(`roomsV2/test-none/access/requests/${fresh.uid}`, { email: emailOf('新人'), name: '新人', requestedAt: stamp }));
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);
