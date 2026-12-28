@@ -78,12 +78,14 @@ test('Origin task filtering survives layout, sort and navigation changes without
   await root.locator('[data-action="task-advanced-toggle"]').click();
   await root.locator('#originTaskSort').selectOption('updated');
   await root.locator('.status-marker[data-status="未着手"]').click();
-  const active=()=>root.locator('.origin-task-collection .item-row');
+  const active=()=>root.locator('.origin-task-collection [data-action="open"][data-kind="tasks"]');
   await expect(active()).toHaveCount(2);
   for(const mode of ['board','timeline','list']){
     await root.locator('[data-action="task-layout"][data-value="'+mode+'"]').click();
     await expect(query).toHaveValue('巡回点検');
-    await expect(root.locator('#originTaskSort')).toHaveValue('updated');
+    // ガントチャートは開始の早い順に固定し、並び替えを出さない。戻れば元の並び替えが残る。
+    if(mode==='timeline')await expect(root.locator('#originTaskSort')).toHaveCount(0);
+    else await expect(root.locator('#originTaskSort')).toHaveValue('updated');
     await expect(root.locator('.origin-task-summary')).toContainText('状態：未着手');
     await expect(active()).toHaveCount(2);
   }
@@ -156,6 +158,8 @@ test('Origin keeps a current local view when a separate workflow view arrives',a
  expect(result.ok).toBe(true);
  await expect(root.locator('[data-action="task-layout"][data-value="list"]')).toHaveAttribute('aria-pressed','true');
  await root.locator('[data-action="task-layout"][data-value="timeline"]').click();
+ await expect(root.locator('.origin-task-layout-timeline')).toBeVisible();
+ await root.locator('[data-action="task-layout"][data-value="list"]').click();
  await expect(root.locator('#originTaskSort')).toHaveValue('due');
  await expect(root.locator('#groupSelect')).toHaveValue('deadline');
  await expect(root.locator('[data-action="task-view-save"]')).toHaveCount(0);

@@ -1,4 +1,5 @@
 // プロジェクトの画面（ホーム、タスク、ボード、ガント、マイルストーン、資料、設定）と、左メニューの一覧。
+// ガントチャートは、タスク画面の「ガントチャート」でも同じものを使う（taskGantt）。
 // 計算は project-core.js、保存は app.js の project.* / task.plan が受け持つ。
 (function installOriginProjects(root) {
   'use strict';
@@ -7,7 +8,8 @@
 
   const ALL = 'all', LIST_STEP = 100, BOARD_STEP = 40, DONE_CARDS = 10, UPDATES = 12, PLAN_LIMIT = 200;
   const SCALES = Object.freeze({ day: ['日', 30], week: ['週', 12], month: ['月', 5] });
-  const GROUPS = Object.freeze({ milestone: 'マイルストーン', assignee: '担当者', project: 'プロジェクト', none: 'まとめない' });
+  const GROUPS = Object.freeze({ milestone: 'マイルストーン', assignee: '担当者', status: '状態', project: 'プロジェクト', none: 'まとめない' });
+  const TASK_GROUPS = Object.freeze(['project', 'assignee', 'status', 'none']), GANTT_VIEW_KEY = 'workBoardGanttView';
   const COLOR_NAMES = Object.freeze({ indigo: '藍', teal: '青緑', green: '緑', amber: '黄土', orange: '橙', rose: '紅', purple: '紫', slate: '灰' });
   const TABS = Object.freeze([['home', 'ホーム', 'home'], ['tasks', 'タスク', 'tasks'], ['board', 'ボード', 'board'], ['gantt', 'ガントチャート', 'gantt'],
     ['milestones', 'マイルストーン', 'flag'], ['links', '資料', 'link'], ['settings', '設定', 'settings']]);
@@ -208,12 +210,24 @@
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, inboxLink }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink }) {
     let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null;
     let limit = LIST_STEP, formError = '', editMilestone = '', chosenMilestone = '';
     const filters = { query: '', state: 'open', assignee: '', milestone: '', scope: '' };
     const picked = new Set(), openLanes = new Set(), drafts = Object.create(null), ganttScroll = Object.create(null);
-    const view = { group: 'milestone', scale: 'day', done: false };
+    const view = { group: 'milestone', taskGroup: 'project', scale: 'day', ...savedGantt() };
+    // 表示中のガントごとに、スクロール位置を分けて覚える。
+    const ganttKey = () => isTaskGantt() ? 'task-view' : selected;
+    // ガントの目盛りとまとめ方は、この端末だけの表示設定として残す。
+    function savedGantt() {
+      try {
+        const saved = JSON.parse(root.localStorage.getItem(GANTT_VIEW_KEY)) || {};
+        return { ...(SCALES[saved.scale] ? { scale: saved.scale } : {}), ...(TASK_GROUPS.includes(saved.taskGroup) ? { taskGroup: saved.taskGroup } : {}) };
+      } catch { return {}; }
+    }
+    function saveGantt() {
+      try { root.localStorage.setItem(GANTT_VIEW_KEY, JSON.stringify({ scale: view.scale, taskGroup: view.taskGroup })); } catch { /* 保存できない端末でも、表示はそのまま続ける。 */ }
+    }
 
     const projects = () => getSnapshot().projects || [];
     const current = () => selected === ALL ? null : projects().find(project => project.id === selected) || null;
@@ -366,14 +380,20 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
     }
 
     // ---- ガント ------------------------------------------------------------
+    const ganttTools = (groups, chosen) => `<select id="projectGroup" data-project-change="group" aria-label="まとめ方">${groups.map(id => option(id, `まとめ方：${GROUPS[id]}`, chosen)).join('')}</select><div class="project-segment" role="group" aria-label="目盛り">${Object.entries(SCALES).map(([id, [label]]) => `<button type="button" data-action="project-scale" data-value="${id}" aria-pressed="${view.scale === id}">${label}</button>`).join('')}</div>`;
     function ganttMarkup() {
-      const groups = Object.entries(GROUPS).filter(([id]) => selected === ALL ? id !== 'milestone' : id !== 'project');
-      if (!groups.some(([id]) => id === view.group)) view.group = selected === ALL ? 'project' : 'milestone';
-      const tools = `<select id="projectGroup" data-project-change="group" aria-label="まとめ方">${groups.map(([id, label]) => option(id, `まとめ方：${label}`, view.group)).join('')}</select><div class="project-segment" role="group" aria-label="目盛り">${Object.entries(SCALES).map(([id, [label]]) => `<button type="button" data-action="project-scale" data-value="${id}" aria-pressed="${view.scale === id}">${label}</button>`).join('')}</div>`;
-      return `${filterBar({ extra: tools })}<div id="projectTaskList" class="project-stack">${chart()}</div>`;
+      const groups = selected === ALL ? TASK_GROUPS : ['milestone', ...TASK_GROUPS.filter(id => id !== 'project')];
+      if (!groups.includes(view.group)) view.group = groups[0];
+      return `${filterBar({ extra: ganttTools(groups, view.group) })}<div id="projectTaskList" class="project-stack">${projectChart()}</div>`;
     }
-    function chart() {
-      const tasks = filtered(), project = current(), dated = tasks.filter(task => core.barRange(task)), undated = tasks.filter(task => !core.barRange(task));
+    const projectChart = () => chart(filtered(), view.group, current());
+    // タスク画面用。絞り込みはタスク画面が受け持ち、渡されたタスクだけを描く。
+    const taskGantt = Object.freeze({
+      tools: () => ganttTools(TASK_GROUPS, view.taskGroup),
+      markup: tasks => `<div class="project-stack">${chart(tasks, view.taskGroup, null)}</div>`
+    });
+    function chart(tasks, group, project) {
+      const dated = tasks.filter(task => core.barRange(task)), undated = tasks.filter(task => !core.barRange(task));
       const ask = pendingMove ? `<div class="gantt-ask" role="alertdialog" aria-label="子タスクの移動"><span>「${esc(pendingMove.title)}」には未完了の子タスクが${pendingMove.children.length}件あります。同じ日数だけ動かしますか？</span><button type="button" class="primary-button" data-action="gantt-move-all">子も一緒に動かす</button><button type="button" class="secondary-button" data-action="gantt-move-one">この1件だけ</button><button type="button" class="text-button" data-action="gantt-move-cancel">やめる</button></div>` : '';
       const rest = undated.length ? `<section class="project-panel"><h3>期限が未定のタスク（${undated.length}件）</h3><p class="project-note" style="margin:4px 0 6px">期限を入れると、上の表に表示されます。</p><ul class="gantt-undated">${undated.slice(0, 60).map(task => `<li>${open(task, `${number(task)}${esc(task.title)}`)}</li>`).join('')}</ul>${undated.length > 60 ? `<p class="project-note">ほか${undated.length - 60}件は、タスクの一覧で確認できます。</p>` : ''}</section>` : '';
       if (!dated.length) return `<section class="project-panel"><p class="project-note">期限のあるタスクがまだありません。タスクに開始日と期限を入れると、予定の長さが棒で表示されます。</p></section>${rest}`;
@@ -392,10 +412,10 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
         const next = new Date(range.from + 'T00:00:00Z'); next.setUTCMonth(next.getUTCMonth() + 1, 1);
         if (core.daysBetween(range.from, next.toISOString().slice(0, 10)) * size < 76) months.shift();
       }
-      const rows = core.ganttRows(dated, { group: view.group, project, projects: projects() }).map(group => {
-        const mark = group.milestone;
-        const head = view.group === 'none' ? '' : `<div class="gantt-row gantt-group"><div class="gantt-name">${view.group === 'project' ? dot(projects().find(item => item.id === group.key)) : ''}<span title="${esc(group.label)}">${esc(group.label)}</span><small>${group.rows.length}件</small></div><div class="gantt-track">${mark?.startDate && mark.dueDate ? `<i class="gantt-span" style="left:calc(${clamp(x(mark.startDate))}*var(--day));width:calc(${Math.max(0, clamp(x(mark.dueDate) + 1) - clamp(x(mark.startDate)))}*var(--day))"></i>` : ''}${mark?.dueDate && x(mark.dueDate) >= 0 && x(mark.dueDate) < range.days ? `<i class="gantt-due" title="${esc(mark.name)}の期限 ${short(mark.dueDate)}" style="left:calc(${x(mark.dueDate) + 1}*var(--day))"></i>` : ''}</div></div>`;
-        return head + group.rows.map(({ task, depth, children }) => {
+      const rows = core.ganttRows(dated, { group, project, projects: projects(), statuses: getSnapshot().statuses }).map(section => {
+        const mark = section.milestone;
+        const head = group === 'none' ? '' : `<div class="gantt-row gantt-group"><div class="gantt-name">${group === 'project' ? dot(projects().find(item => item.id === section.key)) : ''}<span title="${esc(section.label)}">${esc(section.label)}</span><small>${section.rows.length}件</small></div><div class="gantt-track">${mark?.startDate && mark.dueDate ? `<i class="gantt-span" style="left:calc(${clamp(x(mark.startDate))}*var(--day));width:calc(${Math.max(0, clamp(x(mark.dueDate) + 1) - clamp(x(mark.startDate)))}*var(--day))"></i>` : ''}${mark?.dueDate && x(mark.dueDate) >= 0 && x(mark.dueDate) < range.days ? `<i class="gantt-due" title="${esc(mark.name)}の期限 ${short(mark.dueDate)}" style="left:calc(${x(mark.dueDate) + 1}*var(--day))"></i>` : ''}</div></div>`;
+        return head + section.rows.map(({ task, depth, children }) => {
           const bar = core.barRange(task), from = clamp(x(bar.start)), to = clamp(x(bar.end) + 1), locked = !canEdit() || task.completed;
           const span = bar.start === bar.end ? short(bar.end) : `${short(bar.start)}〜${short(bar.end)}`;
           return `<div class="gantt-row ${depth ? 'is-child' : ''}" style="${colorOf(projectOf(task))}"><div class="gantt-name"><button type="button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}" title="${esc(task.title)}">${number(task)}${esc(task.title)}</button>${children ? `<small>子${children}</small>` : ''}</div><div class="gantt-track">${to > from ? `<button type="button" class="gantt-task ${task.completed ? 'is-done' : ''} ${late(task) ? 'is-late' : ''} ${bar.guessed ? 'is-point' : ''}" data-bar="${esc(task.id)}" ${locked ? 'data-fixed' : ''} style="left:calc(${from}*var(--day) + 2px);width:calc(${to - from}*var(--day) - 4px)" aria-label="${esc(task.title)} ${span} ${esc(task.status)}${late(task) ? ' 期限超過' : ''}">${locked ? '' : '<i data-edge="start"></i><i data-edge="end"></i>'}</button>` : ''}<span class="gantt-label" style="left:calc(${to}*var(--day))">${span}・${esc(task.assignee || '担当者なし')}</span></div></div>`;
@@ -526,7 +546,7 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
       if (name === 'project-tab') { tab = value; formError = ''; pendingMove = null; editMilestone = ''; return refresh(); }
       if (name === 'project-more') { limit += LIST_STEP; return refresh(); }
       if (name === 'project-lane') { openLanes.add(value); return refresh(); }
-      if (name === 'project-scale') { view.scale = value; delete ganttScroll[selected]; return refresh(); }
+      if (name === 'project-scale') { view.scale = value; saveGantt(); delete ganttScroll[ganttKey()]; return refresh(); }
       if (name === 'project-unpick') { picked.clear(); return refresh(); }
       if (name === 'project-move') return movePicked();
       if (name.startsWith('gantt-move')) {
@@ -556,12 +576,12 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
     }
     const redrawList = () => {
       const box = mount.querySelector('#projectTaskList');
-      if (box) { box.innerHTML = tab === 'board' ? lanes() : tab === 'gantt' ? chart() : taskList(); placeGantt(); }
+      if (box) { box.innerHTML = tab === 'board' ? lanes() : tab === 'gantt' ? projectChart() : taskList(); placeGantt(); }
     };
     function change(target) {
       const set = target.dataset;
       if (set.projectChange === 'project') return show(target.value);
-      if (set.projectChange === 'group') { view.group = target.value; return refresh(); }
+      if (set.projectChange === 'group') { if (isTaskGantt()) { view.taskGroup = target.value; saveGantt(); } else view.group = target.value; return refresh(); }
       if (set.projectChange === 'chart') { chosenMilestone = target.value; return refresh(); }
       if (set.projectChange) { filters[set.projectChange] = target.value; limit = LIST_STEP; return refresh(); }
       if (set.projectMove) { drafts.move = { ...(drafts.move || {}), [set.projectMove]: target.value }; if (set.projectMove === 'projectId') delete drafts.move.milestoneId; return refresh(); }
@@ -574,20 +594,21 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
     function placeGantt() {
       const box = mount.querySelector('#projectGantt');
       if (!box) return;
-      const saved = ganttScroll[selected];
-      box.scrollLeft = saved ? saved.left : Math.max(0, core.daysBetween(box.dataset.from, today()) * SCALES[view.scale][1] - box.clientWidth * .2);
+      const saved = ganttScroll[ganttKey()], day = SCALES[view.scale][1];
+      // 絞り込みで表の始まりの日が変わっても、見ていた日付の位置を保つ。
+      box.scrollLeft = saved ? saved.left + core.daysBetween(box.dataset.from, saved.from) * day : Math.max(0, core.daysBetween(box.dataset.from, today()) * day - box.clientWidth * .2);
       box.scrollTop = saved?.top || 0;
     }
 
     mount.addEventListener('submit', event => { const form = event.target.closest?.('[data-project-form]'); if (!form) return; event.preventDefault(); event.stopImmediatePropagation(); void submit(form); }, true);
-    mount.addEventListener('change', event => { if (!isActive()) return; keepDraft(event.target); void change(event.target); });
+    mount.addEventListener('change', event => { if (!isActive() && !(isTaskGantt() && event.target.dataset?.projectChange === 'group')) return; keepDraft(event.target); void change(event.target); });
     mount.addEventListener('input', event => {
       if (!isActive()) return;
       keepDraft(event.target);
       if (event.target.dataset?.projectInput === 'query' && !event.isComposing) { filters.query = event.target.value; limit = LIST_STEP; redrawList(); }
     });
     mount.addEventListener('compositionend', event => { if (isActive() && event.target.dataset?.projectInput === 'query') { filters.query = event.target.value; redrawList(); } });
-    mount.addEventListener('scroll', event => { if (event.target.id === 'projectGantt') ganttScroll[selected] = { left: event.target.scrollLeft, top: event.target.scrollTop }; }, true);
+    mount.addEventListener('scroll', event => { if (event.target.id === 'projectGantt') ganttScroll[ganttKey()] = { from: event.target.dataset.from, left: event.target.scrollLeft, top: event.target.scrollTop }; }, true);
 
     // ボードの移動
     mount.addEventListener('dragstart', event => {
@@ -659,7 +680,7 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
         const id = keyMove.id; keyMove = null; refresh(); mount.querySelector(`[data-bar="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
       }
     });
-    mount.addEventListener('focusout', event => { if (keyMove && event.target.closest?.('.gantt-task')) { keyMove = null; setTimeout(() => { if (isActive()) refresh(); }); } });
+    mount.addEventListener('focusout', event => { if (keyMove && event.target.closest?.('.gantt-task')) { keyMove = null; setTimeout(refresh); } });
 
     function hoverChart(event) {
       const svg = event.target.closest?.('.burndown svg');
@@ -715,7 +736,7 @@ ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資�
 
     return Object.freeze({
       selection: () => scoped().filter(task => picked.has(task.id)).map(task => task.id), clearSelection() { picked.clear(); refresh(); },
-      render, action, sideMarkup, editorFields, editorValues, syncEditor, seed, detailFacts, detailChildren, show,
+      render, action, sideMarkup, editorFields, editorValues, syncEditor, seed, detailFacts, detailChildren, show, taskGantt,
       afterRender: placeGantt, isHeld: () => Boolean(dragging || keyMove), number, ALL
     });
   }
