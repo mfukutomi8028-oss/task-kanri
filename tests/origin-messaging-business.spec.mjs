@@ -117,7 +117,9 @@ test('Origin creates a canonical task and shares its reference from the detail',
   const form=root.locator('#editForm[data-kind="tasks"]');
   await expect(form.locator('[name=title]')).toHaveValue('Synthetic task from a message');
   await expect(form.locator('#originTaskDescription')).toHaveText(/Review summary/);
-  await form.locator('#originTaskDescription').fill('Synthetic unsaved business edit');
+  // Playwrightのfillは、WebKitではShadow DOMの中を全選択できない。利用者と同じキー操作で書き換える。
+  await form.locator('#originTaskDescription').press('ControlOrMeta+a');
+  await page.keyboard.insertText('Synthetic unsaved business edit');
   for(const method of ['setConnected','setEnabled']){
     await page.evaluate(method=>window.__businessTest[method](false),method);
     await expect(hostHeader).not.toHaveAttribute('hidden','',{timeout:3000});
