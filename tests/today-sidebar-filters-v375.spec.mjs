@@ -29,6 +29,8 @@ async function clickSidebar(page,width,selector) {
 }
 async function boot(page,width) {
   await page.setViewportSize({width,height:900});
+  // 予定のお知らせ（開始15分前から）が画面に重ならない時刻に固定する。
+  await page.clock.setFixedTime(new Date(new Date().setHours(8,0,0,0)));
   await page.route('**/*', route => {
     const url=new URL(route.request().url());
     return url.origin === 'http://127.0.0.1:4173' ? route.continue() : route.abort('blockedbyclient');
