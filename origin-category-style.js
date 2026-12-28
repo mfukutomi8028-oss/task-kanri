@@ -7,7 +7,8 @@
 
   const css = `
 .category-dot{flex:none;display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--p);vertical-align:.04em}
-.category-style{flex-basis:100%;min-width:0;margin-top:2px}
+.origin-tool-row:has(>.category-style){flex-wrap:wrap;gap:4px 12px}
+.category-style{flex:1 1 100%;min-width:0}
 .category-style>summary{display:flex;align-items:center;gap:8px;min-height:44px;color:var(--ink-soft);font-size:13px;cursor:pointer}
 .category-style>summary::before{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg);transition:transform .15s}
 .category-style[open]>summary::before{transform:rotate(45deg)}

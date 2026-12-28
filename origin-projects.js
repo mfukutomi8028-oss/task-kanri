@@ -57,7 +57,7 @@
 .project-feed strong{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .project-feed small{font-size:12px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 .project-feed time{font-size:12px;color:var(--muted);white-space:nowrap}
-.project-number{color:var(--muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;margin-right:6px}
+.project-number{flex:none;white-space:nowrap;color:var(--muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;margin-right:6px}
 .project-milestones{display:grid;gap:15px;list-style:none;padding:0}
 .project-milestones>li{min-width:0}
 .project-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:6px;font-size:13px}

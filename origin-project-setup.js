@@ -36,7 +36,7 @@
 .extra-fields .extra-choices label{display:flex;align-items:center;gap:9px;min-height:44px;font-size:14px}
 .extra-fields .extra-choices input{width:20px;height:20px;min-height:0;margin:0;accent-color:var(--accent)}
 .extra-required{color:var(--red);font-size:12px}
-.extra-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px 20px;margin:0}
+.extra-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:12px 20px;margin:0}
 .extra-values dt{font-size:12px;color:var(--muted)}
 .extra-values dd{margin:3px 0 0;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
 .extra-values .is-wide{grid-column:1/-1}.extra-values .is-wide dd{white-space:pre-wrap}
