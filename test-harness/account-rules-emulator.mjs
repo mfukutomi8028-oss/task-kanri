@@ -171,10 +171,18 @@ try {
   await deny('上限を超える長さの送信', () => post(nobody, id('a'), { item: { title: 'あ'.repeat(81) } }));
   await deny('対応済みを装った送信', () => post(nobody, id('a'), { item: { status: 'done' } }));
   await deny('余分な項目の送信', () => post(nobody, id('a'), { item: { admin: true } }));
+  await deny('返信を装った送信', () => post(nobody, id('a'), { item: { reply: 'x' } }));
+  await deny('形の違う希望日の送信', () => post(nobody, id('a'), { item: { due: '来週' } }));
+  await deny('長すぎる所属の送信', () => post(nobody, id('a'), { item: { dept: 'あ'.repeat(41) } }));
   await deny('別ボードへの送信', () => post(nobody, id('a'), { board: 'test-rules-2' }));
   await deny('件数を数えない送信', () => nobody.set(`${B1}/intake/${id('a')}`, { form: T, title: 'x', body: 'x', name: 'x', status: 'new', createdAt: serverTimestamp() }));
   await deny('件数だけを進める書込', () => nobody.set(`intakeForms/${T}/gate`, { at: serverTimestamp(), from: serverTimestamp(), count: 1, last: id('a') }));
-  await allow('ログインしていない人の送信', () => post(nobody, id('a')));
+  await deny('公開の状況に返信を付けた送信', () => nobody.update({
+    [`${B1}/intake/${id('a')}`]: { form: T, title: 'x', body: 'x', name: 'x', status: 'new', createdAt: serverTimestamp() },
+    [`intakeStatus/test-rules-1/${id('a')}`]: { status: 'new', updatedAt: serverTimestamp(), reply: 'x' },
+    [`intakeForms/${T}/gate`]: { at: serverTimestamp(), from: serverTimestamp(), count: 1, last: id('a') }
+  }));
+  await allow('ログインしていない人の送信', () => post(nobody, id('a'), { item: { dept: '合成の病棟', kind: '端末', due: '2027-01-15' } }));
   const from = (await nobody.get(`intakeForms/${T}/gate/from`)).val();
   await deny('間隔を空けない送信', () => post(nobody, id('b'), { gate: { from, count: 2 } }));
   await new Promise(resolve => setTimeout(resolve, 3200));
@@ -195,6 +203,13 @@ try {
   await allow('閲覧者の受付の読取', () => viewer.get(`${B1}/intake`));
   await deny('閲覧者の対応', () => viewer.update(handle));
   await allow('編集者の対応', () => editor.update(handle));
+  const reply = text => ({ [`${B1}/intake/${id('a')}/reply`]: text, [`intakeStatus/test-rules-1/${id('a')}`]: { status: 'task', updatedAt: serverTimestamp(), reply: text } });
+  await deny('閲覧者の返信', () => viewer.update(reply('合成の返信')));
+  await deny('未ログインの返信', () => nobody.update(reply('合成の返信')));
+  await deny('長すぎる返信', () => editor.update(reply('あ'.repeat(501))));
+  await allow('編集者の返信', () => editor.update(reply('合成の返信')));
+  await deny('編集者による質問の変更', () => editor.set(`intakeForms/${T}/askDept`, true));
+  await allow('管理者による質問の変更', () => admin.update({ [`intakeForms/${T}/askDept`]: true, [`intakeForms/${T}/askDue`]: false, [`intakeForms/${T}/kinds`]: '端末\nその他' }));
   await deny('編集者によるフォームの停止', () => editor.set(`intakeForms/${T}/enabled`, false));
   await allow('管理者によるフォームの停止', () => admin.set(`intakeForms/${T}/enabled`, false));
   await database(PROJECT, `intakeForms/${T}/gate`, 'DELETE');

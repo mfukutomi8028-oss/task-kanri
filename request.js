@@ -65,16 +65,21 @@
   function showForm(form) {
     const field = (name, label, note, node) => el('label', {}, el('span', {}, label, note ? el('small', {}, ` ${note}`) : null), Object.assign(node, { name }));
     const error = el('p', { class: 'error', role: 'alert' }), button = el('button', { type: 'submit' }, '送信する');
+    const kinds = String(form.kinds || '').split('\n').filter(Boolean), today = new Date(), pad = value => String(value).padStart(2, '0');
     const box = el('form', { novalidate: true },
+      kinds.length ? field('kind', '種類', '', el('select', { required: true }, el('option', { value: '' }, '選んでください'), ...kinds.map(kind => el('option', { value: kind }, kind)))) : null,
       field('title', '件名', '80文字まで', el('input', { required: true, maxlength: '80' })),
       field('body', '内容', '3,000文字まで', el('textarea', { required: true, maxlength: '3000' })),
-      field('name', 'お名前（部署名など）', '', el('input', { required: true, maxlength: '40', autocomplete: 'name' })),
-      field('contact', '連絡先', '任意。内線番号やメールアドレスなど', el('input', { maxlength: '100' })), error, button);
+      form.askDept ? field('dept', '所属・部署', '', el('input', { required: true, maxlength: '40', autocomplete: 'organization' })) : null,
+      field('name', form.askDept ? 'お名前' : 'お名前（部署名など）', '', el('input', { required: true, maxlength: '40', autocomplete: 'name' })),
+      field('contact', '連絡先', '任意。内線番号やメールアドレスなど', el('input', { maxlength: '100' })),
+      form.askDue ? field('due', '希望日', '任意。ご希望に添えないこともあります', el('input', { type: 'date', min: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`, max: '2099-12-31' })) : null, error, button);
     box.addEventListener('submit', async event => {
       event.preventDefault();
-      const values = Object.fromEntries([...new FormData(box)].map(([key, value]) => [key, value.trim()]));
-      const missing = [['title', '件名'], ['body', '内容'], ['name', 'お名前']].find(([key]) => !values[key]);
-      if (missing) { error.textContent = `${missing[1]}を入力してください。`; box.elements[missing[0]].focus(); return; }
+      if (box.elements.due?.validity.badInput) { error.textContent = '希望日を正しく入力するか、空にしてください。'; box.elements.due.focus(); return; }
+      const values = Object.fromEntries([...new FormData(box)].map(([key, value]) => [key, value.trim()]).filter(([key, value]) => value || !['kind', 'dept', 'due'].includes(key)));
+      const missing = [['kind', '種類を選んで'], ['title', '件名を入力して'], ['body', '内容を入力して'], ['dept', '所属・部署を入力して'], ['name', 'お名前を入力して']].find(([key]) => box.elements[key] && !values[key]);
+      if (missing) { error.textContent = `${missing[1]}ください。`; box.elements[missing[0]].focus(); return; }
       error.textContent = ''; button.disabled = true; button.textContent = '送信しています…';
       let result;
       try { result = await send(form, values); } catch (failure) { console.warn(failure); result = { error: 'network' }; }
@@ -100,9 +105,10 @@
       try { await navigator.clipboard.writeText(location.href); copy.textContent = 'コピーしました'; }
       catch { window.prompt('次のリンクをコピーしてください。', location.href); }
     } }, '控えのリンクをコピー');
-    show('送信した内容の状況', el('div', { class: 'status' }, el('strong', {}, label), note ? el('p', { style: 'margin:4px 0' }, note) : null,
+    show('送信した内容の状況', el('div', { class: 'status' }, el('strong', {}, label), note && !status.reply ? el('p', { style: 'margin:4px 0' }, note) : null,
       el('span', {}, `更新：${new Date(status.updatedAt).toLocaleString('ja-JP')}`)),
-    el('p', {}, 'このページのリンクを控えておくと、あとから状況を確認できます。送信した内容は、このページには表示されません。'),
+    status.reply ? el('section', { class: 'reply' }, el('h2', {}, '担当者からの返信'), el('p', {}, status.reply)) : null,
+    el('p', {}, 'このページのリンクを控えておくと、あとから状況と返信を確認できます。送信した内容は、このページには表示されません。'),
     el('div', { class: 'actions' }, copy, el('button', { type: 'button', class: 'sub', onclick: () => { history.replaceState(null, '', `${location.pathname}?f=${token}`); void open(); } }, '別の内容を送る')));
   }
 

@@ -4140,6 +4140,15 @@ function checkScheduleReminders() {
   if (changed) setScheduleReminderMap(seen);
 }
 
+// 未対応の依頼は、対応できる人の画面へ、確認するまで残す。音とWindows通知は、届いてすぐのものだけ。
+function syncIntakeReminders() {
+  const { items, canEdit } = intakeStore.snapshot(), now = Date.now();
+  const waiting = canEdit ? items.filter(item => item.status === "new" && now - item.createdAt < 7 * 24 * 60 * 60 * 1000)
+    .map(item => ({ key: `intake:${item.id}`, kind: "intake", id: item.id, title: item.title, note: [item.kind, item.dept, item.name].filter(Boolean).join(" / "), at: item.createdAt })) : [];
+  reminderCenter.sync("intake", waiting);
+  waiting.filter(item => now - item.at < 10 * 60 * 1000).forEach(item => reminderCenter.alertOnce(item));
+}
+
 async function requestScheduleNotificationPermission() {
   if (!("Notification" in window)) {
     toast("このブラウザは通知に対応していません", true);
@@ -9695,7 +9704,7 @@ const intakeStore = createIntakeStore({
   api: { db: session.db, ref, onValue, update, serverTimestamp, query: session.sdk?.database.query,
     orderByChild: session.sdk?.database.orderByChild, limitToLast: session.sdk?.database.limitToLast }, account: Boolean(session.account),
   roomId: ROOM_ID, sharedPath: SHARED_PATH, role: session.role, tasks: () => state.tasks.map(task => ({ id: task.id, completed: isCompletedStatus(task.status) })),
-  currentUser: getCurrentUser, isOnline: () => state.connectionMode === 'remote-online', onChange: notifyPaletteNextSubscribers
+  currentUser: getCurrentUser, isOnline: () => state.connectionMode === 'remote-online', onChange: () => { syncIntakeReminders(); notifyPaletteNextSubscribers(); }
 });
 
 window.WorkBoardPaletteBridge = Object.freeze({
@@ -9754,6 +9763,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         }
         break;
       case 'intake.status':
+      case 'intake.reply':
       case 'intake.delete':
       case 'intake.form.save':
       case 'intake.form.renew':

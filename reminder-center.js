@@ -1,7 +1,9 @@
-// 予定と確認リマインダーの「お知らせ」を、利用者が確認するまで画面に残す。
+// 予定・確認リマインダー・新しい依頼の「お知らせ」を、利用者が確認するまで画面に残す。
 // 何を知らせるかは呼び出し側（app.js・reminders-v152.js）が決め、ここは表示・再通知・Windows通知だけを受け持つ。
 // 保存するのは項目のキーと操作時刻だけで、件名や内容は保存しない。
 
+const KIND_NAMES = Object.freeze({ schedule: '予定', intake: '新しい依頼' });
+const kindName = item => KIND_NAMES[item.kind] || '確認リマインダー';
 export const REMINDER_SNOOZE_MS = 5 * 60 * 1000;
 const RECORD_LIMIT_MS = 30 * 24 * 60 * 60 * 1000;
 const COLLAPSED_COUNT = 3;
@@ -15,7 +17,7 @@ export function reminderTiming(item, now = Date.now()) {
     if (minutes > 0) return { label: `あと${minutes}分で始まります`, tone: 'soon' };
     return { label: '始まっています', tone: 'now' };
   }
-  return { label: '確認の時間です', tone: 'now' };
+  return item.kind === 'intake' ? { label: '対応を待っています', tone: 'soon' } : { label: '確認の時間です', tone: 'now' };
 }
 
 // 確認済み・あとで・期限切れを除いた、いま表示する項目と次に表示が変わる時刻。
@@ -66,7 +68,7 @@ button:disabled{opacity:.6;cursor:default}
 
 export function createReminderCenter({ window: win = globalThis.window, now = () => Date.now() } = {}) {
   const doc = win.document;
-  const sources = new Map();
+  const sources = new Map(), held = new Set();
   let options = { scope: () => '', sound: () => {} };
   let scope = null, records = {}, timer = 0, expanded = false, host = null, root = null, shownSignature = '', announced = new Set();
 
@@ -90,7 +92,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     try { win.localStorage.setItem(storageKey(), JSON.stringify(records)); } catch { /* 保存できない端末でも表示は続ける。 */ }
   }
   const collapsedCount = () => (win.matchMedia?.('(max-width:770px)').matches ? COLLAPSED_COUNT_NARROW : COLLAPSED_COUNT);
-  const allItems = () => [...sources.values()].flat();
+  const allItems = () => [...sources].flatMap(([source, items]) => held.has(source) ? [] : items);
 
   function open(item) {
     // 表示中の画面が自分で開ける場合はその画面に任せる。
@@ -114,7 +116,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
   }
   function alertItem(item) {
     const timing = reminderTiming(item, now());
-    const title = item.kind === 'schedule' ? `予定：${item.title}` : `確認リマインダー：${item.title}`;
+    const title = `${kindName(item)}：${item.title}`;
     systemNotification(title, [timing.label, item.note].filter(Boolean).join('\n'), item.key, () => openAndSettle(item));
     options.sound(title);
   }
@@ -133,7 +135,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     host.hidden = true;
     if ('popover' in host) host.popover = 'manual';
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>${STYLE}</style><section role="region" aria-label="予定とリマインダーのお知らせ"></section><div class="live" role="status" aria-live="assertive"></div>`;
+    root.innerHTML = `<style>${STYLE}</style><section role="region" aria-label="お知らせ"></section><div class="live" role="status" aria-live="assertive"></div>`;
     root.addEventListener('click', onClick);
     // 開閉でモーダルの前後が変わるため、置き場所を決め直す。
     doc.addEventListener('close', () => win.queueMicrotask(render), true);
@@ -164,7 +166,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     const node = element('article'), top = element('div', 'top'), timing = reminderTiming(item, now());
     const when = element('span', 'when', timing.label);
     when.dataset.tone = timing.tone;
-    top.append(element('span', '', item.kind === 'schedule' ? '予定' : '確認リマインダー'), when);
+    top.append(element('span', '', kindName(item)), when);
     node.append(top, element('h2', '', item.title));
     if (item.note) node.append(element('p', '', item.note));
     const actions = element('div', 'actions');
@@ -225,6 +227,8 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     configure(next) { options = { ...options, ...next }; useCurrentScope(); },
     // 1つの出所について、いま知らせるべき項目の全件を渡す。消えた項目は表示からも消える。
     sync(source, items) { useCurrentScope(); sources.set(source, items); render(); },
+    // その一覧を開いている間は、同じ内容を重ねて出さない。離れると、未確認のものがまた出る。
+    hold(source, on) { if (held.has(source) === Boolean(on)) return; if (on) held.add(source); else held.delete(source); render(); },
     alertOnce,
     refreshAppearance: place,
     permission: () => ('Notification' in win ? win.Notification.permission : 'unsupported'),
