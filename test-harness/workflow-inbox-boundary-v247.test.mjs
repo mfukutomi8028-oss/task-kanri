@@ -69,7 +69,7 @@ test('Ver.247 product: inbox UI passes rendered readAt bases for per-item action
 
 test('Ver.247 product: event generator keeps deterministic ids for assign, status, comments, replies and reactions', () => {
   const events = read('inbox-events-v183.js');
-  assert.match(events, /eventId\('assign',id,next\.revision/);
+  assert.match(events, /eventId\('assign',first\.id,first\.revision\)/);
   assert.match(events, /eventId\('status',id,next\.revision/);
   assert.match(events, /eventId\(kind,id,cid,recipient\)/);
   assert.match(events, /eventId\('reaction',taskId,cid,emoji,reactor,nextRevision\)/);

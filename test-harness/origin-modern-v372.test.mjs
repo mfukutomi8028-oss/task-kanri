@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 const source = readFileSync('origin-modern-v372.js','utf8');
 const css = readFileSync('modern-display-v356.css','utf8');
 const app = readFileSync('app.js','utf8');
+const bulkEdit = readFileSync('origin-bulk-edit.js','utf8');
 const manifest = readFileSync('release-manifest.js','utf8');
 test('origin independent Modern reads the canonical data owner', () => {
   assert.match(source,/attachShadow/);
@@ -35,12 +36,11 @@ test('origin belongs to the release manifest', () => {
 });
 
 test('origin bulk completion delegates to a single revision-safe canonical transaction', () => {
-  assert.match(source,/type:'task\.bulk\.complete',items/);
-  assert.match(source,/selectedBulk\.clear\(\);render\(\)/);
+  assert.match(bulkEdit,/type: complete \? 'task\.bulk\.complete' : 'task\.plan'/);
+  assert.match(source,/onSaved\(returnAnchor\)\{\s*selectedBulk\.clear\(\)/);
   assert.doesNotMatch(source,/一括完了は既存のタスク画面から実行してください/);
   assert.match(app,/case 'task\.bulk\.complete'/);
   assert.match(app,/source: 'origin', ids, expectedRevisions,/);
-  assert.match(app,/action: command\.type === 'task\.bulk\.complete' \? 'complete' : command\.action/);
   assert.match(app,/normalizeRevision\(task\.revision\) !== options\.expectedRevisions\[task\.id\]/);
   assert.match(app,/const result = await executeWrite\('bulk'/);
   assert.match(app,/normalizeRevision\(current\.revision\) !== normalizeRevision\(original\.revision\)/);

@@ -39,7 +39,7 @@ for(const width of [320,390,1366]){
   expect(Math.abs(positions.dy)).toBeLessThanOrEqual(2);
   await expect(form.locator('.origin-editor-block')).toHaveCount(4);
   await expect(form.locator('.origin-editor-block').first().locator('[name="title"]')).toBeVisible();
-  await expect(form.locator('.origin-editor-block').first().locator('[name="desc"]')).toBeVisible();
+  await expect(form.locator('.origin-editor-block').first().locator('#originTaskDescription')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
  });
 }
@@ -89,7 +89,7 @@ test('Origin task comment jump focuses the composer before history',async({page}
  expect(history).toBeGreaterThanOrEqual(0);
  expect(composer).toBeLessThan(history);
  await root.locator('[data-action="detail-jump"][data-value="originTaskComments"]').click();
- await expect(comments.locator('textarea[name="text"]')).toBeFocused();
+ await expect(comments.locator('#originCommentText')).toBeFocused();
 });
 test('Origin last task display preference is stored without a manual save button',async({page})=>{
  test.setTimeout(60000);

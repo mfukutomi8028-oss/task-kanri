@@ -103,7 +103,7 @@ test('外から届いた依頼をタスクにし、完了すると送った人�
   await expect(item.locator('.intake-reply')).toContainText('午後にうかがいます。');
   await item.getByRole('button', { name: 'タスクにする' }).click();
   await expect(host.locator('#editForm [name=title]')).toHaveValue('端末が起動しない');
-  await expect(host.locator('#editForm [name=desc]')).toHaveValue(/電源が入りません[\s\S]*内線000/);
+  await expect(host.locator('#originTaskDescription')).toHaveText(/電源が入りません[\s\S]*内線000/);
   await expect(host.locator('#editForm [name=category]')).toHaveValue('PC');
   await expect(host.locator('#editForm [name=requester]')).toHaveValue('合成の病棟');
   await expect(host.locator('#editForm [name=due]')).toHaveValue('2099-01-15');

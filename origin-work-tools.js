@@ -109,7 +109,10 @@
   function create({ mount, esc, icon, notify, refresh, dispatch, getSnapshot, getMemos, newId }) {
     const view = { unit: 'month', offset: 0, assignee: '', dimension: 'byCategory', allRows: false, allCompleted: false, allOverdue: false };
     const panels = {};
-    let source = null, job = null, message = null;
+    let source = null, job = null, message = null, byGrid = false, refreshing = false;
+    const redraw = refresh;
+    refresh = () => { refreshing = true; try { redraw(); } finally { refreshing = false; } };
+    const grid = root.WorkBoardOriginTaskGrid.create({ mount, esc, icon, notify, getSnapshot, refresh: () => refresh() });
 
     const button = (command, label, { value = '', kind = 'secondary-button', disabled = false, glyph = '' } = {}) =>
       `<button type="button" class="${kind}" data-action="work-tool" data-id="${command}" data-value="${esc(value)}"${disabled ? ' disabled' : ''}>${glyph ? icon(glyph, 16) : ''}${esc(label)}</button>`;
@@ -170,7 +173,7 @@ ${all.length > LIST_LIMIT ? button('more', view.allRows ? '一部だけ表示' :
 <select id="workReportAssignee" data-work-change="assignee" aria-label="担当者"><option value="">担当者：全員</option>${people.map(name => `<option value="${esc(name)}"${name === view.assignee ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
 <div class="work-actions">${button('copy', '報告文をコピー', { kind: 'primary-button' })}${button('print', '印刷・PDF')}${button('report-csv', '明細をCSVで保存')}</div></div>
 <dl class="work-figures">
-${figure('完了', `${data.completed.length}<small>件</small>`, comparison(0, previous.completed.length, count, period.current))}
+${figure('完了', `${data.completed.length}<small>件</small>`, `${comparison(0, previous.completed.length, count, period.current)}${data.byReason.length ? `<br>うち ${esc(report.reasonText(data))}` : ''}`)}
 ${figure('新規', `${data.created.length}<small>件</small>`, comparison(0, previous.created.length, count, period.current))}
 ${figure('期限内完了率', report.percent(data.onTimeRate), data.withDeadline ? `${data.onTime}/${data.withDeadline}件・${comparison(0, previous.onTimeRate, report.percent, period.current)}` : '期限のある完了なし')}
 ${figure('完了までの日数（中央値）', report.dayText(data.medianDays), data.medianDays === null ? '計算できる完了なし' : comparison(0, previous.medianDays, report.dayText, period.current))}
@@ -253,29 +256,31 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
     async function runImport() {
       if (job?.running) return;
       if (!job) {
-        const items = currentPlan().tasks.map(({ line, completed, ...task }) => ({ ...task, id: newId() }));
-        if (!items.length) return;
+        const tasks = byGrid ? grid.collect() : currentPlan().tasks.map(({ line, completed, ...task }) => task);
+        if (!tasks?.length) return;
+        const items = tasks.map(task => ({ ...task, id: newId() }));
         const snapshot = getSnapshot();
-        job = { items, done: 0, owner: { ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }, error: '' };
+        job = { items, done: 0, byGrid, owner: { ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }, error: '' };
       }
       job.running = true; job.error = ''; refresh();
       while (job.done < job.items.length) {
         const items = job.items.slice(job.done, job.done + CHUNK);
         let result;
-        try { result = await dispatch({ type: 'task.import', items, ...job.owner }); }
+        try { result = await dispatch({ type: 'task.import', items, source: job.byGrid ? 'grid' : 'file', ...job.owner }); }
         catch { result = { ok: false }; }
         if (!result?.ok) { job.error = ERRORS[result?.error] || '保存できなかったため、中断しました。'; break; }
         job.done += items.length;
         refresh();
       }
       job.running = false;
-      if (!job.error) source = null;
+      if (!job.error) { source = null; if (job.byGrid) grid.clear(); }
       refresh();
       mount.querySelector('#workImportResult')?.focus({ preventScroll: true });
     }
 
+    const verb = () => job?.byGrid ? '登録' : '取り込み';
     async function undoImport() {
-      if (!job || job.running || !root.confirm(`取り込んだ${job.done}件を取り消しますか？\n取り込み後に変更されたタスクは残します。`)) return;
+      if (!job || job.running || !root.confirm(`${verb()}した${job.done}件を取り消しますか？\n${verb()}した後に変更されたタスクは残します。`)) return;
       job.running = true; refresh();
       const ids = job.items.slice(0, job.done).map(item => item.id);
       let removed = 0, kept = 0, failed = '';
@@ -287,7 +292,7 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
         removed += result.removed; kept += result.kept;
       }
       if (failed) { job.running = false; job.error = `${failed} ${removed}件は取り消し済みです。もう一度お試しください。`; }
-      else { job = null; source = null; message = { text: `${removed}件の取り込みを取り消しました。${kept ? `取り込み後に変更された${kept}件は残しました。` : ''}`, tone: '' }; }
+      else { job = null; source = null; message = { text: `${removed}件の${verb()}を取り消しました。${kept ? `その後に変更された${kept}件は残しました。` : ''}`, tone: '' }; }
       refresh();
     }
 
@@ -323,25 +328,27 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
 
     function jobMarkup() {
       const total = job.items.length;
-      if (job.running) return `<div class="work-steps"><p role="status">${job.done} / ${total}件を保存しました。この画面を開いたままお待ちください。</p><progress max="${total}" value="${job.done}" aria-label="取り込みの進み具合"></progress></div>`;
+      if (job.running) return `<div class="work-steps"><p role="status">${job.done} / ${total}件を保存しました。この画面を開いたままお待ちください。</p><progress max="${total}" value="${job.done}" aria-label="${verb()}の進み具合"></progress></div>`;
       const failed = Boolean(job.error);
-      return `<div class="work-steps" id="workImportResult" tabindex="-1">${failed ? notice(`${job.error} ${total}件のうち${job.done}件は保存済みです。`, 'is-error') : notice(`${job.done}件を取り込みました。`)}
-<div class="work-actions">${job.done < total ? button('import', `残り${total - job.done}件を続ける`, { kind: 'primary-button' }) : ''}${job.done ? button('undo', '取り込みを取り消す') : ''}${button('reset', '別のファイルを取り込む')}</div>
+      return `<div class="work-steps" id="workImportResult" tabindex="-1">${failed ? notice(`${job.error} ${total}件のうち${job.done}件は保存済みです。`, 'is-error') : notice(`${job.done}件を${job.byGrid ? '登録しました' : '取り込みました'}。`)}
+<div class="work-actions">${job.done < total ? button('import', `残り${total - job.done}件を続ける`, { kind: 'primary-button' }) : ''}${job.done ? button('undo', `${verb()}を取り消す`) : ''}${button('reset', job.byGrid ? '続けて登録する' : '別のファイルを取り込む')}</div>
 <p class="work-note">取り消しは、この画面を閉じるか読み込み直すまで行えます。</p></div>`;
     }
 
     function transferMarkup() {
       const picker = `<div><label class="work-file"><span class="primary-button">CSVファイルを選ぶ</span><input type="file" id="workImportFile" data-work-change="file" accept=".csv,.tsv,.txt,text/csv" aria-label="取り込むCSVファイルを選ぶ"></label></div>`;
       const importer = !canImport() ? '<p class="work-note">取り込みは、編集の権限がある人だけが使えます。</p>'
-        : `${message ? notice(message.text, message.tone) : ''}${job ? jobMarkup() : source ? previewMarkup() : picker}`;
-      return `<div class="work-tool"><section class="work-steps"><div><h2>タスクの取り込み</h2><p class="work-note">Backlog、Jooto、Trello、Asana、Excelなどで保存したCSVを読み込みます。内容を確認するまで保存されません。</p></div>${importer}</section>
+        : `${message ? notice(message.text, message.tone) : ''}${job ? jobMarkup() : source ? previewMarkup() : `${segment('way', '取り込み方', { file: 'CSVファイル', grid: '表に入力・貼り付け' }, byGrid ? 'grid' : 'file')}${byGrid ? grid.markup() : picker}`}`;
+      return `<div class="work-tool"><section class="work-steps"><div><h2>タスクの取り込み・まとめて登録</h2><p class="work-note">Backlog、Jooto、Trello、Asana、Excelなどで保存したCSVを読み込むか、表に入力してまとめて登録します。</p></div>${importer}</section>
 <section class="work-steps"><div><h2>データの書き出し</h2><p class="work-note">Excelで開けるCSVで保存します。コメント、変更履歴、個人のToDoと付箋は含みません。</p></div>
 <div class="work-exports">${Object.entries(EXPORTS).map(([key, item]) => { const count = item.items().length; return `<div><span>${item.label} <small class="work-note">${count}件</small></span>${button('export', 'CSVで保存', { value: key, disabled: !count })}</div>`; }).join('')}</div></section></div>`;
     }
 
     async function action(element) {
       const { id, value } = element.dataset;
-      if (id === 'unit') Object.assign(view, { unit: value, offset: 0 });
+      if (id.startsWith('grid-')) { grid.action(id, value); return; }
+      if (id === 'way') { byGrid = value === 'grid'; message = null; }
+      else if (id === 'unit') Object.assign(view, { unit: value, offset: 0 });
       else if (id === 'shift') view.offset = Math.min(0, view.offset + Number(value));
       else if (id === 'dimension') Object.assign(view, { dimension: value, allRows: false });
       else if (id === 'more') view[value] = !view[value];
@@ -373,8 +380,11 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       return true;
     }
 
-    return Object.freeze({ reportMarkup, transferMarkup, action, change });
+    // 表の入力中は、ほかの端末の更新で欄を作り直さない。
+    const isHeld = () => !refreshing && byGrid && grid.isEditing();
+    function openGrid() { if (!job?.running) { byGrid = true; source = null; if (!job?.error) job = null; } }
+    return Object.freeze({ reportMarkup, transferMarkup, action, change, afterRender: grid.paint, isHeld, openGrid });
   }
 
-  root.WorkBoardOriginWorkTools = Object.freeze({ css, create });
+  root.WorkBoardOriginWorkTools = Object.freeze({ css: css + root.WorkBoardOriginTaskGrid.css, create });
 })(window);

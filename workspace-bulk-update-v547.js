@@ -169,6 +169,7 @@
     else {
       saved.completedAt = 0;
       saved.completedMemo = '';
+      saved.completedReason = '';
     }
     saved.updatedAt = now;
     saved.updatedBy = currentUser();
@@ -191,6 +192,8 @@
           dueDate: nextDueDate,
           completedAt: 0,
           completedMemo: '',
+          completedReason: '',
+          notice: null,
           knowledgeId: '',
           pinned: false,
           comments: [],

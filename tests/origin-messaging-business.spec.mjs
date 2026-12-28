@@ -116,13 +116,13 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await dialog.getByRole('button',{name:'タスクを作成',exact:true}).click({timeout:2500});
   const form=root.locator('#editForm[data-kind="tasks"]');
   await expect(form.locator('[name=title]')).toHaveValue('Synthetic task from a message');
-  await expect(form.locator('[name=desc]')).toHaveValue(/Review summary/);
-  await form.locator('[name=desc]').fill('Synthetic unsaved business edit');
+  await expect(form.locator('#originTaskDescription')).toHaveText(/Review summary/);
+  await form.locator('#originTaskDescription').fill('Synthetic unsaved business edit');
   for(const method of ['setConnected','setEnabled']){
     await page.evaluate(method=>window.__businessTest[method](false),method);
     await expect(hostHeader).not.toHaveAttribute('hidden','',{timeout:3000});
     await expect(dialog.locator('.origin-message-host-notice')).not.toHaveText('接続済み',{timeout:3000});
-    await expect(form.locator('[name=desc]')).toHaveValue('Synthetic unsaved business edit',{timeout:3000});
+    await expect(form.locator('#originTaskDescription')).toHaveText('Synthetic unsaved business edit',{timeout:3000});
     await page.evaluate(method=>window.__businessTest[method](true),method);
     await expect(hostHeader).toHaveAttribute('hidden','',{timeout:3000});
   }

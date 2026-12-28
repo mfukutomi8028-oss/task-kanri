@@ -879,14 +879,7 @@
         return {ok:false,error:'not-found'};
       if(command.type==='comment.reaction')
         return await toggleReaction(command.id,command.commentId,command.emoji,command.expectedPressed)||{ok:false,error:'unavailable'};
-      if(command.type!=='comment.reply'||!String(command.text||'').trim()||String(command.text).length>6000
-        ||!['作業メモ','業者回答','確認依頼','申し送り'].includes(command.commentType))return {ok:false,error:'invalid-input'};
-      if(!window.firebaseConfig)return window.WorkBoardPaletteBridge.dispatch({type:'task.comment',id:command.id,
-        revision:task.revision,text:command.text,commentType:command.commentType,replyTo:command.commentId,
-        ownerRoom:command.ownerRoom,ownerUser:command.ownerUser});
-      if(!isRemoteOnline())return {ok:false,error:'unavailable'};
-      try{return {ok:true,id:await saveRemoteReply(command.id,command.commentId,command.text,command.commentType)}}
-      catch(error){return {ok:false,error:String(error)}}
+      return {ok:false,error:'unsupported-action'};
     }
   });
 

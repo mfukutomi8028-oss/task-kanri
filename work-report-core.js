@@ -101,6 +101,14 @@
       || b.open - a.open || a.name.localeCompare(b.name, 'ja'));
   }
 
+  function reasonCounts(tasks) {
+    const counts = new Map();
+    for (const task of tasks) if (task.completedReason && task.completedReason !== '対応済み')
+      counts.set(task.completedReason, (counts.get(task.completedReason) || 0) + 1);
+    return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+  }
+  const reasonText = report => report.byReason.map(row => `${row.name} ${row.count}件`).join('、');
+
   function build(allTasks, { unit = 'month', offset = 0, assignee = '', now = Date.now() } = {}) {
     const tasks = assignee ? allTasks.filter(task => task.assignee === assignee) : allTasks;
     const period = periodRange(unit, offset, now);
@@ -118,6 +126,8 @@
       byCategory: breakdown('category', groups),
       byAssignee: breakdown('assignee', groups),
       byRequester: breakdown('requester', groups),
+      // 「対応しない」などで終えた件数。完了の合計には、これまでどおり含める。
+      byReason: reasonCounts(current.completed),
       undatedCompleted: tasks.filter(task => task.completed && !(task.completedAt > 0)).length
     };
   }
@@ -138,6 +148,7 @@
     if (report.assignee) lines.push(`担当：${report.assignee}`);
     lines.push('', '■ 実績',
       `・完了：${report.completed.length}件（${compared} ${previous.completed.length}件）`,
+      ...(report.byReason.length ? [`　うち ${reasonText(report)}`] : []),
       `・新規：${report.created.length}件（${compared} ${previous.created.length}件）`,
       `・期限内完了率：${percent(report.onTimeRate)}${report.withDeadline ? `（${report.onTime}/${report.withDeadline}件）` : ''}`,
       `・完了までの日数：${dayText(report.medianDays)}${report.medianDays === null ? '' : '（中央値）'}`);
@@ -154,5 +165,5 @@
     return lines.join('\n');
   }
 
-  root.WorkBoardReportCore = Object.freeze({ UNITS, periodRange, comparisonRange, deadlineOf, build, toText, percent, dayText });
+  root.WorkBoardReportCore = Object.freeze({ UNITS, periodRange, comparisonRange, deadlineOf, build, reasonText, toText, percent, dayText });
 })(globalThis);
