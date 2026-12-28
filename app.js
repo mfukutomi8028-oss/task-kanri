@@ -10,6 +10,7 @@ import {
   captureRecurringDelete, recurringDeleteTargets, planRecurringDelete,
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
+import './import-links-core.js';
 import './audit-log.js';
 import './trash-core.js';
 import './trash-store.js';
@@ -9360,6 +9361,7 @@ function paletteNextSnapshot() {
       favorite: isTaskStarred(task.id), completed: isCompletedStatus(task.status), completedAt: task.completedAt || 0,
       revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0,
       projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual, fields: { ...task.fields },
+      ...(task.importedAs === task.id ? { importBatch: task.importBatch || '', importKey: task.importKey || '' } : {}),
       number: projectStore.numberOf(task.id), createdBy: task.createdBy, updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
     projects: projectStore.snapshot(),
@@ -9656,7 +9658,7 @@ async function importTasks(command) {
   const stored = ids.map(id => state.tasks.find(task => task.id === id));
   if (stored.every(task => task && task.importedAs === task.id)) return { ok: true, ids, existed: true };
   if (stored.some(Boolean)) return { ok: false, error: 'revision-or-relation-mismatch' };
-  const now = Date.now(), user = getCurrentUser(), tasks = {};
+  const now = Date.now(), user = getCurrentUser(), tasks = {}, starts = {};
   for (const item of items) {
     const checklist = normalizeChecklist(item.checklist);
     const value = {
@@ -9666,10 +9668,15 @@ async function importTasks(command) {
       assignee: String(item.assignee || ''), status: String(item.status || ''), priority: String(item.priority || ''),
       category: String(item.category || ''), dueDate: String(item.dueDate || ''), dueTime: String(item.dueTime || ''), projectId: String(item.projectId || '')
     };
+    const parentId = String(item.parentId || ''), milestoneId = String(item.milestoneId || ''), startDate = String(item.startDate || '');
+    const parent = items.find(entry => entry.id === parentId) || state.tasks.find(task => task.id === parentId);
     const project = value.projectId ? projectStore.find(value.projectId) : null;
     // 取り込みでは、元のファイルに無い必須の項目があっても止めない。次に編集するときに確かめる。
     const extra = window.WorkBoardProjectCore.readFields(project, item.fields || {}, {}, { checkRequired: false });
-    if ((value.projectId && !project) || extra.errors.length) return { ok: false, error: 'invalid-input' };
+    if ((value.projectId && !project) || extra.errors.length || (parentId && (parentId === item.id || (parent?.projectId || '') !== value.projectId || !parent))
+      || (milestoneId && !project?.milestones[milestoneId]) || (startDate && (!window.WorkBoardProjectCore.isDate(startDate) || (value.dueDate && startDate > value.dueDate)))
+      || (item.importBatch && !window.WorkBoardImportLinks.batchTime(item.importBatch))) return { ok: false, error: 'invalid-input' };
+    if (startDate) starts[item.id] = { date: startDate, updatedAt: now, updatedBy: user, revision: 1 };
     const createdAt = Number(item.createdAt), completedAt = Number(item.completedAt);
     if (!isValidTaskInput(value) || !(createdAt > 0 && createdAt <= now) || !(completedAt >= 0 && completedAt <= now))
       return { ok: false, error: 'invalid-input' };
@@ -9680,13 +9687,18 @@ async function importTasks(command) {
       // 完了日が分からない完了タスクは空のままにし、取り込んだ日の実績として数えない。
       completedAt: isCompletedStatus(value.status) ? completedAt : 0,
       // 自分のIDと同じ間だけ「取り込んだもの」を表す。複製すると一致しなくなり、通常の新規タスクとして扱われる。
-      importedAs: item.id
+      importedAs: item.id,
+      parentId, milestoneId, estimate: item.estimate, actual: item.actual,
+      // まとめて取り消すための印と、続きのファイルから親を探すための元の番号。
+      ...(item.importBatch ? { importBatch: item.importBatch } : {}),
+      ...(item.importKey ? { importKey: String(item.importKey).slice(0, window.WorkBoardImportLinks.KEY_LENGTH) } : {})
     });
     task.lastChange = makeTaskChangeInfo(null, task);
     task.history = appendHistory([], command.source === 'grid' ? '表からまとめて登録しました。' : 'ファイルから取り込みました。');
     tasks[item.id] = { ...task, revision: 1 };
   }
-  const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])));
+  const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])), Object.fromEntries(Object.entries(starts).map(([id, value]) => [`${SHARED_PATH}/taskStarts/${id}`, value])));
+  if (result.ok && Object.keys(starts).length) window.WorkBoardOriginStartBridge?.storeLocal?.(starts);
   return result.ok ? { ok: true, ids } : result;
 }
 
@@ -9697,14 +9709,19 @@ async function undoTaskImport(command) {
   if (!ids.length || ids.length > TASK_IMPORT_CHUNK) return { ok: false, error: 'invalid-input' };
   const linked = new Set(state.schedules.map(item => item.relatedTaskId).filter(Boolean));
   const present = ids.filter(id => state.tasks.some(task => task.id === id));
-  const removable = present.filter(id => {
+  let removable = present.filter(id => {
     const task = state.tasks.find(item => item.id === id);
     return task.importedAs === id && normalizeRevision(task.revision) === 1 && !linked.has(id);
   });
+  // 残すタスクの親は、一緒に残す。
+  for (let before = -1; before !== removable.length;) {
+    before = removable.length;
+    removable = removable.filter(id => !state.tasks.some(task => task.parentId === id && !removable.includes(task.id)));
+  }
   const kept = present.length - removable.length;
   if (!removable.length) return { ok: true, removed: 0, kept };
   const result = await commitTaskSet('task-import-undo', Object.fromEntries(removable.map(id => [id, null])),
-    Object.fromEntries(removable.map(id => [id, 1])));
+    Object.fromEntries(removable.map(id => [id, 1])), Object.fromEntries(removable.map(id => [`${SHARED_PATH}/taskStarts/${id}`, null])));
   return result.ok ? { ok: true, removed: removable.length, kept } : result;
 }
 

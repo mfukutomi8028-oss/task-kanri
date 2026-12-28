@@ -2,12 +2,13 @@
 // 計算は work-report-core.js と task-csv-core.js、保存は app.js の task.import が受け持つ。
 (function installOriginWorkTools(root) {
   'use strict';
-  const report = root.WorkBoardReportCore, workLogs = root.WorkBoardTaskWorkLogs, csv = root.WorkBoardTaskCsv, core = root.WorkBoardProjectCore;
+  const report = root.WorkBoardReportCore, workLogs = root.WorkBoardTaskWorkLogs, csv = root.WorkBoardTaskCsv, links = root.WorkBoardImportLinks, core = root.WorkBoardProjectCore;
   if (!report || !csv || root.WorkBoardOriginWorkTools) return;
 
   const CHUNK = 100, LIST_LIMIT = 10, PREVIEW_ROWS = 5;
   const DIMENSIONS = Object.freeze({ byCategory: '分類', byAssignee: '担当者', byRequester: '依頼元' });
   const VALUE_FIELDS = Object.freeze({ status: '状態', assignee: '担当者', category: '分類', priority: '優先度' });
+  const MAPS_KEY = 'work-board-import-maps:', NEW = 'new';
   const ERRORS = Object.freeze({
     'permission-denied': '編集する権限がないため、取り込めませんでした。',
     'network-or-read-failure': '通信を確認できないため、中断しました。',
@@ -94,6 +95,11 @@
 .work-mapping label,.work-values label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--ink-soft)}
 .work-mapping select{width:100%}
 .work-target{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;color:var(--ink-soft)}
+.work-target input{flex:1 1 220px;min-height:44px;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit}
+.work-spare{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:0 16px;padding:4px 0}
+.work-spare small{color:var(--muted)}
+.work-batches{display:grid;margin:0;padding:0;list-style:none}
+.work-batches li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
 .work-values{display:grid;gap:8px;max-width:680px;padding:8px 0 4px}
 .work-value{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:12px;font-size:13px}
 .work-value span{overflow-wrap:anywhere}
@@ -277,15 +283,47 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
     const canImport = () => root.WorkBoardSession?.current?.()?.canEdit !== false;
     // 取り込み先のプロジェクト。途中でアーカイブや削除をされたときは、プロジェクトなしとして扱う。
     const importProjects = () => (getSnapshot().projects || []).filter(project => !project.archived);
-    const target = () => importProjects().find(project => project.id === source.projectId);
+    // 取り込み先。これから作るプロジェクトと、これから足す項目も、保存する前の形で組み立てる。
+    // 項目のIDは列ごとに決めておき、読み直しても変えない。
+    const addedFields = () => spare().filter(column => source.columns[column.at] ?? source.projectId === NEW);
+    const fieldId = column => `field-${source.seed}-${column.at}`;
+    function spare() {
+      const order = csv.dayMonthOrder(source.rows.slice(1).flat()), base = importProjects().find(project => project.id === source.projectId);
+      const names = new Set(core.fieldList(base).map(field => core.same(field.name)));
+      return links.spareColumns(source.rows, source.mapping, value => csv.parseMoment(value, order)).filter(column => !names.has(core.same(column.name)));
+    }
+    function target() {
+      const existing = importProjects().find(project => project.id === source.projectId);
+      if (!existing && source.projectId !== NEW) return undefined;
+      const snapshot = getSnapshot(), column = source.mapping.status, before = Object.keys(existing?.fields || {}).length;
+      const fields = Object.fromEntries(addedFields().map((item, at) => [fieldId(item), { name: item.name, type: item.type, options: item.options, required: false, order: before + at }]));
+      const statuses = existing ? existing.statuses : links.statusesFor(column >= 0 ? source.rows.slice(1).map(row => String(row[column] ?? '').trim()) : [], value => csv.matchStatus(value, { statuses: snapshot.commonStatuses || snapshot.statuses }));
+      return { ...(existing || core.normalizeProject({ id: NEW, name: source.newName, statuses })), fields: { ...existing?.fields, ...fields } };
+    }
     const targetFields = () => core.fieldList(target());
-    const targetStatuses = () => core.taskStatuses(getSnapshot(), target()?.id || '');
+    const targetStatuses = () => { const project = target(); return project && core.statusNames(project) || core.taskStatuses(getSnapshot(), ''); };
+    const withAdded = () => ({ ...source.mapping, ...Object.fromEntries(source.projectId ? addedFields().map(item => [`field:${fieldId(item)}`, item.at]) : []) });
     function currentPlan() {
       const snapshot = getSnapshot();
       return csv.plan({
-        ...source, fields: targetFields(), existing: snapshot.tasks,
+        ...source, mapping: withAdded(), project: target() || null, fields: targetFields(), existing: snapshot.tasks,
         board: { statuses: targetStatuses(), categories: snapshot.categories, assignees: snapshot.assignees, currentUser: snapshot.currentUser }
       });
+    }
+
+    // 対応付けの控え。担当者の名前などを含むため、この端末のこのボードにだけ置く。
+    const mapsKey = () => MAPS_KEY + getSnapshot().roomId;
+    const readMaps = () => { try { return JSON.parse(root.localStorage.getItem(mapsKey()) || '[]'); } catch { return []; } };
+    function rememberMap() {
+      const known = new Set(importProjects().find(project => project.id === source.projectId) ? core.fieldList(target()).map(field => `field:${field.id}`) : []);
+      const mapping = Object.fromEntries(Object.entries(source.mapping).filter(([key]) => !key.startsWith('field:') || known.has(key)));
+      try { root.localStorage.setItem(mapsKey(), JSON.stringify(links.keepMap(readMaps(), source.rows[0], { mapping, choices: source.choices, columns: source.columns, projectId: source.projectId === NEW ? '' : source.projectId }, Date.now()))); }
+      catch { /* 残せない端末では、毎回選ぶ */ }
+    }
+    // 新しいプロジェクトの名前の案。ファイルの中で1つだけのプロジェクト名か、ファイル名。
+    function nameFor(rows, fileName) {
+      const at = rows[0].findIndex(header => /^(プロジェクト名?|project)$/i.test(String(header).trim())), names = at < 0 ? [] : [...new Set(rows.slice(1).map(row => String(row[at] ?? '').trim()).filter(Boolean))];
+      return (names.length === 1 ? names[0] : fileName.replace(/\.[^.]+$/, '')).slice(0, core.LIMITS.name);
     }
 
     async function readFile(file) {
@@ -296,7 +334,11 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
         const rows = csv.parse(csv.decode(await file.arrayBuffer()));
         if (rows.length < 2) throw new Error('empty');
         if (rows.length - 1 > csv.LIMITS.rows) throw new Error('too-many');
-        source = { name: file.name, rows, mapping: csv.guessMapping(rows[0]), choices: {}, projectId: '', includeCompleted: true, skipDuplicates: true };
+        source = { name: file.name, rows, mapping: csv.guessMapping(rows[0]), choices: {}, projectId: '', includeCompleted: true, skipDuplicates: true,
+          columns: {}, seed: newId().replace(/[^A-Za-z0-9]/g, '').slice(-10), newName: nameFor(rows, file.name) };
+        const kept = links.findMap(readMaps(), rows[0]);
+        if (kept) Object.assign(source, { mapping: { ...source.mapping, ...kept.mapping }, choices: kept.choices || {}, columns: kept.columns || {}, remembered: true,
+          projectId: importProjects().some(project => project.id === kept.projectId) ? kept.projectId : '' });
       } catch (error) {
         const reasons = {
           'too-large': 'ファイルが5MBを超えています。分けて保存し直してください。',
@@ -309,17 +351,50 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       refresh();
     }
 
+    // 取り込み先に足すもの（プロジェクト、項目、マイルストーン）。タスクより先に、1回で保存する。
+    function setupFor(project, plan) {
+      const existing = project.id !== NEW, milestones = new Map(core.milestoneList(project).map(item => [core.same(item.name), item.id])), made = {};
+      for (const name of plan.newMilestones) { const id = newId(); made[id] = { name, startDate: '', dueDate: '', done: false }; milestones.set(core.same(name), id); }
+      if (Object.keys(project.milestones).length + plan.newMilestones.length > core.LIMITS.milestones) return { error: `マイルストーンは1つのプロジェクトに${core.LIMITS.milestones}個までです。「列の対応」でマイルストーンを「取り込まない」にするか、ファイルを分けてください。` };
+      if (core.fieldList(project).length > core.LIMITS.fields) return { error: `項目は1つのプロジェクトに${core.LIMITS.fields}個までです。「項目として残す列」を減らしてください。` };
+      const values = { ...(plan.newMilestones.length ? { milestones: { ...project.milestones, ...made } } : {}), ...(addedFields().length ? { fields: project.fields } : {}) };
+      if (existing) return { milestones, command: Object.keys(values).length ? { type: 'project.save', id: project.id, revision: project.revision, values } : null };
+      return { milestones, command: { type: 'project.save', values: { name: source.newName.trim(), description: '', color: core.COLORS[importProjects().length % core.COLORS.length], links: [], milestones: {}, statuses: project.statuses, ...values } } };
+    }
+    async function prepareProject() {
+      let result;
+      try { result = await dispatch({ ...job.setup, ...job.owner }); } catch { result = { ok: false }; }
+      if (!result?.ok) { job.error = ERRORS[result?.error] || '取り込み先のプロジェクトを保存できなかったため、中断しました。'; return; }
+      // 保存したプロジェクトが、この画面にも届くまで待つ。届く前にタスクを送ると、確かめられずに断られる。
+      const wanted = [...Object.keys(job.setup.values.milestones || {}), ...Object.keys(job.setup.values.fields || {})];
+      for (let turn = 0; turn < 50; turn += 1) {
+        const project = getSnapshot().projects.find(item => item.id === result.id);
+        if (project && wanted.every(id => project.milestones[id] || project.fields[id])) break;
+        await new Promise(done => root.setTimeout(done, 100));
+      }
+      job.items = job.items.map(item => ({ ...item, projectId: result.id }));
+      job.setup = null;
+    }
+
     async function runImport() {
       if (job?.running) return;
       if (!job) {
-        const tasks = byGrid ? grid.collect() : currentPlan().tasks.map(({ line, completed, ...task }) => ({ ...task, projectId: target()?.id || '' }));
+        const plan = byGrid ? null : currentPlan(), tasks = byGrid ? grid.collect() : plan.tasks;
         if (!tasks?.length) return;
-        const items = tasks.map(task => ({ ...task, id: newId() }));
-        const snapshot = getSnapshot();
-        job = { items, done: 0, byGrid, owner: { ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }, error: '' };
+        if (!byGrid && source.projectId === NEW && !source.newName.trim()) { message = { text: '新しいプロジェクトの名前を入力してください。', tone: 'is-error' }; return refresh(); }
+        const snapshot = getSnapshot(), importBatch = links.batchId(Date.now(), Math.random().toString(36).slice(2, 10).padEnd(4, '0'));
+        const project = byGrid ? null : target(), added = project && setupFor(project, plan);
+        if (added?.error) { message = { text: added.error, tone: 'is-error' }; return refresh(); }
+        // 親が先に保存されるよう、上の段から順に送る。
+        const ordered = byGrid ? tasks : plan.tasks.slice().sort((a, b) => a.depth - b.depth), ids = new Map(ordered.map(task => [task.line, newId()]));
+        const items = ordered.map(({ line, completed, parentLine, depth, milestoneName, ...task }) => ({ ...task, id: byGrid ? newId() : ids.get(line), importBatch,
+          ...(byGrid ? {} : { parentId: ids.get(parentLine) || task.parentId || '', milestoneId: added?.milestones.get(core.same(milestoneName)) || '', projectId: project?.id || '' }) }));
+        if (!byGrid) rememberMap();
+        job = { items, setup: added?.command || null, done: 0, byGrid, owner: { ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }, error: '' };
       }
       job.running = true; job.error = ''; refresh();
-      while (job.done < job.items.length) {
+      if (job.setup) await prepareProject();
+      while (!job.error && job.done < job.items.length) {
         const items = job.items.slice(job.done, job.done + CHUNK);
         let result;
         try { result = await dispatch({ type: 'task.import', items, source: job.byGrid ? 'grid' : 'file', ...job.owner }); }
@@ -338,7 +413,8 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
     async function undoImport() {
       if (!job || job.running || !root.confirm(`${verb()}した${job.done}件を取り消しますか？\n${verb()}した後に変更されたタスクは残します。`)) return;
       job.running = true; refresh();
-      const ids = job.items.slice(0, job.done).map(item => item.id);
+      // 子から先に取り消す。親を先に消すと、子のつながりが宙に浮く。
+      const ids = job.items.slice(0, job.done).map(item => item.id).reverse();
       let removed = 0, kept = 0, failed = '';
       for (let index = 0; index < ids.length; index += CHUNK) {
         let result;
@@ -352,9 +428,42 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       refresh();
     }
 
+    // 前の取り込みを、後からまとめて取り消す。
+    async function undoBatch(id) {
+      const batch = links.batches(getSnapshot().tasks).find(item => item.id === id), snapshot = getSnapshot();
+      if (!batch || job) return;
+      job = { items: batch.ids.slice().reverse().map(taskId => ({ id: taskId })), done: batch.count, byGrid: false, owner: { ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }, error: '' };
+      const mine = job;
+      await undoImport();
+      if (job === mine && !mine.error) { job = null; refresh(); }
+    }
+    function batchesMarkup() {
+      const list = links.batches(getSnapshot().tasks), projects = getSnapshot().projects || [], pad = value => String(value).padStart(2, '0');
+      if (!list.length) return '';
+      return panel('import-batches', `これまでの取り込み（${list.length}回）`, `<p class="work-note">まとめて取り消せます。取り込んだ後に変更されたタスクと、その親は残します。</p><ul class="work-batches">${list.slice(0, 10).map(item => {
+        const at = new Date(item.at), time = `${at.getFullYear()}/${at.getMonth() + 1}/${at.getDate()} ${at.getHours()}:${pad(at.getMinutes())}`, place = item.projectIds.map(id => projects.find(project => project.id === id)?.name).filter(Boolean).join('、');
+        return `<li><span><strong>${time}</strong>　${item.count}件${place ? `・${esc(place)}` : ''}・${esc(item.by)}</span><button type="button" class="secondary-button" data-action="work-tool" data-id="undo-batch" data-value="${esc(item.id)}" aria-label="${time}の取り込み${item.count}件を取り消す">取り消す</button></li>`;
+      }).join('')}</ul>`);
+    }
+
+    function columnsMarkup() {
+      const list = spare();
+      if (!source.projectId || !list.length) return '';
+      const count = addedFields().length;
+      return panel('import-columns', `項目として残す列（${count}／${list.length}列）`, `<p class="work-note">当てはまる先の無い列です。選んだ列は、プロジェクトの項目として足します。</p><div class="work-spare">${list.map(item => `<label class="work-check"><input type="checkbox" id="workColumn-${item.at}" data-work-change="column" data-column="${item.at}"${source.columns[item.at] ?? source.projectId === NEW ? ' checked' : ''}><span>${esc(item.name)} <small>${core.FIELD_TYPES[item.type]}</small></span></label>`).join('')}</div>`, source.projectId === NEW);
+    }
+    function linksNotice(plan) {
+      const project = target(), parts = [];
+      if (plan.linked) parts.push(`親子のつながり ${plan.linked}件`);
+      if (plan.milestones.length) parts.push(`マイルストーン ${plan.milestones.length}個${plan.newMilestones.length ? `（新しく作る ${plan.newMilestones.length}個）` : ''}`);
+      if (project?.id === NEW && project.statuses.length) parts.push(`状態 ${project.statuses.map(item => item.name).join('・')}`);
+      if (project && addedFields().length) parts.push(`足す項目 ${addedFields().length}個`);
+      return parts.length ? notice(`つなげて取り込むもの：${parts.join('、')}`) : '';
+    }
+
     function mappingMarkup() {
       const headers = source.rows[0];
-      return `<div class="work-mapping">${[...csv.FIELDS, ...targetFields().map(field => ({ key: `field:${field.id}`, label: esc(field.name) }))].map(field => `<label>${field.label}${field.key === 'title' ? '（必須）' : ''}<select id="workMap-${field.key}" data-work-change="mapping" data-field="${field.key}"><option value="-1">取り込まない</option>${headers.map((header, index) => `<option value="${index}"${source.mapping[field.key] === index ? ' selected' : ''}>${esc(header || `${index + 1}列目`)}</option>`).join('')}</select></label>`).join('')}</div>`;
+      return `<div class="work-mapping">${[...csv.FIELDS, ...core.fieldList(importProjects().find(project => project.id === source.projectId)).map(field => ({ key: `field:${field.id}`, label: esc(field.name) }))].map(field => `<label>${field.label}${field.key === 'title' ? '（必須）' : ''}<select id="workMap-${field.key}" data-work-change="mapping" data-field="${field.key}"><option value="-1">取り込まない</option>${headers.map((header, index) => `<option value="${index}"${source.mapping[field.key] === index ? ' selected' : ''}>${esc(header || `${index + 1}列目`)}</option>`).join('')}</select></label>`).join('')}</div>`;
     }
     function valuesMarkup(plan) {
       const snapshot = getSnapshot();
@@ -366,19 +475,22 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
     }
 
     function previewMarkup() {
-      const plan = currentPlan(), mapped = [...csv.FIELDS.map(field => field.key), ...targetFields().map(field => `field:${field.id}`)].filter(key => source.mapping[key] >= 0).length;
+      const plan = currentPlan(), mapped = Object.values(withAdded()).filter(at => at >= 0).length;
       const warnings = [];
       if (plan.unreadableDates) warnings.push(`読み取れない日付が${plan.unreadableDates}か所あります。空欄にし、元の値を説明へ残します。`);
       if (plan.unreadableFields) warnings.push(`追加の項目に合わない値が${plan.unreadableFields}か所あります。空欄にし、元の値を説明へ残します。`);
+      if (plan.lostParents) warnings.push(`親をそのままつなげないタスクが${plan.lostParents}件あります。親がファイルに無いか、3段を超えています。元の親は説明へ残します。`);
+      if (!source.projectId && source.mapping.milestone >= 0) warnings.push('マイルストーンと元の項目をつなげるには、取り込む先のプロジェクトを選んでください。');
       if (plan.shortened) warnings.push(`${csv.LIMITS.title}文字を超える件名が${plan.shortened}件あります。全文を説明へ残します。`);
       return `<div class="work-steps"><div class="work-bar"><strong>${esc(source.name)}</strong><span class="work-note">${source.rows.length - 1}行</span>${button('reset', '別のファイルを選ぶ')}</div>
-${importProjects().length ? `<label class="work-target">取り込む先のプロジェクト<select id="workImportProject" data-work-change="project"><option value="">プロジェクトなし</option>${importProjects().map(project => `<option value="${esc(project.id)}"${source.projectId === project.id ? ' selected' : ''}>${esc(project.name)}</option>`).join('')}</select></label>` : ''}
+${source.remembered ? `<div class="work-bar"><span class="work-note">前回と同じ形のファイルなので、前回の対応付けを使っています。</span>${button('map-reset', '初めの状態に戻す')}</div>` : ''}
+<label class="work-target">取り込む先のプロジェクト<select id="workImportProject" data-work-change="project"><option value="">プロジェクトなし</option><option value="new"${source.projectId === NEW ? ' selected' : ''}>＋ 新しいプロジェクトを作る</option>${importProjects().map(project => `<option value="${esc(project.id)}"${source.projectId === project.id ? ' selected' : ''}>${esc(project.name)}</option>`).join('')}</select></label>${source.projectId === NEW ? `<label class="work-target">新しいプロジェクトの名前<input type="text" id="workImportName" data-work-change="newName" maxlength="${core.LIMITS.name}" value="${esc(source.newName)}"></label>` : ''}
 ${plan.error ? notice('件名にあたる列が分かりませんでした。下の「列の対応」で選んでください。', 'is-error') : ''}
 ${panel('import-mapping', `列の対応（${mapped}列を使用）`, mappingMarkup(), Boolean(plan.error))}
-${plan.error ? '' : `${valuesMarkup(plan)}
+${plan.error ? '' : `${columnsMarkup()}${valuesMarkup(plan)}
 <div><label class="work-check"><input type="checkbox" id="workIncludeCompleted" data-work-change="includeCompleted"${source.includeCompleted ? ' checked' : ''}>完了済みのタスクも取り込む</label>
 <label class="work-check"><input type="checkbox" id="workSkipDuplicates" data-work-change="skipDuplicates"${source.skipDuplicates ? ' checked' : ''}>同じ件名と期限のタスクがある行は飛ばす</label></div>
-${warnings.map(text => notice(text, 'is-warn')).join('')}
+${linksNotice(plan)}${warnings.map(text => notice(text, 'is-warn')).join('')}
 ${plan.tasks.length ? `<section><h3>取り込む内容の先頭${Math.min(PREVIEW_ROWS, plan.tasks.length)}件</h3><div class="work-scroll"><table class="work-table"><thead><tr><th scope="col">件名</th><th scope="col">状態</th><th scope="col">担当者</th><th scope="col">分類</th><th scope="col">期限</th></tr></thead><tbody>${plan.tasks.slice(0, PREVIEW_ROWS).map(task => `<tr><th scope="row">${esc(task.title)}</th><td class="fixed">${esc(task.status)}</td><td>${esc(task.assignee)}</td><td>${esc(task.category)}</td><td class="fixed">${task.dueDate || 'なし'}</td></tr>`).join('')}</tbody></table></div></section>` : notice('取り込めるタスクがありません。', 'is-warn')}
 ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.length}件）`, `<div class="work-scroll"><table class="work-table"><thead><tr><th scope="col">行</th><th scope="col">件名</th><th scope="col">理由</th></tr></thead><tbody>${plan.skipped.map(item => `<tr><td>${item.line}</td><th scope="row">${esc(item.title)}</th><td>${esc(item.reason)}</td></tr>`).join('')}</tbody></table></div>`) : ''}
 <div class="work-actions">${button('import', `${plan.tasks.length}件を取り込む`, { kind: 'primary-button', disabled: !plan.tasks.length })}</div>`}</div>`;
@@ -390,13 +502,13 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       const failed = Boolean(job.error);
       return `<div class="work-steps" id="workImportResult" tabindex="-1">${failed ? notice(`${job.error} ${total}件のうち${job.done}件は保存済みです。`, 'is-error') : notice(`${job.done}件を${job.byGrid ? '登録しました' : '取り込みました'}。`)}
 <div class="work-actions">${job.done < total ? button('import', `残り${total - job.done}件を続ける`, { kind: 'primary-button' }) : ''}${job.done ? button('undo', `${verb()}を取り消す`) : ''}${button('reset', job.byGrid ? '続けて登録する' : '別のファイルを取り込む')}</div>
-<p class="work-note">取り消しは、この画面を閉じるか読み込み直すまで行えます。</p></div>`;
+<p class="work-note">取り消しは、後からでも「これまでの取り込み」から行えます。</p></div>`;
     }
 
     function transferMarkup() {
       const picker = `<div><label class="work-file"><span class="primary-button">CSVファイルを選ぶ</span><input type="file" id="workImportFile" data-work-change="file" accept=".csv,.tsv,.txt,text/csv" aria-label="取り込むCSVファイルを選ぶ"></label></div>`;
       const importer = !canImport() ? '<p class="work-note">取り込みは、編集の権限がある人だけが使えます。</p>'
-        : `${message ? notice(message.text, message.tone) : ''}${job ? jobMarkup() : source ? previewMarkup() : `${segment('way', '取り込み方', { file: 'CSVファイル', grid: '表に入力・貼り付け' }, byGrid ? 'grid' : 'file')}${byGrid ? grid.markup() : picker}`}`;
+        : `${message ? notice(message.text, message.tone) : ''}${job ? jobMarkup() : source ? previewMarkup() : `${segment('way', '取り込み方', { file: 'CSVファイル', grid: '表に入力・貼り付け' }, byGrid ? 'grid' : 'file')}${byGrid ? grid.markup() : `${picker}${batchesMarkup()}`}`}`;
       return `<div class="work-tool"><section class="work-steps"><div><h2>タスクの取り込み・まとめて登録</h2><p class="work-note">Backlog、Jooto、Trello、Asana、Excelなどで保存したCSVを読み込むか、表に入力してまとめて登録します。</p></div>${importer}</section>
 <section class="work-steps"><div><h2>データの書き出し</h2><p class="work-note">Excelで開けるCSVで保存します。コメント、変更履歴、個人のToDoと付箋は含みません。</p></div>
 <div class="work-exports">${Object.entries(EXPORTS).map(([key, item]) => { const count = item.items().length; return `<div><span>${item.label} <small class="work-note">${count}件</small></span>${button('export', 'CSVで保存', { value: key, disabled: !count })}</div>`; }).join('')}</div></section></div>`;
@@ -422,6 +534,8 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       else if (id === 'export') { const item = EXPORTS[value]; download(item.label, item.write(item.items())); return; }
       else if (id === 'import') { await runImport(); return; }
       else if (id === 'undo') { await undoImport(); return; }
+      else if (id === 'undo-batch') { await undoBatch(value); return; }
+      else if (id === 'map-reset') { Object.assign(source, { mapping: csv.guessMapping(source.rows[0], []), choices: {}, columns: {}, projectId: '', remembered: false }); }
       else if (id === 'reset') { source = null; job = null; message = null; }
       refresh();
     }
@@ -434,7 +548,9 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       if (kind === 'assignee') view.assignee = element.value;
       else if (kind === 'mapping') { source.mapping = { ...source.mapping, [element.dataset.field]: Number(element.value) }; source.choices = {}; }
       // 項目は取り込み先ごとに違うため、列の対応と値の割り当てを決め直す。
-      else if (kind === 'project') { source.projectId = element.value; source.mapping = csv.guessMapping(source.rows[0], targetFields()); source.choices = {}; }
+      else if (kind === 'project') { source.projectId = element.value; source.mapping = { ...csv.guessMapping(source.rows[0], core.fieldList(importProjects().find(project => project.id === element.value))) }; source.choices = {}; source.columns = {}; }
+      else if (kind === 'column') source.columns = { ...source.columns, [element.dataset.column]: element.checked };
+      else if (kind === 'newName') { source.newName = element.value; if (message) message = null; }
       else if (kind === 'value') source.choices = { ...source.choices, [element.dataset.field]: { ...source.choices[element.dataset.field], [element.dataset.source]: element.value } };
       else source[kind] = element.checked;
       refresh();

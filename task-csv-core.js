@@ -2,6 +2,7 @@
 (function installTaskCsvCore(root) {
   'use strict';
 
+  const core = root.WorkBoardProjectCore, links = root.WorkBoardImportLinks;
   const LIMITS = Object.freeze({ bytes: 5 * 1024 * 1024, rows: 1000, title: 80, requester: 40, tags: 80, body: 6000 });
   const PRIORITIES = Object.freeze(['緊急', '高', '中', '低']);
 
@@ -23,7 +24,12 @@
     { key: 'checkItem', label: 'チェック項目（1行に1つ）', names: ['アイテム名'] },
     { key: 'checkDone', label: 'チェック項目の完了', names: ['アイテム完了フラグ'] },
     { key: 'createdAt', label: '作成日', names: ['作成日', '作成日時', '登録日', '登録日時', 'created at', 'created date', 'created'] },
-    { key: 'completedAt', label: '完了日', names: ['完了日', '完了日時', '実績完了日', 'completed at', 'completed date', 'completed on'] }
+    { key: 'completedAt', label: '完了日', names: ['完了日', '完了日時', '実績完了日', 'completed at', 'completed date', 'completed on'] },
+    { key: 'key', label: '元の番号（親を探すため）', names: ['キー', '課題キー', 'タスクid', 'issue key', 'key', 'task id', 'card id', 'id'] },
+    { key: 'parent', label: '親のタスク（番号か件名）', names: ['親課題キー', '親課題', '親タスク', '親', 'parent issue key', 'parent key', 'parent task', 'parent issue', 'parent'] },
+    { key: 'milestone', label: 'マイルストーン', names: ['マイルストーン', 'マイルストーン名', 'milestone', 'milestones'] },
+    { key: 'estimate', label: '予定時間', names: ['予定時間', '見積時間', '見積もり時間', 'estimated hours', 'estimated time', 'estimate'] },
+    { key: 'actual', label: '実績時間', names: ['実績時間', '作業時間', 'actual hours', 'actual time', 'actual'] }
   ]);
 
   const STATUS_WORDS = Object.freeze([
@@ -97,7 +103,7 @@
     : field.type === 'check' ? 'はい' : Array.isArray(value) ? value.join('、') : String(value);
   // プロジェクトに足した項目は、同じ名前を1つの列にまとめる。決まった見出しと同じ名前には印を付ける。
   function exportTasks(tasks, projects = []) {
-    const core = root.WorkBoardProjectCore, byId = new Map((projects || []).map(project => [project.id, project]));
+    const byId = new Map((projects || []).map(project => [project.id, project]));
     const used = [...new Set(tasks.map(task => task.projectId).filter(id => byId.has(id)))].map(id => byId.get(id));
     const lists = new Map(used.map(project => [project.id, core.fieldList(project)])), names = [...new Set([...lists.values()].flat().map(field => field.name))];
     const base = ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日', '完了の理由'];
@@ -262,7 +268,6 @@
 
   // 取り込む文字を、項目の種類に合う形へ直す。合わないときは error を返し、元の値は説明へ残す。
   function readField(field, raw, order) {
-    const core = root.WorkBoardProjectCore;
     if (field.type === 'check') return { value: truthy(raw) || fold(raw) === 'はい' || undefined };
     if (field.type === 'date') { const moment = parseMoment(raw, order); return moment ? { value: moment.date } : { error: true }; }
     if (field.type === 'multi') {
@@ -273,14 +278,16 @@
     return core.fieldValue(field, raw);
   }
 
-  function plan({ rows, mapping, fields = [], board, existing = [], choices = {}, includeCompleted = true, skipDuplicates = true, now = Date.now() }) {
+  // project は取り込み先（これから作るものも含む）。親子とマイルストーンは、行をすべて読んだ後でつなぐ。
+  function plan({ rows, mapping, fields = [], project = null, board, existing = [], choices = {}, includeCompleted = true, skipDuplicates = true, now = Date.now() }) {
     if (!(mapping.title >= 0)) return { error: 'title-required', tasks: [], skipped: [], values: {} };
     const records = toRecords(rows, mapping);
     const values = collectValues(records, mapping, board, choices);
     const lookup = Object.fromEntries(Object.entries(values).map(([field, list]) => [field, new Map(list.map(item => [item.value, item]))]));
-    const order = dayMonthOrder(records.flatMap(record => ['dueDate', 'createdAt', 'completedAt', ...fields.filter(field => field.type === 'date').map(field => `field:${field.id}`)].map(record.cell)));
+    const order = dayMonthOrder(records.flatMap(record => ['dueDate', 'startDate', 'createdAt', 'completedAt', ...fields.filter(field => field.type === 'date').map(field => `field:${field.id}`)].map(record.cell)));
     const known = new Set(existing.map(task => duplicateKey(task.title, task.dueDate)));
-    const tasks = [], skipped = [];
+    const knownKeys = new Set(existing.filter(task => task.importKey && (task.projectId || '') === (project?.id || '')).map(task => fold(task.importKey)));
+    const drafts = [], tasks = [], skipped = [];
     let unreadableDates = 0, unreadableFields = 0, shortened = 0;
 
     for (const record of records) {
@@ -306,6 +313,8 @@
       const title = fullTitle.length > LIMITS.title ? `${fullTitle.slice(0, LIMITS.title - 1)}…` : fullTitle;
       const key = duplicateKey(title, dueDate);
       if (skipDuplicates && known.has(key)) { skip('同じ件名と期限のタスクがあります'); continue; }
+      const sourceKey = cell('key').slice(0, links.KEY_LENGTH);
+      if (skipDuplicates && sourceKey && knownKeys.has(fold(sourceKey))) { skip('前に取り込んだタスクです'); continue; }
       known.add(key);
 
       const task = { line: record.line, title, status, dueDate, dueTime: '', completed };
@@ -316,7 +325,17 @@
       const requester = cell('requester').replace(/\s+/g, ' ');
       if (requester.length > LIMITS.requester) notes.push(`元の依頼元：${requester}`);
       task.requester = requester.slice(0, LIMITS.requester);
-      if (cell('startDate')) notes.push(`開始日：${cell('startDate')}`);
+      const start = readDate('startDate');
+      if (start && dueDate && start.date > dueDate) notes.push(`元の開始日：${cell('startDate')}`);
+      else if (start) task.startDate = start.date;
+      for (const field of ['estimate', 'actual']) {
+        const raw = cell(field), hours = raw ? core.hours(fold(raw).replace(/,/g, '').replace(/\s*(h|時間|hours?)$/, '')) : 0;
+        if (hours) task[field] = hours; else if (raw && Number(raw) !== 0) notes.push(`元の${FIELDS.find(item => item.key === field).label}：${raw}`);
+      }
+      const [milestone = '', ...others] = cell('milestone').split(/[,、;\n]/).map(value => value.trim()).filter(Boolean);
+      if (milestone && project && milestone.length <= core.LIMITS.milestoneName) task.milestoneName = milestone; else if (milestone) others.unshift(milestone);
+      if (others.length) notes.push(`元のマイルストーン：${others.join('、')}`);
+      if (sourceKey) task.importKey = sourceKey;
       const tags = [cell('list'), ...cell('tags').split(/[,、\n]/)].map(value => value.replace(/[,、\s]+/g, ' ').trim()).filter(Boolean);
       const kept = [...new Set(tags)].filter((_, index, all) => all.slice(0, index + 1).join(',').length <= LIMITS.tags);
       if (kept.length < new Set(tags).size) notes.push(`元のタグ：${tags.join('、')}`);
@@ -330,21 +349,36 @@
         }
       }
       task.checklist = [...checklistFrom(cell('checklist')), ...record.items];
-      const suffix = notes.length ? `\n\n―― 取り込み元の情報 ――\n${[...new Set(notes)].join('\n')}` : '';
-      task.description = `${lead}${cell('description')}${suffix}`.trim();
+      const describe = extra => `${lead}${cell('description')}${notes.length + extra.length ? `\n\n―― 取り込み元の情報 ――\n${[...new Set([...notes, ...extra])].join('\n')}` : ''}`.trim();
+      task.description = describe([]);
       if (task.description.length > LIMITS.body || task.checklist.map(item => item.text).join('\n').length > LIMITS.body) {
         skip(`説明またはチェックリストが${LIMITS.body}文字を超えています`); continue;
       }
       const stamp = moment => moment ? new Date(`${moment.date}T${moment.time || '00:00'}`).getTime() : 0;
       task.createdAt = Math.min(stamp(created) || now, now);
       task.completedAt = completed ? Math.min(stamp(finished), now) : 0;
-      tasks.push(task);
+      drafts.push({ task, describe, key: cell('key'), title: fullTitle, parent: cell('parent') });
     }
-    return { tasks, skipped, values, unreadableDates, unreadableFields, shortened, sourceRows: rows.length - 1 };
+    let lostParents = 0;
+    const around = existing.filter(task => (task.projectId || '') === (project?.id || '')), tree = core.buildTree(around);
+    links.linkParents(drafts, around.map(task => ({ id: task.id, importKey: task.importKey, depth: tree.depthOf(task) }))).forEach((link, at) => {
+      const { task, describe, parent } = drafts[at];
+      if (link.parent?.row !== undefined) task.parentLine = drafts[link.parent.row].task.line; else if (link.parent) task.parentId = link.parent.id;
+      if (link.lost) {
+        lostParents += 1;
+        const text = describe([`元の親：${parent}`]);
+        if (text.length <= LIMITS.body) task.description = text;
+      }
+      task.depth = link.depth;
+      tasks.push(task);
+    });
+    const milestones = [...new Set(tasks.map(task => task.milestoneName).filter(Boolean))], had = new Set(Object.values(project?.milestones || {}).map(item => core.same(item.name)));
+    return { tasks, skipped, values, unreadableDates, unreadableFields, shortened, lostParents, linked: tasks.filter(task => task.parentLine || task.parentId).length,
+      milestones, newMilestones: milestones.filter((name, at) => !had.has(core.same(name)) && milestones.findIndex(other => core.same(other) === core.same(name)) === at), sourceRows: rows.length - 1 };
   }
 
   root.WorkBoardTaskCsv = Object.freeze({
     LIMITS, FIELDS, PRIORITIES, decode, parse, stringify, exportTasks, exportSchedules, exportMemos, exportKnowledge,
-    guessMapping, parseMoment, matchValue, fallbackFor, duplicateKey, plan
+    guessMapping, parseMoment, dayMonthOrder, matchStatus, matchValue, fallbackFor, duplicateKey, plan
   });
 })(globalThis);

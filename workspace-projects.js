@@ -293,7 +293,9 @@ export function createProjectStore({
     const now = Date.now(), user = currentUser(), target = id || newId();
     const merged = current => core.normalizeProject({ ...(current || { createdAt: now, createdBy: user }), ...command.values, id: target, updatedAt: now, updatedBy: user });
     // 状態は、使っているタスクの移し先と一緒に saveStatuses で変える。
-    if (command.values?.statuses !== undefined || !validProject({ ...(existing || {}), ...command.values })
+    // 作るときだけは、使っているタスクがまだ無いので一緒に決められる。
+    const statuses = command.values?.statuses;
+    if ((statuses !== undefined && (existing || core.normalizeStatuses(statuses).length !== statuses.length)) || !validProject({ ...(existing || {}), ...command.values })
       || (command.values?.fields && !validFields(command.values.fields, existing?.fields))) return { ok: false, error: 'invalid-input' };
     if (command.values?.fields) command = { ...command, values: { ...command.values, fields: keepFields(command.values.fields, now) } };
     const result = await writeProject(target, revision, merged);
