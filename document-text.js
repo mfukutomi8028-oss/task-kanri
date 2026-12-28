@@ -59,21 +59,23 @@
   }
 
   // ---- 文字の書式とリンク --------------------------------------------------
-  const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`「」『』（）、。，．【】\u3000|]+)|(?<![\w#&/])#(\d{1,6})(?![\w])/g;
+  // 画像は「![名前](file:番号)」。文書に付けたファイルだけを指し、外のサイトの画像は読み込まない。
+  const INLINE = /!\[([^\]\n]*)\]\(file:([0-9a-f-]{36})\)|`([^`\n]+)`|\*\*([^\n]+?)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`「」『』（）、。，．【】\u3000|]+)|(?<![\w#&/])#(\d{1,6})(?![\w])/g;
   function anchor(url, label) {
     let safe = '';
     try { safe = new URL(url).href; } catch { return label; }
     return `<a href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   }
-  // mention(番号) は、タスクの呼び出しを組み立てる。渡さないときは文字のまま出す。
-  function inline(value, mention) {
+  // mention(番号) はタスクの呼び出しを、picture(ファイルの番号, 名前) は画像を組み立てる。渡さないときは文字のまま出す。
+  function inline(value, mention, picture) {
     const text = String(value ?? '');
     let result = '', cursor = 0;
     for (const match of text.matchAll(INLINE)) {
-      const [whole, code, strong, label, target, bare, number] = match;
+      const [whole, caption, file, code, strong, label, target, bare, number] = match;
       let part = '', length = whole.length;
-      if (code !== undefined) part = `<code>${esc(code)}</code>`;
-      else if (strong !== undefined) part = `<strong>${inline(strong, mention)}</strong>`;
+      if (file !== undefined) part = picture?.(file, caption) || esc(caption ? `（画像：${caption}）` : '（画像）');
+      else if (code !== undefined) part = `<code>${esc(code)}</code>`;
+      else if (strong !== undefined) part = `<strong>${inline(strong, mention, picture)}</strong>`;
       else if (label !== undefined) part = anchor(target, esc(label));
       else if (bare !== undefined) { const url = bare.replace(/[.,;:!?)\]}]+$/, ''); part = anchor(url, esc(url)); length = url.length; }
       else part = mention?.(Number(number)) || esc(whole);
@@ -85,9 +87,9 @@
 
   // ---- 表示 ----------------------------------------------------------------
   // canCheck のときは、読む画面からチェックを付け外しできる（data-doc-check は行番号）。
-  function markup(value, { mention = null, canCheck = false, prefix = 'doc' } = {}) {
+  function markup(value, { mention = null, picture = null, canCheck = false, prefix = 'doc' } = {}) {
     let headings = 0;
-    const words = text => inline(text, mention);
+    const words = text => inline(text, mention, picture);
     function list(items) {
       let html = '', at = 0;
       const level = depth => {
@@ -118,12 +120,18 @@
       return `<div class="doc-table" tabindex="0" role="region" aria-label="表"><table>${head ? `<thead>${row(head, 'th')}</thead>` : ''}<tbody>${rows.map(cells => row(cells, 'td')).join('')}</tbody></table></div>`;
     }).join('');
   }
-  const plainInline = text => String(text).replace(INLINE, (whole, code, strong, label) => code ?? (strong !== undefined ? plainInline(strong) : label ?? whole));
+  const plainInline = text => String(text).replace(INLINE, (whole, caption, file, code, strong, label) => file !== undefined ? caption : code ?? (strong !== undefined ? plainInline(strong) : label ?? whole));
   const outline = value => parse(value).filter(block => block.type === 'heading').map((block, index) => ({ id: index + 1, level: block.level, text: plainInline(block.text) }));
   // 文書の中で呼び出しているタスクの番号。
   function mentions(value) {
     const found = new Set();
     markup(value, { mention: number => { found.add(number); return ''; } });
+    return [...found];
+  }
+  // 本文に入れた画像の、ファイルの番号。
+  function pictures(value) {
+    const found = new Set();
+    markup(value, { picture: file => { found.add(file); return ''; } });
     return [...found];
   }
 
@@ -256,5 +264,5 @@
     }).join('\n');
   }
 
-  root.WorkBoardDocumentText = Object.freeze({ parse, inline, markup, outline, mentions, toggle, continuation, mark, indent, fromTsv, fromNote, diff, merge, resolve, plainInline });
+  root.WorkBoardDocumentText = Object.freeze({ parse, inline, markup, outline, mentions, pictures, toggle, continuation, mark, indent, fromTsv, fromNote, diff, merge, resolve, plainInline });
 })(globalThis);

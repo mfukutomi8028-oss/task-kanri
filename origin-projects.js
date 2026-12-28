@@ -241,7 +241,7 @@
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink, copySection, holidayName, deviceDrafts, newTask, onDocuments }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink, copySection, holidayName, deviceDrafts, files, newTask, onDocuments }) {
     let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     // 注意のあるものだけに絞っているか。shown は、いま表に出ている内容（印刷に使う）。
     let alertOnly = false, shown = null;
@@ -297,7 +297,7 @@
     const links = root.WorkBoardOriginTaskLinks.create({ mount, esc, notify, getData, getSnapshot, dispatch });
     const setup = root.WorkBoardOriginProjectSetup.create({ mount, esc, icon, dateControl, getData, getSnapshot, write, refresh });
 
-    const documents = root.WorkBoardOriginDocuments.create({ mount, esc, icon, notify, confirm: message => root.confirm(message), drafts: deviceDrafts, today, dateLabel, getProject: current, getProjects: projects, getTasks: () => getData().tasks, canWork: canEdit, refresh, onLoaded: () => onDocuments(),
+    const documents = root.WorkBoardOriginDocuments.create({ mount, esc, icon, notify, confirm: message => root.confirm(message), drafts: deviceDrafts, today, dateLabel, getProject: current, getProjects: projects, getTasks: () => getData().tasks, files, canWork: canEdit, refresh, onLoaded: () => onDocuments(),
       isActive: () => isActive() && !creating && tab === 'links' && Boolean(current()), openProject: id => show(id, 'links'), newTask, linksMarkup: () => linksMarkup(), linkCount: () => current().links.length });
 
     // ---- 左メニュー --------------------------------------------------------
@@ -579,7 +579,7 @@ ${left.length ? `<ul class="step-left">${left.slice(0, 8).map(task => `<li>${num
     // ---- 資料・設定・新規 --------------------------------------------------
     function linksMarkup() {
       const project = current(), editable = canEdit();
-      return `<section class="project-panel"><div class="project-panel-head"><h2>資料へのリンク</h2></div><p class="project-note">共有フォルダー、Googleドライブ、社内サイトなど、よく使う資料のURLを登録します。ファイルそのものは保存しません。</p>
+      return `<section class="project-panel"><div class="project-panel-head"><h2>資料へのリンク</h2></div><p class="project-note">共有フォルダー、Googleドライブ、社内サイトなど、よく使う資料のURLを登録します。ここに登録するのは場所だけで、ファイルそのものは保存しません。</p>
 ${project.links.length ? `<ul class="project-links" style="margin-top:10px">${project.links.map((link, index) => `<li>${icon('file', 18)}<a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(link.title)}</strong><small>${esc(link.url)}</small></a>${editable ? `<button type="button" class="text-button project-danger" data-action="link-delete" data-value="${index}" aria-label="「${esc(link.title)}」を一覧から外す">外す</button>` : ''}</li>`).join('')}</ul>` : ''}</section>
 ${editable ? `<section class="project-panel"><h2 style="margin-bottom:14px">資料を追加</h2><form class="project-form" data-project-form="link" data-key="link"><label>URL<input id="projectLinkUrl" name="url" type="url" required maxlength="${core.LIMITS.linkUrl}" placeholder="https://" value="${field('link', 'url')}"></label><label>表示名（任意）<input id="projectLinkTitle" name="title" maxlength="${core.LIMITS.linkTitle}" value="${field('link', 'title')}"></label>${errorMarkup()}<div class="project-actions"><button class="primary-button">追加</button></div></form></section>` : ''}`;
     }

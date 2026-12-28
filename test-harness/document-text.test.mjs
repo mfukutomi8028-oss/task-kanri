@@ -74,3 +74,12 @@ test('大きな文書でも、待たせずに計算する', () => {
   text.markup(long); text.diff(long, long.replace('項目 5 ', '変更 5 ').replace('項目 3990 ', '変更 ')); text.merge(long, `x\n${long}`, `${long}\ny`);
   assert.ok(Date.now() - started < 2500, `${Date.now() - started}ms`);
 });
+
+test('画像は、文書に付けたファイルだけを指し、外のサイトの画像は読み込まない', () => {
+  const id = '0a1b2c3d-0000-4000-8000-000000000001', body = `前 ![配<線](file:${id}) 後\n![外](https://example.com/a.png)`;
+  assert.deepEqual(text.pictures(body), [id]);
+  assert.equal(text.markup(body).includes('<img'), false);
+  assert.ok(text.markup(body).includes('（画像：配&lt;線）'));
+  assert.ok(text.markup(body, { picture: (file, label) => `[${file}|${label}]` }).includes(`前 [${id}|配<線] 後`));
+  assert.equal(text.plainInline(`![配線](file:${id})を見る`), '配線を見る');
+});

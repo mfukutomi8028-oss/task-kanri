@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBoardFilesAdapters,createBoardFilesRuntime} from '../security/board-files-runtime.mjs';
 import {createBoardFilesHandler} from '../security/board-files.mjs';
+import {createFakeAttachmentStore} from './fake-attachment-store.mjs';
 
 const origin='https://board.example.test',request1='q_'+'1'.repeat(32),request2='q_'+'2'.repeat(32);
 const bytes=new TextEncoder().encode('合成の覚え書き');
@@ -14,28 +15,10 @@ function fixture(){
     beta:{access:{members:{uidOther:{role:'admin',name:'別の人'}}},shared:{tasks:{t1:{title:'別のボード'}}}}},
     messagingAccessV1:{alpha:{uidAdmin:{uid:'uidAdmin',roomId:'alpha',active:true,approved:true,personId:'p_'+'a'.repeat(32)}}}};
   const at=path=>path.split('/').reduce((node,key)=>node?.[key],data);
-  const rows=new Map(),objects=new Map(),state={budget:{status:'ok'},downloads:0,failWrite:0,failAttach:0,failRemove:0,afterPut:null,uploaders:[]};
+  const {supabase,rows,objects,state}=createFakeAttachmentStore();state.failWrite=0;
   const auth={verifyIdToken:async(token,revoked)=>{assert.equal(revoked,true);const uid=users[token];if(!uid)throw Error('bad token');return {uid,firebase:{sign_in_provider:uid==='uidAnon'?'anonymous':'password'}};}};
   const database={ref:(path='')=>({get:async()=>({val:()=>clone(at(path))??null}),
     update:async values=>{if(state.failWrite-->0)throw Error('write');for(const [key,value] of Object.entries(values)){const parts=key.split('/'),last=parts.pop();let node=data;for(const part of parts)node=node[part]??={};if(value===null)delete node[last];else node[last]=clone(value);}}})};
-  const rpc={
-    workboard_reserve_messaging_request_v2:args=>{assert.ok(args.p_units>=1);return state.budget;},
-    workboard_reserve_attachment_download_v1:()=>{state.downloads++;return {status:'ok'};},
-    workboard_reserve_attachment_v1(args){
-      assert.equal(args.p_conversation_id,'board_files');state.uploaders.push(args.p_uploader_id);
-      const found=[...rows.values()].find(row=>row.room_id===args.p_room_id&&row.uploader_id===args.p_uploader_id&&row.request_id===args.p_request_id);
-      if(found)return ['deleting','deleted'].includes(found.state)||found.filename!==args.p_filename?{status:'conflict'}:{status:'ok',attachmentId:found.attachment_id};
-      const id=`00000000-0000-4000-8000-${String(rows.size+1).padStart(12,'0')}`;
-      rows.set(id,{attachment_id:id,room_id:args.p_room_id,conversation_id:args.p_conversation_id,uploader_id:args.p_uploader_id,membership_joined_at:args.p_joined_at,request_id:args.p_request_id,request_slot:0,filename:args.p_filename,mime:args.p_mime,declared_bytes:args.p_bytes,state:'reserved',expires_at:new Date(Date.now()+60000).toISOString(),actual_bytes:null,sha256:null,message_id:null});
-      return {status:'ok',attachmentId:id};
-    },
-    workboard_finalize_attachment_v1(args){Object.assign(rows.get(args.p_attachment_id),{state:'ready',actual_bytes:args.p_actual_bytes,sha256:args.p_sha256});return {status:'ok'};},
-    workboard_attach_board_file_v1(args){if(state.failAttach-->0)return {status:'unavailable'};const row=rows.get(args.p_attachment_id);if(row.state==='attached')return {status:row.message_id==='board:'+args.p_target?'ok':'conflict'};Object.assign(row,{state:'attached',message_id:'board:'+args.p_target});return {status:'ok'};},
-    workboard_remove_board_file_v1(args){const row=rows.get(args.p_attachment_id);if(row.room_id!==args.p_room_id)return {status:'missing'};if(args.p_stage==='start')row.state='deleting';else{if(objects.has(args.p_attachment_id))return {status:'object-present'};row.state='deleted';}return {status:'ok'};},
-    workboard_attachment_usage_v1:()=>({status:'ok',globalBytes:30,personBytes:9,conversationBytes:20,dailyBytes:10,limitBytes:800000000,warnBytes:600000000,cleanupBytes:720000000,dailyLimitBytes:20000000})
-  };
-  const supabase={rpc:async(name,args)=>({data:rpc[name](args),error:null}),from:()=>({select:()=>({eq:(_field,id)=>({maybeSingle:async()=>({data:clone(rows.get(id))??null,error:null})})})}),
-    storage:{from:()=>({upload:async(id,value,options)=>{assert.equal(options.upsert,false);if(objects.has(id))return {error:Error('exists')};objects.set(id,value.slice());state.afterPut?.();return {data:{path:id}};},download:async id=>objects.has(id)?{data:new Blob([objects.get(id)])}:{error:Error('missing')},remove:async([id])=>{if(state.failRemove-->0)return {error:Error('remove')};objects.delete(id);return {data:[]};}})}};
   const handle=createBoardFilesHandler({allowedOrigins:[origin],service:createBoardFilesAdapters({auth,database,supabase})});
   const headers=token=>({Origin:origin,Authorization:'Bearer '+token});
   const call=async(token,action,payload)=>{const response=await handle(new Request('https://files.example.test/',{method:'POST',headers:{...headers(token),'Content-Type':'application/json'},body:JSON.stringify({action,payload})}));return response.headers.get('Content-Type')==='application/octet-stream'?{http:response.status,status:'ok',name:decodeURIComponent(response.headers.get('X-Workboard-Filename')),mime:response.headers.get('X-Workboard-Mime'),bytes:new Uint8Array(await response.arrayBuffer())}:{http:response.status,...await response.json()};};
@@ -82,6 +65,12 @@ test('形の違う要求、中身と種類の合わないファイルは受け�
   assert.equal((await post({Origin:origin})).status,401);
   const preflight=await post({Origin:origin},'OPTIONS');
   assert.equal(preflight.status,204);assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),origin);
+});
+
+test('日本のExcelが書き出したCSV（Shift_JIS）も付けられる',async()=>{
+  const f=fixture(),csv=Uint8Array.from([0x95,0x69,0x96,0xbc,0x2c,0x90,0x94,0x0d,0x0a]);
+  assert.equal((await f.upload('token-admin',{filename:'台帳.csv',mime:'text/csv'},csv)).status,'ok');
+  assert.equal((await f.upload('token-admin',{requestId:request2,filename:'壊れ.csv',mime:'text/csv'},Uint8Array.from([0,1,2,0xff]))).http,400);
 });
 
 test('途中で切れても、同じ要求を送り直せば1つだけ残る',async()=>{

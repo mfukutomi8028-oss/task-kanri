@@ -493,7 +493,8 @@ const SVG={
  arrowUp:'<path d="m5 15 7-7 7 7"/>',
  spark:'<path d="m12 2 2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3z"/>',
  layers:'<path d="m12 2 9 5-9 5-9-5 9-5zm-9 10 9 5 9-5M3 17l9 5 9-5"/>',
- external:'<path d="M14 4h6v6M20 4l-9 9M20 14v6H4V4h6"/>'
+ external:'<path d="M14 4h6v6M20 4l-9 9M20 14v6H4V4h6"/>',
+ download:'<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>'
 };
 function icon(name,size=18){return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[name]||SVG.more}</svg>`}
 function setIconPlaceholders(root){root.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon)})}
@@ -2471,12 +2472,17 @@ function openSideView(route){
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
  handleRoute(route);
 }
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginTaskLinks.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginDocuments.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginTaskLinks.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginFiles.css+window.WorkBoardOriginDocuments.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
 const originCategoryStyle=window.WorkBoardOriginCategoryStyle.create({
  mount,esc,getSnapshot:()=>snapshot,send,refresh:()=>render(),
  attach:attachOriginDescription,formatOf:form=>originMemoEditors.get(form)?.getFormat()||null,onApplied:()=>updateOriginDraftState()
 });
+const originFiles=window.WorkBoardOriginFiles.create({
+ mount,esc,icon,notify,dateLabel,confirm:message=>window.confirm(message),today:()=>base,getTasks:()=>data.tasks,
+ getDocuments:()=>originProjects.documents.titles(),getProjects:()=>snapshot.projects
+});
 const originProjects=window.WorkBoardOriginProjects.create({
+ files:originFiles,
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,attachDates:attachOriginDateControls,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,setStatus:setOriginTaskStatus,
  openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,holidayName:date=>bridge.holidayName?.(date)||'',
@@ -2826,6 +2832,7 @@ function taskPanel(t){
  ${items.length?`<section class="origin-task-section" ${!t.desc?'id="originTaskWork"':''}><h3>作業項目 <small>${done}/${items.length}</small></h3>${items.map((x,i)=>`<label class="origin-task-check"><input data-action="task-check" data-id="${esc(t.id)}" data-index="${i}" data-revision="${t.revision}" type="checkbox" ${x.done?'checked':''}/><span class="${x.done?'is-done':''}">${esc(x.text)}</span></label>`).join('')}</section>`:''}
  ${t.tags?.length?`<section class="origin-task-section"><h3>タグ</h3><div class="record-meta">${t.tags.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></section>`:''}
  ${originProjects.detailFields(t)}${originProjects.detailChildren(t)}${originProjects.documents.citing(t)}
+ ${originFiles.section('task',t.id,'origin-task-section')}
  ${originWorkLogs.markup(t)}
  ${originComments.markup(t)}
  <section class="origin-task-section origin-task-related-section" id="originTaskLinks">
@@ -4514,6 +4521,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    const form=$('#editForm');if(!form?.dataset.deleteToken)return;
    return send({type:'series.delete',token:form.dataset.deleteToken,scope:form.querySelector('[name="deleteScope"]:checked')?.value,ownerRoom:form.dataset.ownerRoom,ownerUser:form.dataset.ownerUser},'指定範囲を削除しました',{close:true});
  }
+ if(a.startsWith('file-'))return void originFiles.action(el);
  if(a.startsWith('worklog-'))return void originWorkLogs.action(el);
  if(a.startsWith('comment-'))return originComments.action(el);
  if(a==='people-last')return originPeople.useLast(el);

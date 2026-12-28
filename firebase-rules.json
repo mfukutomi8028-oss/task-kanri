@@ -186,6 +186,9 @@
             ".validate": false
           }
         },
+        "files": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()"
+        },
         "documents": {
           ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
           "index": {
@@ -200,6 +203,9 @@
               },
               "parent": {
                 ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+              },
+              "tasks": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 1400"
               },
               "order": {
                 ".validate": "newData.isNumber()"

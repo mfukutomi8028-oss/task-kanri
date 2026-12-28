@@ -17,6 +17,8 @@ window.firebaseConfig = {
 // Keep false; enable only together with WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED
 // on the Edge function, after review findings I1-I3 are resolved.
 window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-messaging', attachmentsEnabled: true, recordLinksEnabled: false, region: 'us-east-1' });
+// タスクと文書への添付。メッセージと同じ保管場所と上限を使い、入口だけを分けている。
+window.WORK_BOARD_FILES = Object.freeze({ enabled: true, endpoint: 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-files', region: 'us-east-1' });
 
 // Ver.241: CSSは宣言順を保ったまま並列読込し、JSは依存順を守って逐次読込する。
 // version表示はrelease manifestを唯一の値ソースとして、通常起動・復帰時ともこのloaderが同期する。
