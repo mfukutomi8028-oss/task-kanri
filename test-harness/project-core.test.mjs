@@ -110,3 +110,15 @@ test('分類の色とひな形は、空の設定を残さず、知らない色�
   assert.deepEqual(core.normalizeCategoryStyles([{ name: 'PC', color: 'red', template: ' ' }, { name: '印刷', color: 'rose', template: 'a\r\nb' }, null]), [{ name: '印刷', color: 'rose', template: 'a\nb' }]);
   assert.deepEqual(core.normalizeCategoryStyles(undefined), []);
 });
+
+test('後ろへずらす対象は前提をたどり、完了・期限なしの先へは広げず、輪があっても止まる', () => {
+  const task = (id, values) => ({ id, title: id, due: '2027-01-10', startDate: '', completed: false, ...values });
+  const tasks = [task('a'), task('b', { due: '2027-01-12' }), task('c', { due: '2027-01-14' }), task('d', { completed: true }), task('e'), task('f', { due: '' }), task('g'), task('h', { due: '2027-01-11' })];
+  // b←a、c←b、d←a（完了）、e←d、f←a（期限なし）、g←f、h は a と b の両方を待つ
+  const before = { b: ['a'], c: ['b'], d: ['a'], e: ['d'], f: ['a'], g: ['f'], h: ['a', 'b'] };
+  const shift = (delays, links = before) => core.shiftFollowers(tasks, id => links[id] || [], new Map(Object.entries(delays))).map(item => `${item.task.id}:${item.days}`);
+  assert.deepEqual(shift({ a: 3 }), ['h:3', 'b:3', 'c:3']);
+  assert.deepEqual(shift({ a: 2, b: 5 }), ['h:5', 'c:5'], '長く延びたほうに合わせ、動かした本人は含めない');
+  assert.deepEqual(shift({ a: 1 }, { ...before, a: ['c'] }), ['h:1', 'b:1', 'c:1']);
+  assert.deepEqual(shift({ c: 1 }), []);
+});

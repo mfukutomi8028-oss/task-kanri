@@ -226,7 +226,7 @@
 `;
 
   function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, inboxLink }) {
-    let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null;
+    let selected = ALL, tab = 'home', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     let limit = LIST_STEP, formError = '', editMilestone = '', chosenMilestone = '';
     // たたんだ親タスク。一覧とガントチャートで同じものを使う。
     const folded = new Set();
@@ -275,6 +275,7 @@
     const statusesOf = task => { const list = core.taskStatuses(getSnapshot(), task.projectId); return list.includes(task.status) ? list : [task.status, ...list]; };
     const parentOf = task => getData().tasks.find(item => item.id === task.parentId);
     const fold = (task, children) => children ? `<button type="button" class="tree-fold" data-action="project-fold" data-id="${esc(task.id)}" aria-expanded="${!folded.has(task.id)}" aria-label="${esc(task.title)}の子タスク${children}件" title="${folded.has(task.id) ? '子タスクを表示' : '子タスクをたたむ'}">${icon('chevron', 15)}</button>` : '';
+    const links = root.WorkBoardOriginTaskLinks.create({ mount, esc, notify, getData, getSnapshot, dispatch });
     const setup = root.WorkBoardOriginProjectSetup.create({ mount, esc, icon, dateControl, getData, getSnapshot, write, refresh });
 
     // ---- 左メニュー --------------------------------------------------------
@@ -420,7 +421,7 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
     });
     function chart(tasks, group, project) {
       const dated = tasks.filter(task => core.barRange(task)), undated = tasks.filter(task => !core.barRange(task));
-      const ask = pendingMove ? `<div class="gantt-ask" role="alertdialog" aria-label="子タスクの移動"><span>「${esc(pendingMove.title)}」には未完了の子タスクが${pendingMove.children.length}件あります。同じ日数だけ動かしますか？</span><button type="button" class="primary-button" data-action="gantt-move-all">子も一緒に動かす</button><button type="button" class="secondary-button" data-action="gantt-move-one">この1件だけ</button><button type="button" class="text-button" data-action="gantt-move-cancel">やめる</button></div>` : '';
+      const ask = pendingMove ? moveQuestion(pendingMove) : '';
       const rest = undated.length ? `<section class="project-panel"><h3>期限が未定のタスク（${undated.length}件）</h3><p class="project-note" style="margin:4px 0 6px">期限を入れると、上の表に表示されます。</p><ul class="gantt-undated">${undated.slice(0, 60).map(task => `<li>${open(task, `${number(task)}${esc(task.title)}`)}</li>`).join('')}</ul>${undated.length > 60 ? `<p class="project-note">ほか${undated.length - 60}件は、タスクの一覧で確認できます。</p>` : ''}</section>` : '';
       if (!dated.length) return `<section class="project-panel"><p class="project-note">期限のあるタスクがまだありません。タスクに開始日と期限を入れると、予定の長さが棒で表示されます。</p></section>${rest}`;
       const range = core.ganttRange(dated, today()), size = SCALES[view.scale][1];
@@ -438,28 +439,41 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
         const next = new Date(range.from + 'T00:00:00Z'); next.setUTCMonth(next.getUTCMonth() + 1, 1);
         if (core.daysBetween(range.from, next.toISOString().slice(0, 10)) * size < 76) months.shift();
       }
-      const rows = core.ganttRows(dated, { group, project, projects: projects(), statuses: getSnapshot().statuses, folded }).map(section => {
+      const sections = core.ganttRows(dated, { group, project, projects: projects(), statuses: getSnapshot().statuses, folded });
+      const rows = sections.map(section => {
         const mark = section.milestone;
         const head = group === 'none' ? '' : `<div class="gantt-row gantt-group"><div class="gantt-name">${group === 'project' ? dot(projects().find(item => item.id === section.key)) : ''}<span title="${esc(section.label)}">${esc(section.label)}</span><small>${section.rows.length}件</small></div><div class="gantt-track">${mark?.startDate && mark.dueDate ? `<i class="gantt-span" style="left:calc(${clamp(x(mark.startDate))}*var(--day));width:calc(${Math.max(0, clamp(x(mark.dueDate) + 1) - clamp(x(mark.startDate)))}*var(--day))"></i>` : ''}${mark?.dueDate && x(mark.dueDate) >= 0 && x(mark.dueDate) < range.days ? `<i class="gantt-due" title="${esc(mark.name)}の期限 ${short(mark.dueDate)}" style="left:calc(${x(mark.dueDate) + 1}*var(--day))"></i>` : ''}</div></div>`;
         return head + section.rows.map(({ task, depth, children }) => {
           const bar = core.barRange(task), from = clamp(x(bar.start)), to = clamp(x(bar.end) + 1), locked = !canEdit() || task.completed;
           const span = bar.start === bar.end ? short(bar.end) : `${short(bar.start)}〜${short(bar.end)}`;
-          return `<div class="gantt-row ${depth ? 'is-child' : ''}" style="${colorOf(projectOf(task))};--depth:${depth}"><div class="gantt-name">${fold(task, children)}<button type="button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}" title="${esc(task.title)}">${number(task)}${esc(task.title)}</button>${children ? `<small>子${children}</small>` : ''}${canEdit() ? `<button type="button" class="gantt-done" data-action="task-done" data-id="${esc(task.id)}" aria-label="${esc(task.title)}を${task.completed ? '未完了に戻す' : '完了にする'}" title="${task.completed ? '未完了に戻す' : '完了にする'}">${task.completed ? '戻す' : '完了'}</button>` : ''}</div><div class="gantt-track">${to > from ? `<button type="button" class="gantt-task ${task.completed ? 'is-done' : ''} ${late(task) ? 'is-late' : ''} ${bar.guessed ? 'is-point' : ''}" data-bar="${esc(task.id)}" ${locked ? 'data-fixed' : ''} style="left:calc(${from}*var(--day) + 2px);width:calc(${to - from}*var(--day) - 4px)" aria-label="${esc(task.title)} ${span} ${esc(task.status)}${late(task) ? ' 期限超過' : ''}">${locked ? '' : '<i data-edge="start"></i><i data-edge="end"></i>'}</button>` : ''}<span class="gantt-label" style="left:calc(${to}*var(--day))">${span}・${esc(task.assignee || '担当者なし')}</span></div></div>`;
+          return `<div class="gantt-row ${depth ? 'is-child' : ''}" data-row="${esc(task.id)}" style="${colorOf(projectOf(task))};--depth:${depth}"><div class="gantt-name">${fold(task, children)}<button type="button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}" title="${esc(task.title)}">${number(task)}${esc(task.title)}</button>${children ? `<small>子${children}</small>` : ''}${canEdit() ? `<button type="button" class="gantt-done" data-action="task-done" data-id="${esc(task.id)}" aria-label="${esc(task.title)}を${task.completed ? '未完了に戻す' : '完了にする'}" title="${task.completed ? '未完了に戻す' : '完了にする'}">${task.completed ? '戻す' : '完了'}</button>` : ''}</div><div class="gantt-track">${to > from ? `<button type="button" class="gantt-task ${task.completed ? 'is-done' : ''} ${late(task) ? 'is-late' : ''} ${bar.guessed ? 'is-point' : ''}" data-bar="${esc(task.id)}" ${locked ? 'data-fixed' : ''} style="left:calc(${from}*var(--day) + 2px);width:calc(${to - from}*var(--day) - 4px)" aria-label="${esc(task.title)} ${span} ${esc(task.status)}${late(task) ? ' 期限超過' : ''}${esc(links.spoken(task))}">${locked ? '' : `<i data-edge="start"></i><i data-edge="end"></i>${links.handle}`}</button>` : ''}<span class="gantt-label" style="left:calc(${to}*var(--day))">${span}・${esc(task.assignee || '担当者なし')}</span></div></div>`;
         }).join('');
       }).join('');
-      return `${ask}<div class="gantt" id="projectGantt" tabindex="0" role="region" aria-label="ガントチャート" style="--days:${range.days};--day:${size}px" data-from="${range.from}"><div class="gantt-body"><div class="gantt-head"><div class="gantt-name">タスク</div><div class="gantt-scale">${months.join('')}${ticks.join('')}</div></div><div class="gantt-under">${rests.join('')}<b style="left:calc(${x(today())}*var(--day) + var(--day)/2)"></b></div>${rows}</div></div>
-<p class="project-note">${canEdit() ? '棒を動かすと日程、両端を動かすと開始日・期限を変更できます。キーボードでは、棒を選んで左右キーで移動、Shift＋左右キーで期限を変更、Enterで保存、Escで取り消します。' : '棒を選ぶと内容を開きます。'}</p>${rest}`;
+      return `${ask}<div class="gantt" id="projectGantt" tabindex="0" role="region" aria-label="ガントチャート" style="--days:${range.days};--day:${size}px" data-from="${range.from}"><div class="gantt-body"><div class="gantt-head"><div class="gantt-name">タスク</div><div class="gantt-scale">${months.join('')}${ticks.join('')}</div></div><div class="gantt-under">${rests.join('')}<b style="left:calc(${x(today())}*var(--day) + var(--day)/2)"></b></div>${rows}${links.lines(sections, { from: range.from, days: range.days, size, headed: group !== 'none' })}</div></div>
+<p class="project-note">${canEdit() ? '棒を動かすと日程、両端を動かすと開始日・期限を変更できます。キーボードでは、棒を選んで左右キーで移動、Shift＋左右キーで期限を変更、Enterで保存、Escで取り消します。棒の右の丸を次の棒まで引くと「終わってから始める」線で結べます（詳細の「前提タスク」でも選べます）。点線は、前のタスクが終わる前に次が始まる予定です。' : '棒を選ぶと内容を開きます。'}</p>${rest}`;
     }
     async function moveTask(task, mode, days) {
       const moved = core.moveBar(task, mode, days);
       if (!moved) { refresh(); return; }
       const children = mode === 'move' ? core.buildTree(getData().tasks).descendantsOf(task.id).filter(item => !item.completed && core.barRange(item)) : [];
-      if (children.length) { pendingMove = { id: task.id, title: task.title, days, children: children.map(child => child.id) }; refresh(); mount.querySelector('[data-action="gantt-move-all"]')?.focus({ preventScroll: true }); return; }
-      await savePlan([task], mode, days);
+      // 終わりの日が後ろへ延びるときだけ、このタスクを待つタスクもずらすかを尋ねる。
+      const delayed = ids => days > 0 && mode !== 'start' ? links.followers(new Map(ids.map(id => [id, days]))) : [];
+      const together = [...children.map(child => ({ task: child, days, kind: '子' })), ...delayed([task.id, ...children.map(child => child.id)]).map(item => ({ ...item, kind: '後ろ' }))];
+      if (!together.length) return savePlan(task, mode, days);
+      pendingMove = { task, mode, days, children: children.length, together }; refresh();
+      mount.querySelector('.gantt-ask button')?.focus({ preventScroll: true });
     }
-    async function savePlan(tasks, mode, days) {
-      const items = tasks.map(task => ({ id: task.id, revision: Number(task.revision), patch: core.moveBar(task, mode, days) })).filter(item => item.patch);
-      await write({ type: 'task.plan', items }, items.length > 1 ? `${items.length}件の日程を変更しました` : `「${tasks[0].title}」を${short(items[0].patch.dueDate)}までに変更しました`);
+    function moveQuestion({ task, days, children, together }) {
+      const later = together.length - children, button = (name, label, style = 'secondary-button') => `<button type="button" class="${style}" data-action="gantt-move-${name}">${label}</button>`;
+      const reason = [children ? `未完了の子タスクが${children}件` : '', later ? `このタスクが終わるのを待つタスクが${later}件` : ''].filter(Boolean).join('、');
+      const tooMany = together.length >= links.SAVE_LIMIT;
+      return `<div class="gantt-ask" role="alertdialog" aria-label="一緒に動かすタスク"><span>「${esc(task.title)}」には、${reason}あります。${tooMany ? `一度に動かせるのは${links.SAVE_LIMIT}件までです。` : `同じ${Math.abs(days)}日だけ${days > 0 ? '後ろ' : '前'}へ動かしますか？`}</span>${links.list(together)}
+<div>${tooMany ? '' : button('all', !later ? '子も一緒に動かす' : children ? '子も後ろも一緒に動かす' : '後ろも一緒に動かす', 'primary-button')}${children && later ? button('children', '子だけ一緒に動かす') : ''}${button('one', 'この1件だけ')}${button('cancel', 'やめる', 'text-button')}</div></div>`;
+    }
+    // 一覧を見せたときの版のまま、影響する全件を1回で保存する。その間に誰かが変えていれば、保存せずに知らせる。
+    async function savePlan(task, mode, days, together = []) {
+      const items = [{ id: task.id, revision: Number(task.revision), patch: core.moveBar(task, mode, days) }, ...links.shiftItems(together)];
+      await write({ type: 'task.plan', items }, items.length > 1 ? `${items.length}件の日程を変更しました` : `「${task.title}」を${short(items[0].patch.dueDate)}までに変更しました`);
       refresh();
     }
     const preview = (bar, mode, days) => {
@@ -580,9 +594,8 @@ ${setup.settings(project)}
       if (name === 'project-move') return movePicked();
       if (name.startsWith('gantt-move')) {
         const move = pendingMove; pendingMove = null;
-        const wanted = name === 'gantt-move-all' ? [move.id, ...move.children] : [move.id];
-        if (name === 'gantt-move-cancel') return refresh();
-        return savePlan(getData().tasks.filter(task => wanted.includes(task.id)).sort((a, b) => (b.id === move.id) - (a.id === move.id)), 'move', move.days);
+        if (!move || name === 'gantt-move-cancel') return refresh();
+        return savePlan(move.task, move.mode, move.days, { 'gantt-move-all': move.together, 'gantt-move-children': move.together.slice(0, move.children) }[name]);
       }
       if (name === 'milestone-tasks') { filters.milestone = id; filters.state = 'all'; tab = 'tasks'; return refresh(); }
       if (name === 'milestone-edit') { editMilestone = id; formError = ''; refresh(); mount.querySelector('#milestoneName')?.focus(); return; }
@@ -627,6 +640,7 @@ ${setup.settings(project)}
       // 絞り込みで表の始まりの日が変わっても、見ていた日付の位置を保つ。
       box.scrollLeft = saved ? saved.left + core.daysBetween(box.dataset.from, saved.from) * day : Math.max(0, core.daysBetween(box.dataset.from, today()) * day - box.clientWidth * .2);
       box.scrollTop = saved?.top || 0;
+      links.light();
     }
 
     mount.addEventListener('submit', event => { if (!event.target.closest?.('[data-setup-form]')) return; event.preventDefault(); event.stopImmediatePropagation(); void setup.submit(current()); }, true);
@@ -665,11 +679,14 @@ ${setup.settings(project)}
     mount.addEventListener('pointerdown', event => {
       const bar = event.target.closest?.('.gantt-task');
       if (!bar || event.button || bar.dataset.fixed !== undefined) return;
-      keyMove = null; hold(bar);
+      keyMove = null;
+      if (event.target.dataset.link !== undefined) return links.grab(event);
+      hold(bar);
       dragging = { bar, x: event.clientX, days: 0, mode: event.target.dataset.edge || 'move' };
       bar.setPointerCapture(event.pointerId);
     });
     mount.addEventListener('pointermove', event => {
+      if (links.isDragging()) return links.pull(event);
       if (dragging?.bar) {
         const days = Math.round((event.clientX - dragging.x) / SCALES[view.scale][1]);
         if (days !== dragging.days) { dragging.days = days; preview(dragging.bar, dragging.mode, days); }
@@ -678,6 +695,7 @@ ${setup.settings(project)}
       hoverChart(event);
     });
     const finish = event => {
+      if (links.isDragging()) { linked = true; setTimeout(() => { linked = false; }); return void links.release(event).then(refresh); }
       if (!dragging?.bar) return;
       const { bar, mode, days } = dragging, id = bar.dataset.bar;
       dragging = null; bar.classList.remove('is-moving');
@@ -689,7 +707,7 @@ ${setup.settings(project)}
     mount.addEventListener('pointerup', finish); mount.addEventListener('pointercancel', finish);
     mount.addEventListener('click', event => {
       const bar = event.target.closest?.('.gantt-task');
-      if (!bar || bar.dataset.moved) return;
+      if (!bar || bar.dataset.moved || linked) return;
       bar.closest('.gantt-row').querySelector('.gantt-name [data-action="open"]')?.click();
     });
     mount.addEventListener('keydown', event => {
@@ -790,7 +808,7 @@ ${setup.settings(project)}
     return Object.freeze({
       selection: () => scoped().filter(task => picked.has(task.id)).map(task => task.id), clearSelection() { picked.clear(); refresh(); },
       render, action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, show, taskGantt,
-      afterRender: placeGantt, isHeld: () => Boolean(dragging || keyMove), number, ALL
+      afterRender: placeGantt, offerShift: links.offer, waiting: links.waiting, isHeld: () => Boolean(dragging || keyMove || links.isDragging()), number, ALL
     });
   }
 

@@ -324,8 +324,23 @@
     }
     return { startDate: range.guessed ? '' : addDays(range.start, days), dueDate: addDays(range.end, days) };
   }
+  // 前のタスクが延びたとき、後ろでずらすタスク。depIds は前提のIDを返す関数、delays は延びた日数（ID → 日数）。
+  // 延びた前提が複数あるときは、長いほうに合わせる。完了したタスクと、期限の無いタスクの先へは広げない。
+  function shiftFollowers(tasks, depIds, delays) {
+    const byId = new Map(tasks.map(task => [task.id, task])), after = new Map(), found = new Map(), queue = [...delays];
+    for (const task of tasks) for (const id of depIds(task.id)) after.set(id, [...(after.get(id) || []), task.id]);
+    while (queue.length) {
+      const [id, days] = queue.shift();
+      for (const next of after.get(id) || []) {
+        const task = byId.get(next);
+        if (delays.has(next) || task.completed || !barRange(task) || (found.get(next) || 0) >= days) continue;
+        found.set(next, days); queue.push([next, days]);
+      }
+    }
+    return [...found].map(([id, days]) => ({ task: byId.get(id), days })).sort((a, b) => barRange(a.task).start.localeCompare(barRange(b.task).start) || a.task.title.localeCompare(b.task.title, 'ja'));
+  }
 
   root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
     normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
-    planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar });
+    planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar, shiftFollowers });
 })(globalThis);

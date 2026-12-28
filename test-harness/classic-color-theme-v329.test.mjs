@@ -51,7 +51,7 @@ test('Inventory tracks the complete CSS+JS owner without replacing other patches
   assert.deepEqual(group.assets,['color-themes-v329.css','color-themes-v329.js']);
   assert.equal(inv.groups.filter(x=>x.id==='classic-color-theme').length,1);
   const modern=inv.groups.find(x=>x.id==='modern-display');
-  assert.deepEqual(modern.assets,['modern-display-v356.css','modern-display-v356.js','origin-modern-v372.js','origin-personal-sticky-v659.js','origin-work-tools.js','origin-category-style.js','origin-project-setup.js','origin-projects.js','origin-intake.js','origin-start-guide.js','print-sheet.js','qr-code.js','task-csv-core.js','work-report-core.js']);
+  assert.deepEqual(modern.assets,['modern-display-v356.css','modern-display-v356.js','origin-modern-v372.js','origin-personal-sticky-v659.js','origin-work-tools.js','origin-category-style.js','origin-task-links.js','origin-project-setup.js','origin-projects.js','origin-intake.js','origin-start-guide.js','print-sheet.js','qr-code.js','task-csv-core.js','work-report-core.js']);
   assert.equal(inv.groups.filter(x=>x.id==='modern-display').length,1);
 });
 

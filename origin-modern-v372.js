@@ -720,6 +720,8 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      notify('未完了の前提タスク、または前提情報の通信状態を確認してください。');return false;
    }
  }
+ // 期限を延ばしたら、このタスクを待つタスクもずらすかを保存のあとに尋ねる。
+ const beforeDue=command.type==='task.update'||(command.type==='task.plan'&&command.source!=='undo')?(command.items?.map(item=>item.id)||[command.id]).map(id=>findItem('tasks',id)).filter(Boolean).map(({id,due})=>({id,due})):[];
  const taskListWrite=view==='tasks'&&!panelOpen
   &&['task.status','task.complete','task.reopen','task.plan','task.bulk.complete'].includes(command.type);
  busy=true;
@@ -805,6 +807,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      if(returnToMessaging)void originMessagingEntry?.resume();
      notify(linkNotice||label);
      if(beforeDone.length)originBulkEdit.completed(beforeDone);
+     if(beforeDue.length)setTimeout(()=>void originProjects.offerShift(beforeDue));
      return true;
    }
    if(result?.error==='cancelled'||result?.pending){
@@ -2452,7 +2455,7 @@ function openSideView(route){
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
  handleRoute(route);
 }
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginTaskLinks.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
 const originCategoryStyle=window.WorkBoardOriginCategoryStyle.create({
  mount,esc,getSnapshot:()=>snapshot,send,refresh:()=>render(),
  attach:attachOriginDescription,formatOf:form=>originMemoEditors.get(form)?.getFormat()||null,onApplied:()=>updateOriginDraftState()
@@ -2677,7 +2680,7 @@ function originWorkflowCandidates(taskId,kind,ids){
 function originWorkflowPanel(t){
  const workflow=window.WorkBoardWorkflowV152;
  if(!workflow)return '';
- const deps=workflow.depIds(t.id),relations=workflow.relationIds(t.id),reminder=workflow.reminderFor(t.id);
+ const waiting=originProjects.waiting(t.id),deps=workflow.depIds(t.id),relations=workflow.relationIds(t.id),reminder=workflow.reminderFor(t.id);
  const group=(kind,label,ids)=>{
    return `<section data-origin-workflow-kind="${kind}" data-expected="${esc(JSON.stringify(ids))}"><h4>${label}</h4>
    <ul class="origin-workflow-list">${ids.map(id=>{const item=findItem('tasks',id);return `<li>${item?`<button type="button" class="text-button" data-action="related-open" data-kind="tasks" data-id="${esc(id)}">${esc(item.title)} · ${esc(item.status)}</button>`:'<span>削除済みのタスク</span>'}<button type="button" class="secondary-button" data-action="workflow-remove" data-value="${esc(id)}">解除</button></li>`}).join('')}</ul>
@@ -2685,7 +2688,7 @@ function originWorkflowPanel(t){
    <p class="quiet-small">${kind==='dependencies'?'未完了の前提タスクがある間は、このタスクを完了できません。':'一緒に確認するタスクを関連付けます。'}</p></section>`;
  };
  return `<details class="origin-task-section origin-workflow" id="originWorkflow" data-id="${esc(t.id)}" data-owner-room="${esc(snapshot.roomId)}" data-owner-user="${esc(snapshot.currentUser)}"><summary>前提・関連タスク・確認リマインダー<small>前提 ${deps.length}件 · 関連 ${relations.length}件${reminder?' · リマインダー設定中':''}</small></summary>
- ${group('dependencies','前提タスク',deps)}${group('relations','関連タスク',relations)}
+ ${group('dependencies','前提タスク',deps)}${waiting.length?`<section><h4>このタスクを待っているタスク</h4><ul class="origin-workflow-list">${waiting.map(item=>`<li><button type="button" class="text-button" data-action="related-open" data-kind="tasks" data-id="${esc(item.id)}">${esc(item.title)} · ${esc(item.status)}</button>${item.due?`<time>${esc(originDueText(item))}</time>`:''}</li>`).join('')}</ul></section>`:''}${group('relations','関連タスク',relations)}
  <section data-origin-workflow-kind="reminder" data-expected="${esc(JSON.stringify(reminder))}"><h4>自分の確認リマインダー</h4>
  ${t.completed?'<p class="quiet-small">完了済みタスクにはリマインダーを設定しません。</p>':`<div class="origin-workflow-add"><label class="form-field">再確認日時<input type="datetime-local" name="reminderAt" value="${reminder?scheduleLocalInput(reminder.at):''}"/></label><label class="form-field">メモ<input name="reminderNote" maxlength="120" value="${esc(reminder?.note||'')}"/></label></div><div class="origin-sheet-secondary"><button type="button" class="secondary-button" data-action="workflow-reminder">保存</button>${reminder?'<button type="button" class="secondary-button" data-action="workflow-reminder-clear">解除</button>':''}</div>`}</section>
  <section class="origin-duplicate"><h4>重複タスクの統合</h4><p class="quiet-small">説明・コメント・チェックリストを統合先へ引き継ぎ、元タスクを完了・アーカイブします。共同編集接続時に利用できます。</p>${originTaskPickField('duplicateTarget','','duplicate-pick','duplicate-clear')}<div class="origin-sheet-secondary"><button type="button" class="secondary-button" data-action="duplicate-merge" data-id="${esc(t.id)}" ${snapshot.connectionMode!=='remote-online'?'disabled':''}>統合する</button></div></section>
@@ -5098,7 +5101,7 @@ for(const event of ['workflow-v150-update','workflow-v152-update'])window.addEve
   // Own saved-view notifications do not change task records; avoid replacing
   // the DOM after the anchored layout/sort operation has already rendered.
   if(originTaskViewSaving&&event==='workflow-v150-update')return;
-  if(['today','tools','tasks'].includes(view)&&document.documentElement.dataset.wbDisplay==='modern')render();});
+  if((['today','tools','tasks'].includes(view)||(view==='project'&&!originProjects.isHeld()))&&document.documentElement.dataset.wbDisplay==='modern')render();});
 });
 $('#originInboxDialog').addEventListener('cancel',e=>{e.preventDefault();closeOriginInbox()});
 $('#originInboxDialog').addEventListener('click',e=>{if(e.target===$('#originInboxDialog'))closeOriginInbox()});
