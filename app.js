@@ -4020,6 +4020,9 @@ reminderCenter.configure({
     ? document.getElementById("modernOriginRoot")?.dataset.theme === "dark"
     : document.documentElement.dataset.wbColorMode === "dark",
   requestPermission: requestScheduleNotificationPermission,
+  // 確認リマインダーは、予定と同じ設定にまとめる。
+  policy: item => window.WorkBoardNoticeSettings?.policy(item.notice || (item.kind === "intake" ? "intake" : "schedule"),
+    { holiday: Boolean(getJapaneseHolidayName(new Date())) }),
   sound: title => {
     flashReminderTitle(title);
     playReminderBeep();
