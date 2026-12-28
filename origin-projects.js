@@ -120,9 +120,11 @@
 .gantt-under i{position:absolute;top:0;bottom:0;width:calc(var(--day)*2);background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .gantt-under b{position:absolute;top:0;bottom:0;width:2px;background:var(--accent);opacity:.65}
 .gantt-row{position:relative;display:flex;height:42px;border-bottom:1px solid var(--line-soft)}
-.gantt-row .gantt-name button{flex:1;min-width:0;height:42px;padding:0;border:0;background:transparent;color:var(--ink);font-size:13px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gantt-row .gantt-name button:hover{color:var(--accent-dark);text-decoration:underline}
-.gantt-row .gantt-name button:focus-visible{outline-offset:-3px}
+.gantt-row .gantt-name [data-action=open]{flex:1;min-width:0;height:42px;padding:0;border:0;background:transparent;color:var(--ink);font-size:13px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gantt-row .gantt-name [data-action=open]:hover{color:var(--accent-dark);text-decoration:underline}
+.gantt-row .gantt-name [data-action=open]:focus-visible{outline-offset:-3px}
+.gantt-done{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:46px;height:30px;padding:0 9px;border:1px solid transparent;border-radius:7px;background:var(--accent-bg);color:var(--accent-dark);font-size:12px;font-weight:650;cursor:pointer}
+.gantt-done:hover{border-color:var(--accent)}
 .gantt-row.is-child .gantt-name{padding-left:34px}
 .gantt-row small{flex:none;font-size:11px;color:var(--muted)}
 .gantt-group{height:38px}
@@ -191,9 +193,11 @@
  .project-bar select{flex:1 1 130px}
  .project-lanes{grid-auto-columns:min(270px,78vw);scroll-snap-type:x proximity}
  .project-lane{scroll-snap-align:start}
- .gantt{--name:136px;max-height:max(320px,calc(100dvh - 250px))}
+ .gantt{--name:164px;max-height:max(320px,calc(100dvh - 250px))}
  .gantt-row.is-child .gantt-name{padding-left:20px}.gantt-name{padding-left:9px}
  .gantt-row .gantt-name small{display:none}
+ .gantt-row:not(.gantt-group) .gantt-name{padding-right:0;gap:2px}
+ .gantt-done{min-width:44px;height:42px;padding:0;border:solid transparent;border-width:6px 3px;border-radius:12px;background-clip:padding-box}
  .project-table,.project-table tbody,.project-table tr{display:block}
  .project-table thead{display:none}
  .project-table tr{position:relative;border-bottom:1px solid var(--line-soft);padding:6px 6px 10px 46px}
@@ -418,7 +422,7 @@ ${target ? `<select id="projectMoveMilestone" data-project-move="milestoneId" ar
         return head + section.rows.map(({ task, depth, children }) => {
           const bar = core.barRange(task), from = clamp(x(bar.start)), to = clamp(x(bar.end) + 1), locked = !canEdit() || task.completed;
           const span = bar.start === bar.end ? short(bar.end) : `${short(bar.start)}〜${short(bar.end)}`;
-          return `<div class="gantt-row ${depth ? 'is-child' : ''}" style="${colorOf(projectOf(task))}"><div class="gantt-name"><button type="button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}" title="${esc(task.title)}">${number(task)}${esc(task.title)}</button>${children ? `<small>子${children}</small>` : ''}</div><div class="gantt-track">${to > from ? `<button type="button" class="gantt-task ${task.completed ? 'is-done' : ''} ${late(task) ? 'is-late' : ''} ${bar.guessed ? 'is-point' : ''}" data-bar="${esc(task.id)}" ${locked ? 'data-fixed' : ''} style="left:calc(${from}*var(--day) + 2px);width:calc(${to - from}*var(--day) - 4px)" aria-label="${esc(task.title)} ${span} ${esc(task.status)}${late(task) ? ' 期限超過' : ''}">${locked ? '' : '<i data-edge="start"></i><i data-edge="end"></i>'}</button>` : ''}<span class="gantt-label" style="left:calc(${to}*var(--day))">${span}・${esc(task.assignee || '担当者なし')}</span></div></div>`;
+          return `<div class="gantt-row ${depth ? 'is-child' : ''}" style="${colorOf(projectOf(task))}"><div class="gantt-name"><button type="button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}" title="${esc(task.title)}">${number(task)}${esc(task.title)}</button>${children ? `<small>子${children}</small>` : ''}${canEdit() ? `<button type="button" class="gantt-done" data-action="task-done" data-id="${esc(task.id)}" aria-label="${esc(task.title)}を${task.completed ? '未完了に戻す' : '完了にする'}" title="${task.completed ? '未完了に戻す' : '完了にする'}">${task.completed ? '戻す' : '完了'}</button>` : ''}</div><div class="gantt-track">${to > from ? `<button type="button" class="gantt-task ${task.completed ? 'is-done' : ''} ${late(task) ? 'is-late' : ''} ${bar.guessed ? 'is-point' : ''}" data-bar="${esc(task.id)}" ${locked ? 'data-fixed' : ''} style="left:calc(${from}*var(--day) + 2px);width:calc(${to - from}*var(--day) - 4px)" aria-label="${esc(task.title)} ${span} ${esc(task.status)}${late(task) ? ' 期限超過' : ''}">${locked ? '' : '<i data-edge="start"></i><i data-edge="end"></i>'}</button>` : ''}<span class="gantt-label" style="left:calc(${to}*var(--day))">${span}・${esc(task.assignee || '担当者なし')}</span></div></div>`;
         }).join('');
       }).join('');
       return `${ask}<div class="gantt" id="projectGantt" tabindex="0" role="region" aria-label="ガントチャート" style="--days:${range.days};--day:${size}px" data-from="${range.from}"><div class="gantt-body"><div class="gantt-head"><div class="gantt-name">タスク</div><div class="gantt-scale">${months.join('')}${ticks.join('')}</div></div><div class="gantt-under">${rests.join('')}<b style="left:calc(${x(today())}*var(--day) + var(--day)/2)"></b></div>${rows}</div></div>

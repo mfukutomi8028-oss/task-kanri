@@ -3688,9 +3688,9 @@ async function toggleTodo(id){
 }
 // Preserve keyboard context for task row actions without changing canonical data.
 function captureOriginTaskRowAction(id,control){
- if(view!=='tasks'||panelOpen||!control?.closest('.origin-task-collection .item-row'))return null;
- const row=control.closest('.item-row');
- const order=Array.from($('#workspace .origin-task-collection')?.querySelectorAll('.item-row .item-name[data-kind="tasks"]')||[])
+ if(view!=='tasks'||panelOpen||!control?.closest('.origin-task-collection :is(.item-row,.gantt-row)'))return null;
+ const row=control.closest('.item-row,.gantt-row');
+ const order=Array.from($('#workspace .origin-task-collection')?.querySelectorAll(':is(.item-row .item-name,.gantt-name [data-action="open"])[data-kind="tasks"]')||[])
    .filter(el=>el.getClientRects().length).map(el=>el.dataset.id);
  if(!order.includes(id))return null;
  return {id,action:control.dataset.action,order,top:row.getBoundingClientRect().top,
