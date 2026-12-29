@@ -154,3 +154,14 @@ test('スマートフォンの月の表示は、日を選ぶと下にその日�
   await expect(root.locator('.cal-list .cal-item')).toContainText('来客');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('30分の予定は、件名が長くても時刻と同じ行に出る', async ({ page }) => {
+  const root = await open(page);
+  await add(page, '新しい電話機の操作説明と質問の受付', '2030-01-09T09:00', '2030-01-09T09:30');
+  await calendar(root, 'week');
+  const item = root.locator('.cal-day > .cal-item');
+  const [box, time, title] = await item.evaluate(node => [node, node.querySelector('time'), node.querySelector('b')].map(element => { const { top, bottom } = element.getBoundingClientRect(); return { top, bottom }; }));
+  expect(Math.abs(time.top - title.top)).toBeLessThan(6);
+  expect(title.bottom).toBeLessThanOrEqual(box.bottom);
+  if (process.env.SHOT) await item.screenshot({ path: `${process.env.SHOT}/short.png` });
+});

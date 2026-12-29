@@ -88,7 +88,8 @@ test('不在の間は、代理の人が申請を確認し、だれが代わっ�
   await visit(page); await login(page, '課員'); await ready(page);
   await expect(page.locator('#sideProjects').getByRole('button', { name: /^申請・依頼.*1/ })).toHaveCount(0);
   await putDb(`${base}/absences/${uidOf('課長')}`, { name: '課長', from: at, to: Date.now() + 86400000, deputy: uidOf('課員'), deputyName: '課員' });
-  await side(page, /^申請・依頼/).click();
+  // 代理になると、確認を待っている申請がその場で知らされる。
+  await page.locator('#workBoardReminderCenter article').getByRole('button', { name: /開く/ }).click();
   await expect(page.locator('.office-item')).toContainText('モニターの購入');
   await page.getByRole('button', { name: '承認', exact: true }).click();
   await shot(page, 'v808-deputy');

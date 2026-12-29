@@ -6,7 +6,7 @@ function fixture(){
   const bindings=new Map([['uidA',{uid:'uidA',roomId,personId:a,approved:true,active:true}],['uidB',{uid:'uidB',roomId,personId:b,approved:true,active:true}],['uidC',{uid:'uidC',roomId,personId:c,approved:false,active:true}]]);
   const roster={revision:1,people:{[a]:{displayName:'Person A'},[b]:{displayName:'Person B'}}},controls=new Map(),repairs=[],scopes=[];
   let now=1000,indexFails=false,beforeCommit=()=>{},afterRepair=()=>{};
-  const service=createMessagingConversationService({verifyToken:async token=>({uid:token}),readBinding:async({roomId:room,uid})=>room===roomId?structuredClone(bindings.get(uid)??null):null,readRoster:async()=>structuredClone(roster),clock:()=>now,
+  const service=createMessagingConversationService({verifyToken:async token=>({uid:token,auth_time:900}),readBinding:async({roomId:room,uid})=>room===roomId?structuredClone(bindings.get(uid)??null):null,readRoster:async()=>structuredClone(roster),clock:()=>now,
     async transactControl(scope,decide){scopes.push(scope);await beforeCommit();const binding=bindings.get(scope.uid);if(binding?.active!==true||binding.approved!==true||binding.personId!==scope.personId||roster.revision!==scope.rosterRevision)return {status:'forbidden'};
       const decision=decide(structuredClone(controls.get(scope.conversationId)??null));if(decision.changed)controls.set(scope.conversationId,structuredClone(decision.control));return {status:'ok',decision};},
     async reconcileIndex(scope){repairs.push(scope);await afterRepair();return indexFails?{status:'unavailable'}:{status:'ok'};}
@@ -17,7 +17,7 @@ function fixture(){
 }
 test('create, accept and remove use the trusted actor and repair the same canonical index',async()=>{
   const f=fixture();assert.deepEqual(await f.create(),{status:'ok',conversationId:group,revision:1,indexPending:false});
-  assert.deepEqual(f.scopes[0],{uid:'uidA',personId:a,roomId,conversationId:group,rosterRevision:1});assert.equal(f.controls.get(group).invites[b].state,'pending');
+  assert.deepEqual(f.scopes[0],{uid:'uidA',login:{at:900,strong:false},personId:a,roomId,conversationId:group,rosterRevision:1});assert.equal(f.controls.get(group).invites[b].state,'pending');
   f.setNow(2000);assert.deepEqual(await f.call({type:'respondInvite',accept:true,expectedRevision:1},'uidB'),{status:'ok',conversationId:group,revision:2,indexPending:false});
   assert.equal(f.controls.get(group).members[b].joinedAt,2000);f.setNow(3000);assert.equal((await f.call({type:'removeMember',personId:b,expectedRevision:2})).status,'ok');assert.equal(f.controls.get(group).members[b].active,false);
   assert.deepEqual(f.repairs,[{roomId,conversationId:group},{roomId,conversationId:group},{roomId,conversationId:group}]);
