@@ -173,8 +173,9 @@
   }
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(async value => {
     session = value || { account: false };
+    // 部署をまたぐリンクからも使うため、お知らせを使えない端末でも開く。
+    if (session.account) openFromAddress();
     if (!available()) return;
-    openFromAddress();
     watchSchedules();
     nav.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'workboard:open-notice') openNotice(event.data); });
     try { await resume(); } catch (error) { console.warn('閉じていても届くお知らせを確かめられませんでした', error); }

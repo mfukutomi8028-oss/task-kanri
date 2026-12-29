@@ -1256,7 +1256,7 @@ function renderToday(){
  ${originBackup.banner()}<div class="strip"><span class="strip-title">${originDisplayedWeekLabel(start)}</span>${weekdays}</div>
  <div class="origin-today-shortcuts" role="group" aria-label="新しい業務を追加"><span>すぐ追加</span><button type="button" data-action="new" data-kind="tasks">${icon('plus',15)} タスク</button><button type="button" data-action="new" data-kind="todos">${icon('plus',15)} ToDo</button><button type="button" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',15)} この日の予定</button></div>
  <div class="day-grid">
- <section class="surface"><div class="surface-section"><div class="section-head"><h2>${icon('spark',18)} 先に進めたいこと <span class="count">${pool.length}</span></h2><button type="button" class="text-button" data-action="today-task-filter" data-value="all">タスクをすべて見る ${icon('right',13)}</button></div>
+ <div class="right-stack"><section class="surface"><div class="surface-section"><div class="section-head"><h2>${icon('spark',18)} 先に進めたいこと <span class="count">${pool.length}</span></h2><button type="button" class="text-button" data-action="today-task-filter" data-value="all">タスクをすべて見る ${icon('right',13)}</button></div>
  <div class="status-summary" role="group" aria-label="タスクの状態別一覧へ移動">
 <button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="active" aria-label="進行中のタスク ${summaryCounts.active}件を表示"><i class="bullet" aria-hidden="true"></i>進行中 <strong>${summaryCounts.active}</strong>件</button>
 <button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="late" aria-label="期限超過のタスク ${summaryCounts.late}件を表示"><i class="bullet" style="background:var(--red)" aria-hidden="true"></i>期限超過 <strong>${summaryCounts.late}</strong>件</button>
@@ -1266,7 +1266,7 @@ function renderToday(){
  ${shown.length?shown.map((t,i)=>originTodayItem(t,i,Boolean(group))).join(''):empty('対応待ちのタスクはありません','優先確認が必要なタスクはありません。')}
  ${group?`<button type="button" class="origin-today-more" data-action="today-group-open">${group.label} ${pool.length}件をタスク一覧で開く ${icon('right',13)}</button>`
   :pool.length>shown.length?`<button type="button" class="origin-today-more" data-route="tasks">残り${pool.length-shown.length}件をタスク一覧で確認 ${icon('right',13)}</button>`:''}
- </div></section>
+ </div></section>${originDepartments.todayMarkup({due:originDueText,base})}</div>
  <div class="right-stack">${originTodayReminders()}<section class="surface"><div class="surface-section"><div class="section-head"><h2>${chosenToday?'今日':'選択日'}の予定 <span class="count">${todayEvents.length}</span></h2><button type="button" class="text-button" data-action="today-calendar-day" aria-label="${esc(dateLabel(selectedDay))}の予定を日の表示で開く">この日の予定を開く ${icon('right',13)}</button></div>
  ${todayEvents.length?`<div class="agenda-line">${todayEvents.map(e=>`<button class="agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><span class="agenda-time">${esc(e.time)}</span><span><span class="agenda-name">${esc(e.title)}</span><span class="agenda-location">${e.end?esc(e.end)+'まで':''}${e.location?' · '+esc(e.location):e.assignee?' · '+esc(e.assignee):''}</span></span></button>`).join('')}</div>`:empty('予定はありません','追加から今日の予定を登録できます。')}
  <button class="text-button" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',14)} 予定を追加</button></div></section>
@@ -2477,10 +2477,11 @@ const originWorkTools=window.WorkBoardOriginWorkTools.create({
  // 取り込み中に別の画面へ移っても、そちらの入力を描き直さない。
  refresh:()=>{if(view==='tools'&&['report','transfer'].includes(originTool))render();}
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkload.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkload.css+window.WorkBoardOriginCompanyOverview.css));
+const originCompanyOverview=window.WorkBoardOriginCompanyOverview.create({esc,icon,refresh:()=>{if(view==='tools'&&originTool==='report'&&originWorkload.isOverview())render()}});
 const originWorkload=window.WorkBoardOriginWorkload.create({
  mount,esc,icon,notify,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,today:()=>base,
- holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,
+ holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,overview:originCompanyOverview,
  refresh:()=>{if(view==='tools'&&originTool==='report')render();}
 });
 mount.addEventListener('change',event=>{
@@ -2668,7 +2669,7 @@ function renderOriginTools(){
  }
  if(originTool==='trash')body=originTrash.markup(match,originToolLimit);
  if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originBackup.section()+originAuditLog.section();
- if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkTools.reportMarkup());
+ if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
  return `${head('その他','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
 }
@@ -4551,6 +4552,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='tool-tab'){if(!['templates','archive','trash','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a.startsWith('load-'))return originWorkload.action(el);
+ if(a==='overview-reload')return originCompanyOverview.reload();
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
  if(a.startsWith('condition-'))return originConditions.action(el,render);
  if(a.startsWith('columns-'))return originColumns.action(el,render);

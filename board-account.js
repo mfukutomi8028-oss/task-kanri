@@ -92,7 +92,8 @@
     name.addEventListener('focus', () => names.replaceChildren(...assignees().filter(value => !taken().has(value)).map(value => el('option', { value }))));
     form.addEventListener('submit', event => { event.preventDefault(); void invite(name, role, chosen); });
     return el('section', {}, el('h3', {}, '招待'),
-      el('p', { class: 'account-note' }, `リンクを本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。リンクは、作ってから${INVITE_DAYS}日以内に1人だけが登録に使えます。登録した後は、期限なくボードを使えます。リンクを知った人は誰でも登録できるため、本人だけに届く方法で送ってください。`), form, invited);
+      el('p', { class: 'account-note' }, `リンクを本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。リンクは、作ってから${INVITE_DAYS}日以内に1人だけが登録に使えます。登録した後は、期限なくボードを使えます。リンクを知った人は誰でも登録できるため、本人だけに届く方法で送ってください。`), form,
+      el('button', { type: 'button', class: 'ghost-button', onclick: () => void openRoster() }, '名簿からまとめて招待'), invited);
   }
   // 参加と同時に入る部署。権限は招待と同じになり、後から「部署と権限」で変えられる。
   function showDepartments(box) {
@@ -104,6 +105,13 @@
       return el('label', {}, input, item.name);
     }));
   }
+  async function openRoster() {
+    const capacity = await company.capacity().catch(() => null);
+    if (!capacity) return report('人数を確認できませんでした。もう一度お試しください。', true);
+    root.WorkBoardRoster.open({ roles: Object.fromEntries(INVITE_ROLES.map(id => [ROLES[id], id])), taken: [...taken()], departments: company.departments(), clean: sanitizeName,
+      free: capacity.plan ? capacity.plan.seats - capacity.used : Infinity, status: () => message.textContent,
+      create: people => inviteAll(people, `${people.length}人の招待リンクを作りました。`, ['member.invite', `${people.length}人`, '名簿からまとめて']) });
+  }
   const fullText = limit => `人数の上限（${limit}人）に達しています。使わない招待を取り消すか、「上限を増やす申し込み」から申し込んでください。`;
   // 部署は一覧から外れた後でも取り消せるよう、招待に書いてあるものを使う。
   const inviteChanges = (token, item) => Object.fromEntries([session.roomId, ...Object.keys(item.departments || {})].map(id => [`${board.accessPath(id, 'invites')}/${token}`, null]));
@@ -114,23 +122,32 @@
     if (busy) return;
     if (!name) { report('招待する人の名前を入力してください。', true); return input.focus(); }
     if (taken().has(name)) { report(`「${name}」は、すでにメンバーか招待中です。別の名前にするか、前の招待を取り消してください。`, true); return input.focus(); }
-    const token = core.inviteToken(), taking = await seatFor(token);
-    if (!taking || !await ensureAssignee(name)) return;
-    const { serverTimestamp } = session.sdk.database;
-    // 端末の時計が少し進んでいても断られないよう、期限は7日より1時間短くする。
-    const terms = { role: role.value, name, by: members[session.uid]?.name || session.user, createdAt: serverTimestamp(), expiresAt: Date.now() + INVITE_DAYS * 86400000 - 3600000 };
-    const names = new Map((company?.departments() || []).map(item => [item.id, item.name]));
-    if (!await save({ ...taking.changes, [`${path('invites')}/${token}`]: { board: boardTitle(), ...terms, ...(taking.seat ? { seat: taking.seat } : {}), ...(departments.length ? { departments: Object.fromEntries(departments.map(id => [id, true])) } : {}) },
-      ...Object.fromEntries(departments.map(id => [`${board.accessPath(id, 'invites')}/${token}`, { board: names.get(id), ...terms }])) },
-      `${name}への招待リンクを作りました。`, ['member.invite', name, ROLES[role.value]])) return;
+    const made = await inviteAll([{ name, role: role.value, departments }], `${name}への招待リンクを作りました。`, ['member.invite', name, ROLES[role.value]]);
+    if (!made) return;
     input.value = '';
     chosen.querySelectorAll('input').forEach(item => { item.checked = false; });
-    await copy(board.inviteLink(session.roomId, token));
+    await copy(made[0].link);
+  }
+  // 招待リンクを作る。people は { name, role, departments: [部署の番号] }。何人でも1回の更新で保存し、一部だけ作られることを防ぐ。
+  async function inviteAll(people, done, audit) {
+    const tokens = people.map(() => core.inviteToken()), taking = await seatsFor(tokens);
+    if (!taking) return null;
+    for (const person of people) if (!await ensureAssignee(person.name)) return null;
+    const { serverTimestamp } = session.sdk.database, names = new Map((company?.departments() || []).map(item => [item.id, item.name]));
+    const by = members[session.uid]?.name || session.user, title = boardTitle(), changes = { ...taking.changes };
+    people.forEach(({ name, role, departments }, at) => {
+      // 端末の時計が少し進んでいても断られないよう、期限は7日より1時間短くする。
+      const terms = { role, name, by, createdAt: serverTimestamp(), expiresAt: Date.now() + INVITE_DAYS * 86400000 - 3600000 }, seat = taking.seats[at];
+      changes[`${path('invites')}/${tokens[at]}`] = { board: title, ...terms, ...(seat ? { seat } : {}), ...(departments.length ? { departments: Object.fromEntries(departments.map(id => [id, true])) } : {}) };
+      for (const id of departments) changes[`${board.accessPath(id, 'invites')}/${tokens[at]}`] = { board: names.get(id), ...terms };
+    });
+    if (!await save(changes, done, audit)) return null;
+    return people.map((person, at) => ({ ...person, link: board.inviteLink(session.roomId, tokens[at]) }));
   }
   // 新しい人の席。上限に達していれば、何も書かずに知らせる。
-  async function seatFor(id) {
+  async function seatsFor(ids) {
     try {
-      const taking = await company.takeSeat(id);
+      const taking = await company.takeSeats(ids);
       if (!taking.full) return taking;
       report(fullText(taking.limit), true);
     } catch (error) { console.warn('Seat is unavailable', error); report('人数を確認できませんでした。もう一度お試しください。', true); }
@@ -210,11 +227,12 @@
     });
     return el('li', {}, el('strong', {}, member.name), role,
       own ? el('span', { class: 'account-self' }, '自分')
-        : el('button', { type: 'button', class: 'ghost-button', onclick: () => {
-          if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、もう一度承認すると使えるようになります。`)) return;
+        : el('div', { class: 'account-row-actions' }, el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の担当を引き継ぐ`, onclick: () => root.WorkBoardHandover.open({ uid, name: member.name, members }) }, '引き継ぐ'),
+          el('button', { type: 'button', class: 'ghost-button', onclick: () => {
+          if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、もう一度承認すると使えるようになります。\n担当中の仕事を渡すときは、先に「引き継ぐ」を使ってください。`)) return;
           void saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),
             `${member.name}の利用を停止しました。`, ['member.stop', member.name]);
-        } }, '利用を停止'));
+        } }, '利用を停止')));
   }
 
   function requestRow([uid, request]) {
@@ -251,10 +269,10 @@
   }
   async function approve(uid, name, role) {
     if (busy) return;
-    const taking = await seatFor(uid);
+    const taking = await seatsFor([uid]);
     if (!taking || !await ensureAssignee(name)) return;
     await saveWith(async () => ({
-      ...taking.changes, [`${path('members')}/${uid}`]: { role, name, ...(taking.seat ? { seat: taking.seat } : {}) },
+      ...taking.changes, [`${path('members')}/${uid}`]: { role, name, ...(taking.seats[0] ? { seat: taking.seats[0] } : {}) },
       [`userBoards/${uid}/${session.roomId}`]: true,
       [`${path('requests')}/${uid}`]: null, ...(role === 'admin' ? await company.follow(uid, { role, name }) : {})
     }), `${name}の利用を承認しました。`, ['member.approve', name, ROLES[role]]);

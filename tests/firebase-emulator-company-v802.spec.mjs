@@ -173,3 +173,98 @@ test('共用のパソコンでは、操作がないと知らせてからログ�
   await page.goto(`/?room=${ROOM}`);
   await expect(page.locator('#boardSession')).toContainText('しばらく操作がなかったため', { timeout: 20_000 });
 });
+
+// 部署を2つ持つ企業。社長はすべての部署、社員は両方、課員は経理だけに入っている。
+const SALES = `d-${'a'.repeat(24)}`, BOOKS = `d-${'b'.repeat(24)}`;
+async function departments() {
+  await company({ seats: 6, departments: 3 });
+  await putDb(`roomsV2/${ROOM}/access/departments`, { [SALES]: { name: '営業', slot: 1, createdAt: NOW }, [BOOKS]: { name: '経理', slot: 2, createdAt: NOW } });
+  await putDb(`roomsV2/${ROOM}/access/departmentSlots`, { s1: SALES, s2: BOOKS });
+  for (const [id, name, people] of [[SALES, '営業', { 社長: 'admin', 社員: 'editor' }], [BOOKS, '経理', { 社長: 'admin', 社員: 'editor', 課員: 'editor' }]]) {
+    await putDb(`roomsV2/${id}`, { access: { origin: { from: ROOM, by: uidOf('社長'), company: ROOM }, members: Object.fromEntries(Object.entries(people).map(([person, role]) => [uidOf(person), { role, name: person }])) },
+      shared: { meta: { roomName: name, users: Object.keys(people), categories: ['PC'] },
+        tasks: id === SALES ? { s1: task('見積もりを送る', { dueDate: '2026-12-01' }), s2: task('終わった訪問', { status: '完了', completedAt: Date.now() - DAY }), s3: task('社長の作業', { assignee: '社長' }) } : { b1: task('請求書の確認', { dueDate: '2099-01-10' }), b2: task('課員の作業', { assignee: '課員' }) },
+        schedules: id === BOOKS ? { m1: { title: '月次の締め', startAt: '2099-01-20T10:00', endAt: '2099-01-20T11:00', assignee: '社員', revision: 1 } } : null } });
+    for (const person of Object.keys(people)) await putDb(`userBoards/${uidOf(person)}/${id}`, true);
+  }
+}
+
+test('ほかの部署の自分の担当を、今日の画面でまとめて見て開ける', async ({ page }) => {
+  await departments(); await visit(page); await login(page, '社員'); await ready(page);
+  const mine = page.locator('.dept-mine');
+  await expect(mine.locator('.count')).toHaveText('2');
+  await expect(mine.locator('.dept-task').first()).toContainText('見積もりを送る');
+  await expect(mine.locator('.dept-task').first()).toContainText('期限超過');
+  await expect(mine).not.toContainText('社長の作業'); await expect(mine).not.toContainText('終わった訪問');
+  await shot(page, 'v802-mine');
+  await mine.getByText('請求書の確認').click();
+  await ready(page);
+  await expect(page.locator('#detailSheet, .detail-sheet, #panel, [role="dialog"]').filter({ hasText: '請求書の確認' }).first()).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('room')).toBe(BOOKS);
+});
+
+test('担当中の仕事を、入っている部署を確かめながら後任へまとめて渡す', async ({ page }) => {
+  await departments(); await visit(page); await login(page, '社長'); await ready(page);
+  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.getByRole('button', { name: '社員の担当を引き継ぐ' }).click();
+  const dialog = page.locator('#handoverDialog');
+  await expect(dialog.locator('fieldset')).toHaveCount(3);
+  await expect(dialog.locator('fieldset', { hasText: '営業' })).toContainText('1件');
+  await expect(dialog).not.toContainText('終わった訪問');
+  // 課員は全社では閲覧者なので、選べない。
+  await expect(dialog.getByLabel('後任').locator('option')).toHaveText(['選んでください', '社長']);
+  await dialog.getByLabel('後任').selectOption({ label: '社長' });
+  await dialog.getByLabel(/全社の作業/).uncheck();
+  await shot(page, 'v802-handover');
+  await dialog.getByRole('button', { name: /件を引き継ぐ/ }).click();
+  await expect(dialog.locator('.account-status')).toContainText('社長に引き継ぎました');
+  const moved = await readDb(`roomsV2/${SALES}/shared/tasks/s1`);
+  expect([moved.assignee, moved.revision, moved.updatedBy]).toEqual(['社長', 2, '社長']);
+  expect((await readDb(`roomsV2/${SALES}/shared/tasks/s2`)).assignee).toBe('社員');
+  expect((await readDb(`roomsV2/${BOOKS}/shared/schedules/m1`)).assignee).toBe('社長');
+  expect((await readDb(`${sharedPath(ROOM)}/tasks/t2`)).assignee).toBe('社員');
+  expect(Object.values(await readDb(`roomsV2/${ROOM}/audit`)).map(item => item.action)).toContain('member.handover');
+});
+
+test('名簿のCSVから、招待できない行を除いてまとめて招待する', async ({ page, browser }) => {
+  await departments(); await visit(page); await login(page, '社長'); await ready(page);
+  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.getByRole('button', { name: '名簿からまとめて招待' }).click();
+  const dialog = page.locator('#rosterDialog');
+  await expect(dialog).toContainText('あと3人');
+  const csv = ['氏名,権限,部署', '新田,編集者,営業、経理', '社員,編集者,', '小川,,', '森,社長,', '林,閲覧者,倉庫', '原,閲覧者,経理', '谷,編集者,'].join('\r\n');
+  await dialog.getByLabel('名簿のCSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(dialog.locator('.is-problem')).toHaveCount(4);
+  await expect(dialog.locator('tr', { hasText: '谷' })).toContainText('人数の上限を超えます');
+  await expect(dialog.locator('tr', { hasText: '林' })).toContainText('部署「倉庫」がありません');
+  await shot(page, 'v802-roster');
+  await dialog.getByRole('button', { name: '3人の招待リンクを作る' }).click();
+  await expect(dialog.locator('.account-status')).toContainText('3人の招待リンクを作りました', { timeout: 20_000 });
+  await shot(page, 'v802-roster-done');
+  const invites = await readDb(`roomsV2/${ROOM}/access/invites`), made = Object.entries(invites).find(([, item]) => item.name === '新田');
+  expect(Object.values(invites).map(item => item.seat).sort()).toEqual([4, 5, 6]);
+  expect(Object.keys(made[1].departments).sort()).toEqual([SALES, BOOKS]);
+  expect((await readDb(`roomsV2/${SALES}/access/invites/${made[0]}`)).name).toBe('新田');
+  expect((await readDb(`${sharedPath(ROOM)}/meta/users`))).toEqual(expect.arrayContaining(['新田', '小川', '原']));
+});
+
+test('部署ごとの状況を件数で見て、権限の見直しを記録する', async ({ page }) => {
+  await departments(); await putDb(`roomsV2/${ROOM}/access/departments/${SALES}/createdAt`, Date.now() - 100 * DAY);
+  await visit(page); await login(page, '社長'); await ready(page);
+  await expect(page.locator('.company-notice')).toContainText('人と権限を見直す時期です');
+  await page.getByRole('button', { name: '部署と権限' }).first().click();
+  await expect(page.locator('.dept-stack')).toContainText('見直しの時期です');
+  await page.getByRole('button', { name: '確かめたことを記録する' }).click();
+  await expect(page.locator('.dept-stack')).toContainText('次の目安は');
+  await shot(page, 'v802-review');
+  expect((await readDb(`companies/${ROOM}/review`)).by).toBe('社長');
+  await page.evaluate(() => { document.querySelector('#modernOriginRoot').shadowRoot.querySelector('[data-route="tools"]').click(); });
+  await page.getByRole('button', { name: /^レポート/ }).first().click();
+  await page.getByRole('button', { name: '部署ごとの状況' }).click();
+  const table = page.locator('.overview-table');
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await expect(table.locator('tr', { hasText: '営業' })).toContainText('2件');
+  await expect(table.locator('tfoot')).toContainText('6件');
+  await expect(table).not.toContainText('見積もり');
+  await shot(page, 'v802-overview');
+});

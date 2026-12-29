@@ -213,6 +213,20 @@
             ".validate": false
           }
         },
+        "review": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid + '/role').val() === 'admin'",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin' && !root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/paused').exists() && (!$board.matches(/^[dp]-/) || root.child('roomsV2/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/access/members/' + auth.uid).exists()) && !$board.matches(/^[dp]-/) && newData.exists()",
+          ".validate": "newData.hasChildren(['at', 'by'])",
+          "at": {
+            ".validate": "newData.val() === now"
+          },
+          "by": {
+            ".validate": "newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "invite": {
           ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('siteAdmins/' + auth.uid).val() === true",
           ".validate": "newData.hasChildren(['token', 'name'])",
@@ -401,7 +415,8 @@
               "assignee",
               "priority",
               "dueDate",
-              "updatedAt"
+              "updatedAt",
+              "completedAt"
             ],
             "$id": {
               ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'contributor' && !root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/paused').exists() && (!$board.matches(/^[dp]-/) || root.child('roomsV2/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/access/members/' + auth.uid).exists()) && !(root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/trialEnd').isNumber() && root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/trialEnd').val() < now) && !data.exists() && newData.child('title').isString() && newData.child('createdBy').val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val() && newData.child('revision').val() === 1",
@@ -417,6 +432,11 @@
                 ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'contributor' && !root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/paused').exists() && (!$board.matches(/^[dp]-/) || root.child('roomsV2/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/access/members/' + auth.uid).exists()) && !(root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/trialEnd').isNumber() && root.child('companies/' + ($board.matches(/^[dp]-/) ? (root.child('roomsV2/' + $board + '/access/origin').child('company').isString() ? root.child('roomsV2/' + $board + '/access/origin').child('company').val() : root.child('roomsV2/' + $board + '/access/origin').child('from').val()) : $board) + '/trialEnd').val() < now) && newData.val() === (data.isNumber() ? data.val() : 0) + 1 && newData.parent().child('comments/' + newData.parent().child('lastComment').val()).exists() && !data.parent().child('comments/' + newData.parent().child('lastComment').val()).exists()"
               }
             }
+          },
+          "schedules": {
+            ".indexOn": [
+              "assignee"
+            ]
           },
           "taskStarts": {
             "$id": {

@@ -164,6 +164,15 @@ try {
   await allow('返事の確認', () => boss.get(`companies/${C}/answer`));
   await deny('全体の管理者が申し込みを作る', () => site.set(`companies/${C}/request`, wish({ by: '運営' })));
 
+  // 権限の見直しの記録。企業の管理者だけが残せて、消せない。
+  const checked = change => ({ at: stamp, by: '社長', ...change });
+  await allow('企業の管理者による見直しの記録', () => boss.set(`companies/${C}/review`, checked()));
+  await deny('一般の人による見直しの記録', () => clerk.set(`companies/${C}/review`, checked({ by: '課員' })));
+  await deny('ほかの人の名前での見直しの記録', () => boss.set(`companies/${C}/review`, checked({ by: '社員' })));
+  await deny('日付をさかのぼった見直しの記録', () => boss.set(`companies/${C}/review`, checked({ at: 1 })));
+  await deny('見直しの記録の取り消し', () => boss.set(`companies/${C}/review`, null));
+  await deny('ほかの企業からの見直しの記録の読取', () => other.get(`companies/${C}/review`));
+
   // 問い合わせ。読めるのは、送った本人と全体の管理者だけ。
   const ask = (user, name, change = {}) => ({ company: C, uid: user.uid, name, kind: 'trouble', text: '開けません', screen: '今日', version: '802', at: stamp, ...change });
   await allow('問い合わせの送信', () => clerk.set(`siteInquiries/ask-clerk-${C.slice(2, 14)}`, ask(clerk, '課員')));

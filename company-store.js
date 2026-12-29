@@ -2,13 +2,13 @@
 // 部署は、ボードと同じ形の別の場所（roomsV2/d-…）を1つ使う。入っていない人に見せないことは、許可の設定が守る。
 (function installCompanyStore(root) {
   'use strict';
-  const core = root.WorkBoardCompanyCore;
-  if (!core || root.WorkBoardCompany) return;
+  const core = root.WorkBoardCompanyCore, work = root.WorkBoardCompanyWorkCore;
+  if (!core || !work || root.WorkBoardCompany) return;
   const listeners = new Set(), emit = () => { for (const listener of listeners) listener(); };
   const clean = value => value && typeof value === 'object' ? value : {};
   const base = id => `roomsV2/${id}`, access = (id, child) => `${base(id)}/access/${child}`;
   const byName = (a, b) => a.name.localeCompare(b.name, 'ja');
-  let session = null, state = 'loading', departments = [], company = { name: '', role: '', registered: false }, notices = [];
+  let session = null, state = 'loading', loadedAt = 0, departments = [], company = { name: '', role: '', registered: false }, notices = [];
 
   const read = async path => { const { ref, get } = session.sdk.database; return (await get(ref(session.db, path))).val(); };
   // メンバーか部署が変わったことを、会話の参加者をそろえる側（origin-modern-v372.js）へ知らせる。
@@ -23,11 +23,14 @@
   const kind = () => core.kindOf(session?.roomId);
   const today = () => core.dateOf(Date.now());
 
-  // 左メニューに出す場所。自分の「今日までのタスク」の数も添える。
+  // 左メニューに出す場所と、そこでの自分の担当。担当の件名は、自分が入っている場所の分だけを読む。
+  const TASKS_SHOWN = 50;
   async function summary(id) {
-    const { ref, get, query, orderByChild, equalTo } = session.sdk.database;
-    const [name, mine] = await Promise.all([read(`${base(id)}/shared/meta/roomName`), get(query(ref(session.db, `${base(id)}/shared/tasks`), orderByChild('assignee'), equalTo(session.user))).then(value => value.val())]);
-    return { id, name: String(name || ''), due: Object.values(clean(mine)).filter(task => !task.completedAt && task.dueDate && task.dueDate <= today()).length };
+    const { ref, get, query, orderByChild, equalTo } = session.sdk.database, shared = `${base(id)}/shared`;
+    const [name, mine] = await Promise.all([read(`${shared}/meta/roomName`), get(query(ref(session.db, `${shared}/tasks`), orderByChild('assignee'), equalTo(session.user))).then(value => work.myTasks(value.val()))]);
+    // 開始日がまだ来ていない「予約」のタスクは、その場所の画面と同じく、進行中に数えない。
+    const starts = id === session.roomId ? [] : await Promise.all(mine.slice(0, TASKS_SHOWN).map(task => tried(read(`${shared}/taskStarts/${task.id}/date`))));
+    return { id, name: String(name || ''), due: mine.filter(task => task.due && task.due <= today()).length, tasks: mine.filter((task, at) => !(starts[at] > today())) };
   }
   async function load() {
     if (!session.account || session.site) { state = 'off'; return emit(); }
@@ -35,8 +38,9 @@
       const home = session.companyId, [boards, role] = await Promise.all([read(`userBoards/${session.uid}`), read(access(home, `members/${session.uid}/role`))]);
       company = { ...company, role: String(role || '') };
       const own = child => isCompanyAdmin() ? tried(read(`companies/${home}/${child}`)) : null;
-      const [plan, request, answer, trialEnd, directory, here] = await Promise.all([own('plan'), own('request'), own('answer'), tried(read(`companies/${home}/trialEnd`)), isCompanyAdmin() ? tried(read(access(home, 'departments'))) : null, summary(home)]);
-      company = { ...company, name: here.name, due: here.due, registered: Boolean(plan), plan, request, answer, trialEnd };
+      const [plan, request, answer, trialEnd, directory, here, reviewed] = await Promise.all([own('plan'), own('request'), own('answer'), tried(read(`companies/${home}/trialEnd`)), isCompanyAdmin() ? tried(read(access(home, 'departments'))) : null, summary(home), own('review')]);
+      const started = Object.values(clean(directory)).map(item => Number(item.createdAt)).filter(Boolean);
+      company = { ...company, name: here.name, due: here.due, tasks: here.tasks, registered: Boolean(plan), plan, request, answer, trialEnd, reviewed, review: work.review(reviewed, started.length ? Math.min(...started) : 0) };
       const found = await Promise.all(Object.keys(clean(boards)).filter(id => core.kindOf(id) === 'department').map(async id => {
         try {
           const origin = await read(access(id, 'origin'));
@@ -46,7 +50,7 @@
         } catch (error) { console.warn('部署を読めませんでした', error); return null; }
       }));
       departments = found.filter(Boolean).sort(byName);
-      state = 'ready';
+      state = 'ready'; loadedAt = Date.now();
     } catch (error) { console.warn('部署の一覧を読めませんでした', error); state = 'error'; }
     emit();
   }
@@ -65,6 +69,8 @@
     // ほかの人がすでに残していれば断られる。それで足りる。
     await set(ref(session.db, `companies/${session.companyId}/lastUsed`), serverTimestamp()).catch(() => {});
   }
+  // 開いたままの画面に戻ったとき、ほかの場所の件数が古ければ読み直す。
+  root.document?.addEventListener('visibilitychange', () => { if (!root.document.hidden && state === 'ready' && Date.now() - loadedAt > 5 * 60000) void load(); });
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || { account: false }; void watch(); return load(); });
 
   // ---- 企業の人数 ----
@@ -73,12 +79,17 @@
     return { plan, seats: clean(seats), used: core.used(seats) };
   }
   const seatBase = () => access(session.companyId, 'seats');
-  // 新しい人・招待に席を割り当てる分。登録前のルームでは席を使わない。
-  async function takeSeat(id) {
+  // 新しい人・招待に席を割り当てる分。1人でも足りなければ、だれにも割り当てない。登録前のルームでは席を使わない。
+  async function takeSeats(ids) {
     const { plan, seats, used } = await capacity();
-    if (!plan) return { seat: 0, changes: {} };
-    const seat = core.nextSeat(seats, plan.seats);
-    return seat ? { seat, changes: { [`${seatBase()}/s${seat}`]: id } } : { full: true, limit: plan.seats, used };
+    if (!plan) return { seats: ids.map(() => 0), changes: {} };
+    const next = { ...seats }, taken = [];
+    for (const id of ids) {
+      const seat = core.nextSeat(next, plan.seats);
+      if (!seat) return { full: true, limit: plan.seats, used };
+      next[`s${seat}`] = id; taken.push(seat);
+    }
+    return { seats: taken, changes: Object.fromEntries(ids.map((id, at) => [`${seatBase()}/s${taken[at]}`, id])) };
   }
   async function freeSeats(ids) {
     const { plan, seats } = await capacity();
@@ -96,6 +107,57 @@
       await load();
       return { ok: true };
     } catch (error) { return failure(error); }
+  }
+
+  // 権限を見直した記録。次の見直しの時期は、ここから数える。
+  async function reviewed(detail) {
+    try {
+      await write({ [`companies/${session.companyId}/review`]: { at: session.sdk.database.serverTimestamp(), by: session.user }, ...await audited('member.review', '権限と部署', detail) });
+      await load();
+      return { ok: true };
+    } catch (error) { return failure(error); }
+  }
+
+  // ---- 引き継ぎ ----
+  // 企業のすべての場所から、その人が担当している、まだ終わっていない仕事を集める。
+  async function openWork(person) {
+    const { ref, get, query, orderByChild, equalTo } = session.sdk.database, names = new Map(departments.map(item => [item.id, item.name]));
+    const own = async (id, child) => (await get(query(ref(session.db, `${base(id)}/shared/${child}`), orderByChild('assignee'), equalTo(person)))).val();
+    const all = [{ id: session.companyId, kind: 'company', members: clean(await read(access(session.companyId, 'members'))) }, ...await places()];
+    const found = await Promise.all(all.map(async place => {
+      const [tasks, schedules, name] = await Promise.all([own(place.id, 'tasks'), own(place.id, 'schedules'), place.kind === 'company' ? '全社' : names.get(place.id) || read(`${base(place.id)}/shared/meta/roomName`)]);
+      return { ...place, name: String(name || (place.kind === 'project' ? '限定プロジェクト' : '部署')), ...work.openWork(tasks, schedules, person) };
+    }));
+    return found.filter(place => place.tasks.length || place.schedules.length);
+  }
+  // 1件ずつ、いまの担当を確かめてから渡す。途中で止まっても、もう一度行えば残りから続く。
+  async function handOver(items, from, to) {
+    const { ref, push, runTransaction } = session.sdk.database, count = kind => items.filter(item => item.kind === kind).length;
+    try { await write(await audited('member.handover', `${from}→${to}`, `タスク${count('tasks')}件・予定${count('schedules')}件`)); } catch (error) { return { ...failure(error), done: 0 }; }
+    let done = 0, skipped = 0, failed = 0;
+    const move = async item => {
+      const target = ref(session.db, `${base(item.place)}/shared/${item.kind}/${item.id}`);
+      try {
+        const id = push(target).key;
+        const result = await runTransaction(target, now => now === null ? null : work.handed(now, { from, to, by: session.user, id, now: Date.now() }) || undefined);
+        if (result.committed && result.snapshot.val()?.assignee === to) done += 1; else skipped += 1;
+      } catch (error) { console.warn('引き継げない項目がありました', error); failed += 1; }
+    };
+    for (let at = 0; at < items.length; at += 10) await Promise.all(items.slice(at, at + 10).map(move));
+    void load();
+    return { ok: !failed, done, skipped, failed };
+  }
+
+  // ---- 部署ごとの状況 ----
+  // 企業の管理者だけが使う。必要な分だけを読むため、終わっていないタスクと、最近終わったタスクに分けて取り出す。
+  async function overview() {
+    const { ref, get, query, orderByChild, startAt, endAt } = session.sdk.database, now = Date.now();
+    const tasks = async (id, range) => (await get(query(ref(session.db, `${base(id)}/shared/tasks`), orderByChild('completedAt'), range))).val();
+    const rows = await Promise.all([{ id: session.companyId, name: '全社' }, ...departments.filter(item => !item.archived)].map(async ({ id, name }) => {
+      const [open, done] = await Promise.all([tasks(id, endAt(0)), tasks(id, startAt(work.overviewFrom(now)))]);
+      return { id, name, ...work.overview(open, done, today(), now) };
+    }));
+    return { rows, total: work.sum(rows), at: now };
   }
 
   // ---- 部署 ----
@@ -207,7 +269,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, requestPlan, capacity, takeSeat, freeSeats, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
+    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, openWork, handOver, overview, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

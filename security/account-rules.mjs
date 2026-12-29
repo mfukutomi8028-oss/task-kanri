@@ -183,6 +183,11 @@ export const accountRules = {
       },
       // 申し込みへの返事。承認も見送りも、企業の管理者が画面で確かめられる。
       answer: { '.read': `${signedIn} && ${adminOf('$board')}`, '.write': isSiteAdmin, '.validate': "newData.hasChildren(['ok', 'at'])", ok: { '.validate': 'newData.isBoolean()' }, text: text(1, 200), at: { '.validate': 'newData.val() === now' }, ...noOther },
+      // 企業の管理者が、人と権限を見直した記録。最後の1回だけを残し、それまでの分は操作の記録で確かめる。
+      review: {
+        '.read': `${signedIn} && ${adminOf('$board')}`, '.write': `${isAdmin} && !${isSub} && newData.exists()`, '.validate': "newData.hasChildren(['at', 'by'])",
+        at: { '.validate': 'newData.val() === now' }, by: { '.validate': memberName }, ...noOther
+      },
       invite: { '.write': isSiteAdmin, '.validate': "newData.hasChildren(['token', 'name'])", token: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` }, name: { '.validate': name }, ...noOther },
       createdAt: { '.write': `${isSiteAdmin} && !data.exists()`, '.validate': 'newData.val() === now' },
       // 最後に使われた日。使っている人の番号は残さない。
@@ -273,7 +278,7 @@ export const accountRules = {
         // 企業を作るときの、ルームの名前と最初の管理者の担当者名。
         meta: { '.write': `${isSiteAdmin} && ${boardIsNew} && $board.matches(/^b-/)` },
         tasks: {
-          '.indexOn': ['status', 'assignee', 'priority', 'dueDate', 'updatedAt'],
+          '.indexOn': ['status', 'assignee', 'priority', 'dueDate', 'updatedAt', 'completedAt'],
           $id: {
             '.write': `${isContributor} && !data.exists() && newData.child('title').isString() && newData.child('createdBy').val() === ${member('auth.uid')}.child('name').val() && newData.child('revision').val() === 1`,
             // コメントは最後に1件ずつ足す。版は、コメントを足す更新でだけ、1つ進められる。
@@ -282,6 +287,7 @@ export const accountRules = {
             revision: { '.write': `${isContributor} && newData.val() === (data.isNumber() ? data.val() : 0) + 1 && ${addsComment("newData.parent().child('lastComment').val()")}` }
           }
         },
+        schedules: { '.indexOn': ['assignee'] },
         // 登録と一緒に決めた開始日。自分が登録したタスクに、1回だけ付けられる。
         taskStarts: { $id: { '.write': `${isContributor} && !data.exists() && newData.exists() && root.child('roomsV2/' + $board + '/shared/tasks/' + $id + '/createdBy').val() === ${member('auth.uid')}.child('name').val()` } }
       },
