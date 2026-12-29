@@ -44,7 +44,7 @@
       if (saving) return;
       saving = true; render();
       try {
-        const { file, text } = await store.make(getSnapshot().roomName || '業務管理ボード');
+        const { file, text } = await store.make(getSnapshot().roomName || 'Matomia');
         if (await download('控え', text, 'json')) { await store.markSaved(file); notify(`控えを保存しました（タスク${file.counts.tasks}件、文書${file.counts.documents}件ほか）。`); }
       } catch (error) { console.warn('控えを保存できませんでした', error); notify('控えを保存できませんでした。通信を確認して、もう一度お試しください。'); }
       finally { saving = false; render(); }

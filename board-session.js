@@ -148,7 +148,7 @@
     const heading = el('h1', { id: 'boardSessionTitle', tabindex: '-1' }, title);
     view.replaceChildren(el('div', { class: 'board-session-panel' },
       el('p', { class: 'board-session-brand' },
-        el('img', { src: 'assets/brand-v184.svg', alt: '', width: '28', height: '28' }), '業務管理ボード'),
+        el('img', { src: 'assets/matomia-icon.svg', alt: '', width: '28', height: '28' }), 'Matomia'),
       heading, ...children));
     (view.querySelector('[data-focus]') || heading).focus({ preventScroll: true });
   }
