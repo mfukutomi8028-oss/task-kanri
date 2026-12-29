@@ -53,6 +53,7 @@ test('Origin creates a canonical task and shares its reference from the detail',
       if(url==='https://abcdefghijklmnopqrst.supabase.co/functions/v1/workboard-messaging'){
         const {action}=JSON.parse(options.body);
         const scope={status:'ok',roomId,personId};
+        if(action==='sync')return Promise.resolve(Response.json({status:'ok',changed:false}));
         if(action==='people')return Promise.resolve(Response.json({...scope,people:[{personId,displayName:name}]}));
         if(action==='directory')return Promise.resolve(Response.json({...scope,conversations:[{id:conversationId,kind:'self',status:'active',role:'member',memberCount:1,joinedAt:1000,revision:1,controlUpdatedAt:1000}],invites:[],hasMore:false,nextCursor:null}));
         if(action==='unread')return Promise.resolve(Response.json({...scope,conversationId,joinedAt:1000,unread:0,complete:true,muted:false,latestIncoming:null}));

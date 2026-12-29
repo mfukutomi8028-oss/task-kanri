@@ -52,7 +52,7 @@ const makesPrivate = `$board.matches(/^p-/) && !${originOf}.matches(/^p-/) && ne
 
 // 人数と部署数の上限。使う分だけ s1, s2 … の番号付きの席を埋め、上限より大きい番号は断る。席の番号は必ず続きにする。
 // 席の値は、人なら利用者番号、招待中なら招待の番号、部署なら部署の番号。相手の側にも同じ席の番号を書く。
-const LIMITS = { seats: 200, departments: 60 };
+const LIMITS = { seats: 100, departments: 60 };
 const inAccess = 'newData.parent().parent()', rooted = `${inAccess}.parent().parent().parent()`;
 const planLimit = kind => `${rooted}.child('companies/' + $board + '/plan/${kind}').val()`;
 // 使い終わった招待は、席の番号が残っていても席を使っていない。

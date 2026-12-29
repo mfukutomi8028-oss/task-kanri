@@ -5,7 +5,7 @@
   const session = await root.WorkBoardSession.ready, core = root.WorkBoardCompanyCore, { sanitizeName, inviteLink, accessPath } = root.WorkBoardSession;
   const { ref, get, update, push, query, orderByChild, limitToLast, serverTimestamp } = session.sdk.database;
   const mount = document.getElementById('siteAdmin'), DAY = 86400000, INVITE_DAYS = 7, SHOWN = 200;
-  const LIMITS = Object.freeze({ seats: 200, departments: 60 });
+  const LIMITS = Object.freeze({ seats: 100, departments: 60 });
   const ACTIONS = Object.freeze({
     'company.create': '企業を作成', 'company.register': '企業として登録', 'company.plan': '上限と契約を変更', 'company.contact': '連絡先とメモを変更', 'company.pause': '利用を停止', 'company.resume': '利用を再開',
     'company.notice': '企業へのお知らせ', 'company.invite': '管理者を招待', 'company.uninvite': '管理者の招待を取り消し', 'site.notice': '全企業へのお知らせ'

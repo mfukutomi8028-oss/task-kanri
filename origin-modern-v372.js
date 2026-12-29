@@ -3463,7 +3463,7 @@ function panelShow(kind,id,edit=false,seed={}){
 // or reveals whether a link exists until the person asks and their own device
 // is approved; the record itself never depends on the link.
 const originMessageLinkNotice={
- locked:'メッセージに接続できないため確認できません。端末の承認と接続を確認してください。',
+ locked:'メッセージに接続できないため確認できません。通信を確認してください。',
  retry:'元メッセージを確認できませんでした。接続を確認して、もう一度お試しください。',
  unavailable:'確認できる元メッセージはありません。リンクがないか、閲覧できない会話です。'
 };
@@ -5107,12 +5107,23 @@ setIconPlaceholders(mount);initTheme();selectOriginColorMode();syncSnapshot();re
 // Installed only in an explicitly enabled release. Existing inbox, navigation
 // and canonical board storage remain independent of the messaging workspace.
 if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnection==='function'){
- Promise.all([import('./origin-messaging-entry.js'),import('./origin-messaging-live.js')]).then(([entry,cloud])=>{
+ Promise.all([import('./origin-messaging-entry.js'),import('./origin-messaging-live.js'),window.WorkBoardCompany?.ready]).then(([entry,cloud])=>{
   const recordKind={task:'tasks',schedule:'events',memo:'memos'};
+  // 会話は企業のルームに置く。部署や限定プロジェクトを開いていても、同じ会話を使う。
+  const company=window.WorkBoardCompany,companyId=()=>company?.companyId()||bridge.readSnapshot().roomId;
+  const withCompany=current=>({...current,companyId:company?.companyId()||current.roomId});
+  // 開いていない部署の業務データ。自分が開ける場所のときだけ、開くためのリンクを返す。
+  const findPlace=ref=>{
+   if(!company||ref.roomId===bridge.readSnapshot().roomId)return null;
+   const name=ref.roomId===company.companyId()?'全社':company.departments().find(item=>item.id===ref.roomId)?.name;
+   return name?{name,href:company.link(ref.roomId)+(ref.type==='memo'?'':'&open='+encodeURIComponent(ref.type+'.'+ref.recordId))}:null;
+  };
   const canReadRecord=(ref,scope)=>{
    const current=bridge.readSnapshot(),kind=recordKind[ref?.type];
-   return Boolean(kind&&current.connectionMode==='remote-online'&&current.roomId===scope?.roomId&&ref.roomId===current.roomId&&findItem(kind,ref.recordId));
+   return Boolean(kind&&current.connectionMode==='remote-online'&&companyId()===scope?.roomId&&ref.roomId===current.roomId&&findItem(kind,ref.recordId));
   };
+  // 招待・部署・権限を変えたら、会話の参加者もすぐに合わせる。
+  window.addEventListener('workboard-people-changed',()=>void originMessagingEntry?.refreshPeople());
   originMessagingEntry=entry.installOriginMessagingEntry({
    root:mount,anchor:$('#originInboxButton'),readConfig:()=>window.WORK_BOARD_MESSAGING,
    isActive:()=>document.documentElement.dataset.wbDisplay==='modern',
@@ -5120,8 +5131,8 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
    connect:()=>bridge.getMessagingConnection(),mountCloud:cloud.mountCloudOriginMessaging,
    warmOnStart:true,onUnreadSummary:setOriginMessagingUnreadSummary,
    onNotification:kind=>notify(kind==='invite'?'新しいグループ招待があります。':'新着メッセージがあります。'),
-   board:{readSnapshot:()=>bridge.readSnapshot(),readMemos:()=>memoBridge.readSnapshot(),subscribe:fn=>bridge.subscribe(fn),
-    canReadRecord,
+   board:{readSnapshot:()=>withCompany(bridge.readSnapshot()),readMemos:()=>memoBridge.readSnapshot(),subscribe:fn=>bridge.subscribe(current=>fn(withCompany(current))),
+    canReadRecord,findPlace,
     closeMessagingDraft(){
      const form=$('#editForm');
      if(form?.dataset.messagingSource!=='true')return;
@@ -5132,7 +5143,7 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
     },
     openBusinessDraft(draft,scope){
      const current=bridge.readSnapshot(),kind={task:'tasks',schedule:'events'}[draft?.kind];
-     if(!kind||current.roomId!==scope?.roomId||draft.source?.roomId!==current.roomId||current.connectionMode!=='remote-online')return false;
+     if(!kind||companyId()!==scope?.roomId||draft.source?.roomId!==companyId()||current.connectionMode!=='remote-online')return false;
      closeOriginSettings();closeCreateMenu();closeSearch();
      panelShow(kind,null,true,{title:draft.title,desc:draft.description??draft.memo,date:selectedDay});
      const form=$('#editForm');

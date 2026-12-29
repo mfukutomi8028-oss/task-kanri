@@ -11,7 +11,9 @@
   let session = null, state = 'loading', departments = [], company = { name: '', role: '', registered: false }, notices = [];
 
   const read = async path => { const { ref, get } = session.sdk.database; return (await get(ref(session.db, path))).val(); };
-  const write = async changes => { const { ref, update } = session.sdk.database; await update(ref(session.db), changes); };
+  // メンバーか部署が変わったことを、会話の参加者をそろえる側（origin-modern-v372.js）へ知らせる。
+  const peopleChanged = () => root.dispatchEvent(new CustomEvent('workboard-people-changed'));
+  const write = async changes => { const { ref, update } = session.sdk.database; await update(ref(session.db), changes); peopleChanged(); };
   const tried = (work, fallback = null) => work.catch(() => fallback);
   const failure = error => {
     console.warn('部署の変更を保存できませんでした', error);
@@ -193,7 +195,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    capacity, takeSeat, freeSeats, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
+    peopleChanged, capacity, takeSeat, freeSeats, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

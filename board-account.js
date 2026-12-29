@@ -151,6 +151,7 @@
     try {
       await update(ref(session.db), { ...changes, ...(audit ? await root.WorkBoardAudit.entry(...audit) : {}) });
       report(done);
+      company?.peopleChanged();
       return true;
     } catch (error) {
       console.warn('Member update failed', error);

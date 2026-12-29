@@ -1,5 +1,6 @@
 // Trusted cloud adapters. The supplied Supabase client must be a server-only
 // service-role client; never construct this adapter in a browser.
+import {createCompanyBindingReader} from './messaging-authorization.mjs';
 import {randomUUID} from 'node:crypto';
 import {inspectMessagingAttachment} from './messaging-attachment-recovery.mjs';
 import {createMessagingAttachmentUploadService} from './messaging-attachment-upload.mjs';
@@ -46,7 +47,7 @@ export function createFirebaseSupabaseAttachmentUploadService({auth,database,sup
   const read=async path=>(await database.ref(path).get()).val();
   const common={
     verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    readBinding:createCompanyBindingReader(database),
     readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId)};
   const upload=createMessagingAttachmentUploadService({clock,...common,readLedger,readObject,putObject,reserve,finalize});
   const readMessage=({roomId,conversationId,messageId})=>read('messagingV1/'+roomId+'/messages/'+conversationId+'/'+messageId);

@@ -104,7 +104,7 @@
       }
       const active = table.departments.filter(item => !item.archived), away = table.departments.filter(item => item.archived), plan = store.company().plan;
       const add = store.isCompanyAdmin() ? `<form class="dept-add" data-dept-form="new"><label>新しい部署の名前<input id="deptName" name="name" maxlength="30" autocomplete="off" value="${esc(adding)}"></label><button class="primary-button"${busy ? ' disabled' : ''}>${icon('plus', 16)} 部署を作る</button></form>${error ? `<p class="project-error" role="alert" style="margin-top:8px">${esc(error)}</p>` : ''}` : '';
-      return `<section class="project-panel"><div class="project-panel-head" style="margin:0"><h2>部署</h2>${plan ? `<span class="project-note">${active.length}／${plan.departments}</span>` : ''}</div>
+      return `<section class="project-panel"><div class="project-panel-head" style="margin:0"><h2>部署</h2>${plan ? `<span class="project-note">使える部署：${plan.departments}つのうち${active.length}つ</span>` : ''}</div>
 <p class="project-note" style="margin-top:6px">部署に入っている人だけが、その部署のタスク・予定・メモ・プロジェクトを見られます。付箋とToDoは、どの部署を開いても同じものが出ます。</p>${add}
 ${active.length ? `<ul class="dept-list">${active.map(row).join('')}</ul>` : '<p class="project-note" style="margin-top:12px">部署はまだありません。</p>'}</section>${matrixMarkup(active)}
 ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p class="project-note" style="margin-top:6px">中身と権限は残っています。企業の管理者以外の一覧には出ません。</p><ul class="dept-list">${away.map(row).join('')}</ul></section>` : ''}`;

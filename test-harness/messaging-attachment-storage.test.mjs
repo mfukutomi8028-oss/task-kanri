@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as storage from '../security/messaging-attachment-storage.mjs';
+import {asCompanyMember} from './messaging-company-fixture.mjs';
 const roomId='roomA',personId='p_'+'a'.repeat(32),peerId='p_'+'b'.repeat(32),conversationId='dm_'+personId+'_'+peerId,requestId='q_'+'c'.repeat(32),attachmentId='00000000-0000-4000-8000-000000000001';
 const data=new TextEncoder().encode('text'),bucket='workboard-attachments-v1',table='workboard_attachments_v1';
 const body=()=>new ReadableStream({start(c){c.enqueue(data);c.close();}});
@@ -14,7 +15,7 @@ function fixture(){
     from(name){assert.equal(name,table);return {select(fields){assert.ok(fields.includes('membership_joined_at'));return {eq(field,id){assert.equal(field,'attachment_id');assert.equal(id,attachmentId);return {maybeSingle:async()=>({data:row,error:null})};}};}};},
     storage:{from(name){assert.equal(name,bucket);return {async upload(path,bytes,options){calls.push(['upload',path,options]);assert.equal(path,attachmentId);if(object)return {data:null,error:{statusCode:'409'}};object=bytes.slice();return {data:{path},error:null};},async download(path){calls.push(['download',path]);return {data:new Blob([object]),error:null};}};}}
   };
-  const service=storage.createFirebaseSupabaseAttachmentUploadService({auth,database,supabase,clock:()=>2000});
+  const service=storage.createFirebaseSupabaseAttachmentUploadService({auth,database:asCompanyMember(database),supabase,clock:()=>2000});
   return {service,calls,get row(){return row;},get object(){return object;},revoke(){active=false;},request:()=>({token:'token',roomId,conversationId,expectedPersonId:personId,requestId,slot:0,filename:'report.txt',mime:'text/plain',declaredBytes:4,body:body()})};
 }
 test('actual upload orchestration uses current Firebase token and epoch with private immutable Supabase object and atomic RPC',async()=>{

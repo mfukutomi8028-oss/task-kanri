@@ -1,7 +1,7 @@
 // Server-side domain transitions for the small conversation-control node.
 // The caller must authenticate the actor, obtain the approved room directory,
 // and apply the transition atomically at the trusted persistence boundary.
-import {conversationIdFor,isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
+import {conversationIdFor,isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId,isSubRoomId} from '../workspace-messaging-core.js';
 
 const fields={openDirect:['personId'],openSelf:[],createGroup:['title','invitees'],invite:['personIds'],respondInvite:['accept'],rename:['title'],transferOwner:['personId'],removeMember:['personId'],leave:[],setArchived:['archived']};
 const creates=new Set(['openDirect','openSelf','createGroup']);
@@ -25,6 +25,7 @@ export function isValidConversationControl(control,conversationId,roomId){
       ||Object.entries(control.members).some(([id,value])=>!isPersonId(id)||!validMember(value)||value.joinedAt>control.updatedAt||value.leftAt>control.updatedAt)
       ||Object.entries(control.invites??{}).some(([id,value])=>!isPersonId(id)||!validInvite(value)||value.invitedAt>control.updatedAt))return false;
   const active=Object.entries(control.members).filter(([,value])=>value.active);
+  if(control.channel!=null&&(control.kind!=='group'||control.channel!==roomId&&!isSubRoomId(control.channel)))return false;
   if(control.kind==='group')return conversationId.startsWith('group_')&&titleOf(control.title)===control.title&&isPersonId(control.ownerId)
     &&active.filter(([,value])=>value.role==='owner').length===1&&control.members[control.ownerId]?.active===true&&control.members[control.ownerId]?.role==='owner'
     &&countParticipants(control)<=100;
@@ -68,7 +69,8 @@ export function applyConversationCommand(current,command,context){
     }else for(const id of people)control.members[id]=member(now);
     return ok(control);
   }
-  if(!current||current.kind!=='group')return fail('forbidden');
+  // 全社と部署の会話は、参加者も名前もメンバー表に合わせる。会話の側からは変えられない。
+  if(!current||current.kind!=='group'||current.channel!=null)return fail('forbidden');
   const me=current.members[actor],pending=current.invites?.[actor];
   if(type==='respondInvite'){
     if(pending?.state!=='pending'||me?.active===true||current.status!=='active')return fail('forbidden');

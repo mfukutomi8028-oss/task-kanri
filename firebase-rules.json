@@ -63,7 +63,7 @@
             ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
           },
           "seats": {
-            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 200 && !newData.parent().parent().parent().parent().child('roomsV2/' + $board + '/access/seats/s' + (newData.val() + 1)).exists()"
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 100 && !newData.parent().parent().parent().parent().child('roomsV2/' + $board + '/access/seats/s' + (newData.val() + 1)).exists()"
           },
           "departments": {
             ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 60 && !newData.parent().parent().parent().parent().child('roomsV2/' + $board + '/access/departmentSlots/s' + (newData.val() + 1)).exists()"

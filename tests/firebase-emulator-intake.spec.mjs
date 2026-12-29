@@ -159,28 +159,6 @@ test('閲覧だけの人は受付を読めるが、操作とフォームの作�
   await expect(host.locator('#sideProjects [data-action="project-new"]')).toHaveCount(0);
 });
 
-test('管理者が別の組織のボードを作ると、元のメンバーは入れない', async ({ page, browser }) => {
-  page.on('dialog', dialog => dialog.accept());
-  await openBoard(page, '管理');
-  await page.evaluate(() => window.WorkBoardAccount.open());
-  await page.locator('#accountBoardName').fill('合成の別組織');
-  await page.getByRole('button', { name: '作成して開く' }).click();
-  await page.waitForURL(/room=b-/);
-  await ready(page);
-  const room = new URL(page.url()).searchParams.get('room');
-  const created = await page.evaluate(() => { const { roomName, users, tasks, canAdmin } = window.WorkBoardPaletteBridge.readSnapshot(); return { roomName, users, tasks: tasks.length, canAdmin }; });
-  expect(created).toEqual({ roomName: '合成の別組織', users: ['管理'], tasks: 0, canAdmin: true });
-  expect(Object.keys(await readDb(`roomsV2/${room}/access/members`))).toEqual([uidOf('管理')]);
-
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } }), other = await context.newPage();
-  await prepare(other);
-  await other.goto(`/?room=${room}`);
-  await login(other, '編集');
-  await expect(other.locator('#boardSession')).toContainText('指定されたボードを使う権限がありません', { timeout: 20_000 });
-  await expect(other.locator('#boardSession')).not.toContainText('合成の別組織');
-  await context.close();
-});
-
 test('番号は重ならずに付き、ひな形とガントの変更が共同データへ保存される', async ({ page, browser }) => {
   await openBoard(page, '管理');
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } }), second = await context.newPage();

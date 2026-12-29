@@ -1,4 +1,5 @@
 // Trusted server-side history boundary. Never import this into the browser.
+import {createCompanyBindingReader} from './messaging-authorization.mjs';
 import {isMessagingRoomId,isPersonId,compareCursor,isConversationId,isMessageId,isMessagingTimestamp,projectMessagingMessage} from '../workspace-messaging-core.js';
 
 // 'from' is an inclusive cursor: clients re-verify the rows they show starting
@@ -107,7 +108,7 @@ export function createFirebaseMessagingHistoryService({auth,database}={}) {
   const read=async path=>(await database.ref(path).get()).val();
   return createMessagingHistoryService({
     verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    readBinding:createCompanyBindingReader(database),
     readMember:({roomId,conversationId,personId})=>read('messagingV1/'+roomId+'/control/'+conversationId+'/members/'+personId),
     readTarget:({roomId,conversationId,messageId})=>read('messagingV1/'+roomId+'/messages/'+conversationId+'/'+messageId),
     // Two bounded queries around the target, each with a one-row probe for more.

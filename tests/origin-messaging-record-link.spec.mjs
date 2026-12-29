@@ -103,6 +103,7 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
       if(url!==endpoint)return realFetch.call(window,url,options);
       const {action,payload}=JSON.parse(options.body);const scope={status:'ok',roomId,personId};
       if(!state.connected||!state.approved)return reply({status:'forbidden'},403);
+      if(action==='sync')return reply({status:'ok',changed:false});
       if(action==='people')return reply({...scope,people:[{personId:pA,displayName:'Synthetic A'},{personId:pB,displayName:'Synthetic B'}].filter((p,i,list)=>list.findIndex(x=>x.personId===p.personId)===i)});
       if(action==='directory')return reply({...scope,conversations:state.member?[{id:group,kind:'group',title:'検証グループ',status:'active',role:'member',memberCount:2,joinedAt:1000,revision:1,controlUpdatedAt:1000}]:[],invites:[],hasMore:false,nextCursor:null});
       if(action==='unread')return reply({...scope,conversationId:payload.conversationId,joinedAt:1000,unread:0,complete:true,muted:false,latestIncoming:null});
@@ -256,7 +257,7 @@ test('an unrelated existing record never gets a link; another authorized member 
 });
 
 for(const options of [{approved:false},{connected:false}]){
-  test((options.approved===false?'unapproved':'offline')+' device: told to connect and never reads the link',async({page})=>{
+  test((options.approved===false?'not a member':'offline')+': told to connect and never reads the link',async({page})=>{
     test.setTimeout(120000);
     await boot(page);await install(page);
     await createTaskFromMessage(page);
@@ -264,8 +265,8 @@ for(const options of [{approved:false},{connected:false}]){
     await boot(page,{reload:true});await install(page,options);
     const {root,dialog}=ui(page);
     await (await openTask(page,TITLE)).click();
-    await expect(root.getByText('メッセージに接続できないため確認できません。端末の承認と接続を確認してください。')).toBeVisible({timeout:20000});
-    await expect(dialog.getByText(/未承認またはオフライン|接続できません/)).toBeVisible();
+    await expect(root.getByText('メッセージに接続できないため確認できません。通信を確認してください。')).toBeVisible({timeout:20000});
+    await expect(dialog.getByText(/準備しています|接続できません/)).toBeVisible();
     expect(await page.evaluate(()=>window.__businessTest.reads.filter(p=>p.includes('/recordLinks/')))).toEqual([]);
     expect(await taskIds(page)).toHaveLength(1);
   });

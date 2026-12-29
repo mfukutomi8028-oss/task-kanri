@@ -31,13 +31,13 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
     if(!current(token))return null;
     const scope=actor,result=await api.readPeople({roomId:scope.roomId});
     if(!current(token)||result?.status!=='ok'||result.roomId!==scope.roomId||result.personId!==scope.personId||!Array.isArray(result.people)||result.people.length>1000)return null;
-    const next=new Map();for(const row of result.people){if(!isPersonId(row?.personId)||!validName(row.displayName)||next.has(row.personId))return null;next.set(row.personId,row.displayName);}
+    const next=new Map();for(const row of result.people){if(!isPersonId(row?.personId)||!validName(row.displayName)||next.has(row.personId))return null;next.set(row.personId,{name:row.displayName,left:row.left===true});}
     if(!next.has(scope.personId))return null;return next;
   }
   function project({scope,snapshot,people,selected,preferences,summary}){
     const rows=[];let directoryComplete=snapshot.complete;
     for(const source of snapshot.conversations){
-      const row={...source,title:source.kind==='self'?'\u81ea\u5206\u5b9b\u3066\u30e1\u30c3\u30bb\u30fc\u30b8':source.kind==='direct'?people.get(source.peerId)||'\u5229\u7528\u8005':source.title,unread:null,latestIncoming:null,lastMessageAt:null,updatedAt:source.controlUpdatedAt,archived:source.status==='archived'};
+      const row={...source,title:source.kind==='self'?'\u81ea\u5206\u5b9b\u3066\u30e1\u30c3\u30bb\u30fc\u30b8':source.kind==='direct'?people.get(source.peerId)?.name||'\u5229\u7528\u8005':source.title,unread:null,latestIncoming:null,lastMessageAt:null,updatedAt:source.controlUpdatedAt,archived:source.status==='archived'};
       const isSelected=row.id===selected&&activeConversation()===selected;
       const unread=unreadSync?unreadSync.read(row.id,row.joinedAt):isSelected?summary:null;
       const personalState=isSelected?preferences:null;
@@ -84,13 +84,13 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
   // The roster loaded with the conversation list (refreshed on every list load)
   // is shown at once; only a missing roster waits for the server (latency).
   // The server re-validates every chosen person when the conversation is made.
-  const others=people=>[...people].filter(([id])=>id!==actor.personId).map(([personId,displayName])=>({personId,displayName}));
+  const others=people=>[...people].filter(([id,person])=>id!==actor.personId&&!person.left).map(([personId,{name}])=>({personId,displayName:name}));
   async function users(){const token=generation;if(current(token)&&roster.has(actor.personId))return others(roster);try{const people=await loadPeople(token);if(!people||!current(token))return [];roster=people;return others(people);}catch(_){return [];}}
   async function execute(conversationId,command){
     const token=generation;if(!current(token))return fail('locked');if(commandPending)return fail('busy');commandPending=true;
     try{const result=await api.executeConversation({roomId:actor.roomId,conversationId,command});if(!current(token))return fail('locked');if(result?.status==='ok'){if(result.conversationId!==conversationId)return fail('unavailable');changed();}return result??fail('unavailable');}catch(_){return fail(current(token)?'unavailable':'locked');}finally{if(current(token))commandPending=false;}
   }
-  return Object.freeze({list,users,resolvePerson:id=>current(generation)?roster.get(id)??null:null,subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');listeners.add(fn);return ()=>listeners.delete(fn);},invalidate:changed,
+  return Object.freeze({list,users,resolvePerson:id=>current(generation)?roster.get(id)?.name??null:null,subscribe(fn){if(typeof fn!=='function')throw new TypeError('Listener required');listeners.add(fn);return ()=>listeners.delete(fn);},invalidate:changed,
     openSelf(){if(!current(generation))return Promise.resolve(fail('locked'));return execute(conversationIdFor({...actor,kind:'self',personIds:[actor.personId]}),{type:'openSelf'});},
     openDirect(personId){if(!current(generation))return Promise.resolve(fail('locked'));if(!isPersonId(personId)||personId===actor.personId||!roster.has(personId))return Promise.resolve(fail('invalid'));return execute(conversationIdFor({...actor,kind:'direct',personIds:[actor.personId,personId]}),{type:'openDirect',personId});},
     async createGroup({title,invitees}={}){if(!current(generation))return fail('locked');if(typeof title!=='string'||!title.trim()||title.trim().length>80||/[\u0000-\u001f\u007f]/.test(title)||!Array.isArray(invitees)||invitees.length>99||new Set(invitees).size!==invitees.length||Array.from(invitees).some(id=>!isPersonId(id)||id===actor.personId||!roster.has(id)))return fail('invalid');
