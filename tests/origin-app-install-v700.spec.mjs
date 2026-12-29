@@ -40,7 +40,7 @@ test('追加に必要な部品がそろい、開くと専用の窓になる指�
 });
 
 for (const width of [1366, 390]) test(`${width}px：設定から追加し、3日目の案内は1回だけ出る`, async ({ page }) => {
-  const root = await open(page, { width, days: 2 }), bar = root.locator('.app-notice');
+  const root = await open(page, { width, days: 2 }), bar = root.locator('#originAppNotice');
   await expect(bar).toBeHidden();
   expect(await offer(page)).toBe(true);
   await expect(bar).toContainText('専用の窓で開けます');
@@ -62,14 +62,14 @@ for (const width of [1366, 390]) test(`${width}px：設定から追加し、3日
 test('使い始めの日は案内を出さない', async ({ page }) => {
   const root = await open(page);
   await offer(page);
-  await expect(root.locator('.app-notice')).toBeHidden();
+  await expect(root.locator('#originAppNotice')).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('work-board-app-hint')).days)).toBe(1);
 });
 
 test('開いたままの窓に戻ると、新しい版を一度だけ知らせる', async ({ page }) => {
   let latest = '0', checks = 0;
   await page.route('**/release-manifest.js?check=*', route => { checks += 1; return route.fulfill({ contentType: 'text/javascript', body: `window.WORK_BOARD_RELEASE = Object.freeze({\n  version: "${latest}",\n` }); });
-  const root = await open(page), bar = root.locator('.app-notice'), back = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const root = await open(page), bar = root.locator('#originAppNotice'), back = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await back();
   expect(checks, '戻るたびには確かめない').toBe(0);
   await page.clock.fastForward(31 * 60000);
@@ -91,7 +91,7 @@ test.describe('iPhone', () => {
   test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
   test('共有ボタンからの追加を案内する', async ({ page }) => {
     const root = await open(page, { width: 390, days: 2 });
-    await expect(root.locator('.app-notice')).toContainText('ホーム画面に追加');
-    await expect(root.locator('.app-notice').getByRole('button')).toHaveText(['閉じる']);
+    await expect(root.locator('#originAppNotice')).toContainText('ホーム画面に追加');
+    await expect(root.locator('#originAppNotice').getByRole('button')).toHaveText(['閉じる']);
   });
 });
