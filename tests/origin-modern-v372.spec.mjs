@@ -872,7 +872,9 @@ test('Origin global search ranks results, filters types and supports keyboard an
  await page.keyboard.press('Escape');
  await expect(results).toBeHidden();
  await expect(input).toHaveValue('');
- await expect(input).toHaveAttribute('aria-expanded','false');
+ // 検索欄（searchbox）に aria-expanded は使えない決まりなので、付いていないことを確かめる。
+ await expect(input).not.toHaveAttribute('aria-expanded');
+ await expect(input).toHaveAttribute('aria-controls','searchResults');
  await page.setViewportSize({width:320,height:760});
  await input.fill('統合検索検証');
  await expect(results).toBeVisible();
