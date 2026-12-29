@@ -239,7 +239,8 @@
         password.focus();
       });
     });
-    show('ログイン', form, button('パスワードを設定・再設定する', () => showReset(email.value.trim())));
+    show('ログイン', form, button('パスワードを設定・再設定する', () => showReset(email.value.trim())),
+      el('a', { class: 'board-session-link', href: 'about.html' }, 'Matomiaについて'));
   }
 
   function showReset(address) {

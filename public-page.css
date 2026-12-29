@@ -1,0 +1,49 @@
+/* ログインしていない人も読める、文章のページ（about.html・security.html）。色は通常の画面とそろえる。印刷して資料としても渡せる。 */
+:root { color-scheme: light dark; --bg: #f5f5f3; --paper: #fff; --ink: #252b37; --soft: #526071; --line: #d5dae1; --accent: #4552c4; --accent-bg: #eceefb; }
+@media (prefers-color-scheme: dark) { :root { --bg: #151920; --paper: #1d222b; --ink: #ebedf4; --soft: #bdc4d2; --line: #444e5e; --accent: #a3abff; --accent-bg: #2e3559; } }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.85 "Noto Sans JP", "Yu Gothic", Meiryo, system-ui, sans-serif; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+header, main, footer { max-width: 960px; margin: 0 auto; padding-inline: clamp(18px, 4vw, 32px); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding-block: 14px; }
+header strong { display: flex; align-items: center; gap: 9px; margin-right: auto; font-size: 18px; }
+header a, footer a { display: inline-flex; align-items: center; min-height: 44px; }
+main { padding-block: 24px 48px; }
+h1, h2, h3, p, ul, ol, figure { margin: 0; }
+h1 { max-width: 22em; font-size: clamp(26px, 5vw, 38px); line-height: 1.45; text-wrap: balance; }
+h2 { font-size: clamp(20px, 3vw, 24px); line-height: 1.5; }
+h3 { font-size: 16px; line-height: 1.6; }
+p, li { max-width: 44em; overflow-wrap: anywhere; }
+.lead { margin-top: 14px; font-size: 17px; }
+.stage { margin-top: 22px; padding: 12px 18px; border-radius: 10px; background: var(--accent-bg); }
+.note { color: var(--soft); font-size: 14px; }
+figure { margin-top: 32px; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+figcaption { margin-top: 8px; color: var(--soft); font-size: 14px; }
+section { margin-top: 52px; display: grid; gap: 16px; }
+ul, ol { padding-left: 1.4em; display: grid; gap: 6px; }
+.points { padding: 0; list-style: none; gap: 0; border-top: 1px solid var(--line); }
+.points li { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: 4px 24px; max-width: none; padding: 16px 0; border-bottom: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); font-size: 15px; }
+caption { padding-bottom: 8px; text-align: left; color: var(--soft); font-size: 14px; }
+th, td { padding: 12px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+thead th { color: var(--soft); font-size: 14px; }
+tbody th { width: 15em; }
+footer { padding-block: 20px 40px; border-top: 1px solid var(--line); color: var(--soft); font-size: 14px; }
+@media (max-width: 640px) {
+  .points li { grid-template-columns: 1fr; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tr { display: block; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  tbody th, td { display: block; width: auto; padding: 2px 0; border: 0; }
+}
+@media print {
+  :root { color-scheme: light; --bg: #fff; --paper: #fff; --ink: #000; --soft: #444; --line: #bbb; --accent: #222; --accent-bg: #f2f2f2; }
+  body { font-size: 10.5pt; line-height: 1.65; }
+  header nav { display: none; }
+  main { padding-block: 0 12pt; }
+  section { margin-top: 20pt; }
+  h2, h3 { break-after: avoid; }
+  tr, .points li, figure { break-inside: avoid; }
+}
