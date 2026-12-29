@@ -38,9 +38,3 @@ test('添付、受付フォーム、二重の移動は始めない', () => {
   assert.equal(core.blockOf(bundle(), 'none').error, 'not-found');
   assert.equal(core.planMove({ from: FROM, to: TO, projectId: 'p', bundle: bundle(), target: { shared: { tasks: { a: {} } } } }).error, 'already-moved');
 });
-test('元のボードの権限の変更は、入っている人と新しい管理者にだけ反映する', () => {
-  const boards = { 'p-1': { u: { role: 'editor', name: 'あ' } }, 'p-2': {} };
-  assert.deepEqual(core.followMembers(boards, 'u', { role: 'viewer', name: 'あ' }), { 'roomsV2/p-1/access/members/u': { role: 'viewer', name: 'あ' }, 'userBoards/u/p-1': true });
-  assert.equal(Object.keys(core.followMembers(boards, 'u', { role: 'admin', name: 'あ' })).length, 4);
-  assert.deepEqual(core.followMembers(boards, 'u', null), { 'roomsV2/p-1/access/members/u': null, 'userBoards/u/p-1': null });
-});

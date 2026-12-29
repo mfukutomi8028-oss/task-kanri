@@ -48,6 +48,7 @@ test('restored device receives unread messages before its first dialog open',asy
    const {action,payload,expectedPersonId}=JSON.parse(options.body);
    if(payload.roomId!==roomId||expectedPersonId!==personId||options.headers.Authorization!=='Bearer synthetic-token'||!approved||!enabled)throw Error('Invalid scope');
    calls.push(action);const scope={status:'ok',roomId,personId};
+   if(action==='sync')return Response.json({status:'ok',changed:false});
    if(action==='people')return Response.json({...scope,people:[{personId,displayName:name},{personId:peerId,displayName:'Synthetic Peer'}]});
    if(action==='directory')return Response.json({...scope,conversations:[{id,kind:'direct',peerId,status:'active',role:'member',memberCount:2,joinedAt:1000,revision:1,controlUpdatedAt:1000,preferences:{favorite:false,muted:false,pinned:false,archived:false}}],invites:[],hasMore:false,nextCursor:null});
    if(payload.conversationId!==id)throw Error('Invalid conversation');

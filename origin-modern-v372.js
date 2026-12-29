@@ -1154,7 +1154,7 @@ function render(){
  nav();renderSideProjects();
  originInboxUpdateBadge();
  if($('#originInboxDialog')?.open)renderOriginInbox();
- const m={today:()=>originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render};
+ const m={today:()=>originDepartments.banner()+originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render,departments:originDepartments.render};
  $('#workspace').innerHTML=m[view]();
  originGuide.mark();
  window.WorkBoardReminderCenter?.hold('intake',view==='intake');
@@ -2500,7 +2500,7 @@ async function dispatchFromTool(command){
  finally{busy=false;syncSnapshot()}
 }
 // 左メニューの6つとは別の画面。同じ画面を選び直したときは、内容だけを描き直す。
-const SIDE_VIEWS=['project','intake','start'];
+const SIDE_VIEWS=['project','intake','start','departments'];
 function openSideView(route){
  closeSideNav();
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
@@ -2528,7 +2528,7 @@ const originProjects=window.WorkBoardOriginProjects.create({
  newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)},
  // 検索の画面に、後から届いた文書の題名を加える。
  onDocuments:()=>{if(view==='search')render()},
- sideChanged:()=>renderSideProjects(),inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
+ sideChanged:()=>renderSideProjects(),placesMarkup:active=>originDepartments.sideMarkup(active),inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
 });
 const originConditions=window.WorkBoardOriginTaskConditions.create({
  mount,esc,icon,dateControl:originDateControl,today:()=>base,getData:()=>data,getSnapshot:()=>snapshot,
@@ -2575,6 +2575,10 @@ window.addEventListener('popstate',()=>{
  if(view==='tasks'){applyOriginTaskFilter(value||window.WorkBoardTaskFilterCore.normalize(null));originTaskUrlShown=false}
  render();
 });
+const originDepartments=window.WorkBoardOriginDepartments.create({
+ mount,esc,icon,notify,openView:openSideView,sideChanged:()=>renderSideProjects(),
+ refresh:()=>{if(view==='departments'||view==='today')render()},isActive:()=>view==='departments'||view==='today'
+});
 const originIntake=window.WorkBoardOriginIntake.create({
  mount,esc,icon,notify,dateLabel,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,
  openView:openSideView,refresh:()=>{if(view==='intake')render()},isActive:()=>view==='intake'
@@ -2585,7 +2589,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+`
 .origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
 .origin-full-search .origin-search-snippet{margin-top:3px;font-size:13px}
 .search-hit mark,.origin-full-search mark{padding:0 1px;border-radius:3px;background:var(--warn-bg);color:inherit}
@@ -3490,7 +3494,7 @@ function panelShow(kind,id,edit=false,seed={}){
 // or reveals whether a link exists until the person asks and their own device
 // is approved; the record itself never depends on the link.
 const originMessageLinkNotice={
- locked:'メッセージに接続できないため確認できません。端末の承認と接続を確認してください。',
+ locked:'メッセージに接続できないため確認できません。通信を確認してください。',
  retry:'元メッセージを確認できませんでした。接続を確認して、もう一度お試しください。',
  unavailable:'確認できる元メッセージはありません。リンクがないか、閲覧できない会話です。'
 };
@@ -4556,6 +4560,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='document-show'){const paper=originProjects.documents.find(id);if(!paper||(panelOpen&&!closePanel(false,false)))return;closeSearch();originProjects.documents.open(paper.project,id);return originProjects.show(paper.project,'links');}
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
+ if(a.startsWith('dept-'))return void originDepartments.action(el);
  if(a.startsWith('start-'))return void originStart.action(el);
  if(a==='side-toggle')return openSideNav();
  if(a==='side-close')return void closeSideNav(true);
@@ -5132,12 +5137,23 @@ setIconPlaceholders(mount);initTheme();selectOriginColorMode();syncSnapshot();re
 // Installed only in an explicitly enabled release. Existing inbox, navigation
 // and canonical board storage remain independent of the messaging workspace.
 if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnection==='function'){
- Promise.all([import('./origin-messaging-entry.js'),import('./origin-messaging-live.js')]).then(([entry,cloud])=>{
+ Promise.all([import('./origin-messaging-entry.js'),import('./origin-messaging-live.js'),window.WorkBoardCompany?.ready]).then(([entry,cloud])=>{
   const recordKind={task:'tasks',schedule:'events',memo:'memos'};
+  // 会話は企業のルームに置く。部署や限定プロジェクトを開いていても、同じ会話を使う。
+  const company=window.WorkBoardCompany,companyId=()=>company?.companyId()||bridge.readSnapshot().roomId;
+  const withCompany=current=>({...current,companyId:company?.companyId()||current.roomId});
+  // 開いていない部署の業務データ。自分が開ける場所のときだけ、開くためのリンクを返す。
+  const findPlace=ref=>{
+   if(!company||ref.roomId===bridge.readSnapshot().roomId)return null;
+   const name=ref.roomId===company.companyId()?'全社':company.departments().find(item=>item.id===ref.roomId)?.name;
+   return name?{name,href:company.link(ref.roomId)+(ref.type==='memo'?'':'&open='+encodeURIComponent(ref.type+'.'+ref.recordId))}:null;
+  };
   const canReadRecord=(ref,scope)=>{
    const current=bridge.readSnapshot(),kind=recordKind[ref?.type];
-   return Boolean(kind&&current.connectionMode==='remote-online'&&current.roomId===scope?.roomId&&ref.roomId===current.roomId&&findItem(kind,ref.recordId));
+   return Boolean(kind&&current.connectionMode==='remote-online'&&companyId()===scope?.roomId&&ref.roomId===current.roomId&&findItem(kind,ref.recordId));
   };
+  // 招待・部署・権限を変えたら、会話の参加者もすぐに合わせる。
+  window.addEventListener('workboard-people-changed',()=>void originMessagingEntry?.refreshPeople());
   originMessagingEntry=entry.installOriginMessagingEntry({
    root:mount,anchor:$('#originInboxButton'),readConfig:()=>window.WORK_BOARD_MESSAGING,
    isActive:()=>document.documentElement.dataset.wbDisplay==='modern',
@@ -5145,8 +5161,8 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
    connect:()=>bridge.getMessagingConnection(),mountCloud:cloud.mountCloudOriginMessaging,
    warmOnStart:true,onUnreadSummary:setOriginMessagingUnreadSummary,
    onNotification:kind=>notify(kind==='invite'?'新しいグループ招待があります。':'新着メッセージがあります。'),
-   board:{readSnapshot:()=>bridge.readSnapshot(),readMemos:()=>memoBridge.readSnapshot(),subscribe:fn=>bridge.subscribe(fn),
-    canReadRecord,
+   board:{readSnapshot:()=>withCompany(bridge.readSnapshot()),readMemos:()=>memoBridge.readSnapshot(),subscribe:fn=>bridge.subscribe(current=>fn(withCompany(current))),
+    canReadRecord,findPlace,
     closeMessagingDraft(){
      const form=$('#editForm');
      if(form?.dataset.messagingSource!=='true')return;
@@ -5157,7 +5173,7 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
     },
     openBusinessDraft(draft,scope){
      const current=bridge.readSnapshot(),kind={task:'tasks',schedule:'events'}[draft?.kind];
-     if(!kind||current.roomId!==scope?.roomId||draft.source?.roomId!==current.roomId||current.connectionMode!=='remote-online')return false;
+     if(!kind||companyId()!==scope?.roomId||draft.source?.roomId!==companyId()||current.connectionMode!=='remote-online')return false;
      closeOriginSettings();closeCreateMenu();closeSearch();
      panelShow(kind,null,true,{title:draft.title,desc:draft.description??draft.memo,date:selectedDay});
      const form=$('#editForm');

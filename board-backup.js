@@ -1,5 +1,5 @@
 // ボード全体の控えの読み書き。計算は backup-core.js、画面は origin-backup.js。
-// 戻す先は必ず新しいボードで、使っているボードへは書かない。
+// 戻す先は必ず新しい部署で、使っているボードへは書かない。戻せるのは企業の管理者だけ。
 (function installBoardBackup(root) {
   'use strict';
   const core = root.WorkBoardBackupCore;
@@ -8,6 +8,7 @@
   let session = null, last = null, loaded = false;
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || {}; watch(); });
   const available = () => Boolean(session?.account) && session.role === 'admin';
+  const canRestore = () => available() && Boolean(root.WorkBoardCompany?.isCompanyAdmin());
   const read = async child => { const { ref, get } = session.sdk.database; return (await get(ref(session.db, child))).val(); };
   const write = async changes => { const { ref, update } = session.sdk.database; await update(ref(session.db), changes); };
   function watch() {
@@ -25,13 +26,14 @@
   const markSaved = file => write({ [`roomsV2/${session.roomId}/shared/backup`]: { at: session.sdk.database.serverTimestamp(), by: session.user, tasks: file.counts.tasks } });
 
   async function restore(file, name, onProgress = () => {}) {
-    if (!available()) return { ok: false, error: 'permission-denied' };
-    const { serverTimestamp } = session.sdk.database, id = `b-${Array.from(crypto.getRandomValues(new Uint8Array(24)), value => (value % 36).toString(36)).join('')}`, base = `roomsV2/${id}`;
-    let made = false;
+    if (!canRestore()) return { ok: false, error: 'permission-denied' };
+    const { serverTimestamp } = session.sdk.database, company = root.WorkBoardCompany;
+    let id = '';
     try {
-      await write({ [`${base}/access/origin`]: { from: session.roomId, by: session.uid }, [`${base}/access/members/${session.uid}`]: { role: 'admin', name: session.user }, [`userBoards/${session.uid}/${id}`]: true });
-      made = true;
-      const packs = core.chunks(file.data, { uid: session.uid, stamp: serverTimestamp() }), stamp = `${base}/access/moving/${session.uid}`;
+      const made = await company.open(name);
+      if (!made.ok) return made;
+      id = made.id;
+      const base = `roomsV2/${id}`, packs = core.chunks(file.data, { uid: session.uid, stamp: serverTimestamp() }), stamp = `${base}/access/moving/${session.uid}`;
       for (const [at, pack] of packs.entries()) {
         onProgress(at, packs.length);
         // ほかの人が作った記録を日時や名前ごと戻すための、2分で切れる印。
@@ -42,15 +44,16 @@
       const result = core.compare(file.data, await contents(id));
       if (!result.ok) { console.warn('控えと一致しません', result.differ); throw new Error('mismatch'); }
       const users = Object.values(file.data.shared?.meta?.users || {}).filter(Boolean);
-      await write({ [`${base}/shared/meta/roomName`]: name, [`${base}/shared/meta/users`]: [...new Set([...users, session.user])] });
+      await write({ [`${base}/shared/meta/roomName`]: name, [`${base}/shared/meta/users`]: [...new Set([...users, session.user])], ...company.withAdmins(id, made.members), ...await root.WorkBoardAudit.entry('department.create', name, '控えから復元', session.companyId) });
+      await company.load();
       return { ok: true, id, counts: result.counts };
     } catch (error) {
       console.warn('控えから戻せませんでした', error);
-      // 途中まで書いた新しいボードは、中身を消して一覧からも外す。
-      if (made) { await write({ [`${base}/shared`]: null }).catch(() => {}); await write({ [`userBoards/${session.uid}/${id}`]: null }).catch(() => {}); }
+      // 途中まで書いた新しい部署は、中身を消して一覧からも外す。
+      if (id) await company.discard(id).catch(cause => console.warn('作りかけの部署を片付けられませんでした', cause));
       return { ok: false, error: error.message === 'mismatch' ? 'mismatch' : /permission/i.test(`${error?.code || ''} ${error?.message || ''}`) ? 'permission-denied' : 'network' };
     }
   }
-  root.WorkBoardBackup = Object.freeze({ ready, available, make, markSaved, restore, last: () => last, loaded: () => loaded, link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
+  root.WorkBoardBackup = Object.freeze({ ready, available, canRestore, make, markSaved, restore, last: () => last, loaded: () => loaded, link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } });
 })(window);

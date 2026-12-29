@@ -9,6 +9,13 @@ export function isMessagingRoomId(value) {
     && value.trim() === value && !/[.#$/\[\]\u0000-\u001f\u007f]/.test(value);
 }
 
+// 部署（d-）と限定プロジェクト（p-）は企業のルームの中の場所で、会話は企業のルームだけに置く。
+export const isSubRoomId = value => typeof value === 'string' && /^[dp]-[a-z0-9]{20,40}$/.test(value);
+// 業務データへのリンクは、企業のルームと、その中の場所を指せる。開けるかどうかは、読む人の許可で決まる。
+export const isReferenceRoom = (value, roomId) => value === roomId || isSubRoomId(value);
+// 会話を置くルーム。部署や限定プロジェクトを開いているときも、企業のルームを使う。
+export const messagingRoomOf = snapshot => snapshot?.companyId || snapshot?.roomId;
+
 // IDs are unique inside a room. The caller generates opaque person/group UUIDs;
 // neither display names nor group titles affect identity.
 export function conversationIdFor({roomId, kind, personIds, groupId} = {}) {
@@ -92,7 +99,7 @@ export const isMessagingTimestamp=value=>Number.isSafeInteger(value)&&value>=0;
 
 export function validateRoomMessageInput(input,roomId){
   const data=validateMessageInput(input);
-  if(!isMessagingRoomId(roomId)||data.refs.some(ref=>ref.roomId!==roomId)||data.replyTo!==null&&!isMessageId(data.replyTo))throw new TypeError('Invalid message reference');
+  if(!isMessagingRoomId(roomId)||data.refs.some(ref=>!isReferenceRoom(ref.roomId,roomId))||data.replyTo!==null&&!isMessageId(data.replyTo))throw new TypeError('Invalid message reference');
   return data;
 }
 
@@ -114,7 +121,7 @@ export function projectMessagingMessage(raw,{roomId,joinedAt}){
   const rawRefs=raw.refs??[];
   if(!Array.isArray(rawRefs)||rawRefs.length>20)throw new TypeError('Invalid stored references');
   const refs=Array.from(rawRefs,ref=>{
-    if(!isRecord(ref)||ref.roomId!==roomId)throw new TypeError('Cross-room reference');
+    if(!isRecord(ref)||!isReferenceRoom(ref.roomId,roomId))throw new TypeError('Cross-room reference');
     return {roomId:ref.roomId,type:ref.type,recordId:ref.recordId};
   });
   const input=validateRoomMessageInput({body:raw.body,replyTo:raw.replyTo??null,refs,

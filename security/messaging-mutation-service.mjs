@@ -1,4 +1,4 @@
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {createCompanyBindingReader,readApprovedMessagingActor} from './messaging-authorization.mjs';
 // Server-side orchestration. Persistence must enforce the exact supplied actor,
 // membership epoch and record at commit time, not just before a transaction.
 import {messagingBudgetDecision} from './messaging-budget.mjs';
@@ -183,7 +183,7 @@ export function createFirebaseMessagingMutationService({auth,database,withActorD
   const read=async path=>(await database.ref(path).get()).val();
   return createMessagingMutationService({digestKey,clock,claimAttachments,reserveSend,acquireAttachmentLease,diagnostic,reportTiming,publishActivity:createFirebaseMessagingActivityPublisher({database}),
     verifyToken:token=>auth.verifyIdToken(token,true),
-    readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+    readBinding:createCompanyBindingReader(database),
     readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId),
     async transactMessage(scope,decide,timed){
       const override={uid:scope.uid,token:{workboardMessageMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,joinedAt:scope.joinedAt,messageId:scope.messageId,...(scope.controlRevision===undefined?{}:{controlRevision:scope.controlRevision})}};

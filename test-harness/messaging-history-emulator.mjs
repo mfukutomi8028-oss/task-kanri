@@ -35,6 +35,9 @@ try{
   const messages={};
   for(let i=0;i<57;i++)messages[msgId(i)]={senderId:p,createdAt:i<=1?1000:1050,revision:1,body:'Synthetic message '+i};
   messages[msgId(55)]={...messages[msgId(55)],deletedAt:1100,body:'Removed text',refs:[{title:'Removed title'}]};
+  // メッセージを使えるのは、いま企業のメンバーである人だけ。
+  const joinCompany=(roomId,accounts)=>db.ref('roomsV2/'+roomId+'/access/members').set(Object.fromEntries(accounts.map(account=>[account.localId,{role:'editor',name:'Synthetic'}])));
+  await joinCompany(room,[alice,bob,unknown]);
   await db.ref(access).set({[alice.localId]:binding(alice,p),[bob.localId]:binding(bob,other),[unknown.localId]:binding(unknown,'p_'+'d'.repeat(32),false)});
   await db.ref(root).set({control:{[group]:{kind:'group',status:'active',members:{[p]:{active:true,joinedAt:1000,role:'member'}}}},messages:{[group]:messages}});
   const call={token:alice.idToken,roomId:room,conversationId:group};
@@ -244,6 +247,7 @@ try{
   const directoryRoom='roomDirectory',directoryRoot='messagingV1/'+directoryRoom,directoryAccess='messagingAccessV1/'+directoryRoom,rosterPath='messagingRosterV1/'+directoryRoom;
   const directoryGroup='group_g_'+'1'.repeat(32),direct='dm_'+p+'_'+other,personalConversation='self_'+p;
   const directoryBinding=(account,personId,approved=true)=>({...binding(account,personId,approved),roomId:directoryRoom});
+  await joinCompany(directoryRoom,[alice,bob,unknown]);
   await db.ref(directoryAccess).set({[alice.localId]:directoryBinding(alice,p),[bob.localId]:directoryBinding(bob,other),[unknown.localId]:directoryBinding(unknown,'p_'+'d'.repeat(32),false)});
   const roster={revision:1,people:{[p]:{displayName:'Synthetic A'},[other]:{displayName:'Synthetic B'}}};
   await db.ref(rosterPath).set(roster);

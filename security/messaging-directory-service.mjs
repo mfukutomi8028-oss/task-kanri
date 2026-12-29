@@ -1,4 +1,4 @@
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {createCompanyBindingReader,readApprovedMessagingActor} from './messaging-authorization.mjs';
 // Trusted server-side discovery. An index is a candidate list, never a grant.
 // No message bodies, entire room collections, or credentials enter this API.
 import {isConversationId,isMessagingRoomId,isPersonId} from '../workspace-messaging-core.js';
@@ -27,6 +27,7 @@ function project(control,personId,includePeople=false){
     const row={id:control.id,kind:control.kind,status:control.status,role:member.role,memberCount:Object.values(control.members).filter(m=>m.active).length,joinedAt:member.joinedAt,revision:control.revision,controlUpdatedAt:control.updatedAt};
     if(control.kind==='group'){
       row.title=control.title;
+      if(control.channel!=null)row.channel=control.channel;
       if(includePeople)row.participantIds=Object.entries(control.members).filter(([,record])=>record.active).map(([person])=>person);
     }
     if(control.kind==='direct')row.peerId=Object.keys(control.members).find(id=>id!==personId);
@@ -149,7 +150,7 @@ export function createFirebaseMessagingDirectoryServices({auth,database}={}){
   const root=roomId=>'messagingV1/'+roomId;
   const indexPath=({roomId,personId})=>root(roomId)+'/directoryIndex/'+personId;
   const readControl=({roomId,conversationId})=>read(root(roomId)+'/control/'+conversationId);
-  const directory=createMessagingDirectoryService({readControl,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),
+  const directory=createMessagingDirectoryService({readControl,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:createCompanyBindingReader(database),
     readPreferences:({roomId,personId,conversationId,joinedAt})=>read(root(roomId)+'/personal/'+personId+'/'+conversationId+'/'+joinedAt+'/preferences'),
     async readPersonal({roomId,personId,conversationId,joinedAt}){
       const path=root(roomId)+'/personal/'+personId+'/'+conversationId+'/'+joinedAt;

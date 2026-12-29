@@ -25,6 +25,9 @@ try{
   const binding=(user,personId,approved=true)=>({uid:user.localId,roomId:room,personId,displayName:'Synthetic',approved,active:true});
   const msg=i=>'msg_'+p+'_q_'+i.toString(16).padStart(32,'0');
   const rid=i=>'q_'+i.toString(16).padStart(32,'0');
+  // メッセージを使えるのは、いま企業のメンバーである人だけ。
+  const joinCompany=(roomId,accounts)=>db.ref('roomsV2/'+roomId+'/access/members').set(Object.fromEntries(accounts.map(account=>[account.localId,{role:'editor',name:'Synthetic'}])));
+  await joinCompany(room,[alice,aliceNew,bob,pending,carol]);
   await db.ref(access).set({[alice.localId]:binding(alice,p),[aliceNew.localId]:binding(aliceNew,p),[bob.localId]:binding(bob,other),[pending.localId]:binding(pending,p,false),[carol.localId]:binding(carol,c3)});
   await db.ref(root).set({
     control:{[group]:{kind:'group',status:'active',members:{[p]:{active:true,joinedAt:1000,role:'member'},[c3]:{active:true,joinedAt:1000,role:'member'}}},

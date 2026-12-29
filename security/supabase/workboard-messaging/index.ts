@@ -11,6 +11,7 @@ import { createFirebaseMessagingHistoryService } from '../../messaging-history-s
 import { createFirebaseMessagingMutationService } from '../../messaging-mutation-service.mjs';
 import { createFirebaseMessagingDirectoryServices } from '../../messaging-directory-service.mjs';
 import { createFirebaseMessagingConversationService } from '../../messaging-conversation-service.mjs';
+import { createFirebaseMessagingCompanySync } from '../../messaging-company.mjs';
 import { createMessagingApiHandler } from '../../messaging-api-handler.mjs';
 import { createFirebaseSupabaseAttachmentUploadService } from '../../messaging-attachment-storage.mjs';
 import { createFirebaseMessagingRecordOriginService } from '../../messaging-record-origin-service.mjs';
@@ -44,6 +45,7 @@ Deno.serve(createMessagingRuntime({
   }),
   createDirectory: createFirebaseMessagingDirectoryServices,
   createConversations: createFirebaseMessagingConversationService,
+  createCompany: createFirebaseMessagingCompanySync,
   // Opt-in, bounded diagnostics: never log message text, identity or request data.
   createApiHandler: (options: Parameters<typeof createMessagingApiHandler>[0]) => createMessagingApiHandler({
     ...options,

@@ -2,7 +2,7 @@
 // message schema is unchanged: body + authorized room/type/recordId refs.
 // A marker identifies the type and exact encoded record ID, not an array
 // position. It can only resolve to an existing validated reference.
-import {isMessagingRoomId,validateMessageInput} from './workspace-messaging-core.js';
+import {isMessagingRoomId,isReferenceRoom,isSubRoomId,validateMessageInput} from './workspace-messaging-core.js';
 
 const PREFIX='\uff3b\u696d\u52d9\u30ea\u30f3\u30af\u5f62\u5f0f:1\uff3d\n';
 const OPEN='\uff3b\u696d\u52d9\u30ea\u30f3\u30af:';
@@ -40,7 +40,9 @@ const escapeText=value=>value.replace(/\\/g,'\\\\').replace(/\uff3b/g,'\\\uff3b'
 const marker=ref=>OPEN+ref.type+':'+encodeURIComponent(ref.recordId)+CLOSE;
 function checkedRefs(refs){
   const normalized=validateMessageInput({body:'reference',refs}).refs;
-  if(normalized.some(ref=>ref.roomId!==normalized[0]?.roomId))throw new TypeError('Cross-room reference');
+  // ほかの企業の記録と、印だけでは見分けられない組み合わせ（場所が違う同じ番号）は受け付けない。
+  const companies=new Set(normalized.filter(ref=>!isSubRoomId(ref.roomId)).map(ref=>ref.roomId));
+  if(companies.size>1||new Set(normalized.map(marker)).size<new Set(normalized.map(identityOf)).size)throw new TypeError('Cross-room reference');
   return normalized;
 }
 function checkBody(body){
@@ -129,7 +131,7 @@ function canonicalDraft(draft,roomId){
   const refs=[],seen=new Map(),parts=[],legacyRefs=[],legacySeen=new Set();
   function normalizeRef(ref){
     const value=checkedRefs([ref])[0];
-    if(value.roomId!==roomId)throw new TypeError('Cross-room draft reference');
+    if(!isReferenceRoom(value.roomId,roomId))throw new TypeError('Cross-room draft reference');
     const identity=identityOf(value);
     if(!seen.has(identity)){if(refs.length>=20)throw new TypeError('Too many references');seen.set(identity,refs.length);refs.push(value);}
     return refs[seen.get(identity)];
