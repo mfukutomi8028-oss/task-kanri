@@ -133,27 +133,6 @@ try {
   await deny('停止後の個人データ読取', () => fresh.get(`${B1}/personal/${fresh.uid}`));
   await deny('管理者が自分を停止', () => admin.set(`${B1}/access/members/${admin.uid}`, null));
 
-  // 新しいボード: 管理者だけが、何も無い場所に作れる。元のボードの人は入れない。
-  const boardOf = letter => `b-${letter.repeat(24)}`;
-  const creation = (user, id, from = 'test-rules-1', changes = {}) => ({
-    [`roomsV2/${id}/access/origin`]: { from, by: user.uid }, [`roomsV2/${id}/access/members/${user.uid}`]: { role: 'admin', name: '管理' },
-    [`userBoards/${user.uid}/${id}`]: true, ...changes
-  });
-  for (const letter of ['a', 'c', 'd', 'e']) for (const child of [`roomsV2/${boardOf(letter)}`]) await database(PROJECT, child, 'DELETE');
-  await deny('編集者によるボード作成', () => editor.update(creation(editor, boardOf('a'))));
-  await deny('管理していないボードを元にした作成', () => admin.update(creation(admin, boardOf('a'), 'test-rules-2')));
-  await deny('経路を偽った作成', () => admin.update(creation(admin, boardOf('a'), 'test-rules-1/shared')));
-  await deny('決まった形でない番号での作成', () => admin.update(creation(admin, 'other-board')));
-  await deny('他の人を最初の管理者にする作成', () => admin.update({ ...creation(admin, boardOf('a')), [`roomsV2/${boardOf('a')}/access/members/${editor.uid}`]: { role: 'admin', name: '編集' } }));
-  await deny('元を示さない管理者登録', () => admin.set(`roomsV2/${boardOf('a')}/access/members/${admin.uid}`, { role: 'admin', name: '管理' }));
-  await allow('管理者によるボード作成', () => admin.update(creation(admin, boardOf('a'))));
-  await allow('作ったボードの名前', () => admin.set(`roomsV2/${boardOf('a')}/shared/meta/roomName`, '新しい組織'));
-  await deny('既にあるボードの乗っ取り', () => admin.update(creation(admin, 'test-rules-2')));
-  await deny('作ったボードへの再作成', () => admin.update(creation(admin, boardOf('a'))));
-  await deny('元のボードの編集者による読取', () => editor.get(`roomsV2/${boardOf('a')}/shared`));
-  await deny('元のボードの編集者による参加', () => editor.set(`userBoards/${editor.uid}/${boardOf('a')}`, true));
-  await deny('元の記録の書き換え', () => admin.set(`roomsV2/${boardOf('a')}/access/origin/from`, 'test-rules-2'));
-
   // 受付フォーム
   const T = 'T'.repeat(32), id = letter => letter.repeat(28);
   await database(PROJECT, `intakeForms/${T}`, 'DELETE'); await database(PROJECT, `${B1}/intake`, 'DELETE'); await database(PROJECT, 'intakeStatus/test-rules-1', 'DELETE');
@@ -459,7 +438,7 @@ try {
 
   // 限定プロジェクト。移すときの印がある間だけ、管理者が、ほかの人の記録を日時ごと写せる。
   const PRIVATE = `p-${'a'.repeat(12)}${Date.now().toString(36)}`.padEnd(26, 'b'), PB = `roomsV2/${PRIVATE}`;
-  const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });
+  const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid, company: 'test-rules-1' }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });
   await deny('編集者の限定プロジェクトの作成', () => editor.update(making(editor)));
   await allow('管理者の限定プロジェクトの作成', () => admin.update(making(admin)));
   await allow('中の人の、元のボードの確認', () => admin.get(`${PB}/access/origin/from`));

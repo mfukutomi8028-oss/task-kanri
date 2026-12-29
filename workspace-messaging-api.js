@@ -14,6 +14,19 @@ const safeFilename=v=>typeof v==='string'&&v===v.trim()&&Array.from(v).length>=1
 // the United States (where the database already is): no other jurisdiction.
 export const MESSAGING_FUNCTION_REGIONS=Object.freeze(['ap-northeast-1','us-east-1','us-west-1','us-west-2']);
 const codes=Object.freeze({ok:200,sent:200,invalid:400,forbidden:403,conflict:409,stale:409,limit:429,expired:409,'storage-limit':429,'daily-limit':429,full:409,missing:404,unavailable:503});
+/** 企業のメンバーとして、メッセージを使う準備をサーバーへ頼む。初めての人は、まだ本人の対応が無いので、ほかの要求と別に送る。 */
+export async function requestMessagingSync({endpoint,region=null,roomId,getToken,fetchImpl=globalThis.fetch}={}){
+  if(!isMessagingRoomId(roomId))return fail('invalid');
+  const url=new URL(endpoint);
+  if(region!==null)url.searchParams.set('forceFunctionRegion',region);
+  try{
+    const token=await getToken();
+    if(typeof token!=='string'||!token||token.length>16384||/[\s,]/.test(token))return fail('locked');
+    const response=await fetchImpl(url.href,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'sync',payload:{roomId}}),mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+    const value=await response.json();
+    return Object.hasOwn(codes,value?.status)&&codes[value.status]===response.status?value:fail('unavailable');
+  }catch(_){return fail('unavailable');}
+}
 export function createMessagingApiTransport({endpoint,session,getToken,fetchImpl=globalThis.fetch,region=null}={}){
   let url;try{url=new URL(endpoint);}catch(_){throw new TypeError('HTTPS endpoint required');}
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||typeof session?.subscribe!=='function'||typeof session?.getSnapshot!=='function'||typeof getToken!=='function'||typeof fetchImpl!=='function')throw new TypeError('HTTPS endpoint and bound session required');

@@ -1,6 +1,6 @@
 // メッセージ機能は、ボードにログイン済みのアカウントをそのまま使う。
 // The legacy board remains the owner of its existing Firebase app and database.
-import {isMessagingRoomId} from './workspace-messaging-core.js';
+import {isMessagingRoomId,messagingRoomOf} from './workspace-messaging-core.js';
 import {MESSAGING_FUNCTION_REGIONS} from './workspace-messaging-api.js';
 const status=value=>({status:value});
 const safeDispose=handle=>{try{handle?.dispose();}catch(_){/* Closing must invalidate pending work. */}};
@@ -14,8 +14,8 @@ export function resolveMessagingLaunchConfig(value){
   return Object.freeze({endpoint:url.href,attachmentsEnabled:value.attachmentsEnabled===true,...(region===null?{}:{region})});
 }
 function context(snapshot){
-  const user=snapshot?.currentUser;
-  return snapshot?.connectionMode==='remote-online'&&isMessagingRoomId(snapshot.roomId)&&typeof user==='string'&&user.length>=1&&user.length<=64&&user.trim()===user&&!/[\u0000-\u001f\u007f]/.test(user)?JSON.stringify([snapshot.roomId,user]):null;
+  const user=snapshot?.currentUser,roomId=messagingRoomOf(snapshot);
+  return snapshot?.connectionMode==='remote-online'&&isMessagingRoomId(roomId)&&typeof user==='string'&&user.length>=1&&user.length<=64&&user.trim()===user&&!/[\u0000-\u001f\u007f]/.test(user)?JSON.stringify([roomId,user]):null;
 }
 export function createOriginMessagingLauncher({readConfig,readBoard,connect,mount}={}){
   if([readConfig,readBoard,connect,mount].some(fn=>typeof fn!=='function'))throw new TypeError('Messaging launch adapters required');

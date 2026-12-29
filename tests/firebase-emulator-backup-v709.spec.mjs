@@ -10,6 +10,8 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const task = (title, change = {}) => ({ title, status: '未着手', assignee: '編集', category: 'PC', priority: '中', description: '', projectId: 'p', createdBy: '編集', createdAt: NOW, updatedAt: NOW, revision: 1, ...change });
 test.beforeEach(async () => {
   await resetBoard(ROOM, { 管理: 'admin', 編集: 'editor', 閲覧: 'viewer' });
+  // 戻す先は企業の部署なので、企業として登録しておく。
+  await putDb(`companies/${ROOM}`, { createdAt: NOW, plan: { name: '合成の企業', seats: 5, departments: 3 } });
   await putDb(S, {
     meta: { roomName: '合成の部署', users: ['管理', '編集', '閲覧'], categories: ['PC'] },
     projects: { p: { name: '計画', color: 'teal', milestones: { m: { name: '節目', date: '2027-02-01' } }, createdAt: NOW, revision: 1 }, empty: { name: '空の計画', createdAt: NOW, revision: 1 } },
@@ -47,7 +49,7 @@ async function save(page) {
   expect(file.suggestedFilename()).toMatch(/^Matomia_控え_.*\.json$/);
   return file.path();
 }
-for (const width of [1366, 390]) test(`${width}px：控えを保存し、新しいボードへ戻すと、件数と中身が一致する`, async ({ page }) => {
+for (const width of [1366, 390]) test(`${width}px：控えを保存し、新しい部署へ戻すと、件数と中身が一致する`, async ({ page }) => {
   await page.setViewportSize({ width, height: 860 });
   const by = { by: '編集', uid: uidOf('編集') };
   await putDb(`${BOARD}/worklogs/worklog-synthetic-1`, { task: 'mid', ...by, date: '2026-12-01', minutes: 45, note: '調べもの', createdAt: NOW - 9 * DAY, updatedAt: NOW - 8 * DAY });
@@ -64,8 +66,8 @@ for (const width of [1366, 390]) test(`${width}px：控えを保存し、新し�
   const path = await save(page), text = fs.readFileSync(path, 'utf8');
   expect(text).not.toContain(PRIVATE);
   await expect(section).toContainText('（管理さん・タスク4件）');
-  const before = await readDb(BOARD);
-  await section.getByRole('button', { name: '控えから新しいボードを作る' }).click();
+  const before = await readDb(BOARD), rest = value => ({ ...value, access: { ...value.access, departments: null, departmentSlots: null }, audit: null });
+  await section.getByRole('button', { name: '控えから新しい部署を作る' }).click();
   const dialog = page.locator('#originBackupDialog');
   await dialog.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(text.replace('大きな仕事', '別の仕事')) });
   await expect(dialog.getByRole('alert')).toContainText('保存したときと変わっています');
@@ -78,8 +80,8 @@ for (const width of [1366, 390]) test(`${width}px：控えを保存し、新し�
   await expect(dialog).toContainText('控えと一致しました', { timeout: 20_000 });
   await shot(page, `backup-done-${width}`);
   const href = await dialog.locator('a.primary-button').getAttribute('href'), id = new URLSearchParams(href.split('?')[1]).get('room'), made = await readDb(`roomsV2/${id}`);
-  expect(id).toMatch(/^b-/);
-  expect(await readDb(BOARD)).toEqual(before);
+  expect(id).toMatch(/^d-/);
+  expect(rest(await readDb(BOARD))).toEqual(rest(before));
   expect([made.shared.tasks, made.shared.projects, made.shared.numbering, made.shared.workflowV148, made.shared.taskStarts]).toEqual([before.shared.tasks, before.shared.projects, before.shared.numbering, before.shared.workflowV148, before.shared.taskStarts]);
   expect([made.worklogs, made.workTotals, made.documents]).toEqual([before.worklogs, before.workTotals, before.documents]);
   expect([made.projectTemplates.body, made.views['view-synthetic-1'].name, made.shared.meta.roomName]).toEqual([before.projectTemplates.body, '自分の確認待ち', '合成の部署（復元）']);
@@ -102,7 +104,7 @@ test('30日を過ぎると管理者の「今日」に知らせ、後にすると
   await openSettings(other).catch(() => {});
   await expect(other.locator('[data-action="backup-save"]')).toHaveCount(0);
 });
-test('途中で通信が切れたら、作りかけのボードを一覧に残さない', async ({ page }) => {
+test('途中で通信が切れたら、作りかけの部署を一覧に残さない', async ({ page }) => {
   await visit(page, '管理');
   await openSettings(page);
   const path = await save(page);
@@ -113,4 +115,5 @@ test('途中で通信が切れたら、作りかけのボードを一覧に残�
   const result = await page.evaluate(async data => window.WorkBoardBackup.restore({ data, counts: {} }, '失敗する'), broken.data);
   expect(result.ok).toBe(false);
   expect(Object.keys(await readDb(`userBoards/${uidOf('管理')}`))).toEqual(boards);
+  expect([await readDb(`${BOARD}/access/departments`), await readDb(`${BOARD}/access/departmentSlots`)]).toEqual([null, null]);
 });

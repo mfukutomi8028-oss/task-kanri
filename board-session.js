@@ -28,8 +28,12 @@
 
   const sanitizeRoomId = value => String(value || '').replace(/[.#$/\[\]]/g, '-').slice(0, 60);
   const sanitizeName = value => String(value || '').normalize('NFKC').replace(/\s+/g, '').slice(0, 12);
-  // 選んだ人だけが見られる限定プロジェクトの場所。ボードの一覧には出さず、元のボードの左メニューから開く。
+  // 企業のルームの中の場所。部署は d-、選んだ人だけの限定プロジェクトは p-。ボードの一覧には出さず、左メニューから開く。
   const isPrivateBoard = roomId => /^p-[a-z0-9]{20,40}$/.test(roomId);
+  const isDepartment = roomId => /^d-[a-z0-9]{20,40}$/.test(roomId);
+  const isInside = roomId => isPrivateBoard(roomId) || isDepartment(roomId);
+  // 企業全体の管理者だけが使う「管理者ボード」（admin.html）。
+  const isSitePage = document.documentElement.dataset.page === 'admin';
   const sharedPath = (roomId, child = '') => `roomsV2/${roomId}/shared${child ? `/${child}` : ''}`;
   const personalPath = (roomId, uid, child = '') => `roomsV2/${roomId}/personal/${uid}${child ? `/${child}` : ''}`;
   const accessPath = (roomId, child = '') => `roomsV2/${roomId}/access${child ? `/${child}` : ''}`;
@@ -66,7 +70,7 @@
   const inviteToken = () => /^#invite=([A-Za-z0-9]{32})$/.exec(location.hash)?.[1] || '';
   const inviteLink = (roomId, token) => `${location.origin}${location.pathname}?room=${encodeURIComponent(roomId)}#invite=${token}`;
   const forgetInvite = () => history.replaceState(null, '', location.pathname + location.search);
-  const isDenied = error => /permission[_-]denied/i.test(`${error?.code || ''} ${error?.message || ''}`);
+  const isDenied = error => /permission[_ -]denied/i.test(`${error?.code || ''} ${error?.message || ''}`);
 
   // 自動テスト用のエミュレータ接続。本番のデータベースや一般のボードには使えない。
   function useEmulator(config, auth, db, sdk) {
@@ -79,7 +83,7 @@
     const localHost = host === '127.0.0.1' || host === 'localhost';
     const productionUrl = /firebaseio\.com|firebasedatabase\.app/i.test(String(config.databaseURL || ''));
     if (!localHost || !validPort(port) || !validPort(authPort) || productionUrl
-      || !(requestedRoom() === '' || /^(?:test|b|p)-/.test(requestedRoom()))) {
+      || !(requestedRoom() === '' || /^(?:test|b|d|p)-/.test(requestedRoom()))) {
       throw new Error('test-emulator-configuration-rejected');
     }
     sdk.auth.connectAuthEmulator(auth, `http://${host}:${authPort}`, { disableWarnings: true });
@@ -200,7 +204,7 @@
   }
 
   function showLogin(notice = '') {
-    clearCachedBoardData();
+    if (!isSitePage) clearCachedBoardData();
     const { email, password, nodes, persist } = accountFields('current-password');
     const form = el('form', { class: 'board-session-form', novalidate: true }, ...nodes,
       status(notice, Boolean(notice)),
@@ -268,15 +272,17 @@
   const inviteNote = invite => el('dl', { class: 'account-profile' }, el('dt', {}, 'ボード'), el('dd', {}, invite.board),
     el('dt', {}, 'あなたの名前'), el('dd', {}, invite.name), el('dt', {}, '権限'), el('dd', {}, ROLES[invite.role] || invite.role));
   // 招待を使用済みにすることと、メンバーに加わることを、1回の更新で行う。片方だけが残ることはない。
+  // 招待で部署が決まっていれば、その部署にも同じ更新で加わる。招待中の席は、そのまま本人の席になる。
   async function join(invite) {
-    const { db, sdk } = connection, { uid } = accountOf(connection.auth);
-    await withTimeout(sdk.database.update(sdk.database.ref(db), {
-      [accessPath(invite.roomId, `members/${uid}`)]: { role: invite.role, name: invite.name, invite: invite.token },
-      [accessPath(invite.roomId, `invites/${invite.token}/usedBy`)]: uid,
-      [accessPath(invite.roomId, `invites/${invite.token}/usedAt`)]: sdk.database.serverTimestamp(),
-      [accessPath(invite.roomId, `requests/${uid}`)]: null,
-      [`userBoards/${uid}/${invite.roomId}`]: true
-    }));
+    const { db, sdk } = connection, { uid } = accountOf(connection.auth), usedAt = sdk.database.serverTimestamp();
+    const seat = invite.seat ? { [accessPath(invite.roomId, `seats/s${invite.seat}`)]: uid } : {};
+    const into = roomId => ({
+      [accessPath(roomId, `members/${uid}`)]: { role: invite.role, name: invite.name, invite: invite.token, ...(invite.seat && roomId === invite.roomId ? { seat: invite.seat } : {}) },
+      [accessPath(roomId, `invites/${invite.token}/usedBy`)]: uid,
+      [accessPath(roomId, `invites/${invite.token}/usedAt`)]: usedAt,
+      [`userBoards/${uid}/${roomId}`]: true
+    });
+    await withTimeout(sdk.database.update(sdk.database.ref(db), Object.assign({ [accessPath(invite.roomId, `requests/${uid}`)]: null }, seat, ...[invite.roomId, ...Object.keys(invite.departments || {})].map(into))));
     forgetInvite();
   }
   function signUpMessage(error) {
@@ -332,14 +338,34 @@
         el('button', { type: 'button', class: 'board-session-board', onclick: () => void openBoard(board.id, boards) },
           el('strong', {}, board.name || board.id), board.name ? el('small', {}, board.id) : null)))),
       unavailable ? button('指定されたボードの利用を申請する', () => showRequest(unavailable, false)) : null,
-      signedInNote(accountOf(connection.auth).email));
+      siteLink(), signedInNote(accountOf(connection.auth).email));
   }
 
-  // 限定プロジェクトは、申請では入れない。見られる人は、元のボードの管理者が選ぶ。
-  function showPrivate(account) {
+  // 部署と限定プロジェクトは、申請では入れない。見られる人は、それぞれの管理者が選ぶ。
+  function showInside(account, roomId) {
     clearCachedBoardData();
-    show('このプロジェクトは開けません', el('p', {}, '選ばれた人だけが見られるプロジェクトです。必要なときは、ボードの管理者へ相談してください。'),
-      button('自分のボードへ戻る', () => location.assign(location.pathname), 'board-session-primary'), signedInNote(account.email));
+    const [title, text] = isDepartment(roomId) ? ['この部署は開けません', '部署に入っている人だけが開けます。必要なときは、部署か企業の管理者へ相談してください。']
+      : ['このプロジェクトは開けません', '選ばれた人だけが見られるプロジェクトです。必要なときは、ボードの管理者へ相談してください。'];
+    show(title, el('p', {}, text), button('自分のボードへ戻る', () => location.assign(location.pathname), 'board-session-primary'), signedInNote(account.email));
+  }
+  // 企業の利用が止められているとき。データは残っているので、消えたと思われないようにする。
+  function showPaused(account, paused) {
+    clearCachedBoardData();
+    show('いまは利用を停止しています', el('p', {}, 'タスクや文書は残っています。再開すると、続きから使えます。'), paused.reason ? el('p', {}, `理由：${paused.reason}`) : null,
+      el('p', {}, '詳しくは、自分の企業の管理者へ確認してください。'), button('もう一度確認する', () => location.reload(), 'board-session-primary'), siteLink(), signedInNote(account.email));
+  }
+
+  // ---- 管理者ボード ----------------------------------------------------------
+  let siteAdmin = false;
+  const siteLink = () => siteAdmin ? el('p', {}, el('a', { class: 'board-session-link', href: 'admin.html' }, '管理者ボードを開く')) : null;
+  async function enterSite(account) {
+    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、Matomia全体の管理者だけが使えます。'),
+      button('自分のボードへ戻る', () => location.assign('./'), 'board-session-primary'), signedInNote(account.email));
+    const { app, auth, db, sdk } = connection;
+    current = Object.freeze({ account: true, site: true, uid: account.uid, email: account.email, app, auth, db, sdk });
+    sdk.auth.onAuthStateChanged(auth, next => { if (next?.uid !== account.uid) location.reload(); });
+    hide();
+    resolveReady(current);
   }
 
   // 利用を停止された人の端末にも、ボードの控えを残さない。
@@ -348,7 +374,7 @@
     const account = accountOf(connection.auth);
     if (!roomId) {
       return show('使えるボードがありません',
-        el('p', {}, '管理者から届いたボードのリンクを開くと、利用を申請できます。'), signedInNote(account.email));
+        el('p', {}, '管理者から届いたボードのリンクを開くと、利用を申請できます。'), siteLink(), signedInNote(account.email));
     }
     if (pending) {
       return show('承認を待っています', notice ? status(notice, true) : null,
@@ -392,17 +418,19 @@
   // ---- 進行 ----------------------------------------------------------------
   async function enter() {
     try {
-      const account = accountOf(connection.auth), invite = await readInvite();
+      const account = accountOf(connection.auth), invite = isSitePage ? null : await readInvite();
       if (invite && !invite.open) forgetInvite();
       const closed = invite && !invite.open ? 'この招待リンクは、期限が切れたか、使用済みです。初めての方は、招待した人に新しいリンクを頼んでください。' : '';
       if (!account) return invite?.open ? showSignUp(invite) : showLogin(closed);
+      siteAdmin = await read(`siteAdmins/${account.uid}`).then(value => value === true, () => false);
+      if (isSitePage) return await enterSite(account);
       const assigned = Object.entries(await read(`userBoards/${account.uid}`) || {})
         .filter(([, allowed]) => allowed === true).map(([id]) => ({ id, name: '' }));
-      const requested = requestedRoom(), boards = assigned.filter(board => !isPrivateBoard(board.id));
+      const requested = requestedRoom(), boards = assigned.filter(board => !isInside(board.id));
       if (requested && assigned.some(board => board.id === requested)) { if (invite) forgetInvite(); return await openBoard(requested, boards); }
       if (invite?.open) return showJoin(invite);
       if (!requested && boards.length === 1) return await openBoard(boards[0].id, boards);
-      if (isPrivateBoard(requested)) return showPrivate(account);
+      if (isInside(requested)) return showInside(account, requested);
       if (!boards.length) {
         const target = requested || sanitizeRoomId(readStorage(ROOM_KEY));
         return showRequest(target, Boolean(target && await read(accessPath(target, `requests/${account.uid}`))), closed);
@@ -415,9 +443,13 @@
   }
 
   async function openBoard(roomId, boards) {
+    let companyId = roomId;
     try {
       const { app, auth, db, sdk } = connection;
       const account = accountOf(auth);
+      // 部署と限定プロジェクトは、どの企業のものかを先に確かめる。
+      const origin = isInside(roomId) ? await read(accessPath(roomId, 'origin')) : null;
+      companyId = origin ? String(origin.company || origin.from) : roomId;
       const members = await read(accessPath(roomId, 'members'));
       const member = members?.[account.uid];
       const user = sanitizeName(member?.name);
@@ -445,14 +477,19 @@
         account: true, uid: account.uid, email: account.email, user, role: member.role, roleLabel: ROLES[member.role],
         // canAdd は、タスクの登録とコメントだけができる人（登録のみ）を含む。
         canEdit: canEditAs(member.role), canAdd: member.role !== 'viewer',
-        roomId, boardCount: boards.length, app, auth, db, sdk,
+        // 付箋とToDoは、部署を切り替えても同じものを出すため、企業のルームに置く。Ver.711までの限定プロジェクトだけは、その中に置いたまま。
+        roomId, companyId, homeId: origin && !origin.company ? roomId : companyId, siteAdmin,
+        boardCount: boards.length, app, auth, db, sdk,
         uidFor: name => directory.get(sanitizeName(name)) || ''
       });
       watchAccess(roomId, account.uid, member, remember);
       hide();
       resolveReady(current);
     } catch (error) {
-      if (isDenied(error)) return isPrivateBoard(roomId) ? showPrivate(accountOf(connection.auth)) : showRequest(roomId, false);
+      if (isDenied(error)) {
+        const account = accountOf(connection.auth), paused = await read(`companies/${companyId}/paused`).catch(() => null);
+        return paused ? showPaused(account, paused) : isInside(roomId) ? showInside(account, roomId) : showRequest(roomId, false);
+      }
       showFailure(error);
     }
   }
@@ -497,7 +534,7 @@
   }
 
   root.WorkBoardSession = Object.freeze({
-    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard, isPrivateBoard
+    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard, isPrivateBoard, isDepartment
   });
   void start();
 })(window);

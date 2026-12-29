@@ -4,7 +4,7 @@
 import {createMessagingRecordLinkTransport,recordLinkKey,removeLegacyPendingLinks} from './workspace-messaging-record-links.js';
 export {removeLegacyPendingLinks};
 import {createMessagingSession} from './workspace-messaging-session.js';
-import {createMessagingApiTransport} from './workspace-messaging-api.js';
+import {createMessagingApiTransport,requestMessagingSync} from './workspace-messaging-api.js';
 import {createFirebaseMessagingActivityTransport} from './workspace-messaging-activity.js';
 import {createMessagingDirectorySync} from './workspace-messaging-directory-sync.js';
 import {createMessagingLiveCommands} from './workspace-messaging-live-commands.js';
@@ -15,7 +15,7 @@ import {createMessagingSharedTransport} from './workspace-messaging-shared.js';
 import {createMessagingConfirmationTransport} from './workspace-messaging-confirmations.js';
 import {createMessagingStore,createMessagingDraftOwner} from './workspace-messaging-store.js';
 import {createMessagingReferenceResolver} from './workspace-messaging-refs.js';
-import {isMessagingRoomId,isPersonId,isConversationId,isMessageId,isMessagingTimestamp} from './workspace-messaging-core.js';
+import {isMessagingRoomId,isPersonId,isConversationId,isMessageId,isMessagingTimestamp,messagingRoomOf} from './workspace-messaging-core.js';
 import {mountOriginMessaging} from './origin-messaging.js';
 
 const fail=status=>({status});
@@ -26,8 +26,8 @@ const validLabel=v=>typeof v==='string'&&v.length>=1&&v.length<=64&&v===v.trim()
 const newRequestId=()=>'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,board,fetchImpl,storage=globalThis.localStorage,attachmentsEnabled=false,keepNotificationSession=false,initiallyOpen=true,draftOwner=createMessagingDraftOwner(),onSummary=()=>{},onAvailability=()=>{},onIdentityInvalidated=()=>{},onNotification=()=>{},onClose=()=>{}}={}){
   if(!root||!sdk?.db||['ref','get','onValue','set','update','runTransaction','serverTimestamp'].some(k=>typeof sdk[k]!=='function')||['getUid','getToken','observeAuth'].some(k=>typeof auth?.[k]!=='function')||['readSnapshot','readMemos','canReadRecord','openRecord','restoreConversation','subscribe'].some(k=>typeof board?.[k]!=='function')||[onClose,onSummary,onNotification,onIdentityInvalidated].some(fn=>typeof fn!=='function'))throw new TypeError('Cloud messaging host adapters required');
-  const stops=[];let disposed=false,online=false,control=null,lastContext=null,store=null,view=null,resolver=null,returnScope=null,stopStore=null;
-  // Approval details may change while the authorization projection stays locked.
+  const stops=[];let disposed=false,online=false,control=null,lastContext=null,preparation='waiting',prepared=0,store=null,view=null,resolver=null,returnScope=null,stopStore=null;
+  // The preparation may finish or fail while the authorization stays locked.
   // Notify only host observers; never relax the session's authorization gate.
   const hostListeners=new Set();let hostUpdateQueued=false;
   function notifyHost(){
@@ -101,7 +101,7 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       const members=Object.entries(data.members);
       const invitations=Object.entries(data.invites??{});
       if(members.length>100||invitations.length>100||members.some(([id,row])=>!isPersonId(id)||!roles.includes(row?.role)||typeof row.active!=='boolean')||invitations.some(([id,row])=>!isPersonId(id)||!['pending','accepted','declined'].includes(row?.state)))return fail('unavailable');
-      return {status:'ok',revision:data.revision,title:data.title,archived:data.status==='archived',role:self.role,members:members.filter(([,row])=>row.active).map(([id,row])=>({id,role:row.role})),invitations:invitations.filter(([,row])=>row.state==='pending').map(([id])=>id)};
+      return {status:'ok',revision:data.revision,title:data.title,channel:data.channel??null,archived:data.status==='archived',role:self.role,members:members.filter(([,row])=>row.active).map(([id,row])=>({id,role:row.role})),invitations:invitations.filter(([,row])=>row.state==='pending').map(([id])=>id)};
     });
     const activity=createFirebaseMessagingActivityTransport({...sdk,session});
     const directory=own(createMessagingDirectorySync({session,transport:api}));
@@ -128,11 +128,12 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       readSnapshot:()=>board.readSnapshot(),readMemos:()=>board.readMemos(),
       async canRead(target,scope){if(!currentConversation(scope))return false;if(target.kind==='message')return isMessageId(target.messageId);return await board.canReadRecord(target.ref,scope)===true&&currentConversation(scope);},
       async readMessage({roomId,conversationId,messageId}){const actor=session.getSnapshot(),scope={...actor,roomId,conversationId};if(!currentConversation(scope)||!isMessageId(messageId))return null;const value=await read('messagingV1/'+roomId+'/messages/'+conversationId+'/'+messageId);return scopeActor(scope)===actor&&currentConversation(scope)?value:null;},
+      ...(typeof board.findPlace==='function'?{findPlace:ref=>board.findPlace(ref)}:{}),
       openRecord:(ref,scope)=>openFromConversation(scope,()=>board.openRecord(ref,scope)),
       ...(typeof board.openBusinessDraft==='function'?{openBusinessDraft:(draft,scope)=>{draftSource=draft?.source?.roomId===scope.roomId&&draft.source.conversationId===scope.conversationId&&isMessageId(draft.source.messageId)?{roomId:scope.roomId,personId:scope.personId,conversationId:draft.source.conversationId,messageId:draft.source.messageId,requests:new Map()}:null;return openFromConversation(scope,()=>board.openBusinessDraft(draft,scope));}}:{}),
       async restoreConversation(location,scope){if(!currentConversation(scope)||await board.restoreConversation(location,scope)!==true||!currentConversation(scope))return false;return view?.restoreLocation(location)??false;}
     });
-    function readBusinessData(){const actor=session.getSnapshot(),snapshot=board.readSnapshot();return !disposed&&actor.status==='bound'&&snapshot?.roomId===actor.roomId&&snapshot.connectionMode==='remote-online'?{...snapshot,memos:board.readMemos()}:{roomId:null,tasks:[],schedules:[],memos:[]};}
+    function readBusinessData(){const actor=session.getSnapshot(),snapshot=board.readSnapshot();return !disposed&&actor.status==='bound'&&messagingRoomOf(snapshot)===actor.roomId&&snapshot.connectionMode==='remote-online'?{...snapshot,memos:board.readMemos()}:{roomId:null,tasks:[],schedules:[],memos:[]};}
     view=mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson:id=>commands.resolvePerson(id),confirmations,personal,decorations,attachments:attachmentsEnabled?api:null,canShareRecord:board.canReadRecord,readGroup,summaryOwner,onClose(){if(!keepNotificationSession)dispose();onClose();}});
     let last=null,queued=false;
     const mountedStore=store;
@@ -157,19 +158,29 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
     const directoryTimer=setInterval(refreshDirectory,120000);
     document.addEventListener('visibilitychange',refreshDirectory);
     stops.push(()=>{clearInterval(directoryTimer);document.removeEventListener('visibilitychange',refreshDirectory);});
-    function syncContext(snapshot){
-      const selected=isMessagingRoomId(snapshot?.roomId)&&validLabel(snapshot.currentUser)?{roomId:snapshot.roomId,selectedDisplayName:snapshot.currentUser}:null;
-      const next=snapshot?.connectionMode==='remote-online'?selected:null;
-      if(JSON.stringify(next)===JSON.stringify(lastContext))return;lastContext=next;void session.setContext(next);notifyHost();
+    // 名簿・本人の対応・部署の会話を、いまのメンバー表に合わせてもらう。許可はサーバーと許可の設定が決める。
+    async function prepare(){
+      const target=lastContext,turn=++prepared;
+      if(disposed||!target)return;
+      const result=await requestMessagingSync({endpoint,region,roomId:target.roomId,getToken:()=>auth.getToken(),...(fetchImpl?{fetchImpl}:{})});
+      if(disposed||turn!==prepared)return;
+      preparation=result.status==='ok'?'ready':'failed';
+      if(result.changed===true)commands.invalidate();
+      notifyHost();
     }
-    let draftScope=JSON.stringify([board.readSnapshot()?.roomId,board.readSnapshot()?.currentUser]);
+    function syncContext(snapshot){
+      const selected=isMessagingRoomId(messagingRoomOf(snapshot))&&validLabel(snapshot.currentUser)?{roomId:messagingRoomOf(snapshot),selectedDisplayName:snapshot.currentUser}:null;
+      const next=snapshot?.connectionMode==='remote-online'?selected:null;
+      if(JSON.stringify(next)===JSON.stringify(lastContext))return;lastContext=next;preparation='waiting';void session.setContext(next);if(next)void prepare();notifyHost();
+    }
+    let draftScope=JSON.stringify([messagingRoomOf(board.readSnapshot()),board.readSnapshot()?.currentUser]);
     const stopBoard=board.subscribe(snapshot=>{
-      const next=JSON.stringify([snapshot?.roomId,snapshot?.currentUser]);
+      const next=JSON.stringify([messagingRoomOf(snapshot),snapshot?.currentUser]);
       if(next!==draftScope){draftScope=next;clearScope();}
       syncContext(snapshot);
     });if(typeof stopBoard!=='function')throw new TypeError('Disposable canonical board required');stops.push(stopBoard);
     syncContext(board.readSnapshot());
-    return Object.freeze({getSnapshot:()=>session.getSnapshot(),getAvailability:()=>control,getApprovalRequest(){const uid=auth.getUid();return !disposed&&online&&session.getSnapshot().status==='locked'&&lastContext&&validUid(uid)?{roomId:lastContext.roomId,displayName:lastContext.selectedDisplayName,uid}:null;},subscribe(fn){
+    return Object.freeze({getSnapshot:()=>session.getSnapshot(),getAvailability:()=>control,getPreparation:()=>preparation,refreshPeople:prepare,subscribe(fn){
       const stop=session.subscribe(fn);const listener=()=>fn(session.getSnapshot());
       if(!disposed)hostListeners.add(listener);
       return ()=>{hostListeners.delete(listener);stop();};

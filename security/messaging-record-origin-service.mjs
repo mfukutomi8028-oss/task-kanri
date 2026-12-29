@@ -12,7 +12,7 @@
 // so an unknown save result never creates duplicate records.
 // Business data under rooms/{room} has no authentication: this proves the link
 // targets a record newly created for that message, not who owns or edits it.
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {createCompanyBindingReader,readApprovedMessagingActor} from './messaging-authorization.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 
 export const RECORD_ORIGIN_TTL_MS=7*86400000;
@@ -55,7 +55,7 @@ export function createFirebaseMessagingRecordOriginService({auth,database,server
   const base=roomId=>'messagingV1/'+roomId;
   async function actorFor(request){
     const actor=await readApprovedMessagingActor({token:request.token,roomId:request.roomId,verifyToken:t=>auth.verifyIdToken(t,true),
-      readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid)});
+      readBinding:createCompanyBindingReader(database)});
     return actor&&(request.expectedPersonId===undefined||actor.personId===request.expectedPersonId)?actor:null;
   }
   // The source must be a visible message of a conversation the person belongs to now.
