@@ -83,7 +83,7 @@ test('予定の日時は数字を続けて打て、開始を変えると終了�
   const form = root.locator('#editForm[data-kind="events"]'), start = form.locator('[name="startAt"]'), end = form.locator('[name="endAt"]');
   const length = async () => (Date.parse(await end.inputValue()) - Date.parse(await start.inputValue())) / 60000;
   const before = await length();
-  await form.locator('.date-segment-control-v127').first().locator('input:not([name])').first().click();
+  await form.locator('.date-segment-datetime-v127').first().locator('input:not([name])').first().click();
   await page.keyboard.type('202612310930');
   await expect(start).toHaveValue('2026-12-31T09:30');
   expect(await length()).toBe(before);
