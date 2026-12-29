@@ -7,7 +7,8 @@ const PROJECT = 'demo-task-kanri', ROOM = 'test-push-v701';
 const PRODUCTION = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app|supabase\.co|googleapis\.com\/fcm)\//i;
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated Firebase emulators');
-test.use({ storageState: { cookies: [], origins: [] } });
+// 既定の軽い版のChromiumは、許可しても通知が必ず「拒否」になる。通知を扱える通常版で試す。
+test.use({ channel: 'chromium', storageState: { cookies: [], origins: [] } });
 
 let server;
 const local = ms => { const date = new Date(ms - new Date().getTimezoneOffset() * 60000); return date.toISOString().slice(0, 16); };
