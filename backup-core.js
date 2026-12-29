@@ -3,7 +3,7 @@
   'use strict';
   if (root.WorkBoardBackupCore) return;
   const FORMAT = 'work-board-backup', VERSION = 1, DAY = 86400000, DUE_DAYS = 30, CHUNK = 1500000, MAX_BYTES = 80000000;
-  const PARTS = ['shared', 'documents', 'worklogs', 'workTotals', 'projectTemplates', 'views'];
+  const PARTS = ['shared', 'documents', 'worklogs', 'workTotals', 'projectTemplates', 'views', 'meetings', 'ledger'];
   const LABELS = [['tasks', 'タスク'], ['schedules', '予定'], ['memos', '業務メモ'], ['knowledge', 'ナレッジ'], ['projects', 'プロジェクト'], ['documents', '文書'], ['worklogs', '作業時間の記録']];
   const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const size = value => Object.keys(value && typeof value === 'object' ? value : {}).length;
@@ -19,7 +19,7 @@
     return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
   }
   const counts = data => ({ tasks: size(data.shared?.tasks), schedules: size(data.shared?.schedules), memos: size(data.shared?.businessMemos), knowledge: size(data.shared?.knowledge), projects: size(data.shared?.projects),
-    documents: size(data.documents?.index), worklogs: size(data.worklogs) });
+    documents: size(data.documents?.index), worklogs: size(data.worklogs), meetings: size(data.meetings), ledger: size(data.ledger) });
   const describe = value => LABELS.map(([key, label]) => [label, value[key] || 0]);
   // 受付フォームのリンクと、控えの日付は、元のボードだけのもの。編集中の印も含めない。
   function tidy(data) {
@@ -55,7 +55,7 @@
       for (const part of ['history', 'text']) for (const [revision, item] of Object.entries(documents[part]?.[id] || {})) if (item !== null) unit[`documents/${part}/${id}/${revision}`] = item;
       add(unit);
     }
-    for (const part of ['worklogs', 'workTotals']) for (const [id, item] of Object.entries(record(data[part]))) add({ [`${part}/${id}`]: item });
+    for (const part of ['worklogs', 'workTotals', 'meetings', 'ledger']) for (const [id, item] of Object.entries(record(data[part]))) add({ [`${part}/${id}`]: item });
     const templates = record(data.projectTemplates);
     for (const id of Object.keys(record(templates.index))) add({ [`projectTemplates/index/${id}`]: { ...templates.index[id], savedAt: stamp }, [`projectTemplates/body/${id}`]: templates.body?.[id] });
     for (const [id, item] of Object.entries(record(data.views))) add({ [`views/${id}`]: { ...item, by: uid, updatedAt: stamp } });
