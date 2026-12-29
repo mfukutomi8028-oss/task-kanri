@@ -133,7 +133,7 @@
   .om-picker-list{max-height:34dvh}
   .om-picker-choice{flex-wrap:wrap;column-gap:6px;row-gap:2px}
   .om-picker-copy{min-width:0;flex:1}
-  .om-picker-date{font-size:10px}
+  .om-picker-date{font-size:11px}
   .om-picker-selected-list{max-height:16dvh}
 }
 

@@ -451,6 +451,14 @@ function setupFirebase() {
   state.statusSettingsRef = ref(state.db, `${PERSONAL_PATH}/statusSettings`);
   setConnectionMode("remote-loading");
 
+  // 一度つながった後に切れたことを、画面へ知らせる。開いた直後の「まだつながっていない」は知らせない。
+  let connectedOnce = false;
+  onValue(ref(state.db, '.info/connected'), snapshot => {
+    const online = snapshot.val() === true;
+    connectedOnce ||= online;
+    if (connectedOnce) window.dispatchEvent(new CustomEvent('workboard:connection', { detail: { online } }));
+  });
+
   onValue(state.metaRef, (snapshot) => {
     const meta = snapshot.val() || {};
     state.metaRevisions = (meta._revisions && typeof meta._revisions === 'object') ? meta._revisions : {};
@@ -1198,6 +1206,8 @@ async function toggleTodo(id) {
   return result;
 }
 
+// 「元に戻す」のために、この画面で消した内容だけを覚えておく。画面を閉じると消える。
+const deletedTodos = new Map();
 async function deleteTodo(id, options = {}) {
   const owner = normalizeUser(getCurrentUser());
   const todo = state.todos.find(item => item.id === id && item.owner === owner);
@@ -1217,7 +1227,20 @@ async function deleteTodo(id, options = {}) {
     if (!current || current.owner !== todo.owner) throw new Error('revision-or-relation-mismatch');
     return null;
   });
-  if (!result.ok) showWriteFailure(result, 'やることを削除できませんでした。');
+  if (result.ok) deletedTodos.set(id, { ...todo }); else showWriteFailure(result, 'やることを削除できませんでした。');
+  return result;
+}
+
+// 消した直後のToDoを、同じ内容・同じ並びで戻す。その間に同じ番号が使われていれば何もしない。
+async function restoreTodo(id, options = {}) {
+  const owner = normalizeUser(getCurrentUser()), source = deletedTodos.get(id);
+  if (String(options.ownerRoom) !== ROOM_ID || normalizeUser(options.ownerUser) !== owner) return { ok: false, error: 'owner-mismatch' };
+  if (!source || source.owner !== owner) return { ok: false, error: 'not-found' };
+  const result = await commitTodoRecord('todo-restore', id, 0, current => {
+    if (current) throw new Error('revision-or-relation-mismatch');
+    return { ...source, updatedAt: Date.now() };
+  });
+  if (result.ok) deletedTodos.delete(id); else showWriteFailure(result, 'やることを戻せませんでした。');
   return result;
 }
 
@@ -3736,13 +3759,16 @@ function todayEmpty(title, desc, buttonText = "", action = "task") {
   </div>`;
 }
 
+// 描き直しで作り直された検索欄へ、すぐに戻す。次の文字を打つまでに戻らないと、入力が抜ける。
 function restoreScheduleSearchFocus(selection) {
-  requestAnimationFrame(() => {
+  const restore = () => {
     const input = elements.scheduleView?.querySelector('.schedule-search-v176 input');
-    if (!input) return;
+    if (!input || document.activeElement === input) return;
     input.focus({ preventScroll: true });
     try { input.setSelectionRange(selection.start, selection.end); } catch (_) {}
-  });
+  };
+  restore();
+  requestAnimationFrame(restore);
 }
 
 function bindScheduleSearchProxy() {
@@ -9878,11 +9904,10 @@ window.WorkBoardPaletteBridge = Object.freeze({
   },
   // 言葉がすべて入っているコメント。件名だけのタスクと違い本文は長いため、一致したものだけを写して渡す。
   searchComments(tokens) {
-    const found = [];
+    const found = [], matches = window.WorkBoardSearchText.matcher(tokens);
     for (const task of state.tasks) for (const comment of task.comments || []) {
       if (comment.deletedAt) continue;
-      const text = `${comment.text || ''} ${comment.author || ''}`.toLocaleLowerCase();
-      if (tokens.every(token => text.includes(token))) found.push({ taskId: task.id, id: comment.id, author: comment.author || '', text: comment.text || '', createdAt: Number(comment.createdAt) || 0 });
+      if (matches(comment.text, comment.author)) found.push({ taskId: task.id, id: comment.id, author: comment.author || '', text: comment.text || '', createdAt: Number(comment.createdAt) || 0 });
     }
     return found.sort((a, b) => b.createdAt - a.createdAt);
   },
@@ -9907,6 +9932,9 @@ window.WorkBoardPaletteBridge = Object.freeze({
         break;
       case 'todo.delete':
         result = await deleteTodo(id, command);
+        break;
+      case 'todo.restore':
+        result = await restoreTodo(id, command);
         break;
       case 'todo.move':
         result = await reorderTodo(id, command.direction === 'up' ? -1 : 1,

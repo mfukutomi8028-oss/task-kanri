@@ -27,7 +27,7 @@
     const canAsk = () => Boolean(root.workBoardInstallPrompt);
     const steps = '画面の共有ボタン（四角から上向きの矢印）を押し、「ホーム画面に追加」を選びます。追加した後の最初の1回は、ログインが必要です。';
     const bar = document.createElement('section');
-    bar.className = 'app-notice'; bar.hidden = true; bar.setAttribute('role', 'status');
+    bar.className = 'app-notice'; bar.id = 'originAppNotice'; bar.hidden = true; bar.setAttribute('role', 'status');
     // 左メニューと作業の場所の並びを崩さないよう、見出しの帯のすぐ下に置く。
     mount.querySelector('.app-body').before(bar);
 

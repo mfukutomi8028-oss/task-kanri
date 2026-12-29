@@ -51,7 +51,7 @@ for (const width of [1366, 390]) test(`${width}px：消した直後に元へ戻�
   await visit(page, '編集');
   const before = await readDb(S);
   await deleteMid(page);
-  const notice = page.locator('#originTrashNotice');
+  const notice = page.locator('#originUndoNotice');
   await expect(notice).toContainText('削除しました');
   await expect.poll(() => readDb(`${S}/tasks/low/parentId`)).toBe('top');
   expect(await readDb(`${S}/tasks/mid`)).toBeNull();

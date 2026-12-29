@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "801",
+  "baselineRelease": "803",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -292,14 +292,25 @@
       "consolidation": "hold",
       "reason": "絞り込みの判定はtask-filter-core.jsだけが持ち、一覧・ボード・ガントチャート・件数・CSVが同じ関数を使う。保存した条件はviewsとpersonal/savedFilters、見守りはwatchersへ書き、タスク本体には書かない。お知らせの設定はpersonal/noticeSettingsへ書き、判断はnotice-settings.jsだけが持つ。列は個人の表示設定に残す。",
       "assets": [
+        "search-text-core.js",
         "task-filter-core.js",
         "origin-task-conditions.js",
+        "origin-history.js",
         "origin-saved-filters.js",
         "origin-keys.js",
         "origin-guide.js",
         "backup-core.js",
         "board-backup.js",
         "origin-backup.js",
+        "origin-text-size.js",
+        "origin-links.js",
+        "origin-connection.js",
+        "origin-undo.js",
+        "origin-date-picks.js",
+        "origin-quick-edit.js",
+        "origin-quick-entry.js",
+        "origin-list-entry.js",
+        "origin-comment-phrases.js",
         "origin-trash.js",
         "origin-audit-log.js",
         "origin-role-view.js",

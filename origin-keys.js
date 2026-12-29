@@ -14,6 +14,7 @@
     { keys: ['?'], text: 'この画面を開く', single: true },
     { keys: ['Enter'], text: '選んでいる項目を開く' },
     { keys: ['←', '→'], text: '詳細を開いたまま、前後の項目へ' },
+    { keys: ['Ctrl', 'Enter'], text: '入力した内容を保存・送信する', together: true },
     { keys: ['Ctrl', 'K'], text: '検索へ移る（入力中でも使えます）', together: true },
     { keys: ['Esc'], text: '閉じる・やめる' }
   ]);
@@ -101,6 +102,29 @@
       (here || mount.querySelector(`#createMenu [data-action="new"][data-kind="${kind}"]`))?.click();
     }
     const ACTIONS = { n: add, '/': focusSearch, j: () => step(1), k: () => step(-1), c: () => void toggle(), '?': openHelp };
+    // 入力欄から見た「保存・送信」のボタン。フォームの外にあるもの（form="…"）と、確認画面の主なボタンも含む。
+    function submitterOf(field) {
+      const form = field.closest('form'), usable = button => button && !button.disabled && shown(button);
+      const own = form ? [...form.querySelectorAll('.primary-button,button[type=submit]'), ...(form.id ? mount.querySelectorAll(`button[form="${form.id}"][type=submit]`) : [])] : [];
+      return own.find(usable) || [...(field.closest('dialog,[role=dialog]')?.querySelectorAll('.primary-button') || [])].find(usable) || null;
+    }
+    const FIELDS = 'input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]';
+    mount.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.repeat) return;
+      // 日本語の変換を決めるEnterでは送らない。
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.target.closest?.(FIELDS)) return;
+      const button = submitterOf(event.target);
+      if (!button) return;
+      event.preventDefault(); event.stopPropagation();
+      button.click();
+    });
+    // 保存・送信のボタンに指を重ねると、キーを示す。
+    mount.addEventListener('pointerover', event => {
+      const button = event.target.closest?.('.primary-button,button[type=submit]');
+      if (!button || button.title) return;
+      const form = button.form || button.closest('dialog,[role=dialog]'), field = form && [...form.querySelectorAll(FIELDS)].find(shown);
+      if (field && submitterOf(field) === button) button.title = 'Ctrl＋Enter でも実行できます';
+    });
     document.addEventListener('keydown', event => {
       const name = event.key.length === 1 ? event.key.toLowerCase() : '';
       if (!on || !Object.hasOwn(ACTIONS, name) || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
