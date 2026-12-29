@@ -229,7 +229,7 @@ test('Ver.269 product: post-ready synthetic legacy images are no longer generica
 test('Ver.269 product: current product icons remain canonical after assets-ready and navigation', async ({ page }) => {
   await boot(page);
   let icons = await currentIconState(page);
-  expect(icons.brand).toContain('brand-v184.svg');
+  expect(icons.brand).toContain('matomia-icon.svg');
   expect(icons.today).toContain('nav-today-v169.svg');
   expect(icons.todos).toContain('nav-todo-v168.svg');
   expect(icons.tasks).toContain('nav-task-v169.svg');
@@ -241,7 +241,7 @@ test('Ver.269 product: current product icons remain canonical after assets-ready
   await expect(page.locator('#todayView')).toBeVisible();
 
   icons = await currentIconState(page);
-  expect(icons.brand).toContain('brand-v184.svg');
+  expect(icons.brand).toContain('matomia-icon.svg');
   expect(icons.today).toContain('nav-today-v169.svg');
   expect(icons.todos).toContain('nav-todo-v168.svg');
   expect(icons.tasks).toContain('nav-task-v169.svg');

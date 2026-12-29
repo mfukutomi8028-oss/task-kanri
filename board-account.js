@@ -110,7 +110,7 @@
     input.value = '';
     await copy(board.inviteLink(session.roomId, token));
   }
-  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || '業務管理ボード').slice(0, 40);
+  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || 'Matomia').slice(0, 40);
   function inviteRow([token, item]) {
     const until = new Date(item.expiresAt), expired = item.expiresAt <= Date.now();
     return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? 'リンクの期限切れ' : `登録は${until.getMonth() + 1}月${until.getDate()}日まで`}`)),

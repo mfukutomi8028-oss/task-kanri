@@ -22,10 +22,10 @@ const SNAPSHOT_EXPR = `(() => ({
 function expectedCanonicalIcons(icons) {
   expect(icons).toHaveLength(4);
   expect(icons).toEqual(expect.arrayContaining([
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.svg\?v=185$/), type: 'image/svg+xml' }),
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
-    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png' }),
-    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/app-180\.png\?v=700$/) })
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.svg\?v=185$/), type: 'image/svg+xml' }),
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
+    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png' }),
+    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/matomia-app-180\.png$/) })
   ]));
 }
 
@@ -116,7 +116,7 @@ function expectCanonicalState(state) {
   expect(state.guardActive).toBe(false);
   expect(state.assetsReady).toBe(true);
   expect(state.brandVersion).toBe('185');
-  expect(state.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(state.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(state.notificationBrand).toBe('185');
   expectedCanonicalIcons(state.icons);
 }
@@ -134,12 +134,12 @@ test('Ver.283 product: startup canonicalizes brand, favicon and Notification thr
   expect(state.audit.afterApply.patchCalls).toBe(1);
   expect(state.audit.afterApply.iconAdds).toBe(4);
   expect(state.audit.afterApply.iconRemoves).toBeGreaterThan(0);
-  expect(state.audit.afterApply.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(state.audit.afterApply.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(state.audit.afterApply.notificationBrand).toBe('185');
   expectedCanonicalIcons(state.audit.afterApply.icons);
 
   expectedCanonicalIcons(state.audit.nextFrame.icons);
-  expect(state.audit.nextFrame.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(state.audit.nextFrame.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(state.audit.nextFrame.notificationBrand).toBe('185');
   expectCanonicalState(state.final);
 });
@@ -181,7 +181,7 @@ test('Ver.283 product: pageshow still repairs synthetic brand, favicon and Notif
   console.log('V283_BRAND_APPLY_RECOVERY', JSON.stringify(result));
   expect(result.afterCalls).toBe(result.beforeCalls + 1);
   expect(result.lastPatchCall.current).toBe(false);
-  expect(result.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(result.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(result.notificationBrand).toBe('185');
   expectedCanonicalIcons(result.icons);
 });

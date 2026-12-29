@@ -1,17 +1,17 @@
 {
   "id": "./",
-  "name": "業務管理ボード",
-  "short_name": "業務ボード",
-  "description": "チームのタスク、予定、プロジェクトをまとめるボード",
+  "name": "Matomia",
+  "short_name": "Matomia",
+  "description": "タスク、予定、プロジェクト、メッセージをまとめるチームの仕事場",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f7f9fb",
-  "theme_color": "#255f9f",
+  "theme_color": "#2a3bb7",
   "icons": [
-    { "src": "assets/app-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "assets/app-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "assets/app-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "assets/matomia-app-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/matomia-app-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/matomia-app-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

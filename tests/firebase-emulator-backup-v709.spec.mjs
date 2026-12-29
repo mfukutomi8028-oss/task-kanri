@@ -44,7 +44,7 @@ async function openSettings(page) {
 const PRIVATE = '本人だけの付箋';
 async function save(page) {
   const [file] = await Promise.all([page.waitForEvent('download'), page.locator('.origin-management[data-group="backup"] [data-action="backup-save"]').click()]);
-  expect(file.suggestedFilename()).toMatch(/^業務管理ボード_控え_.*\.json$/);
+  expect(file.suggestedFilename()).toMatch(/^Matomia_控え_.*\.json$/);
   return file.path();
 }
 for (const width of [1366, 390]) test(`${width}px：控えを保存し、新しいボードへ戻すと、件数と中身が一致する`, async ({ page }) => {

@@ -1,6 +1,12 @@
 # Origin — Design system and quality contract
 
-Scope: Origin only (業務管理ボード). Baseline Ver.667; first improvement wave Ver.669 (initial candidate Ver.668), 2026-11-24. Origin is the only everyday display since Ver.687; Classic remains solely as the fallback when Origin cannot load.
+Scope: Origin only (product name: Matomia). Baseline Ver.667; first improvement wave Ver.669 (initial candidate Ver.668), 2026-11-24. Origin is the only everyday display since Ver.687; Classic remains solely as the fallback when Origin cannot load.
+
+## 製品名とアイコン（Matomia）
+
+- 利用者に見える製品名は「Matomia」（読みはマトミア）だけ。「業務管理ボード」「Origin」は画面・通知・印刷物・書き出しファイルに出さない。「Origin」は通常の画面を指す内部の呼び名。
+- 「ボード」は、ルームごとの作業場所とカード表示を指す言葉として今までどおり使う。
+- アイコンの正本は `assets/matomia-icon.svg`。小文字の m の3本の脚がボードの3つの列、黄色い点が片づいた仕事。地の色は #2a3bb7、点は #ffc53d。表示の色（テーマ）を変えてもアイコンの色は変えない。
 
 ## Product direction
 

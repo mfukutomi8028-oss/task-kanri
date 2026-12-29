@@ -102,7 +102,7 @@ test('届いたお知らせは件名を出さず、開いている画面が先�
   await dialog.getByRole('button', { name: 'この端末で受け取る' }).click();
   await expect(dialog.locator('.notice-push')).toContainText('閉じていても届きます');
   // 登録した直後は、ブラウザの受け口がまだ整わず届かないことがある。同じ印なので、送り直しても1つしか出ない。
-  await expect.poll(async () => { await deliver(page, { kind: 'assign', board: ROOM, item: 't1', tag: 'inbox:a' }); return shown(page); }).toEqual([{ title: '業務管理ボード', body: '担当になりました。', tag: 'inbox:a', data: { board: ROOM, kind: 'task', id: 't1', key: 'inbox:a' } }]);
+  await expect.poll(async () => { await deliver(page, { kind: 'assign', board: ROOM, item: 't1', tag: 'inbox:a' }); return shown(page); }).toEqual([{ title: 'Matomia', body: '担当になりました。', tag: 'inbox:a', data: { board: ROOM, kind: 'task', id: 't1', key: 'inbox:a' } }]);
   await page.evaluate(() => window.WorkBoardPush.show('予定：合成の打ち合わせ', { body: 'あと15分で始まります', tag: 's1:x' }, { key: 's1:x', kind: 'schedule', id: 's1' }));
   await expect.poll(async () => (await shown(page)).length).toBe(2);
   await deliver(page, { kind: 'schedule', board: ROOM, item: 's1', tag: 's1:x' });
