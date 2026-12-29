@@ -1,4 +1,4 @@
-// 「はじめかた」の画面。使い始めの手順と、仕事の種類に合わせたひな形。
+// 「はじめかた」の画面。使い始めの手順と、仕事の種類に合わせたテンプレート。
 // 手順の済み・未は、実際のデータから判定する（押しただけで済みにはしない）。
 (function installOriginStartGuide(root) {
   'use strict';
@@ -48,10 +48,10 @@
   });
 
   const SAVE_ERRORS = Object.freeze({
-    'too-many': `ひな形に残せるのは、1件以上${templates.LIMITS.tasks}件までのタスクです。`,
-    'too-large': '説明が長いため、ひな形に残せませんでした。タスクを分けてください。',
-    limit: `ひな形は${templates.LIMITS.templates}個までです。新しいプロジェクトの「ひな形から始める」で、使わないものを消してください。`,
-    'invalid-input': 'ひな形の名前を入力してください。'
+    'too-many': `テンプレートに残せるのは、1件以上${templates.LIMITS.tasks}件までのタスクです。`,
+    'too-large': '説明が長いため、テンプレートに残せませんでした。タスクを分けてください。',
+    limit: `テンプレートは${templates.LIMITS.templates}個までです。新しいプロジェクトの「テンプレートから始める」で、使わないものを消してください。`,
+    'invalid-input': 'テンプレートの名前を入力してください。'
   });
 
   // 土日を除いて数える。祝日は含まれるため、作成後にガントチャートで調整してもらう。
@@ -110,7 +110,7 @@
 `;
 
   function create({ mount, esc, icon, notify, dateLabel, dateControl, today, getData, getSnapshot, dispatch, openView, refresh, isActive, showProject, holidayName, needsOf }) {
-    // own は共有のひな形の一覧（null は読み込み前）。copy は、選んだひな形か複製元から作った写し。
+    // own は共有のテンプレートの一覧（null は読み込み前）。copy は、選んだテンプレートか複製元から作った写し。
     let chosen = '', draft = {}, error = '', own = null, ownFailed = false, copy = null, creating = false, loading = false;
     const hiddenKey = () => `workboard-start-guide-hidden:${getSnapshot().roomId}:${getSnapshot().currentUser}`;
     const hidden = () => { try { return localStorage.getItem(hiddenKey()) === '1'; } catch { return false; } };
@@ -120,7 +120,7 @@
       const { users = [], projects = [], tasks = [], intake, canAdmin } = getSnapshot();
       return [
         canAdmin && intake?.state !== 'local' && { done: users.length > 1, title: '一緒に使う人を招く', note: 'ログイン用のアカウントを用意してから、アカウントの画面でボードのリンクをコピーして送ります。相手が申請したら、同じ画面で承認します。', label: 'アカウントを開く', action: 'account' },
-        { done: projects.length > 0, title: 'プロジェクトを作る', note: '仕事のまとまりです。下のひな形を選ぶと、タスクと日程も一緒に用意できます。', label: '自分で作る', action: 'project-new' },
+        { done: projects.length > 0, title: 'プロジェクトを作る', note: '仕事のまとまりです。下のテンプレートを選ぶと、タスクと日程も一緒に用意できます。', label: '自分で作る', action: 'project-new' },
         { done: tasks.length > 0, title: 'タスクを登録する', note: '担当者と期限を決めると、「今日」とガントチャートに出ます。ほかのサービスから書き出したCSVも取り込めます。', label: 'タスクを作る', action: 'new', kind: 'tasks' },
         { done: getData().tasks.some(task => task.projectId && task.startDate && task.due), title: 'ガントチャートで日程を見る', note: 'タスクに開始日と期限を入れると、棒で表示されます。棒を動かして日程を変えられます。', label: 'プロジェクトを開く', action: 'project-open', id: 'all' },
         canAdmin && intake?.state === 'ready' && { done: Boolean(intake.form), title: '問い合わせの受付フォームを作る', note: 'ログインしていない人からの依頼を受け取り、そのままタスクにできます。使わない場合は飛ばしてかまいません。', label: '受付を開く', action: 'intake-open' }
@@ -136,7 +136,7 @@
     function banner() {
       const { tasks = [], projects = [], todos = [] } = getSnapshot();
       if (!canEdit() || hidden() || tasks.length || projects.length || todos.length) return '';
-      return `<section class="start-banner"><p><strong>まずは、仕事の種類に合うひな形から始められます。</strong><br>プロジェクト、タスク、日程をまとめて用意します。</p><button type="button" class="primary-button" data-action="start-open">はじめかたを見る</button></section>`;
+      return `<section class="start-banner"><p><strong>まずは、仕事の種類に合うテンプレートから始められます。</strong><br>プロジェクト、タスク、日程をまとめて用意します。</p><button type="button" class="primary-button" data-action="start-open">はじめかたを見る</button></section>`;
     }
 
     const startOf = () => core.isDate(draft.startDate) ? draft.startDate : today();
@@ -174,14 +174,14 @@
     }
     function ownMarkup() {
       if (!own && !ownFailed && !loading) loadOwn();
-      const row = item => `<li><div><strong>${esc(item.name)}</strong><small>タスク${item.count}件・${esc(item.by)}が保存</small></div><button type="button" class="secondary-button" data-action="start-own" data-id="${esc(item.id)}">このひな形を使う</button><button type="button" class="text-button project-danger" data-action="start-own-delete" data-id="${esc(item.id)}" aria-label="ひな形「${esc(item.name)}」を消す">消す</button></li>`;
-      return `<div data-start-own><h3 class="start-group">このボードのひな形</h3>${ownFailed ? '<p class="project-error" role="alert">ひな形を読み込めませんでした。通信を確認して、画面を開き直してください。</p>'
+      const row = item => `<li><div><strong>${esc(item.name)}</strong><small>タスク${item.count}件・${esc(item.by)}が保存</small></div><button type="button" class="secondary-button" data-action="start-own" data-id="${esc(item.id)}">このテンプレートを使う</button><button type="button" class="text-button project-danger" data-action="start-own-delete" data-id="${esc(item.id)}" aria-label="テンプレート「${esc(item.name)}」を消す">消す</button></li>`;
+      return `<div data-start-own><h3 class="start-group">このボードのテンプレート</h3>${ownFailed ? '<p class="project-error" role="alert">テンプレートを読み込めませんでした。通信を確認して、画面を開き直してください。</p>'
         : !own ? '<p class="project-note" role="status">読み込んでいます…</p>' : own.length ? `<ul class="start-own">${own.map(row).join('')}</ul>`
-          : '<p class="project-note" style="margin-bottom:18px">よく行う仕事は、プロジェクトの「設定」から、ひな形として残せます。</p>'}</div>`;
+          : '<p class="project-note" style="margin-bottom:18px">よく行う仕事は、プロジェクトの「設定」から、テンプレートとして残せます。</p>'}</div>`;
     }
     function loadOwn() {
       loading = true;
-      templates.list().then(list => { own = list; ownFailed = false; }, failure => { ownFailed = true; console.warn('ひな形を読み込めませんでした', failure); }).finally(() => {
+      templates.list().then(list => { own = list; ownFailed = false; }, failure => { ownFailed = true; console.warn('テンプレートを読み込めませんでした', failure); }).finally(() => {
         loading = false;
         // 下の入力欄を作り直さないよう、一覧の部分だけを直す。
         const box = mount.querySelector('[data-start-own]');
@@ -191,8 +191,8 @@
     // プロジェクトの「設定」に出す部分。
     function projectSection(project) {
       const count = getSnapshot().tasks.filter(task => task.projectId === project.id).length, over = count > templates.LIMITS.tasks;
-      return `<section class="project-panel"><h2>同じ仕事をもう一度行う</h2><p class="project-note" style="margin:6px 0 12px">${!count ? 'タスクを登録すると、複製とひな形の保存を使えます。' : over ? `タスクが${count}件あります。複製とひな形にできるのは${templates.LIMITS.tasks}件までです。` : '日付をずらして複製するか、ボードのひな形として残します。前提、親子、追加の項目、マイルストーンの関係も引き継ぎます。'}</p>
-${count && !over ? `<div class="project-actions"><button type="button" class="secondary-button" data-action="start-copy" data-id="${esc(project.id)}">日付をずらして複製</button></div><form class="project-form" data-template-form data-id="${esc(project.id)}" style="margin-top:16px"><label>ひな形の名前<input name="name" required maxlength="${core.LIMITS.name}" value="${esc(project.name)}"></label><div class="project-actions"><button class="secondary-button">ひな形として残す</button></div></form>` : ''}</section>`;
+      return `<section class="project-panel"><h2>同じ仕事をもう一度行う</h2><p class="project-note" style="margin:6px 0 12px">${!count ? 'タスクを登録すると、複製とテンプレートの保存を使えます。' : over ? `タスクが${count}件あります。複製とテンプレートにできるのは${templates.LIMITS.tasks}件までです。` : '日付をずらして複製するか、ボードのテンプレートとして残します。前提、親子、追加の項目、マイルストーンの関係も引き継ぎます。'}</p>
+${count && !over ? `<div class="project-actions"><button type="button" class="secondary-button" data-action="start-copy" data-id="${esc(project.id)}">日付をずらして複製</button></div><form class="project-form" data-template-form data-id="${esc(project.id)}" style="margin-top:16px"><label>テンプレートの名前<input name="name" required maxlength="${core.LIMITS.name}" value="${esc(project.name)}"></label><div class="project-actions"><button class="secondary-button">テンプレートとして残す</button></div></form>` : ''}</section>`;
     }
     function captureProject(id, withAssignee) {
       const { tasks, projects } = getSnapshot(), project = projects.find(item => item.id === id), starts = new Map(getData().tasks.map(task => [task.id, task.startDate || '']));
@@ -201,11 +201,11 @@ ${count && !over ? `<div class="project-actions"><button type="button" class="se
     async function saveTemplate(form) {
       const name = String(new FormData(form).get('name') || '').trim(), body = captureProject(form.dataset.id, false), button = form.querySelector('button');
       if (!body || button.disabled) return;
-      if ((own || []).some(item => item.name === name) && !root.confirm(`ひな形「${name}」があります。いまの内容に入れ替えますか？`)) return;
+      if ((own || []).some(item => item.name === name) && !root.confirm(`テンプレート「${name}」があります。いまの内容に入れ替えますか？`)) return;
       button.disabled = true;
       const result = await templates.save(body, { name, by: getSnapshot().currentUser });
       button.disabled = false; own = null; ownFailed = false;
-      notify(result.ok ? `ひな形「${name}」を${result.replaced ? '入れ替えました' : '残しました'}。新しいプロジェクトの「ひな形から始める」で使えます。` : SAVE_ERRORS[result.error] || 'ひな形を保存できませんでした。通信と権限を確認してください。');
+      notify(result.ok ? `テンプレート「${name}」を${result.replaced ? '入れ替えました' : '残しました'}。新しいプロジェクトの「テンプレートから始める」で使えます。` : SAVE_ERRORS[result.error] || 'テンプレートを保存できませんでした。通信と権限を確認してください。');
     }
     function showPreview() {
       refresh();
@@ -214,10 +214,10 @@ ${count && !over ? `<div class="project-actions"><button type="button" class="se
     }
     function render() {
       const list = steps(), left = list.filter(step => !step.done).length;
-      if (!canEdit()) return '<div class="page-heading"><div><h1>はじめかた</h1></div></div><section class="project-panel"><p class="project-note">閲覧だけの利用者は、左のメニューからタスクやプロジェクトを確認できます。</p></section>';
+      if (!canEdit()) return '<div class="page-heading"><div><h1>はじめかた</h1></div></div><section class="project-panel"><p class="project-note">閲覧だけのメンバーは、左のメニューからタスクやプロジェクトを確認できます。</p></section>';
       return `<div class="page-heading"><div><h1>はじめかた</h1><p class="page-desc">${left ? `あと${left}項目で、ひととおりの準備が終わります。` : '準備はすべて終わっています。'}</p></div><button type="button" class="text-button" data-action="start-hide">${hidden() ? 'メニューに表示する' : 'メニューに表示しない'}</button></div>
 <div class="project-stack"><section class="project-panel"><ol class="start-steps">${list.map((step, index) => `<li class="${step.done ? 'is-done' : ''}"><span class="start-mark" ${step.done ? 'role="img" aria-label="済み"' : ''}>${step.done ? icon('check', 15) : index + 1}</span><div><strong>${step.title}</strong>${step.done ? '' : `<p class="project-note">${step.note}</p>`}</div>${step.done ? '' : `<button type="button" class="secondary-button" data-action="${step.action}" ${step.kind ? `data-kind="${step.kind}"` : ''} ${step.id ? `data-id="${step.id}"` : ''}>${step.label}</button>`}</li>`).join('')}</ol></section>
-<section class="project-panel"><div class="project-panel-head"><h2>ひな形から始める</h2></div>${ownMarkup()}<h3 class="start-group">仕事の種類から選ぶ</h3><div class="start-templates">${TEMPLATES.map(item => `<button type="button" class="start-template" style="--p:var(--p-${item.color})" data-action="start-choose" data-id="${item.id}" aria-pressed="${chosen === item.id}"><small>${item.field}</small><strong>${item.name}</strong><small>${item.description}</small></button>`).join('')}</div></section>${previewMarkup()}</div>`;
+<section class="project-panel"><div class="project-panel-head"><h2>テンプレートから始める</h2></div>${ownMarkup()}<h3 class="start-group">仕事の種類から選ぶ</h3><div class="start-templates">${TEMPLATES.map(item => `<button type="button" class="start-template" style="--p:var(--p-${item.color})" data-action="start-choose" data-id="${item.id}" aria-pressed="${chosen === item.id}"><small>${item.field}</small><strong>${item.name}</strong><small>${item.description}</small></button>`).join('')}</div></section>${previewMarkup()}</div>`;
     }
 
     async function submit(form) {
@@ -249,17 +249,17 @@ ${count && !over ? `<div class="project-actions"><button type="button" class="se
       if (name === 'start-own') {
         const item = own?.find(entry => entry.id === id);
         let body = null;
-        try { body = await templates.load(id); } catch (failure) { console.warn('ひな形を読み込めませんでした', failure); }
-        if (!body) return notify('ひな形を読み込めませんでした。消されたか、通信できない状態です。');
+        try { body = await templates.load(id); } catch (failure) { console.warn('テンプレートを読み込めませんでした', failure); }
+        if (!body) return notify('テンプレートを読み込めませんでした。消されたか、通信できない状態です。');
         copy = { source: 'template', name: item.name, body }; chosen = ''; draft = {}; error = '';
         return showPreview();
       }
       if (name === 'start-own-delete') {
         const item = own?.find(entry => entry.id === id);
-        if (!item || !root.confirm(`ひな形「${item.name}」を消しますか？ボードの全員が使えなくなります。作成済みのプロジェクトは変わりません。`)) return;
+        if (!item || !root.confirm(`テンプレート「${item.name}」を消しますか？ボードの全員が使えなくなります。作成済みのプロジェクトは変わりません。`)) return;
         const result = await templates.remove(id);
         own = null; refresh();
-        return notify(result.ok ? 'ひな形を消しました。' : 'ひな形を消せませんでした。通信と権限を確認してください。');
+        return notify(result.ok ? 'テンプレートを消しました。' : 'テンプレートを消せませんでした。通信と権限を確認してください。');
       }
       if (name === 'start-open') { copy = null; own = null; return openView('start'); }
       if (name === 'start-hide') {

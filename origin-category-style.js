@@ -1,4 +1,4 @@
-// 分類ごとの色と、説明の書き出しのひな形。管理画面の設定欄、一覧などに添える色の印、編集画面への書き込みを受け持つ。
+// 分類ごとの色と、説明の書き出しのテンプレート。管理画面の設定欄、一覧などに添える色の印、編集画面への書き込みを受け持つ。
 // 決まりは project-core.js、保存は app.js（category.style）にある。
 (function installOriginCategoryStyle(root) {
   'use strict';
@@ -36,10 +36,10 @@
     function settings(name) {
       const saved = styleOf(name), draft = draftOf(name), radio = (value, label) =>
         `<label><input type="radio" name="category-color:${esc(name)}" data-category-color="${esc(name)}" value="${value}" ${draft.color === value ? 'checked' : ''}/>${value ? `<i class="category-dot" style="--p:var(--p-${value})"></i>` : ''}${label}</label>`;
-      return `<details class="category-style" data-category-style="${esc(name)}" ${opened.has(name) ? 'open' : ''}><summary>${dot(name)}色とひな形${saved.template ? '（ひな形あり）' : ''}</summary><div class="category-style-fields">
+      return `<details class="category-style" data-category-style="${esc(name)}" ${opened.has(name) ? 'open' : ''}><summary>${dot(name)}色とテンプレート${saved.template ? '（テンプレートあり）' : ''}</summary><div class="category-style-fields">
 <fieldset><legend>色</legend>${radio('', 'なし')}${core.COLORS.map(color => radio(color, core.COLOR_NAMES[color])).join('')}</fieldset>
 <label class="form-field">説明の書き出し（任意）<textarea data-category-template="${esc(name)}" maxlength="${core.LIMITS.categoryTemplate}" placeholder="${esc(EXAMPLE)}">${esc(draft.template)}</textarea><span class="quiet-small">タスクでこの分類を選ぶと、説明が空のときだけ入ります。書いた説明は変わりません。</span></label>
-<div><button type="button" class="secondary-button" data-action="category-style-save" data-value="${esc(name)}">色とひな形を保存</button></div></div></details>`;
+<div><button type="button" class="secondary-button" data-action="category-style-save" data-value="${esc(name)}">色とテンプレートを保存</button></div></div></details>`;
     }
     mount.addEventListener('input', event => {
       const { categoryColor, categoryTemplate } = event.target.dataset || {}, name = categoryColor ?? categoryTemplate;
@@ -52,13 +52,13 @@
     }, true);
     async function save(name) {
       const { color, template } = draftOf(name), { roomId, currentUser, categoryStyleRevision } = getSnapshot();
-      if (await send({ type: 'category.style', name, color, template, revision: categoryStyleRevision, ownerRoom: roomId, ownerUser: currentUser }, `「${name}」の色とひな形を保存しました`)) {
+      if (await send({ type: 'category.style', name, color, template, revision: categoryStyleRevision, ownerRoom: roomId, ownerUser: currentUser }, `「${name}」の色とテンプレートを保存しました`)) {
         drafts.delete(name); opened.delete(name); refresh();
       }
     }
 
     // ---- 編集画面 ----------------------------------------------------------
-    // 説明が空か、入れたひな形のまま手を加えていないときだけ書き換える。
+    // 説明が空か、入れたテンプレートのまま手を加えていないときだけ書き換える。
     const inserted = new WeakMap();
     const untouched = form => {
       const last = inserted.get(form), text = form.elements.desc.value;
@@ -71,12 +71,12 @@
       inserted.set(form, { text, format: JSON.stringify(formatOf(form)) });
       offer(form); onApplied();
     }
-    // 最初から選ばれている分類のひな形は勝手に入れず、押して入れられるようにする。
+    // 最初から選ばれている分類のテンプレートは勝手に入れず、押して入れられるようにする。
     function offer(form) {
       const box = form.querySelector('[data-category-starter]'), name = form.elements.category?.value;
       if (!box) return;
       box.hidden = Boolean(form.elements.desc.value.trim()) || !styleOf(name).template;
-      box.innerHTML = box.hidden ? '' : `<button type="button" class="secondary-button" data-action="category-starter">「${esc(name)}」のひな形を入れる</button>`;
+      box.innerHTML = box.hidden ? '' : `<button type="button" class="secondary-button" data-action="category-starter">「${esc(name)}」のテンプレートを入れる</button>`;
     }
     return Object.freeze({ dot, settings, save, insert, offer, slot: '<div class="category-starter" data-category-starter hidden></div>' });
   }

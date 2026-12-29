@@ -63,7 +63,7 @@ test('ガントは、マイルストーン順に親子を並べ、消えたマ�
     task({ id: '4', milestoneId: 'm0', due: '2027-01-08' }), task({ id: '5', parentId: '1', due: '2027-01-20' })], { project });
   assert.deepEqual(rows.map(item => [item.label, item.rows.map(row => `${row.depth}${row.task.id}`)]),
     [['準備', ['04']], ['一期', ['01', '15']], ['マイルストーンなし', ['02', '03']]]);
-  assert.deepEqual(core.ganttRows([task({ assignee: '' }), task({ assignee: '佐藤' })], { group: 'assignee' }).map(item => item.label), ['佐藤', '担当者なし']);
+  assert.deepEqual(core.ganttRows([task({ assignee: '' }), task({ assignee: '佐藤' })], { group: 'assignee' }).map(item => item.label), ['佐藤', '担当未設定']);
   assert.deepEqual(core.ganttRows([task({ status: '対応中' }), task({ status: '旧状態' }), task({ status: '未着手' })], { group: 'status', statuses: ['未着手', '対応中'] }).map(item => item.label), ['未着手', '対応中', '旧状態']);
 });
 
@@ -106,7 +106,7 @@ test('追加の項目は種類ごとに確かめ、外した選択肢の古い�
   assert.deepEqual(core.fieldTags(project, { a: 'PC-1', b: '本館', e: true }), ['b:本館', 'e:はい']);
 });
 
-test('分類の色とひな形は、空の設定を残さず、知らない色を捨てる', () => {
+test('分類の色とテンプレートは、空の設定を残さず、知らない色を捨てる', () => {
   assert.deepEqual(core.normalizeCategoryStyles([{ name: 'PC', color: 'red', template: ' ' }, { name: '印刷', color: 'rose', template: 'a\r\nb' }, null]), [{ name: '印刷', color: 'rose', template: 'a\nb' }]);
   assert.deepEqual(core.normalizeCategoryStyles(undefined), []);
 });

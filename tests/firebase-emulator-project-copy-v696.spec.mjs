@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath } from './helpers/board-login.mjs';
 
-// 仕事量の目安、プロジェクトの複製、共有のひな形を、本番と同じ保存規則で2人から確認する。
+// 仕事量の目安、プロジェクトの複製、共有のテンプレートを、本番と同じ保存規則で2人から確認する。
 const PROJECT = 'demo-task-kanri', ROOM = 'test-project-copy-v696';
 const PRODUCTION = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app)\//i;
 
@@ -36,7 +36,7 @@ const newPage = async browser => (await browser.newContext({ viewport: { width: 
 const templates = child => readDb(`roomsV2/${ROOM}/projectTemplates/${child}`);
 const shared = () => readDb(sharedPath(ROOM));
 
-test('複製とひな形は1回の保存で関係ごと作られ、ひな形はもう1人も使える', async ({ page, browser }) => {
+test('複製とテンプレートは1回の保存で関係ごと作られ、テンプレートはもう1人も使える', async ({ page, browser }) => {
   const editor = await openBoard(page, '編集'), otherPage = await newPage(browser), admin = await openBoard(otherPage, '管理');
   await editor.locator('.side-list [data-action="project-open"]').filter({ hasText: '合成の計画' }).click();
   await editor.locator('[data-action="project-tab"][data-value="settings"]').click();
@@ -56,7 +56,7 @@ test('複製とひな形は1回の保存で関係ごと作られ、ひな形は�
     expect(data.workflowV148.dependencies[second.id]).toEqual({ [first.id]: true });
   };
   await check('合成の複製', '編集');
-  // もう1人が、共有のひな形から作る
+  // もう1人が、共有のテンプレートから作る
   await admin.locator('#sideProjects [data-action="project-new"]').first().click();
   await admin.locator('#workspace [data-action="start-open"]').click();
   await expect(admin.locator('.start-own li')).toContainText('編集が保存');

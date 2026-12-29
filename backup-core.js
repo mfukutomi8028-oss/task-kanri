@@ -42,7 +42,7 @@
   }
 
   // 書き戻す単位。units は一緒に書かないと許可されない組（文書の一覧と本文と版など）。1回の更新が大きくなりすぎないように束ねる。
-  // stamp は「今の時刻」を表す値、uid は戻す人。ひな形と共有の絞り込みは、この2つを書き換えないと保存できない。
+  // stamp は「今の時刻」を表す値、uid は戻す人。テンプレートと共有の絞り込みは、この2つを書き換えないと保存できない。
   function chunks(data, { uid, stamp }) {
     const units = [], add = unit => { if (Object.keys(unit).length) units.push(unit); };
     for (const [part, value] of Object.entries(record(data.shared))) {

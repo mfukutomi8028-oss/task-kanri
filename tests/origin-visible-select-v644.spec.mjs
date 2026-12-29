@@ -124,7 +124,8 @@ test('Collapsed board column is not selected even though its rows exist in the D
  await seed(page,4,{splitStatus:true});
  await filterTasks(root);
  await root.locator('[data-action="task-layout"][data-value="board"]').click();
- const groups=root.locator('.origin-task-collection .origin-task-group');
+ // 完了の列は選択の対象にならないため、数えない。
+ const groups=root.locator('.origin-task-collection .origin-task-group:not([data-done])');
  await expect(groups).toHaveCount(2);
  await groups.first().locator('[data-action="task-group-toggle"]').click();
  await expect(groups.first().locator('.origin-task-group-rows')).toBeHidden();

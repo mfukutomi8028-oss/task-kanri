@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// プロジェクト、ボード、ガント、ひな形、左メニューを、端末内だけの合成データで確認する。
+// プロジェクト、ボード、ガント、テンプレート、左メニューを、端末内だけの合成データで確認する。
 async function open(page, { width = 1366, height = 900, seed = true } = {}) {
   await page.setViewportSize({ width, height });
   await page.addInitScript(() => {
@@ -28,12 +28,13 @@ const read = (page, title) => page.evaluate(name => {
 }, title);
 const addDays = (page, date, count) => page.evaluate(([value, days]) => window.WorkBoardProjectCore.addDays(value, days), [date, count]);
 const tab = (host, name) => host.locator(`[data-action="project-tab"][data-value="${name}"]`).click();
+const layout = async (host, name) => { await tab(host, 'tasks'); await host.locator(`[data-action="project-layout"][data-value="${name}"]`).click(); };
 const project = host => host.locator('.side-list [data-action="project-open"]').nth(1);
 
 test('ガントの棒は、マウスとキーボードのどちらでも日程を変えられる', async ({ page }) => {
   const host = await open(page);
   await project(host).click();
-  await tab(host, 'gantt');
+  await layout(host, 'gantt');
   const before = await read(page, '台数を確認する'), bar = host.locator(`[data-bar="${before.id}"]`);
   const box = await bar.boundingBox();
   await page.mouse.move(box.x + 40, box.y + 10); await page.mouse.down();
@@ -64,7 +65,7 @@ test('子タスクを追加すると、親と同じプロジェクトに入る',
 test('ボードで状態を変え、資料には安全なURLだけを登録できる', async ({ page }) => {
   const host = await open(page), task = await read(page, '見積もりを比べる');
   await project(host).click();
-  await tab(host, 'board');
+  await layout(host, 'board');
   await host.locator(`[data-card="${task.id}"]`).dragTo(host.locator('[data-lane]').nth(1));
   await expect.poll(async () => (await read(page, '見積もりを比べる')).status).not.toBe(task.status);
   await tab(host, 'links');
@@ -74,7 +75,7 @@ test('ボードで状態を変え、資料には安全なURLだけを登録で�
   await expect(host.locator('.project-links li')).toHaveCount(0);
 });
 
-test('何もないボードでは案内が出て、ひな形からすぐに始められる', async ({ page }) => {
+test('何もないボードでは案内が出て、テンプレートからすぐに始められる', async ({ page }) => {
   const host = await open(page, { seed: false });
   await host.locator('.start-banner [data-action="start-open"]').click();
   await host.locator('[data-action="start-choose"][data-id="event"]').click();
@@ -97,8 +98,8 @@ for (const width of [320, 390, 768, 1024, 1366]) {
     if (width < 771) await host.locator('#sideToggle').click();
     if (width >= 1200 || width < 771) await project(host).click();
     else { await host.locator('.side-rail').click(); await host.locator('.project-chooser select').selectOption({ label: '端末の更新' }); }
-    for (const name of ['home', 'tasks', 'board', 'gantt', 'milestones', 'links']) {
-      await tab(host, name);
+    for (const name of ['home', 'list', 'board', 'gantt', 'milestones', 'links']) {
+      await (['list', 'board', 'gantt'].includes(name) ? layout : tab)(host, name);
       expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(width);
     }
     if (width < 771) { await host.locator('#sideToggle').click(); await page.keyboard.press('Escape'); await expect(host.locator('#sideNav')).not.toHaveClass(/is-open/); await expect(host.locator('#sideToggle')).toBeFocused(); }

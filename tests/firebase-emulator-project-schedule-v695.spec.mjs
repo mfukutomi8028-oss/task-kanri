@@ -39,7 +39,8 @@ const tasks = () => readDb(`${sharedPath(ROOM)}/tasks`);
 const deps = () => readDb(`${sharedPath(ROOM)}/workflowV148/dependencies`);
 async function openGantt(root) {
   await root.locator('.side-list [data-action="project-open"]').filter({ hasText: '合成の端末' }).click();
-  await root.locator('[data-action="project-tab"][data-value="gantt"]').click();
+  await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+  await root.locator('[data-action="project-layout"][data-value="gantt"]').click();
   await expect(root.locator('.gantt-task')).toHaveCount(3);
 }
 
