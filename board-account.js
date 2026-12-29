@@ -135,13 +135,14 @@
   }
 
   // audit は [操作, 相手の名前, 補足]。「操作の記録」も同じ更新に入れ、記録できなければ権限も変わらないようにする。
+  // 別のボードの作成は、このボードのメンバーも権限も変えないので、audit を渡さない。
   async function save(changes, done, audit) {
     if (busy) return false;
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
     report('保存しています…');
     try {
-      await update(ref(session.db), { ...changes, ...await root.WorkBoardAudit.entry(...audit) });
+      await update(ref(session.db), { ...changes, ...(audit ? await root.WorkBoardAudit.entry(...audit) : {}) });
       report(done);
       return true;
     } catch (error) {
