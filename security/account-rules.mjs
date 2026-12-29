@@ -31,9 +31,12 @@ const isStrong = `(!root.child('roomsV2/' + ${company} + '/access/secondFactor')
 const loginDays = `root.child('roomsV2/' + ${company} + '/access/loginDays')`, isFresh = `(!${loginDays}.isNumber() || now < (auth.token.auth_time + ${loginDays}.val() * 86400) * 1000)`;
 // 部署での権限に終わり（until）を付けた人は、過ぎると読み書きできない。
 const inPeriod = `(!${member('auth.uid')}.hasChild('until') || ${member('auth.uid')}.child('until').val() > now)`;
-const isOpen = `${running} && ${keptIn} && ${isStrong} && ${isFresh} && (!${isSub} || (${inPeriod} && root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists()))`;
+// 社外の人（企業のルームの access/guests）は、決めた1つの部署か限定プロジェクトだけを、決めた日まで使える。企業のほかの場所、会話、名簿には入れない。
+const guest = `root.child('roomsV2/' + ${company} + '/access/guests/' + auth.uid)`;
+const isGuestHere = `(${guest}.child('place').val() === $board && ${guest}.child('until').val() > now)`;
+const isOpen = `${running} && ${keptIn} && ${isStrong} && ${isFresh} && (!${isSub} || (${inPeriod} && (root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists() || ${isGuestHere})))`;
 const isListed = `${signedIn} && ${member('auth.uid')}.exists()`;
-const canRead = `${isListed} && ${isOpen}`;
+const isInside = `${isListed} && ${isOpen}`;
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。
 const trialEnd = `root.child('companies/' + ${company} + '/trialEnd')`, inTerm = `!(${trialEnd}.isNumber() && ${trialEnd}.val() < now)`;
 const isWritable = `${isOpen} && ${inTerm}`;
@@ -46,6 +49,11 @@ const exportFrom = `root.child('roomsV2/' + ${company} + '/access/exportFrom')`,
 const isOwner = `${isSelf} && ${member('$uid')}.exists() && ${isOpen}`;
 // Matomia全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
 const isSiteAdmin = `${signedIn} && root.child('siteAdmins/' + auth.uid).val() === true`;
+// 代理確認。企業の管理者が許した1つの場所を、許した時間だけ、全体の管理者が読める。開いた時刻（openedAt）を残してからでないと読めず、書くことはできない。
+const isSupport = `(${isSiteAdmin} && root.child('siteSupport/' + $board + '/until').val() > now && root.child('siteSupport/' + $board + '/openedAt').exists())`;
+const canRead = `((${isInside}) || ${isSupport})`;
+// 社外の人にも、画面の動きを決める企業の設定だけは読ませる。
+const isGuestOf = `(${signedIn} && root.child('roomsV2/' + $board + '/access/guests/' + auth.uid + '/until').val() > now)`;
 // 企業が「使わない」と決めた機能は、画面から隠すだけでなく、新しい書き込みも断る。それまでの内容は読める。
 export const FEATURES = ['bulletin', 'apply', 'checks', 'intake', 'bookings', 'duty', 'meetings', 'ledger', 'worklogs'];
 // 契約したプランで使えない機能（companies/…/plan/off）も、同じように断る。
@@ -75,7 +83,7 @@ const makesPrivate = `$board.matches(/^p-/) && !${originOf}.matches(/^p-/) && ne
 
 // 人数と部署数の上限。使う分だけ s1, s2 … の番号付きの席を埋め、上限より大きい番号は断る。席の番号は必ず続きにする。
 // 席の値は、人なら利用者番号、招待中なら招待の番号、部署なら部署の番号。相手の側にも同じ席の番号を書く。
-const LIMITS = { seats: 100, departments: 60 };
+const LIMITS = { seats: 100, departments: 60, guests: 100 };
 const inAccess = 'newData.parent().parent()', rooted = `${inAccess}.parent().parent().parent()`;
 const planLimit = kind => `${rooted}.child('companies/' + $board + '/plan/${kind}').val()`;
 // 使い終わった招待は、席の番号が残っていても席を使っていない。
@@ -135,8 +143,18 @@ const invited = "root.child('roomsV2/' + $board + '/access/invites/' + newData.c
 const joins = `${isSelf} && !data.exists() && newData.child('invite').isString() && ${invited}.exists() && !${invited}.hasChild('usedBy') && ${invited}.child('expiresAt').val() > now && ${invited}.child('role').val() === newData.child('role').val() && ${invited}.child('name').val() === newData.child('name').val() && newData.parent().parent().child('invites/' + newData.child('invite').val() + '/usedBy').val() === auth.uid`;
 const fixed = '(!data.exists() || newData.val() === data.val())';
 
+// 社外の人の招待。企業の管理者が、場所、名前、権限、使える最後の日を決める。参加する人は、招待と同じ内容の記録を自分で1回だけ書く。
+const GUEST_DAYS = 400, OUTSIDE_ROLES = "(newData.val() === 'editor' || newData.val() === 'contributor' || newData.val() === 'viewer')";
+const guestInvite = "root.child('roomsV2/' + $board + '/access/guestInvites/' + newData.child('invite').val())";
+const joinsAsGuest = `(${isSelf} && !data.exists() && newData.exists() && !${member('auth.uid')}.exists() && newData.child('invite').isString() && ${guestInvite}.exists() && !${guestInvite}.hasChild('usedBy') && ${guestInvite}.child('expiresAt').val() > now && ${['place', 'name', 'role', 'until', 'seat'].map(field => `${guestInvite}.child('${field}').val() === newData.child('${field}').val()`).join(' && ')} && newData.parent().parent().child('guestInvites/' + newData.child('invite').val() + '/usedBy').val() === auth.uid)`;
+const isInsidePlace = `newData.isString() && root.child('roomsV2/' + newData.val() + '/access/origin/company').val() === $board`;
+const guestUntil = { '.validate': `newData.isNumber() && (newData.val() === data.val() || (newData.val() > now && newData.val() <= now + ${GUEST_DAYS * 24} * 3600000))` };
 // 部署と限定プロジェクトの人は、企業の人でなければならず、名前も同じにする。企業の管理者は、必ずその中でも管理者。
 const inCompany = `newData.parent().parent().parent().parent().child(${companyFrom("newData.parent().parent().child('origin')")} + '/access/members/' + $uid)`;
+const asGuest = `newData.parent().parent().parent().parent().child(${companyFrom("newData.parent().parent().child('origin')")} + '/access/guests/' + $uid)`;
+const isOutside = `(newData.child('guest').val() === true && newData.child('role').val() !== 'admin' && ${asGuest}.child('place').val() === $board && ${asGuest}.child('name').val() === newData.child('name').val())`;
+// 参加するときだけ、本人が、招待と同じ権限で自分を加えられる。
+const entersPlace = `(${isSelf} && ${isSub} && !data.exists() && newData.child('guest').val() === true && !root.child('roomsV2/' + ${company} + '/access/guests/' + auth.uid).exists() && ${asGuest}.child('role').val() === newData.child('role').val())`;
 const keepsAdmin = `(!${isSub} || ${inCompany}.child('role').val() !== 'admin' || newData.child('role').val() === 'admin')`;
 const keepsSeat = "(!newData.exists() || !data.hasChild('seat') || newData.hasChild('seat'))";
 const OPERATOR = 'Matomia';
@@ -278,7 +296,7 @@ const desks = {
 };
 const sent = { $uid: {
   '.read': `${isSelf} && ${canRead}`, '.indexOn': ['at'],
-  $id: { '.write': `${isSelf} && ${canRead}`, '.validate': `$id.matches(${token}) && newData.hasChildren(['place', 'name', 'title', 'at'])`, place: text(1, 60), name: text(1, 30), title: text(1, 80), at: nowOnly, ...noOther }
+  $id: { '.write': `${isSelf} && ${isInside}`, '.validate': `$id.matches(${token}) && newData.hasChildren(['place', 'name', 'title', 'at'])`, place: text(1, 60), name: text(1, 30), title: text(1, 80), at: nowOnly, ...noOther }
 } };
 
 // 名簿。企業の全員に見える項目は本人と管理者が、管理者だけのメモは管理者が書く。
@@ -430,6 +448,19 @@ export const accountRules = {
       ...noOther
     }
   },
+  // 代理確認の許可。番号は、見せる場所（全社か部署）。企業の管理者が3日までの時間を決めて出し、どちらからでも、いつでも終えられる。
+  siteSupport: {
+    '.read': isSiteAdmin,
+    $board: {
+      '.read': `${signedIn} && (!data.exists() || ${adminOf("data.child('company').val()")})`,
+      '.write': `(${signedIn} && (!data.exists() || ${adminOf("data.child('company').val()")}) && (!newData.exists() || ${adminOf("newData.child('company').val()")})) || (${isSiteAdmin} && data.exists() && !newData.exists())`,
+      '.validate': "newData.hasChildren(['company', 'name', 'until', 'by', 'uid', 'at']) && (newData.child('company').val() === $board ? !$board.matches(/^[dp]-/) : root.child('roomsV2/' + newData.child('company').val() + '/access/departments/' + $board + '/slot').exists())",
+      company: { '.validate': 'newData.isString()' }, name: text(1, 40), until: { '.validate': `newData.isNumber() && newData.val() > now && newData.val() <= now + ${72 * HOUR}` },
+      by: { '.validate': `newData.val() === ${roomMember("newData.parent().child('company').val()", 'auth.uid')}.child('name').val()` }, uid: { '.validate': 'newData.val() === auth.uid' }, at: nowOnly,
+      openedAt: { '.write': `${isSiteAdmin} && data.parent().child('until').val() > now && !data.exists() && newData.exists()`, '.validate': `${isSiteAdmin} && newData.val() === now` },
+      ...noOther
+    }
+  },
   // 企業ごとの約束。中のタスクや会話は、ここからは読めない。
   companies: {
     '.read': isSiteAdmin,
@@ -438,16 +469,16 @@ export const accountRules = {
         '.read': `${signedIn} && ${adminOf('$board')}`,
         '.write': `${isSiteAdmin} && newData.exists()`,
         '.validate': `!${isSub} && newData.hasChildren(['name', 'seats', 'departments']) && newData.parent().parent().parent().child('roomsV2/' + $board + '/access').exists()`,
-        name: text(1, 40), seats: limitOf('seats', 'seats', 1), departments: limitOf('departments', 'departmentSlots', 0), start: dateText, until: dateText,
+        name: text(1, 40), seats: limitOf('seats', 'seats', 1), departments: limitOf('departments', 'departmentSlots', 0), guests: limitOf('guests', 'guestSeats', 0), start: dateText, until: dateText,
         // 写したプランの名前と、使えない機能。プランを後で変えても、写した企業は変わらない。
-        label: text(1, 20), off: { '.read': canRead, $feature: { '.validate': `newData.val() === true && ${featureName}` } },
+        label: text(1, 20), off: { '.read': `${canRead} || ${isGuestOf}`, $feature: { '.validate': `newData.val() === true && ${featureName}` } },
         ...noOther
       },
       contact: { '.write': isSiteAdmin, person: text(1, 40), address: text(1, 120), memo: text(1, 1000), ...noOther },
-      paused: { '.read': isListed, '.write': isSiteAdmin, '.validate': "newData.hasChildren(['at'])", at: { '.validate': 'newData.val() === now' }, reason: text(1, 200), ...noOther },
+      paused: { '.read': `(${isListed}) || ${isGuestOf}`, '.write': isSiteAdmin, '.validate': "newData.hasChildren(['at'])", at: { '.validate': 'newData.val() === now' }, reason: text(1, 200), ...noOther },
       notice: { '.read': canRead, '.write': isSiteAdmin, ...notice },
       // お試し期間の終わり。過ぎると、中の人は読むことだけできる。正式な契約にするときに消す。
-      trialEnd: { '.read': isListed, '.write': isSiteAdmin, '.validate': 'newData.isNumber() && newData.val() % 1 === 0' },
+      trialEnd: { '.read': `(${isListed}) || ${isGuestOf}`, '.write': isSiteAdmin, '.validate': 'newData.isNumber() && newData.val() % 1 === 0' },
       // 人数や部署数を増やす申し込み。企業の管理者が送り、全体の管理者が承認するか見送ると消える。
       request: {
         '.read': `${signedIn} && ${adminOf('$board')}`,
@@ -477,7 +508,7 @@ export const accountRules = {
       invite: { '.write': isSiteAdmin, '.validate': "newData.hasChildren(['token', 'name'])", token: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` }, name: { '.validate': name }, ...noOther },
       createdAt: { '.write': `${isSiteAdmin} && !data.exists()`, '.validate': 'newData.val() === now' },
       // 最後に使われた日。使っている人の番号は残さない。
-      lastUsed: { '.write': `${canRead} && (!data.exists() || data.val() < now - ${12 * HOUR})`, '.validate': 'newData.val() === now' },
+      lastUsed: { '.write': `${isInside} && (!data.exists() || data.val() < now - ${12 * HOUR})`, '.validate': 'newData.val() === now' },
       ...noOther
     }
   },
@@ -486,7 +517,7 @@ export const accountRules = {
       access: {
         origin: {
           // 部署や限定プロジェクトがどの企業のものかを、中の人が知るため。停止中かどうかも、これで確かめられる。
-          '.read': isListed,
+          '.read': `(${isListed}) || ${isSupport}`,
           '.write': `${signedIn} && ${boardIsNew} && $board.matches(/^[bdp]-[a-z0-9]{20,40}$/) && newData.child('by').val() === auth.uid && (($board.matches(/^b-/) && ${originOf} === 'site' && !newData.hasChild('company') && ${isSiteAdmin}) || (((${makesDepartment}) || (${makesPrivate})) && ${adminOf(originOf)}))`,
           '.validate': "newData.hasChildren(['from', 'by'])",
           from: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,60}$/)' },
@@ -494,6 +525,33 @@ export const accountRules = {
           ...noOther
         },
         seats: slots('seats', [['members', 'seat'], ['invites', 'seat']], `${signedIn} && data.exists() && newData.val() === auth.uid && !${member('auth.uid')}.exists() && ${inAccess}.child('members/' + auth.uid + '/invite').val() === data.val()`),
+        // 社外の人。人数は、企業の人とは別の席で数える。
+        guestSeats: slots('guests', [['guests', 'seat'], ['guestInvites', 'seat']], `${signedIn} && data.exists() && newData.val() === auth.uid && ${inAccess}.child('guests/' + auth.uid + '/invite').val() === data.val() && !root.child('roomsV2/' + $board + '/access/guests/' + auth.uid).exists()`),
+        guests: {
+          '.read': isAdmin,
+          $uid: {
+            '.read': isSelf,
+            '.write': `!${isSub} && ((${isAdmin} && data.exists()) || ${joinsAsGuest})`,
+            '.validate': "newData.hasChildren(['place', 'name', 'role', 'until', 'seat', 'invite'])",
+            seat: { '.write': `${isAdmin} && data.exists() && newData.exists()`, '.validate': `newData.isNumber() && ${inAccess}.parent().child('guestSeats/s' + newData.val()).val() === $uid` },
+            place: { '.validate': `${isInsidePlace} && ${fixed}` }, name: { '.validate': `${name} && ${fixed}` }, role: { '.validate': OUTSIDE_ROLES }, until: guestUntil,
+            invite: { '.validate': `newData.isString() && newData.val().matches(${inviteToken}) && ${fixed}` }, ...noOther
+          }
+        },
+        guestInvites: {
+          '.read': isAdmin,
+          $token: {
+            '.read': true,
+            '.write': `!${isSub} && ((${isAdmin} && ${inTerm} && (!newData.exists() || (!data.exists() && !newData.hasChild('usedBy')))) || (${signedIn} && data.exists() && !data.hasChild('usedBy') && data.child('expiresAt').val() > now && newData.child('usedBy').val() === auth.uid && newData.parent().parent().child('guests/' + auth.uid + '/invite').val() === $token))`,
+            '.validate': `$token.matches(${inviteToken}) && newData.hasChildren(['board', 'place', 'name', 'role', 'until', 'seat', 'by', 'createdAt', 'expiresAt'])`,
+            seat: { '.write': `${isAdmin} && data.exists() && newData.exists()`, '.validate': `newData.isNumber() && ${inAccess}.parent().child('guestSeats/s' + newData.val()).val() === $token` },
+            board: { '.validate': `newData.isString() && newData.val().length <= 40 && ${fixed}` }, place: { '.validate': `${isInsidePlace} && ${fixed}` },
+            name: { '.validate': `${name} && ${fixed}` }, role: { '.validate': `${OUTSIDE_ROLES} && ${fixed}` }, until: guestUntil,
+            by: { '.validate': `${kept} || ${memberName}` }, createdAt: once,
+            expiresAt: { '.validate': `newData.isNumber() && (${kept} || (newData.val() > now && newData.val() <= now + ${INVITE_DAYS * 24} * 3600000))` },
+            usedBy: { '.validate': 'newData.val() === auth.uid' }, usedAt: nowOnly, ...noOther
+          }
+        },
         // 企業の部署の一覧。入っていない人には、部署の名前も見せない。しまった部署は席を空ける。
         departments: {
           '.read': isAdmin,
@@ -527,14 +585,16 @@ export const accountRules = {
           '.read': canRead,
           $uid: {
             // 管理者が誤って自分を外し、管理できる人がいなくなることを防ぐ。
-            '.write': `((${isAdmin} && auth.uid !== $uid) || (${creates(inAccess)} && auth.uid === $uid && newData.child('role').val() === 'admin') || (${joins})) && ${keepsAdmin} && ${keepsSeat}`,
-            '.validate': `newData.hasChildren(['role', 'name']) && (${isSub} ? ${inCompany}.child('name').val() === newData.child('name').val() : (!${registered} || newData.hasChild('seat') || data.exists()))`,
+            '.write': `((${isAdmin} && auth.uid !== $uid) || (${creates(inAccess)} && auth.uid === $uid && newData.child('role').val() === 'admin') || (${joins}) || ${entersPlace}) && ${keepsAdmin} && ${keepsSeat}`,
+            '.validate': `newData.hasChildren(['role', 'name']) && (${isSub} ? ((${inCompany}.child('name').val() === newData.child('name').val() && !newData.hasChild('guest')) || ${isOutside}) : (!${registered} || newData.hasChild('seat') || data.exists()))`,
             // 人が抜けて席を詰めるとき、管理者は自分の席の番号も直せる。
             seat: { '.write': `${isAdmin} && newData.exists()`, '.validate': `!${isSub} && newData.isNumber() && ${inAccess}.parent().child('seats/s' + newData.val()).val() === $uid` },
             role: { '.validate': "newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'contributor' || newData.val() === 'viewer'" },
             name: { '.validate': name },
             // 部署での権限の終わり。管理者には付けない。
             until: { '.validate': `${isSub} && newData.isNumber() && newData.parent().child('role').val() !== 'admin'` },
+            // 社外の人の印。使える最後の日は、企業のルームの guests が持つ。
+            guest: { '.validate': `${isSub} && newData.val() === true` },
             // どの招待で加わったか。管理者が権限を変えても残してよい。
             invite: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` },
             ...noOther
@@ -561,13 +621,13 @@ export const accountRules = {
           }
         },
         // 全員に2段階認証を求めるか。求める人は、先に自分が使っていること。まだ使っていない人にも、求められていることは見せる。
-        secondFactor: { '.read': isListed, '.write': `!${isSub} && ${isAdmin} && (!newData.exists() || ${usedSecond})`, '.validate': 'newData.val() === true' },
+        secondFactor: { '.read': `(${isListed}) || ${isGuestOf}`, '.write': `!${isSub} && ${isAdmin} && (!newData.exists() || ${usedSecond})`, '.validate': 'newData.val() === true' },
         // もう一度ログインするまでの日数。過ぎた人にも、理由を見せるため読ませる。
-        loginDays: { '.read': isListed, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': 'newData.val() === 1 || newData.val() === 7 || newData.val() === 30 || newData.val() === 90' },
+        loginDays: { '.read': `(${isListed}) || ${isGuestOf}`, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': 'newData.val() === 1 || newData.val() === 7 || newData.val() === 30 || newData.val() === 90' },
         // 書き出せる人。無ければ全員。
-        exportFrom: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': "newData.val() === 'editor' || newData.val() === 'admin'" },
+        exportFrom: { '.read': `${canRead} || ${isGuestOf}`, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': "newData.val() === 'editor' || newData.val() === 'admin'" },
         // 保存の前に確かめる番号の種類。判定は画面だけで行う。
-        guard: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, digits: { '.validate': 'newData.isNumber() && newData.val() >= 4 && newData.val() <= 10 && newData.val() % 1 === 0' },
+        guard: { '.read': `${canRead} || ${isGuestOf}`, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, digits: { '.validate': 'newData.isNumber() && newData.val() >= 4 && newData.val() <= 10 && newData.val() % 1 === 0' },
           ...Object.fromEntries(['phone', 'mail', 'number'].map(kind => [kind, { '.validate': 'newData.val() === true' }])), ...noOther },
         // 完了したタスクを残す年数。過ぎたものを一覧に出すだけで、消すのは管理者。
         taskKeep: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': 'newData.val() === 1 || newData.val() === 3 || newData.val() === 5 || newData.val() === 7 || newData.val() === 10' },
@@ -575,16 +635,16 @@ export const accountRules = {
         messageKeep: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm} && (!newData.exists() || newData.child('at').val() === now)`, '.validate': "newData.hasChildren(['months', 'at'])",
           months: { '.validate': 'newData.val() === 12 || newData.val() === 36 || newData.val() === 60' }, at: { '.validate': 'newData.isNumber()' }, ...noOther },
         // 企業が使わないと決めた機能。企業の全員が、画面から隠すために読む。
-        off: { '.read': canRead, $feature: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `newData.val() === true && ${featureName}` } },
+        off: { '.read': `${canRead} || ${isGuestOf}`, $feature: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `newData.val() === true && ${featureName}` } },
         // 左上に出す企業のロゴと色。ロゴは画面で小さくした画像を、文字にして置く。
-        brand: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, logo: { '.validate': `newData.isString() && newData.val().length <= ${LOGO_MAX} && newData.val().matches(/^data:image\\/(png|webp);base64,[A-Za-z0-9+\\/]+=*$/)` }, color: { '.validate': 'newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)' }, ...noOther },
+        brand: { '.read': `${canRead} || ${isGuestOf}`, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, logo: { '.validate': `newData.isString() && newData.val().length <= ${LOGO_MAX} && newData.val().matches(/^data:image\\/(png|webp);base64,[A-Za-z0-9+\\/]+=*$/)` }, color: { '.validate': 'newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)' }, ...noOther },
         // だれが、いつ、どの端末でログインしているか。s とログインした時刻（秒）を番号にする。本人と企業の管理者だけが読む。
         // 書けるのは、いまの端末の分だけ。ほかの端末には out（外した時刻）だけを付けられ、取り消せない。
         // 一覧は管理者だけ（利用を停止した人の記録も探せるように）。1人分は本人も読める。
         logins: { '.read': isAdmin, $uid: {
           '.read': isSelf,
           $login: {
-            '.write': `!${isSub} && ((${isOwner}) || (${isAdmin})) && (newData.exists() ? newData.child('out').val() === data.child('out').val() || !data.hasChild('out') : !data.hasChild('out') && data.child('seen').val() < now - ${LOGIN_DAYS * 24 * HOUR})`,
+            '.write': `!${isSub} && ((${isOwner}) || (${isAdmin}) || (${isSelf} && ${isGuestOf})) && (newData.exists() ? newData.child('out').val() === data.child('out').val() || !data.hasChild('out') : !data.hasChild('out') && data.child('seen').val() < now - ${LOGIN_DAYS * 24 * HOUR})`,
             '.validate': "$login.matches(/^s[0-9]{10}$/) && newData.hasChildren(['seen', 'device'])",
             seen: { '.validate': `${kept} || (${isLoginHere} && newData.val() === now)` },
             device: { '.validate': `${kept} || (${isLoginHere} && newData.isString() && newData.val().length >= 1 && newData.val().length <= 40)` },
@@ -670,11 +730,11 @@ export const accountRules = {
       audit: {
         '.read': isAdmin, '.indexOn': ['at'],
         $id: {
-          '.write': `(${canRead} && !data.exists() && newData.exists()) || (${isAdmin} && data.exists() && !newData.exists() && data.child('at').val() < now - ${365 * 24 * HOUR})`,
+          '.write': `(((${isInside}) || ${isSupport}) && !data.exists() && newData.exists()) || (${isAdmin} && data.exists() && !newData.exists() && data.child('at').val() < now - ${365 * 24 * HOUR})`,
           '.validate': "newData.hasChildren(['at', 'uid', 'name', 'action', 'target'])",
           at: { '.validate': 'newData.val() === now' },
           uid: { '.validate': 'newData.val() === auth.uid' },
-          name: { '.validate': memberName },
+          name: { '.validate': `${memberName} || (${isSupport} && newData.val() === '${OPERATOR}')` },
           action: { '.validate': `newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/) && (newData.val() !== 'export.file' || ${mayExport})` },
           target: text(1, 120), detail: text(1, 80),
           ...noOther
@@ -798,7 +858,7 @@ export const accountRules = {
       },
       personal: {
         $uid: {
-          '.read': isOwner,
+          '.read': `(${isOwner}) || (${isSelf} && ${isSupport})`,
           '.write': isOwner,
           writeGuard: {
             tasks: { $id: { '.validate': unchanged("'roomsV2/' + $board + '/shared/tasks/' + $id") } },
