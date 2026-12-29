@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "805",
+  "baselineRelease": "813",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -343,6 +343,10 @@
         "origin-comment-phrases.js",
         "calendar-layout-core.js",
         "origin-calendar.js",
+        "day-focus-core.js",
+        "origin-todo-days.js",
+        "origin-day-focus.js",
+        "origin-recent.js",
         "origin-trash.js",
         "origin-audit-log.js",
         "origin-role-view.js",
@@ -357,7 +361,11 @@
         "notice-core.js",
         "board-push.js",
         "origin-app-install.js",
+        "origin-app-entry.js",
+        "origin-trouble.js",
         "notice-settings.js",
+        "notice-list-core.js",
+        "notice-later.js",
         "origin-notice-settings.js",
         "origin-task-columns.js",
         "task-watch-store.js",

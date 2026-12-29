@@ -22,6 +22,6 @@ export function createPushServer({ clock = Date.now } = {}) {
       await route.fulfill({ status: response.status, headers: { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: Buffer.from(await response.arrayBuffer()) });
     });
   }
-  const tick = () => handle(new Request(ENDPOINT, { method: 'POST', body: '{"action":"tick"}' }));
+  const tick = () => handle(new Request(ENDPOINT, { method: 'POST', body: '{"action": "tick"}' }));
   return { ...store, calls, delivered, connect, tick };
 }
