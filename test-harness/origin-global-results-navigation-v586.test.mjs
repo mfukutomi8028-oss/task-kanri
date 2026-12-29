@@ -9,7 +9,7 @@ const navigation=source.slice(source.indexOf('function focusOriginFirstResult(ki
 test('Origin global schedule jump is enabled by cross-week results, not the current week',()=>{
  assert.match(calendar,/const jumpCandidates=scheduleSearchScope==='all'\?globalVisible:shown;/);
  assert.match(calendar,/\$\{jumpCandidates\.length\?'':'disabled'\}/);
- assert.match(calendar,/全期間の検索結果.*この週の予定/);
+ assert.match(calendar,/全期間の検索結果':periodName\+'の予定'/);
 });
 
 test('Origin global schedule jump prioritizes global matches over unrelated weekly events',()=>{

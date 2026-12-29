@@ -48,7 +48,7 @@ test('Origin desktop calendar offers visible hover and press feedback across con
   test.setTimeout(90000);
   const host=await openOrigin(page,1366);
   const id=await seedToday(page);
-  const rail=host.locator('.origin-week-focus-entry[data-id="'+id+'"]');
+  const rail=host.locator('.cal-day .cal-item[data-id="'+id+'"]');
   await expect(rail).toBeVisible();
   const before=await appearance(rail);
   await rail.hover();

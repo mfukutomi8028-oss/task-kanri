@@ -32,7 +32,7 @@
       const { schedules, todos } = getSnapshot(), owner = { ownerRoom: getSnapshot().roomId, ownerUser: getSnapshot().currentUser };
       const event = command.type === 'schedule.update' && schedules.find(item => item.id === command.id), todo = /^todo\.(update|toggle|delete)$/.test(command.type) && todos.find(item => item.id === command.id);
       if (event) return { find: () => getSnapshot().schedules.find(item => item.id === event.id), revision: Number(event.revision) + 1,
-        command: { ...owner, type: 'schedule.update', id: event.id, values: { title: event.title, startAt: event.startAt, endAt: event.endAt, assignee: event.assignee, category: event.category, relatedTaskId: event.relatedTaskId, location: event.location, memo: event.memo } } };
+        command: { ...owner, type: 'schedule.update', id: event.id, clashShown: true, values: { title: event.title, startAt: event.startAt, endAt: event.endAt, assignee: event.assignee, category: event.category, relatedTaskId: event.relatedTaskId, location: event.location, memo: event.memo } } };
       if (todo && command.type === 'todo.delete') return { command: { ...owner, type: 'todo.restore', id: todo.id } };
       if (todo) return { find: () => getSnapshot().todos.find(item => item.id === todo.id), revision: Number(todo.revision) + 1,
         command: { ...owner, type: 'todo.update', id: todo.id, text: todo.text, memo: todo.memo, completed: todo.completed } };

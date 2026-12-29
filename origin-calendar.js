@@ -7,7 +7,8 @@
   const HOUR = 48, STEP = 15, MONTH_LANES = 3, TASK_KEY = 'workBoardCalendarTasks', DAYS = '日月火水木金土';
 
   const css = `
-.cal-item{box-sizing:border-box;min-width:0;border:0;border-left:3px solid var(--cal,var(--accent));border-radius:5px;background:color-mix(in srgb,var(--cal,var(--accent)) 14%,var(--paper));color:var(--ink);font:inherit;font-size:12px;line-height:1.35;text-align:left;cursor:pointer}
+.cal-item{box-sizing:border-box;min-width:0;border:0;border-left:3px solid var(--cal,var(--accent));border-radius:5px;background:color-mix(in srgb,var(--cal,var(--accent)) 14%,var(--paper));color:var(--ink);font:inherit;font-size:12px;line-height:1.35;text-align:left;cursor:pointer;transition:background-color .15s}
+@media(prefers-reduced-motion:reduce){.cal-item{transition:none}}
 .cal-item:hover{background:color-mix(in srgb,var(--cal,var(--accent)) 24%,var(--paper))}
 .cal-item:focus-visible{outline:2px solid var(--origin-focus-ring,var(--accent));outline-offset:1px;z-index:5}
 .cal-item b{font-weight:650}.cal-item time{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
