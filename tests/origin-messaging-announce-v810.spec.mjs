@@ -36,7 +36,7 @@ for(const [width,height,theme] of [[1366,900,'light'],[390,844,'dark'],[320,740,
     const download=page.waitForEvent('download');
     await dialog.getByRole('button',{name:'この会話を書き出す'}).click();
     const file=await download,text=await readFile(await file.path(),'utf8');
-    expect(file.suggestedFilename()).toBe('Matomia_会話_全社.csv');
+    expect(file.suggestedFilename()).toBe('Matoria_会話_全社.csv');
     expect(text.split(/\r?\n/).filter(Boolean)).toHaveLength(3);
     expect(text).toContain('年末年始の窓口は、1月4日から開きます。');
     expect(await page.evaluate(()=>globalThis.records)).toEqual([['export.file','会話']]);

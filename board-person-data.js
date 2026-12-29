@@ -21,7 +21,7 @@
   }
   function save(name, rows) {
     const d = new Date(), pad = value => String(value).padStart(2, '0');
-    const link = el('a', { href: URL.createObjectURL(new Blob([root.WorkBoardTaskCsv.stringify(rows)], { type: 'text/csv;charset=utf-8' })), download: `Matomia_本人のデータ_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.csv` });
+    const link = el('a', { href: URL.createObjectURL(new Blob([root.WorkBoardTaskCsv.stringify(rows)], { type: 'text/csv;charset=utf-8' })), download: `Matoria_本人のデータ_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.csv` });
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }

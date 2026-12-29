@@ -38,7 +38,7 @@ ${items.length ? `<ol tabindex="0" aria-label="不具合の記録">${items.map(i
       if (command === 'close') return close();
       if (command === 'clear') { log.clear(); draw(); dialog.querySelector('footer button').focus(); return; }
       if (command !== 'copy') return;
-      const lines = [`Matomia Ver.${root.WORK_BOARD_RELEASE?.version || ''}`, root.navigator.userAgent, ...log.read().map(log.text)];
+      const lines = [`Matoria Ver.${root.WORK_BOARD_RELEASE?.version || ''}`, root.navigator.userAgent, ...log.read().map(log.text)];
       notify(await copyText(lines.join('\n')) ? '記録をコピーしました。' : '記録をコピーできませんでした。');
     });
     return Object.freeze({ open });

@@ -15,7 +15,7 @@
   const ERRORS = {
     'not-json': 'ファイルを読み取れませんでした。「控えを保存」で作ったファイルを選んでください。', 'not-backup': 'このシステムの控えではありません。「控えを保存」で作ったファイルを選んでください。',
     newer: '新しい形式の控えです。画面を読み込み直してから、もう一度お試しください。', broken: 'ファイルの中身が、保存したときと変わっています。手を加えていない控えを選んでください。', 'too-large': 'ファイルが大きすぎます。',
-    mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しい部署を作れませんでした。企業の管理者としてログインし直してください。', unregistered: '戻すには、Matomiaの運営者による企業の登録が必要です。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
+    mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しい部署を作れませんでした。企業の管理者としてログインし直してください。', unregistered: '戻すには、Matoriaの運営者による企業の登録が必要です。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
   };
   const date = at => { const d = new Date(at); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
 
@@ -44,7 +44,7 @@
       if (saving) return;
       saving = true; render();
       try {
-        const { file, text } = await store.make(getSnapshot().roomName || 'Matomia');
+        const { file, text } = await store.make(getSnapshot().roomName || 'Matoria');
         if (await download('控え', text, 'json')) { await store.markSaved(file); notify(`控えを保存しました（タスク${file.counts.tasks}件、文書${file.counts.documents}件ほか）。`); }
       } catch (error) { console.warn('控えを保存できませんでした', error); notify('控えを保存できませんでした。通信を確認して、もう一度お試しください。'); }
       finally { saving = false; render(); }
