@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "813",
+  "baselineRelease": "814",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -354,6 +354,7 @@
         "project-privacy.js",
         "origin-project-privacy.js",
         "origin-people.js",
+        "origin-guests.js",
         "origin-departments.js",
         "origin-people-groups.js",
         "calendar-export-core.js",

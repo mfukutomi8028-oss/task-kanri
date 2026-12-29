@@ -40,8 +40,8 @@ test('Ver.449 risk detector identifies unconditional grants but does not label c
 test('repository rules deny by default; only the lookups by an unguessable code are open', () => {
   const file = readJson('firebase-rules.json');
   // 受付フォームの見出し、送った人が見る状況と返信、招待された人が見る1件だけ。推測できない番号を知らないと読めず、一覧も取れない。
-  assert.deepEqual(unconditionalGrants(file.rules), ['/intakeForms/$token/.read', '/intakeStatus/$board/$id/.read', '/roomsV2/$board/access/invites/$token/.read']);
-  assert.match(file.rules.roomsV2.$board.access.invites['.read'], /'admin'/, 'only admins may list invitations');
+  assert.deepEqual(unconditionalGrants(file.rules), ['/intakeForms/$token/.read', '/intakeStatus/$board/$id/.read', '/roomsV2/$board/access/guestInvites/$token/.read', '/roomsV2/$board/access/invites/$token/.read']);
+  for (const kind of ['invites', 'guestInvites']) assert.match(file.rules.roomsV2.$board.access[kind]['.read'], /'admin'/, 'only admins may list invitations');
   for (const open of ['intakeForms', 'intakeStatus']) assert.equal(file.rules[open]['.read'], undefined, `${open} must not be listable`);
   assert.equal(file.rules.intakeStatus.$board['.read'], undefined);
   assert.deepEqual(Object.keys(file.rules.intakeStatus.$board.$id).filter(key => !/^[.$]/.test(key)), ['status', 'updatedAt', 'reply'], 'the public status carries only what the staff publish, never the message');

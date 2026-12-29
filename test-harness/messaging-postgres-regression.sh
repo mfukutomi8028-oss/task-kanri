@@ -16,7 +16,7 @@ SQL
 for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1 workboard-push-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
-for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2; do
+for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2 workboard-site-v3; do
   "${db[@]}" -f "security/supabase/${migration}.sql" >/dev/null
 done
 "${db[@]}" -c 'update public.workboard_messaging_budget_policy_v1 set requests_per_day=3,sends_per_minute=2,sends_per_day=2' >/dev/null

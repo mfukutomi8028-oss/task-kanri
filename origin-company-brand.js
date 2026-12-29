@@ -39,7 +39,7 @@
     const draw = () => { paint(); render(); };
     void Promise.resolve(root.WorkBoardSession?.ready).then(value => {
       session = value;
-      if (!session?.account || session.site) return;
+      if (!session?.account || session.site || session.outside === 'support') return;
       const { ref, onValue } = session.sdk.database;
       onValue(ref(session.db, root.WorkBoardSession.accessPath(session.companyId, 'brand')), item => {
         const saved = item.val() || {};

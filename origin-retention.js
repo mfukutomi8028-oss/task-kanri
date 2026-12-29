@@ -20,7 +20,7 @@
     let session = null, years = 0, chosen = null, progress = '';
     void Promise.resolve(root.WorkBoardSession?.ready).then(value => {
       session = value;
-      if (!session?.account || session.site) return;
+      if (!session?.account || session.site || session.outside) return;
       const { ref, onValue } = session.sdk.database;
       onValue(ref(session.db, root.WorkBoardSession.accessPath(session.companyId, 'taskKeep')), item => { years = Number(item.val()) || 0; chosen = null; render(); }, error => console.warn('タスクの保存期間を読めませんでした', error));
     });

@@ -11,7 +11,7 @@
     'company.create': '企業を作成', 'company.register': '企業として登録', 'company.plan': '上限と契約を変更', 'company.contact': '連絡先とメモを変更', 'company.pause': '利用を停止', 'company.resume': '利用を再開',
     'company.notice': '企業へのお知らせ', 'company.invite': '管理者を招待', 'company.uninvite': '管理者の招待を取り消し', 'site.notice': '全企業へのお知らせ',
     'company.closing': '解約の手続きを開始', 'company.unclose': '解約の手続きを中止', 'company.arm': '企業の削除を予約', 'company.disarm': '削除の予約を取り消し', 'company.remove': '企業を削除',
-    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.preset': 'プランを変更', 'site.release': '2段階認証を外す'
+    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.preset': 'プランを変更', 'site.release': '2段階認証を外す', 'support.open': '代理確認で開く', 'support.end': '代理確認を終える'
   });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const clean = value => value && typeof value === 'object' ? value : {};
@@ -28,10 +28,10 @@
   // ---- 読み書き --------------------------------------------------------------
   async function load() {
     try {
-      const [all, saved, own, site, trained, records, asked] = await Promise.all([read('companies'), read('sitePlans'), read(`userBoards/${session.uid}`), read('siteNotice'), read('siteDrill'), get(query(ref(session.db, 'siteAudit'), orderByChild('at'), limitToLast(SHOWN))), get(query(ref(session.db, 'siteInquiries'), orderByChild('at'), limitToLast(SHOWN)))]);
+      const [all, supports, saved, own, site, trained, records, asked] = await Promise.all([read('companies'), read('siteSupport'), read('sitePlans'), read(`userBoards/${session.uid}`), read('siteNotice'), read('siteDrill'), get(query(ref(session.db, 'siteAudit'), orderByChild('at'), limitToLast(SHOWN))), get(query(ref(session.db, 'siteInquiries'), orderByChild('at'), limitToLast(SHOWN)))]);
       companies = (await Promise.all(Object.entries(clean(all)).filter(([, item]) => item.plan).map(async ([id, item]) => {
-        const [seats, slots, invite] = await Promise.all([read(accessPath(id, 'seats')), read(accessPath(id, 'departmentSlots')), item.invite ? read(accessPath(id, `invites/${item.invite.token}`)) : null]);
-        return { id, ...item, seats: clean(seats), used: core.used(seats), departments: core.used(slots), pending: invite && !invite.usedBy ? { ...item.invite, expiresAt: invite.expiresAt } : null };
+        const [seats, slots, guestSeats, invite] = await Promise.all([read(accessPath(id, 'seats')), read(accessPath(id, 'departmentSlots')), read(accessPath(id, 'guestSeats')), item.invite ? read(accessPath(id, `invites/${item.invite.token}`)) : null]);
+        return { id, ...item, seats: clean(seats), used: core.used(seats), departments: core.used(slots), guests: core.used(guestSeats), supports: Object.entries(clean(supports)).filter(([, support]) => support.company === id && support.until > Date.now()).map(([place, support]) => ({ place, ...support })), pending: invite && !invite.usedBy ? { ...item.invite, expiresAt: invite.expiresAt } : null };
       }))).sort((a, b) => a.plan.name.localeCompare(b.plan.name, 'ja'));
       unregistered = (await Promise.all(Object.keys(clean(own)).filter(id => core.kindOf(id) === 'company' && !all?.[id]?.plan).map(async id => {
         try { return await read(accessPath(id, `members/${session.uid}/role`)) === 'admin' ? { id, name: String(await read(`roomsV2/${id}/shared/meta/roomName`) || id), members: clean(await read(accessPath(id, 'members'))), invites: clean(await read(accessPath(id, 'invites'))) } : null; }
@@ -78,6 +78,7 @@
   const planFields = (plan, trialEnd = null) => `<label>企業の名前<input name="name" maxlength="40" required value="${esc(plan.name || '')}"></label>
 ${presets.companyFields(plans, plan)}
 <div class="pair"><label>人数の上限<input name="seats" type="number" min="1" max="${LIMITS.seats}" step="1" required value="${esc(plan.seats ?? 10)}"><small>招待中の人も数えます。</small></label><label>部署数の上限<input name="departments" type="number" min="0" max="${LIMITS.departments}" step="1" required value="${esc(plan.departments ?? 5)}"><small>しまった部署は数えません。</small></label></div>
+<label>社外の人の上限<input name="guests" type="number" min="0" max="${LIMITS.guests}" step="1" required value="${esc(plan.guests ?? 0)}"><small>1つの部署か限定プロジェクトだけを使う、取引先などの人です。人数の上限とは別に数えます。</small></label>
 ${presets.featureFields(plan.off)}
 <div class="pair"><label>契約の開始日（任意）<input name="start" type="date" value="${esc(plan.start || '')}"></label><label>契約の終了日（任意）<input name="until" type="date" value="${esc(plan.until || '')}"></label></div>
 <label class="check"><input type="checkbox" name="trial" value="1"${trialEnd ? ' checked' : ''}><span>お試しとして使ってもらう<small>終了日を過ぎると、読むことだけできるようになります。タスクや文書は残り、外して保存すると続きから使えます。</small></span></label>`;
@@ -97,10 +98,10 @@ ${unregistered.map(item => `<section class="panel"><h2>「${esc(item.name)}」�
   const noticeForm = (current, id) => `<form data-form="notice" data-id="${esc(id)}"><label>内容<textarea name="text" maxlength="200" required>${esc(core.noticeOpen(current) ? current.text : '')}</textarea></label><label>いつまで出すか<input name="until" type="date" required min="${core.dateOf(Date.now())}" value="${core.noticeOpen(current) ? core.dateOf(current.until) : core.dateOf(Date.now() + 7 * DAY)}"></label><div class="actions"><button class="primary">${core.noticeOpen(current) ? 'お知らせを更新' : 'お知らせを出す'}</button>${core.noticeOpen(current) ? `<button type="button" data-action="notice-clear" data-id="${esc(id)}">取り下げる</button>` : ''}</div></form>`;
   function companyMarkup(item) {
     const contact = clean(item.contact);
-    return `<div><button type="button" class="plain" data-action="list" style="padding-left:0">← 企業の一覧</button></div><div class="head"><div><h1 tabindex="-1">${esc(item.plan.name)}</h1></div>${tag(item)}</div>${errorBox()}${requestMarkup(item)}
+    return `<div><button type="button" class="plain" data-action="list" style="padding-left:0">← 企業の一覧</button></div><div class="head"><div><h1 tabindex="-1">${esc(item.plan.name)}</h1></div>${tag(item)}</div>${errorBox()}${supportMarkup(item)}${requestMarkup(item)}
 <div class="columns"><div><section class="panel"><h2>上限と契約</h2>${item.closing ? '<p class="note">解約の手続き中は変えられません。</p>' : `<form data-form="plan" data-id="${esc(item.id)}">${planFields(item.plan, item.trialEnd)}<p class="note">終了日の${core.WARN_DAYS}日前から、ここと企業の管理者の画面に目印を出します。お試しでないときは、過ぎても自動では止まりません。</p><div class="actions"><button class="primary">保存</button></div></form>`}</section>
 <section class="panel"><h2>連絡先とメモ</h2><p class="note">企業の人には見えません。</p><form data-form="contact" data-id="${esc(item.id)}"><label>担当者<input name="person" maxlength="40" value="${esc(contact.person || '')}"></label><label>連絡先<input name="address" maxlength="120" value="${esc(contact.address || '')}"></label><label>メモ<textarea name="memo" maxlength="1000">${esc(contact.memo || '')}</textarea></label><div class="actions"><button class="primary">保存</button></div></form></section></div>
-<div><section class="panel"><h2>利用状況</h2><dl class="facts"><dt>プラン</dt><dd>${esc(item.plan.label || '名前なし')}（${esc(presets.featureText(item.plan.off))}）</dd><dt>人数</dt><dd>${item.used}人（上限${item.plan.seats}人）</dd><dt>部署</dt><dd>${item.departments}（上限${item.plan.departments}）</dd><dt>最後の利用</dt><dd>${day(item.lastUsed) || 'まだありません'}</dd><dt>作成日</dt><dd>${day(item.createdAt)}</dd></dl></section>
+<div><section class="panel"><h2>利用状況</h2><dl class="facts"><dt>プラン</dt><dd>${esc(item.plan.label || '名前なし')}（${esc(presets.featureText(item.plan.off))}）</dd><dt>人数</dt><dd>${item.used}人（上限${item.plan.seats}人）</dd><dt>部署</dt><dd>${item.departments}（上限${item.plan.departments}）</dd><dt>社外の人</dt><dd>${item.guests}人（上限${item.plan.guests || 0}人）</dd><dt>最後の利用</dt><dd>${day(item.lastUsed) || 'まだありません'}</dd><dt>作成日</dt><dd>${day(item.createdAt)}</dd></dl></section>
 <section class="panel"><h2>企業の管理者の招待</h2>${item.pending ? `<p>${esc(item.pending.name)}さんを招待中です（${item.pending.expiresAt > Date.now() ? `${day(item.pending.expiresAt)}まで` : '期限切れ'}）。</p>${item.pending.expiresAt > Date.now() ? linkBox(item.id, item.pending.token) : ''}<div class="actions"><button type="button" data-action="uninvite" data-id="${esc(item.id)}">招待を取り消す</button></div>`
       : `<p class="note">管理者がいなくなった企業へ、新しい管理者を招くときに使います。人数の上限のうち1人分を使います。</p><form data-form="invite" data-id="${esc(item.id)}"><label>管理者にする人の名前<input name="name" maxlength="12" autocomplete="off" required></label><div class="actions"><button>招待リンクを作る</button></div></form>`}</section>
 <section class="panel"><h2>この企業へのお知らせ</h2><p class="note">この企業の全員の「今日」に出ます。</p>${noticeForm(item.notice, item.id)}</section>
@@ -121,6 +122,8 @@ ${line(5, `予約から${core.COOL_HOURS}時間たったら、完全に削除す
 ${step.at === 4 ? typed('arm', '削除を予約する', '') : ''}${step.at === 5 ? `${step.ready ? `<p>タスク、予定、文書、メッセージ、添付、${item.used}人分の登録を消します。ほかの企業で使っていない人は、アカウントも消えます。<strong>元には戻せません。</strong></p>${typed('remove', '完全に削除する', '')}` : ''}<div class="actions"><button type="button" data-action="disarm" data-id="${id}">削除の予約を取り消す</button></div>` : ''}
 <div class="actions"><button type="button" data-action="unclose" data-id="${id}">解約の手続きをやめる</button></div></section>`;
   }
+  // 企業の管理者が見せることを許した場所。開くと読むことだけでき、開いたことは企業の「操作の記録」に残る。
+  const supportMarkup = item => !item.supports.length ? '' : `<section class="panel"><h2>代理確認</h2><p class="note">企業の管理者が、画面を見せることを許しています。読むことだけでき、開いたことは企業の記録に残ります。終わったら「確認を終える」を押してください。</p><dl class="facts">${item.supports.map(entry => `<dt>${esc(entry.name)}</dt><dd>${clock(entry.until)}まで（${esc(entry.by)}さん）<div class="actions"><button type="button" class="primary" data-action="support-open" data-id="${esc(item.id)}" data-place="${esc(entry.place)}" aria-label="「${esc(entry.name)}」を開く">開く</button><button type="button" data-action="support-end" data-id="${esc(item.id)}" data-place="${esc(entry.place)}" aria-label="「${esc(entry.name)}」の確認を終える">確認を終える</button></div></dd>`).join('')}</dl></section>`;
   // 企業の管理者からの、人数や部署数を増やす申し込み。
   const requestMarkup = item => !item.request ? '' : `<section class="panel"><h2>上限を増やす申し込みが届いています</h2><dl class="facts"><dt>人数</dt><dd>${item.plan.seats}人から${esc(item.request.seats)}人へ</dd><dt>部署数</dt><dd>${item.plan.departments}から${esc(item.request.departments)}へ</dd><dt>申し込み</dt><dd>${esc(item.request.by)}さん（${clock(item.request.at)}）</dd>${item.request.note ? `<dt>理由</dt><dd>${esc(item.request.note)}</dd>` : ''}</dl>
 <form data-form="decline" data-id="${esc(item.id)}"><label>企業の管理者への返事（任意）<input name="text" maxlength="200" autocomplete="off"></label><div class="actions"><button type="button" class="primary" data-action="accept" data-id="${esc(item.id)}">承認して上限を変える</button><button>見送る</button></div></form></section>`;
@@ -173,11 +176,11 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   }
 
   // ---- 操作 ------------------------------------------------------------------
-  function planOf(values, used = 0, departments = 0) {
+  function planOf(values, used = 0, departments = 0, guests = 0) {
     const label = values.label.normalize('NFKC').trim(), off = presets.offOf(values);
-    const plan = { name: values.name.normalize('NFKC').trim(), seats: Number(values.seats), departments: Number(values.departments), ...(label ? { label } : {}), ...(Object.keys(off).length ? { off } : {}), ...(values.start ? { start: values.start } : {}), ...(values.until ? { until: values.until } : {}) };
+    const plan = { name: values.name.normalize('NFKC').trim(), seats: Number(values.seats), departments: Number(values.departments), ...(Number(values.guests) ? { guests: Number(values.guests) } : {}), ...(label ? { label } : {}), ...(Object.keys(off).length ? { off } : {}), ...(values.start ? { start: values.start } : {}), ...(values.until ? { until: values.until } : {}) };
     const whole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
-    problem = !plan.name ? '企業の名前を入力してください。' : !whole(plan.seats, 1, LIMITS.seats) ? `人数の上限は、1〜${LIMITS.seats}で入力してください。` : !whole(plan.departments, 0, LIMITS.departments) ? `部署数の上限は、0〜${LIMITS.departments}で入力してください。`
+    problem = !plan.name ? '企業の名前を入力してください。' : !whole(plan.seats, 1, LIMITS.seats) ? `人数の上限は、1〜${LIMITS.seats}で入力してください。` : !whole(plan.departments, 0, LIMITS.departments) ? `部署数の上限は、0〜${LIMITS.departments}で入力してください。` : !whole(plan.guests || 0, 0, LIMITS.guests) ? `社外の人の上限は、0〜${LIMITS.guests}で入力してください。` : (plan.guests || 0) < guests ? `いま${guests}人の社外の人がいるため、上限を${plan.guests || 0}人にはできません。`
       : plan.seats < used ? `いま${used}人が使っているため、上限を${plan.seats}人にはできません。` : plan.departments < departments ? `いま${departments}つの部署があるため、上限を${plan.departments}にはできません。`
         : plan.start && plan.until && plan.start > plan.until ? '契約の終了日は、開始日より後にしてください。' : values.trial && !plan.until ? 'お試しにするときは、契約の終了日を入力してください。' : '';
     return problem ? null : plan;
@@ -210,7 +213,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
         ...entry('company.register', id, `${plan.name}：${planText(plan)}`) }, `「${plan.name}」を企業として登録しました`);
     },
     async plan(form, values, id) {
-      const item = companyOf(id), plan = planOf(values, item.used, item.departments);
+      const item = companyOf(id), plan = planOf(values, item.used, item.departments, item.guests);
       if (!plan) return fail(form);
       await save({ [`companies/${id}/plan`]: plan, ...trialChange(id, values), ...entry('company.plan', id, `${planText(item.plan, item.trialEnd)} → ${planText(plan, values.trial)}`) }, '保存しました');
     },
@@ -316,6 +319,12 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       try { await navigator.clipboard.writeText(input.value); report('リンクをコピーしました'); } catch { input.select(); report('リンクを選択しました。Ctrl＋Cでコピーしてください'); }
       return;
     }
+    if (action === 'support-open') {
+      const { place } = button.dataset, support = item.supports.find(entry => entry.place === place);
+      const ok = await save({ ...(support.openedAt ? {} : { [`siteSupport/${place}/openedAt`]: serverTimestamp() }), ...entry('support.open', id, support.name) }, `「${support.name}」を開きます`);
+      return void (ok && root.location.assign(`./?room=${encodeURIComponent(place)}`));
+    }
+    if (action === 'support-end') return void save({ [`siteSupport/${button.dataset.place}`]: null, ...entry('support.end', id, item.supports.find(entry => entry.place === button.dataset.place).name) }, '確認を終えました');
     if (action === 'signout') return void root.WorkBoardSession.signOut();
     if (action === 'resume') return void save({ [`companies/${id}/paused`]: null, ...(item.closing?.armedAt ? { [`companies/${id}/closing/armedAt`]: null } : {}), ...entry('company.resume', id) }, '利用を再開しました');
     if (action === 'unclose') {

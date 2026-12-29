@@ -65,6 +65,7 @@
   function create({ mount, esc, icon, notify, dateControl, peopleLink, openView, refresh, sideChanged, isActive }) {
     const roles = root.WorkBoardSession.ROLES, HIDDEN = 'work-board-company-notice:';
     let table = null, loading = false, failed = false, busy = false, renaming = '', adding = '', source = '', copies = false, error = '', until = '', moving = null;
+    const guests = root.WorkBoardOriginGuests.create({ mount, esc, notify, dateControl, refresh, isActive });
     const shown = () => store.state() === 'ready' && (store.departments().length > 0 || store.canManage());
     const here = () => store.roomId();
     const go = id => root.location.assign(store.link(id));
@@ -170,7 +171,7 @@ ${table.moves.length ? `<ul class="dept-list">${table.moves.map(item => `<li><di
       const add = store.isCompanyAdmin() ? `<form class="dept-add" data-dept-form="new"><label>新しい部署の名前<input id="deptName" name="name" maxlength="30" autocomplete="off" value="${esc(adding)}"></label><button class="primary-button"${busy ? ' disabled' : ''}>${icon('plus', 16)} 部署を作る</button>${setupMarkup(active)}</form>${error ? `<p class="project-error" role="alert" style="margin-top:8px">${esc(error)}</p>` : ''}` : '';
       return `<section class="project-panel"><div class="project-panel-head" style="margin:0"><h2>部署</h2>${plan ? `<span class="project-note">使える部署：${plan.departments}つのうち${active.length}つ</span>` : ''}</div>
 <p class="project-note" style="margin-top:6px">部署に入っている人だけが、その部署のタスク・予定・メモ・プロジェクトを見られます。付箋とToDoは、どの部署を開いても同じものが出ます。</p>${add}
-${active.length ? `<ul class="dept-list">${active.map(row).join('')}</ul>` : '<p class="project-note" style="margin-top:12px">部署はまだありません。</p>'}</section>${matrixMarkup(active)}${movesMarkup(active)}${reviewMarkup()}
+${active.length ? `<ul class="dept-list">${active.map(row).join('')}</ul>` : '<p class="project-note" style="margin-top:12px">部署はまだありません。</p>'}</section>${matrixMarkup(active)}${guests.markup()}${movesMarkup(active)}${reviewMarkup()}
 ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p class="project-note" style="margin-top:6px">中身と権限は残っています。企業の管理者以外の一覧には出ません。</p><ul class="dept-list">${away.map(row).join('')}</ul></section>` : ''}`;
     }
     function listMarkup() {
@@ -194,8 +195,9 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
     const found = id => table?.departments.find(item => item.id === id);
     async function action(element) {
       const { action: name, id } = element.dataset;
+      if (name.startsWith('guest-')) return guests.action(element);
       if (name === 'dept-open') return id === here() ? undefined : go(id);
-      if (name === 'dept-manage') { table = null; error = ''; renaming = ''; return openView('departments'); }
+      if (name === 'dept-manage') { table = null; guests.forget(); error = ''; renaming = ''; return openView('departments'); }
       if (name === 'dept-mine') { mineOpen = !mineOpen; refresh(); return mount.querySelector('[data-action="dept-mine"]')?.focus({ preventScroll: true }); }
       if (name === 'dept-review') return void await run(() => store.reviewed(`${table.people.length}人・${table.departments.filter(item => !item.archived).length}部署`), '権限の見直しを記録しました');
       if (name === 'dept-copied') {
@@ -278,6 +280,10 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       if (trialEnd && !closing && !over && term.state === 'near') items.push({ key: `t${trialEnd}`, text: `お試し期間は、あと${term.days}日です。終わると、読むことだけできるようになります。` });
       if (!trialEnd && (term.state === 'near' || term.state === 'over')) items.push({ key: `t${plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matomiaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matomiaの運営者へ連絡してください。` });
       if (store.isCompanyAdmin() && store.company().review?.due) items.push({ key: `v${store.company().review.next}`, text: '人と権限を見直す時期です。左メニューの「部署と権限」で確かめて、記録してください。' });
+      // 企業のメンバーではない人の、使える終わり。
+      const session = root.WorkBoardSession.current(), left = Math.ceil((session?.until - Date.now()) / 86400000), last = new Date(session?.until || 0);
+      if (session?.outside === 'support') return `<div class="company-notice" role="status"><p>代理確認で開いています。読むことだけできます。${last.getMonth() + 1}/${last.getDate()} ${last.getHours()}:${String(last.getMinutes()).padStart(2, '0')}に終わります。</p></div>`;
+      if (session?.outside && left <= core.WARN_DAYS) items.push({ key: `g${session.until}`, text: `この場所を使えるのは${dayText(session.until)}までです。続けて使うときは、招待した人へ期間を延ばしてもらってください。` });
       const key = items.map(item => item.key).join('|');
       const closed = over ? '<div class="company-notice is-closed" role="status"><p>利用できる期間が終わりました。いまは読むことだけできます。タスクや文書は残っています。続けて使うときは、企業の管理者からMatomiaの運営者へ連絡してください。</p></div>' : '';
       const leaving = closing ? closingMarkup(closing, over) : over ? closed : '';
@@ -286,5 +292,5 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
     }
     return Object.freeze({ render, sideMarkup, todayMarkup, action, banner });
   }
-  root.WorkBoardOriginDepartments = Object.freeze({ css, create });
+  root.WorkBoardOriginDepartments = Object.freeze({ css: css + root.WorkBoardOriginGuests.css, create });
 })(window);

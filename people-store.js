@@ -24,7 +24,7 @@
 
   const listeners = new Set(), emit = () => { for (const listener of listeners) listener(); };
   let session = null, absences = {}, profiles = null, members = null, notes = null, failed = false, watching = false;
-  const enabled = () => Boolean(session?.account && !session.site);
+  const enabled = () => Boolean(session?.account && !session.site && !session.outside);
   const path = child => `roomsV2/${session.companyId}/${child}`;
   const sdk = () => session.sdk.database, at = child => sdk().ref(session.db, path(child));
   const isAdmin = () => root.WorkBoardCompany.isCompanyAdmin();

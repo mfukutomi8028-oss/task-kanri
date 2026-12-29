@@ -10,12 +10,13 @@ const plans = globalThis.WorkBoardSitePlans, features = globalThis.WorkBoardRout
 const checked = (...off) => Object.fromEntries(Object.keys(features).filter(key => !off.includes(key)).map(key => [`use-${key}`, '1']));
 
 test('プランは、外した機能だけを残し、同じ名前と範囲の外の数を断る', () => {
-  const values = { name: ' 標準 ', seats: '30', departments: '10', ...checked('bookings') }, saved = plans.list({ a: { name: '標準', seats: 30, departments: 10 }, b: { name: 'お試し', seats: 5, departments: 1 } });
+  const values = { name: ' 標準 ', seats: '30', departments: '10', guests: '0', ...checked('bookings') }, saved = plans.list({ a: { name: '標準', seats: 30, departments: 10 }, b: { name: 'お試し', seats: 5, departments: 1 } });
   assert.deepEqual(saved.map(item => item.id), ['b', 'a']);
   assert.deepEqual(plans.read(values, [], '').plan, { name: '標準', seats: 30, departments: 10, off: { bookings: true } });
+  assert.equal(plans.read({ ...values, guests: '3' }, [], '').plan.guests, 3);
   assert.match(plans.read(values, saved, '').problem, /同じ名前/);
   assert.equal(plans.read(values, saved, 'a').problem, '');
-  for (const change of [{ name: ' ' }, { seats: '0' }, { seats: '1.5' }, { departments: '-1' }]) assert.ok(plans.read({ ...values, ...change }, [], '').problem);
+  for (const change of [{ name: ' ' }, { seats: '0' }, { seats: '1.5' }, { departments: '-1' }, { guests: '101' }]) assert.ok(plans.read({ ...values, ...change }, [], '').problem);
   assert.equal(plans.text({ label: '標準', seats: 30, departments: 10, off: { bookings: true } }), '標準：30人・10部署・機能の制限あり');
   assert.equal(plans.featureText({}), 'すべての機能');
 });

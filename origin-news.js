@@ -5,6 +5,8 @@
   'use strict';
   if (root.WorkBoardOriginNews) return;
   const NEWS = Object.freeze([
+    { no: 814, day: '2026-12-30', all: ['取引先など社外の人と、部署や限定プロジェクトを一緒に使えるようになりました。招くのは企業の管理者です。'],
+      admin: ['社外の人は「部署と権限」から招きます。使える場所と最後の日を決めます。', '困ったときは、アカウントの「メンバー」にある「運営者に見てもらう」で、決めた時間だけ画面を見せられます。'] },
     { no: 813, day: '2026-12-30', all: ['レポートに「週報」ができました。その週に終わったこと、遅れていること、次の週の予定が、部署ごとに読めます。', 'レポートの「印刷・PDF」が、会議で配れる形になりました。先月との比較とグラフが入ります。'],
       admin: ['企業のロゴと色を、全員の画面の左上に出せます。「その他」の「管理」で決めます。', '週報は、タスクから下書きを作れます。書けるのは、その場所の管理者です。'] },
     { no: 812, day: '2026-12-30', all: ['患者番号や電話番号らしい数字を書くと、保存の前に確かめる画面が出ることがあります。', '決められた日数が過ぎると、もう一度ログインを求められることがあります。'],
@@ -27,10 +29,10 @@
 
   function create({ mount, esc, notify, render }) {
     let session = null, seen = null, busy = false;
-    const path = () => `roomsV2/${session.companyId}/personal/${session.uid}/newsSeen`, admin = () => root.WorkBoardCompany?.isCompanyAdmin() === true;
+    const path = () => `roomsV2/${session.homeId}/personal/${session.uid}/newsSeen`, admin = () => root.WorkBoardCompany?.isCompanyAdmin() === true;
     void Promise.resolve(root.WorkBoardSession?.ready).then(value => {
       session = value;
-      if (!session?.account || session.site) return;
+      if (!session?.account || session.site || session.outside) return;
       const { ref, onValue } = session.sdk.database;
       onValue(ref(session.db, path()), item => { seen = Number(item.val()) || 0; render(); }, error => console.warn('読んだお知らせの記録を読めませんでした', error));
     });

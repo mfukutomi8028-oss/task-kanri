@@ -51,7 +51,8 @@
   const newId = () => `p-${Array.from(crypto.getRandomValues(new Uint8Array(24)), value => (value % 36).toString(36)).join('')}`;
   const stamp = id => `${base(id)}/access/moving/${session.uid}`;
   // 選べる人。管理者は必ず入る（外せない）。
-  const candidates = async () => Object.entries(clean(await read(`${base(session.roomId)}/access/members`)))
+  // 社外の人は、使う場所を1つに決めて招いているため、ここでは選べない。
+  const candidates = async () => Object.entries(clean(await read(`${base(session.roomId)}/access/members`))).filter(([, item]) => !item.guest)
     .map(([uid, item]) => ({ uid, name: item.name, role: item.role, fixed: item.role === 'admin' })).sort((a, b) => Number(b.fixed) - Number(a.fixed) || a.name.localeCompare(b.name, 'ja'));
 
   // プロジェクトに関係するものを読む。作業時間と見守る人は、移すときだけまとめて読む。
@@ -145,8 +146,9 @@
       if (block) return { ok: false, ...block };
       const strays = Object.values(clean(bundle.shared.tasks)).filter(task => task.projectId !== own[0]).length;
       if (strays) return { ok: false, error: 'stray-tasks', count: strays };
-      const here = Object.keys(clean(await read(`${base(id)}/access/members`)));
-      return { ...await into(id, parent, own[0], bundle, 'privacy.release', Object.fromEntries(here.map(uid => [`userBoards/${uid}/${id}`, null]))), id: parent };
+      const here = clean(await read(`${base(id)}/access/members`));
+      if (Object.values(here).some(item => item.guest)) return { ok: false, error: 'guests' };
+      return { ...await into(id, parent, own[0], bundle, 'privacy.release', Object.fromEntries(Object.keys(here).map(uid => [`userBoards/${uid}/${id}`, null]))), id: parent };
     } catch (error) { return failure(error); }
   }
   // 全社と部署の間、または部署どうしで、プロジェクトをまるごと移す。両方の管理者だけが行える。
@@ -178,7 +180,7 @@
   }
   async function peopleHere() {
     const [above, members] = await Promise.all([read(`${base(parent)}/access/members`), read(`${base(session.roomId)}/access/members`)]);
-    const people = Object.entries(clean(above)).map(([uid, item]) => ({ uid, name: item.name, role: item.role, fixed: item.role === 'admin' || uid === session.uid, included: Boolean(members?.[uid]) }));
+    const people = Object.entries(clean(above)).filter(([, item]) => !item.guest).map(([uid, item]) => ({ uid, name: item.name, role: item.role, fixed: item.role === 'admin' || uid === session.uid, included: Boolean(members?.[uid]) }));
     return { people: people.sort((a, b) => Number(b.fixed) - Number(a.fixed) || a.name.localeCompare(b.name, 'ja')), members: clean(members) };
   }
 

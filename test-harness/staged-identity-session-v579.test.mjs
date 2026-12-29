@@ -112,8 +112,8 @@ test('Ver.579 is isolated from current Classic client and public database rules'
   const doc=readFileSync(new URL('../docs/AUTH_ROLLOUT_GATE_20261106.md',import.meta.url),'utf8');
   assert.doesNotMatch(app,/staged-identity-session-v579/);
   // 番号を知る人へ開いているのは受付と招待の1件だけ（firebase-access-boundary-v449 が場所を固定する）。ボードのデータは対象外。
-  const {access,...board}=JSON.parse(rules).rules.roomsV2.$board,{invites,...members}=access;
-  assert.ok(invites.$token);
+  const {access,...board}=JSON.parse(rules).rules.roomsV2.$board,{invites,guestInvites,...members}=access;
+  assert.ok(invites.$token&&guestInvites.$token);
   assert.doesNotMatch(JSON.stringify([board,members]),/"\.read":true/);
   assert.match(doc,/NO_GO/);
 });

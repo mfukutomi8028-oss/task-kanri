@@ -147,6 +147,8 @@ const fixed = '(!data.exists() || newData.val() === data.val())';
 const GUEST_DAYS = 400, OUTSIDE_ROLES = "(newData.val() === 'editor' || newData.val() === 'contributor' || newData.val() === 'viewer')";
 const guestInvite = "root.child('roomsV2/' + $board + '/access/guestInvites/' + newData.child('invite').val())";
 const joinsAsGuest = `(${isSelf} && !data.exists() && newData.exists() && !${member('auth.uid')}.exists() && newData.child('invite').isString() && ${guestInvite}.exists() && !${guestInvite}.hasChild('usedBy') && ${guestInvite}.child('expiresAt').val() > now && ${['place', 'name', 'role', 'until', 'seat'].map(field => `${guestInvite}.child('${field}').val() === newData.child('${field}').val()`).join(' && ')} && newData.parent().parent().child('guestInvites/' + newData.child('invite').val() + '/usedBy').val() === auth.uid)`;
+// 社外の人が使う限定プロジェクトの操作の記録は、ほかの人と同じく、もとの場所に残す。
+const isGuestBelow = `(${signedIn} && ${guest}.child('until').val() > now && root.child('roomsV2/' + ${guest}.child('place').val() + '/access/origin/from').val() === $board && ${running} && ${keptIn} && ${isStrong} && ${isFresh})`;
 const isInsidePlace = `newData.isString() && root.child('roomsV2/' + newData.val() + '/access/origin/company').val() === $board`;
 const guestUntil = { '.validate': `newData.isNumber() && (newData.val() === data.val() || (newData.val() > now && newData.val() <= now + ${GUEST_DAYS * 24} * 3600000))` };
 // 部署と限定プロジェクトの人は、企業の人でなければならず、名前も同じにする。企業の管理者は、必ずその中でも管理者。
@@ -421,6 +423,7 @@ export const accountRules = {
     $id: {
       '.write': isSiteAdmin, '.validate': `${itemId} && newData.hasChildren(['name', 'seats', 'departments'])`, name: text(1, 20),
       seats: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= ' + LIMITS.seats + ' && newData.val() % 1 === 0' }, departments: { '.validate': 'newData.isNumber() && newData.val() >= 0 && newData.val() <= ' + LIMITS.departments + ' && newData.val() % 1 === 0' },
+      guests: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= ' + LIMITS.guests + ' && newData.val() % 1 === 0' },
       off: { $feature: { '.validate': `newData.val() === true && ${featureName}` } }, ...noOther
     }
   },
@@ -730,11 +733,11 @@ export const accountRules = {
       audit: {
         '.read': isAdmin, '.indexOn': ['at'],
         $id: {
-          '.write': `(((${isInside}) || ${isSupport}) && !data.exists() && newData.exists()) || (${isAdmin} && data.exists() && !newData.exists() && data.child('at').val() < now - ${365 * 24 * HOUR})`,
+          '.write': `(((${isInside}) || ${isSupport} || ${isGuestBelow}) && !data.exists() && newData.exists()) || (${isAdmin} && data.exists() && !newData.exists() && data.child('at').val() < now - ${365 * 24 * HOUR})`,
           '.validate': "newData.hasChildren(['at', 'uid', 'name', 'action', 'target'])",
           at: { '.validate': 'newData.val() === now' },
           uid: { '.validate': 'newData.val() === auth.uid' },
-          name: { '.validate': `${memberName} || (${isSupport} && newData.val() === '${OPERATOR}')` },
+          name: { '.validate': `${memberName} || (${isSupport} && newData.val() === '${OPERATOR}') || (${isGuestBelow} && newData.val() === ${guest}.child('name').val())` },
           action: { '.validate': `newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/) && (newData.val() !== 'export.file' || ${mayExport})` },
           target: text(1, 120), detail: text(1, 80),
           ...noOther
