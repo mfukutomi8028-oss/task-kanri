@@ -1,6 +1,6 @@
 // ボードの機能を受け持つサーバー（添付・閉じていても届くお知らせ）で共用する、本人と権限の確認と、HTTPの入口。
 import {createHash} from 'node:crypto';
-import {isPersonId} from '../workspace-messaging-core.js';
+import {isPersonId,isSubRoomId} from '../workspace-messaging-core.js';
 export const fail=status=>({status});
 export const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export const key=(v,max)=>typeof v==='string'&&v.length>=1&&v.length<=max&&!/[.#$/\[\]\u0000-\u001f\u007f]/.test(v);
@@ -10,13 +10,20 @@ export const token=v=>typeof v==='string'&&v.length>0&&v.length<=16384;
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const isBoardMember=member=>record(member)&&['admin','editor','contributor','viewer'].includes(member.role);
 
+// 停止中の企業は、だれも使えない。部署と限定プロジェクトは、それを持つ企業を抜けた人も使えない。
+export async function mayUseCompany(read,room,uid){
+  const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,company=origin?.company||origin?.from||room;
+  const [paused,member]=await Promise.all([read(`companies/${company}/paused`),company===room||read(`roomsV2/${company}/access/members/${uid}`)]);
+  return paused===null&&(member===true||isBoardMember(member));
+}
+
 // メッセージの本人登録があれば同じ番号を使い、1日の上限をメッセージと合算する。
 export async function readBoardActor({verifyToken,read},value,room){
   let identity;try{identity=await verifyToken(value);}catch(_){return null;}
   const uid=identity?.uid;
   if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password')return null;
-  const [member,binding]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`)]);
-  if(!isBoardMember(member))return null;
+  const [member,binding,allowed]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid)]);
+  if(!isBoardMember(member)||!allowed)return null;
   const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
   return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:member.role==='admin'||member.role==='editor',canAdd:member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
 }

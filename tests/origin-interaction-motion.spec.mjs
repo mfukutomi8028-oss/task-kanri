@@ -89,15 +89,14 @@ test('Origin desktop calendar offers visible hover and press feedback across con
 
 test('Origin honors reduced motion for repeated controls while keeping selected state',async({page})=>{
   const host=await openOrigin(page,1366,'reduce');
-  const date=await host.locator('.origin-weekday-focus[aria-pressed="false"]').first().getAttribute('data-date');
-  const day=host.locator('.origin-weekday-focus[data-date="'+date+'"]');
+  const day=host.locator('.cal-head .cal-date').first();
   await expect(day).toBeVisible();
   const before=await appearance(day);
   const durations=before.duration.split(',').map(x=>parseFloat(x));
   expect(durations.every(x=>x===0)).toBe(true);
   await day.click();
-  await expect(day).toHaveAttribute('aria-pressed','true');
   const active=host.locator('.origin-schedule-view button.active');
+  await expect(active).toHaveAttribute('data-value','day');
   await expect(active).toHaveAttribute('aria-pressed','true');
 });
 

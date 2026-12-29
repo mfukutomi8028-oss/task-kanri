@@ -1,0 +1,199 @@
+// 企業・人数の上限・部署・停止の許可と拒否を、Auth / Database Emulator と合成アカウントで確認する。
+import assert from 'node:assert/strict';
+import { initializeApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
+import { getDatabase, connectDatabaseEmulator, ref, get, set, update, serverTimestamp } from 'firebase/database';
+import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
+
+const PROJECT = 'demo-task-kanri';
+if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
+let checks = 0;
+async function connect(name) {
+  const app = initializeApp({ apiKey: 'demo', projectId: PROJECT, databaseURL: `http://127.0.0.1:9000/?ns=${PROJECT}` }, `company-${name}`);
+  const auth = getAuth(app), db = getDatabase(app);
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectDatabaseEmulator(db, '127.0.0.1', 9000);
+  if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
+  return { uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
+}
+const allow = async (label, work) => { checks += 1; await assert.doesNotReject(work, `許可されるはず: ${label}`); };
+const deny = async (label, work) => { checks += 1; await assert.rejects(work, /permission/i, `拒否されるはず: ${label}`); };
+const put = (child, value) => database(PROJECT, child, 'PUT', value), stamp = serverTimestamp(), DAY = 86400000;
+const fresh = letter => `${letter}-${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`.replace(/[^a-z0-9-]/g, '').padEnd(26, 'x').slice(0, 26);
+const token = letter => letter.repeat(32);
+
+try {
+  await prepareBoard(PROJECT, 'test-company-other', { 他社: 'admin' });
+  for (const name of ['運営', '社長', '社員', '課員', '新入', '余分']) await createAccount(PROJECT, name);
+  await put('siteAdmins', { [uidOf('運営')]: true });
+  const [site, boss, staff, clerk, rookie, extra, other, nobody] = await Promise.all(['運営', '社長', '社員', '課員', '新入', '余分', '他社', '未ログイン'].map(connect));
+  const C = fresh('b'), R = `roomsV2/${C}`, A = `${R}/access`, OP = 'Matomia';
+  const plan = change => ({ name: '合成株式会社', seats: 3, departments: 2, ...change });
+  const invitation = change => ({ board: '合成株式会社', role: 'admin', name: '社長', by: OP, createdAt: stamp, expiresAt: Date.now() + DAY, seat: 1, ...change });
+  const found = (user, change = {}, room = C) => ({
+    [`companies/${room}/plan`]: plan(), [`companies/${room}/createdAt`]: stamp, [`roomsV2/${room}/access/origin`]: { from: 'site', by: user.uid }, [`roomsV2/${room}/shared/meta`]: { roomName: '合成株式会社', users: ['社長'] },
+    [`roomsV2/${room}/access/invites/${token('a')}`]: invitation(), [`roomsV2/${room}/access/seats/s1`]: token('a'), ...change });
+
+  // 企業を作れるのは、Matomia全体の管理者だけ。
+  for (const [label, user] of [['ほかの企業の管理者', other], ['一般の人', staff], ['未ログイン', nobody]]) {
+    await deny(`${label}の企業の作成`, () => user.update(found(user)));
+    await deny(`${label}のルームだけの作成`, () => user.update({ [`${A}/origin`]: { from: 'test-company-other', by: user.uid }, [`${A}/members/${user.uid}`]: { role: 'admin', name: '他社' }, [`userBoards/${user.uid}/${C}`]: true }));
+    for (const child of ['companies', 'siteAudit', 'siteAdmins']) await deny(`${label}の ${child} の読取`, () => user.get(child));
+    await deny(`${label}が全体の管理者になる`, () => user.set(`siteAdmins/${user.uid}`, true));
+  }
+  await deny('全体の管理者による、管理者の追加', () => site.set(`siteAdmins/${staff.uid}`, true));
+  await allow('自分が全体の管理者かの確認', () => staff.get(`siteAdmins/${staff.uid}`));
+  await deny('上限を超える番号の席での作成', () => site.update(found(site, { [`${A}/invites/${token('a')}`]: invitation({ seat: 4 }), [`${A}/seats/s1`]: null, [`${A}/seats/s4`]: token('a') })));
+  await deny('席の無い招待での作成', () => site.update(found(site, { [`${A}/seats/s1`]: null })));
+  await deny('自分を中の人にする作成', () => site.update(found(site, { [`${A}/members/${site.uid}`]: { role: 'admin', name: '運営', seat: 1 } })));
+  await allow('全体の管理者による企業の作成', () => site.update(found(site)));
+  await deny('企業を作り直す', () => site.update(found(site)));
+  for (const child of ['shared', 'access/members', 'access/invites', 'audit', 'personal']) await deny(`全体の管理者による ${child} の読取`, () => site.get(`${R}/${child}`));
+  await deny('全体の管理者による、作った後の内容の書込', () => site.set(`${R}/shared/meta/roomName`, 'x'));
+  await allow('全体の管理者による、使っている席の確認', () => site.get(`${A}/seats`));
+
+  // 参加。席の値が、招待の番号から人の番号へ変わる。
+  const joining = (user, letter, role, name, seat, change = {}) => ({ [`${A}/members/${user.uid}`]: { role, name, invite: token(letter), seat }, [`${A}/invites/${token(letter)}/usedBy`]: user.uid, [`${A}/invites/${token(letter)}/usedAt`]: stamp,
+    [`${A}/seats/s${seat}`]: user.uid, [`userBoards/${user.uid}/${C}`]: true, ...change });
+  await deny('席を持たない参加', () => boss.update(joining(boss, 'a', 'admin', '社長', 1, { [`${A}/seats/s1`]: null })));
+  await deny('違う席での参加', () => boss.update(joining(boss, 'a', 'admin', '社長', 2)));
+  await allow('最初の管理者の参加', () => boss.update(joining(boss, 'a', 'admin', '社長', 1)));
+  await allow('企業の管理者による、上限の確認', () => boss.get(`companies/${C}/plan`));
+  for (const child of ['', '/contact', '/createdAt']) await deny(`企業の管理者による companies${child}`, () => boss.get(`companies/${C}${child}`));
+  await deny('企業の管理者による上限の変更', () => boss.set(`companies/${C}/plan/seats`, 100));
+  await deny('企業の管理者による企業の作成', () => boss.update(found(boss, {}, fresh('b'))));
+
+  // 招待と人数の上限。
+  const invite = (letter, name, seat, change = {}) => ({ [`${A}/invites/${token(letter)}`]: { board: '合成株式会社', role: 'editor', name, by: '社長', createdAt: stamp, expiresAt: Date.now() + DAY, seat, ...change }, [`${A}/seats/s${seat}`]: token(letter) });
+  await deny('席の無い招待', () => boss.set(`${A}/invites/${token('b')}`, { board: 'x', role: 'editor', name: '社員', by: '社長', createdAt: stamp, expiresAt: Date.now() + DAY }));
+  await deny('席を飛ばした招待', () => boss.update(invite('b', '社員', 3)));
+  await deny('使っている席での招待', () => boss.update(invite('b', '社員', 1)));
+  await deny('企業の管理者による、管理者の招待', () => boss.update(invite('b', '社員', 2, { role: 'admin' })));
+  await deny('運営を名乗る招待', () => boss.update(invite('b', '社員', 2, { by: OP })));
+  await allow('2人目の招待', () => boss.update(invite('b', '社員', 2)));
+  await allow('3人目の招待', () => boss.update(invite('c', '課員', 3)));
+  await deny('上限を超える招待', () => boss.update(invite('d', '余分', 4)));
+  await deny('席だけを空ける', () => boss.set(`${A}/seats/s3`, null));
+  await deny('招待の席の番号だけを消す', () => boss.set(`${A}/invites/${token('c')}/seat`, null));
+  await deny('席の無いメンバーの追加', () => boss.set(`${A}/members/${extra.uid}`, { role: 'editor', name: '余分' }));
+  await allow('社員の参加', () => staff.update(joining(staff, 'b', 'editor', '社員', 2)));
+  await allow('課員の参加', () => clerk.update(joining(clerk, 'c', 'editor', '課員', 3)));
+  await deny('参加した人の席を消す', () => boss.set(`${A}/members/${staff.uid}/seat`, null));
+  await deny('参加した人の記録を、席の無い形で書き直す', () => boss.set(`${A}/members/${staff.uid}`, { role: 'editor', name: '社員' }));
+  await deny('参加した人の席を空ける', () => boss.set(`${A}/seats/s2`, null));
+  await allow('権限の変更', () => boss.set(`${A}/members/${staff.uid}/role`, 'viewer'));
+  await allow('権限を戻す', () => boss.set(`${A}/members/${staff.uid}/role`, 'editor'));
+  await deny('使っている人数より少ない上限', () => site.set(`companies/${C}/plan/seats`, 2));
+  for (const value of [0, 2.5, 201, '9']) await deny(`決まりにない上限 ${value}`, () => site.set(`companies/${C}/plan/seats`, value));
+  await allow('上限を増やす', () => site.set(`companies/${C}/plan/seats`, 4));
+  await allow('増やした分の招待', () => boss.update(invite('d', '新入', 4)));
+
+  // 部署。
+  const D = fresh('d'), E = fresh('d'), F = fresh('d'), dept = id => `roomsV2/${id}`;
+  const open = (user, id, name, slot, change = {}) => ({ [`${A}/departments/${id}`]: { name, slot, createdAt: stamp }, [`${A}/departmentSlots/s${slot}`]: id,
+    [`${dept(id)}/access/origin`]: { from: C, by: user.uid, company: C }, [`${dept(id)}/access/members/${user.uid}`]: { role: 'admin', name: '社長' }, [`userBoards/${user.uid}/${id}`]: true, ...change });
+  await deny('編集者による部署の作成', () => staff.update(open(staff, D, '総務課', 1)));
+  await deny('一覧に載せない部署の作成', () => boss.update({ ...open(boss, D, '総務課', 1), [`${A}/departments/${D}`]: null, [`${A}/departmentSlots/s1`]: null }));
+  await deny('ほかの企業の部署としての作成', () => other.update(open(other, D, '総務課', 1)));
+  await deny('企業を偽った部署の作成', () => boss.update(open(boss, D, '総務課', 1, { [`${dept(D)}/access/origin`]: { from: C, by: boss.uid, company: 'test-company-other' } })));
+  await allow('部署の作成', () => boss.update(open(boss, D, '総務課', 1)));
+  await allow('2つ目の部署', () => boss.update(open(boss, E, 'システム課', 2)));
+  await deny('上限を超える部署', () => boss.update(open(boss, F, '経理課', 3)));
+  await allow('部署の内容', () => boss.set(`${dept(D)}/shared/meta/roomName`, '総務課'));
+  await deny('中身のある部署の記録の削除', () => boss.set(`${A}/departments/${D}`, null));
+  for (const user of [staff, clerk, other, site, nobody]) for (const child of ['shared', 'access/members', 'access/origin', 'documents']) await deny(`入っていない人の部署の ${child}`, () => user.get(`${dept(D)}/${child}`));
+  await deny('入っていない人の、部署の一覧の読取', () => staff.get(`${A}/departments`));
+  await deny('部署への申請', () => staff.set(`${dept(D)}/access/requests/${staff.uid}`, { email: emailOf('社員'), name: '社員', requestedAt: stamp }));
+  const assign = (id, user, role, name) => ({ [`${dept(id)}/access/members/${user.uid}`]: role ? { role, name } : null, [`userBoards/${user.uid}/${id}`]: role ? true : null });
+  await allow('部署の管理者を決める', () => boss.update(assign(D, staff, 'admin', '社員')));
+  await allow('部署の人の読取', () => staff.get(`${dept(D)}/shared`));
+  await deny('部署の管理者による、別の部署の読取', () => staff.get(`${dept(E)}/shared`));
+  await deny('部署の管理者による、別の部署への参加', () => staff.update(assign(E, staff, 'admin', '社員')));
+  await deny('企業にいない人を部署へ入れる', () => staff.update(assign(D, other, 'editor', '他社')));
+  await deny('企業と違う名前で部署へ入れる', () => staff.update(assign(D, clerk, 'editor', '別名')));
+  await allow('部署の管理者が、企業の人を入れる', () => staff.update(assign(D, clerk, 'viewer', '課員')));
+  await deny('部署の管理者が、企業の管理者を外す', () => staff.update(assign(D, boss, null)));
+  await deny('部署の管理者が、企業の管理者の権限を下げる', () => staff.set(`${dept(D)}/access/members/${boss.uid}/role`, 'viewer'));
+  await deny('部署の管理者による、企業の人の変更', () => staff.set(`${A}/members/${clerk.uid}/role`, 'admin'));
+  await deny('部署の閲覧者の書込', () => clerk.set(`${dept(D)}/shared/meta/roomName`, 'x'));
+  await allow('閲覧者の全社での書込', () => clerk.set(`${R}/shared/meta/roomName`, '全社'));
+  await allow('部署をしまう', () => boss.update({ [`${A}/departments/${E}/slot`]: null, [`${A}/departments/${E}/archivedAt`]: stamp, [`${A}/departmentSlots/s2`]: null }));
+  await allow('しまって空いた分の部署', () => boss.update(open(boss, F, '経理課', 2)));
+  await deny('使っている部署より少ない上限', () => site.set(`companies/${C}/plan/departments`, 1));
+
+  // 部署の中の限定プロジェクト。
+  const P = fresh('p'), hide = (user, from, companyId, id = P) => ({ [`roomsV2/${id}/access/origin`]: { from, by: user.uid, company: companyId }, [`roomsV2/${id}/access/members/${user.uid}`]: { role: 'admin', name: '社員' }, [`userBoards/${user.uid}/${id}`]: true });
+  await deny('企業を偽った限定プロジェクト', () => staff.update(hide(staff, D, 'test-company-other')));
+  await deny('部署を企業とした限定プロジェクト', () => staff.update(hide(staff, D, D)));
+  await deny('閲覧者の限定プロジェクト', () => clerk.update(hide(clerk, D, C)));
+  await allow('部署の管理者の限定プロジェクト', () => staff.update(hide(staff, D, C)));
+  await allow('限定プロジェクトの内容', () => staff.set(`roomsV2/${P}/shared/meta/roomName`, '限定'));
+  await deny('限定プロジェクトに企業の外の人を入れる', () => staff.update({ [`roomsV2/${P}/access/members/${other.uid}`]: { role: 'editor', name: '他社' } }));
+
+  // 招待と同時に部署へ入る。
+  const both = { ...invite('e', '新入', 4, { departments: { [D]: true } }), [`${A}/invites/${token('d')}`]: null, [`${dept(D)}/access/invites/${token('e')}`]: { board: '総務課', role: 'editor', name: '新入', by: '社長', createdAt: stamp, expiresAt: Date.now() + DAY } };
+  await allow('席を引き継いだ招待の作り直しと、部署の指定', () => boss.update(both));
+  const intoD = { [`${dept(D)}/access/members/${rookie.uid}`]: { role: 'editor', name: '新入', invite: token('e') }, [`${dept(D)}/access/invites/${token('e')}/usedBy`]: rookie.uid, [`${dept(D)}/access/invites/${token('e')}/usedAt`]: stamp, [`userBoards/${rookie.uid}/${D}`]: true };
+  await deny('企業に入らずに部署だけへ参加', () => rookie.update(intoD));
+  await deny('招待に無い部署への参加', () => rookie.update({ ...joining(rookie, 'e', 'editor', '新入', 4), [`${dept(F)}/access/members/${rookie.uid}`]: { role: 'editor', name: '新入', invite: token('e') } }));
+  await allow('企業と部署へ一度に参加', () => rookie.update({ ...joining(rookie, 'e', 'editor', '新入', 4), ...intoD }));
+  await allow('参加した部署の読取', () => rookie.get(`${dept(D)}/shared`));
+
+  // 利用の停止。後ろの席の人を前へ詰める。部署の登録が残っていても、企業を抜けた時点で入れない。
+  const leave = { [`${A}/members/${staff.uid}`]: null, [`userBoards/${staff.uid}/${C}`]: null, [`${A}/seats/s2`]: rookie.uid, [`${A}/members/${rookie.uid}/seat`]: 2, [`${A}/seats/s4`]: null };
+  await allow('抜けた人の席を詰める', () => boss.update(leave));
+  for (const id of [D, P]) await deny('企業を抜けた人の読取', () => staff.get(`${dept(id)}/shared`));
+  await deny('企業を抜けた人が部署の人を変える', () => staff.update(assign(D, clerk, 'editor', '課員')));
+  await allow('空いた分の上限を下げる', () => site.set(`companies/${C}/plan/seats`, 3));
+
+  // 企業の利用の停止と再開。
+  await allow('最後に使われた日', () => clerk.set(`companies/${C}/lastUsed`, stamp));
+  await deny('続けての記録', () => clerk.set(`companies/${C}/lastUsed`, stamp));
+  await deny('企業の外の人の記録', () => other.set(`companies/${C}/lastUsed`, stamp));
+  await deny('企業の管理者による停止', () => boss.set(`companies/${C}/paused`, { at: stamp }));
+  await allow('停止', () => site.set(`companies/${C}/paused`, { at: stamp, reason: '契約の終了' }));
+  for (const [label, user, child] of [['管理者の全社', boss, `${R}/shared`], ['管理者の部署', boss, `${dept(D)}/shared`], ['人の一覧', clerk, `${A}/members`], ['自分の付箋', clerk, `${R}/personal/${clerk.uid}`], ['文書', rookie, `${dept(D)}/documents`]]) await deny(`停止中の読取：${label}`, () => user.get(child));
+  await deny('停止中の書込', () => boss.set(`${R}/shared/meta/roomName`, 'x'));
+  await deny('停止中の部署の書込', () => rookie.set(`${dept(D)}/shared/meta/roomName`, 'x'));
+  await allow('停止の理由の確認', () => clerk.get(`companies/${C}/paused`));
+  await deny('外の人による停止の確認', () => other.get(`companies/${C}/paused`));
+  await allow('部署から企業をたどる', () => rookie.get(`${dept(D)}/access/origin`));
+  await allow('再開', () => site.set(`companies/${C}/paused`, null));
+  await allow('再開後の読取', () => rookie.get(`${dept(D)}/shared`));
+
+  // 管理者がいなくなったときの再招待、お知らせ、記録。
+  await deny('全体の管理者による、編集者の招待', () => site.update({ [`${A}/invites/${token('f')}`]: invitation({ role: 'editor', name: '後任', seat: 4 }), [`${A}/seats/s4`]: token('f') }));
+  await site.set(`companies/${C}/plan/seats`, 4);
+  await allow('管理者の再招待', () => site.update({ [`${A}/invites/${token('f')}`]: invitation({ name: '後任', seat: 4 }), [`${A}/seats/s4`]: token('f'), [`companies/${C}/invite`]: { token: token('f'), name: '後任' } }));
+  await allow('再招待の取り消し', () => site.update({ [`${A}/invites/${token('f')}`]: null, [`${A}/seats/s4`]: null, [`companies/${C}/invite`]: null }));
+  const notice = { text: '合成のお知らせ', until: Date.now() + DAY, at: stamp };
+  await deny('企業の管理者による、全企業へのお知らせ', () => boss.set('siteNotice', notice));
+  await allow('全企業へのお知らせ', () => site.set('siteNotice', notice));
+  await allow('お知らせの読取', () => clerk.get('siteNotice'));
+  await deny('未ログインのお知らせの読取', () => nobody.get('siteNotice'));
+  await allow('企業へのお知らせ', () => site.set(`companies/${C}/notice`, notice));
+  await allow('企業へのお知らせの読取', () => clerk.get(`companies/${C}/notice`));
+  await deny('ほかの企業へのお知らせの読取', () => other.get(`companies/${C}/notice`));
+  await allow('連絡先とメモ', () => site.set(`companies/${C}/contact`, { person: '担当', memo: 'メモ' }));
+  await allow('管理の記録', () => site.set('siteAudit/a1' + Date.now(), { at: stamp, uid: site.uid, action: 'company.create', target: C }));
+  const kept = `siteAudit/k${Date.now()}`; await put(kept, { at: 1, uid: site.uid, action: 'company.create', target: C });
+  await deny('管理の記録の書き換え', () => site.set(`${kept}/target`, 'x')); await deny('管理の記録の削除', () => site.set(kept, null));
+
+  // いまあるルームを企業として登録する。登録する人が、そのルームの管理者でもある場合。
+  const OLD = 'test-company-old', O = `roomsV2/${OLD}/access`;
+  await database(PROJECT, `roomsV2/${OLD}`, 'DELETE'); await database(PROJECT, `companies/${OLD}`, 'DELETE');
+  await prepareBoard(PROJECT, OLD, { 運営: 'admin', 余分: 'editor' });
+  await allow('登録前のルームは、いままでどおり使える', () => extra.get(`roomsV2/${OLD}/shared`));
+  await allow('登録前のルームへの、席の無い追加', () => site.set(`${O}/members/${clerk.uid}`, { role: 'editor', name: '課員' }));
+  const take = seats => ({ [`companies/${OLD}/plan`]: plan({ seats }), [`companies/${OLD}/createdAt`]: stamp, ...Object.fromEntries([site, extra, clerk].flatMap((user, at) => [[`${O}/seats/s${at + 1}`, user.uid], [`${O}/members/${user.uid}/seat`, at + 1]])) });
+  await deny('人数に足りない上限での登録', () => site.update(take(2)));
+  await allow('いまの人に席を付けて登録', () => site.update(take(3)));
+  await allow('登録後の書込', () => extra.set(`roomsV2/${OLD}/shared/meta/roomName`, '登録'));
+  await deny('登録後の、席の無い追加', () => site.set(`${O}/members/${rookie.uid}`, { role: 'editor', name: '新入' }));
+
+  console.log(`企業・部署の許可と拒否: ${checks}項目すべて想定どおり`);
+  process.exit(0);
+} catch (error) {
+  console.error(error);
+  process.exit(1);
+}

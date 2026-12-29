@@ -52,6 +52,7 @@ async function mount(page,{width=1366,height=900,count=5}={}){
     const cursorOf=m=>({id:m.id,createdAt:m.createdAt});
     const fetchImpl=async(url,options)=>{
       const {action,payload}=JSON.parse(options.body);const scope={status:'ok',roomId,personId};
+      if(action==='sync')return Response.json({status:'ok',changed:false});
       if(action==='people'){people.push(Date.now());await wait('people');return Response.json({...scope,people:[{personId,displayName:'Synthetic'},{personId:peerId,displayName:'Peer'}]});}
       if(action==='directory')return Response.json({...scope,conversations:[{id:directId,kind:'direct',peerId,status:'active',role:'member',memberCount:2,joinedAt:1000,revision:1,controlUpdatedAt:1000}],invites:[],hasMore:false,nextCursor:null});
       if(action==='unread')return Response.json({...scope,conversationId:payload.conversationId,joinedAt:1000,unread:0,complete:true,muted:false,latestIncoming:null});

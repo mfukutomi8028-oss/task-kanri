@@ -149,6 +149,11 @@
 .account-board > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-board input { flex: 1 1 200px; min-width: 0; min-height: 44px; }
 .account-board select { flex: none; width: auto; min-height: 44px; }
+.account-dialog .account-departments { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 4px 0 0; padding: 0; border: 0; min-width: 0; }
+.account-departments[hidden] { display: none !important; }
+.account-departments legend { padding: 0; font-size: 13px; font-weight: 700; }
+.account-dialog .account-departments label { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; font-weight: 400; cursor: pointer; }
+.account-dialog .account-departments input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; }
 .board-session .account-profile { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 /* 下の方を見ていても、操作の結果に気づけるようにする。 */
 .account-status:not(:empty) { position: sticky; bottom: 0; padding: 9px 12px; border-radius: 8px; background: #223244; color: #fff; }

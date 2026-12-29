@@ -34,11 +34,16 @@ export async function runDirectoryAdmin(options,{index,readPage,readOne}){
     return {status:'ok',mode,processed:0,candidates,hasMore,nextCursor:hasMore?candidates.at(-1):null};
   }catch(_){return {status:'unavailable',mode};}
 }
+export function directoryAdminProject(projectId,emulator,env){
+  if(emulator===true){if(projectId!==demo||env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9098'||env.FIREBASE_DATABASE_EMULATOR_HOST!=='127.0.0.1:9002')throw new Error('Both isolated loopback emulators are required');return {projectId,databaseURL:'https://'+demo+'.firebaseio.com'};}
+  if(emulator!==false||projectId!==production||env.FIREBASE_AUTH_EMULATOR_HOST||env.FIREBASE_DATABASE_EMULATOR_HOST)throw new Error('Production target rejected');
+  return {projectId,databaseURL:'https://'+production+'-default-rtdb.firebaseio.com'};
+}
 async function main(args){
   if(args.length===1&&args[0]==='--help'){console.log(usage);return;}
   const options=parseDirectoryAdminArgs(args);
-  const [{deviceAdminProject},{createFirebaseMessagingDirectoryServices},{initializeApp,deleteApp,applicationDefault},{getAuth},{getDatabase}]=await Promise.all([import('./messaging-device-admin.mjs'),import('./messaging-directory-service.mjs'),import('firebase-admin/app'),import('firebase-admin/auth'),import('firebase-admin/database')]);
-  const project=deviceAdminProject(options.projectId,options.emulator,process.env);
+  const [{createFirebaseMessagingDirectoryServices},{initializeApp,deleteApp,applicationDefault},{getAuth},{getDatabase}]=await Promise.all([import('./messaging-directory-service.mjs'),import('firebase-admin/app'),import('firebase-admin/auth'),import('firebase-admin/database')]);
+  const project=directoryAdminProject(options.projectId,options.emulator,process.env);
   const app=initializeApp({...project,...(options.emulator?{}:{credential:applicationDefault()})},'messaging-directory-admin');
   try{
     const database=getDatabase(app),{index}=createFirebaseMessagingDirectoryServices({auth:getAuth(app),database});

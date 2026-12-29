@@ -68,9 +68,9 @@
     return { shared: clean(shared), worklogs, workTotals, watchers, files, documents, trash, forms: form ? [form] : [] };
   }
   // 限定の場所を用意する。まだ中身は無いので、この後で失敗しても元のプロジェクトは変わらない。
-  async function open() {
-    const id = newId();
-    await write({ [`${base(id)}/access/origin`]: { from: session.roomId, by: session.uid }, [`${base(id)}/access/members/${session.uid}`]: { role: 'admin', name: session.user }, [`userBoards/${session.uid}/${id}`]: true });
+  async function open(people) {
+    const id = newId(), own = people.find(person => person.uid === session.uid);
+    await write({ [`${base(id)}/access/origin`]: { from: session.roomId, by: session.uid, company: session.companyId }, [`${base(id)}/access/members/${session.uid}`]: { role: 'admin', name: own.name }, [`userBoards/${session.uid}/${id}`]: true });
     return id;
   }
   const discard = id => write({ [`userBoards/${session.uid}/${id}`]: null }).catch(error => console.warn('使わなかった場所を外せませんでした', error));
@@ -86,7 +86,7 @@
     let id = '';
     try {
       const { people } = await chosen(uids), meta = await read(`${base(session.roomId)}/shared/meta`), now = Date.now();
-      id = await open();
+      id = await open(people);
       const projectId = `project-${crypto.randomUUID()}`;
       await write({ ...invite(id, people), [`${base(id)}/shared/meta`]: core.firstMeta(meta, { name: values.name, users: people.map(person => person.name), statuses }),
         [`${base(id)}/shared/projects/${projectId}`]: { ...values, archived: false, createdAt: now, createdBy: session.user, updatedAt: now, updatedBy: session.user, revision: 1 }, ...await audited('privacy.create', projectId) });
@@ -111,7 +111,7 @@
       const bundle = await bundleOf(session.roomId, projectId), block = core.blockOf(bundle, projectId);
       if (block) return { ok: false, ...block };
       const { people, names } = await chosen(uids);
-      id = await open();
+      id = await open(people);
       // 権限は書き込む前の状態で判定されるため、見られる人を先に加える。中身はまだ無い。
       await write({ ...invite(id, people), [`${base(id)}/shared/meta`]: core.firstMeta(bundle.shared.meta, { name: bundle.shared.projects[projectId].name, users: people.map(person => person.name), statuses }) });
       const result = await move(session.roomId, id, projectId, bundle, {}, names, await audited('privacy.restrict', projectId));
@@ -124,7 +124,15 @@
     const uids = people?.map(person => person.uid) || Object.keys(clean(await read(`${base(id)}/access/members`).catch(() => null)));
     if (uids.length) await write(Object.fromEntries(uids.map(uid => [`userBoards/${uid}/${id}`, null]))).catch(error => console.warn('作りかけの場所を外せませんでした', error));
   }
-  // 限定をやめて、元のボードの全員に見えるようにする。
+  // 中身を別の場所へ加える分。移した先に無い分類は、一緒に足す。
+  async function into(source, destination, projectId, bundle, action, extra = {}) {
+    const [target, members] = await Promise.all([bundleOf(destination, ''), read(`${base(destination)}/access/members`)]);
+    const known = Object.values(target.shared.meta?.categories || {}), used = Object.values(clean(bundle.shared.tasks)).filter(task => task.projectId === projectId).map(task => task.category).filter(Boolean);
+    const missing = [...new Set(used)].filter(name => !known.includes(name));
+    return move(source, destination, projectId, bundle, target, Object.fromEntries(Object.entries(clean(members)).map(([uid, item]) => [uid, item.name])),
+      { ...(missing.length ? { [`${base(destination)}/shared/meta/categories`]: [...known, ...missing] } : {}), ...extra, ...await audited(action, projectId) });
+  }
+  // 限定をやめて、元の場所の全員に見えるようにする。
   async function release() {
     if (!isAdmin() || !inside() || !parent) return { ok: false, error: 'permission-denied' };
     const id = session.roomId;
@@ -137,12 +145,17 @@
       if (block) return { ok: false, ...block };
       const strays = Object.values(clean(bundle.shared.tasks)).filter(task => task.projectId !== own[0]).length;
       if (strays) return { ok: false, error: 'stray-tasks', count: strays };
-      const target = await bundleOf(parent, ''), here = Object.keys(clean(await read(`${base(id)}/access/members`)));
-      const known = Object.values(target.shared.meta?.categories || {}), used = Object.values(clean(bundle.shared.tasks)).map(task => task.category).filter(Boolean);
-      const missing = [...new Set(used)].filter(name => !known.includes(name));
-      const result = await move(id, parent, own[0], bundle, target, Object.fromEntries(Object.entries(members).map(([uid, item]) => [uid, item.name])),
-        { ...(missing.length ? { [`${base(parent)}/shared/meta/categories`]: [...known, ...missing] } : {}), ...Object.fromEntries(here.map(uid => [`userBoards/${uid}/${id}`, null])), ...await audited('privacy.release', own[0]) });
-      return { ...result, id: parent };
+      const here = Object.keys(clean(await read(`${base(id)}/access/members`)));
+      return { ...await into(id, parent, own[0], bundle, 'privacy.release', Object.fromEntries(here.map(uid => [`userBoards/${uid}/${id}`, null]))), id: parent };
+    } catch (error) { return failure(error); }
+  }
+  // 全社と部署の間、または部署どうしで、プロジェクトをまるごと移す。両方の管理者だけが行える。
+  async function relocate({ projectId, to }) {
+    if (!isAdmin() || inside()) return { ok: false, error: 'permission-denied' };
+    try {
+      const bundle = await bundleOf(session.roomId, projectId), block = core.blockOf(bundle, projectId);
+      if (block) return { ok: false, ...block };
+      return { ...await into(session.roomId, to, projectId, bundle, 'privacy.relocate'), id: to };
     } catch (error) { return failure(error); }
   }
   // 見られる人を変える。元のボードの権限と名前をそのまま使う。
@@ -170,11 +183,9 @@
   }
 
   root.WorkBoardProjectPrivacy = Object.freeze({
-    ready, load, create, restrict, release, savePeople, candidates, peopleHere,
+    ready, load, create, restrict, release, relocate, savePeople, candidates, peopleHere,
     list: () => boards.map(item => ({ ...item, count: Object.keys(item.members).length })), state: () => state,
     canManage: () => isAdmin() && (!inside() || Boolean(parent)), inside, parent: () => parent, link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    // 元のボードで権限を変える・外すときに、同じ更新へ加える分。
-    follow: (uid, member) => core.followMembers(Object.fromEntries(boards.map(item => [item.id, item.members])), uid, member),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

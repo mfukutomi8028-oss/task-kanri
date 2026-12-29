@@ -4131,7 +4131,7 @@ test('Origin keeps exact date focus in Today and Schedule after repaint',async({
  await expect(firstDayButton).not.toBeFocused();
 
  await root.locator('#desktopNav [data-route="calendar"]').click();
- const calendarChip=root.locator('#workspace .origin-weekday-focus[data-date="'+wantedDate+'"]');
+ const calendarChip=root.locator('#workspace .cal-date[data-date="'+wantedDate+'"]');
  await calendarChip.focus();
  await page.evaluate(async date=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();
@@ -4141,7 +4141,7 @@ test('Origin keeps exact date focus in Today and Schedule after repaint',async({
        assignee:s.currentUser,category:s.categories[0],relatedTaskId:'',location:'',memo:''}});
    if(!res?.ok)throw Error('Schedule fixture failed: '+JSON.stringify(res));
  },wantedDate);
- await expect(calendarChip).toContainText('1件');
+ await expect(calendarChip).toHaveAttribute('aria-label',/1件/);
  await expect(calendarChip).toBeFocused({timeout:2000});
 });
 

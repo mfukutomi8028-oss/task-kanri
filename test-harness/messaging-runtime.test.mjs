@@ -16,7 +16,7 @@ function fixture(env=base){
     createHistory:options=>{services.push(['history',options]);return {kind:'history'};},
     createMutation:options=>{services.push(['mutation',options]);return {kind:'mutation'};},
     createDirectory:options=>{services.push(['directory',options]);return {directory:{kind:'directory'}};},
-    createConversations:options=>{services.push(['conversations',options]);return {kind:'conversations'};},
+    createCompany:()=>({authorize:async()=>true}),createConversations:options=>{services.push(['conversations',options]);return {kind:'conversations'};},
     createApiHandler:options=>{services.push(['handler',options]);if(failHandler)throw Error('secret details');return async req=>{requests.push(req);return Response.json({status:'ok'});};},
     makeId:(()=>{let id=0;return ()=>String(++id);})()
   };

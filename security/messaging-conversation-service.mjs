@@ -1,6 +1,7 @@
 // Trusted conversation commands. No user-supplied identity, credentials or
 // direct client control writes. The persistence adapter must enforce the
 // binding and roster revision at the commit boundary.
+import {createCompanyBindingReader} from './messaging-authorization.mjs';
 import {isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 import {applyConversationCommand} from './messaging-conversation-commands.mjs';
 import {createFirebaseMessagingDirectoryServices} from './messaging-directory-service.mjs';
@@ -15,7 +16,7 @@ function decodeRoster(roster){
   if(!record(roster)||!Number.isSafeInteger(roster.revision)||roster.revision<1||!record(roster.people)||Object.keys(roster.people).length>1000)throw new TypeError('Invalid approved roster');
   const people=Object.entries(roster.people).map(([personId,value])=>{
     if(!isPersonId(personId)||!record(value)||!validLabel(value.displayName))throw new TypeError('Invalid roster person');
-    return {personId,displayName:value.displayName};
+    return {personId,displayName:value.displayName,...(value.left===true?{left:true}:{})};
   });
   return {revision:roster.revision,people};
 }
@@ -27,7 +28,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
     const uid=identity.uid,binding=await readBinding({roomId,uid});
     if(!record(binding)||binding.uid!==uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
     const roster=decodeRoster(await readRoster({roomId}));
-    if(!roster.people.some(p=>p.personId===binding.personId))return null;
+    if(!roster.people.some(p=>p.personId===binding.personId&&!p.left))return null;
     return {uid,personId:binding.personId,roster};
   }
   // Final re-check of an actor authorized earlier in this request: the uid is
@@ -43,7 +44,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
     if(!record(binding)||binding.uid!==first.uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
     if(rosterRead.status==='rejected')throw rosterRead.reason;
     const roster=decodeRoster(rosterRead.value);
-    if(!roster.people.some(p=>p.personId===binding.personId))return null;
+    if(!roster.people.some(p=>p.personId===binding.personId&&!p.left))return null;
     return {uid:first.uid,personId:binding.personId,roster};
   }
   const sameActor=(first,second)=>second!==null&&second.uid===first.uid&&second.personId===first.personId;
@@ -55,7 +56,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
       const actor=await authorize(token,roomId);if(!actor||expectedPersonId!==undefined&&actor.personId!==expectedPersonId)return fail('forbidden');
       const {uid,personId,roster}=actor,now=clock();if(!isMessagingTimestamp(now))return fail('unavailable');
       const scope=Object.freeze({uid,personId,roomId,conversationId,rosterRevision:roster.revision});
-      const result=await transactControl(scope,current=>applyConversationCommand(current,command,{roomId,conversationId,personId,now,approvedPersonIds:roster.people.map(p=>p.personId)}));
+      const result=await transactControl(scope,current=>applyConversationCommand(current,command,{roomId,conversationId,personId,now,approvedPersonIds:roster.people.filter(p=>!p.left).map(p=>p.personId)}));
       if(result?.status!=='ok')return fail(result?.status==='forbidden'?'forbidden':'unavailable');
       const decision=result.decision;if(decision?.status!=='ok')return fail(['invalid','forbidden','conflict','limit'].includes(decision?.status)?decision.status:'unavailable');
       // Control is authoritative and committed. An index failure must not cause
@@ -82,7 +83,7 @@ export function createFirebaseMessagingConversationService({auth,database,withAc
   if(typeof auth?.verifyIdToken!=='function'||typeof database?.ref!=='function'||typeof withActorDatabase!=='function')throw new TypeError('Scoped Firebase adapters required');
   const read=async path=>(await database.ref(path).get()).val();
   const {index}=createFirebaseMessagingDirectoryServices({auth,database});
-  return createMessagingConversationService({clock,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:({roomId,uid})=>read('messagingAccessV1/'+roomId+'/'+uid),readRoster:({roomId})=>read('messagingRosterV1/'+roomId),reconcileIndex:scope=>index.reconcile(scope),
+  return createMessagingConversationService({clock,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:createCompanyBindingReader(database),readRoster:({roomId})=>read('messagingRosterV1/'+roomId),reconcileIndex:scope=>index.reconcile(scope),
     async transactControl(scope,decide){
       // This override belongs only to a server-owned scoped database instance.
       const override={uid:scope.uid,token:{workboardConversationMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,rosterRevision:scope.rosterRevision}};

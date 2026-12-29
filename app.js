@@ -102,6 +102,9 @@ const ROOM_ID = getRoomId();
 // 全員で使うデータと、本人だけが読み書きできるデータの保存場所。
 const SHARED_PATH = window.WorkBoardSession.sharedPath(ROOM_ID);
 const PERSONAL_PATH = window.WorkBoardSession.personalPath(ROOM_ID, session.uid);
+// 付箋とToDoは、部署を切り替えても同じものを使うため、企業のルームに置く。
+const HOME_ID = session.homeId || ROOM_ID;
+const HOME_PATH = window.WorkBoardSession.personalPath(HOME_ID, session.uid);
 
 const state = {
   firebaseReady: false,
@@ -164,7 +167,7 @@ const state = {
 
 // 付箋はログイン中の本人の保存場所だけを、ボードと同じ接続で読み書きする。
 const personalStickyStoreV659 = window.WorkBoardPersonalStickyStoreV659
-  ? null : createBoardPersonalStickyStore({roomId:ROOM_ID,storage:window.localStorage});
+  ? null : createBoardPersonalStickyStore({roomId:HOME_ID,storage:window.localStorage});
 if(personalStickyStoreV659)window.WorkBoardPersonalStickyStoreV659=personalStickyStoreV659;
 function syncPersonalStickyContextV659() {
   personalStickyStoreV659?.setContext({
@@ -444,7 +447,7 @@ function setupFirebase() {
   state.schedulesRef = ref(state.db, `${SHARED_PATH}/schedules`);
   state.knowledgeRef = ref(state.db, `${SHARED_PATH}/knowledge`);
   state.metaRef = ref(state.db, `${SHARED_PATH}/meta`);
-  state.todosRef = ref(state.db, `${PERSONAL_PATH}/todos`);
+  state.todosRef = ref(state.db, `${HOME_PATH}/todos`);
   state.statusSettingsRef = ref(state.db, `${PERSONAL_PATH}/statusSettings`);
   setConnectionMode("remote-loading");
 
@@ -1082,7 +1085,7 @@ function newTodoId() {
 
 async function commitTodoRecord(kind, id, expectedRevision, build) {
   if (!isCanonicalTodoId(id)) throw new Error('invalid-todo-id');
-  const path = `${PERSONAL_PATH}/todos/${id}`;
+  const path = `${HOME_PATH}/todos/${id}`;
   return executeWrite(kind, id, async () => {
     let committed;
     if (state.connectionMode === 'local-only') {
@@ -1145,7 +1148,7 @@ async function createTodo(input, memoInput = '', options = {}) {
     }
     if (!canonicalTodoRecord(id, record)) throw new Error('invalid-todo-record');
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [{ id, record, baseRevision: 0 }] });
-    return { affectedPaths: [`${PERSONAL_PATH}/todos/${id}`] };
+    return { affectedPaths: [`${HOME_PATH}/todos/${id}`] };
   });
   return result;
 }
@@ -1258,7 +1261,7 @@ async function reorderTodo(id, direction, segment) {
     if (state.connectionMode === 'local-only') next = updateBoth(state.todoRaw);
     else { const tx = await runTransaction(state.todosRef, updateBoth); if (!tx.committed) throw new Error('revision-or-relation-mismatch'); next = tx.snapshot.val() || {}; }
     applyTodoSync({ type: 'apply-commit', roomId: ROOM_ID, changes: [todo, target].map(item => ({ id: item.id, record: next[item.id], baseRevision: item.revision })) });
-    return { affectedPaths: [`${PERSONAL_PATH}/todos/${todo.id}`, `${PERSONAL_PATH}/todos/${target.id}`] };
+    return { affectedPaths: [`${HOME_PATH}/todos/${todo.id}`, `${HOME_PATH}/todos/${target.id}`] };
   });
   if (!result.ok) showWriteFailure(result, '並び順を保存できませんでした。');
   return result;
@@ -1331,7 +1334,7 @@ async function moveTodoByDropV531(sourceId, targetId, after, segment) {
       id: change.id, record: next[change.id],
       baseRevision: baseline.find(item => item.id === change.id).revision
     })) });
-    return { affectedPaths: updates.map(change => `${PERSONAL_PATH}/todos/${change.id}`) };
+    return { affectedPaths: updates.map(change => `${HOME_PATH}/todos/${change.id}`) };
   });
   if (!result.ok) showWriteFailure(result, 'ドラッグによる並び順を保存できませんでした。');
   return result;
@@ -1681,11 +1684,13 @@ async function transactionShared(mutator, affectedPaths) {
 // 共有データと個人データは保存場所が違い、1つのトランザクションでは扱えない。
 // 両方を1回の更新で送り、writeGuard に「変更前の版」を添える。Rules が現在の版と
 // 照合し、1つでも違えば全体を拒否するため、片方だけが保存されることはない。
-// tasks の版 -1 は「まだ存在しないこと」を表す。
+// tasks の版 -1 は「まだ存在しないこと」を表す。ToDoは企業のルームにあるので、その分の版はそちらへ添える。
 async function commitGuardedUpdate(changes, guard) {
   if (state.connectionMode === 'local-only') return;
   try {
-    await update(ref(state.db), { ...changes, [`${PERSONAL_PATH}/writeGuard`]: guard });
+    const { todos, ...rest } = guard;
+    await update(ref(state.db), { ...changes, ...(todos && HOME_PATH !== PERSONAL_PATH
+      ? { [`${PERSONAL_PATH}/writeGuard`]: rest, [`${HOME_PATH}/writeGuard`]: { todos } } : { [`${PERSONAL_PATH}/writeGuard`]: guard }) });
   } catch (error) {
     // 保存権限のある人が拒否されるのは、版が変わっていた場合だけ。
     const denied = /permission/i.test(`${error?.code || ''} ${error?.message || ''}`);
@@ -1886,7 +1891,7 @@ async function persistPromotedTaskV559(task, context) {
     return { ok: false, error: 'revision-or-relation-mismatch', affectedPaths: [] };
   }
   const taskPath = `${SHARED_PATH}/tasks/${task.id}`;
-  const todoPath = `${PERSONAL_PATH}/todos/${context.todoId}`;
+  const todoPath = `${HOME_PATH}/todos/${context.todoId}`;
   return executeWrite('todo-promote', context.todoId, async () => {
     const source = state.todoRaw[context.todoId];
     if (!source || source.id !== context.todoId || !canPromoteTodo(context, source)

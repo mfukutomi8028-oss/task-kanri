@@ -10,18 +10,21 @@ const contextKey=c=>JSON.stringify([c.roomId,c.personId,c.conversationId,c.joine
 const normalizeRef=(ref,context)=>validateRoomMessageInput({body:'reference',refs:[ref]},context.roomId).refs[0];
 function project(raw,context){try{return projectMessagingMessage(raw,context);}catch(_){return null;}}
 const readableMessages=(messages,context)=>validContext(context)&&Array.isArray(messages)?messages.map(m=>project(m,context)).filter(m=>m&&m.deletedAt==null).sort((a,b)=>compareCursor(b,a)):[];
-export function createMessagingReferenceResolver({readSnapshot,readMemos,canRead,readMessage,openRecord,restoreConversation,openBusinessDraft=null}={}){
+export function createMessagingReferenceResolver({readSnapshot,readMemos,canRead,readMessage,openRecord,restoreConversation,openBusinessDraft=null,findPlace=()=>null}={}){
   if([readSnapshot,readMemos,canRead,readMessage,openRecord,restoreConversation].some(fn=>typeof fn!=='function'))throw new TypeError('Authorized business bridge required');
   let returnLocation=null;
   async function resolve(ref,context){
     try{
       if(!validContext(context))return unavailable();const normalized=normalizeRef(ref,context);
+      // 別の部署などにあるもの。中身は読まず、本人が開ける場所のときだけ、開くためのリンクを返す。
+      const place=findPlace(normalized);
+      if(place)return {status:'elsewhere',ref:normalized,place:place.name,href:place.href};
       if(await canRead({kind:'record',ref:normalized},context)!==true)return unavailable();
-      const snapshot=await readSnapshot();if(snapshot?.roomId!==context.roomId)return unavailable();
+      const snapshot=await readSnapshot();if(snapshot?.roomId!==normalized.roomId)return unavailable();
       const list=normalized.type==='task'?snapshot.tasks:normalized.type==='schedule'?snapshot.schedules:await readMemos();
       const item=Array.isArray(list)?list.find(x=>x?.id===normalized.recordId):null;
       if(!item||typeof item.title!=='string'||!item.title.trim())return unavailable();
-      if(await canRead({kind:'record',ref:normalized},context)!==true||(await readSnapshot())?.roomId!==context.roomId)return unavailable();
+      if(await canRead({kind:'record',ref:normalized},context)!==true||(await readSnapshot())?.roomId!==normalized.roomId)return unavailable();
       const result={status:'available',ref:normalized,title:item.title};
       if(normalized.type==='task'&&typeof item.status==='string')result.currentState=item.status;
       if(normalized.type==='schedule'){if(typeof item.startAt==='string')result.startAt=item.startAt;if(typeof item.endAt==='string')result.endAt=item.endAt;}

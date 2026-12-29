@@ -1,6 +1,6 @@
 // Server runtime wiring. Configuration stays in secret storage; a disabled or
 // incomplete deployment cannot initialize an Admin client or read any records.
-import {readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {createChannelGate,createCompanyBindingReader,readApprovedMessagingActor} from './messaging-authorization.mjs';
 import {createMessagingBudget} from './messaging-budget.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -45,6 +45,7 @@ const recordLinksEnabled=getEnv=>getEnv('WORKBOARD_MESSAGING_RECORD_LINKS_ENABLE
  *   createMutation:(options:any)=>any,
  *   createDirectory:(options:SharedAdmin)=>any,
  *   createConversations:(options:any)=>any,
+ *   createCompany:(options:SharedAdmin&{digestKey:Uint8Array})=>any,
  *   createApiHandler:(options:any)=>any,
  *   createSupabase?:(url:string,key:string)=>any,
  *   createAttachments?:(options:any)=>any,
@@ -53,8 +54,8 @@ const recordLinksEnabled=getEnv=>getEnv('WORKBOARD_MESSAGING_RECORD_LINKS_ENABLE
  *   makeId?:()=>string
  * }} adapters
  */
-export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDatabase,deleteApp,createHistory,createMutation,createDirectory,createConversations,createApiHandler,createSupabase,createAttachments,createRecordOrigins,fetchControl=globalThis.fetch,makeId=()=>crypto.randomUUID()}={}){
-  if([getEnv,cert,initializeApp,getAuth,getDatabase,deleteApp,createHistory,createMutation,createDirectory,createConversations,createApiHandler,makeId].some(fn=>typeof fn!=='function'))throw new TypeError('Messaging runtime adapters required');
+export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDatabase,deleteApp,createHistory,createMutation,createDirectory,createConversations,createCompany,createApiHandler,createSupabase,createAttachments,createRecordOrigins,fetchControl=globalThis.fetch,makeId=()=>crypto.randomUUID()}={}){
+  if([getEnv,cert,initializeApp,getAuth,getDatabase,deleteApp,createHistory,createMutation,createDirectory,createConversations,createCompany,createApiHandler,makeId].some(fn=>typeof fn!=='function'))throw new TypeError('Messaging runtime adapters required');
   let startup;
   async function boot(){
     let app;
@@ -82,10 +83,11 @@ export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDat
       if(typeof url!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url)||typeof key!=='string'||!key.trim()||typeof createSupabase!=='function')throw new TypeError('Trusted budget configuration required');
       const supabase=createSupabase(url,key);
       const {reserveRequest,reserveSend}=createMessagingBudget(supabase);
-      const authorizeRequest=({token,roomId})=>readApprovedMessagingActor({
-        token,roomId,verifyToken:value=>auth.verifyIdToken(value,true),
-        readBinding:async ({roomId,uid})=>(await database.ref('messagingAccessV1/'+roomId+'/'+uid).get()).val()
-      });
+      const readBinding=createCompanyBindingReader(database),mayEnter=createChannelGate(database);
+      const authorizeRequest=async({token,roomId,conversationId})=>{
+        const actor=await readApprovedMessagingActor({token,roomId,verifyToken:value=>auth.verifyIdToken(value,true),readBinding});
+        return actor&&await mayEnter({roomId,uid:actor.uid,conversationId})?actor:null;
+      };
       let accessToken=null,refreshingToken=null;
       async function getControlToken(){
         if(accessToken&&accessToken.refreshAt>Date.now())return accessToken.value;
@@ -124,7 +126,7 @@ export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDat
         attachments=createAttachments({...shared,supabase});
         if([attachments?.upload,attachments?.download,attachments?.claim,attachments?.acquireSend].some(fn=>typeof fn!=='function'))throw new TypeError('Attachment services required');
       }
-      const handler=createApiHandler({reserveRequest,checkAvailable,authorizeRequest,allowedOrigins:config.allowedOrigins,history:createHistory(shared),mutation:createMutation({...shared,withActorDatabase,digestKey:config.digestKey,reserveSend,...(attachments?{claimAttachments:attachments.claim,acquireAttachmentLease:attachments.acquireSend}:{})}),directory:createDirectory(shared).directory,conversations:createConversations({...shared,withActorDatabase}),attachments,recordOrigins:recordLinksEnabled(getEnv)&&typeof createRecordOrigins==='function'?createRecordOrigins(shared):null});
+      const handler=createApiHandler({reserveRequest,checkAvailable,authorizeRequest,allowedOrigins:config.allowedOrigins,history:createHistory(shared),mutation:createMutation({...shared,withActorDatabase,digestKey:config.digestKey,reserveSend,...(attachments?{claimAttachments:attachments.claim,acquireAttachmentLease:attachments.acquireSend}:{})}),directory:createDirectory(shared).directory,conversations:createConversations({...shared,withActorDatabase}),company:createCompany({...shared,digestKey:config.digestKey}),attachments,recordOrigins:recordLinksEnabled(getEnv)&&typeof createRecordOrigins==='function'?createRecordOrigins(shared):null});
       if(typeof handler!=='function')throw new TypeError('Invalid API handler');
       return handler;
     }catch(_){if(app)try{await deleteApp(app);}catch(_){/* Do not expose startup errors or secrets. */}return null;}

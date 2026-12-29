@@ -36,6 +36,7 @@ test('cloud composition clears the authorized directory on disconnect and dispos
       if(payload.roomId!==roomId||expectedPersonId!==personId)throw Error('Unexpected scope');
       calls.push(action);
       const scope={status:'ok',roomId,personId};
+      if(action==='sync')return Response.json({status:'ok',changed:false});
       if(action==='people')return Response.json({...scope,people:[{personId,displayName:'Synthetic'},{personId:peerId,displayName:'Peer'}]});
       if(action==='directory')return Response.json({...scope,conversations:[{id:selfId,kind:'self',status:'active',role:'member',memberCount:1,joinedAt:1000,revision:1,controlUpdatedAt:1000},{id:directId,kind:'direct',peerId,status:'active',role:'member',memberCount:2,joinedAt:1000,revision:1,controlUpdatedAt:1000},...(groupVisible?[{id:groupId,kind:'group',status:group.status,role:'owner',memberCount:2,joinedAt:1000,revision:group.revision,controlUpdatedAt:1000,title:group.title,participantIds:[personId,peerId]}]:[])],invites:[],hasMore:false,nextCursor:null});
       if(action==='conversation'){
