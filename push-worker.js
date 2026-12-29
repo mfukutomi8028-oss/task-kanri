@@ -9,7 +9,7 @@ const TEXT = Object.freeze({
   mention: 'メンションか返信があります。',
   test: 'この端末で、閉じていてもお知らせを受け取れます。'
 });
-const APP = 'Matomia';
+const APP = 'Matoria';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
@@ -20,7 +20,7 @@ async function show(message) {
   const [shown] = await self.registration.getNotifications({ tag });
   if (shown) return self.registration.showNotification(shown.title, { body: shown.body, tag, icon: shown.icon, data: shown.data, requireInteraction: true, silent: true });
   return self.registration.showNotification(APP, {
-    body: TEXT[kind] || 'お知らせがあります。', tag, icon: 'assets/matomia-app-192.png', renotify: true, requireInteraction: true,
+    body: TEXT[kind] || 'お知らせがあります。', tag, icon: 'assets/matoria-app-192.png', renotify: true, requireInteraction: true,
     data: { board: String(message.board || ''), kind: kind === 'schedule' ? 'schedule' : kind === 'assign' || kind === 'mention' ? 'task' : '', id: String(message.item || ''), key: tag }
   });
 }

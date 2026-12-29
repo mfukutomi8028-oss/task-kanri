@@ -152,7 +152,7 @@
     const heading = el('h1', { id: 'boardSessionTitle', tabindex: '-1' }, title);
     view.replaceChildren(el('div', { class: 'board-session-panel' },
       el('p', { class: 'board-session-brand' },
-        el('img', { src: 'assets/matomia-icon.svg', alt: '', width: '28', height: '28' }), 'Matomia'),
+        el('img', { src: 'assets/matoria-icon.svg', alt: '', width: '28', height: '28' }), 'Matoria'),
       heading, ...children));
     (view.querySelector('[data-focus]') || heading).focus({ preventScroll: true });
   }
@@ -248,7 +248,7 @@
       });
     });
     show('ログイン', form, button('パスワードを設定・再設定する', () => showReset(email.value.trim())),
-      el('a', { class: 'board-session-link', href: 'about.html' }, 'Matomiaについて'));
+      el('a', { class: 'board-session-link', href: 'about.html' }, 'Matoriaについて'));
   }
 
   // 2段階認証を使っている人の、パスワードの次の画面。
@@ -391,7 +391,7 @@
   let siteAdmin = false;
   const siteLink = () => siteAdmin ? el('p', {}, el('a', { class: 'board-session-link', href: 'admin.html' }, '管理者ボードを開く')) : null;
   async function enterSite(account) {
-    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、Matomia全体の管理者だけが使えます。'),
+    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、Matoria全体の管理者だけが使えます。'),
       button('自分のボードへ戻る', () => location.assign('./'), 'board-session-primary'), signedInNote(account.email));
     const { app, auth, db, sdk } = connection;
     current = Object.freeze({ account: true, site: true, uid: account.uid, email: account.email, app, auth, db, sdk });

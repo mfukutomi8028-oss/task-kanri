@@ -51,8 +51,8 @@ test('Ver.281 product: config no longer owns bootstrap brand or favicon mutation
 
 test('Ver.281+ product: canonical brand runtime keeps startup and recovery ownership as later releases shrink duplicate work', () => {
   assert.match(manifest, /["']brand-v185\.js["']/);
-  assert.match(brand, /assets\/matomia-icon\.svg\?v=\$\{VERSION\}/);
-  assert.match(brand, /assets\/matomia-icon\.png\?v=\$\{VERSION\}/);
+  assert.match(brand, /assets\/matoria-icon\.svg\?v=\$\{VERSION\}/);
+  assert.match(brand, /assets\/matoria-icon\.png\?v=\$\{VERSION\}/);
   assert.match(brand, /function apply\(\)[\s\S]*patchBrandMark\(\);[\s\S]*patchBrowserIcons\(\);[\s\S]*patchNotifications\(\)/);
   assert.match(brand, /window\.addEventListener\('pageshow'/);
   if (release >= 265) {
@@ -158,9 +158,9 @@ test('Ver.273+ product: canonical brand runtime loads first and later releases m
 });
 
 test('Ver.273 product: static HTML compatibility remains available for old favicon and Notification clients', () => {
-  assert.ok(index.includes('href="assets/matomia-icon.png?v=' + release + '"'));
+  assert.ok(index.includes('href="assets/matoria-icon.png?v=' + release + '"'));
   assert.match(index, /function BoardNotification\(title, options\)/);
-  assert.ok(index.includes('icon: "assets/matomia-icon.png?v=' + release + '"'));
+  assert.ok(index.includes('icon: "assets/matoria-icon.png?v=' + release + '"'));
 });
 
 // Ver.284 persisted pageshow cold-boot product and immutable audit evidence.

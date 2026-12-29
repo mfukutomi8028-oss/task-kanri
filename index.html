@@ -6,11 +6,11 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>Matomia</title>
+  <title>Matoria</title>
 
-  <link rel="icon" type="image/png" href="assets/matomia-icon.png?v=813" />
-  <link rel="apple-touch-icon" href="assets/matomia-app-180.png?v=813" />
-  <link rel="manifest" href="app.webmanifest?v=813" />
+  <link rel="icon" type="image/png" href="assets/matoria-icon.png?v=814" />
+  <link rel="apple-touch-icon" href="assets/matoria-app-180.png?v=814" />
+  <link rel="manifest" href="app.webmanifest?v=814" />
   <script>
     // アプリとして追加できる合図は、画面の準備より先に届くことがある。受け取っておき、設定の画面から使う。
     window.addEventListener("beforeinstallprompt", event => {
@@ -21,16 +21,16 @@
   </script>
   <meta name="theme-color" content="#255f9f" />
   <meta name="description" content="タスク、予定、プロジェクト、メッセージをまとめるチームの仕事場" />
-<link rel="shortcut icon" href="assets/matomia-icon.png?v=813" />
-<link rel="stylesheet" href="style.css?v=813" />
-<link rel="stylesheet" href="todo-ui-v142.css?v=813" />
-<link rel="stylesheet" href="mine-icon-fix-v121.css?v=813" />
-  <script src="release-manifest.js?v=813"></script>
-  <script src="config.js?v=813"></script>
-  <script src="trouble-log.js?v=813"></script>
-  <link rel="stylesheet" href="board-session.css?v=813" />
-  <script src="board-second-factor.js?v=813"></script>
-  <script src="board-session.js?v=813"></script>
+<link rel="shortcut icon" href="assets/matoria-icon.png?v=814" />
+<link rel="stylesheet" href="style.css?v=814" />
+<link rel="stylesheet" href="todo-ui-v142.css?v=814" />
+<link rel="stylesheet" href="mine-icon-fix-v121.css?v=814" />
+  <script src="release-manifest.js?v=814"></script>
+  <script src="config.js?v=814"></script>
+  <script src="trouble-log.js?v=814"></script>
+  <link rel="stylesheet" href="board-session.css?v=814" />
+  <script src="board-second-factor.js?v=814"></script>
+  <script src="board-session.js?v=814"></script>
   <style>
     @media (max-width: 860px) {
       .hero {
@@ -76,8 +76,8 @@
       const NativeNotification = window.Notification;
       function BoardNotification(title, options) {
         const nextOptions = options && typeof options === "object"
-          ? { ...options, icon: "assets/matomia-icon.png?v=813" }
-          : { icon: "assets/matomia-icon.png?v=813" };
+          ? { ...options, icon: "assets/matoria-icon.png?v=814" }
+          : { icon: "assets/matoria-icon.png?v=814" };
         return new NativeNotification(title, nextOptions);
       }
       BoardNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
@@ -95,7 +95,7 @@
   <div id="wbBootScreen" role="status" aria-live="polite" hidden>
     <div class="wb-boot-content">
       <div class="wb-boot-mark" aria-hidden="true"></div>
-      <strong>Matomia</strong>
+      <strong>Matoria</strong>
       <p id="wbBootMessage">前回の画面を準備しています…</p>
       <button id="wbBootRetry" type="button" hidden>再読み込み</button>
       <button id="wbBootFallback" type="button" hidden>予備の画面で開く</button>
@@ -104,9 +104,9 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark"><img src="assets/matomia-icon.svg?v=813" alt="" /></div>
+        <div class="brand-mark"><img src="assets/matoria-icon.svg?v=814" alt="" /></div>
         <div>
-          <h1>Matomia</h1>
+          <h1>Matoria</h1>
         </div>
       </div>
 
@@ -816,25 +816,25 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <!-- Keep an updated Origin editor and its sticky writer on the same cached release. -->
-  <script type="importmap">{"imports":{"./import-links-core.js":"./import-links-core.js?v=813","./audit-log.js":"./audit-log.js?v=813","./trash-core.js":"./trash-core.js?v=813","./trash-store.js":"./trash-store.js?v=813","./workspace-intake.js":"./workspace-intake.js?v=813","./workspace-projects.js":"./workspace-projects.js?v=813","./project-core.js":"./project-core.js?v=813","./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=813","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=813","./reminder-center.js":"./reminder-center.js?v=813","./japanese-holidays.js":"./japanese-holidays.js?v=813","./origin-task-picker.js":"./origin-task-picker.js?v=813","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=813","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=813","./origin-messaging-live.js":"./origin-messaging-live.js?v=813","./origin-messaging.js":"./origin-messaging.js?v=813","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=813","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=813","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=813","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=813","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=813","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=813","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=813","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=813","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=813","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=813","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=813","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=813","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=813","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=813","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=813","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=813","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=813","./workspace-messaging-search.js":"./workspace-messaging-search.js?v=813","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=813","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=813"}}</script>
+  <script type="importmap">{"imports":{"./import-links-core.js":"./import-links-core.js?v=814","./audit-log.js":"./audit-log.js?v=814","./trash-core.js":"./trash-core.js?v=814","./trash-store.js":"./trash-store.js?v=814","./workspace-intake.js":"./workspace-intake.js?v=814","./workspace-projects.js":"./workspace-projects.js?v=814","./project-core.js":"./project-core.js?v=814","./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=814","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=814","./reminder-center.js":"./reminder-center.js?v=814","./japanese-holidays.js":"./japanese-holidays.js?v=814","./origin-task-picker.js":"./origin-task-picker.js?v=814","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=814","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=814","./origin-messaging-live.js":"./origin-messaging-live.js?v=814","./origin-messaging.js":"./origin-messaging.js?v=814","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=814","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=814","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=814","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=814","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=814","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=814","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=814","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=814","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=814","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=814","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=814","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=814","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=814","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=814","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=814","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=814","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=814","./workspace-messaging-search.js":"./workspace-messaging-search.js?v=814","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=814","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=814"}}</script>
   <!-- app.js が読む部品。芋づる式に待たず、まとめて受け取り始める。一覧は test-harness/pages-bundles.test.mjs が照合する。 -->
   <link rel="modulepreload" href="task-delete-v134.js" />
   <link rel="modulepreload" href="workspace-core-v537.js" />
   <link rel="modulepreload" href="todo-sync-v136.js" />
   <link rel="modulepreload" href="recurrence-series-v354.js" />
-  <link rel="modulepreload" href="import-links-core.js?v=813" />
-  <link rel="modulepreload" href="project-core.js?v=813" />
-  <link rel="modulepreload" href="audit-log.js?v=813" />
-  <link rel="modulepreload" href="trash-core.js?v=813" />
-  <link rel="modulepreload" href="trash-store.js?v=813" />
+  <link rel="modulepreload" href="import-links-core.js?v=814" />
+  <link rel="modulepreload" href="project-core.js?v=814" />
+  <link rel="modulepreload" href="audit-log.js?v=814" />
+  <link rel="modulepreload" href="trash-core.js?v=814" />
+  <link rel="modulepreload" href="trash-store.js?v=814" />
   <link rel="modulepreload" href="workspace-write-v538.js" />
-  <link rel="modulepreload" href="reminder-center.js?v=813" />
-  <link rel="modulepreload" href="japanese-holidays.js?v=813" />
-  <link rel="modulepreload" href="workspace-projects.js?v=813" />
-  <link rel="modulepreload" href="workspace-intake.js?v=813" />
-  <link rel="modulepreload" href="personal-sticky-store-v659.js?v=813" />
-  <link rel="modulepreload" href="personal-sticky-core-v659.js?v=813" />
+  <link rel="modulepreload" href="reminder-center.js?v=814" />
+  <link rel="modulepreload" href="japanese-holidays.js?v=814" />
+  <link rel="modulepreload" href="workspace-projects.js?v=814" />
+  <link rel="modulepreload" href="workspace-intake.js?v=814" />
+  <link rel="modulepreload" href="personal-sticky-store-v659.js?v=814" />
+  <link rel="modulepreload" href="personal-sticky-core-v659.js?v=814" />
   <link rel="modulepreload" href="note-text-format-v671.js" />
-  <script type="module" src="app.js?v=813"></script>
+  <script type="module" src="app.js?v=814"></script>
 </body>
 </html>

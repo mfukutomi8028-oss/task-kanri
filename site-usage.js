@@ -10,6 +10,9 @@
     { key: 'database_bytes', label: '添付とお知らせの台帳', limit: 500 * MB, note: 'ファイルの一覧、端末の登録など（Supabase）' },
     { key: 'file_bytes', label: '添付ファイル', limit: 800 * MB, note: 'メッセージ、タスク、文書に付けたファイル（Supabase）' }
   ]);
+  // Firebaseの3つは、サーバーから読むのにGoogle側の支払いの登録が要る。登録するまでは、Firebaseの画面で見てもらう。
+  const CONSOLE = 'https://console.firebase.google.com/project/task-kanri-2ad16/overview';
+  const byHand = item => item.key.startsWith('firebase_');
   const STATES = Object.freeze({ active: '利用中', trial: 'お試し中', closing: '解約の手続き中', paused: '停止中' });
   const known = value => value !== null && value !== undefined && Number.isFinite(Number(value));
   const size = value => value >= GB ? `${(value / GB).toFixed(2)}GB` : value >= MB ? `${(value / MB).toFixed(1)}MB` : `${Math.ceil(value / 1000)}KB`;
@@ -23,7 +26,7 @@
     if (!latest) return '<section class="panel"><p class="note">まだ記録がありません。毎日23時50分に測ります。</p></section>';
     const row = item => {
       const value = latest[item.key], rate = percent(item, value), tone = rate >= FULL ? 'stop' : rate >= WARN ? 'warn' : '';
-      return `<div class="meter"><div class="meter-head"><strong>${item.label}</strong><span>${text(item, value)}${rate === null ? '' : `／${item.count ? item.limit : size(item.limit)}（${rate}%）`}</span></div>${rate === null ? '' : `<div class="meter-bar ${tone}" role="img" aria-label="${rate}%"><i style="width:${Math.min(100, Math.max(rate, 1))}%"></i></div>`}<p class="note">${item.note}</p></div>`;
+      return `<div class="meter"><div class="meter-head"><strong>${item.label}</strong><span>${text(item, value)}${rate === null ? '' : `／${item.count ? item.limit : size(item.limit)}（${rate}%）`}</span></div>${rate === null ? '' : `<div class="meter-bar ${tone}" role="img" aria-label="${rate}%"><i style="width:${Math.min(100, Math.max(rate, 1))}%"></i></div>`}<p class="note">${item.note}${rate === null && byHand(item) ? `。Googleに支払い方法を登録するまでは、ここに出せません。<a href="${CONSOLE}" target="_blank" rel="noopener">Firebaseの画面で見る</a>` : ''}</p></div>`;
     };
     return `<section class="panel"><h2>${date(latest.day)}の値</h2>${LIMITS.map(row).join('')}</section>
 <section class="panel"><h2>日ごとの記録</h2><div class="scroll" tabindex="0" role="region" aria-label="日ごとの記録の表"><table><thead><tr><th scope="col">日付</th>${LIMITS.map(item => `<th scope="col">${item.label}</th>`).join('')}</tr></thead><tbody>${days.map(day => `<tr><td class="number">${date(day.day)}</td>${LIMITS.map(item => `<td class="number">${known(day[item.key]) ? text(item, day[item.key]) : '－'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
