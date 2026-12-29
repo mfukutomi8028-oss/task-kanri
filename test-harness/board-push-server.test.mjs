@@ -89,6 +89,24 @@ test('予定は、送る直前の内容で相手を決める。消えた・動�
   assert.equal(f.pushes.length,3);
 });
 
+test('期限は、手元の時刻で夕方に翌日分、朝に当日分を1回だけ送り、件名は送らない',async()=>{
+  const f=await fixture('2026-12-28T16:55:00+09:00'),edit=f.data.roomsV2.alpha.personal.uidEdit,old=Date.parse('2026-12-20T09:00:00+09:00');
+  const task=(assignee,dueDate,more={})=>({title:'秘密の件名',assignee,dueDate,status:'未着手',createdAt:old,...more});
+  f.data.roomsV2.alpha.shared.tasks={a:task('合成編集','2026-12-29'),b:task('合成編集','2026-12-28'),c:task('合成閲覧','2026-12-29',{status:'完了'}),d:task('合成閲覧','2026-12-29',{createdAt:Date.parse('2026-12-28T17:01:00+09:00')})};
+  await f.join('edit',f.phones.edit);await f.join('viewer',f.phones.view);
+  const until=async time=>{const end=Date.parse(time);for(;f.clock.now<=end;f.clock.now+=MINUTE)await f.tick();return f.pushes.length;};
+  assert.equal(await until('2026-12-28T16:59:00+09:00'),0);
+  assert.equal(await until('2026-12-28T18:00:00+09:00'),1);
+  assert.deepEqual(f.pushes[0],{to:'edit',ttl:21600,message:{kind:'due',board:'alpha',item:'2026-12-29',tag:'due:evening:2026-12-28'}});
+  assert.equal(await until('2026-12-29T08:29:00+09:00'),1);
+  assert.equal(await until('2026-12-29T09:00:00+09:00'),3,'夕方の後に作ったタスクは、翌朝に知らせる');
+  assert.deepEqual(f.pushes.slice(1).map(push=>[push.to,push.message.tag]).sort(),[['edit','due:morning:2026-12-29'],['view','due:morning:2026-12-29']]);
+  edit.noticeSettings={kinds:{due:{on:false}}};f.data.roomsV2.alpha.shared.tasks.a.dueDate='2026-12-30';
+  assert.equal(await until('2026-12-29T18:00:00+09:00'),3,'受け取らない設定');
+  edit.noticeSettings={due:{evening:'20:00',morning:'08:30'}};
+  assert.equal(await until('2026-12-29T19:59:00+09:00'),3);assert.equal(await until('2026-12-29T20:10:00+09:00'),4,'本人が選んだ時刻');
+});
+
 test('受け取らない種類と、止める時間には送らない',async()=>{
   const f=await fixture('2026-12-28T23:00:00+09:00');await f.join('edit',f.phones.edit);
   const personal=f.data.roomsV2.alpha.personal.uidEdit,tell=async id=>{f.inbox('uidEdit',id,{});await f.call('admin','event',{uid:'uidEdit',eventId:id});return f.pushes.length;};

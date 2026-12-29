@@ -20,7 +20,6 @@ async function open(page, { width = 1440, height = 900, clock } = {}) {
     if (localStorage.getItem('systemTaskUser')) return;
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
-    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   await load(page);
   return page.locator('#modernOriginRoot');
@@ -204,13 +203,10 @@ test('設定で通知の状態が分かり、試せる', async ({ page }) => {
   expect(await page.evaluate(() => window.__notifications.at(-1))).toMatchObject({ title: 'お知らせのテスト', requireInteraction: true });
 });
 
-test('予備の画面では、開いているダイアログの上でもお知らせを操作できる', async ({ page }) => {
+test('開いているダイアログの上でもお知らせを操作できる', async ({ page }) => {
   await open(page);
-  await page.evaluate(() => localStorage.setItem('workBoardFallbackDisplay', 'classic'));
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30000 });
   const id = await addTask(page, { title: '回答待ちの案件' });
-  await page.evaluate(() => document.getElementById('scheduleDialog').showModal());
+  await page.evaluate(() => { const dialog = document.createElement('dialog'); dialog.textContent = '別の画面'; document.body.append(dialog); dialog.showModal(); });
   await page.evaluate(id => window.WorkBoardWorkflowV152.writeReminder(id, { at: Date.now() - 1000, note: '' }), id);
   await notices(page).getByRole('button', { name: /5分後に再通知/ }).click();
   await expect(notices(page)).toBeHidden();

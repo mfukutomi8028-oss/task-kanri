@@ -14,11 +14,10 @@ test('Modern origin renders real app data and can switch back to Classic', async
   });
   await page.goto('/?room=origin-v372-browser-room',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
-  await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern');
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   await expect(page.locator('html')).toHaveAttribute('data-modern-origin-ready','true');
   await expect(page.locator('#modernOriginRoot')).toBeVisible();
-  await expect(page.locator('.app-shell')).toHaveCSS('display','none');
+  await expect(page.locator('.app-shell')).toHaveCount(0);
   const rootVersion=await page.locator('#modernOriginRoot').getAttribute('data-release-version');
   const manifestVersion=await page.evaluate(()=>String(window.WORK_BOARD_RELEASE_VERSION));
   expect(rootVersion).toBe(manifestVersion);
@@ -29,47 +28,10 @@ test('Modern origin renders real app data and can switch back to Classic', async
   await expect(root.locator('#workspace')).toContainText('タスク');
   await root.locator('#desktopNav [data-route="todos"]').click();
   await expect(root.locator('#workspace')).toContainText('ToDo');
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
-  await expect(page.locator('html')).toHaveAttribute('data-wb-display','classic');
-  await expect(root).toBeHidden();
-  await expect(page.locator('.app-shell')).toBeVisible();
   expect(messagingErrors).toEqual([]);
 });
 
-test('Origin messaging entry closes when switching displays and reopens only on request', async ({page}) => {
-  test.setTimeout(90000);
-  await page.setViewportSize({width:1366,height:900});
-  await page.route('**/*', route => new URL(route.request().url()).origin === 'http://127.0.0.1:4173'
-    ? route.continue() : route.abort('blockedbyclient'));
-  const errors=[];
-  page.on('pageerror',error=>{if(error.message.includes('originMessagingEntry'))errors.push(error.message);});
-  await page.addInitScript(()=>{
-    Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null;},set(){}});
-    Object.defineProperty(window,'WORK_BOARD_MESSAGING',{configurable:true,get(){return Object.freeze({enabled:true,endpoint:'https://abcdefghijklmnopqrst.supabase.co/functions/v1/workboard-messaging',attachmentsEnabled:true});},set(){}});
-    localStorage.setItem('systemTaskUser','OriginMessagingDisplayTester');
-    localStorage.setItem('systemTaskRoomId','origin-messaging-display-test');
-  });
-  await page.goto('/?room=origin-messaging-display-test',{waitUntil:'domcontentloaded'});
-  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
-  const root=page.locator('#modernOriginRoot'),trigger=root.locator('.origin-message-trigger'),dialog=root.locator('dialog.origin-message-host');
-  await expect(trigger).toBeVisible();
-  await trigger.click();
-  await expect(dialog).toHaveAttribute('open','');
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
-  await expect(page.locator('html')).toHaveAttribute('data-wb-display','classic');
-  await expect(dialog).not.toHaveAttribute('open','');
-  await expect(trigger).toHaveAttribute('hidden','');
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('modern'));
-  await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern');
-  await expect(trigger).not.toHaveAttribute('hidden','');
-  await expect(dialog).not.toHaveAttribute('open','');
-  await expect(trigger).toBeVisible();
-  expect(errors).toEqual([]);
-});
-
-
-test('Origin ToDo changes appear in Classic with the same data source', async ({page}) => {
+test('Origin ToDo changes reach the canonical snapshot', async ({page}) => {
   test.setTimeout(90000);
   await page.setViewportSize({width:1366,height:900});
   await page.route('**/*',route=>new URL(route.request().url()).origin==='http://127.0.0.1:4173'
@@ -81,16 +43,14 @@ test('Origin ToDo changes appear in Classic with the same data source', async ({
   });
   await page.goto('/?room=origin-v374-to-do-room',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const host=page.locator('#modernOriginRoot');
   await expect(host).toBeVisible();
   await host.locator('#desktopNav [data-route="todos"]').click();
   await host.locator('[data-form="quick-todo"] input[name="title"]').fill('共通データ接続の確認');
   await host.locator('[data-form="quick-todo"] button[type="submit"]').click();
   await expect(host.locator('#workspace')).toContainText('共通データ接続の確認');
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
-  await page.locator('.nav-item[data-layout="todos"]').evaluate(el=>el.click());
-  await expect(page.locator('#todoView')).toContainText('共通データ接続の確認');
+  await expect.poll(()=>page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().todos.some(todo=>todo.text==='共通データ接続の確認'))).toBe(true);
 });
 test('Origin schedule creates and edits in the Modern drawer, using the canonical snapshot',async ({page})=>{
   test.setTimeout(90000);
@@ -104,7 +64,7 @@ test('Origin schedule creates and edits in the Modern drawer, using the canonica
   });
   await page.goto('/?room=origin-schedule-v383-bridge-room',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');
   await expect(root).toBeVisible();
   await root.locator('#desktopNav [data-route="calendar"]').click();
@@ -130,8 +90,6 @@ test('Origin schedule creates and edits in the Modern drawer, using the canonica
     window.WorkBoardPaletteBridge.readSnapshot().schedules.some(item=>item.title==='Modern予定を更新しました')
   )).toBe(true);
   await expect(page.locator('#scheduleDialog')).toBeHidden();
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
-  await expect(page.locator('.app-shell')).toBeVisible();
 });
 
 test('Origin mobile schedule shows validation and retains a rejected draft',async ({page})=>{
@@ -146,7 +104,7 @@ test('Origin mobile schedule shows validation and retains a rejected draft',asyn
   });
   await page.goto('/?room=origin-schedule-v383-mobile-room',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');
   await root.locator('#mobileNav [data-route="calendar"]').click();
   await root.locator('.agenda-day-head button[data-kind="events"]').first().click();
@@ -183,7 +141,7 @@ test('Origin desktop task statuses fit on one line at standard work width',async
  });
  await page.goto('/?room=origin-status-v391-test-room',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const host=page.locator('#modernOriginRoot');
  await expect(host).toBeVisible();
  await host.locator('#desktopNav [data-route="tasks"]').click();
@@ -206,7 +164,7 @@ test('Origin shows a canonical schedule validation error inside the drawer witho
  });
  await page.goto('/?room=origin-schedule-inline-error-room',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const host=page.locator('#modernOriginRoot');
  await host.locator('#mobileNav [data-route="calendar"]').click();
  await host.locator('.agenda-day-head button[data-kind="events"]').first().click();
@@ -235,7 +193,7 @@ async function launchOriginV415(page,room,width=1366){
  },room);
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  return page.locator('#modernOriginRoot');
 }
 
@@ -3621,7 +3579,7 @@ test('Origin inbox uses the selected user and canonical read-all without leaking
  await dialog.locator('[data-action="origin-inbox-close"]').click();
  await expect(host.locator('#originInboxBadge')).toBeHidden();
  await reopenAs(page,'森井');
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  await expect(host.locator('#originInboxBadge')).toHaveText('1');
  await host.locator('#originInboxButton').click();
  await expect(dialog.locator('#originInboxList')).toContainText('森井宛通知');

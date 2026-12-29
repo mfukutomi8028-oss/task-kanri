@@ -70,24 +70,13 @@ test('Ver.246 product: archive and duplicate metadata writers use expected-base 
   assert.doesNotMatch(v152, /rooms\/\$\{ROOM_ID\}\/tasks(?:\/|`)/);
 });
 
-test('Ver.246 product: archive restore passes the rendered archive record as the expected base', () => {
-  const ui = read('archive-ui-v182.js');
-
-  assert.match(ui, /W\.archiveTask\(id,'manual'\)/);
-  assert.match(ui, /expected=entries\.find\(x=>x\.id===id\)\?\.info\|\|null/);
-  assert.match(ui, /W\.unarchiveTask\(id,expected\)/);
-  assert.doesNotMatch(ui, /workflowV152\/archives/);
-  assert.doesNotMatch(ui, /\br\.set\(/);
-  assert.doesNotMatch(ui, /\br\.remove\(/);
-});
-
-test('Ver.246 and 544 product: atomic merge owns the root transaction while Classic keeps confirmation and cleanup', () => {
+test('Ver.246 and 544 product: atomic merge owns the root transaction while the caller keeps confirmation and cleanup', () => {
   const ui = read('duplicate-merge-v182.js');
   const atomic = read('workspace-duplicate-atomic-v544.js');
-  const writer = ui.match(/async function mergeDuplicate\([\s\S]*?\n  \}\n  function patchDetail/)?.[0] || '';
+  const writer = ui.match(/async function mergeDuplicate\([\s\S]*?\n  \}\n  window\.WorkBoardDuplicateV182/)?.[0] || '';
   const core = atomic.match(/async function commit\([\s\S]*?\n    \}\n    return Object\.freeze/)?.[0] || '';
 
-  assert.ok(writer, 'Classic mergeDuplicate must remain inspectable');
+  assert.ok(writer, 'mergeDuplicate must remain inspectable');
   assert.ok(core, 'canonical atomic commit must remain inspectable');
   assert.match(ui, /window\.WorkBoardDuplicateAtomicV544\.create\(\{roomId:W\.ROOM_ID\}\)/);
   assert.match(writer, /expectedSourceRevision/);
@@ -120,17 +109,4 @@ test('Ver.246 and 544 product: atomic merge owns the root transaction while Clas
   assert.match(postCommit, /await writeRelations\(source, \[\]\)/);
   assert.match(postCommit, /await writeReminder\(source, null\)/);
   assert.match(postCommit, /result\?\.localOnly !== true/);
-});
-
-test('Ver.246 product: responsibility inventory keeps the hardened boundary after later releases', () => {
-  const inventory = JSON.parse(read('patch-responsibilities.json'));
-  assert.ok(Number(inventory.baselineRelease || 0) >= 246);
-  const group = inventory.groups.find(item => item.id === 'workflow-and-detail');
-  assert.ok(group);
-  const consolidationVersion = Number(String(group.consolidation || '').match(/^consolidated-v(\d+)$/)?.[1] || 0);
-  assert.ok(consolidationVersion >= 246);
-  assert.match(group.reason, /Ver\.246製品/);
-  assert.match(group.reason, /expected-base transaction/);
-  assert.match(group.reason, /room root transaction/);
-  assert.match(group.reason, /remote winner/);
 });

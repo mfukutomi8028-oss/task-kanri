@@ -20,14 +20,14 @@
   }
 
   // read() は今の場所、go(place) はその場所を開いて、開けたら true を返す。
-  function create({ mount, read, go, isActive, unknown }) {
+  function create({ mount, read, go, unknown }) {
     const { history, location } = root;
     let entry = history.state?.board || null, queued = false, moving = false;
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
     function write(how, value, url) { entry = value; history[how]({ ...history.state, board: value }, '', url); }
     function record() {
-      if (moving || !isActive()) return;
+      if (moving) return;
       const current = history.state?.board ? entry && { ...entry, ...history.state.board } : null, place = read(), result = step(current, place);
       if (!result) return;
       // 絞り込みの条件はタスク画面のURLだけに付くため、ほかの画面へ条件を持ち越さない。
@@ -41,7 +41,6 @@
       queueMicrotask(() => { queued = false; record(); });
     }
     root.addEventListener('popstate', event => {
-      if (!isActive()) return;
       const from = entry, target = event.state?.board;
       if (!target) { entry = null; unknown(); record(); return; }
       entry = target;

@@ -8,7 +8,6 @@ async function open(page, { width = 1366, height = 900, seed = true } = {}) {
     localStorage.setItem('systemTaskRoomId', 'test-projects');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-projects', JSON.stringify(['田中', '佐藤']));
-    localStorage.setItem('workBoardFallbackDisplay', 'modern');
   });
   await page.goto('/?room=test-projects');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');

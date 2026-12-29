@@ -12,7 +12,7 @@ async function boot(page,width=390,mode='local-only'){
    window.__readerRemote=structuredClone(record);window.__readerConfig=null;window.__readerTransactions=0;window.__readerFail=false;
    Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return window.__readerConfig},set(){}});
    let wrapped;const listeners=[];window.__readerMode=mode;
-   Object.defineProperty(window,'WorkBoardPaletteBridge',{configurable:true,get(){return wrapped},set(value){wrapped={...value,readSnapshot:()=>({...value.readSnapshot(),connectionMode:window.__readerMode}),subscribe(listener){listeners.push(listener);return value.subscribe(s=>listener({...s,connectionMode:window.__readerMode}));}};}});
+   Object.defineProperty(window,'WorkBoardPaletteBridge',{configurable:true,get(){return wrapped},set(value){wrapped={...value,isOnline:()=>window.__readerMode==='remote-online',readSnapshot:()=>({...value.readSnapshot(),connectionMode:window.__readerMode}),subscribe(listener){listeners.push(listener);return value.subscribe(s=>listener({...s,connectionMode:window.__readerMode}));}};}});
    window.__readerSetMode=next=>{window.__readerMode=next;for(const fn of listeners)fn(wrapped.readSnapshot());};
  },{room:ROOM,task:TASK,parent:PARENT,mode});
  await page.route('**/*',async route=>{
@@ -21,7 +21,7 @@ async function boot(page,width=390,mode='local-only'){
    return route.abort();
  });
  await page.goto('/?room='+ROOM);await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await root.locator(width>770?'#desktopNav [data-route="tasks"]':'#mobileNav [data-route="tasks"]').click();
  await root.locator('.item-name',{hasText:'Origin 詳細の読みやすさ'}).click();
@@ -56,7 +56,7 @@ test('Origin enables real reaction writes after remote reconnect and keeps the c
  const reaction=root.locator('[data-action="comment-reaction"][data-value="reader-comment"][data-emoji="👍"]');
  await expect(reaction).toBeDisabled();await field.fill('未送信の文章');
  await field.evaluate(el=>{window.__readerInput=el});
- await page.evaluate(()=>{window.__WB_SESSION_STUB__=window.__readerDatabase;window.__readerConfig={apiKey:'test',databaseURL:'https://example.invalid',projectId:'test-reader'};document.getElementById('connectionPill').textContent='共同編集ON';window.__readerSetMode('remote-online');});
+ await page.evaluate(()=>{window.__WB_SESSION_STUB__=window.__readerDatabase;window.__readerConfig={apiKey:'test',databaseURL:'https://example.invalid',projectId:'test-reader'};window.__readerSetMode('remote-online');});
  await expect(reaction).toBeEnabled();expect(await field.evaluate(el=>el===window.__readerInput)).toBe(true);await expect(field).toHaveText('未送信の文章');
  await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','true');await expect(reaction).toBeFocused();await expect(field).toHaveText('未送信の文章');
  expect(await page.evaluate(()=>window.__readerRemote.comments[0].reactions['👍'])).toEqual(['福冨']);
@@ -64,7 +64,7 @@ test('Origin enables real reaction writes after remote reconnect and keeps the c
 });
 test('Origin reaction failure leaves the draft and count intact and permits a successful retry',async({page})=>{
  const root=await boot(page),field=root.locator('#originCommentText');await field.fill('失敗しても残す文章');
- await page.evaluate(()=>{window.__WB_SESSION_STUB__=window.__readerDatabase;window.__readerConfig={apiKey:'test',databaseURL:'https://example.invalid',projectId:'test-reader'};document.getElementById('connectionPill').textContent='共同編集ON';window.__readerSetMode('remote-online');window.__readerFail=true;});
+ await page.evaluate(()=>{window.__WB_SESSION_STUB__=window.__readerDatabase;window.__readerConfig={apiKey:'test',databaseURL:'https://example.invalid',projectId:'test-reader'};window.__readerSetMode('remote-online');window.__readerFail=true;});
  const reaction=root.locator('[data-action="comment-reaction"][data-value="reader-comment"][data-emoji="👍"]');await reaction.click();await expect(root.locator('#originToast')).toBeVisible();await expect(reaction).toHaveAttribute('aria-pressed','false');await expect(field).toHaveText('失敗しても残す文章');expect(await page.evaluate(()=>window.__readerRemote.revision)).toBe(1);
  await reaction.click();await expect(reaction).toHaveAttribute('aria-pressed','true');expect(await page.evaluate(()=>window.__readerRemote.revision)).toBe(2);await expect(field).toHaveText('失敗しても残す文章');
 });

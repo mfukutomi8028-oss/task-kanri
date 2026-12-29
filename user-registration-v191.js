@@ -1,13 +1,7 @@
-// Ver.155 user registration hotfix: prevent duplicate meta saves and persist once.
+// 担当者の登録。重複した保存を防ぎ、共同データへ1回だけ書く。
 (function installUserAddFixV155(){
   const W=window.WorkBoardWorkflowV152||window.WorkBoardWorkflowV150;
-  const form=document.getElementById('userManageForm');
-  if(!form||form.dataset.userAddFixV155==='true')return;
-  form.dataset.userAddFixV155='true';
-
-  let pending=false;
   const normalize=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
-  const sanitize=v=>String(v||'').normalize('NFKC').replace(/\s+/g,'').slice(0,12);
   const roomId=()=>String(W?.ROOM_ID||new URLSearchParams(location.search).get('room')||localStorage.getItem('systemTaskRoomId')||'default').replace(/[.#$/\[\]]/g,'-').slice(0,60);
   const usersKey=()=>`system-task-users:${roomId()}`;
   const colorsKey=()=>`system-task-user-colors:${roomId()}`;
@@ -15,36 +9,6 @@
   const readUsers=()=>{const users=readJson(usersKey(),[]);return Array.isArray(users)?users.map(x=>String(x||'')).filter(Boolean):[]};
   const readColors=()=>{const colors=readJson(colorsKey(),{});return colors&&typeof colors==='object'&&!Array.isArray(colors)?colors:{}};
   const hasUser=(users,name)=>users.some(user=>normalize(user)===normalize(name));
-  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-
-  function notify(message,error=false){
-    const toast=document.getElementById('toast');
-    if(!toast){W?.notify?.(message,error);return}
-    const dialogs=[...document.querySelectorAll('dialog[open]')],top=dialogs[dialogs.length-1];
-    if(top){top.appendChild(toast);toast.classList.add('in-dialog')}else{document.body.appendChild(toast);toast.classList.remove('in-dialog')}
-    toast.textContent=message;toast.style.background=error?'#b91c2b':'#132b40';toast.hidden=false;
-    clearTimeout(notify._timer);notify._timer=setTimeout(()=>toast.hidden=true,3200);
-  }
-
-  function setBusy(value){
-    pending=value;
-    const button=form.querySelector('button[type="submit"],input[type="submit"]');
-    if(!button)return;
-    if(value){button.dataset.userAddLabelV155=button.value||button.textContent||'';button.disabled=true;if(button.tagName==='INPUT')button.value='保存中…';else button.textContent='保存中…'}
-    else{button.disabled=false;const label=button.dataset.userAddLabelV155;if(label!==undefined){if(button.tagName==='INPUT')button.value=label;else button.textContent=label;delete button.dataset.userAddLabelV155}}
-  }
-
-  async function waitForAppSync(name,timeout=2200){
-    const started=Date.now();
-    while(Date.now()-started<timeout){if(hasUser(readUsers(),name))return true;await pause(80)}
-    return false;
-  }
-
-  function refreshManager(){
-    const dialog=document.getElementById('userManageDialog'),manage=document.getElementById('manageUsers');
-    if(dialog?.open&&typeof dialog.close==='function')dialog.close();
-    requestAnimationFrame(()=>manage?.click());
-  }
 
   async function addLocalOnly(name,color){
     const users=readUsers();if(hasUser(users,name))return{ok:false,duplicate:true};
@@ -81,24 +45,4 @@
   // メンバー承認の画面も、同じ保存処理で担当者を追加する。
   window.WorkBoardUserRegistration=Object.freeze({add:addRemote});
 
-  form.addEventListener('submit',async event=>{
-    event.preventDefault();event.stopImmediatePropagation();event.stopPropagation();
-    if(pending)return;
-    const nameInput=document.getElementById('newUserName'),colorInput=document.getElementById('newUserColor');
-    const name=sanitize(nameInput?.value),color=String(colorInput?.value||'#7c5cff');
-    if(!name)return notify('ユーザー名を入力してください',true);
-    if(hasUser(readUsers(),name))return notify('同じユーザーが既にあります',true);
-    setBusy(true);
-    try{
-      const result=await addRemote(name,color);
-      if(result?.duplicate)return notify('同じユーザーが既にあります',true);
-      if(!result?.ok)throw new Error('ユーザーを追加できませんでした。');
-      if(nameInput)nameInput.value='';
-      if(result.localOnly){notify('ユーザーを追加しました。表示を更新します。');setTimeout(()=>location.reload(),350);return}
-      const synced=await waitForAppSync(name);
-      notify('ユーザーを追加しました。');
-      if(synced)refreshManager();else setTimeout(()=>location.reload(),350);
-    }catch(error){console.warn('Ver.155 user add failed',error);notify(String(error?.message||'ユーザーを追加できませんでした。'),true)}
-    finally{setBusy(false)}
-  },true);
 })();

@@ -14,7 +14,6 @@ export function createWorkspaceWriteCoordinator({
   operationKey,
   inFlightOperations,
   getConnectionMode,
-  setOperationBusy,
   logFailure,
   onNetworkFailure,
   onSettled
@@ -22,7 +21,6 @@ export function createWorkspaceWriteCoordinator({
   if (typeof operationKey !== 'function'
       || !(inFlightOperations instanceof Map)
       || typeof getConnectionMode !== 'function'
-      || typeof setOperationBusy !== 'function'
       || typeof logFailure !== 'function'
       || typeof onNetworkFailure !== 'function'
       || typeof onSettled !== 'function') {
@@ -43,8 +41,8 @@ export function createWorkspaceWriteCoordinator({
     // runTransaction, commit barriers, history, and room persistence.
     const operation = (async () => {
       try {
-        // Reserve the operation lock and mark its control busy before invoking
-        // even a synchronously throwing writer. Otherwise its finally runs
+        // Reserve the operation lock before invoking even a synchronously
+        // throwing writer. Otherwise its finally runs
         // before inFlightOperations.set() and leaves a permanent stale lock.
         await Promise.resolve();
         const result = await writer(key);
@@ -58,13 +56,11 @@ export function createWorkspaceWriteCoordinator({
         return { ok: false, mode: getConnectionMode(), operationId: key, error: message, affectedPaths: [] };
       } finally {
         inFlightOperations.delete(key);
-        setOperationBusy(key, false);
         onSettled(kind);
       }
     })();
 
     inFlightOperations.set(key, operation);
-    setOperationBusy(key, true);
     return operation;
   }
 

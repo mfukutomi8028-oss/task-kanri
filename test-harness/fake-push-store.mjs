@@ -30,7 +30,7 @@ export function createFakePushStore({clock=Date.now}={}){
       if(removing)for(const row of found)devices.splice(devices.indexOf(row),1);
       return removing?null:found;
     };
-    const chain={select:()=>chain,delete(){removing=true;return chain;},eq(field,value){filters.push([field,value]);return chain;},maybeSingle:async()=>done(run()),
+    const chain={select:()=>chain,order:()=>chain,delete(){removing=true;return chain;},eq(field,value){filters.push([field,value]);return chain;},maybeSingle:async()=>done(run()),
       upsert:async row=>{state.keyWrites++;state.keys??=structuredClone(row);return done(null);},then:(resolve,reject)=>Promise.resolve(done(run())).then(resolve,reject)};
     return chain;
   }

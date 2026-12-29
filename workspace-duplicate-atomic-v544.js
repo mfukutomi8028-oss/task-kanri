@@ -1,5 +1,5 @@
 // Ver.544: canonical duplicate merge of two tasks + workflow metadata in ONE room transaction.
-// Presentation, confirmation, subscriptions, local cache, and post-commit relation/reminder cleanup remain in Classic.
+// Presentation, confirmation, subscriptions, local cache, and post-commit relation/reminder cleanup remain in duplicate-merge-v182.js.
 // Preserve the preexisting read revisions and the cold Firebase null probe. No second task owner.
 (function installDuplicateAtomicV544(root) {
   'use strict';

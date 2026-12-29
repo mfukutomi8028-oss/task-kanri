@@ -13,7 +13,7 @@ async function launch(page,baseURL,room,width=1366){
  },room);
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await root.locator((width<770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
  return root;
