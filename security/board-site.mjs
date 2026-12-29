@@ -1,7 +1,8 @@
 // 管理者ボードのサーバー側。無料枠の残りと月末の人数を1日1回測り、解約した企業の中身を消す。
 // 使えるのは全体の管理者（siteAdmins）だけ。企業の中のタスクや会話は、ここからも返さない。
 // 例外は releaseMember で、企業の管理者が、スマートフォンをなくしたメンバーの2段階認証を外すときに使う。
-import {board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
+import '../company-core.js';
+import {answerTick,board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
 const DAY=86400000,HOUR=3600000,JST=9*HOUR;
 export const KEEP_DAYS=30,COOL_HOURS=24,MEASURE_GAP=6*HOUR,SHOWN_DAYS=31;
 export const dayOf=now=>new Date(now+JST).toISOString().slice(0,10);
@@ -17,8 +18,8 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,report}={}){
+  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
   async function guard(value,work,allowed=isSiteAdmin){
     if(!token(value))return fail('invalid');
@@ -44,6 +45,36 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
       if(!record(origin)||(origin.company||origin.from)!==company)return false;
     }
     return true;
+  }
+  // 期間が終わった部署の権限を外し、予約した異動を入れ替える。前の日の夜に動くので、1時間先の日付で当日の分を選ぶ。
+  // 企業の管理者の権限は変えない。1つの企業でうまくいかなくても、ほかの企業は続ける。
+  async function movePeople(now){
+    const core=globalThis.WorkBoardCompanyCore,day=dayOf(now+HOUR),places=new Map();
+    for(const id of await listBoards())if(/^[dp]-/.test(id)&&board(id)){
+      const origin=await read(`roomsV2/${id}/access/origin`),company=record(origin)&&(origin.company||origin.from);
+      if(company)places.set(company,[...places.get(company)||[],{id,from:origin.from,members:await read(`roomsV2/${id}/access/members`)||{}}]);
+    }
+    for(const [company,all] of places)try{
+      const at=`roomsV2/${company}/access`,[members,moves,directory]=await Promise.all(['members','moves','departments'].map(child=>read(`${at}/${child}`))),changes={},logs=[];
+      const log=(action,uid,name,target,detail)=>logs.push({at:now,uid,name,action,target:String(target).slice(0,120),detail:String(detail).slice(0,80)});
+      for(const place of all)for(const [uid,item] of Object.entries(place.members))if(item?.until<=now){
+        Object.assign(changes,core.assign([],place.id,uid,null));
+        if(place.id.startsWith('d-'))log('member.expire',uid,item.name,item.name,directory?.[place.id]?.name||'部署');
+      }
+      for(const [id,move] of Object.entries(moves||{}).sort(([,a],[,b])=>String(a?.date).localeCompare(String(b?.date))))if(move?.date<=day){
+        const person=members?.[move.uid];changes[`${at}/moves/${id}`]=null;
+        if(!isBoardMember(person)||person.role==='admin')continue;
+        for(const [department,role] of Object.entries(move.roles||{})){
+          const place=all.find(item=>item.id===department);
+          if(!place||!directory?.[department]||directory[department].archivedAt)continue;
+          Object.assign(changes,core.assign(all,department,move.uid,role==='none'?null:{role,name:person.name}));
+          const names=Object.values(await read(`roomsV2/${department}/shared/meta/users`)||{});
+          if(role!=='none'&&!names.includes(person.name))changes[`roomsV2/${department}/shared/meta/users`]=[...names,person.name];
+          log('member.move',move.byUid,move.by,person.name,`${directory[department].name}：${role==='none'?'なし':{admin:'管理者',editor:'編集者',contributor:'登録のみ',viewer:'閲覧者'}[role]}`);
+        }
+      }
+      if(Object.keys(changes).length)await changePeople(company,changes,logs);
+    }catch(_){/* 次に動いたときにやり直す。 */}
   }
   // 1日1回の測定。同じ日の値は上書きするので、月の最後の値が月末の人数として残る。
   async function takeRecords(now){
@@ -108,7 +139,11 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     },
     async tick(){
       const now=clock(),last=await lastMeasured();
-      if(!(last+MEASURE_GAP>now)){await allowSecondFactor();await takeRecords(now);}
+      if(last+MEASURE_GAP>now)return {status:'ok'};
+      // 1つがうまくいかなくても、残りは進める。止まった所は記録に残し、次の日にやり直す。
+      for(const [step,work] of Object.entries({movePeople,allowSecondFactor,takeRecords})){
+        try{await work(now);}catch(error){report(step,error);}
+      }
       return {status:'ok'};
     }
   });
@@ -120,10 +155,8 @@ export function createBoardSiteHandler({allowedOrigins,service}={}){
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});
   return async function handle(request){
     // 1日1回の呼び出しは画面からではない。測って残すだけで何も返さず、続けて呼ばれても測り直さない。
-    if(request.method==='POST'&&!request.headers.has('Origin')){
-      try{if((await request.text()).trim()==='{"action":"tick"}')await service.tick();}catch(_){/* 次の日にやり直す。 */}
-      return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
-    }
+    const ticked=await answerTick(request,service.tick);
+    if(ticked)return ticked;
     const {response,bearer,json,reply}=gate(request);
     if(response)return response;
     try{

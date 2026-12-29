@@ -45,11 +45,11 @@
         try {
           const origin = await read(access(id, 'origin'));
           if (origin?.company !== home) return null;
-          const [item, mine] = await Promise.all([summary(id), read(access(id, `members/${session.uid}/role`))]);
-          return { ...item, name: directory?.[id]?.name || item.name || '部署', role: mine, archived: Boolean(directory?.[id]?.archivedAt) };
+          const [item, mine, parent] = await Promise.all([summary(id), read(access(id, `members/${session.uid}/role`)), tried(read(access(home, `departments/${id}/parent`)))]);
+          return { ...item, parent: parent || '', name: directory?.[id]?.name || item.name || '部署', role: mine, archived: Boolean(directory?.[id]?.archivedAt) };
         } catch (error) { console.warn('部署を読めませんでした', error); return null; }
       }));
-      departments = found.filter(Boolean).sort(byName);
+      departments = core.tree(found.filter(Boolean).sort(byName));
       state = 'ready'; loadedAt = Date.now();
     } catch (error) { console.warn('部署の一覧を読めませんでした', error); state = 'error'; }
     emit();
@@ -176,6 +176,7 @@
     }));
     return found.filter(Boolean);
   }
+  const membersOf = async id => Object.keys(clean(await read(access(id, 'members'))));
   const follow = async (uid, member, was) => core.follow(await places(), uid, member, was);
 
   // 部署の場所を用意する。まだ中身は無い。作った人だけが入った状態で返す。
@@ -202,7 +203,8 @@
   // 企業の管理者を、部署にもそろえる。作成の途中で通信が切れたときも、次に開いたときに直る。
   const adminsFor = (members, place) => Object.entries(members).filter(([uid, item]) => item.role === 'admin' && place.members[uid]?.role !== 'admin');
   const withAdmins = (id, members) => Object.assign({}, ...Object.entries(members).filter(([uid, item]) => item.role === 'admin' && uid !== session.uid).map(([uid, item]) => core.assign([], id, uid, { role: 'admin', name: item.name })));
-  async function create(name) {
+  // source は、分類や状態を写す元の場所。copies が真なら、プロジェクトのひな形・点検表・申請の書式も写す。
+  async function create(name, { source = session.companyId, copies = false } = {}) {
     if (!isCompanyAdmin()) return { ok: false, error: 'permission-denied' };
     let started = '';
     try {
@@ -210,8 +212,8 @@
       if (!made.ok) return made;
       started = made.id;
       const { id, members } = made, admins = Object.entries(members).filter(([, item]) => item.role === 'admin');
-      const meta = await read(`${base(session.companyId)}/shared/meta`);
-      await write({ [`${base(id)}/shared/meta`]: root.WorkBoardProjectPrivacyCore.firstMeta(meta, { name, users: admins.map(([, item]) => item.name) }), ...withAdmins(id, members), ...await audited('department.create', name) });
+      const meta = await read(`${base(source)}/shared/meta`);
+      await write({ [`${base(id)}/shared/meta`]: root.WorkBoardProjectPrivacyCore.firstMeta(meta, { name, users: admins.map(([, item]) => item.name) }), ...(copies ? await setup(source, id, clean(members)) : {}), ...withAdmins(id, members), ...await audited('department.create', name) });
       await load();
       return { ok: true, id };
     } catch (error) {
@@ -219,27 +221,64 @@
       return failure(error);
     }
   }
+  // ひな形にする部署から写すもの。中の記録（タスク、点検の結果、出された申請）は写さない。
+  async function setup(source, id, members) {
+    const [templates, sheets, forms] = await Promise.all(['projectTemplates', 'checks/sheets', 'approvalForms'].map(child => read(`${base(source)}/${child}`)));
+    const stamp = session.sdk.database.serverTimestamp(), author = { by: session.user, uid: session.uid, at: stamp, updatedAt: stamp }, changes = {};
+    for (const [key, item] of Object.entries(clean(templates?.index))) if (templates.body?.[key]) {
+      changes[`${base(id)}/projectTemplates/index/${key}`] = { ...item, savedAt: stamp }; changes[`${base(id)}/projectTemplates/body/${key}`] = templates.body[key];
+    }
+    for (const [key, { title, cycle, items, stopped }] of Object.entries(clean(sheets))) if (!stopped) {
+      const live = root.WorkBoardOfficeCore.itemsOf({ items }).filter(item => !item.ended).map(({ id: item, text }) => ({ id: item, text }));
+      changes[`${base(id)}/checks/sheets/${key}`] = { ...author, title, cycle, items: JSON.stringify(live), start: today() };
+    }
+    // 確認する人の名前は、書式を作った後に変わることがある。いない人が入った書式は写さない。
+    for (const [key, { title, description, fields, steps, stopped }] of Object.entries(clean(forms))) {
+      const route = Object.entries(clean(steps)).map(([n, person]) => [n, { uid: person.uid, name: members[person.uid]?.name }]);
+      if (!stopped && route.every(([, person]) => person.name)) changes[`${base(id)}/approvalForms/${key}`] = { ...author, title, ...(description ? { description } : {}), fields, steps: Object.fromEntries(route) };
+    }
+    return changes;
+  }
   // 「部署と権限」の表。企業の管理者にはすべての部署、部署の管理者には自分が管理する部署だけを返す。
   async function board() {
-    const home = session.companyId, [members, all, directory] = await Promise.all([read(access(home, 'members')), places(), isCompanyAdmin() ? read(access(home, 'departments')) : null]);
+    const home = session.companyId, [members, all, directory, moves] = await Promise.all([read(access(home, 'members')), places(), isCompanyAdmin() ? read(access(home, 'departments')) : null, isCompanyAdmin() ? read(access(home, 'moves')) : null]);
     if (isCompanyAdmin()) {
       const fixes = Object.assign({}, ...all.filter(place => place.members[session.uid]).flatMap(place => adminsFor(clean(members), place).map(([uid, item]) => core.assign([], place.id, uid, { role: 'admin', name: item.name }))));
       if (Object.keys(fixes).length) { await write(fixes); return board(); }
     }
     const names = new Map(departments.map(item => [item.id, item.name]));
     const columns = all.filter(place => place.kind === 'department' && (isCompanyAdmin() || place.members[session.uid]?.role === 'admin'))
-      .map(place => ({ ...place, name: directory?.[place.id]?.name || names.get(place.id) || '部署', archived: Boolean(directory?.[place.id]?.archivedAt) })).sort(byName);
-    return { people: Object.entries(clean(members)).map(([uid, item]) => ({ uid, name: item.name, role: item.role })).sort((a, b) => Number(b.role === 'admin') - Number(a.role === 'admin') || byName(a, b)), departments: columns };
+      .map(place => ({ ...place, name: directory?.[place.id]?.name || names.get(place.id) || '部署', parent: directory?.[place.id]?.parent || '', archived: Boolean(directory?.[place.id]?.archivedAt) })).sort(byName);
+    return { people: Object.entries(clean(members)).map(([uid, item]) => ({ uid, name: item.name, role: item.role })).sort((a, b) => Number(b.role === 'admin') - Number(a.role === 'admin') || byName(a, b)), departments: core.tree(columns), moves: Object.entries(clean(moves)).map(([id, item]) => ({ ...item, id })).sort((a, b) => a.date.localeCompare(b.date)) };
   }
-  // 部署での権限を決める。role が空なら「なし」。
-  async function setRole(department, person, role) {
+  // 部署での権限を決める。role が空なら「なし」。until は、その日の終わりまでにするときの日付。
+  async function setRole(department, person, role, until = '') {
     try {
-      const all = await places(), place = all.find(item => item.id === department.id), member = role ? { role, name: person.name } : null;
+      const all = await places(), place = all.find(item => item.id === department.id), member = role ? { role, name: person.name, ...(until ? { until: core.trialEndOf(until) } : {}) } : null;
       const users = Object.values(clean(await read(`${base(department.id)}/shared/meta/users`)));
       await write({ ...core.assign(all, department.id, person.uid, member), ...(member && !users.includes(person.name) ? { [`${base(department.id)}/shared/meta/users`]: [...users, person.name] } : {}),
-        ...await audited('department.role', person.name, `${department.name}：${label(place?.members[person.uid]?.role)}→${label(role)}`, department.id) });
+        ...await audited('department.role', person.name, `${department.name}：${label(place?.members[person.uid]?.role)}→${label(role)}${until ? `（${until}まで）` : ''}`, department.id) });
       return { ok: true };
     } catch (error) { return failure(error); }
+  }
+  // 並べ方だけの階層。parent が空なら一番上。
+  async function setParent(id, name, parent) {
+    try {
+      await write({ [access(session.companyId, `departments/${id}/parent`)]: parent || null, ...await audited('department.parent', name) });
+      await load();
+      return { ok: true };
+    } catch (error) { return failure(error); }
+  }
+  // 異動の予約。roles は、変える部署の番号と、その日からの権限（none は「なし」）。当日の0時までにサーバーが入れ替える。
+  async function reserveMove(person, date, roles) {
+    const { ref, push, serverTimestamp } = session.sdk.database, at = access(session.companyId, 'moves');
+    try {
+      await write({ [`${at}/${push(ref(session.db, at)).key}`]: { uid: person.uid, name: person.name, date, roles, by: session.user, byUid: session.uid, at: serverTimestamp() }, ...await audited('member.reserve', person.name, `${date}から`) });
+      return { ok: true };
+    } catch (error) { return failure(error); }
+  }
+  async function cancelMove(item) {
+    try { await write({ [access(session.companyId, `moves/${item.id}`)]: null, ...await audited('member.unreserve', item.name, `${item.date}から`) }); return { ok: true }; } catch (error) { return failure(error); }
   }
   const label = role => root.WorkBoardSession.ROLES[role] || 'なし';
   async function rename(id, name) {
@@ -274,7 +313,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, openWork, handOver, overview, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
+    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, openWork, handOver, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

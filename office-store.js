@@ -2,7 +2,7 @@
 // 掲示板と申請の書式は「開いている場所」と「全社」の2か所を読む。申請そのものは、部署が違う人も確認できるよう企業のルームに置く。
 (function installOfficeStore(root) {
   'use strict';
-  const core = root.WorkBoardOfficeCore, company = root.WorkBoardCompany;
+  const core = root.WorkBoardOfficeCore, company = root.WorkBoardCompany, staff = root.WorkBoardPeople;
   if (!core || !company || root.WorkBoardOffice) return;
   const listeners = new Set(), clean = value => value && typeof value === 'object' ? value : {};
   let session = null, failed = false, timer = 0;
@@ -33,6 +33,7 @@
 
   // ---- 読み込み ------------------------------------------------------------
   const boards = {}, forms = {}, records = {}, stops = new Map(), papers = new Map(), sentStatus = new Map();
+  const lent = new Map();
   let sheets = null, index = null, desks = null, sent = null, period = '';
   const today = () => core.textOf(new Date());
   function start() {
@@ -47,8 +48,9 @@
     watch(query(at(room(home(), `approvals/index/${session.uid}`)), orderByValue(), limitToLast(100)), value => { index = Object.keys(clean(value)); followPapers(); });
     watch(at(room(home(), 'desks')), value => { desks = core.rows(value).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja')); });
     watch(query(at(room(home(), `sent/${session.uid}`)), orderByChild('at'), limitToLast(50)), value => { sent = core.rows(value).sort(core.newest); followSent(); });
+    staff.subscribe(followLent); followLent();
     // 日付が変わると、点検の回も変わる。
-    setInterval(() => { if (sheets && period !== today()) followSheets(); }, 60000);
+    setInterval(() => { if (sheets && period !== today()) followSheets(); followLent(); }, 60000);
   }
   // 番号ごとに1つだけ見張る。一覧から外れたものは、見張りをやめる。
   function follow(kind, wanted, begin) {
@@ -60,7 +62,14 @@
     const wanted = new Set(sheets.filter(item => !item.stopped || item.stopped >= period).map(item => `${item.id}/${core.periodOf(item.cycle, period)}`));
     follow('now', wanted, key => { const [id, now] = key.split('/'); return watch(at(room(here(), `checks/records/${key}`)), value => { records[id] = { ...records[id], [now]: clean(value) }; }); });
   }
-  const followPapers = () => { const wanted = new Set(index); for (const id of papers.keys()) if (!wanted.has(id)) papers.delete(id); follow('paper', wanted, id => watch(at(room(home(), `approvals/items/${id}`)), value => { if (value) papers.set(id, { ...value, id }); else papers.delete(id); })); };
+  // 不在の人の代理をしている間は、その人が確認する申請も見張る。
+  function followLent() {
+    const { query, orderByValue, limitToLast } = sdk(), wanted = new Set(staff.standingFor());
+    for (const uid of lent.keys()) if (!wanted.has(uid)) lent.delete(uid);
+    follow('lent', wanted, uid => watch(query(at(room(home(), `approvals/index/${uid}`)), orderByValue(), limitToLast(100)), value => { lent.set(uid, Object.keys(clean(value))); if (index) followPapers(); }));
+    if (index) followPapers();
+  }
+  const followPapers = () => { const wanted = new Set([...index, ...[...lent.values()].flat()]); for (const id of papers.keys()) if (!wanted.has(id)) papers.delete(id); follow('paper', wanted, id => watch(at(room(home(), `approvals/items/${id}`)), value => { if (value) papers.set(id, { ...value, id }); else papers.delete(id); })); };
   const followSent = () => { const names = new Map(sent.map(item => [item.id, item.place])); follow('sent', new Set(names.keys()), id => watch(at(`intakeStatus/${names.get(id)}/${id}`), value => { sentStatus.set(id, clean(value)); })); };
   // 表に出す期間の記録。開いている点検表の分だけを読む。
   function showRange(id, from, to) {
@@ -104,8 +113,10 @@
   }
   const stopForm = (form, stopped) => write({ [room(form.place, `approvalForms/${form.id}/stopped`)]: stopped || null, [room(form.place, `approvalForms/${form.id}/updatedAt`)]: sdk().serverTimestamp() });
   const removeForm = form => write({ [room(form.place, `approvalForms/${form.id}`)]: null });
-  const paperList = () => [...papers.values()].sort((a, b) => b.sentAt - a.sentAt);
-  const turns = () => paperList().filter(item => core.isTurn(item, session.uid));
+  const isTurn = item => core.isTurn(item, session.uid, [...lent.keys()]);
+  // 代理で読めるもののうち、自分の番でないものは出さない。
+  const paperList = () => [...papers.values()].filter(item => index?.includes(item.id) || isTurn(item)).sort((a, b) => b.sentAt - a.sentAt);
+  const turns = () => paperList().filter(isTurn);
   const paperPath = (id, child = '') => room(home(), `approvals/items/${id}${child && `/${child}`}`), indexPath = (uid, id) => room(home(), `approvals/index/${uid}/${id}`);
   async function send(form, { title, content }) {
     // 確認する人の名前は、登録のあとに変わることがある。いまの名前で出す。
@@ -119,7 +130,7 @@
   }
   const resend = (item, { title, content }) => write({ [paperPath(item.id, 'title')]: title, [paperPath(item.id, 'content')]: JSON.stringify(content), [paperPath(item.id, 'sentAt')]: sdk().serverTimestamp(), [paperPath(item.id, 'round')]: item.round + 1, [paperPath(item.id, 'status')]: core.nextStatus(item.steps, item.uid) });
   const withdraw = item => write({ [paperPath(item.id, 'status')]: 'withdrawn' });
-  const decide = (item, result, comment) => write({ [paperPath(item.id, `decisions/${item.round}-${core.stepNow(item)}`)]: { result, by: session.user, uid: session.uid, at: sdk().serverTimestamp(), ...(comment ? { comment } : {}) }, [paperPath(item.id, 'status')]: core.afterDecision(item, result) });
+  const decide = (item, result, comment) => { const owner = item.steps[core.stepNow(item)]; return write({ [paperPath(item.id, `decisions/${item.round}-${core.stepNow(item)}`)]: { result, by: session.user, uid: session.uid, at: sdk().serverTimestamp(), ...(owner.uid === session.uid ? {} : { for: owner.name }), ...(comment ? { comment } : {}) }, [paperPath(item.id, 'status')]: core.afterDecision(item, result) }); };
   // 企業の管理者が、これから確認する人を替える。前の人がほかの順番にも入っているときは、読めるままにする。
   async function replaceStep(item, step, person) {
     const before = item.steps[step].uid, stays = before === item.uid || core.STEPS.some(n => n !== step && item.steps[n]?.uid === before);
@@ -144,13 +155,13 @@
   const sentList = () => (sent || []).map(item => ({ ...item, state: sentStatus.get(item.id) || {} }));
   const removeSent = item => write({ [room(home(), `sent/${session.uid}/${item.id}`)]: null });
 
-  const ready = Promise.all([Promise.resolve(root.WorkBoardSession?.ready), company.ready]).then(([value]) => { session = value || { account: false }; start(); });
+  const ready = Promise.all([Promise.resolve(root.WorkBoardSession?.ready), company.ready, staff.ready]).then(([value]) => { session = value || { account: false }; start(); });
   root.WorkBoardOffice = Object.freeze({
     ready, enabled, failed: () => failed, loaded: name => ({ bulletins: boards[here()]?.items !== undefined, checks: sheets !== null, papers: index !== null && desks !== null })[name],
     here, home, uid: () => session.uid, user: () => session.user, today, places, placeName, canWrite, canManage, canCheck: () => may(here(), 'contributor', 'editor', 'admin'), canSend: () => !rights().readOnly, people,
     bulletins, unread, readers, canChange, saveBulletin, removeBulletin, markRead,
     sheets: () => sheets || [], activeSheets, recordsOf, checksLeft, showRange, saveSheet, stopSheet, removeSheet, mark,
-    forms: formList, saveForm, stopForm, removeForm, papers: paperList, turns, send, resend, withdraw, decide, replaceStep, allPapers,
+    forms: formList, saveForm, stopForm, removeForm, papers: paperList, isTurn, turns, send, resend, withdraw, decide, replaceStep, allPapers,
     desks: otherDesks, myDesk, saveDesk, ask, sent: sentList, removeSent,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });

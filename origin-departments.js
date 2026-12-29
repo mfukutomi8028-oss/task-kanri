@@ -26,7 +26,7 @@
 .dept-stack h2,.dept-stack p{margin:0}
 .dept-add{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:14px}
 .dept-add label{flex:0 1 320px;display:grid;gap:6px;min-width:0;font-size:13px;font-weight:650;color:var(--ink-soft)}
-.dept-add input,.dept-table select,.dept-rename input{min-height:44px;min-width:0;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px}
+.dept-add input:not([type=checkbox]),.dept-add select,.dept-table select,.dept-rename input{min-height:44px;min-width:0;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px}
 .dept-scroll{overflow:auto;max-height:min(70dvh,680px);margin-top:14px;border-top:1px solid var(--line)}
 .dept-table{border-collapse:separate;border-spacing:0;font-size:14px}
 .dept-table th,.dept-table td{padding:7px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;background:var(--paper)}
@@ -36,6 +36,11 @@
 .dept-table small{display:block;color:var(--muted);font-size:12px;font-weight:400}
 .dept-table select{min-width:128px}
 .dept-table select.is-none{color:var(--muted)}
+.dept-limit{display:block;font-size:12px}.dept-limit.is-over{color:var(--red)}
+.dept-until{display:grid;gap:4px;justify-items:start;font-size:12px}
+.dept-copies.dept-copies{display:flex;flex:1 1 100%;align-items:center;gap:9px;min-height:44px;font-weight:500;cursor:pointer}.dept-copies input{width:19px;height:19px;min-height:0;margin:0;accent-color:var(--accent)}
+.dept-moves{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:10px 16px}
+.dept-moves small{font-weight:400;color:var(--muted)}
 .dept-list{list-style:none;margin:12px 0 0;padding:0}
 .dept-list li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 0;border-top:1px solid var(--line)}
 .dept-list li>div:first-child{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
@@ -57,9 +62,9 @@
 @media(min-width:771px) and (max-width:1199px){.side-places{display:none}}
 @media(max-width:600px){.dept-table th:first-child{max-width:112px}.dept-table th,.dept-table td{padding:7px 8px}}`;
 
-  function create({ mount, esc, icon, notify, openView, refresh, sideChanged, isActive }) {
+  function create({ mount, esc, icon, notify, dateControl, peopleLink, openView, refresh, sideChanged, isActive }) {
     const roles = root.WorkBoardSession.ROLES, HIDDEN = 'work-board-company-notice:';
-    let table = null, loading = false, failed = false, busy = false, renaming = '', adding = '', error = '';
+    let table = null, loading = false, failed = false, busy = false, renaming = '', adding = '', source = '', copies = false, error = '', until = '', moving = null;
     const shown = () => store.state() === 'ready' && (store.departments().length > 0 || store.canManage());
     const here = () => store.roomId();
     const go = id => root.location.assign(store.link(id));
@@ -71,14 +76,15 @@
     // ---- 左メニュー ----------------------------------------------------------
     const due = item => item.due && item.id !== here() ? `<small class="is-due" aria-label="自分の今日までのタスク${item.due}件">${item.due}</small>` : '';
     function placeRow(item, mark) {
-      const current = item.id === here();
-      return `<button type="button" class="side-link" data-action="dept-open" data-id="${esc(item.id)}"${current ? ' aria-current="true"' : ''} title="${esc(item.name)}"><i class="side-place">${mark}</i><span>${esc(item.name)}</span>${due(item)}</button>`;
+      const current = item.id === here(), inset = item.depth ? ` style="padding-left:${9 + item.depth * 14}px"` : '';
+      return `<button type="button" class="side-link" data-action="dept-open" data-id="${esc(item.id)}"${inset}${current ? ' aria-current="true"' : ''} title="${esc(item.name)}"><i class="side-place">${mark}</i><span>${esc(item.name)}</span>${due(item)}</button>`;
     }
     const company = () => ({ id: store.companyId(), name: '全社', due: store.company().due, tasks: store.company().tasks });
     function sideMarkup(activeView) {
-      if (!shown()) return '';
+      const staff = store.state() === 'ready' ? peopleLink(activeView) : '';
+      if (!shown()) return staff && `<div class="side-places">${staff}</div>`;
       const label = store.canManage() ? '部署と権限' : '部署';
-      return `<div class="side-places"><div class="side-heading"><span>部署</span></div><div class="side-list" role="group" aria-label="全社と部署">${placeRow(company(), BUILDING)}${store.departments().map(item => placeRow(item, LOCK)).join('')}</div>${store.canManage() ? `<button type="button" class="side-link" data-action="dept-manage"${activeView === 'departments' ? ' aria-current="page"' : ''}>${PEOPLE}<span>${label}</span></button>` : ''}</div>
+      return `<div class="side-places"><div class="side-heading"><span>部署</span></div><div class="side-list" role="group" aria-label="全社と部署">${placeRow(company(), BUILDING)}${store.departments().map(item => placeRow(item, LOCK)).join('')}</div>${store.canManage() ? `<button type="button" class="side-link" data-action="dept-manage"${activeView === 'departments' ? ' aria-current="page"' : ''}>${PEOPLE}<span>${label}</span></button>` : ''}${staff}</div>
 <button type="button" class="side-link side-rail" data-action="dept-manage"${activeView === 'departments' ? ' aria-current="page"' : ''}>${PEOPLE}<span>部署</span></button>`;
     }
 
@@ -120,12 +126,14 @@
     function cell(person, department) {
       const role = department.members[person.uid]?.role || '';
       if (person.role === 'admin') return `<td>${usable(person)}</td>`;
-      const own = person.uid === root.WorkBoardSession.current().uid;
-      return `<td>${own ? esc(roles[role] || 'なし') : `<select id="dept-${esc(person.uid)}-${esc(department.id)}" data-dept-role="${esc(department.id)}" data-uid="${esc(person.uid)}" class="${role ? '' : 'is-none'}" aria-label="${esc(`${person.name}の${department.name}での権限`)}"${busy ? ' disabled' : ''}><option value="">なし</option>${Object.entries(roles).map(([id, label]) => `<option value="${id}"${id === role ? ' selected' : ''}>${label}</option>`).join('')}</select>`}</td>`;
+      const own = person.uid === root.WorkBoardSession.current().uid, key = `${person.uid}/${department.id}`, end = department.members[person.uid]?.until;
+      if (until === key) return `<td><form class="dept-until" data-dept-form="until" data-id="${esc(department.id)}" data-uid="${esc(person.uid)}"><span>${esc(roles[role])}：この日まで</span>${dateControl('until', end ? core.dateOf(end) : '', 'date', true)}<span><button class="text-button"${busy ? ' disabled' : ''}>保存</button>${end ? `<button type="button" class="text-button" data-action="dept-until-clear" data-id="${esc(department.id)}" data-uid="${esc(person.uid)}">期限をなくす</button>` : ''}<button type="button" class="text-button" data-action="dept-until" data-value="">やめる</button></span></form></td>`;
+      const limit = role && role !== 'admin' ? `<button type="button" class="text-button dept-limit${end && end < Date.now() ? ' is-over' : ''}" data-action="dept-until" data-value="${esc(key)}" aria-label="${esc(`${person.name}の${department.name}での権限の期限`)}">${end ? `${dayText(end)}まで${end < Date.now() ? '（終了）' : ''}` : '期限なし'}</button>` : '';
+      return `<td>${own ? esc(roles[role] || 'なし') : `<select id="dept-${esc(person.uid)}-${esc(department.id)}" data-dept-role="${esc(department.id)}" data-uid="${esc(person.uid)}" class="${role ? '' : 'is-none'}" aria-label="${esc(`${person.name}の${department.name}での権限`)}"${busy ? ' disabled' : ''}><option value="">なし</option>${Object.entries(roles).map(([id, label]) => `<option value="${id}"${id === role ? ' selected' : ''}>${label}</option>`).join('')}</select>${limit}`}</td>`;
     }
     function matrixMarkup(active) {
       if (!active.length) return '';
-      return `<section class="project-panel"><h2>部署ごとの権限</h2><p class="project-note" style="margin-top:6px">「なし」の人には、部署の名前も中身も見えません。企業の管理者は、すべての部署の管理者です。</p>
+      return `<section class="project-panel"><h2>部署ごとの権限</h2><p class="project-note" style="margin-top:6px">「なし」の人には、部署の名前も中身も見えません。企業の管理者は、すべての部署の管理者です。「期限なし」を押すと、使える最後の日を決められます。過ぎると、その日の終わりから見られなくなります。</p>
 <div class="dept-scroll" tabindex="0" role="region" aria-label="部署ごとの権限の表" data-origin-scroll-key="dept-table"><table class="dept-table"><thead><tr><th scope="col">名前</th>${active.map(item => `<th scope="col">${esc(item.name)}</th>`).join('')}</tr></thead>
 <tbody>${table.people.map(person => `<tr><th scope="row" title="${esc(person.name)}">${esc(person.name)}${store.isCompanyAdmin() ? `<small>全社：${esc(roles[person.role] || '')}</small>` : ''}</th>${active.map(item => cell(person, item)).join('')}</tr>`).join('')}</tbody></table></div></section>`;
     }
@@ -133,7 +141,25 @@
       const count = Object.keys(item.members).length;
       if (renaming === item.id) return `<li><form class="dept-rename" data-dept-form="rename" data-id="${esc(item.id)}"><input id="deptRename" name="name" maxlength="30" required aria-label="部署の新しい名前" value="${esc(item.name)}"><button class="primary-button"${busy ? ' disabled' : ''}>保存</button><button type="button" class="secondary-button" data-action="dept-rename" data-id="">やめる</button></form></li>`;
       const manage = store.isCompanyAdmin() ? `${item.archived ? '' : `<button type="button" class="text-button" data-action="dept-rename" data-id="${esc(item.id)}">名前を変える</button>`}<button type="button" class="text-button" data-action="dept-archive" data-id="${esc(item.id)}"${busy ? ' disabled' : ''}>${item.archived ? '戻す' : 'しまう'}</button>` : '';
-      return `<li><div><strong>${esc(item.name)}</strong><small>${count}人</small></div>${item.archived ? '' : `<button type="button" class="secondary-button" data-action="dept-open" data-id="${esc(item.id)}"${item.id === here() ? ' disabled' : ''}>${item.id === here() ? '表示中' : '開く'}</button>`}${manage}</li>`;
+      const choices = store.isCompanyAdmin() && !item.archived ? core.parentsFor(table.departments.filter(other => !other.archived), item.id) : [];
+      const place = choices.length ? `<select id="parent-${esc(item.id)}" class="select-small" data-dept-parent="${esc(item.id)}" aria-label="${esc(`${item.name}を置く場所`)}"${busy ? ' disabled' : ''}><option value="">一番上</option>${choices.map(other => `<option value="${esc(other.id)}"${other.id === item.parent ? ' selected' : ''}>${esc(other.name)}の下</option>`).join('')}</select>` : '';
+      return `<li${item.depth ? ` style="padding-left:${item.depth * 22}px"` : ''}><div><strong>${esc(item.name)}</strong><small>${count}人</small></div>${place}${item.archived ? '' : `<button type="button" class="secondary-button" data-action="dept-open" data-id="${esc(item.id)}"${item.id === here() ? ' disabled' : ''}>${item.id === here() ? '表示中' : '開く'}</button>`}${manage}</li>`;
+    }
+    // 新しい部署のひな形。分類・状態・タスクのひな形は、選んだ場所から必ず写す。
+    function setupMarkup(active) {
+      if (!active.length) return '';
+      return `<label>もとにする場所<select id="deptSource" name="source"><option value="">全社</option>${active.map(item => `<option value="${esc(item.id)}"${item.id === source ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label><label class="dept-copies"><input type="checkbox" id="deptCopies" name="copies"${copies ? ' checked' : ''}>プロジェクトのひな形・点検表・申請の書式も写す</label>`;
+    }
+    // ---- 異動の予約 ----------------------------------------------------------
+    function movesMarkup(active) {
+      if (!store.isCompanyAdmin() || !active.length) return '';
+      const names = new Map(table.departments.map(item => [item.id, item.name])), changeText = item => Object.entries(item.roles).map(([id, role]) => `${names.get(id) || '部署'}：${roles[role] || 'なし'}`).join('、');
+      const people = table.people.filter(person => person.role !== 'admin'), person = people.find(item => item.uid === moving?.uid);
+      const form = moving ? `<form class="project-form" data-dept-form="move" style="margin-top:12px"><label>異動する人<select id="moveUid" name="uid" required><option value="">選んでください</option>${people.map(item => `<option value="${esc(item.uid)}"${item.uid === moving.uid ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label><label>この日から${dateControl('date', moving.date, 'date', true)}</label>
+${person ? `<fieldset class="dept-moves"><legend>その日からの権限</legend>${active.map(item => { const now = item.members[person.uid]?.role || '', value = moving.roles[item.id] || ''; return `<label>${esc(item.name)}<small>いま：${esc(roles[now] || 'なし')}</small><select name="role:${esc(item.id)}"><option value="">変えない</option><option value="none"${value === 'none' ? ' selected' : ''}>なし</option>${Object.entries(roles).map(([id, label]) => `<option value="${id}"${value === id ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`; }).join('')}</fieldset>` : ''}
+${moving.error ? `<p class="project-error" role="alert">${esc(moving.error)}</p>` : ''}<div class="project-actions"><button class="primary-button"${busy ? ' disabled' : ''}>予約する</button><button type="button" class="secondary-button" data-action="dept-move" data-value="">やめる</button></div></form>` : '';
+      return `<section class="project-panel"><h2>異動の予約</h2><p class="project-note" style="margin-top:6px">4月1日付の異動などを先に入れておくと、その日の0時までに権限が切り替わります。担当中の仕事は動きません。「アカウント」の「引き継ぐ」で渡してください。</p>
+${table.moves.length ? `<ul class="dept-list">${table.moves.map(item => `<li><div><strong>${esc(item.name)}</strong><small>${esc(item.date.replaceAll('-', '/'))}から　${esc(changeText(item))}</small></div><button type="button" class="text-button" data-action="dept-move-cancel" data-id="${esc(item.id)}"${busy ? ' disabled' : ''}>取り消す</button></li>`).join('')}</ul>` : ''}${form || '<button type="button" class="secondary-button" data-action="dept-move" data-value="new" style="margin-top:10px">異動を予約する</button>'}</section>`;
     }
     function manageMarkup() {
       if (!table) {
@@ -141,10 +167,10 @@
         return `<section class="project-panel"><p class="project-note" role="status">${failed ? '部署と権限を読めませんでした。' : '読み込んでいます…'}</p>${failed ? '<button type="button" class="secondary-button" data-action="dept-reload" style="margin-top:10px">もう一度読み込む</button>' : ''}</section>`;
       }
       const active = table.departments.filter(item => !item.archived), away = table.departments.filter(item => item.archived), plan = store.company().plan;
-      const add = store.isCompanyAdmin() ? `<form class="dept-add" data-dept-form="new"><label>新しい部署の名前<input id="deptName" name="name" maxlength="30" autocomplete="off" value="${esc(adding)}"></label><button class="primary-button"${busy ? ' disabled' : ''}>${icon('plus', 16)} 部署を作る</button></form>${error ? `<p class="project-error" role="alert" style="margin-top:8px">${esc(error)}</p>` : ''}` : '';
+      const add = store.isCompanyAdmin() ? `<form class="dept-add" data-dept-form="new"><label>新しい部署の名前<input id="deptName" name="name" maxlength="30" autocomplete="off" value="${esc(adding)}"></label><button class="primary-button"${busy ? ' disabled' : ''}>${icon('plus', 16)} 部署を作る</button>${setupMarkup(active)}</form>${error ? `<p class="project-error" role="alert" style="margin-top:8px">${esc(error)}</p>` : ''}` : '';
       return `<section class="project-panel"><div class="project-panel-head" style="margin:0"><h2>部署</h2>${plan ? `<span class="project-note">使える部署：${plan.departments}つのうち${active.length}つ</span>` : ''}</div>
 <p class="project-note" style="margin-top:6px">部署に入っている人だけが、その部署のタスク・予定・メモ・プロジェクトを見られます。付箋とToDoは、どの部署を開いても同じものが出ます。</p>${add}
-${active.length ? `<ul class="dept-list">${active.map(row).join('')}</ul>` : '<p class="project-note" style="margin-top:12px">部署はまだありません。</p>'}</section>${matrixMarkup(active)}${reviewMarkup()}
+${active.length ? `<ul class="dept-list">${active.map(row).join('')}</ul>` : '<p class="project-note" style="margin-top:12px">部署はまだありません。</p>'}</section>${matrixMarkup(active)}${movesMarkup(active)}${reviewMarkup()}
 ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p class="project-note" style="margin-top:6px">中身と権限は残っています。企業の管理者以外の一覧には出ません。</p><ul class="dept-list">${away.map(row).join('')}</ul></section>` : ''}`;
     }
     function listMarkup() {
@@ -176,6 +202,10 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
         if (root.confirm('必要な控えをすべて保存しましたか？\n記録すると、Matomiaの運営者が停止へ進めるようになります。')) await run(() => store.copied(), '控えを受け取ったことを記録しました');
         return;
       }
+      if (name === 'dept-until') { const before = until; until = element.dataset.value; refresh(); return (until ? mount.querySelector('.dept-until input') : mount.querySelector(`[data-action="dept-until"][data-value="${before}"]`))?.focus({ preventScroll: true }); }
+      if (name === 'dept-until-clear') return void await saveUntil(found(id), element.dataset.uid, '');
+      if (name === 'dept-move') { moving = element.dataset.value ? { uid: '', date: '', roles: {} } : null; refresh(); return mount.querySelector(moving ? '#moveUid' : '[data-action="dept-move"]')?.focus({ preventScroll: true }); }
+      if (name === 'dept-move-cancel') { const item = table.moves.find(entry => entry.id === id); if (root.confirm(`${item.name}の異動の予約を取り消しますか？`)) await run(() => store.cancelMove(item), '予約を取り消しました'); return; }
       if (name === 'dept-reload') { failed = false; return refresh(); }
       if (name === 'dept-notice-close') { const text = element.dataset.value; try { root.localStorage.setItem(HIDDEN + store.companyId(), text); } catch { /* 覚えられない端末では、また出る */ } return refresh(); }
       if (name === 'dept-rename') { const before = renaming; renaming = id; refresh(); (id ? mount.querySelector('#deptRename') : mount.querySelector(`[data-action="dept-rename"][data-id="${before}"]`))?.focus(); return; }
@@ -186,26 +216,50 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
         await run(() => store.archive(item, !item.archived), item.archived ? `「${item.name}」を戻しました` : `「${item.name}」をしまいました`);
       }
     }
+    async function saveUntil(department, uid, day) {
+      const person = table.people.find(item => item.uid === uid), role = department.members[uid].role;
+      until = '';
+      await run(() => store.setRole(department, person, role, day), day ? `${person.name}の「${department.name}」での権限を${day.replaceAll('-', '/')}までにしました` : '期限をなくしました');
+    }
+    const keepMove = form => { const data = new FormData(form); moving = { uid: String(data.get('uid')), date: String(data.get('date')), roles: Object.fromEntries([...data].filter(([key, value]) => key.startsWith('role:') && value).map(([key, value]) => [key.slice(5), value])) }; };
+    async function saveMove() {
+      const person = table.people.find(item => item.uid === moving.uid);
+      moving.error = !person ? '異動する人を選んでください。' : !(moving.date > core.dateOf(Date.now())) ? '明日より後の日を入れてください。今日から変えるときは、上の表で変えられます。' : !Object.keys(moving.roles).length ? '変える部署の権限を選んでください。' : table.moves.some(item => item.uid === moving.uid && item.date === moving.date) ? '同じ日の予約があります。先に取り消してください。' : '';
+      if (moving.error) { notify(moving.error, true); return refresh(); }
+      if (await run(() => store.reserveMove(person, moving.date, moving.roles), `${person.name}の異動を予約しました`)) { moving = null; refresh(); }
+    }
     mount.addEventListener('submit', async event => {
       const form = event.target.closest?.('[data-dept-form]');
       if (!form) return;
       event.preventDefault(); event.stopImmediatePropagation();
+      if (form.dataset.deptForm === 'move') { keepMove(form); return saveMove(); }
+      if (form.dataset.deptForm === 'until') {
+        const day = new FormData(form).get('until');
+        if (!day || day < core.dateOf(Date.now())) return notify('今日か、それより後の日を入れてください。', true);
+        return saveUntil(found(form.dataset.id), form.dataset.uid, day);
+      }
       const kind = form.dataset.deptForm, name = new FormData(form).get('name').normalize('NFKC').trim(), id = form.dataset.id;
       const taken = (table?.departments || []).some(item => item.name === name && item.id !== id);
       error = !name ? '部署の名前を入力してください。' : name === '全社' || taken ? '同じ名前の部署があります。別の名前にしてください。' : '';
       if (kind === 'new') adding = name;
       if (error) { notify(error, true); refresh(); return mount.querySelector(kind === 'new' ? '#deptName' : '#deptRename')?.focus(); }
-      if (kind === 'new') { if (await run(() => store.create(name), `「${name}」を作りました。使う人の権限を選んでください。`)) { adding = ''; refresh(); } }
+      if (kind === 'new') { if (await run(() => store.create(name, { source: source || undefined, copies }), `「${name}」を作りました。使う人の権限を選んでください。`)) { adding = source = ''; copies = false; refresh(); } }
       else if (await run(() => store.rename(id, name), '名前を変えました')) { renaming = ''; refresh(); }
     }, true);
     mount.addEventListener('input', event => { if (event.target.id === 'deptName') adding = event.target.value; });
     mount.addEventListener('change', async event => {
+      if (event.target.id === 'deptSource') { source = event.target.value; return; }
+      if (event.target.id === 'deptCopies') { copies = event.target.checked; return; }
+      const move = event.target.closest?.('[data-dept-form="move"]'), chosen = event.target.closest?.('[data-dept-parent]');
+      if (move) { keepMove(move); if (event.target.name === 'uid') { refresh(); mount.querySelector('#moveUid')?.focus({ preventScroll: true }); } return; }
+      if (chosen) { const { id } = chosen, item = found(chosen.dataset.deptParent); await run(() => store.setParent(item.id, item.name, chosen.value), `「${item.name}」の並べ方を変えました`); mount.querySelector(`#${id}`)?.focus({ preventScroll: true }); return; }
       const select = event.target.closest?.('[data-dept-role]');
       if (!select) return;
       event.stopImmediatePropagation();
       const department = found(select.dataset.deptRole), person = table.people.find(item => item.uid === select.dataset.uid), role = select.value, id = select.id;
       if (role === 'admin' && !root.confirm(`${person.name}を「${department.name}」の管理者にしますか？\nこの部署の人と権限を変えられるようになります。`)) { select.value = department.members[person.uid]?.role || ''; return; }
-      await run(() => store.setRole(department, person, role), `${person.name}の「${department.name}」での権限を「${roles[role] || 'なし'}」にしました`);
+      const end = department.members[person.uid]?.until, day = role && role !== 'admin' && end > Date.now() ? core.dateOf(end) : '';
+      await run(() => store.setRole(department, person, role, day), `${person.name}の「${department.name}」での権限を「${roles[role] || 'なし'}」にしました`);
       mount.getElementById?.(id)?.focus({ preventScroll: true });
     }, true);
 

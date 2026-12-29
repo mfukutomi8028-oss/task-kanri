@@ -52,20 +52,22 @@
     function peopleMarkup() {
       loadPeople();
       if (!people) return '<p class="project-note" role="status">メンバーを確かめています…</p>';
-      return `<fieldset class="privacy-people"><legend>見られる人</legend>${people.map(item => `<label><input type="checkbox" data-privacy-person="${esc(item.uid)}"${item.fixed || chosen.has(item.uid) ? ' checked' : ''}${item.fixed ? ' disabled' : ''}>${esc(item.name)}${item.role === 'admin' ? '<small>管理者</small>' : ''}</label>`).join('')}</fieldset>
+      // 全社では、部署の人をまとめて選べる。複数の部署から選んで進めるプロジェクトのため。
+      const groups = !store.inside() && company.kind() === 'company' ? company.departments() : [];
+      return `${groups.length ? `<div class="people-groups" role="group" aria-label="部署の人をまとめて選ぶ">${groups.map(item => `<button type="button" data-action="privacy-department" data-id="${esc(item.id)}">${esc(item.name)}の人を選ぶ</button>`).join('')}</div>` : ''}<fieldset class="privacy-people"><legend>見られる人</legend>${people.map(item => `<label><input type="checkbox" data-privacy-person="${esc(item.uid)}"${item.fixed || chosen.has(item.uid) ? ' checked' : ''}${item.fixed ? ' disabled' : ''}>${esc(item.name)}${item.role === 'admin' ? '<small>管理者</small>' : ''}</label>`).join('')}</fieldset>
 <p class="project-note">管理者は、いつも見られます。ここで選ばない人には、プロジェクトの名前も、中のタスクや文書も見えません。</p>`;
     }
     // ---- 左メニュー ----------------------------------------------------------
     function sideMarkup() {
       if (!available()) return '';
-      if (store.inside()) return `<div class="side-private"><strong>${LOCK}限定プロジェクト</strong><p>選んだ人だけが見られます。</p>${store.parent() ? '<button type="button" data-action="privacy-parent">${esc(placeName(store.parent()))}へ戻る</button>' : ''}</div>`;
+      if (store.inside()) return `<div class="side-private"><strong>${LOCK}限定プロジェクト</strong><p>選んだ人だけが見られます。</p>${store.parent() ? `<button type="button" data-action="privacy-parent">${esc(placeName(store.parent()))}へ戻る</button>` : ''}</div>`;
       const rows = store.list().filter(item => !item.archived);
       return rows.map(item => `<button type="button" class="side-link" data-action="privacy-open" data-id="${esc(item.id)}" title="${esc(`${item.name}（${item.count}人だけが見られます）`)}"><i class="side-lock">${LOCK}</i><span>${esc(item.name)}</span>${item.due ? `<small class="is-due" aria-label="自分の今日までのタスク${item.due}件">${item.due}</small>` : ''}</button>`).join('');
     }
     // ---- 作るとき ------------------------------------------------------------
     function newMarkup() {
       if (!available() || store.inside() || !store.canManage()) return '';
-      return `<fieldset class="privacy-scope"><legend>見られる人</legend><label><input type="radio" name="scope" value="all"${scope === 'all' ? ' checked' : ''}>${everyone()}</label><label><input type="radio" name="scope" value="some"${scope === 'some' ? ' checked' : ''}>選んだ人だけ（限定プロジェクト）</label></fieldset>${scope === 'some' ? `${peopleMarkup()}<p class="project-note">限定プロジェクトは、開くと画面が切り替わります。中のタスクは、元の場所の「今日」や検索には出ません。</p>` : ''}`;
+      return `<fieldset class="privacy-scope"><legend>見られる人</legend><label><input type="radio" name="scope" value="all"${scope === 'all' ? ' checked' : ''}>${everyone()}</label><label><input type="radio" name="scope" value="some"${scope === 'some' ? ' checked' : ''}>選んだ人だけ（限定プロジェクト）</label></fieldset>${scope === 'some' ? `${peopleMarkup()}<p class="project-note">限定プロジェクトは、開くと画面が切り替わります。中のタスクは、元の場所の「今日」や検索には出ません。${company.kind() === 'department' ? 'ほかの部署の人も入れるときは、全社を開いて作ってください。' : ''}</p>` : ''}`;
     }
     // ---- 設定 ----------------------------------------------------------------
     function settingsMarkup(project) {
@@ -98,6 +100,13 @@
       const { action: name, id, value } = element.dataset;
       if (name === 'privacy-open') return go(id, true);
       if (name === 'privacy-parent') return go(store.parent());
+      if (name === 'privacy-department') {
+        const inside = await company.membersOf(id).catch(error => { console.warn('部署の人を読めませんでした', error); return null; });
+        if (!inside) return notify('部署の人を読めませんでした。通信を確認して、もう一度お試しください。', true);
+        const uids = people.filter(item => !item.fixed && inside.includes(item.uid)).map(item => item.uid), all = uids.every(uid => chosen.has(uid));
+        for (const uid of uids) if (all) chosen.delete(uid); else chosen.add(uid);
+        refresh(); return mount.querySelector(`[data-action="privacy-department"][data-id="${id}"]`)?.focus({ preventScroll: true });
+      }
       if (name === 'privacy-scope') { scope = value; return refresh(); }
       if (name === 'privacy-restrict') {
         if (!root.confirm('このプロジェクトを、選んだ人だけが見られるようにしますか？\nあとから、全員に見えるように戻せます。')) return;

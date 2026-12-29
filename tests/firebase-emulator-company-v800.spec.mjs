@@ -159,9 +159,9 @@ test('部署は入っている人だけに見え、表で権限を決め、企�
   await expect(staff.locator('.side-places [data-action="dept-open"]').filter({ hasText: '総務課' })).toBeVisible();
   await staff.locator('.side-places [data-action="dept-manage"]').click();
   await expect(staff.getByRole('button', { name: '部署を作る' })).toHaveCount(0);
-  await staff.getByLabel('課員の総務課での権限').selectOption('viewer');
+  await staff.getByLabel('課員の総務課での権限', { exact: true }).selectOption('viewer');
   await expect.poll(() => role(id, '課員')).toBe('viewer');
-  await staff.getByLabel('課員の総務課での権限').selectOption('');
+  await staff.getByLabel('課員の総務課での権限', { exact: true }).selectOption('');
   await expect.poll(() => role(id, '課員')).toBeUndefined();
   // 付箋とToDoは、部署でも全社と同じ場所を使う。
   await staff.locator('.side-places [data-action="dept-open"]').filter({ hasText: '総務課' }).click();
