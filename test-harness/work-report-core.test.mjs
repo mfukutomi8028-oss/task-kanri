@@ -56,3 +56,25 @@ test('filters by assignee and writes a report text without inventing rates for e
     createdAt: at(2026, 6, 1), completedAt: at(2026, 6, 2) })), { now });
   assert.match(report.toText(many), /・ほか2件/);
 });
+
+test('names the compared period and measures how fast requests were answered, without inventing numbers', () => {
+  const now = at(2026, 6, 20, 12), item = (createdAt, repliedAt = 0) => ({ createdAt, repliedAt });
+  const items = [item(at(2026, 4, 1)), item(at(2026, 5, 2), at(2026, 5, 4)), item(at(2026, 6, 1, 9), at(2026, 6, 1, 11)), item(at(2026, 6, 2, 9), at(2026, 6, 2, 15)), item(at(2026, 6, 3))];
+  const data = report.build([], { now, items });
+  assert.deepEqual([data.comparedName, report.build([], { now, offset: -1 }).comparedName, report.build([], { now, unit: 'week' }).comparedName], ['先月の同じ時点', '前の月', '先週の同じ時点']);
+  assert.deepEqual(data.intake, { received: 3, waiting: 1, hours: 4, previous: { received: 1, waiting: 0, hours: 48 } });
+  assert.match(report.toText(data), /受付に届いた依頼：3件（返事までの時間 4時間、まだ返事をしていない 1件）/);
+  assert.equal(report.build([], { now }).intake, null);
+  assert.equal(report.build([], { now, items: items.slice(2), itemLimit: 3 }).intake, null, 'a cut-off list must not be counted');
+  assert.deepEqual([null, 0.5, 4, 48].map(report.hourText), ['—', '1時間未満', '4時間', '2日']);
+});
+
+test('drafts a weekly report from finished, late and upcoming tasks', () => {
+  const week = at(2026, 6, 15), now = at(2026, 6, 19, 17);
+  const text = report.weeklyDraft([
+    task({ title: '更新作業', completed: true, completedAt: at(2026, 6, 16) }), task({ title: '先週の分', completed: true, completedAt: at(2026, 6, 14) }),
+    task({ title: '遅れた分', dueDate: '2026-06-18' }), task({ title: '来週の分', dueDate: '2026-06-24', assignee: '' }), task({ title: '再来週の分', dueDate: '2026-06-29' })
+  ], week, now);
+  assert.equal(text, '■ 終わったこと（1件）\n・更新作業（山田）\n\n■ 遅れていること（1件）\n・遅れた分（期限 6/18、山田）\n\n■ 次の週の予定（1件）\n・来週の分（期限 6/24）\n\n■ 困っていること・相談したいこと\n・');
+  assert.match(report.weeklyDraft(Array.from({ length: 17 }, (_, i) => task({ title: `${i}`, dueDate: '2026-06-16' })), week, now), /・ほか2件/);
+});

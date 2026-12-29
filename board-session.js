@@ -506,7 +506,7 @@
       // お試し期間が過ぎた企業は、読むことだけできる（許可の設定も同じ判定で断る）。
       const readOnly = Number.isFinite(trialEnd) && trialEnd < Date.now();
       current = Object.freeze({
-        account: true, uid: account.uid, email: account.email, user, role: member.role, roleLabel: ROLES[member.role],
+        account: true, uid: account.uid, email: account.email, since: Date.parse(account.metadata?.creationTime) || 0, user, role: member.role, roleLabel: ROLES[member.role],
         // canAdd は、タスクの登録とコメントだけができる人（登録のみ）を含む。
         canEdit: canEditAs(member.role) && !readOnly, canAdd: member.role !== 'viewer' && !readOnly, readOnly,
         // 付箋とToDoは、部署を切り替えても同じものを出すため、企業のルームに置く。Ver.711までの限定プロジェクトだけは、その中に置いたまま。

@@ -138,11 +138,13 @@
     }, true);
 
     // ---- 業務レポート ----
-    const currentReport = () => report.build(getSnapshot().tasks, { ...view, now: Date.now() });
+    // 受付の返事の速さは人ごとに分けない。担当者で絞っている間は出さない。
+    const intakeItems = () => { const intake = getSnapshot().intake; return !view.assignee && intake?.state === 'ready' && root.WorkBoardOffice?.uses('intake') && intake.items.length ? intake.items : null; };
+    const currentReport = () => report.build(getSnapshot().tasks, { ...view, now: Date.now(), items: intakeItems(), itemLimit: 300 });
 
-    function comparison(current, previous, format, isCurrent) {
+    function comparison(previous, format, name) {
       if (previous === null) return '比較できる実績なし';
-      return `${isCurrent ? '前の期間の同時点' : '前の期間'} ${format(previous)}`;
+      return `${name} ${format(previous)}`;
     }
 
     function chart(data) {
@@ -173,7 +175,7 @@ ${all.length > LIST_LIMIT ? button('more', view.allRows ? '一部だけ表示' :
     const day = value => { const d = new Date(value); return `${d.getMonth() + 1}/${d.getDate()}`; };
 
     function reportMarkup() {
-      const snapshot = getSnapshot(), data = currentReport(), { period, previous } = data;
+      const snapshot = getSnapshot(), data = currentReport(), { period, previous, comparedName, intake } = data;
       const people = [...new Set([...snapshot.assignees, ...snapshot.tasks.map(task => task.assignee)])].filter(Boolean);
       const count = value => `${value}件`;
       const figure = (label, value, note) => `<div><dt>${label}</dt><dd>${value}</dd><dd class="work-compare">${note}</dd></div>`;
@@ -183,11 +185,12 @@ ${all.length > LIST_LIMIT ? button('more', view.allRows ? '一部だけ表示' :
 <select id="workReportAssignee" data-work-change="assignee" aria-label="担当者"><option value="">担当者：全員</option>${people.map(name => `<option value="${esc(name)}"${name === view.assignee ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
 <div class="work-actions">${button('copy', '報告文をコピー', { kind: 'primary-button' })}${button('print', '印刷・PDF')}${button('report-csv', '明細をCSVで保存')}</div></div>
 <dl class="work-figures">
-${figure('完了', `${data.completed.length}<small>件</small>`, `${comparison(0, previous.completed.length, count, period.current)}${data.byReason.length ? `<br>うち ${esc(report.reasonText(data))}` : ''}`)}
-${figure('新規', `${data.created.length}<small>件</small>`, comparison(0, previous.created.length, count, period.current))}
-${figure('期限内完了率', report.percent(data.onTimeRate), data.withDeadline ? `${data.onTime}/${data.withDeadline}件・${comparison(0, previous.onTimeRate, report.percent, period.current)}` : '期限のある完了なし')}
-${figure('完了までの日数（中央値）', report.dayText(data.medianDays), data.medianDays === null ? '計算できる完了なし' : comparison(0, previous.medianDays, report.dayText, period.current))}
-</dl>
+${figure('完了', `${data.completed.length}<small>件</small>`, `${comparison(previous.completed.length, count, comparedName)}${data.byReason.length ? `<br>うち ${esc(report.reasonText(data))}` : ''}`)}
+${figure('新規', `${data.created.length}<small>件</small>`, comparison(previous.created.length, count, comparedName))}
+${figure('期限内完了率', report.percent(data.onTimeRate), data.withDeadline ? `${data.onTime}/${data.withDeadline}件・${comparison(previous.onTimeRate, report.percent, comparedName)}` : '期限のある完了なし')}
+${figure('完了までの日数（中央値）', report.dayText(data.medianDays), data.medianDays === null ? '計算できる完了なし' : comparison(previous.medianDays, report.dayText, comparedName))}
+</dl>${intake?.received || intake?.previous.received ? `
+<dl class="work-figures">${figure('受付に届いた依頼', `${intake.received}<small>件</small>`, `${comparison(intake.previous.received, count, comparedName)}${intake.waiting ? `<br>まだ返事をしていない ${count(intake.waiting)}` : ''}`)}${figure('受付の返事までの時間（中央値）', report.hourText(intake.hours), intake.hours === null ? 'まだ返事をしていません' : comparison(intake.previous.hours, report.hourText, comparedName))}</dl>` : ''}
 ${chart(data)}${breakdownTable(data)}${hoursMarkup(period)}
 <div class="work-lists">${taskList('現在の期限超過', data.overdue, 'allOverdue', task => `期限 ${day(`${task.dueDate}T00:00`)}・${task.assignee || '担当未設定'}・${task.status}`, '期限を過ぎた未完了タスクはありません。')}
 ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${day(task.completedAt)} 完了・${task.assignee || '担当未設定'}・${task.category}`, 'この期間に完了したタスクはありません。')}</div>
@@ -236,15 +239,28 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
         ...hoursLogs().slice().reverse().map(log => { const task = taskOf(log.task); return [log.date, log.by, log.minutes, Math.round(log.minutes / 60 * 100) / 100, task?.number || '', task?.title || '（削除したタスク）', projects.get(task?.projectId) || '', log.note]; })]);
     }
 
+    // 会議で配る1枚。白黒で刷っても、完了は塗り、新規は斜線で見分けられる。
+    function printChart(data) {
+      const width = 660, height = 150, base = height - 20, left = 26, top = Math.max(2, Math.ceil(Math.max(...data.buckets.flatMap(bucket => [bucket.created, bucket.completed])) / 2) * 2), step = (width - left) / data.buckets.length, bar = Math.min(18, step * 0.34);
+      const rise = count => (base - 14) * count / top, one = (x, count, fill) => count ? `<rect x="${x}" y="${base - rise(count)}" width="${bar}" height="${rise(count)}" fill="${fill}" stroke="#111" stroke-width=".8"/>${bar >= 9 ? `<text x="${x + bar / 2}" y="${base - rise(count) - 3}" text-anchor="middle">${count}</text>` : ''}` : '';
+      return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="新規と完了の推移"><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#fff"/><path d="M0 0v5" stroke="#111" stroke-width="1.6"/></pattern></defs><path d="M${left} ${base}H${width}" stroke="#111"/><text x="${left - 5}" y="${base}" text-anchor="end">0</text><text x="${left - 5}" y="18" text-anchor="end">${top}</text>
+${data.buckets.map((bucket, n) => { const middle = left + step * (n + 0.5); return `${one(middle - bar - 1, bucket.created, 'url(#hatch)')}${one(middle + 1, bucket.completed, '#444')}<text x="${middle}" y="${height - 6}" text-anchor="middle">${bucket.label}</text>`; }).join('')}</svg><p class="key"><svg viewBox="0 0 12 12"><rect x=".5" y=".5" width="11" height="11" fill="url(#hatch)" stroke="#111"/></svg>新規　<svg viewBox="0 0 12 12"><rect x=".5" y=".5" width="11" height="11" fill="#444" stroke="#111"/></svg>完了</p>`;
+    }
     function printReport() {
-      const data = currentReport(), worked = hoursOf(data.period), sheet = hoursTable(worked, data.period), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
-      root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `業務レポート ${esc(data.period.label)}`, style: `h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}`, body: `<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || 'Matomia')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
-<h2>実績</h2>${table(['', '今回', data.period.current ? '前の期間の同時点' : '前の期間'], [
-        ['完了', `${data.completed.length}件`, `${data.previous.completed.length}件`], ['新規', `${data.created.length}件`, `${data.previous.created.length}件`],
-        ['期限内完了率', report.percent(data.onTimeRate), report.percent(data.previous.onTimeRate)], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(data.previous.medianDays)]])}
+      const data = currentReport(), { previous, intake } = data, worked = hoursOf(data.period), sheet = hoursTable(worked, data.period), date = new Date(), month = data.period.unit === 'month';
+      const table = (headers, rows, wide = 0) => rows.length ? `<table><tr>${headers.map((header, n) => `<th${n === wide ? ' class="wide"' : ''}>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>` : '<p>ありません。</p>';
+      const change = (now, before) => now === before ? '同じ' : `${now > before ? '＋' : '−'}${Math.abs(now - before)}件`, late = data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]);
+      root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `${month ? '月次報告' : '業務レポート'} ${esc(data.period.label)}`,
+        style: `@page{size:A4 portrait;margin:15mm}header{display:flex;justify-content:space-between;align-items:flex-end;gap:10mm;border-bottom:1.2pt solid #111;padding-bottom:2mm}h1{font-size:17pt;line-height:1.3;margin:0}header p{text-align:right;font-size:9.5pt}h2{font-size:12pt;margin:6mm 0 1.5mm;break-after:avoid}p{margin:0}table{width:100%;border-collapse:collapse;font-size:9.5pt}tr{break-inside:avoid}th,td{border:.6pt solid #777;padding:1.2mm 2mm;text-align:left;overflow-wrap:anywhere}th{white-space:nowrap}th.wide{width:45%}svg{display:block;width:100%}svg text{font-size:9px;font-family:inherit}.key{font-size:9pt}.key svg{display:inline-block;width:9pt;height:9pt;margin-right:3pt;vertical-align:-1pt}section{break-inside:avoid}`,
+        body: `<header><h1>${month ? '月次報告' : '業務レポート'}　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || 'Matomia')}${data.assignee ? `<br>担当：${esc(data.assignee)}` : ''}<br>作成日 ${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日</p></header>
+<h2>実績</h2>${table(['', '今回', data.comparedName, '増減'], [
+          ['完了', `${data.completed.length}件`, `${previous.completed.length}件`, change(data.completed.length, previous.completed.length)], ['新規', `${data.created.length}件`, `${previous.created.length}件`, change(data.created.length, previous.created.length)],
+          ['期限内完了率', report.percent(data.onTimeRate), report.percent(previous.onTimeRate), ''], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(previous.medianDays), ''],
+          ...(intake?.received || intake?.previous.received ? [['受付に届いた依頼', `${intake.received}件`, `${intake.previous.received}件`, change(intake.received, intake.previous.received)], ['受付の返事までの時間（中央値）', report.hourText(intake.hours), report.hourText(intake.previous.hours), '']] : [])])}
+<section><h2>新規と完了の推移</h2>${printChart(data)}</section>
 <h2>${DIMENSIONS[view.dimension]}別</h2>${table([DIMENSIONS[view.dimension], '新規', '完了', '現在の未完了', 'うち期限超過'], data[view.dimension].map(row => [row.name, row.created, row.completed, row.open, row.overdue]))}
-<h2>完了した業務（${data.completed.length}件）</h2>${table(['完了日', '件名', '分類', '担当者'], data.completed.map(task => [day(task.completedAt), task.title, task.category, task.assignee]))}
-<h2>現在の期限超過（${data.overdue.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]))}
+<h2>現在の期限超過（${late.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], late, 1)}
+<h2>完了した業務（${data.completed.length}件）</h2>${table(['完了日', '件名', '分類', '担当者'], data.completed.map(task => [day(task.completedAt), task.title, task.category, task.assignee]), 1)}
 ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h2>${table(sheet.headers.map(esc), sheet.rows)}` : ''}` });
     }
 

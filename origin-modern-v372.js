@@ -1153,7 +1153,7 @@ function renderOriginTaskViewKeepingAnchor(change,{filterChange=false}={}){
 function render(){
  // 棒やカードを動かしている間は描き直さない。終わった時点で最新の内容にする。
  if(['project','tasks'].includes(view)&&originProjects.isHeld())return;
- if(view==='tools'&&((originTool==='transfer'&&originWorkTools.isHeld())||(originTool==='report'&&originWorkload.isHeld())))return;
+ if(view==='tools'&&((originTool==='transfer'&&originWorkTools.isHeld())||(originTool==='report'&&(originWorkload.isHeld()||originWorkload.isWeekly()&&originWeekly.isHeld()))))return;
  // The personal sticky editor owns its own selected-user snapshots. Do not
  // recreate its live input when tasks, schedules or shared memos synchronize.
  if(view==='notes'&&originStickyMemoModeV659==='personal'&&originStickyControllerV659&&$('#originStickyMountV659')){
@@ -1173,7 +1173,7 @@ function render(){
  nav();renderSideProjects();
  originInboxUpdateBadge();
  if($('#originInboxDialog')?.open)renderOriginInbox();
- const m={today:()=>originDepartments.banner()+originStart.banner()+originDuty.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,bookings:originBookings.render,duty:originDuty.render,meetings:originMeetings.render,ledger:originLedger.render,start:originStart.render,departments:originDepartments.render,people:originStaff.render,bulletin:originBulletin.render,checks:originChecks.render,apply:originApply.render};
+ const m={today:()=>originDepartments.banner()+originNews.banner()+originStart.banner()+originDuty.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,bookings:originBookings.render,duty:originDuty.render,meetings:originMeetings.render,ledger:originLedger.render,start:originStart.render,departments:originDepartments.render,people:originStaff.render,bulletin:originBulletin.render,checks:originChecks.render,apply:originApply.render};
  $('#workspace').innerHTML=m[view]();
  originGuide.mark();
  for(const kind of ['intake','bulletin','apply'])window.WorkBoardReminderCenter?.hold(kind,view===kind);
@@ -2494,11 +2494,12 @@ const originWorkTools=window.WorkBoardOriginWorkTools.create({
  // 取り込み中に別の画面へ移っても、そちらの入力を描き直さない。
  refresh:()=>{if(view==='tools'&&['report','transfer'].includes(originTool))render();}
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkload.css+window.WorkBoardOriginCompanyOverview.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkload.css+window.WorkBoardOriginWeekly.css+window.WorkBoardOriginCompanyOverview.css));
 const originCompanyOverview=window.WorkBoardOriginCompanyOverview.create({esc,icon,refresh:()=>{if(view==='tools'&&originTool==='report'&&originWorkload.isOverview())render()}});
+const originWeekly=window.WorkBoardOriginWeekly.create({mount,esc,icon,notify,getSnapshot:()=>snapshot,refresh:()=>{if(view==='tools'&&originTool==='report'&&originWorkload.isWeekly())render()}});
 const originWorkload=window.WorkBoardOriginWorkload.create({
  mount,esc,icon,notify,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,today:()=>base,
- holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,overview:originCompanyOverview,
+ holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,weekly:originWeekly,overview:originCompanyOverview,
  refresh:()=>{if(view==='tools'&&originTool==='report')render();}
 });
 mount.addEventListener('change',event=>{
@@ -2674,7 +2675,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRetention.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeople.css+window.WorkBoardOriginBulletin.css+window.WorkBoardOriginChecks.css+window.WorkBoardOriginRoutineParts.css+window.WorkBoardOriginBookings.css+window.WorkBoardOriginDuty.css+window.WorkBoardOriginMeetings.css+window.WorkBoardOriginLedger.css+window.WorkBoardOriginAutomation.css+window.WorkBoardOriginApply.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRetention.css+window.WorkBoardOriginCompanyBrand.css+window.WorkBoardOriginNews.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeople.css+window.WorkBoardOriginBulletin.css+window.WorkBoardOriginChecks.css+window.WorkBoardOriginRoutineParts.css+window.WorkBoardOriginBookings.css+window.WorkBoardOriginDuty.css+window.WorkBoardOriginMeetings.css+window.WorkBoardOriginLedger.css+window.WorkBoardOriginAutomation.css+window.WorkBoardOriginApply.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+`
 small{font-size:max(11px,.85em)}
 .section-head h2{white-space:nowrap}
 .searchbox input{min-height:28px}
@@ -2697,12 +2698,14 @@ const originPeopleGroups=window.WorkBoardOriginPeopleGroups.create({mount,esc,no
 const originAuditLog=window.WorkBoardOriginAuditLog.create({mount,esc,notify,download:(...args)=>originWorkTools.download(...args),stringify:rows=>window.WorkBoardTaskCsv.stringify(rows)});
 const originUndo=window.WorkBoardOriginUndo.create({mount,notify,getSnapshot:()=>snapshot,dispatch:dispatchFromTool});
 const originTrash=window.WorkBoardOriginTrash.create({mount,esc,notify,showUndo:originUndo.show,refresh:()=>{if(view==='tools'&&originTool==='trash')render()}});
-const originGuide=window.WorkBoardOriginGuide.create({mount,notify,getView:()=>view==='project'&&originProjects.isOverview()?'projects':view});
+const originGuide=window.WorkBoardOriginGuide.create({mount,notify,getView:()=>view==='project'&&originProjects.isOverview()?'projects':view,openNews:()=>originNews.open()});
 window.WorkBoardOriginKeys.create({mount,notify,getView:()=>view,canAdd:()=>snapshot.canAdd!==false,canEdit:()=>snapshot.canEdit!==false,complete:id=>toggleTaskDone(id),openHelp:()=>originGuide.open(),
  focusSearch(){const input=$('#originSearchInput');input.focus();input.select();if(input.value.trim())renderSearch(input.value)},
  isBusy:()=>panelOpen||Boolean(mount.querySelector('dialog[open]')||document.querySelector('dialog[open]'))||!$('#createMenu').hidden||!$('#originSettingsPanel').hidden||!$('#searchResults').hidden});
 const originBackup=window.WorkBoardOriginBackup.create({mount,esc,notify,getSnapshot:()=>snapshot,download:(...args)=>originWorkTools.download(...args),render:()=>{if(view==='today'||view==='tools'&&originTool==='settings')render()}});
 const originRetention=window.WorkBoardOriginRetention.create({mount,esc,notify,getSnapshot:()=>snapshot,remove:id=>dispatchFromTool({type:'task.expire',id,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser}),render:()=>{if(view==='tools'&&originTool==='settings')render()}});
+const originCompanyBrand=window.WorkBoardOriginCompanyBrand.create({mount,esc,notify,render:()=>{if(view==='tools'&&originTool==='settings')render()}});
+const originNews=window.WorkBoardOriginNews.create({mount,esc,notify,render:()=>{if(view==='today')render()}});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
 const originWorkLogs=window.WorkBoardOriginWorkLogs.create({
@@ -2767,8 +2770,8 @@ function renderOriginTools(){
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
  if(originTool==='trash')body=originTrash.markup(match,originToolLimit);
- if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originAutomation.rulesSection()+originAutomation.featuresSection()+originRetention.section()+originBackup.section()+originAuditLog.section();
- if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
+ if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originAutomation.rulesSection()+originAutomation.featuresSection()+originRetention.section()+originCompanyBrand.section()+originBackup.section()+originAuditLog.section();
+ if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isWeekly()?originWeekly.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
  const links=[['bookings',originBookings,'予約','会議室や備品の空きを見る'],['duty',originDuty,'当番表','電話当番などの割り当てと交代'],['meetings',originMeetings,'会議の記録','決まったことと宿題'],['ledger',originLedger,'台帳','機器の貸し出しと契約の期限']].filter(([,part])=>part.available());
  return `${head('その他','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}${links.map(([id,,label,hint])=>`<button type="button" data-action="${id}-open">${window['WorkBoardOrigin'+id[0].toUpperCase()+id.slice(1)].ICON}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
@@ -4675,6 +4678,9 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='tool-tab'){if(!['templates','archive','trash','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a.startsWith('load-'))return originWorkload.action(el);
+ if(a.startsWith('weekly-'))return void originWeekly.action(el);
+ if(a.startsWith('news-'))return void originNews.action(a);
+ if(a==='brand-clear')return void originCompanyBrand.action(el);
  if(a==='overview-reload')return originCompanyOverview.reload();
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
  if(a.startsWith('condition-'))return originConditions.action(el,render);

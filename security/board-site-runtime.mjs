@@ -51,7 +51,7 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     listUsage:async from=>must(await supabase.from(USAGE).select('day,firebase_bytes,firebase_sent,firebase_connections,database_bytes,file_bytes').gte('day',from).order('day',{ascending:false}))||[],
     saveBilling:async rows=>{must(await supabase.from(BILLING).upsert(rows,{onConflict:'month,company_id'}));},
     listMonths:async()=>[...new Set((must(await supabase.from(BILLING).select('month').order('month',{ascending:false}))||[]).map(row=>row.month))],
-    listBilling:async month=>must(await supabase.from(BILLING).select('company_id,name,people,seat_limit,departments,department_limit,state,measured_on').eq('month',month).order('name'))||[],
+    listBilling:async month=>must(await supabase.from(BILLING).select('company_id,name,plan,people,seat_limit,departments,department_limit,state,measured_on').eq('month',month).order('name'))||[],
     // 添付は、保存場所の中身を消してから台帳の行を消す。逆にすると、持ち主の分からないファイルが残る。
     removeStored:async places=>{
       const ids=(must(await supabase.from(FILES).select('attachment_id').in('room_id',places))||[]).map(row=>row.attachment_id);

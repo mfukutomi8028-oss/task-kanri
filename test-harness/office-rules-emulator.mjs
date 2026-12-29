@@ -268,6 +268,17 @@ try {
   await deny('決まりにない状態', () => chief.set(`${E}/ledger/${id('item')}`, asset(chief, { state: 'gone' })));
   await deny('登録だけできる人が台帳を変える', () => clerk.set(`${E}/ledger/${itemId}`, null));
 
+  // ---- 週報 ----
+  const weekly = (user, change = {}) => ({ text: '終わったこと', revision: 1, by: user.name, uid: user.uid, at: stamp, updatedAt: stamp, ...change }), weekAt = `${E}/weeklies/2027-01-11`;
+  await deny('管理者でない人の週報', () => clerk.set(weekAt, weekly(clerk)));
+  await deny('日付でない番号の週報', () => chief.set(`${E}/weeklies/week1`, weekly(chief)));
+  await deny('長すぎる週報', () => chief.set(weekAt, weekly(chief, { text: 'あ'.repeat(6001) })));
+  await allow('部署の管理者の週報', () => chief.set(weekAt, weekly(chief)));
+  await allow('部署の人が週報を読む', () => clerk.get(`${E}/weeklies`));
+  await deny('部署の外の人が週報を読む', () => staff.get(`${E}/weeklies`));
+  await allow('企業の管理者が週報を直す', () => boss.update({ [`${weekAt}/text`]: '直した', [`${weekAt}/revision`]: 2, [`${weekAt}/updatedAt`]: stamp }));
+  await deny('古い版からの週報の上書き', () => chief.update({ [`${weekAt}/text`]: '古い', [`${weekAt}/revision`]: 2, [`${weekAt}/updatedAt`]: stamp }));
+
   // ---- 受付の案内と、自動のきまり ----
   const guide = (user, change = {}) => ({ faq: '[]', promise: '{}', by: user.name, at: stamp, ...change });
   await allow('管理者が受付の案内を書く', () => chief.set(`${E}/reception`, guide(chief)));
@@ -296,6 +307,13 @@ try {
   await allow('止めた機能の内容を読む', () => clerk.get(`${E}/ledger`));
   await allow('機能を戻す', () => boss.update({ [offAt('bulletin')]: null, [offAt('ledger')]: null, [offAt('apply')]: null }));
   await allow('戻した機能の掲示', () => chief.set(`${R}/bulletins/items/${id('news')}`, news(chief)));
+
+  // ---- 契約したプランで使えない機能 ----
+  await put(`companies/${C}/plan/off`, { ledger: true });
+  await deny('プランで使えない機能を、部署で使う', () => chief.set(`${E}/ledger/${id('item')}`, asset(chief)));
+  await allow('プランで使えない機能の、それまでの内容を読む', () => clerk.get(`${E}/ledger`));
+  await put(`companies/${C}/plan`, null);
+  await allow('使えるプランへ変えたあとの台帳', () => chief.set(`${E}/ledger/${id('item')}`, asset(chief)));
 
   // ---- お試し期間が終わった企業 ----
   await put(`companies/${C}/trialEnd`, Date.now() - 1000);

@@ -5,7 +5,7 @@
   if (root.WorkBoardPersonDataCore) return;
   const KINDS = Object.freeze({
     'shared/tasks': 'タスク', 'shared/schedules': '予定', 'shared/businessMemos': '業務メモ', 'shared/knowledge': 'ナレッジ', 'shared/projects': 'プロジェクト',
-    documents: '文書', worklogs: '作業時間の記録', meetings: '会議の記録', ledger: '台帳', bulletins: '掲示板', approvals: '申請', checks: '点検表', bookings: '予約', duties: '当番表', desks: '部署間の依頼',
+    documents: '文書', worklogs: '作業時間の記録', meetings: '会議の記録', weeklies: '週報', ledger: '台帳', bulletins: '掲示板', approvals: '申請', checks: '点検表', bookings: '予約', duties: '当番表', desks: '部署間の依頼',
     absences: '不在', people: '名簿', logins: 'ログインの記録', audit: '操作の記録'
   });
   const ROLES = Object.freeze({ assignee: '担当', by: '書いた人', author: '書いた人', actor: '操作した人', user: '操作した人', uid: '書いた人', createdBy: '作った人', creator: '作った人', updatedBy: '最後に直した人', completedBy: '完了した人', editor: '直した人', owner: '持ち主', holder: '借りた人', deputy: '代理', deputyName: '代理', name: '本人' });

@@ -285,6 +285,34 @@ try {
   await allow('企業の管理者がタスクを残す年数を決める', () => boss.set(`${A}/taskKeep`, 5));
   await deny('一般の人がタスクを残す年数を変える', () => clerk.set(`${A}/taskKeep`, null));
 
+  // 企業のロゴと色
+  const brand = `${A}/brand`, logo = `data:image/png;base64,${'A'.repeat(200)}=`;
+  await deny('一般の人がロゴを決める', () => clerk.set(brand, { logo }));
+  await deny('外の住所の画像をロゴにする', () => boss.set(brand, { logo: 'https://example.com/logo.png' }));
+  await deny('SVGをロゴにする', () => boss.set(brand, { logo: 'data:image/svg+xml;base64,PHN2Zz4=' }));
+  await deny('大きすぎるロゴ', () => boss.set(brand, { logo: `data:image/png;base64,${'A'.repeat(30000)}` }));
+  await deny('色でない文字', () => boss.set(brand, { color: 'red;}' }));
+  await allow('企業の管理者がロゴと色を決める', () => boss.set(brand, { logo, color: '#2a6f4e' }));
+  await allow('全員がロゴを読む', () => clerk.get(brand));
+  await deny('外の人がロゴを読む', () => other.get(brand));
+
+  // プランのひな形と、企業へ写した値
+  const preset = change => ({ name: '標準', seats: 30, departments: 10, off: { bookings: true }, ...change }), shape = `sitePlans/${fresh('p')}`;
+  await deny('企業の管理者がプランを作る', () => boss.set(shape, preset()));
+  await deny('企業の管理者がプランの一覧を読む', () => boss.get('sitePlans'));
+  await deny('決まりにない機能を止めるプラン', () => site.set(shape, preset({ off: { tasks: true } })));
+  await deny('上限より多い人数のプラン', () => site.set(shape, preset({ seats: 100000 })));
+  await allow('全体の管理者がプランを作る', () => site.set(shape, preset()));
+  await allow('全体の管理者がプランを消す', () => site.set(shape, null));
+  const now = (await site.get(`companies/${C}/plan`)).val();
+  await deny('企業の管理者が、プランで使えない機能を戻す', () => boss.set(`companies/${C}/plan/off`, null));
+  await deny('決まりにない機能を、企業のプランで止める', () => site.set(`companies/${C}/plan`, { ...now, off: { tasks: true } }));
+  await allow('企業にプランの名前と使えない機能を写す', () => site.set(`companies/${C}/plan`, { ...now, label: '標準', off: { bookings: true } }));
+  await allow('一般の人が、使えない機能を読む', () => clerk.get(`companies/${C}/plan/off`));
+  await deny('一般の人がプランを読む', () => clerk.get(`companies/${C}/plan`));
+  await deny('外の人が、使えない機能を読む', () => other.get(`companies/${C}/plan/off`));
+  await allow('プランを元に戻す', () => site.set(`companies/${C}/plan`, now));
+
   // 会話の保存期間
   const keep = `${A}/messageKeep`;
   await deny('一般の人が保存期間を決める', () => clerk.set(keep, { months: 12, at: stamp }));
