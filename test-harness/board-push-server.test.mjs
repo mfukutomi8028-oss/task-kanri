@@ -74,7 +74,7 @@ test('受信箱に本人が書いた新しいものだけを送り、他人の�
 test('予定は、送る直前の内容で相手を決める。消えた・動いた予定は送らない',async()=>{
   const f=await fixture(),send=f.clock.now+45*MINUTE,item=(id,startAt='2026-12-28T11:00')=>({id,startAt,sendAt:send});
   await f.join('edit',f.phones.edit);await f.join('viewer',f.phones.view);
-  assert.equal((await f.call('edit','schedules',{items:[item('s1'),item('s2'),item('gone'),{...item('past'),sendAt:f.clock.now-1}]})).status,'ok');
+  assert.equal((await f.call('edit','schedules',{items:[item('s1'),item('s2'),item('gone'),{...item('past'),sendAt:f.clock.now-15*MINUTE}]})).status,'ok');
   assert.equal(f.jobs.has('alpha/past'),false,'過ぎた時刻は受け付けない');
   await f.tick();assert.equal(f.pushes.length,0);
   f.clock.now=send+MINUTE;
@@ -88,6 +88,37 @@ test('予定は、送る直前の内容で相手を決める。消えた・動�
   // 10分より遅れたもの
   f.data.roomsV2.alpha.shared.schedules.s1.startAt='x';await f.call('edit','schedules',{items:[{id:'s1',startAt:'x',sendAt:f.clock.now+MINUTE}]});f.clock.now+=20*MINUTE;await f.tick();
   assert.equal(f.pushes.length,3);
+});
+
+test('始まる直前に登録した予定も、次の回で1回だけ送る',async()=>{
+  const f=await fixture('2026-12-28T10:50:00+09:00'),items=[{id:'s2',startAt:'2026-12-28T11:00',sendAt:Date.parse('2026-12-28T10:45:00+09:00')}];
+  await f.join('edit',f.phones.edit);
+  assert.equal((await f.call('edit','schedules',{items})).status,'ok');
+  f.clock.now+=MINUTE;await f.tick();
+  assert.deepEqual(f.pushes.map(push=>push.message),[{kind:'schedule',board:'alpha',item:'s2',tag:'s2:2026-12-28T11:00'}]);
+  await f.call('admin','schedules',{items});f.clock.now+=MINUTE;await f.tick();
+  assert.equal(f.pushes.length,1,'別の端末が同じ予定を預けても、2回は送らない');
+});
+
+test('確認リマインダーは、本人の端末だけに時刻どおり送り、件名とメモは送らない',async()=>{
+  const f=await fixture(),at=f.clock.now+2*MINUTE,mine=f.data.roomsV2.alpha.personal.uidEdit,tasks=f.data.roomsV2.alpha.shared.tasks={t1:{title:'秘密の件名',status:'未対応'},t2:{title:'秘密の件名',status:'完了'},t3:{title:'秘密の件名',status:'未対応'}};
+  const pass=async()=>{f.clock.now+=2*MINUTE;await f.tick();return f.pushes.length;},set=async(ids,time)=>{for(const id of ids)mine.reminders[id]={at:time,note:'秘密のメモ',updatedAt:1};return f.call('edit','reminders',{items:ids.map(id=>({id,at:time}))});};
+  mine.reminders={};await f.join('edit',f.phones.edit);await f.join('viewer',f.phones.view);
+  assert.equal((await set(['t1','t2','t3'],at)).status,'ok');
+  mine.reminders.t3.at=at+60*MINUTE;
+  await f.tick();assert.equal(f.pushes.length,0);
+  assert.equal(await pass(),1,'終わったタスクと、時刻を変えたものは送らない');
+  assert.deepEqual(f.pushes[0],{to:'edit',ttl:86400,message:{kind:'reminder',board:'alpha',item:'t1',tag:`task:t1:${at}`}});
+  // 時刻になる前に確認したもの、予定・確認リマインダーを受け取らない設定
+  await set(['t1'],f.clock.now+MINUTE);delete mine.reminders.t1;assert.equal(await pass(),1);
+  mine.noticeSettings={kinds:{schedule:{on:false}}};await set(['t1'],f.clock.now+MINUTE);assert.equal(await pass(),1);
+  delete mine.noticeSettings;await set(['t1'],f.clock.now-1000);assert.equal(await pass(),2,'時刻が過ぎた直後に届いたもの');
+  // 他人のリマインダーは預けられず、予定のふりもできない。閲覧のみの人は、自分の分を使える。
+  await set([],0);await f.call('viewer','reminders',{items:[{id:'t1',at:f.clock.now+MINUTE}]});assert.equal(await pass(),2);
+  assert.equal((await f.call('edit','schedules',{items:[{id:'reminder:uidViewer:t1',startAt:'1',sendAt:f.clock.now+MINUTE}]})).http,400);
+  assert.equal((await f.call('other','reminders',{items:[]})).http,403);
+  for(const items of [null,[{id:'a/b',at:1}],[{id:'t1',at:0}],[{id:'t1',at:1.5}],[{id:'t1',at:1,uid:'uidViewer'}],[{id:'x'.repeat(115),at:1}],Array.from({length:201},(_,i)=>({id:'x'+i,at:1}))])assert.equal((await f.call('edit','reminders',{items})).http,400);
+  assert.equal(tasks.t1.title,'秘密の件名');
 });
 
 test('期限は、手元の時刻で夕方に翌日分、朝に当日分を1回だけ送り、件名は送らない',async()=>{

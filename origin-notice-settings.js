@@ -111,7 +111,7 @@ ${store.KINDS.map(kind => `<tr><th scope="row">${kind.label}${kind.note ? `<smal
       const focused = box.contains(mount.getRootNode().activeElement);
       box.innerHTML = `<h3 id="noticePushTitle">ボードを閉じていても受け取る</h3><p class="notice-push-state" role="status">${PUSH[state] || ''}</p>${pushError ? `<p class="notice-push-error" role="alert">${esc(pushError)}</p>` : ''}
 ${state === 'on' || state === 'off' ? `<div>${state === 'on' ? '<button type="button" data-notice="push-test">試しに送る</button><button type="button" data-notice="push-off">この端末では止める</button>' : '<button type="button" data-notice="push-on">この端末で受け取る</button>'}</div>
-<p>届くのは、予定の15分前、担当になったとき、メンション・返信、担当タスクの期限です。受け取らない種類と、止める時間は、ここでも効きます。ブラウザ会社の配信を通るため、件名や名前は送らず「担当になりました」のように出ます。PCでは、ブラウザを完全に終わらせている間は届きません。</p>` : ''}`;
+<p>届くのは、予定の15分前、確認リマインダー、担当になったとき、メンション・返信、担当タスクの期限です。メッセージや受付など、そのほかのお知らせは、開いている間だけ届きます。受け取らない種類と、止める時間は、ここでも効きます。ブラウザ会社の配信を通るため、件名や名前は送らず「担当になりました」のように出ます。PCでは、ブラウザを完全に終わらせている間は届きません。</p>` : ''}`;
       if (pushing) for (const button of box.querySelectorAll('button')) button.disabled = true;
       else if (focused) box.querySelector('button')?.focus();
     }
