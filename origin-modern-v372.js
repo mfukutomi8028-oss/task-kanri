@@ -2390,7 +2390,7 @@ function renderOriginInbox(){
     </div></article>`;
  }).join('');
  list.innerHTML=html?(html+(found.length>originInboxLimit?`<button type="button" class="origin-inbox-more" data-action="origin-inbox-more">さらに表示（${originInboxLimit} / ${found.length}件）</button>`:''))
- :`<div class="origin-inbox-empty">${icon(important?'mail':'layers',28)}<strong>${important?'該当する重要通知はありません':'アクティビティがありません'}</strong><p>${query?'検索・分類を変更してください。':important?'メンションや返信、担当依頼をここで確認できます。':'保存済みの作成・更新がここに並びます。'}</p></div>`;
+ :`<div class="origin-inbox-empty">${icon(important?'mail':'layers',28)}<strong>${important?'該当する重要通知はありません':'アクティビティがありません'}</strong><p>${originInboxQuery.trim()?'検索・分類を変更してください。':important?'メンションや返信、担当依頼をここで確認できます。':'保存済みの作成・更新がここに並びます。'}</p></div>`;
  list.insertAdjacentHTML('beforeend',originNoticeSettings.mutedMarkup());
  list.scrollTop=scroll;originInboxUpdateBadge();
  if(fromList){
