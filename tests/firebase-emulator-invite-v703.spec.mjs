@@ -39,6 +39,7 @@ test('管理者が作ったリンクから、相手が自分で登録して使�
   await visit(page); await login(page, '管理'); await ready(page);
   await page.evaluate(() => window.WorkBoardAccount.open());
   const dialog = page.locator('#accountDialog');
+  await expect(dialog).toContainText('7日以内に1人だけが登録に使えます。登録した後は、期限なくボードを使えます。');
   await dialog.getByLabel('招待する人の名前').fill('編集');
   await dialog.getByRole('button', { name: '招待リンクを作る' }).click();
   await expect(dialog.getByRole('status')).toContainText('すでにメンバーか招待中');
@@ -105,4 +106,19 @@ test('期限切れと取り消しのリンクは使えず、理由を示す。�
   await ready(member);
   expect((await invites()).find(([token]) => token === now.token)[1].usedBy).toBeUndefined();
   await member.context().close();
+});
+
+test('アカウントの画面は、ボードの明るい・暗い表示にそろう', async ({ page }) => {
+  await visit(page); await login(page, '管理'); await ready(page);
+  const dialog = page.locator('#accountDialog');
+  for (const [theme, paper, ink] of [['dark', 'rgb(29, 34, 43)', 'rgb(235, 237, 244)'], ['light', 'rgb(255, 255, 255)', 'rgb(37, 43, 55)']]) {
+    if (await page.locator('#modernOriginRoot').getAttribute('data-theme') !== theme) await page.locator('#modernOriginRoot #themeBtn').evaluate(button => button.click());
+    await page.evaluate(() => window.WorkBoardAccount.open());
+    await expect(dialog).toHaveCSS('background-color', paper);
+    await expect(dialog).toHaveCSS('background-image', 'none');
+    for (const part of ['h2', '#accountInviteName', 'select', '.ghost-button']) await expect(dialog.locator(part).first()).toHaveCSS('color', ink);
+    await shot(page, `account-${theme}`);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
 });
