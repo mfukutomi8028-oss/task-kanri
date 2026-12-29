@@ -1,5 +1,5 @@
 # This entry point is intentionally compatible with Windows PowerShell 5.1 and PowerShell 7.
-# Source of truth: release-manifest.js + Node release/ownership/first-paint contracts.
+# Source of truth: release-manifest.js + Node release contract.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -9,10 +9,7 @@ if ($null -eq $nodeCommand) {
 }
 
 $contractFiles = @(
-  'test-harness/release-contract.test.mjs',
-  'test-harness/patch-responsibility.test.mjs',
-  'test-harness/version-source-v194.test.mjs',
-  'test-harness/first-paint-version-handoff-v276.test.mjs'
+  'test-harness/release-contract.test.mjs'
 )
 foreach ($file in $contractFiles) {
   if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) {
@@ -31,4 +28,4 @@ try {
 finally {
   Pop-Location
 }
-Write-Output 'Release verification passed (manifest, asset paths, responsibility ledger, first-paint handoff).'
+Write-Output 'Release verification passed (manifest, versions, asset paths).'

@@ -43,7 +43,6 @@ async function boot(page){
  const productionRequests=[];
  await page.addInitScript(({project,room,host,port})=>{
   localStorage.clear();
-  localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
   localStorage.setItem('systemTaskUser','福冨');
   localStorage.setItem('systemTaskRoomId',room);
   const config=Object.freeze({
@@ -62,7 +61,7 @@ async function boot(page){
  await openBoard(page, ROOM);
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
  await page.waitForFunction(()=>
-  document.getElementById('connectionPill')?.classList.contains('remote-online')
+  window.WorkBoardPaletteBridge?.isOnline()===true
   &&window.WorkBoardPaletteBridge?.readSnapshot().tasks.some(t=>t.id==='monthly-parent-v658'),
   undefined,{timeout:30000});
  expect(productionRequests).toEqual([]);

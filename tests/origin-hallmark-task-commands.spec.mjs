@@ -14,7 +14,7 @@ async function launch(page,baseURL,width){
  await page.clock.setFixedTime(new Date('2026-11-24T08:00:00+09:00'));
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await expect(root).toBeVisible();
  const seeded=await page.evaluate(async()=>{

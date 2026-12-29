@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../archive-ui-v182.js', import.meta.url), 'utf8');
-const manifest = readFileSync(new URL('../release-manifest.js', import.meta.url), 'utf8');
-const responsibilities = JSON.parse(readFileSync(new URL('../patch-responsibilities.json', import.meta.url), 'utf8'));
 const DAY = 86400000;
 const INITIAL_NOW = Date.parse('2026-10-08T00:00:00Z');
 
@@ -19,23 +17,6 @@ function boot(rows = []) {
   const intervals = [];
   const listeners = new Map();
   const on = (name, callback) => listeners.set(name, [...(listeners.get(name) || []), callback]);
-  const noOp = () => {};
-  const element = () => ({
-    isConnected: false,
-    classList: { add: noOp, remove: noOp, contains: () => false, toggle: noOp },
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: noOp,
-    appendChild: noOp
-  });
-  const document = {
-    body: { appendChild: node => { node.isConnected = true; }, classList: { add: noOp, remove: noOp } },
-    createElement: element,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    getElementById: () => null,
-    addEventListener: noOp
-  };
   const W = {
     v152: { archives, duplicates },
     taskMap: () => tasks,
@@ -54,9 +35,7 @@ function boot(rows = []) {
   }
   const window = { WorkBoardWorkflowV152: W, WorkBoardSession: { current: () => ({ role: 'editor' }) }, addEventListener: on };
   const sandbox = {
-    window, document, Date: ClockDate,
-    MutationObserver: class { observe() {} },
-    requestAnimationFrame: callback => { callback(); return 1; },
+    window, Date: ClockDate,
     setTimeout: (callback, delay) => { timeouts.push({ callback, delay }); return timeouts.length; },
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); return intervals.length; }
   };
@@ -77,7 +56,6 @@ test('Ver.364: active archive owner retains one delayed startup and one six-hour
   assert.equal(runtime.timeouts[0].delay, 2500);
   assert.equal(runtime.intervals.length, 1);
   assert.equal(runtime.intervals[0].delay, 6 * 60 * 60 * 1000);
-  assert.equal(typeof runtime.window.WorkBoardArchiveV182.renderAll, 'function');
   for (let i = 0; i < 3; i++) runtime.emit('workflow-v152-update');
   assert.equal(runtime.intervals.length, 1, 'update event must not duplicate periodic owner');
   assert.equal(runtime.writes.length, 0, 'ordinary UI refresh must not auto-write archives');
@@ -126,12 +104,4 @@ test('Ver.364: update event does not replace clock arrival for a newly eligible 
   assert.equal(runtime.writes.length, 0, 'current update event is UI-only, not an archive scan');
   await runtime.periodic();
   assert.deepEqual(runtime.writes, [{ id: 'aged-task', reason: 'auto' }]);
-});
-
-test('Ver.364: audit is release-neutral and does not bypass canonical archive writes', () => {
-  const version = Number(manifest.match(/version:\s*["'](\d+)["']/)?.[1]);
-  assert.ok(version >= 296);
-  assert.equal(String(responsibilities.baselineRelease), String(version));
-  assert.match(source, /await W\.archiveTask\(task\.id,'auto'\)/);
-  assert.doesNotMatch(source, /firebase\.database|runTransaction|\.set\(roomRef/);
 });

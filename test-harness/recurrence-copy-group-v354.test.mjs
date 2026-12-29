@@ -43,37 +43,6 @@ test('schedule-copy: all occurrences in a batch carry one immutable series key a
   assert.equal(single.recurrenceDate, '');
 });
 
-test('schedule editing: save preserves occurrence membership and original recurrence date', () => {
-  const input = new Map([
-    ['scheduleStart','2027-02-01T10:00'],
-    ['scheduleEnd','2027-02-01T11:00'],
-    ['scheduleTitle','名称変更'],
-    ['scheduleAssignee','Tester'],
-    ['scheduleLocation','会議室'],
-    ['scheduleCategory','会議'],
-    ['scheduleMemo','詳細'],
-    ['scheduleRelatedTask','task-1']
-  ]);
-  const env = {
-    $: id => ({ value: input.get(id) }),
-    normalizeSchedule: value => value,
-    getCurrentUser: () => 'Tester'
-  };
-  const read = new Function(...Object.keys(env),
-    extract('buildScheduleDraftFromValuesV372') + '\n' +
-    extract('readScheduleDraftFromForm') + '\nreturn readScheduleDraftFromForm;')(...Object.values(env));
-  const existing = {
-    createdAt: 100,createdBy:'Tester',
-    recurrenceSeriesId:'copy-group',recurrenceDate:'2026-12-04'
-  };
-  const result = read('existing-1', existing, 7);
-  assert.ok(!result.error);
-  assert.equal(result.schedule.id, 'existing-1');
-  assert.equal(result.schedule.revision, 7);
-  assert.equal(result.schedule.recurrenceSeriesId, 'copy-group');
-  assert.equal(result.schedule.recurrenceDate, '2026-12-04');
-});
-
 test('schedule-copy: batch metadata is written only for multi-occurrence operations', () => {
   assert.match(source, /const seriesId = dates\.length > 1 \?/);
   assert.match(source, /scheduleCopyDraftForDate\(source, date, generateScheduleId\(\), timestamp \+ index, seriesId\)/);

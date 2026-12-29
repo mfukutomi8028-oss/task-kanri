@@ -1,13 +1,14 @@
 // ブラウザを閉じていても届くお知らせ。だれの、どの端末へ、何を送るかをここで決める。
 // 通知はブラウザ会社の配信サービスを通るため、件名・名前・本文は送らない。送るのは種類と、開くための番号だけ。
 import '../notice-core.js';
+import '../notice-list-core.js';
 import {getJapaneseHolidayName} from '../japanese-holidays.js';
 import {answerTick,board,createBoardGate,exact,fail,isBoardMember,key,readBoardAction,readBoardActor,record,sha,token} from './board-access.mjs';
 import {isPushEndpoint,isPushKeys} from './web-push.mjs';
 
-const {isQuiet,kindOfType,normalize}=globalThis.WorkBoardNoticeCore;
+const {isQuiet,kindOfType,normalize}=globalThis.WorkBoardNoticeCore,{dueNotices}=globalThis.WorkBoardNoticeListCore;
 const EVENT_KINDS=Object.freeze(['assign','mention']);
-const EVENT_AGE=10*60*1000,EVENT_TTL=24*3600,SCHEDULE_TTL=15*60,MAX_ITEMS=200;
+const EVENT_AGE=10*60*1000,EVENT_TTL=24*3600,SCHEDULE_TTL=15*60,DUE_TTL=6*3600,DUE_EVERY=5,DUE_LATE=15*60000,MAX_ITEMS=200;
 const everyone=new Set(['システム','全員','共通']);
 // 利用者名とボード名は、画面と同じく12文字までで比べる。
 const plain=value=>String(value||'').normalize('NFKC').replace(/\s+/g,'').slice(0,12).toLowerCase();
@@ -23,9 +24,17 @@ export function scheduleReceivers(schedule,members,roomName){
   return Object.entries(members).filter(([,member])=>isBoardMember(member)&&(toAll||plain(member.name)===plain(assignee))).map(([uid])=>uid);
 }
 
+// いま知らせる期限。中身の決まりは画面（notice-list-core.js）と同じで、知らせる時刻から15分を過ぎたものは送らない。
+export function dueToSend(tasks,name,now,offsetMinutes,times){
+  const local=value=>localTime(value,offsetMinutes).getTime(),mine=plain(name);
+  const list=Object.values(tasks||{}).filter(task=>record(task)&&mine&&plain(task.assignee)===mine)
+    .map(task=>({title:'',assignee:'me',completed:plain(task.status)==='完了',dueDate:task.dueDate,createdAt:task.createdAt?local(Number(task.createdAt)):0}));
+  return dueNotices({tasks:list,me:'me',now:local(now),times}).filter(notice=>local(now)-notice.at<DUE_LATE);
+}
+
 /** Trusted adapters only: `read` is an Admin database handle, so every path is built from validated keys. */
-export function createBoardPushService({verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,syncJobs,claimJobs,mark,send,reserveRequest,clock=Date.now}={}){
-  if([verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,syncJobs,claimJobs,mark,send,reserveRequest,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted push adapters required');
+export function createBoardPushService({verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,listReceivers,syncJobs,claimJobs,mark,send,reserveRequest,clock=Date.now}={}){
+  if([verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,listReceivers,syncJobs,claimJobs,mark,send,reserveRequest,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted push adapters required');
   // need は、その操作に要る権限（canEdit / canAdd）。なければ読める人みんな。
   async function guard(request,units,operation,need=''){
     if(!token(request.token)||!board(request.board))return fail('invalid');
@@ -50,6 +59,21 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
     const open=devices.filter(device=>{const at=localTime(clock(),device.tzOffset);return !isQuiet(settings.quiet,at.getTime(),Boolean(getJapaneseHolidayName(at)));});
     if(!open.length||(await mark(room,uid,eventKey))?.status!=='ok')return;
     await Promise.all(open.map(async device=>{if(await send(device,{kind,board:room,item,tag:eventKey},ttl)==='gone')await removeDevice(room,uid,device.id);}));
+  }
+
+  // 期限のお知らせ。設定した時刻は人によって違うので、5分ごとに、時刻の来た人だけタスクを読む。
+  async function sendDue(){
+    const now=clock(),tasksOf=new Map();
+    if(Math.floor(now/60000)%DUE_EVERY)return;
+    for(const {room,uid,tzOffset} of await listReceivers())try{
+      if(!board(room)||!key(uid,128))continue;
+      const settings=normalize(await read(`roomsV2/${room}/personal/${uid}/noticeSettings`)),here=localTime(now,tzOffset),minutes=here.getHours()*60+here.getMinutes();
+      const coming=Object.values(settings.due).some(time=>{const [hour,minute]=time.split(':').map(Number),late=minutes-hour*60-minute;return late>=0&&late<DUE_LATE/60000;});
+      if(!settings.kinds.due.on||!coming)continue;
+      if(!tasksOf.has(room))tasksOf.set(room,await read(`roomsV2/${room}/shared/tasks`));
+      const name=await read(`roomsV2/${room}/access/members/${uid}/name`);
+      for(const notice of dueToSend(tasksOf.get(room),name,now,tzOffset,settings.due))await deliver(room,uid,{kind:'due',item:notice.id,eventKey:notice.key,ttl:DUE_TTL});
+    }catch(_){/* 1人の失敗で、ほかの人のお知らせを止めない。 */}
   }
 
   return Object.freeze({
@@ -99,6 +123,7 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
         const [members,roomName]=await Promise.all([read(`roomsV2/${job.room}/access/members`),read(`roomsV2/${job.room}/shared/meta/roomName`)]);
         for(const uid of scheduleReceivers(schedule,members||{},roomName))await deliver(job.room,uid,{kind:'schedule',item:job.id,eventKey:`${job.id}:${job.startAt}`,ttl:SCHEDULE_TTL});
       }catch(_){/* 1件の失敗で、ほかの予定のお知らせを止めない。 */}
+      await sendDue();
       return {status:'ok'};
     }
   });

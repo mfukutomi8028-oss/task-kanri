@@ -10,7 +10,6 @@ async function open(page, { width = 1366, height = 900 } = {}) {
     localStorage.setItem('systemTaskRoomId', 'test-hours');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-hours', JSON.stringify(['田中']));
-    localStorage.removeItem('workBoardFallbackDisplay');
   });
   await page.goto('/?room=test-hours');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');

@@ -1,5 +1,5 @@
 // アカウント情報、メンバー管理、ボードの切り替え、ログアウトの画面。
-// 通常の画面（Origin）は設定パネルから、予備の画面は利用者カードのボタンから開く。
+// 通常の画面（Origin）は設定パネルから、以前の画面は利用者カードのボタンから開く。
 // 権限の正本は Rules で、ここでは管理者に操作の入口を見せるかどうかだけを決める。
 (function installBoardAccount(root) {
   'use strict';
@@ -413,18 +413,10 @@
     report('');
     watch();
     if (managesPeople) void company?.load();
-    // Originの明るい・暗い表示に合わせる。予備の画面には明るい表示しかない。
+    // Originの明るい・暗い表示に合わせる。
     dialog.dataset.theme = document.getElementById('modernOriginRoot')?.dataset.theme || 'light';
     dialog.showModal();
   }
 
-  const panel = document.getElementById('accountPanel');
-  if (panel) {
-    panel.append(
-      el('p', { class: 'account-role' }, ({ viewer: '閲覧者（変更はできません）', contributor: '登録のみ（登録とコメントだけができます）' })[session.role] || session.roleLabel),
-      el('button', { type: 'button', class: 'ghost-button', id: 'openAccount', onclick: open },
-        managesPeople ? 'アカウント・メンバー管理' : 'アカウント'));
-    panel.hidden = false;
-  }
   root.WorkBoardAccount = Object.freeze({ open });
 })(window);

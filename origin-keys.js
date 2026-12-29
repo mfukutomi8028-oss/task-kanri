@@ -129,7 +129,7 @@
       const name = event.key.length === 1 ? event.key.toLowerCase() : '';
       if (!on || !Object.hasOwn(ACTIONS, name) || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.ctrlKey || event.metaKey || event.altKey || (event.shiftKey && name !== '?') || (event.repeat && name !== 'j' && name !== 'k')) return;
-      if (document.documentElement.dataset.wbDisplay !== 'modern' || takesText(event.composedPath()[0]) || isBusy()) return;
+      if (takesText(event.composedPath()[0]) || isBusy()) return;
       event.preventDefault();
       ACTIONS[name]();
     });

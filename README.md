@@ -1,6 +1,6 @@
 # Matoria（マトリア）
 
-以前の名称は「業務管理ボード」、続いて「Matomia」。病院のシステム課などで、日常業務のタスク・予定・個人ToDo・申し送りを整理する静的Webアプリです。GitHub Pagesで配布し、Firebase Realtime Databaseへの接続時に共有データを同期します。現行実装は認証・閲覧権限の安全な境界を保証していないため、**患者情報、要配慮個人情報、パスワードなどの機密情報を入力しないでください**。
+以前の名称は「業務管理ボード」、続いて「Matomia」。病院のシステム課などで、日常業務のタスク・予定・個人ToDo・申し送りを整理する静的Webアプリです。GitHub Pagesで配布し、Firebase Realtime Databaseへの接続時に共有データを同期します。ログインと権限で利用者を分けていますが、データは外部のクラウド（Firebase・Supabase）に保存されます。医療情報を扱うための確認は済んでいないため、**患者情報、要配慮個人情報、パスワードなどの機密情報を入力しないでください**。
 
 本READMEは**現行構成の入口**です。過去Ver.1〜143の詳細な更新履歴は[旧README（Ver.383時点の履歴）](https://github.com/mfukutomi8028-oss/task-kanri/blob/244fb55479a16789e85c3acdd3e2ada4eae976cb/README.md)およびGit履歴に残しています。
 
@@ -31,18 +31,14 @@
 | project-core.js / workspace-projects.js / origin-projects.js | プロジェクトの計算 / 保存 / 画面 |
 | workspace-intake.js / origin-intake.js / request.html・js・css | 受付の保存 / 画面 / 送る人の画面 |
 | qr-code.js / print-sheet.js | QRコードの作成 / 1枚の書類の印刷（レポートと受付の案内が共用） |
-| その他のルートJS/CSS・assets/ | 機能別コード・デザイン・旧ブラウザ互換資産 |
-| patch-responsibilities.json | 実装責務とbaselineReleaseの管理 |
+| その他のルートJS/CSS・assets/ | 機能別コード・デザイン・画像 |
 | test-harness/・tests/ | Protocol・Playwright・Firebase Emulatorテスト |
 | .github/workflows/regression-checks.yml | Protocol・Browser・Firebaseを独立実行し最終ゲートで判定 |
 | .github/workflows/pages.yml | mainの配布資産を検査・ステージングしてPagesへ公開 |
 
-2026年10月9日時点の現行Releaseは **304** です。正式な公開バージョンを確認する場合は、release-manifest.js の version と patch-responsibilities.json の baselineRelease が一致するかを確認してください。将来のリリースではこのREADMEの数字を基準にしないでください。
+公開中のバージョンは release-manifest.js の version を正本とします。各ページの `?v=` と release-notes.md も同じ番号にそろえ、テストで一致を確かめます。
 
-GitHub Pagesは test-harness/build-pages-runtime-v382.mjs が生成する .pages-runtime/ を公開します。実行用のルートHTML/JS/CSSとassets/を残し、テストコード・開発設定・監査文書はWeb公開から除外します。互換用の過去JS/CSS/画像には、キャッシュ済みの旧HTMLが参照する可能性があるため、参照調査なしに削除しないでください。
-
-Ver.390では、現行CSSと完全同一の旧CSS 7件をGitから退役し、Pagesのステージング時だけ同一バイトで旧URLを生成します。旧URLの公開を維持しながら重複ファイルを削減する仕組みです。互換マップと退役前の内容ハッシュはテストで保護します（[整理台帳](docs/LEGACY_RUNTIME_ASSET_RETIREMENT_V389.md)）。
-Ver.391では旧JS・CSS・画像の重複3件にも同じ公開互換方式を拡張し、公開URLを保ちつつGit内の重複を除きます。
+GitHub Pagesは test-harness/build-pages-runtime-v382.mjs が生成する .pages-runtime/ を公開します。実行に必要なルートのHTML・JS・CSSと assets/ だけを含め、テスト・開発設定・文書は公開しません。画面の部品は公開時に3つのファイルへまとめます（release-manifest.js の `bundleAssets` を false にすると、まとめずに読み込みます）。
 
 ## 開発環境と検証
 
@@ -82,13 +78,10 @@ npmの直接devDependenciesはpackage.jsonで管理しています。2026年10�
 - 患者情報・医療記録・秘密情報は保存しないでください。医療機関での正式運用には、監査記録、バックアップ／復旧、運用規程を含む独立した検証が別途必要です。
 - 本番接続の操作やRules変更は、既存業務データの閲覧・書込範囲へ影響するため、十分な検証と責任者判断を経てください。通常の自動テストはEmulatorで実施します。
 
-## 変更履歴・整理計画
+## 関連する文書
 
-- [履歴へ移した旧版監査・リリース文書（Ver.145〜214）](docs/HISTORICAL_NOTES_ARCHIVE_V387.md)
-- [回帰テストの詳細](REGRESSION_TESTS.md)
-- [現行責務と旧コード互換](PATCH_RESPONSIBILITY_MAP.md)
-- [物理ファイル整理ロードマップ（Issue #292）](https://github.com/mfukutomi8028-oss/task-kanri/issues/292)
-- [GitHub Pull Requests](https://github.com/mfukutomi8028-oss/task-kanri/pulls)
-- [過去READMEの正本（Ver.383時点）](https://github.com/mfukutomi8028-oss/task-kanri/blob/244fb55479a16789e85c3acdd3e2ada4eae976cb/README.md)
+- [テストの種類と追加のしかた](test-harness/README.md)
+- [画面の決まり（言葉・色・配置）](design.md)
+- [変更の内容](release-notes.md)
 
-昔のリリースノートや作業結果はGit履歴に残ります。このREADMEには現行の使い方・安全境界・開発入口だけを維持し、詳細な監査結果は変更PRや個別文書へ記録します。
+古い版の説明や監査の記録は、Gitの履歴に残っています（[Ver.383時点のREADME](https://github.com/mfukutomi8028-oss/task-kanri/blob/244fb55479a16789e85c3acdd3e2ada4eae976cb/README.md)、[旧画面を撤去する前のVer.809](https://github.com/mfukutomi8028-oss/task-kanri/tree/723ee93c)）。

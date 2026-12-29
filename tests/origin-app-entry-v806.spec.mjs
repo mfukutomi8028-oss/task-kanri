@@ -8,7 +8,6 @@ async function prepare(page, { app = true, width = 390 } = {}) {
     localStorage.setItem('systemTaskRoomId', 'test-entry');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-entry', JSON.stringify(['田中', '佐藤']));
-    localStorage.removeItem('workBoardFallbackDisplay');
     window.__badge = [];
     navigator.setAppBadge = async count => { window.__badge.push(count); };
     navigator.clearAppBadge = async () => { window.__badge.push(0); };

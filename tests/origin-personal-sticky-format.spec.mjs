@@ -5,7 +5,7 @@ test.use({locale:'ja-JP',serviceWorkers:'block'});
 async function openStickyBoard(page,width){
  await page.setViewportSize({width,height:width===320?740:900});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await root.locator((width<=770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
  if(width<=770)await root.locator('[data-memo-header-mode="personal"]').click();
