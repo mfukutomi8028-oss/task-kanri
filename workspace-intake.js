@@ -8,10 +8,25 @@ export const KIND_LIMIT = 12;
 export const parseKinds = value => [...new Set(String(value ?? '').split(/\r?\n/).map(item => item.trim()).filter(Boolean))];
 export const INTAKE_STATUSES = Object.freeze(['new', 'task', 'declined', 'done']);
 
+// プロジェクトに足した項目のうち、フォームで尋ねるもの。定義と答えはどちらも文字列（JSON）で保存する。
+// 答えは外から届くため、形を確かめてから使う。
+export const ASK_LIMIT = 10;
+const ASKS_MAX = 6000;
+const ASK_TYPES = ['text', 'long', 'number', 'date', 'select', 'multi', 'check'];
+function parseList(value) {
+  try { const list = JSON.parse(value || '[]'); return Array.isArray(list) ? list.filter(item => item && typeof item === 'object').slice(0, ASK_LIMIT) : []; }
+  catch { return []; }
+}
+export const normalizeAsks = list => (Array.isArray(list) ? list : []).filter(item => /^[A-Za-z0-9_-]{1,80}$/.test(item?.id) && ASK_TYPES.includes(item.type) && item.name)
+  .map(({ id, name, type, options, required }) => ({ id, name: String(name), type, options: (Array.isArray(options) ? options : []).map(String), required: Boolean(required) }));
+const parseAsks = value => normalizeAsks(parseList(value));
+const parseExtra = value => parseList(value).filter(item => typeof item.id === 'string' && typeof item.name === 'string')
+  .map(item => ({ id: item.id.slice(0, 80), name: item.name.slice(0, 30), value: Array.isArray(item.value) ? item.value.slice(0, 30).map(entry => String(entry).slice(0, 40)) : String(item.value ?? '').slice(0, 500) }));
+
 export function normalizeIntake(id, value) {
   const text = (key, limit) => String(value?.[key] ?? '').slice(0, limit), time = key => Number(value?.[key]) || 0;
   return { id, form: text('form', 40), title: text('title', 80) || '件名なし', body: text('body', 3000), name: text('name', 40), contact: text('contact', 100),
-    dept: text('dept', 40), kind: text('kind', 40), due: /^\d{4}-\d{2}-\d{2}$/.test(value?.due) ? value.due : '', reply: text('reply', 500),
+    dept: text('dept', 40), kind: text('kind', 40), due: /^\d{4}-\d{2}-\d{2}$/.test(value?.due) ? value.due : '', reply: text('reply', 500), extra: parseExtra(value?.extra),
     status: INTAKE_STATUSES.includes(value?.status) ? value.status : 'new', taskId: text('taskId', 80), handledBy: text('handledBy', 12),
     createdAt: time('createdAt'), updatedAt: time('updatedAt') };
 }
@@ -95,7 +110,12 @@ export function createIntakeStore({ api, account, roomId, sharedPath, role, task
     const kinds = parseKinds(command.kinds ?? form?.kinds), askDept = Boolean(command.askDept ?? form?.askDept), askDue = Boolean(command.askDue ?? form?.askDue);
     if (!title || title.length > 60 || description.length > 500) return { ok: false, error: 'invalid-input' };
     if (kinds.length > KIND_LIMIT || kinds.some(kind => kind.length > 40)) return { ok: false, error: 'invalid-kinds' };
-    const questions = { askDept, askDue, kinds: kinds.join('\n') };
+    const asks = normalizeAsks(command.asks ?? parseAsks(form?.asks)), project = asks.length ? String(command.project ?? form?.project ?? '') : '';
+    if (asks.length > ASK_LIMIT || (asks.length && !project)) return { ok: false, error: 'invalid-asks' };
+    const asksText = asks.length ? JSON.stringify(asks) : null;
+    if (asksText?.length > ASKS_MAX) return { ok: false, error: 'invalid-asks' };
+    // 使わないときは null にして、保存先に残さない。
+    const questions = { askDept, askDue, kinds: kinds.join('\n'), project: project || null, asks: asksText };
     if (command.type === 'intake.form.save' && token && form) {
       const values = { title, description, ...questions, enabled: command.enabled ?? form.enabled };
       return write(Object.fromEntries(Object.entries(values).map(([key, value]) => [`intakeForms/${token}/${key}`, value])));
@@ -113,7 +133,7 @@ export function createIntakeStore({ api, account, roomId, sharedPath, role, task
     start, dispatch, follow,
     snapshot: () => ({ state, isAdmin, canEdit, full: items.length >= INTAKE_LIST_LIMIT, items: items.map(item => ({ ...item })),
       form: form ? { title: String(form.title || ''), description: String(form.description || ''),
-        askDept: Boolean(form.askDept), askDue: Boolean(form.askDue), kinds: String(form.kinds || ''), enabled: Boolean(form.enabled), token,
+        askDept: Boolean(form.askDept), askDue: Boolean(form.askDue), kinds: String(form.kinds || ''), project: String(form.project || ''), asks: parseAsks(form.asks), enabled: Boolean(form.enabled), token,
         today: Number(form.gate?.from) + DAY > Date.now() ? Number(form.gate?.count) || 0 : 0 } : null })
   });
 }

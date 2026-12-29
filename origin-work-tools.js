@@ -2,7 +2,7 @@
 // 計算は work-report-core.js と task-csv-core.js、保存は app.js の task.import が受け持つ。
 (function installOriginWorkTools(root) {
   'use strict';
-  const report = root.WorkBoardReportCore, csv = root.WorkBoardTaskCsv;
+  const report = root.WorkBoardReportCore, csv = root.WorkBoardTaskCsv, core = root.WorkBoardProjectCore;
   if (!report || !csv || root.WorkBoardOriginWorkTools) return;
 
   const CHUNK = 100, LIST_LIMIT = 10, PREVIEW_ROWS = 5;
@@ -93,6 +93,7 @@
 .work-mapping{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px 16px;padding:8px 0 4px}
 .work-mapping label,.work-values label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--ink-soft)}
 .work-mapping select{width:100%}
+.work-target{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;color:var(--ink-soft)}
 .work-values{display:grid;gap:8px;max-width:680px;padding:8px 0 4px}
 .work-value{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:12px;font-size:13px}
 .work-value span{overflow-wrap:anywhere}
@@ -216,7 +217,7 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
       notify(`${name}をCSVで保存しました。`);
     }
     const EXPORTS = Object.freeze({
-      tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: csv.exportTasks },
+      tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: tasks => csv.exportTasks(tasks, getSnapshot().projects) },
       schedules: { label: '予定', items: () => getSnapshot().schedules, write: csv.exportSchedules },
       memos: { label: '業務メモ', items: getMemos, write: csv.exportMemos },
       knowledge: { label: 'ナレッジ', items: () => getSnapshot().knowledge, write: csv.exportKnowledge }
@@ -224,11 +225,16 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
 
     // ---- 取り込み ----
     const canImport = () => root.WorkBoardSession?.current?.()?.role !== 'viewer';
+    // 取り込み先のプロジェクト。途中でアーカイブや削除をされたときは、プロジェクトなしとして扱う。
+    const importProjects = () => (getSnapshot().projects || []).filter(project => !project.archived);
+    const target = () => importProjects().find(project => project.id === source.projectId);
+    const targetFields = () => core.fieldList(target());
+    const targetStatuses = () => core.taskStatuses(getSnapshot(), target()?.id || '');
     function currentPlan() {
       const snapshot = getSnapshot();
       return csv.plan({
-        ...source, existing: snapshot.tasks,
-        board: { statuses: snapshot.statuses, categories: snapshot.categories, assignees: snapshot.assignees, currentUser: snapshot.currentUser }
+        ...source, fields: targetFields(), existing: snapshot.tasks,
+        board: { statuses: targetStatuses(), categories: snapshot.categories, assignees: snapshot.assignees, currentUser: snapshot.currentUser }
       });
     }
 
@@ -240,7 +246,7 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
         const rows = csv.parse(csv.decode(await file.arrayBuffer()));
         if (rows.length < 2) throw new Error('empty');
         if (rows.length - 1 > csv.LIMITS.rows) throw new Error('too-many');
-        source = { name: file.name, rows, mapping: csv.guessMapping(rows[0]), choices: {}, includeCompleted: true, skipDuplicates: true };
+        source = { name: file.name, rows, mapping: csv.guessMapping(rows[0]), choices: {}, projectId: '', includeCompleted: true, skipDuplicates: true };
       } catch (error) {
         const reasons = {
           'too-large': 'ファイルが5MBを超えています。分けて保存し直してください。',
@@ -256,7 +262,7 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
     async function runImport() {
       if (job?.running) return;
       if (!job) {
-        const tasks = byGrid ? grid.collect() : currentPlan().tasks.map(({ line, completed, ...task }) => task);
+        const tasks = byGrid ? grid.collect() : currentPlan().tasks.map(({ line, completed, ...task }) => ({ ...task, projectId: target()?.id || '' }));
         if (!tasks?.length) return;
         const items = tasks.map(task => ({ ...task, id: newId() }));
         const snapshot = getSnapshot();
@@ -298,11 +304,11 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
 
     function mappingMarkup() {
       const headers = source.rows[0];
-      return `<div class="work-mapping">${csv.FIELDS.map(field => `<label>${field.label}${field.key === 'title' ? '（必須）' : ''}<select id="workMap-${field.key}" data-work-change="mapping" data-field="${field.key}"><option value="-1">取り込まない</option>${headers.map((header, index) => `<option value="${index}"${source.mapping[field.key] === index ? ' selected' : ''}>${esc(header || `${index + 1}列目`)}</option>`).join('')}</select></label>`).join('')}</div>`;
+      return `<div class="work-mapping">${[...csv.FIELDS, ...targetFields().map(field => ({ key: `field:${field.id}`, label: esc(field.name) }))].map(field => `<label>${field.label}${field.key === 'title' ? '（必須）' : ''}<select id="workMap-${field.key}" data-work-change="mapping" data-field="${field.key}"><option value="-1">取り込まない</option>${headers.map((header, index) => `<option value="${index}"${source.mapping[field.key] === index ? ' selected' : ''}>${esc(header || `${index + 1}列目`)}</option>`).join('')}</select></label>`).join('')}</div>`;
     }
     function valuesMarkup(plan) {
       const snapshot = getSnapshot();
-      const options = { status: snapshot.statuses, assignee: snapshot.assignees, category: snapshot.categories, priority: csv.PRIORITIES };
+      const options = { status: targetStatuses(), assignee: snapshot.assignees, category: snapshot.categories, priority: csv.PRIORITIES };
       return Object.entries(VALUE_FIELDS).filter(([field]) => plan.values[field]?.length).map(([field, label]) => {
         const list = plan.values[field], unmatched = list.filter(item => !item.matched).length;
         return panel(`import-${field}`, `${label}の割り当て${unmatched ? `（要確認 ${unmatched}件）` : '（確認済み）'}`, `<div class="work-values">${list.map((item, index) => `<div class="work-value"><span>${esc(item.value)} <small class="work-note">${item.count}件</small>${item.matched ? '' : '<em>要確認</em>'}</span><select id="workValue-${field}-${index}" aria-label="${esc(`${label}「${item.value}」の割り当て先`)}" data-work-change="value" data-field="${field}" data-source="${esc(item.value)}">${options[field].map(option => `<option${option === item.target ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></div>`).join('')}</div>`, unmatched > 0);
@@ -310,11 +316,13 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
     }
 
     function previewMarkup() {
-      const plan = currentPlan(), mapped = csv.FIELDS.filter(field => source.mapping[field.key] >= 0).length;
+      const plan = currentPlan(), mapped = [...csv.FIELDS.map(field => field.key), ...targetFields().map(field => `field:${field.id}`)].filter(key => source.mapping[key] >= 0).length;
       const warnings = [];
       if (plan.unreadableDates) warnings.push(`読み取れない日付が${plan.unreadableDates}か所あります。空欄にし、元の値を説明へ残します。`);
+      if (plan.unreadableFields) warnings.push(`追加の項目に合わない値が${plan.unreadableFields}か所あります。空欄にし、元の値を説明へ残します。`);
       if (plan.shortened) warnings.push(`${csv.LIMITS.title}文字を超える件名が${plan.shortened}件あります。全文を説明へ残します。`);
       return `<div class="work-steps"><div class="work-bar"><strong>${esc(source.name)}</strong><span class="work-note">${source.rows.length - 1}行</span>${button('reset', '別のファイルを選ぶ')}</div>
+${importProjects().length ? `<label class="work-target">取り込む先のプロジェクト<select id="workImportProject" data-work-change="project"><option value="">プロジェクトなし</option>${importProjects().map(project => `<option value="${esc(project.id)}"${source.projectId === project.id ? ' selected' : ''}>${esc(project.name)}</option>`).join('')}</select></label>` : ''}
 ${plan.error ? notice('件名にあたる列が分かりませんでした。下の「列の対応」で選んでください。', 'is-error') : ''}
 ${panel('import-mapping', `列の対応（${mapped}列を使用）`, mappingMarkup(), Boolean(plan.error))}
 ${plan.error ? '' : `${valuesMarkup(plan)}
@@ -357,7 +365,7 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       else if (id === 'report-csv') {
         const data = currentReport();
         const tasks = [...new Set([...data.created, ...data.completed])];
-        if (tasks.length) download(`業務レポート_${data.period.label}`.replace(/[\\/:*?"<>|]/g, '-'), csv.exportTasks(tasks)); else notify('この期間に該当するタスクはありません。');
+        if (tasks.length) download(`業務レポート_${data.period.label}`.replace(/[\\/:*?"<>|]/g, '-'), csv.exportTasks(tasks, getSnapshot().projects)); else notify('この期間に該当するタスクはありません。');
         return;
       }
       else if (id === 'export') { const item = EXPORTS[value]; download(item.label, item.write(item.items())); return; }
@@ -374,6 +382,8 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       if (kind === 'file') { if (element.files?.[0]) void readFile(element.files[0]); return true; }
       if (kind === 'assignee') view.assignee = element.value;
       else if (kind === 'mapping') { source.mapping = { ...source.mapping, [element.dataset.field]: Number(element.value) }; source.choices = {}; }
+      // 項目は取り込み先ごとに違うため、列の対応と値の割り当てを決め直す。
+      else if (kind === 'project') { source.projectId = element.value; source.mapping = csv.guessMapping(source.rows[0], targetFields()); source.choices = {}; }
       else if (kind === 'value') source.choices = { ...source.choices, [element.dataset.field]: { ...source.choices[element.dataset.field], [element.dataset.source]: element.value } };
       else source[kind] = element.checked;
       refresh();

@@ -64,7 +64,7 @@
 <div class="form-field comment-body"><label for="originCommentText">コメント</label><textarea id="originCommentText" name="text" maxlength="6000" placeholder="対応状況や申し送りを入力"></textarea></div>
 <fieldset class="comment-changes"><legend>コメントと一緒に変える <small>変えない項目は、そのままで構いません</small></legend>
 <label class="form-field">種類<select name="commentType">${TYPES.map(type => `<option>${type}</option>`).join('')}</select></label>
-<label class="form-field">状態<select name="status">${options(snapshot.statuses, base.status)}</select></label>
+<label class="form-field">状態<select name="status">${options(root.WorkBoardProjectCore.taskStatuses(snapshot, task.projectId), base.status)}</select></label>
 <label class="form-field">担当<select name="assignee">${options(snapshot.assignees, base.assignee)}</select></label>
 <label class="form-field">期限日${dateControl('dueDate', base.dueDate)}</label>
 <label class="form-field">期限時刻<input type="time" name="dueTime" value="${esc(base.dueTime)}"/></label></fieldset>

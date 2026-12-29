@@ -92,13 +92,26 @@
   const toDate = value => { const d = new Date(value); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
   const toStamp = value => { if (!(value > 0)) return ''; const d = new Date(value); return `${toDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
-  function exportTasks(tasks) {
+  // 値は、読み取り直せるように桁区切りや「2027/01/15」への書き換えをしない形で出す。
+  const plainField = (field, value) => value === undefined || value === null || value === false ? ''
+    : field.type === 'check' ? 'はい' : Array.isArray(value) ? value.join('、') : String(value);
+  // プロジェクトに足した項目は、同じ名前を1つの列にまとめる。決まった見出しと同じ名前には印を付ける。
+  function exportTasks(tasks, projects = []) {
+    const core = root.WorkBoardProjectCore, byId = new Map((projects || []).map(project => [project.id, project]));
+    const used = [...new Set(tasks.map(task => task.projectId).filter(id => byId.has(id)))].map(id => byId.get(id));
+    const lists = new Map(used.map(project => [project.id, core.fieldList(project)])), names = [...new Set([...lists.values()].flat().map(field => field.name))];
+    const base = ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日', '完了の理由'];
+    const extraHead = [...(used.length ? ['プロジェクト'] : []), ...names.map(name => base.includes(name) || name === 'プロジェクト' ? `${name}（追加の項目）` : name)];
+    const extra = task => [...(used.length ? [byId.get(task.projectId)?.name || ''] : []), ...names.map(name => {
+      const field = lists.get(task.projectId)?.find(item => item.name === name);
+      return field ? plainField(field, task.fields?.[field.id]) : '';
+    })];
     return stringify([
-      ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日', '完了の理由'],
+      [...base, ...extraHead],
       ...tasks.map(task => [task.title, task.description, task.status, task.priority, task.category, task.assignee,
         task.requester, task.dueDate, task.dueTime, (task.tags || []).join(', '),
         (task.checklist || []).map(item => `[${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),
-        toStamp(task.createdAt), toStamp(task.completedAt), task.completed ? task.completedReason || '対応済み' : ''])
+        toStamp(task.createdAt), toStamp(task.completedAt), task.completed ? task.completedReason || '対応済み' : '', ...extra(task)])
     ]);
   }
   const exportSchedules = items => stringify([
@@ -116,8 +129,14 @@
   ]);
 
   // 見出しごとの列番号。別名の並び順を優先度とし、同じ列を2つの項目へ割り当てない。
-  function guessMapping(headers) {
+  // fields は、取り込み先のプロジェクトに足した項目。見出しが同じ名前の列へ割り当てる。
+  function guessMapping(headers, fields = []) {
     const folded = headers.map(foldHeader), used = new Set(), mapping = {};
+    for (const { id, name } of fields) {
+      const index = folded.findIndex((header, at) => (header === foldHeader(name) || header === foldHeader(`${name}（追加の項目）`)) && !used.has(at));
+      mapping[`field:${id}`] = index;
+      if (index >= 0) used.add(index);
+    }
     for (const { key, names } of FIELDS) {
       mapping[key] = -1;
       for (const name of names) {
@@ -241,15 +260,28 @@
 
   const duplicateKey = (title, dueDate) => `${fold0(title)}\u0000${dueDate || ''}`;
 
-  function plan({ rows, mapping, board, existing = [], choices = {}, includeCompleted = true, skipDuplicates = true, now = Date.now() }) {
+  // 取り込む文字を、項目の種類に合う形へ直す。合わないときは error を返し、元の値は説明へ残す。
+  function readField(field, raw, order) {
+    const core = root.WorkBoardProjectCore;
+    if (field.type === 'check') return { value: truthy(raw) || fold(raw) === 'はい' || undefined };
+    if (field.type === 'date') { const moment = parseMoment(raw, order); return moment ? { value: moment.date } : { error: true }; }
+    if (field.type === 'multi') {
+      const list = raw.split(/[,、;\n]/).map(item => item.trim()).filter(Boolean).map(item => matchBoard(item, field.options));
+      return list.every(Boolean) ? core.fieldValue(field, list) : { error: true };
+    }
+    if (field.type === 'select') { const value = matchBoard(raw, field.options); return value ? { value } : { error: true }; }
+    return core.fieldValue(field, raw);
+  }
+
+  function plan({ rows, mapping, fields = [], board, existing = [], choices = {}, includeCompleted = true, skipDuplicates = true, now = Date.now() }) {
     if (!(mapping.title >= 0)) return { error: 'title-required', tasks: [], skipped: [], values: {} };
     const records = toRecords(rows, mapping);
     const values = collectValues(records, mapping, board, choices);
     const lookup = Object.fromEntries(Object.entries(values).map(([field, list]) => [field, new Map(list.map(item => [item.value, item]))]));
-    const order = dayMonthOrder(records.flatMap(record => ['dueDate', 'createdAt', 'completedAt'].map(record.cell)));
+    const order = dayMonthOrder(records.flatMap(record => ['dueDate', 'createdAt', 'completedAt', ...fields.filter(field => field.type === 'date').map(field => `field:${field.id}`)].map(record.cell)));
     const known = new Set(existing.map(task => duplicateKey(task.title, task.dueDate)));
     const tasks = [], skipped = [];
-    let unreadableDates = 0, shortened = 0;
+    let unreadableDates = 0, unreadableFields = 0, shortened = 0;
 
     for (const record of records) {
       const cell = record.cell, fullTitle = cell('title').replace(/\s+/g, ' ');
@@ -289,6 +321,14 @@
       const kept = [...new Set(tags)].filter((_, index, all) => all.slice(0, index + 1).join(',').length <= LIMITS.tags);
       if (kept.length < new Set(tags).size) notes.push(`元のタグ：${tags.join('、')}`);
       task.tags = kept;
+      if (fields.length) {
+        task.fields = {};
+        for (const field of fields) {
+          const raw = cell(`field:${field.id}`), result = raw ? readField(field, raw, order) : {};
+          if (result.error) { unreadableFields += 1; notes.push(`元の${field.name}：${raw}`); }
+          else if (result.value !== undefined) task.fields[field.id] = result.value;
+        }
+      }
       task.checklist = [...checklistFrom(cell('checklist')), ...record.items];
       const suffix = notes.length ? `\n\n―― 取り込み元の情報 ――\n${[...new Set(notes)].join('\n')}` : '';
       task.description = `${lead}${cell('description')}${suffix}`.trim();
@@ -300,7 +340,7 @@
       task.completedAt = completed ? Math.min(stamp(finished), now) : 0;
       tasks.push(task);
     }
-    return { tasks, skipped, values, unreadableDates, shortened, sourceRows: rows.length - 1 };
+    return { tasks, skipped, values, unreadableDates, unreadableFields, shortened, sourceRows: rows.length - 1 };
   }
 
   root.WorkBoardTaskCsv = Object.freeze({

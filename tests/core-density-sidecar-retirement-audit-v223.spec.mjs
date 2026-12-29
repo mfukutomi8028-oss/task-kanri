@@ -4,6 +4,8 @@ const ROOM = 'test-core-density-sidecar-retirement-audit-v223';
 const SIDECAR = 'core-view-density-v188.js';
 
 async function installLocalState(page) {
+  // 予定の15分前から終わりまでは、お知らせが画面の上に出てボタンを隠す。実行した時刻で結果が変わらないよう、朝8時に固定する。
+  await page.clock.setFixedTime(new Date(new Date().setHours(8, 0, 0, 0)));
   await page.addInitScript(({ room }) => {
     localStorage.clear();
     localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める

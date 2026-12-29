@@ -2,6 +2,7 @@
 // 新しく届いたことの知らせは app.js がお知らせ（reminder-center.js）へ渡す。
 (function installOriginIntake(root) {
   'use strict';
+  const core = root.WorkBoardProjectCore;
   if (root.WorkBoardOriginIntake) return;
   const STEP = 30;
   const TABS = Object.freeze([['new', '未対応'], ['task', '対応中'], ['closed', '終わったもの']]);
@@ -11,6 +12,7 @@
     'permission-denied': '権限がないか、受付の準備が終わっていないため、保存できませんでした。',
     'write-not-available': '共同データに接続していないため、保存できませんでした。',
     'invalid-kinds': '種類は12個まで、1つ40文字以内で入力してください。',
+    'invalid-asks': '追加で尋ねる項目は10個まで選べます。選択肢が多い項目は、減らしてください。',
     'invalid-reply': '返信は500文字以内で入力してください。',
     'invalid-input': '見出しは1〜60文字、説明は500文字以内で入力してください。'
   });
@@ -29,6 +31,10 @@
 .intake-side .project-form{margin-top:14px}
 .intake-questions{display:flex;flex-wrap:wrap;gap:0 20px}
 .intake-side .intake-check{display:flex;flex-direction:row;align-items:center;gap:9px;min-height:44px}
+.intake-extra{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px 18px;margin:0;font-size:14px}
+.intake-extra dt{font-size:12px;color:var(--muted)}
+.intake-extra dd{margin:2px 0 0;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.intake-body+.intake-extra{margin-top:10px}
 .intake-check input{width:20px;height:20px;min-height:0;flex:none;accent-color:var(--accent)}
 .intake-reply{padding-left:14px;border-left:3px solid var(--accent);display:grid;gap:8px}
 .intake-reply strong{font-size:13px}
@@ -56,21 +62,33 @@
       return `<button type="button" class="side-link" data-action="intake-open" ${activeView === 'intake' ? 'aria-current="page"' : ''}>${icon('tray', 19)}<span>受付</span>${count ? `<small class="is-new" aria-label="未対応${count}件">${count}</small>` : ''}</button>`;
     }
 
+    const answerText = answer => [answer.value].flat().join('、');
     function itemMarkup(item, canEdit) {
       const task = getData().tasks.find(entry => entry.id === item.taskId);
       const actions = !canEdit ? '' : `<div class="project-actions">${item.status === 'new' ? `<button type="button" class="primary-button" data-action="intake-task" data-id="${esc(item.id)}">${icon('plus', 16)} タスクにする</button><button type="button" class="secondary-button" data-action="intake-status" data-id="${esc(item.id)}" data-value="done">対応済みにする</button><button type="button" class="secondary-button" data-action="intake-status" data-id="${esc(item.id)}" data-value="declined">見送る</button>` : ''}
 ${task ? `<button type="button" class="secondary-button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}">${icon('tasks', 16)} タスクを開く</button>` : ''}${item.status !== 'new' ? `<button type="button" class="text-button" data-action="intake-status" data-id="${esc(item.id)}" data-value="new">未対応に戻す</button>` : ''}<button type="button" class="text-button" data-action="intake-reply" data-id="${esc(item.id)}">${item.reply ? '返信を直す' : '返信を書く'}</button>${['done', 'declined'].includes(item.status) ? `<button type="button" class="text-button project-danger" data-action="intake-delete" data-id="${esc(item.id)}">削除</button>` : ''}</div>`;
-      const body = `<p class="intake-body">${esc(item.body)}</p>`;
+      const body = `<p class="intake-body">${esc(item.body)}</p>${item.extra?.length ? `<dl class="intake-extra">${item.extra.map(answer => `<div><dt>${esc(answer.name)}</dt><dd>${esc(answerText(answer))}</dd></div>`).join('')}</dl>` : ''}`;
       const reply = replying?.id === item.id && canEdit
         ? `<form class="intake-reply" data-intake-reply><label for="intakeReply"><strong>${esc(item.name)}さんへの返信</strong></label><textarea id="intakeReply" name="reply" maxlength="500" placeholder="対応の予定や、確認の結果など">${esc(replying.text)}</textarea><p class="project-note">送った人が、控えのリンクで読めます。患者さんの情報は書かないでください。${item.reply ? '空にして保存すると、返信を取り消します。' : ''}</p><div class="project-actions"><button class="primary-button">返信を保存</button><button type="button" class="secondary-button" data-action="intake-reply-cancel">やめる</button></div></form>`
         : item.reply ? `<div class="intake-reply"><strong>返信</strong><p class="intake-body">${esc(item.reply)}</p></div>` : '';
       return `<article class="intake-item"><h3>${esc(item.title)}${tab === 'closed' ? ` <span class="tag ${item.status === 'done' ? 'done' : ''}">${LABELS[item.status]}</span>` : ''}</h3><div class="intake-meta">${item.kind ? `<span>種類：${esc(item.kind)}</span>` : ''}<span>${item.dept ? `${esc(item.dept)}　` : ''}${esc(item.name)}</span>${item.contact ? `<span>連絡先：${esc(item.contact)}</span>` : ''}${item.due ? `<span>希望日：${dateLabel(item.due)}</span>` : ''}<span>${when(item.createdAt)}</span>${item.handledBy ? `<span>対応：${esc(item.handledBy)}</span>` : ''}</div>${item.status === 'new' ? body : `<details><summary>内容を見る</summary>${body}</details>`}${reply}${replying?.id === item.id ? '' : actions}</article>`;
     }
+    // プロジェクトに足した項目を、フォームでも尋ねる。答えはタスクの同じ項目へ入る。
+    const askedProject = form => (getSnapshot().projects || []).find(project => project.id === (draft?.project ?? form?.project ?? ''));
+    const chosenAsks = form => core.fieldList(askedProject(form)).filter(field => draft ? `ask:${field.id}` in draft : form?.asks.some(ask => ask.id === field.id))
+      .map(({ id, name, type, options, required }) => ({ id, name, type, options, required }));
+    function askMarkup(form) {
+      const projects = (getSnapshot().projects || []).filter(project => !project.archived && core.fieldList(project).length), chosen = askedProject(form);
+      if (!projects.length && !chosen) return '';
+      const asked = new Set(chosenAsks(form).map(ask => ask.id)), stale = !draft && form?.asks.length && JSON.stringify(form.asks) !== JSON.stringify(chosenAsks(form));
+      return `<label>プロジェクトの「追加の項目」も尋ねる<select id="intakeProject" name="project"><option value="">尋ねない</option>${[...new Set([...projects, chosen].filter(Boolean))].map(project => `<option value="${esc(project.id)}" ${project === chosen ? 'selected' : ''}>${esc(project.name)}</option>`).join('')}</select></label>
+${chosen ? `<div class="intake-questions">${core.fieldList(chosen).map(field => `<label class="intake-check"><input type="checkbox" name="ask:${esc(field.id)}" ${asked.has(field.id) ? 'checked' : ''}>${esc(field.name)}${field.required ? '（必須）' : ''}</label>`).join('')}</div><p class="project-note">タスクにするとき、このプロジェクトの同じ項目に答えが入ります。</p>${stale ? '<p class="project-error" role="status">項目の内容が変わっています。「変更を保存」を押すと、フォームに反映します。</p>' : ''}` : ''}`;
+    }
     function formMarkup(form) {
       // 新しく作るときは、院内の依頼でよく要る所属と希望日を、はじめから尋ねる。
       const checked = key => (draft ? key in draft : form ? form[key] : true) ? 'checked' : '';
       const value = key => esc(draft?.[key] ?? form?.[key] ?? (key === 'title' ? 'お問い合わせ・ご依頼' : ''));
-      return `<form class="project-form" data-intake-form><label>フォームの見出し<input id="intakeTitle" name="title" required maxlength="60" value="${value('title')}"></label><label>送る人への説明（任意）<textarea id="intakeDescription" name="description" maxlength="500" placeholder="受け付ける内容、返事の目安など">${value('description')}</textarea></label><label>種類の選択肢（任意・1行に1つ）<textarea id="intakeKinds" name="kinds" rows="3" placeholder="例：&#10;パソコンの不具合&#10;アカウントの申請">${value('kinds')}</textarea></label><p class="project-note">タスクの分類と同じ名前にすると、タスクにするときに分類も入ります。</p><div class="intake-questions"><label class="intake-check"><input type="checkbox" name="askDept" ${checked('askDept')}>所属・部署を尋ねる</label><label class="intake-check"><input type="checkbox" name="askDue" ${checked('askDue')}>希望日を尋ねる</label></div>${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<div class="project-actions"><button class="${form ? 'secondary-button' : 'primary-button'}">${form ? '変更を保存' : '受付フォームを作る'}</button></div></form>`;
+      return `<form class="project-form" data-intake-form><label>フォームの見出し<input id="intakeTitle" name="title" required maxlength="60" value="${value('title')}"></label><label>送る人への説明（任意）<textarea id="intakeDescription" name="description" maxlength="500" placeholder="受け付ける内容、返事の目安など">${value('description')}</textarea></label><label>種類の選択肢（任意・1行に1つ）<textarea id="intakeKinds" name="kinds" rows="3" placeholder="例：&#10;パソコンの不具合&#10;アカウントの申請">${value('kinds')}</textarea></label><p class="project-note">タスクの分類と同じ名前にすると、タスクにするときに分類も入ります。</p><div class="intake-questions"><label class="intake-check"><input type="checkbox" name="askDept" ${checked('askDept')}>所属・部署を尋ねる</label><label class="intake-check"><input type="checkbox" name="askDue" ${checked('askDue')}>希望日を尋ねる</label></div>${askMarkup(form)}${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<div class="project-actions"><button class="${form ? 'secondary-button' : 'primary-button'}">${form ? '変更を保存' : '受付フォームを作る'}</button></div></form>`;
     }
     function sideMarkup({ form, isAdmin }) {
       if (!form) return isAdmin ? `<section class="project-panel intake-side"><h2>受付フォームを作る</h2><p class="project-note" style="margin-top:6px">リンクを知っている人が、ログインせずに依頼や問い合わせを送れるようになります。届いた内容はこのボードのメンバーだけが読めます。</p>${formMarkup(null)}</section>`
@@ -92,9 +110,16 @@ ${isAdmin ? `<div class="project-actions" style="margin-top:12px"><button type="
     // タスクの編集画面へ、届いた内容を写す。保存できると、app.js が受付とタスクを結び付ける。
     function seed(id) {
       const item = intake().items.find(entry => entry.id === id);
-      return item ? { intakeId: item.id, title: item.title, requester: item.dept || item.name, ...(item.due ? { due: item.due } : {}),
-        ...(getSnapshot().categories.includes(item.kind) ? { category: item.kind } : {}),
-        desc: `${item.body}\n\n受付：${when(item.createdAt)}　${[item.dept, item.name].filter(Boolean).join('　')}${item.contact ? `（${item.contact}）` : ''}${item.kind ? `\n種類：${item.kind}` : ''}` } : null;
+      if (!item) return null;
+      // 今の項目に合う答えは項目へ、項目が無くなった・合わない答えは説明へ入れる。
+      const project = item.extra?.length ? (getSnapshot().projects || []).find(entry => entry.id === intake().form?.project && !entry.archived) : null;
+      const raw = Object.fromEntries((item.extra || []).map(answer => [answer.id, answer.value]));
+      for (const field of core.fieldList(project)) if (field.type === 'check' && raw[field.id]) raw[field.id] = true;
+      const { values } = core.readFields(project, raw, {}, { checkRequired: false });
+      const rest = (item.extra || []).filter(answer => !Object.hasOwn(values, answer.id)).map(answer => `\n${answer.name}：${answerText(answer)}`).join('');
+      return { intakeId: item.id, title: item.title, requester: item.dept || item.name, ...(item.due ? { due: item.due } : {}),
+        ...(project ? { projectId: project.id, fields: values } : {}), ...(getSnapshot().categories.includes(item.kind) ? { category: item.kind } : {}),
+        desc: `${item.body}\n\n受付：${when(item.createdAt)}　${[item.dept, item.name].filter(Boolean).join('　')}${item.contact ? `（${item.contact}）` : ''}${item.kind ? `\n種類：${item.kind}` : ''}${rest}` };
     }
 
     // 壁や受付に貼る案内。送る人はQRコードを読み取るだけでフォームを開ける。
@@ -140,9 +165,12 @@ ${isAdmin ? `<div class="project-actions" style="margin-top:12px"><button type="
       const values = draft = Object.fromEntries(new FormData(form)), exists = Boolean(intake().form);
       error = values.title.trim() ? '' : '見出しを入力してください。';
       if (error) return refresh();
-      if (await write({ type: 'intake.form.save', title: values.title, description: values.description, kinds: values.kinds, askDept: 'askDept' in values, askDue: 'askDue' in values }, exists ? '保存しました' : '受付フォームを作りました')) { draft = null; editingForm = false; refresh(); }
+      if (await write({ type: 'intake.form.save', title: values.title, description: values.description, kinds: values.kinds, askDept: 'askDept' in values, askDue: 'askDue' in values, project: values.project || '', asks: chosenAsks(intake().form) }, exists ? '保存しました' : '受付フォームを作りました')) { draft = null; editingForm = false; refresh(); }
     }, true);
     mount.addEventListener('input', event => { const form = isActive() && event.target.closest?.('[data-intake-form]'); if (form) draft = Object.fromEntries(new FormData(form)); if (replying && event.target.id === 'intakeReply') replying.text = event.target.value; });
+
+    // 尋ねるプロジェクトを変えたら、選べる項目を出し直す。
+    mount.addEventListener('change', event => { if (event.target.id === 'intakeProject') { refresh(); mount.querySelector('#intakeProject')?.focus({ preventScroll: true }); } });
 
     return Object.freeze({ render, action, sideLink, seed, show });
   }

@@ -2103,6 +2103,7 @@ test('Origin detail next/previous crosses the first 24 tasks and memos without m
 
 
 test('Origin mobile details share a readable hierarchy for tasks, ToDo, appointments and notes',async({page})=>{
+ await page.clock.setFixedTime(new Date(new Date().setHours(8,0,0,0))); // 予定のお知らせが重ならない時刻
  test.setTimeout(90000);
  const host=await launchOriginV415(page,'origin-detail-reader-v594-room',390);
  await page.setViewportSize({width:390,height:568});
@@ -2187,6 +2188,7 @@ test('Origin mobile details share a readable hierarchy for tasks, ToDo, appointm
 
 
 test('Origin linked task and schedule details navigate both ways and restore parent context',async({page})=>{
+ await page.clock.setFixedTime(new Date(new Date().setHours(8,0,0,0))); // 予定のお知らせが重ならない時刻
  test.setTimeout(120000);
  const host=await launchOriginV415(page,'origin-related-links-v595-room',390);
  await page.setViewportSize({width:390,height:568});
@@ -2372,6 +2374,7 @@ test('Origin searches appointments across weeks and returns to the matching week
 
 
 test('Origin busy week days preview four entries, expand, browse hidden records, and survive viewport changes',async({page})=>{
+ await page.clock.setFixedTime(new Date(new Date().setHours(8,0,0,0))); // 予定のお知らせが重ならない時刻
  test.setTimeout(90000);
  const host=await launchOriginV415(page,'origin-v497-calendar-busy-days-room',390);
  const fixture=await page.evaluate(async()=>{

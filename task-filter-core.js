@@ -4,7 +4,7 @@
   'use strict';
   if (root.WorkBoardTaskFilterCore) return;
 
-  const ME = '@me', NONE = '@none', MAX_VALUES = 40, MAX_TEXT = 80, MAX_WORDS = 200;
+  const ME = '@me', NONE = '@none', MAX_VALUES = 40, MAX_TEXT = 130, MAX_WORDS = 200;
   const REVIEW = '確認待ち';
   // 画面の「進行中」「すべて」など、1つだけ選ぶ大きな区分。task の createdByMe と watching は、開いている人から見た値。
   const SCOPES = Object.freeze({
@@ -29,7 +29,9 @@
     { key: 'priority', code: 'pr', label: '優先度', of: task => task.priority },
     { key: 'project', code: 'pj', label: 'プロジェクト', of: task => task.projectId, empty: 'プロジェクトなし' },
     { key: 'milestone', code: 'ms', label: 'マイルストーン', of: task => task.milestoneId, empty: 'マイルストーンなし' },
-    { key: 'requester', code: 'rq', label: '依頼者', of: task => task.requester, empty: '依頼者なし' }
+    { key: 'requester', code: 'rq', label: '依頼者', of: task => task.requester, empty: '依頼者なし' },
+    // 値は「項目のID:選んだ値」。同じ項目の中はどれか、別の項目どうしは両方に当てはまるものを探す。
+    { key: 'field', code: 'xf', label: '追加の項目', tags: true, of: task => task.fieldTags || [] }
   ].map(Object.freeze));
   const DATES = Object.freeze([
     { key: 'due', code: 'du', label: '期限', presets: ['late', 'today', 'week', 'nextWeek', 'next7', 'month', 'none'], of: task => task.due },
@@ -95,18 +97,21 @@
 
   // 担当者の名前は、開いた人自身の名前なら「自分」として比べる。
   function matcher(filter, { today, me = '' }) {
-    const lists = LISTS.filter(({ key }) => filter[key]).map(({ key, of }) => ({
+    const groups = new Map();
+    for (const item of filter.field || []) { const id = item.split(':')[0]; groups.set(id, [...(groups.get(id) || []), item]); }
+    const tagged = task => [...groups.values()].every(items => items.some(item => task.fieldTags?.includes(item)));
+    const lists = LISTS.filter(({ key, tags }) => filter[key] && !tags).map(({ key, of }) => ({
       of, wanted: new Set(filter[key].map(value => key === 'assignee' && value === me ? ME : value))
     }));
     const dates = DATES.filter(({ key }) => filter[key]).map(({ key, of }) => ({ of, range: rangeOf(filter[key], today) }));
-    return task => lists.every(({ of, wanted }) => wanted.has(of(task) || NONE)) && dates.every(({ of, range }) => {
+    return task => tagged(task) && lists.every(({ of, wanted }) => wanted.has(of(task) || NONE)) && dates.every(({ of, range }) => {
       const day = of(task);
       if (range.none) return !day;
       return Boolean(day) && (!range.from || day >= range.from) && (!range.to || day <= range.to) && !(range.open && task.completed);
     });
   }
 
-  const searchable = task => [task.title, task.status, task.priority, task.category, task.assignee, task.requester, task.desc, ...(task.tags || [])].join(' ').toLocaleLowerCase();
+  const searchable = task => [task.title, task.status, task.priority, task.category, task.assignee, task.requester, task.desc, task.fieldWords, ...(task.tags || [])].join(' ').toLocaleLowerCase();
   // 区分・検索の言葉・くわしい条件をすべて合わせた判定。件数を出す場所は、必ずこれを使う。
   // unstarted: 開始日より前のタスクも出す表示（ガントチャート）。くわしい条件で探すときは、どの表示でも出して件数をそろえる。
   function tester(filter, { today, me = '', unstarted = false }) {

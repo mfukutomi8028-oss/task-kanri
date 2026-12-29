@@ -114,7 +114,7 @@
 
     const board = () => {
       const snapshot = getSnapshot();
-      return { statuses: snapshot.statuses, categories: snapshot.categories, assignees: snapshot.assignees, currentUser: snapshot.currentUser };
+      return { statuses: snapshot.commonStatuses, categories: snapshot.categories, assignees: snapshot.assignees, currentUser: snapshot.currentUser };
     };
     const inspect = () => check(rows, { board: board(), existing: getSnapshot().tasks });
     const optionsFor = (field, info) => field === 'priority' ? csv.PRIORITIES : field === 'assignee' ? info.assignees : info.categories;

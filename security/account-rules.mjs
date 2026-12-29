@@ -116,7 +116,8 @@ export const accountRules = {
           form: { '.validate': `newData.isString() && newData.val().matches(${token}) && (!data.exists() || newData.val() === data.val())` },
           title: text(1, 80), body: text(1, 3000), name: text(1, 40), contact: text(0, 100),
           dept: text(1, 40), kind: text(1, 40), due: { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' },
-          reply: text(1, 500),
+          // プロジェクトに足した項目への答え（文字列にした一覧）
+          reply: text(1, 500), extra: text(1, 6000),
           status: { '.validate': "newData.val() === 'new' || newData.val() === 'task' || newData.val() === 'declined' || newData.val() === 'done'" },
           createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
           taskId: text(1, 80), handledBy: text(1, 12), updatedAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
@@ -163,6 +164,8 @@ export const accountRules = {
       title: text(1, 60), description: text(0, 500),
       // 送る人に尋ねる項目。kinds は選択肢を改行で区切ったもの。
       askDept: { '.validate': 'newData.isBoolean()' }, askDue: { '.validate': 'newData.isBoolean()' }, kinds: text(0, 500),
+      // 尋ねる「追加の項目」と、その項目があるプロジェクト
+      asks: text(1, 6000), project: text(1, 80),
       createdAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
       gate: {
         // 新しい受付と同時にだけ進められる。間隔と件数の上限をここで守る。

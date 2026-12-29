@@ -126,6 +126,7 @@ const state = {
   users: loadUsers(),
   userColors: loadUserColors(),
   categories: loadCategories(),
+  categoryStyles: loadCategoryStyles(),
   taskTemplates: loadTaskTemplates(),
   // 本人が決めた状態の一覧。未設定なら、ボード共通の初期値（sharedStatuses）を使う。
   statusSettings: { list: null, revision: 0 },
@@ -446,6 +447,7 @@ function setupFirebase() {
     if (Array.isArray(meta.users)) setUsers(meta.users, { persist: false, silent: true });
     if (meta.userColors && typeof meta.userColors === "object") setUserColors(meta.userColors, { persist: false, silent: true });
     if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
+    setCategoryStyles(meta.categoryStyles);
     if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
     state.sharedStatuses = Array.isArray(meta.statuses) ? uniqueStatuses(meta.statuses) : null;
     syncCurrentUserStatuses();
@@ -850,12 +852,13 @@ function setupEvents() {
 // 空は「対応済み」として扱う。以前に完了したタスクも、そのまま同じ意味になる。
 const COMPLETION_REASONS = ["対応済み", "対応しない", "重複", "再現しない", "その他"];
 
-function normalizeTask({ notice, descriptionFormat, ...task }) {
+function normalizeTask({ notice, descriptionFormat, fields, ...task }) {
   return {
     ...task,
     // 使っていないときは項目ごと持たない。
     ...(notice ? { notice } : {}),
     ...(descriptionFormat ? { descriptionFormat } : {}),
+    ...(fields && Object.keys(fields).length ? { fields } : {}),
     ...window.WorkBoardProjectCore.planFields(task),
     id: task.id,
     title: task.title || "",
@@ -1738,11 +1741,9 @@ function renderActivity(task, mode = "comments") {
   }).join("");
 }
 
-async function duplicateTask(id) {
-  const source = state.tasks.find(t => t.id === id);
-  if (!source) return;
-  const now = Date.now();
-  const copy = normalizeTask({
+// 複製したタスク。新しい記録なので、版・系列・実績・コメントは引き継がない。
+function copyOfTask(source, now, values = {}) {
+  return normalizeTask({
     ...source,
     id: generateId(),
     // A new record must start at revision zero. Inheriting the source's
@@ -1751,13 +1752,12 @@ async function duplicateTask(id) {
     operationId: "",
     nextRecurringTaskId: "",
     recurringParentId: "",
-    title: `コピー：${source.title}`,
     // A duplicate begins an independent series, not a child occurrence.
     recurrenceRule: { ...source.recurrenceRule, anchorDate: todayISO(),
       occurrenceDate: "", seriesId: "", generatedCount: 0,
       selectedDates: source.recurrence === "dates"
         ? (source.recurrenceRule?.selectedDates || []).filter(date => date > todayISO()) : [] },
-    status: getDefaultOpenStatus(),
+    status: getDefaultOpenStatus(source.projectId),
     pinned: false,
     completedAt: 0,
     completedMemo: "",
@@ -1771,14 +1771,34 @@ async function duplicateTask(id) {
     createdBy: getCurrentUser(),
     createdAt: now,
     updatedBy: getCurrentUser(),
-    updatedAt: now
+    updatedAt: now,
+    ...values
   });
-  const result = await persistTask(copy);
+}
+async function duplicateTask(id) {
+  const source = state.tasks.find(t => t.id === id);
+  if (!source) return;
+  const now = Date.now(), copy = copyOfTask(source, now, { title: `コピー：${source.title}` });
+  const below = projectStore.descendantsOf(id);
+  const together = below.length > 0 && below.length < 200
+    && confirm(`下のタスク${below.length}件も一緒に複製しますか？\n「キャンセル」を選ぶと、このタスクだけを複製します。`);
+  let result;
+  if (together) {
+    // 親から順に並んでいるので、写した親の番号を引きながら同じ形を作れる。
+    const ids = new Map([[id, copy.id]]), copies = [copy];
+    below.forEach((task, index) => {
+      const child = copyOfTask(task, now + index + 1, { parentId: ids.get(task.parentId) });
+      ids.set(task.id, child.id);
+      copies.push(child);
+    });
+    result = await commitTaskSet('task-duplicate', Object.fromEntries(copies.map(task => [task.id, { ...task, revision: 1 }])),
+      Object.fromEntries(copies.map(task => [task.id, -1])));
+  } else result = await persistTask(copy);
   if (!result.ok) return showWriteFailure(result, "タスクを複製できませんでした。元のタスクは変更されていません。");
   state.selectedId = copy.id;
   state.layout = "tasks";
   render();
-  toast("タスクを複製しました");
+  toast(together ? `タスクを${below.length + 1}件複製しました` : "タスクを複製しました");
   return {ok:true,id:copy.id};
 }
 
@@ -5230,10 +5250,14 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
     if (!confirm("この予定を削除しますか？")) return { ok: false, error: "cancelled" };
     return deleteSchedule(id, options.expectedRevision ?? null);
   }
-  if (!confirm(`「${item.title || id}」を削除しますか？関連予定の参照も解除されます。`)) {
+  const children = state.tasks.filter(task => task.parentId === id).map(task => task.id);
+  const about = !children.length ? "" : item.parentId ? `\n下の${children.length}件は残り、1つ上のタスクの下へ移ります。` : `\n子タスク${children.length}件は削除されず、独立したタスクになります。`;
+  if (!confirm(`「${item.title || id}」を削除しますか？関連予定の参照も解除されます。${about}`)) {
     return { ok: false, error: "cancelled" };
   }
-  return requestTaskDelete(id, options.base);
+  const result = await requestTaskDelete(id, options.base);
+  if (result?.ok && children.length) await projectStore.liftChildren(children, item.parentId || "");
+  return result;
 }
 
 async function commitRecurringDelete(selection, scope) {
@@ -6774,7 +6798,7 @@ function nextRecurringChild(parent) {
     task: normalizeTask({
       ...parent,
       id,
-      status: getDefaultOpenStatus(),
+      status: getDefaultOpenStatus(parent.projectId),
       dueDate,
       dueTime: dueDate ? String(parent.dueTime || "") : "",
       recurrenceRule: {
@@ -7348,7 +7372,7 @@ function applyCommentChanges(draft, values, original) {
   };
   if (!next.dueDate) next.dueTime = '';
   const date = next.dueDate ? parseISODate(next.dueDate) : null;
-  if (!getStatusList().concat(original.status).includes(next.status)
+  if (!taskStatusList(original.projectId).concat(original.status).includes(next.status)
     || !getAssigneeOptions().concat(original.assignee).includes(next.assignee)
     || (next.dueDate && !(/^\d{4}-\d{2}-\d{2}$/.test(next.dueDate) && date && toISODate(date) === next.dueDate))
     || (next.dueTime && !/^\d{2}:\d{2}$/.test(next.dueTime))) return null;
@@ -7818,9 +7842,9 @@ function loadStatuses() {
 
   return [...DEFAULT_STATUSES];
 }
-function getTaskStatusesNotIn(list) {
+function getTaskStatusesNotIn(list, tasks) {
   const result = [];
-  for (const task of state.tasks || []) {
+  for (const task of tasks) {
     const name = sanitizeStatus(task.status);
     if (name && !list.includes(name) && !result.includes(name)) result.push(name);
   }
@@ -7830,13 +7854,22 @@ function getStatusList(options = {}) {
   const base = uniqueStatuses(state.statuses?.length ? state.statuses : DEFAULT_STATUSES);
   if (options.includeTaskOnly === false) return base;
 
-  const taskOnly = getTaskStatusesNotIn(base);
+  const taskOnly = getTaskStatusesNotIn(base, options.tasks || state.tasks || []);
   if (!taskOnly.length) return base;
 
   const withoutComplete = base.filter(status => !isCompletedStatus(status));
   const complete = base.find(isCompletedStatus) || COMPLETED_STATUS;
   return uniqueStatuses([...withoutComplete, ...taskOnly, complete]);
 }
+// 自分の状態の一覧を持つプロジェクトなら、その一覧。持たないとき、プロジェクトの無いときは null。
+function ownStatusesOf(projectId) {
+  return projectId ? window.WorkBoardProjectCore.statusNames(projectStore.find(projectId)) : null;
+}
+// 共通の状態。自分の一覧を持つプロジェクトのタスクだけが使う状態は、ここには混ぜない。
+function commonStatusList() {
+  return getStatusList({ tasks: (state.tasks || []).filter(task => !ownStatusesOf(task.projectId)) });
+}
+const taskStatusList = projectId => ownStatusesOf(projectId) || commonStatusList();
 function syncCurrentUserStatuses() {
   state.statuses = state.statusSettings.list || state.sharedStatuses || loadStatuses();
   localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
@@ -7849,8 +7882,8 @@ function isCompletedStatus(status) {
 function isProtectedDeleteStatus(status) {
   return DEFAULT_STATUSES.some(item => normalizeText(item) === normalizeText(status));
 }
-function getDefaultOpenStatus() {
-  return getStatusList({ includeTaskOnly: false }).find(status => !isCompletedStatus(status)) || "未着手";
+function getDefaultOpenStatus(projectId = '') {
+  return ownStatusesOf(projectId)?.[0] || getStatusList({ includeTaskOnly: false }).find(status => !isCompletedStatus(status)) || "未着手";
 }
 function normalizeStatus(value) {
   const raw = sanitizeStatus(value);
@@ -7925,7 +7958,7 @@ async function renameStatus(oldName, newValue) {
   if (isCompletedStatus(oldName)) return toast("完了は名称変更できません", true);
   if (next !== oldName && getStatusList({ includeTaskOnly: false }).some(status => normalizeText(status) === normalizeText(next))) return toast("同じ状態が既にあります", true);
   const nextStatuses = getStatusList({ includeTaskOnly: false }).map(status => status === oldName ? next : status);
-  const updates = Object.fromEntries(state.tasks.filter(task => task.status === oldName).map(original => {
+  const updates = Object.fromEntries(state.tasks.filter(task => task.status === oldName && !ownStatusesOf(task.projectId)).map(original => {
     const draft = cloneTask(original); draft.status = next; draft.updatedAt = Date.now(); draft.updatedBy = getCurrentUser();
     return [original.id, { original, draft }];
   }));
@@ -7945,7 +7978,7 @@ async function deleteStatus(name) {
   }
   const statuses = getStatusList({ includeTaskOnly: false });
   if (statuses.length <= 1) return;
-  const used = state.tasks.some(task => task.status === name);
+  const usedBy = state.tasks.filter(task => task.status === name && !ownStatusesOf(task.projectId)), used = usedBy.length > 0;
   const fallback = getDefaultOpenStatus() === name
     ? (statuses.find(status => status !== name && !isCompletedStatus(status)) || COMPLETED_STATUS)
     : getDefaultOpenStatus();
@@ -7954,7 +7987,7 @@ async function deleteStatus(name) {
     : `${name}を削除しますか？`;
   if (!confirm(message)) return;
   const nextStatuses = statuses.filter(status => status !== name);
-  const updates = Object.fromEntries(state.tasks.filter(task => task.status === name).map(original => {
+  const updates = Object.fromEntries(usedBy.map(original => {
     const draft = cloneTask(original); draft.status = fallback; draft.updatedAt = Date.now(); draft.updatedBy = getCurrentUser();
     return [original.id, { original, draft }];
   }));
@@ -7984,6 +8017,23 @@ async function saveStatusSettings() {
 
 function categoriesKey() {
   return `system-task-categories:${ROOM_ID}`;
+}
+function categoryStylesKey() {
+  return `system-task-category-styles:${ROOM_ID}`;
+}
+function loadCategoryStyles() {
+  try { return window.WorkBoardProjectCore.normalizeCategoryStyles(JSON.parse(localStorage.getItem(categoryStylesKey()) || '[]')); }
+  catch { return []; }
+}
+function setCategoryStyles(styles) {
+  state.categoryStyles = window.WorkBoardProjectCore.normalizeCategoryStyles(styles);
+  localStorage.setItem(categoryStylesKey(), JSON.stringify(state.categoryStyles));
+}
+// 分類の名前を変える・消すとき、色とひな形も同じ保存で合わせる。無いときは書き込みの対象に含めない。
+function categoryStyleFields(name, next = '') {
+  if (!state.categoryStyles.some(item => item.name === name)) return {};
+  const others = state.categoryStyles.filter(item => item.name !== next || next === name);
+  return { categoryStyles: next ? others.map(item => item.name === name ? { ...item, name: next } : item) : others.filter(item => item.name !== name) };
 }
 function sanitizeCategory(value) {
   return String(value || "").normalize("NFKC").trim().slice(0, 20);
@@ -8082,8 +8132,10 @@ async function renameCategory(oldName, newValue) {
     const draft = cloneTask(original); draft.category = next; draft.updatedAt = Date.now(); draft.updatedBy = getCurrentUser();
     return [original.id, { original, draft }];
   }));
-  const result = await commitMetaAndTaskUpdates('category-rename', { categories: nextCategories, categoriesUpdatedAt: Date.now() }, updates);
+  const styleFields = categoryStyleFields(oldName, next);
+  const result = await commitMetaAndTaskUpdates('category-rename', { categories: nextCategories, categoriesUpdatedAt: Date.now(), ...styleFields }, updates);
   if (!result.ok) return showWriteFailure(result, '分類名を更新できませんでした。');
+  if (styleFields.categoryStyles) setCategoryStyles(styleFields.categoryStyles);
   state.categories = nextCategories; localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   renderCategoryManager();
   render();
@@ -8103,8 +8155,10 @@ async function deleteCategory(name) {
     const draft = cloneTask(original); draft.category = fallback; draft.updatedAt = Date.now(); draft.updatedBy = getCurrentUser();
     return [original.id, { original, draft }];
   }));
-  const result = await commitMetaAndTaskUpdates('category-delete', { categories: nextCategories, categoriesUpdatedAt: Date.now() }, updates);
+  const styleFields = categoryStyleFields(name);
+  const result = await commitMetaAndTaskUpdates('category-delete', { categories: nextCategories, categoriesUpdatedAt: Date.now(), ...styleFields }, updates);
   if (!result.ok) return showWriteFailure(result, '分類を削除できませんでした。');
+  if (styleFields.categoryStyles) setCategoryStyles(styleFields.categoryStyles);
   state.categories = nextCategories; localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
   renderCategoryManager();
   render();
@@ -9322,7 +9376,10 @@ function paletteNextSnapshot() {
     users: state.users.map(user => String(user)),
     assignees: getAssigneeOptions().map(value => String(value)),
     statuses: getStatusList().map(status => String(status)),
+    commonStatuses: commonStatusList(),
     categories: [...state.categories],
+    categoryStyles: state.categoryStyles.map(item => ({ ...item })),
+    categoryStyleRevision: normalizeRevision(state.metaRevisions.categoryStyles),
     templates: state.taskTemplates.map(item=>({...item})),
     templateRevision: normalizeRevision(state.metaRevisions.taskTemplates),
     management:{users:[...state.users],categories:[...state.categories],statuses:getStatusList({includeTaskOnly:false}),protectedStatuses:getStatusList({includeTaskOnly:false}).filter(isProtectedDeleteStatus),colors:{...state.userColors}},
@@ -9337,7 +9394,7 @@ function paletteNextSnapshot() {
       recurrence: task.recurrence || 'none', recurrenceRule: {...task.recurrenceRule}, hasSeries:isRecurringDeleteCandidate('task',task),knowledgeId:task.knowledgeId||'', pinned: Boolean(task.pinned),
       favorite: isTaskStarred(task.id), completed: isCompletedStatus(task.status), completedAt: task.completedAt || 0,
       revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0,
-      projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual,
+      projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual, fields: { ...task.fields },
       number: projectStore.numberOf(task.id), createdBy: task.createdBy, updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
     projects: projectStore.snapshot(),
@@ -9615,7 +9672,7 @@ function isValidTaskInput(value, existing = null) {
   return Boolean(value.title) && value.title.length <= 80 && value.requester.length <= 40 && value.tagsRaw.length <= 80
     && value.description.length <= 6000 && value.checklistText.length <= 6000
     && getAssigneeOptions().concat(existing?.assignee || []).includes(value.assignee)
-    && getStatusList().includes(value.status)
+    && taskStatusList(value.projectId).concat(existing && (existing.projectId || '') === (value.projectId || '') ? existing.status : []).includes(value.status)
     && ['緊急','高','中','低'].includes(value.priority)
     && state.categories.concat(existing?.category || []).includes(value.category)
     && (!value.dueDate || Boolean(parsedDate && toISODate(parsedDate) === value.dueDate))
@@ -9642,14 +9699,18 @@ async function importTasks(command) {
       requester: String(item.requester || '').trim(), tagsRaw: splitTags(item.tags).join(','),
       checklistText: checklist.map(entry => entry.text).join('\n'),
       assignee: String(item.assignee || ''), status: String(item.status || ''), priority: String(item.priority || ''),
-      category: String(item.category || ''), dueDate: String(item.dueDate || ''), dueTime: String(item.dueTime || '')
+      category: String(item.category || ''), dueDate: String(item.dueDate || ''), dueTime: String(item.dueTime || ''), projectId: String(item.projectId || '')
     };
+    const project = value.projectId ? projectStore.find(value.projectId) : null;
+    // 取り込みでは、元のファイルに無い必須の項目があっても止めない。次に編集するときに確かめる。
+    const extra = window.WorkBoardProjectCore.readFields(project, item.fields || {}, {}, { checkRequired: false });
+    if ((value.projectId && !project) || extra.errors.length) return { ok: false, error: 'invalid-input' };
     const createdAt = Number(item.createdAt), completedAt = Number(item.completedAt);
     if (!isValidTaskInput(value) || !(createdAt > 0 && createdAt <= now) || !(completedAt >= 0 && completedAt <= now))
       return { ok: false, error: 'invalid-input' };
     const { tagsRaw, checklistText, ...fields } = value;
     const task = normalizeTask({
-      ...fields, id: item.id, tags: splitTags(tagsRaw), checklist, recurrence: 'none', recurrenceRule: {},
+      ...fields, fields: extra.values, id: item.id, tags: splitTags(tagsRaw), checklist, recurrence: 'none', recurrenceRule: {},
       comments: [], history: [], createdBy: user, createdAt, updatedBy: user, updatedAt: now,
       // 完了日が分からない完了タスクは空のままにし、取り込んだ日の実績として数えない。
       completedAt: isCompletedStatus(value.status) ? completedAt : 0,
@@ -9717,12 +9778,13 @@ async function savePaletteNextTaskV370(command) {
   const tagsRaw = String(command.tags || '');
   const checklistText = String(command.checklist || '');
   const assignee = String(command.assignee || getCurrentUser());
-  const status = String(command.status || getDefaultOpenStatus());
+  const projectId = String(command.projectId ?? existing?.projectId ?? '');
+  const status = String(command.status || getDefaultOpenStatus(projectId));
   const priority = String(command.priority || '中');
   const category = String(command.category || state.categories[0] || 'その他');
   const dueDate = String(command.dueDate || '');
   const dueTime = String(command.dueTime || '');
-  if (!isValidTaskInput({title,description,requester,tagsRaw,checklistText,assignee,status,priority,category,dueDate,dueTime}, existing))
+  if (!isValidTaskInput({title,description,requester,tagsRaw,checklistText,assignee,status,priority,category,dueDate,dueTime,projectId}, existing))
     return { ok: false, error: 'invalid-input' };
   const parsedChecklist = parseChecklist(checklistText, existing?.checklist || []);
   if (command.checklistDone !== undefined) {
@@ -9736,7 +9798,9 @@ async function savePaletteNextTaskV370(command) {
     : originTaskRecurrence(command,existing);
   if (recurrenceConfig.error) return {ok:false,...recurrenceConfig};
   const planned = projectStore.planOf(command, existing);
-  if (planned.error) return { ok: false, error: planned.error };
+  if (planned.error) return { ok: false, ...planned };
+  const blocked = editing && planned.fields.projectId !== existing.projectId && projectStore.childrenBlock(id, planned.fields.projectId, command.statusMap);
+  if (blocked) return blocked;
   const origin = editing ? { ids:null, linkStatus:"none" } : await reserveOriginRecordIdsV372(command, 1);
   if (origin.abort) return { ok:false, error:'origin-link-unavailable', linkStatus:origin.linkStatus };
   if (origin.ids) {
@@ -9767,6 +9831,8 @@ async function savePaletteNextTaskV370(command) {
   });
   const change = makeTaskChangeInfo(existing, draft);
   draft.lastChange = change;
+  const extra = existing ? projectStore.describeFields(existing, draft) : [];
+  if (extra.length) draft.history = appendHistory(draft.history, `追加の項目を変更しました（${extra.join('、')}）。`);
   draft.history = appendHistory(draft.history,
     existing ? (change.historyText || summarizeTaskChanges(existing, draft))
       : 'タスクを作成しました。');
@@ -9774,7 +9840,7 @@ async function savePaletteNextTaskV370(command) {
     ? await commitTaskDraft('task-form', existing, draft)
     : await persistTask(draft);
   if (result.ok) {
-    if (editing && planned.fields.projectId !== existing.projectId) await projectStore.alignChildren(id);
+    if (editing && planned.fields.projectId !== existing.projectId) await projectStore.alignChildren(id, command.statusMap);
     return { ok: true, id, linkStatus: origin.linkStatus };
   }
   if (origin.ids && result.error === 'revision-or-relation-mismatch' && await originIssuedRecordsExistV372('tasks', origin.ids))
@@ -9787,7 +9853,7 @@ const projectStore = createProjectStore({
   api: { db: session.db, ref, onValue, runTransaction },
   canEdit: () => session.role !== 'viewer', mode: () => state.connectionMode, tasks: () => state.tasks,
   currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId, isCompleted: isCompletedStatus,
-  choices: () => ({ status: getStatusList(), assignee: getAssigneeOptions(), priority: ['緊急', '高', '中', '低'], category: state.categories, completedReason: COMPLETION_REASONS }),
+  choices: projectId => ({ status: taskStatusList(projectId), assignee: getAssigneeOptions(), priority: ['緊急', '高', '中', '低'], category: state.categories, completedReason: COMPLETION_REASONS }),
   executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange, isValidTaskInput,
   defaultStatus: getDefaultOpenStatus, addCategories,
   starts: () => window.WorkBoardOriginStartBridge, onChange: notifyPaletteNextSubscribers
@@ -9874,6 +9940,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         result = await intakeStore.dispatch(command);
         break;
       case 'project.save':
+      case 'project.statuses':
       case 'project.delete':
       case 'project.start':
       case 'task.plan':
@@ -9959,6 +10026,17 @@ window.WorkBoardPaletteBridge = Object.freeze({
         if(!record||record.revision!==command.revision)return {ok:false,error:'revision-or-relation-mismatch'};
         if(task)result=await unlinkKnowledgeFromTask(task.id);
         else {if(!confirm('このナレッジを削除しますか？'))return {ok:false,error:'cancelled'};result=await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));}
+        break;
+      }
+      case 'category.style': {
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        if (command.revision !== normalizeRevision(state.metaRevisions.categoryStyles)) return { ok: false, error: 'revision-or-relation-mismatch' };
+        const core = window.WorkBoardProjectCore, name = String(command.name || ''), template = String(command.template || '');
+        if (!state.categories.includes(name) || (command.color && !core.COLORS.includes(command.color)) || template.length > core.LIMITS.categoryTemplate)
+          return { ok: false, error: 'invalid-input' };
+        const styles = core.normalizeCategoryStyles([...state.categoryStyles.filter(item => item.name !== name), { name, color: command.color, template }]);
+        result = await persistMetaFields({ categoryStyles: styles });
+        if (result?.ok) { setCategoryStyles(styles); render(); }
         break;
       }
       case 'management.write': {
@@ -10068,7 +10146,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         result = await completeTaskWithMemo(id);
         break;
       case 'task.reopen':
-        result = await changeStatus(id, getDefaultOpenStatus());
+        result = await changeStatus(id, getDefaultOpenStatus(state.tasks.find(task => task.id === id)?.projectId));
         break;
       case 'task.delete': {
         // Canonical recurring-series and relation-aware delete remains the owner.
@@ -10082,6 +10160,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         break;
       }
       case 'task.status':
+        if (!taskStatusList(state.tasks.find(task => task.id === id)?.projectId).includes(command.status)) return { ok: false, error: 'invalid-input' };
         result = await changeStatus(id, command.status);
         break;
       default:

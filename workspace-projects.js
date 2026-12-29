@@ -68,6 +68,17 @@ export function createProjectStore({
 
   // ---- 計画の項目 ----------------------------------------------------------
   // command に無い項目は、今の値のまま残す。
+  // 追加の項目の値。項目を消しても、戻せる間は値を残す。どのプロジェクトにも無くなった項目の値だけを落とす。
+  function fieldsOf(before, next, existing, raw) {
+    const stored = existing?.fields || {}, project = find(next.projectId), moved = next.projectId !== before.projectId;
+    if (raw === undefined && !moved) return { values: existing?.fields };
+    const base = moved ? { ...stored, ...core.carryFields(find(before.projectId), project, stored) } : stored;
+    const { values, errors } = core.readFields(project, raw, base, { checkRequired: raw !== undefined });
+    if (errors.length) return { errors };
+    const active = new Set(core.fieldList(project).map(field => field.id));
+    const known = new Set(projects.flatMap(item => Object.keys(item.fields)));
+    return { values: { ...Object.fromEntries(Object.entries(stored).filter(([id]) => known.has(id) && !active.has(id))), ...values } };
+  }
   function planOf(command, existing, list = tasks()) {
     const before = core.planFields(existing);
     const next = { ...before };
@@ -90,7 +101,14 @@ export function createProjectStore({
       const self = { ...core.planFields(existing), ...next, id: existing?.id || '(new)' };
       if (!parent || !core.canBeParent(self, { ...core.planFields(parent), id: parent.id }, list)) return { error: 'invalid-input' };
     }
-    return { fields: next };
+    const extra = fieldsOf(before, next, existing, command.fields);
+    if (extra.errors) return { error: 'invalid-fields', invalid: extra.errors };
+    return { fields: { ...next, fields: extra.values } };
+  }
+  // 追加の項目で変わったもの。履歴に残す文章にする。
+  function describeFields(before, after) {
+    return core.fieldList(find(after.projectId)).map(field => ({ field, from: core.fieldText(field, before.fields?.[field.id]), to: core.fieldText(field, after.fields?.[field.id]) }))
+      .filter(({ from, to }) => from !== to).map(({ field, from, to }) => `${field.name}: ${(from || 'なし').slice(0, 40)} → ${(to || 'なし').slice(0, 40)}`);
   }
   function describe(before, after, start) {
     const names = [], projectName = id => find(id)?.name || 'なし';
@@ -105,13 +123,13 @@ export function createProjectStore({
     const reason = task => task.completedReason || choices().completedReason[0];
     if (isCompleted(before.status) && isCompleted(after.status) && reason(before) !== reason(after)) names.push(`完了の理由: ${reason(before)} → ${reason(after)}`);
     for (const [key, label] of Object.entries(VALUE_LABELS)) if (before[key] !== after[key]) names.push(`${label}: ${before[key]} → ${after[key]}`);
-    return names;
+    return [...names, ...describeFields(before, after)];
   }
 
   // 状態・担当・優先度・分類・時刻。選べる値だけを受け付ける。
   // 完了にする操作は定期タスクの次回分も作るため、ここでは受け付けない。取り消しで完了へ戻すときだけ許す。
-  function valuesOf(patch, existing) {
-    const values = {}, options = choices();
+  function valuesOf(patch, existing, projectId) {
+    const values = {}, options = choices(projectId);
     for (const key of Object.keys(VALUE_LABELS)) {
       if (patch[key] === undefined || patch[key] === existing[key]) continue;
       if (!options[key].includes(patch[key])) return null;
@@ -135,36 +153,61 @@ export function createProjectStore({
     return values;
   }
 
+  // プロジェクトを移すと使えなくなる状態の、移し先。選ばれていないときは、呼び出し側が利用者へ尋ねる。
+  function statusFor(status, projectId, statusMap) {
+    const allowed = choices(projectId).status;
+    if (allowed.includes(status)) return { status };
+    const mapped = statusMap?.[status];
+    return mapped && allowed.includes(mapped) && !isCompleted(mapped) ? { status: mapped } : { missing: status };
+  }
+  const statusRequired = (missing, projectId) => ({ ok: false, error: 'status-required', missing: [...new Set(missing)],
+    choices: choices(projectId).status.filter(status => !isCompleted(status)), projectName: find(projectId)?.name || '' });
+  const descendantsOf = id => core.buildTree(tasks()).descendantsOf(id);
+  // 編集画面でプロジェクトを変えるとき、下のタスクに移し先の要る状態が無いかを、保存する前に確かめる。
+  function childrenBlock(id, projectId, statusMap) {
+    const missing = descendantsOf(id).filter(task => (task.projectId || '') !== projectId).map(task => statusFor(task.status, projectId, statusMap).missing).filter(Boolean);
+    return missing.length ? statusRequired(missing, projectId) : null;
+  }
+
   // 複数のタスクを、1回の更新でまとめて保存する。1件でも他の端末と重なれば、全体を保存しない。
-  async function plan(items, source = '') {
+  // follow の付いたものは、親と一緒に移すタスク。親子の関係は変えない。
+  async function plan(items, { source = '', statusMap = null } = {}) {
     if (!Array.isArray(items) || !items.length || items.length > PLAN_LIMIT) return { ok: false, error: 'invalid-input' };
     const known = starts()?.readSnapshot?.() || {}, now = Date.now(), user = currentUser();
-    const queue = items.map(item => ({ id: String(item?.id || ''), revision: item?.revision, patch: item?.patch || {} }));
-    // 親を別のプロジェクトへ移すときは、子も一緒に移す。
+    const queue = items.map(item => ({ id: String(item?.id || ''), revision: item?.revision, patch: item?.patch || {}, follow: Boolean(item?.follow) }));
+    // 親を別のプロジェクトへ移すときは、子と孫も一緒に移す。
     for (const item of [...queue]) {
       const existing = taskById(item.id);
       if (item.patch.projectId === undefined || !existing || item.patch.projectId === (existing.projectId || '')) continue;
-      for (const child of tasks().filter(task => task.parentId === item.id && !queue.some(other => other.id === task.id))) {
+      for (const child of descendantsOf(item.id).filter(task => !queue.some(other => other.id === task.id))) {
         queue.push({ id: child.id, revision: child.revision, patch: { projectId: item.patch.projectId, milestoneId: item.patch.milestoneId ?? '' }, follow: true });
       }
     }
     if (new Set(queue.map(item => item.id)).size !== queue.length) return { ok: false, error: 'invalid-input' };
-    const drafts = {}, guard = {}, startChanges = {};
+    const drafts = {}, guard = {}, startChanges = {}, missing = [];
+    let blockedProject = '';
     for (const { id, revision, patch, follow } of queue) {
       const existing = taskById(id);
       if (!existing) return { ok: false, error: 'not-found' };
       if (revisionOf(existing.revision) !== revision) return { ok: false, error: 'revision-or-relation-mismatch' };
-      const planned = follow
-        ? { fields: { ...core.planFields(existing), projectId: patch.projectId, milestoneId: patch.milestoneId } } : planOf(patch, existing);
+      // 親も同じプロジェクトへ一緒に移すときは、親子のまま移す。
+      const parentMoves = patch.parentId === undefined && queue.some(item => item.id === existing.parentId && item.patch.projectId === patch.projectId);
+      const planned = planOf(follow ? { projectId: patch.projectId, milestoneId: patch.milestoneId } : patch, existing);
       if (planned.error) return { ok: false, error: planned.error };
+      if (follow || (parentMoves && existing.parentId)) planned.fields.parentId = existing.parentId || '';
       const before = known[id] || {};
       const startDate = patch.startDate === undefined ? before.date || '' : String(patch.startDate || '');
       const dueDate = patch.dueDate === undefined ? existing.dueDate || '' : String(patch.dueDate || '');
       if ((startDate && !core.isDate(startDate)) || (dueDate && !core.isDate(dueDate)) || (startDate && dueDate && startDate > dueDate))
         return { ok: false, error: 'invalid-input' };
       const startChanged = startDate !== (before.date || '');
-      const values = follow ? {} : valuesOf(patch, existing);
+      const projectId = planned.fields.projectId, values = follow ? {} : valuesOf(patch, existing, projectId);
       if (!values) return { ok: false, error: 'invalid-input' };
+      if (projectId !== (existing.projectId || '')) {
+        const next = statusFor(values.status ?? existing.status, projectId, statusMap);
+        if (next.missing) { missing.push(next.missing); blockedProject = projectId; continue; }
+        if (next.status !== (values.status ?? existing.status)) values.status = next.status;
+      }
       const draft = normalizeTask({ ...existing, ...planned.fields, dueTime: existing.dueTime, ...values, dueDate, updatedAt: now, updatedBy: user });
       if (!dueDate) draft.dueTime = '';
       const details = describe({ ...existing, ...core.planFields(existing) }, draft, startChanged ? { before: before.date, after: startDate } : null);
@@ -176,6 +219,7 @@ export function createProjectStore({
       guard[id] = revision;
       if (startChanged) startChanges[id] = { date: startDate, updatedAt: now, updatedBy: user, revision: (Number(before.revision) || 0) + 1 };
     }
+    if (missing.length) return statusRequired(missing, blockedProject);
     if (!Object.keys(drafts).length) return { ok: true, changed: 0, ids: [] };
     return save('task-plan', drafts, guard, startChanges);
   }
@@ -195,6 +239,16 @@ export function createProjectStore({
   }
 
   // ---- プロジェクト --------------------------------------------------------
+  // 項目の定義。使っている名前の重なり、選択肢の無い選択、種類の変更は受け付けない。
+  function validFields(fields, before = {}) {
+    const list = Object.entries(fields || {}), active = list.filter(([, item]) => !item.deletedAt), names = active.map(([, item]) => core.same(item.name));
+    return active.length <= core.LIMITS.fields && names.every(Boolean) && new Set(names).size === names.length
+      && active.every(([, item]) => String(item.name).trim().length <= core.LIMITS.fieldName && core.FIELD_TYPES[item.type]
+        && (!['select', 'multi'].includes(item.type) || (item.options?.length > 0 && item.options.length <= core.LIMITS.fieldOptions)))
+      && list.every(([id, item]) => /^[A-Za-z0-9_-]{1,80}$/.test(id) && (!before[id] || before[id].type === item.type));
+  }
+  // 戻せる期間を過ぎた項目は、次に保存するときに消す。
+  const keepFields = (fields, now) => Object.fromEntries(Object.entries(fields || {}).filter(([, item]) => !item.deletedAt || core.canRestoreField(item, now)));
   function validProject(values) {
     const name = String(values?.name || '').trim();
     const milestones = Object.values(values?.milestones || {});
@@ -236,9 +290,38 @@ export function createProjectStore({
     if (existing && existing.revision !== revision) return { ok: false, error: 'revision-or-relation-mismatch' };
     const now = Date.now(), user = currentUser(), target = id || newId();
     const merged = current => core.normalizeProject({ ...(current || { createdAt: now, createdBy: user }), ...command.values, id: target, updatedAt: now, updatedBy: user });
-    if (!validProject({ ...(existing || {}), ...command.values })) return { ok: false, error: 'invalid-input' };
+    // 状態は、使っているタスクの移し先と一緒に saveStatuses で変える。
+    if (command.values?.statuses !== undefined || !validProject({ ...(existing || {}), ...command.values })
+      || (command.values?.fields && !validFields(command.values.fields, existing?.fields))) return { ok: false, error: 'invalid-input' };
+    if (command.values?.fields) command = { ...command, values: { ...command.values, fields: keepFields(command.values.fields, now) } };
     const result = await writeProject(target, revision, merged);
     return result.ok ? { ok: true, id: target } : result;
+  }
+  // プロジェクトの状態の一覧を変える。空にすると、共通の状態へ戻る。
+  // 名前を変えた状態と、無くなる状態を使っているタスクは、moves の移し先へ同じ保存で移す。
+  async function saveStatuses(command) {
+    if (!canEdit()) return { ok: false, error: 'permission-denied' };
+    const existing = find(String(command.id || ''));
+    if (!existing) return { ok: false, error: 'not-found' };
+    if (existing.revision !== command.revision) return { ok: false, error: 'revision-or-relation-mismatch' };
+    const given = Array.isArray(command.statuses) ? command.statuses : [], statuses = core.normalizeStatuses(given);
+    if (statuses.length !== given.length) return { ok: false, error: 'invalid-input' };
+    const now = Date.now(), user = currentUser(), next = { ...existing, statuses, updatedAt: now, updatedBy: user };
+    const allowed = core.statusNames(next) || choices('').status, drafts = {}, guard = {}, missing = [];
+    for (const task of tasks().filter(item => item.projectId === existing.id)) {
+      const target = command.moves?.[task.status] || task.status;
+      if (target === task.status && allowed.includes(target)) continue;
+      if (!allowed.includes(target) || isCompleted(target) || isCompleted(task.status)) { missing.push(task.status); continue; }
+      const details = [`状態: ${task.status} → ${target}`];
+      drafts[task.id] = { ...task, status: target, updatedAt: now, updatedBy: user, lastChange: makeActivityChange('状態変更', details),
+        history: appendHistory(task.history, `プロジェクトの状態の一覧が変わりました（${details[0]}）。`), revision: revisionOf(task.revision) + 1 };
+      guard[task.id] = revisionOf(task.revision);
+    }
+    if (missing.length) return { ok: false, error: 'status-required', missing: [...new Set(missing)] };
+    const count = Object.keys(drafts).length;
+    if (count > PLAN_LIMIT) return { ok: false, error: 'too-many' };
+    if (!count) return writeProject(existing.id, existing.revision, current => ({ ...current, statuses, updatedAt: now, updatedBy: user }));
+    return save('project-statuses', drafts, guard, {}, { ...next, revision: existing.revision + 1 });
   }
   async function deleteProject(command) {
     const existing = find(String(command.id || ''));
@@ -261,7 +344,7 @@ export function createProjectStore({
     const drafts = {}, startChanges = {};
     items.forEach((item, index) => {
       const task = normalizeTask({ title: item.title, description: item.description || '', requester: '', tags: [], checklist: item.checklist || [],
-        assignee: user, status: defaultStatus(), priority: item.priority || '中', category: item.category, dueDate: item.dueDate || '', dueTime: '',
+        assignee: user, status: defaultStatus(''), priority: item.priority || '中', category: item.category, dueDate: item.dueDate || '', dueTime: '',
         projectId: project.id, milestoneId: item.milestoneId || '', estimate: core.hours(item.estimate), id: newId(),
         createdBy: user, createdAt: now + index, updatedBy: user, updatedAt: now + index });
       task.lastChange = makeTaskChangeInfo(null, task);
@@ -277,23 +360,27 @@ export function createProjectStore({
 
   async function dispatch(command) {
     if (command.type === 'project.save') return saveProject(command);
+    if (command.type === 'project.statuses') return saveStatuses(command);
     if (command.type === 'project.delete') return deleteProject(command);
     if (command.type === 'project.start') return startProject(command);
-    if (command.type === 'task.plan') return plan(command.items, command.source);
+    if (command.type === 'task.plan') return plan(command.items, command);
     return { ok: false, error: 'unsupported-action' };
   }
 
-  // 編集画面から親タスクのプロジェクトを変えたとき、子をあとから同じプロジェクトへそろえる。
-  async function alignChildren(id) {
-    const parent = taskById(id);
-    const strays = parent ? tasks().filter(task => task.parentId === id && (task.projectId || '') !== (parent.projectId || '')) : [];
-    if (!strays.length) return;
-    await plan(strays.map(task => ({ id: task.id, revision: revisionOf(task.revision), patch: { projectId: parent.projectId || '', parentId: id } })));
+  // 編集画面から親タスクのプロジェクトを変えたとき、子と孫をあとから同じプロジェクトへそろえる。
+  async function alignChildren(id, statusMap) {
+    const projectId = taskById(id)?.projectId || '', strays = descendantsOf(id).filter(task => (task.projectId || '') !== projectId);
+    if (strays.length) await plan(strays.map(task => ({ id: task.id, revision: revisionOf(task.revision), patch: { projectId, milestoneId: '' }, follow: true })), { statusMap });
+  }
+  // 途中の段のタスクを消したとき、その下のタスクを1つ上の親へつなぎ直す。
+  async function liftChildren(children, parentId) {
+    const items = children.map(taskById).filter(Boolean).map(task => ({ id: task.id, revision: revisionOf(task.revision), patch: { parentId } }));
+    if (items.length) await plan(items);
   }
 
   return Object.freeze({
-    start, dispatch, planOf, alignChildren, assignNumbers,
-    snapshot: () => projects.map(project => ({ ...project, milestones: { ...project.milestones }, links: [...project.links] })),
+    start, dispatch, find, planOf, describeFields, childrenBlock, alignChildren, liftChildren, descendantsOf, assignNumbers,
+    snapshot: () => projects.map(project => ({ ...project, milestones: { ...project.milestones }, links: [...project.links], statuses: project.statuses.map(item => ({ ...item })), fields: { ...project.fields } })),
     numberOf: id => Number(numbering.ids[id]) || 0
   });
 }

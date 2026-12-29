@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "693",
+  "baselineRelease": "694",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -247,6 +247,8 @@
         "origin-modern-v372.js",
         "origin-personal-sticky-v659.js",
         "origin-work-tools.js",
+        "origin-category-style.js",
+        "origin-project-setup.js",
         "origin-projects.js",
         "origin-intake.js",
         "origin-start-guide.js",

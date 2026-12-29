@@ -51,7 +51,12 @@ test('intake writes respect the role and the connection', async () => {
   assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付' })).ok, true);
   const token = sent[0]['roomsV2/b/shared/intakeForm'].token;
   assert.match(token, /^[A-Za-z0-9]{32}$/);
-  assert.deepEqual(sent[0][`intakeForms/${token}`], { board: 'b', enabled: true, title: '受付', description: '', askDept: false, askDue: false, kinds: '', createdAt: 'now' });
+  assert.deepEqual(sent[0][`intakeForms/${token}`], { board: 'b', enabled: true, title: '受付', description: '', askDept: false, askDue: false, kinds: '', project: null, asks: null, createdAt: 'now' });
+  const asks = [{ id: 'f1', name: '機器番号', type: 'text', options: [], required: true }];
+  assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付', asks })).error, 'invalid-asks', 'プロジェクトの無い項目は尋ねられない');
+  assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付', project: 'p1', asks })).ok, true);
+  const form = Object.values(sent.at(-1)).find(value => value?.board);
+  assert.deepEqual([form.project, JSON.parse(form.asks)], ['p1', asks]);
   assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付', kinds: 'あ'.repeat(41) })).error, 'invalid-kinds');
   assert.equal((await make('admin').dispatch({ type: 'intake.form.save', title: '受付', kinds: Array.from({ length: 13 }, (_, i) => `種類${i}`).join('\n') })).error, 'invalid-kinds');
 });
