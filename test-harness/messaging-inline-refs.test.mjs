@@ -50,6 +50,12 @@ test('unknown and malformed markers are inert and mixed-room refs fail closed',(
   assert.throws(()=>encode([link(0)],[refs[0],ref('memo','same','foreign')]),TypeError);
 });
 
+test('department refs are allowed beside company refs, but one marker never points at two places',()=>{
+  const place='d-'+'a'.repeat(20),mixed=[refs[0],ref('memo','other',place)];
+  assert.deepEqual(decode(encode([link(0),link(1)],mixed),mixed),[link(0),link(1)]);
+  assert.throws(()=>encode([link(0)],[refs[0],ref('task','same',place)]),TypeError);
+});
+
 test('Unicode and delimiter-like IDs use exact canonical identity and no title metadata',()=>{
   const unicode=[ref('task','\u30bf\u30b9\u30af:%\uff3d\ud83d\ude00')];
   assert.deepEqual(decode(encode([link(0)],unicode),unicode),[link(0)]);

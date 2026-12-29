@@ -237,7 +237,7 @@
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, sideChanged, inboxLink, copySection, holidayName, deviceDrafts, files, copyLink, newTask, onDocuments, exportCalendar, picked, boardMarkup, bulkBar, searchInTasks }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, sideChanged, placesMarkup, inboxLink, copySection, holidayName, deviceDrafts, files, copyLink, newTask, onDocuments, exportCalendar, picked, boardMarkup, bulkBar, searchInTasks }) {
     let selected = ALL, tab = 'home', layout = 'list', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     // 注意のあるものだけに絞っているか。shown は、いま表に出ている内容（印刷に使う）。
     let alertOnly = false, shown = null;
@@ -306,7 +306,7 @@
       const count = id => tasks.filter(task => !task.completed && task.projectId === id).length;
       const isOpen = id => activeView === 'project' && !creating && selected === id;
       const row = (id, label, mark) => `<button type="button" class="side-link" data-action="project-open" data-id="${esc(id)}" ${isOpen(id) ? 'aria-current="page"' : ''}>${mark}<span title="${esc(label)}">${esc(label)}</span>${id === ALL ? '' : `<small aria-label="未完了${count(id)}件">${count(id)}</small>`}</button>`;
-      return `${privacy.inside ? privacy.sideMarkup() : ''}${inboxLink(activeView)}
+      return `${placesMarkup(activeView)}${privacy.inside ? privacy.sideMarkup() : ''}${inboxLink(activeView)}
 <button type="button" class="side-link side-rail" data-action="project-open" data-id="${esc(selected)}" ${activeView === 'project' ? 'aria-current="page"' : ''}>${icon('folder', 19)}<span>プロジェクト</span></button>
 <div class="side-heading"><span>プロジェクト</span>${canEdit() && !privacy.inside ? `<button type="button" data-action="project-new" title="新しいプロジェクト" aria-label="新しいプロジェクト">${icon('plus', 17)}</button>` : ''}</div>
 <div class="side-list">${row(ALL, 'プロジェクト一覧', icon('layers', 17))}${active.map(project => row(project.id, project.name, dot(project))).join('')}${privacy.inside ? '' : privacy.sideMarkup()}</div>`;

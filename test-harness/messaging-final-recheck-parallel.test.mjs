@@ -3,9 +3,11 @@
 // approved binding). Result precedence is unchanged. Synthetic data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFirebaseMessagingMutationService} from '../security/messaging-mutation-service.mjs';
+import {createFirebaseMessagingMutationService as createFirebaseMessagingMutationServiceRaw} from '../security/messaging-mutation-service.mjs';
 import {createMessagingDirectoryService} from '../security/messaging-directory-service.mjs';
 import {createMessagingConversationService} from '../security/messaging-conversation-service.mjs';
+import {withCompanyMember} from './messaging-company-fixture.mjs';
+const createFirebaseMessagingMutationService=withCompanyMember(createFirebaseMessagingMutationServiceRaw);
 
 const personId='p_'+'a'.repeat(32),peer='p_'+'b'.repeat(32),roomId='roomA',conversationId='dm_'+personId+'_'+peer;
 const requestId='q_'+'c'.repeat(32),messageId='msg_'+personId+'_'+requestId,uid='uidA';

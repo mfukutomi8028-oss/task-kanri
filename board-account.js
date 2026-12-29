@@ -10,7 +10,10 @@
 
   const { element: el, sanitizeName, ROLES } = board;
   const { ref, update, onValue } = session.sdk.database;
-  const isAdmin = session.role === 'admin', isPrivate = board.isPrivateBoard(session.roomId);
+  const isAdmin = session.role === 'admin', company = root.WorkBoardCompany, core = root.WorkBoardCompanyCore;
+  const isPrivate = board.isPrivateBoard(session.roomId), isDepartment = board.isDepartment(session.roomId);
+  // 人の招待と企業での権限は、企業のルーム（全社）だけで扱う。
+  const managesPeople = isAdmin && !isPrivate && !isDepartment;
   const path = child => board.accessPath(session.roomId, child);
   const INVITE_DAYS = 7;
   // 管理者にするのは、参加した後に改めて行う。リンクが別の人に渡ったときの影響を小さくするため。
@@ -20,6 +23,7 @@
   const list = el('ul', { class: 'account-members' });
   const waiting = el('ul', { class: 'account-members' });
   const waitingSection = el('section', { hidden: true }, el('h3', {}, '利用の申請'), waiting);
+  const usage = el('p', { class: 'account-note', hidden: true });
   const invited = el('ul', { class: 'account-members account-invites' });
   const message = el('p', { class: 'account-status', role: 'status' });
   const dialog = el('dialog', { id: 'accountDialog', class: 'dialog small-dialog account-dialog', 'aria-labelledby': 'accountTitle' },
@@ -29,12 +33,14 @@
       el('dt', {}, '名前'), el('dd', {}, session.user),
       el('dt', {}, 'メールアドレス'), el('dd', {}, session.email),
       el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
-    isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人はプロジェクトの「設定」で、権限と名前は元のボードで変えます。') : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
-      el('section', {}, el('h3', {}, 'メンバー'), list, roleTable(),
-        el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
-      inviteSection(),
-      newBoardSection(), message) : null,
+    isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人は、プロジェクトの「設定」で選びます。')
+      : isDepartment ? el('p', { class: 'account-note' }, isAdmin ? 'この部署の人と権限は、左メニューの「部署と権限」で決めます。新しい人の招待は、企業の管理者が全社の画面で行います。' : '部署での権限を変えたいときは、部署か企業の管理者へ相談してください。')
+        : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
+          el('section', {}, el('h3', {}, 'メンバー'), usage, list, roleTable(),
+            el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
+          inviteSection(), message) : null,
     el('div', { class: 'dialog-actions account-actions' },
+      session.siteAdmin ? el('a', { class: 'ghost-button', href: 'admin.html' }, '管理者ボード') : null,
       session.boardCount > 1
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
@@ -49,33 +55,6 @@
       el('tbody', {}, ...rows.map(([label, ...allowed]) => el('tr', {}, el('th', { scope: 'row' }, label), ...allowed.map(cell))))));
   }
 
-  // 別の組織や部署のためのボード。人もデータも、いまのボードとは共有しない。
-  function newBoardSection() {
-    const name = el('input', { id: 'accountBoardName', name: 'boardName', type: 'text', maxlength: '40', required: true, placeholder: '例：〇〇委員会、△△事業所' });
-    const form = el('form', { class: 'account-board', novalidate: true },
-      el('label', { for: 'accountBoardName' }, '新しいボードの名前'),
-      el('div', {}, name, el('button', { type: 'submit', class: 'ghost-button' }, '作成して開く')));
-    form.addEventListener('submit', event => { event.preventDefault(); void createBoard(name); });
-    return el('section', {}, el('h3', {}, '別の組織・部署のボード'),
-      el('p', { class: 'account-note' }, 'メンバー、タスク、付箋などを完全に分けたボードを作ります。いまのボードのメンバーは自動では入りません。追加の費用はかかりません。'), form);
-  }
-  async function createBoard(input) {
-    const boardName = input.value.trim();
-    if (busy) return;
-    if (!boardName) { report('ボードの名前を入力してください。', true); return input.focus(); }
-    if (!root.confirm(`「${boardName}」を作成して開きます。\n保存していない入力は失われます。続けますか？`)) return;
-    const id = `b-${Array.from(crypto.getRandomValues(new Uint8Array(24)), value => (value % 36).toString(36)).join('')}`;
-    const created = await save({
-      [board.accessPath(id, 'origin')]: { from: session.roomId, by: session.uid },
-      [`${board.accessPath(id, 'members')}/${session.uid}`]: { role: 'admin', name: session.user },
-      [`userBoards/${session.uid}/${id}`]: true
-    }, 'ボードを作成しました。');
-    if (!created) return;
-    // 権限は書き込みの前の状態で判定されるため、名前は管理者になってから保存する。
-    if (await save({ [board.sharedPath(id, 'meta')]: { roomName: boardName, users: [session.user] } }, 'ボードを作成しました。開いています…')) {
-      location.assign(`${location.pathname}?room=${encodeURIComponent(id)}`);
-    }
-  }
   const boardLink = `${location.origin}${location.pathname}?room=${encodeURIComponent(session.roomId)}`;
   async function copy(link) {
     try { await navigator.clipboard.writeText(link); report('リンクをコピーしました。'); }
@@ -89,26 +68,55 @@
     const form = el('form', { class: 'account-board account-invite', novalidate: true },
       el('label', { for: 'accountInviteName' }, '招待する人の名前（担当者名）'),
       el('div', {}, name, names, role, el('button', { type: 'submit', class: 'ghost-button' }, '招待リンクを作る')));
+    const chosen = el('fieldset', { class: 'account-departments', hidden: true });
+    form.append(chosen);
+    company?.subscribe(() => showDepartments(chosen)); showDepartments(chosen);
     name.addEventListener('focus', () => names.replaceChildren(...assignees().filter(value => !taken().has(value)).map(value => el('option', { value }))));
-    form.addEventListener('submit', event => { event.preventDefault(); void invite(name, role); });
+    form.addEventListener('submit', event => { event.preventDefault(); void invite(name, role, chosen); });
     return el('section', {}, el('h3', {}, '招待'),
       el('p', { class: 'account-note' }, `リンクを本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。リンクは、作ってから${INVITE_DAYS}日以内に1人だけが登録に使えます。登録した後は、期限なくボードを使えます。リンクを知った人は誰でも登録できるため、本人だけに届く方法で送ってください。`), form, invited);
   }
+  // 参加と同時に入る部署。権限は招待と同じになり、後から「部署と権限」で変えられる。
+  function showDepartments(box) {
+    const list = company?.isCompanyAdmin() ? company.departments() : [], kept = new Set([...box.querySelectorAll('input:checked')].map(input => input.value));
+    box.hidden = !list.length;
+    box.replaceChildren(el('legend', {}, '最初から入る部署（任意）'), ...list.map(item => {
+      const input = el('input', { type: 'checkbox', value: item.id });
+      input.checked = kept.has(item.id);
+      return el('label', {}, input, item.name);
+    }));
+  }
+  const fullText = limit => `人数の上限（${limit}人）に達しています。使わない招待を取り消すか、上限の変更をMatomiaの運営者へ依頼してください。`;
+  // 部署は一覧から外れた後でも取り消せるよう、招待に書いてあるものを使う。
+  const inviteChanges = (token, item) => Object.fromEntries([session.roomId, ...Object.keys(item.departments || {})].map(id => [`${board.accessPath(id, 'invites')}/${token}`, null]));
   const openInvites = () => Object.entries(invites).filter(([, item]) => !item.usedBy);
   const taken = () => new Set([...Object.values(members), ...openInvites().map(([, item]) => item)].map(item => sanitizeName(item.name)));
-  async function invite(input, role) {
-    const name = sanitizeName(input.value);
+  async function invite(input, role, chosen) {
+    const name = sanitizeName(input.value), departments = [...chosen.querySelectorAll('input:checked')].map(item => item.value);
     if (busy) return;
     if (!name) { report('招待する人の名前を入力してください。', true); return input.focus(); }
     if (taken().has(name)) { report(`「${name}」は、すでにメンバーか招待中です。別の名前にするか、前の招待を取り消してください。`, true); return input.focus(); }
-    if (!await ensureAssignee(name)) return;
-    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => (value % 36).toString(36)).join('');
-    const now = Date.now(), { serverTimestamp } = session.sdk.database;
+    const token = core.inviteToken(), taking = await seatFor(token);
+    if (!taking || !await ensureAssignee(name)) return;
+    const { serverTimestamp } = session.sdk.database;
     // 端末の時計が少し進んでいても断られないよう、期限は7日より1時間短くする。
-    if (!await save({ [`${path('invites')}/${token}`]: { board: boardTitle(), role: role.value, name, by: session.user, createdAt: serverTimestamp(), expiresAt: now + INVITE_DAYS * 86400000 - 3600000 } },
+    const terms = { role: role.value, name, by: members[session.uid]?.name || session.user, createdAt: serverTimestamp(), expiresAt: Date.now() + INVITE_DAYS * 86400000 - 3600000 };
+    const names = new Map((company?.departments() || []).map(item => [item.id, item.name]));
+    if (!await save({ ...taking.changes, [`${path('invites')}/${token}`]: { board: boardTitle(), ...terms, ...(taking.seat ? { seat: taking.seat } : {}), ...(departments.length ? { departments: Object.fromEntries(departments.map(id => [id, true])) } : {}) },
+      ...Object.fromEntries(departments.map(id => [`${board.accessPath(id, 'invites')}/${token}`, { board: names.get(id), ...terms }])) },
       `${name}への招待リンクを作りました。`, ['member.invite', name, ROLES[role.value]])) return;
     input.value = '';
+    chosen.querySelectorAll('input').forEach(item => { item.checked = false; });
     await copy(board.inviteLink(session.roomId, token));
+  }
+  // 新しい人の席。上限に達していれば、何も書かずに知らせる。
+  async function seatFor(id) {
+    try {
+      const taking = await company.takeSeat(id);
+      if (!taking.full) return taking;
+      report(fullText(taking.limit), true);
+    } catch (error) { console.warn('Seat is unavailable', error); report('人数を確認できませんでした。もう一度お試しください。', true); }
+    return null;
   }
   const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || '業務管理ボード').slice(0, 40);
   function inviteRow([token, item]) {
@@ -116,7 +124,7 @@
     return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? 'リンクの期限切れ' : `登録は${until.getMonth() + 1}月${until.getDate()}日まで`}`)),
       expired ? el('span') : el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待リンクをコピー`, onclick: () => void copy(board.inviteLink(session.roomId, token)) }, 'コピー'),
       el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待を取り消す`, onclick: () => {
-        if (expired || root.confirm(`${item.name}への招待を取り消しますか？\n送ったリンクは使えなくなります。`)) void save({ [`${path('invites')}/${token}`]: null }, '招待を取り消しました。', ['member.uninvite', item.name]);
+        if (expired || root.confirm(`${item.name}への招待を取り消しますか？\n送ったリンクは使えなくなります。`)) void saveWith(async () => ({ ...inviteChanges(token, item), ...await company.freeSeats([token]) }), '招待を取り消しました。', ['member.uninvite', item.name]);
       } }, expired ? '消す' : '取り消す'));
   }
 
@@ -135,7 +143,6 @@
   }
 
   // audit は [操作, 相手の名前, 補足]。「操作の記録」も同じ更新に入れ、記録できなければ権限も変わらないようにする。
-  // 別のボードの作成は、このボードのメンバーも権限も変えないので、audit を渡さない。
   async function save(changes, done, audit) {
     if (busy) return false;
     busy = true;
@@ -144,6 +151,7 @@
     try {
       await update(ref(session.db), { ...changes, ...(audit ? await root.WorkBoardAudit.entry(...audit) : {}) });
       report(done);
+      company?.peopleChanged();
       return true;
     } catch (error) {
       console.warn('Member update failed', error);
@@ -155,6 +163,14 @@
       renderMembers();
     }
   }
+  // いまの席や部署を確かめてから、1回の更新で保存する。
+  async function saveWith(build, done, audit) {
+    if (busy) return false;
+    let changes;
+    try { changes = await build(); }
+    catch (error) { console.warn('Member update could not be prepared', error); report('保存できませんでした。画面を読み込み直して、もう一度お試しください。', true); renderMembers(); return false; }
+    return save(changes, done, audit);
+  }
   function roleSelect(value, label, ids = Object.keys(ROLES)) {
     const select = el('select', { 'aria-label': label },
       ...Object.entries(ROLES).filter(([id]) => ids.includes(id)).map(([id, text]) => el('option', { value: id }, text)));
@@ -162,19 +178,23 @@
     return select;
   }
 
-  // 限定プロジェクトの側の権限も、同じ更新でそろえる。外した人が、限定プロジェクトだけ見られるまま残らないようにするため。
-  const follow = (uid, member) => root.WorkBoardProjectPrivacy?.follow(uid, member) || {};
+  // 部署と限定プロジェクトの権限も、同じ更新でそろえる（company-core.js の follow）。
   function memberRow([uid, member]) {
     const own = uid === session.uid;
     const role = roleSelect(member.role, `${member.name}の権限`);
     role.disabled = own;
-    role.addEventListener('change', () => void save(
-      { [`${path('members')}/${uid}/role`]: role.value, ...follow(uid, { role: role.value, name: member.name }) }, `${member.name}の権限を「${ROLES[role.value]}」に変更しました。`, ['member.role', member.name, `${ROLES[member.role]}→${ROLES[role.value]}`]));
+    role.addEventListener('change', () => {
+      const next = role.value, inDepartments = company?.departments().length;
+      const warning = !inDepartments ? '' : next === 'admin' ? '企業の管理者になると、すべての部署を見られます。' : member.role === 'admin' ? '管理者だから入れていた部署から、すべて外れます。必要な部署は「部署と権限」で入れ直してください。' : '';
+      if (warning && !root.confirm(`${member.name}の権限を「${ROLES[next]}」に変えますか？\n${warning}`)) { role.value = member.role; return; }
+      void saveWith(async () => ({ [`${path('members')}/${uid}/role`]: next, ...await company.follow(uid, { role: next, name: member.name }, member.role) }),
+        `${member.name}の権限を「${ROLES[next]}」に変更しました。`, ['member.role', member.name, `${ROLES[member.role]}→${ROLES[next]}`]);
+    });
     return el('li', {}, el('strong', {}, member.name), role,
       own ? el('span', { class: 'account-self' }, '自分')
         : el('button', { type: 'button', class: 'ghost-button', onclick: () => {
-          if (!root.confirm(`${member.name}の利用を停止しますか？\n本人の付箋やToDoは残り、もう一度承認すると使えるようになります。`)) return;
-          void save({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...follow(uid, null) },
+          if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、もう一度承認すると使えるようになります。`)) return;
+          void saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),
             `${member.name}の利用を停止しました。`, ['member.stop', member.name]);
         } }, '利用を停止'));
   }
@@ -212,26 +232,35 @@
     }
   }
   async function approve(uid, name, role) {
-    if (busy || !await ensureAssignee(name)) return;
-    await save({
-      [`${path('members')}/${uid}`]: { role, name },
+    if (busy) return;
+    const taking = await seatFor(uid);
+    if (!taking || !await ensureAssignee(name)) return;
+    await saveWith(async () => ({
+      ...taking.changes, [`${path('members')}/${uid}`]: { role, name, ...(taking.seat ? { seat: taking.seat } : {}) },
       [`userBoards/${uid}/${session.roomId}`]: true,
-      [`${path('requests')}/${uid}`]: null, ...follow(uid, { role, name })
-    }, `${name}の利用を承認しました。`, ['member.approve', name, ROLES[role]]);
+      [`${path('requests')}/${uid}`]: null, ...(role === 'admin' ? await company.follow(uid, { role, name }) : {})
+    }), `${name}の利用を承認しました。`, ['member.approve', name, ROLES[role]]);
   }
 
   function renderMembers() {
-    if (!isAdmin || busy) return;
+    if (!managesPeople || busy) return;
     list.replaceChildren(...Object.entries(members)
       .sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ja')).map(memberRow));
     invited.replaceChildren(...openInvites().sort(([, a], [, b]) => b.expiresAt - a.expiresAt).map(inviteRow));
     const pending = Object.entries(requests);
     waitingSection.hidden = !pending.length;
     waiting.replaceChildren(...pending.map(requestRow));
+    void showUsage();
+  }
+  async function showUsage() {
+    const capacity = await company.capacity().catch(error => { console.warn('Capacity is unavailable', error); return null; });
+    const waitingCount = openInvites().length;
+    usage.hidden = !capacity?.plan;
+    if (capacity?.plan) usage.textContent = `使える人数：${capacity.plan.seats}人のうち${capacity.used}人${waitingCount ? `（招待中の${waitingCount}人を含む）` : ''}`;
   }
   // 申請とメンバーの一覧は、管理者が画面を開いている間だけ取得する。
   function watch() {
-    if (!isAdmin || isPrivate || stop) return;
+    if (!managesPeople || stop) return;
     const failed = error => {
       console.warn('Member list is unavailable', error);
       report('メンバーの一覧を取得できませんでした。', true);
@@ -249,7 +278,7 @@
     if (dialog.open) return;
     report('');
     watch();
-    if (isAdmin && !isPrivate) void root.WorkBoardProjectPrivacy?.load();
+    if (managesPeople) void company?.load();
     // Originの明るい・暗い表示に合わせる。予備の画面には明るい表示しかない。
     dialog.dataset.theme = document.getElementById('modernOriginRoot')?.dataset.theme || 'light';
     dialog.showModal();
@@ -260,7 +289,7 @@
     panel.append(
       el('p', { class: 'account-role' }, ({ viewer: '閲覧者（変更はできません）', contributor: '登録のみ（登録とコメントだけができます）' })[session.role] || session.roleLabel),
       el('button', { type: 'button', class: 'ghost-button', id: 'openAccount', onclick: open },
-        isAdmin ? 'アカウント・メンバー管理' : 'アカウント'));
+        managesPeople ? 'アカウント・メンバー管理' : 'アカウント'));
     panel.hidden = false;
   }
   root.WorkBoardAccount = Object.freeze({ open });

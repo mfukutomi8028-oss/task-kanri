@@ -104,7 +104,7 @@ export function createPickerSelection(initial=[]){
     has:ref=>index(ref)>=0,
     add(ref){
       const value=normalized(ref);
-      if(!value||items.length&&items[0].roomId!==value.roomId)return false;
+      if(!value)return false;
       if(index(value)>=0)return true;
       if(items.length>=20)return false;
       items.push(value);return true;

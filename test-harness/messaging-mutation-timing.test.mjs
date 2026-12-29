@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFirebaseMessagingMutationService} from '../security/messaging-mutation-service.mjs';
+import {createFirebaseMessagingMutationService as createFirebaseMessagingMutationServiceRaw} from '../security/messaging-mutation-service.mjs';
+import {withCompanyMember} from './messaging-company-fixture.mjs';
+const createFirebaseMessagingMutationService=withCompanyMember(createFirebaseMessagingMutationServiceRaw);
 const personId='p_'+'a'.repeat(32),peer='p_'+'b'.repeat(32),roomId='roomA',conversationId='dm_'+personId+'_'+peer,requestId='q_'+'c'.repeat(32),messageId='msg_'+personId+'_'+requestId;
 const req={token:'synthetic-secret-token',roomId,conversationId,expectedPersonId:personId,command:{type:'send',requestId,input:{body:'synthetic private body'}}};
 const attachmentId='00000000-0000-4000-8000-000000000001';

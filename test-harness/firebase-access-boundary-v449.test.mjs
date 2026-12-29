@@ -68,7 +68,7 @@ test('the board, its identity and its storage come from the logged-in session', 
   assert.match(session, /signInWithEmailAndPassword/);
   assert.doesNotMatch(session, /signInAnonymously\(/);
   for (const source of [app, workflow]) assert.doesNotMatch(source, /[`'"]rooms\//, 'no client path to the former storage');
-  assert.match(app, /PERSONAL_PATH\}\/todos|personalRef\(['"]todos/);
+  assert.match(app, /HOME_PATH\}\/todos/);
 });
 
 test('Ver.449 risk documentation and follow-up are explicit, while production Rules stay unchanged', () => {

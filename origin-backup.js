@@ -15,7 +15,7 @@
   const ERRORS = {
     'not-json': 'ファイルを読み取れませんでした。「控えを保存」で作ったファイルを選んでください。', 'not-backup': 'このシステムの控えではありません。「控えを保存」で作ったファイルを選んでください。',
     newer: '新しい形式の控えです。画面を読み込み直してから、もう一度お試しください。', broken: 'ファイルの中身が、保存したときと変わっています。手を加えていない控えを選んでください。', 'too-large': 'ファイルが大きすぎます。',
-    mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しいボードを作れませんでした。管理者としてログインし直してください。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
+    mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しい部署を作れませんでした。企業の管理者としてログインし直してください。', unregistered: '戻すには、Matomiaの運営者による企業の登録が必要です。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
   };
   const date = at => { const d = new Date(at); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
 
@@ -25,10 +25,10 @@
     function section() {
       if (!store.available()) return '';
       const last = store.last();
-      return `<section class="origin-management" data-group="backup"><h2>控えと復元</h2><p class="quiet-small">ボードの共有データを1つのファイルにして、このPCへ保存します。戻すときは、新しいボードを作ってそこへ戻します。使っているボードを上書きすることはありません。</p>
+      return `<section class="origin-management" data-group="backup"><h2>控えと復元</h2><p class="quiet-small">ボードの共有データを1つのファイルにして、このPCへ保存します。${store.canRestore() ? '戻すときは、新しい部署を作ってそこへ戻します。' : '戻す操作は、企業の管理者が行えます。'}使っているボードを上書きすることはありません。</p>
 <p><strong>前回の控え：</strong>${last?.at ? `${date(last.at)}（${esc(last.by || '')}さん・タスク${Number(last.tasks) || 0}件）` : store.loaded() ? 'まだありません' : '確かめています…'}</p>
 <p class="quiet-small">含まないもの：個人の付箋・ToDo、添付ファイルの中身、受付に届いた内容、限定プロジェクト、メンバーと権限、見守りの登録、操作の記録、ごみ箱。業務の内容が入ったファイルなので、決められた場所に保管してください。</p>
-<div class="backup-actions"><button type="button" class="primary-button" data-action="backup-save"${saving ? ' disabled' : ''}>${saving ? '保存しています…' : '控えを保存'}</button><button type="button" class="secondary-button" data-action="backup-restore">控えから新しいボードを作る</button></div></section>`;
+<div class="backup-actions"><button type="button" class="primary-button" data-action="backup-save"${saving ? ' disabled' : ''}>${saving ? '保存しています…' : '控えを保存'}</button>${store.canRestore() ? '<button type="button" class="secondary-button" data-action="backup-restore">控えから新しい部署を作る</button>' : ''}</div></section>`;
     }
     const laterKey = () => LATER + getSnapshot().roomId;
     // 「今日」の先頭に出すお知らせ。管理者にだけ出す。
@@ -52,10 +52,10 @@
     function open() {
       const dialog = document.createElement('dialog');
       dialog.className = 'status-ask'; dialog.id = 'originBackupDialog'; dialog.setAttribute('aria-labelledby', 'originBackupTitle');
-      dialog.innerHTML = `<form method="dialog" novalidate><h2 id="originBackupTitle">控えから新しいボードを作る</h2><p>いまのボードは変わりません。新しいボードには、最初はあなただけが入ります。</p>
+      dialog.innerHTML = `<form method="dialog" novalidate><h2 id="originBackupTitle">控えから新しい部署を作る</h2><p>いまのボードは変わりません。新しい部署には、最初は企業の管理者だけが入ります。</p>
 <label>控えのファイル<input type="file" name="file" accept=".json,application/json"/></label><div class="backup-preview" hidden></div>
-<label>新しいボードの名前<input class="backup-name" name="name" maxlength="40" autocomplete="off"/></label><p class="project-error" role="alert" hidden></p><p class="backup-progress" role="status" hidden></p>
-<footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><button type="submit" class="primary-button" disabled>新しいボードへ戻す</button></footer></form>`;
+<label>新しい部署の名前<input class="backup-name" name="name" maxlength="30" autocomplete="off"/></label><p class="project-error" role="alert" hidden></p><p class="backup-progress" role="status" hidden></p>
+<footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><button type="submit" class="primary-button" disabled>新しい部署へ戻す</button></footer></form>`;
       mount.appendChild(dialog);
       const form = dialog.querySelector('form'), error = dialog.querySelector('[role=alert]'), preview = dialog.querySelector('.backup-preview'), progress = dialog.querySelector('.backup-progress'), submit = dialog.querySelector('[type=submit]');
       let chosen = null, busy = false, turn = 0;
@@ -76,19 +76,19 @@
         if (result.error) return fail(ERRORS[result.error]);
         chosen = result.file; submit.disabled = false;
         preview.innerHTML = `<p><strong>${esc(chosen.board)}</strong>（${date(chosen.savedAt)}に${esc(chosen.by)}さんが保存）</p>${countsMarkup(chosen.counts)}`; preview.hidden = false;
-        if (!form.elements.name.value) form.elements.name.value = `${chosen.board.slice(0, 32)}（復元）`;
+        if (!form.elements.name.value) form.elements.name.value = `${chosen.board.slice(0, 26)}（復元）`;
       });
       dialog.addEventListener('submit', async event => {
         event.preventDefault(); event.stopPropagation();
         if (busy || !chosen) return;
         const name = form.elements.name.value.trim();
-        if (!name) { fail('新しいボードの名前を入力してください。'); return form.elements.name.focus(); }
-        fail(''); lock(true); progress.hidden = false; progress.textContent = '新しいボードを作っています…';
+        if (!name) { fail('新しい部署の名前を入力してください。'); return form.elements.name.focus(); }
+        fail(''); lock(true); progress.hidden = false; progress.textContent = '新しい部署を作っています…';
         const result = await store.restore(chosen, name, (at, all) => { progress.textContent = `書き戻しています… ${at + 1}／${all}`; });
         lock(false);
-        if (!result.ok) { progress.hidden = true; return fail(ERRORS[result.error] || ERRORS.network); }
+        if (!result.ok) { progress.hidden = true; return fail(result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更をMatomiaの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network); }
         progress.hidden = true;
-        form.innerHTML = `<h2 id="originBackupTitle">「${esc(name)}」を作りました</h2><p>書き戻した件数と中身が、控えと一致しました。</p>${countsMarkup(result.counts)}<p>一緒に使う人は、新しいボードの「アカウント・メンバー管理」から招待してください。</p><footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><a class="primary-button" href="${esc(store.link(result.id))}">新しいボードを開く</a></footer>`;
+        form.innerHTML = `<h2 id="originBackupTitle">「${esc(name)}」を作りました</h2><p>書き戻した件数と中身が、控えと一致しました。</p>${countsMarkup(result.counts)}<p>一緒に使う人は、左メニューの「部署と権限」で選んでください。</p><footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><a class="primary-button" href="${esc(store.link(result.id))}">新しい部署を開く</a></footer>`;
         form.querySelector('a').focus();
       });
       dialog.showModal();

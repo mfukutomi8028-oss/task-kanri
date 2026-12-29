@@ -26,11 +26,12 @@ function workUnits(action,payload){
   if(action==='attachmentMetadata')return 10+3*bounded(payload.items?.length,20);
   if(action==='attachmentUsage')return 12;
   if(action==='unread')return 130;
+  if(action==='sync')return 64;
   if(action==='conversation')return 128;
   if(action==='attachmentUpload'||action==='attachmentDownload')return 64;
   return 24;
 }
-export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
+export function createMessagingApiHandler({allowedOrigins,history,mutation,directory,conversations,company=null,attachments=null,recordOrigins=null,reserveRequest=null,checkAvailable=null,authorizeRequest=null,reportTiming=/** @type {((event:{action:string,httpStatus:number,stageMs:Record<string,number>,totalMs:number})=>unknown)|null} */(null)}={}){
   if(!Array.isArray(allowedOrigins)||!allowedOrigins.length||allowedOrigins.some(origin=>{try{const url=new URL(origin);return url.protocol!=='https:'||url.origin!==origin;}catch(_){return true;}}))throw new TypeError('Explicit HTTPS origins required');
   if(checkAvailable!==null&&typeof checkAvailable!=='function')throw new TypeError('Invalid messaging stop control');
   if(authorizeRequest!==null&&typeof authorizeRequest!=='function')throw new TypeError('Invalid messaging request authorization');
@@ -48,6 +49,7 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
   const origins=new Set(allowedOrigins);
   const attachmentHttp=attachments===null?null:createMessagingAttachmentHttp({attachments});
   const operations={history:history?.readHistory,message:mutation?.mutate,directory:directory?.readDirectory,unread:directory?.readUnread,people:conversations?.readPeople,conversation:conversations?.execute,...(typeof attachments?.metadata==='function'?{attachmentMetadata:attachments.metadata}:{}),...(typeof attachments?.usage==='function'?{attachmentUsage:attachments.usage}:{}),...(recordOrigins?{recordReserve:recordOrigins.reserve}:{})};
+  if(company!==null&&['authorize','sync'].some(name=>typeof company?.[name]!=='function'))throw new TypeError('Trusted company service required');
   if(Object.values(operations).some(fn=>typeof fn!=='function'))throw new TypeError('Messaging services required');
   return async function handle(request){
     const origin=request.headers.get('Origin'),allowed=origins.has(origin);
@@ -74,7 +76,7 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
         let actor=null;
         if(authorizeRequest){
           if(!isMessagingRoomId(payload.roomId))return finish(json(400,{status:'invalid'}));
-          actor=await timed('authorize',()=>authorizeRequest({token:bearer[1],roomId:payload.roomId}));
+          actor=await timed('authorize',()=>authorizeRequest({token:bearer[1],roomId:payload.roomId,...(payload.conversationId===undefined?{}:{conversationId:payload.conversationId})}));
           if(!actor||actor.personId!==expectedPersonId)return finish(json(403,{status:'forbidden'}));
         }
         if(!await timed('stopBefore',enabled))return finish(unavailable());
@@ -104,6 +106,19 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
     if(!/^application\/json(?:\s*;\s*charset\s*=\s*utf-8)?$/i.test(request.headers.get('Content-Type')||''))return json(415,{status:'invalid'});
     const decoded=await readJson(request);if(decoded.error)return json(decoded.error,{status:'invalid'});
     const body=decoded.value;
+    // 初めて開く人には、まだ本人の対応が無い。企業のメンバーかどうかだけを確かめて、対応と部署の会話を用意する。
+    if(company&&record(body)&&body.action==='sync'){
+      if(Object.keys(body).length!==2||!record(body.payload)||Object.keys(body.payload).length!==1||!isMessagingRoomId(body.payload.roomId))return json(400,{status:'invalid'});
+      try{
+        const actor=await company.authorize({token:bearer[1],roomId:body.payload.roomId});
+        if(!actor)return json(403,{status:'forbidden'});
+        if(!await enabled())return unavailable();
+        const limited=await budget('sync',body.payload,actor);
+        if(limited)return limited;
+        const result=await company.sync(body.payload);
+        return json(codes[result.status]??503,result);
+      }catch(_){return unavailable();}
+    }
     if(!record(body)||Object.keys(body).length!==3||typeof body.action!=='string'||(!Object.hasOwn(operations,body.action)&&!(attachmentHttp&&body.action==='attachmentDownload'))||!isPersonId(body.expectedPersonId)||!record(body.payload)||Object.hasOwn(body.payload,'token')||Object.hasOwn(body.payload,'expectedPersonId'))return json(400,{status:'invalid'});
     try{return await protect(body.action,body.payload,body.expectedPersonId,async()=>{
       if(body.action==='attachmentDownload')return attachmentHttp.download({...body.payload,token:bearer[1],expectedPersonId:body.expectedPersonId},headers,json);

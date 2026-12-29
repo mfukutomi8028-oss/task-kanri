@@ -1,7 +1,7 @@
 // Client-side directory synchronization; the authenticated API is authoritative.
 // A change observer is only an invalidation signal, never a source of rows.
 // No background polling, history reads, or database permissions are added here.
-import {isMessagingRoomId,isPersonId,isConversationId,isMessagingTimestamp,conversationIdFor} from './workspace-messaging-core.js';
+import {isMessagingRoomId,isPersonId,isConversationId,isMessagingTimestamp,conversationIdFor,isSubRoomId} from './workspace-messaging-core.js';
 const PAGE_SIZE=100,MAX_PAGES=10;
 const record=v=>v!==null&&typeof v==='object'&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 const bound=v=>v?.status==='bound'&&isMessagingRoomId(v.roomId)&&isPersonId(v.personId)?Object.freeze({roomId:v.roomId,personId:v.personId}):null;
@@ -23,7 +23,8 @@ function memberRow(row,identity){
   if(kind==='group'&&id.startsWith('group_')&&title(row.title)){
     const ids=row.participantIds;
     if(ids!==undefined&&(!Array.isArray(ids)||ids.length!==memberCount||new Set(ids).size!==ids.length||!ids.includes(identity.personId)||ids.some(id=>!isPersonId(id))))throw new TypeError('Invalid group participants');
-    return Object.freeze({...clean,title:row.title,...(ids?{participantIds:Object.freeze([...ids])}:{})});
+    if(row.channel!==undefined&&row.channel!==identity.roomId&&!isSubRoomId(row.channel))throw new TypeError('Invalid department conversation');
+    return Object.freeze({...clean,title:row.title,...(row.channel===undefined?{}:{channel:row.channel}),...(ids?{participantIds:Object.freeze([...ids])}:{})});
   }
   if(status!=='active'||role!=='member')throw new TypeError('Invalid individual conversation');
   if(kind==='self'&&memberCount===1&&id===conversationIdFor({...identity,kind,personIds:[identity.personId]}))return Object.freeze(clean);

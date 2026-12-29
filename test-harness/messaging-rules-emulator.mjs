@@ -39,6 +39,8 @@ try {
     await set(path(admin,'/'),{
       messagingControlV1:{enabled:true},
       rooms:{[room]:{meta:{users:['Synthetic uidA']}}},
+      // メッセージの許可は、いまの企業のメンバー表も見る。
+      roomsV2:{[room]:{access:{members:Object.fromEntries(['uidA','uidA2','uidB','uidDenied'].map(uid=>[uid,{role:'editor',name:'Synthetic '+uid}]))}}},
       messagingAccessV1:{[room]:{
         uidA:binding('uidA',p),uidB:binding('uidB',other),uidDenied:binding('uidDenied',denied,false)
       }},
@@ -84,6 +86,24 @@ try {
   await deny(get(path(member,'messagingV1/roomB/messages/'+group+'/m055')));
   await deny(set(path(member,history+'/unsafe'),{createdAt:1055,body:'write not implemented'}));
   console.log('MESSAGING_READ_DENIALS_OK');
+  // 企業・部署のメンバー表は、対応表や会話の参加者の表より先に効く。
+  {
+    const own=access+'/uidA',place='d-'+'e'.repeat(20),message=history+'/m001';
+    const change=(key,value)=>env.withSecurityRulesDisabled(admin=>set(path(admin,key),value));
+    const seat='roomsV2/'+room+'/access/members/uidA',person={role:'editor',name:'Synthetic uidA'};
+    const closed=async()=>{for(const key of [control,message])await deny(get(path(member,key)));};
+    const open=async()=>{for(const key of [control,message,own])await assertSucceeds(get(path(member,key)));};
+    await open();
+    await change(seat,null);await closed();await change(seat,person);await open();
+    await change('companies/'+room,{paused:{at:1}});await closed();await change('companies/'+room,null);await open();
+    await change(control+'/channel',room);await open();
+    await change(control+'/channel',place);await closed();
+    await change('roomsV2/'+place+'/access/members/uidA',person);await open();
+    await deny(set(path(member,control+'/channel'),room));
+    await change('roomsV2/'+place,null);await closed();
+    await change(control+'/channel',null);await open();
+    console.log('MESSAGING_COMPANY_AND_CHANNEL_RULES_OK');
+  }
   // The direct list boundary is deliberately denied, including a query with
   // the correct lower limit. Per-message reads retain the membership check.
   await deny(get(latest(member)));
