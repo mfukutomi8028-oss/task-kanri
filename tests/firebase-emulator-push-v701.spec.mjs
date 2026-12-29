@@ -141,6 +141,7 @@ test('配信サービスにつながらないときは、理由と、Braveでの
   await page.evaluate(() => Object.defineProperty(navigator, 'brave', { configurable: true, value: {} }));
   await start.click();
   await expect(error).toContainText('brave://settings/privacy');
+  await expect(error).toContainText('開き直してください');
   await expect(start).toBeEnabled();
   expect(server.devices).toHaveLength(0);
   await error.scrollIntoViewIfNeeded(); await shot(page, 'push-brave-390');

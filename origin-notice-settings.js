@@ -69,7 +69,7 @@
   const PUSH_ERRORS = { denied: '通知が許可されなかったため、変えていません。', limit: '登録できる端末の上限（1人10台）か、短い時間の回数の上限に達しました。', forbidden: 'ログインを確かめられませんでした。読み込み直してください。',
     missing: 'この端末の登録が見つかりません。いったん止めてから、もう一度受け取るようにしてください。', browser: 'ブラウザが受け取る準備をできませんでした。時間をおいてお試しください。',
     service: 'ブラウザ会社の配信サービスにつながりませんでした。時間をおいても変わらないときは、ネットワークかブラウザの設定で止められています。',
-    brave: 'Braveの設定で止められています。アドレス欄に brave://settings/privacy と入れて開き、「プッシュメッセージングにGoogleサービスを使用」をオンにしてから、この画面を読み込み直してください。' };
+    brave: 'Braveの設定で止められています。アドレス欄に brave://settings/privacy と入れて開き、「プッシュメッセージングにGoogleサービスを使用」をオンにしてから、Braveのウィンドウをすべて閉じて開き直してください。' };
 
   function create({ mount, esc, notify, returnFocus }) {
     const dialog = document.createElement('dialog');
