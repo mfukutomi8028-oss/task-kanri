@@ -6,9 +6,9 @@
   const ICON = parts.glyph('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.500 3v4M8 13.500h4v3H8z"/>');
   const OPEN = 16, CLOSE = 38, TIMES = 12;
   const css = `
-.booking-day{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px}
+.booking-day{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-bottom:14px}
 .booking-day .date-field,.booking-day label{flex:0 1 210px}
-.booking-day h2{margin:0 6px 0 0;font-size:18px}
+.booking-day h2{margin:0 6px 11px 0;font-size:18px}
 .booking-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
 .booking-list>li{padding:14px 16px;border-top:1px solid var(--line-soft)}
 .booking-list>li:first-child{border-top:0}

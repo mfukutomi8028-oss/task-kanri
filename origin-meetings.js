@@ -19,8 +19,9 @@
 .meeting-homework li>div{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
 .meeting-homework small{display:block;color:var(--muted);font-size:12px}
 .meeting-lines{display:grid;gap:10px}
-.meeting-line{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(120px,1fr) minmax(170px,1fr) auto;gap:8px;align-items:end;padding:0;margin:0;border:0}
-@media(max-width:770px){.meeting-line{grid-template-columns:minmax(0,1fr) auto;padding-bottom:12px;border-bottom:1px solid var(--line-soft)}.meeting-line>label{grid-column:1/-1}}`;
+.meeting-line{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(120px,1fr) minmax(170px,1fr) auto;gap:8px;align-items:start;padding:0;margin:0;border:0}
+.meeting-line>button{align-self:center;margin-top:20px}
+@media(max-width:770px){.meeting-line{grid-template-columns:minmax(0,1fr) auto;padding-bottom:12px;border-bottom:1px solid var(--line-soft)}.meeting-line>label{grid-column:1/-1}.meeting-line>button{margin-top:0}}`;
 
   function create({ mount, esc, icon, notify, dateLabel, dateControl, getData, getSnapshot, dispatch, openView, refresh, sideChanged, isActive }) {
     let opened = '', form = null, words = '', limit = STEP;

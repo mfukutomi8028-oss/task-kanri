@@ -4,7 +4,7 @@
   const office = root.WorkBoardOffice, store = root.WorkBoardRoutine, core = root.WorkBoardRoutineCore, base = root.WorkBoardOfficeCore, parts = root.WorkBoardOriginRoutineParts;
   if (!store || !parts || root.WorkBoardOriginDuty) return;
   const ICON = parts.glyph('<circle cx="8.500" cy="8" r="3"/><path d="M3 19c0-3 2.300-5 5.500-5M13 15h7l-2.200-2.200M20 18h-7l2.200 2.200"/>');
-  const DAYS = '日月火水木金土', PEOPLE = 60;
+  const PEOPLE = 60;
   const css = `
 .duty-table{width:100%;border-collapse:collapse;font-size:14px}
 .duty-table th,.duty-table td{padding:8px 10px;border-bottom:1px solid var(--line-soft);text-align:left;vertical-align:middle}
@@ -32,9 +32,11 @@
     store.subscribe(() => { sideChanged(); if (isActive() && !form && !swap) refresh(); });
     const sideLink = active => available() && store.activeDuties().length ? parts.sideLink({ action: 'duty-open', active: active === 'duty', icon: ICON, label: '当番表', count: store.asked().length, countLabel: '頼まれている交代' }) : '';
 
-    const label = (cycle, period) => cycle === 'month' ? `${Number(period.slice(0, 4))}年${Number(period.slice(5))}月` : cycle === 'week' ? `${dateLabel(period)}からの週` : `${dateLabel(period)}（${DAYS[new Date(`${period}T00:00:00`).getDay()]}${holidayName(period) ? '・祝' : ''}）`;
+    const label = (cycle, period) => cycle === 'month' ? `${Number(period.slice(0, 4))}年${Number(period.slice(5))}月` : cycle === 'week' ? `${dateLabel(period)}から1週間` : `${dateLabel(period)}${holidayName(period) ? '祝日' : ''}`;
     const range = sheet => sheet.cycle === 'month' ? [`${month}-01-01`, `${month}-12-31`] : [`${month}-01`, base.lastDay('month', month)];
     const rows = sheet => core.dutyPeriods(sheet.cycle, ...range(sheet), isHoliday);
+    // 順番で埋めるのは、これからの回だけ。過ぎた日に、していない当番を残さない。
+    const open = sheet => rows(sheet).filter(period => period >= core.dutyPeriod(sheet.cycle, today()));
     const nowOf = sheet => { const period = core.dutyPeriod(sheet.cycle, today()); return core.dutyPeriods(sheet.cycle, today(), today(), isHoliday).length ? period : ''; };
 
     // 「今日」の画面に出す、今日の当番と、自分に頼まれている交代。
@@ -58,7 +60,7 @@
       return `<div class="office-stack">${form ? formMarkup() : ''}${store.asked().length ? `<ul class="duty-now" aria-label="頼まれている交代">${store.asked().map(askedRow).join('')}</ul>` : ''}${active.length ? `<ul class="checks-list">${active.map(row).join('')}</ul>` : form ? '' : `<section class="project-panel"><p class="project-note">当番表はまだありません。${can() ? '電話当番や土曜当番、鍵の当番などを登録できます。' : ''}</p></section>`}${ended.length ? `<details class="office-past" data-keep="duty-ended"><summary>終えた当番表（${ended.length}件）</summary><ul class="checks-list">${ended.map(row).join('')}</ul></details>` : ''}</div>`;
     }
     function sheetMarkup(sheet) {
-      const turns = store.turnsOf(sheet.id), swaps = store.swapsOf(sheet.id), list = rows(sheet), now = nowOf(sheet), edit = can() && !sheet.stopped, empty = list.filter(period => !turns[period]).length;
+      const turns = store.turnsOf(sheet.id), swaps = store.swapsOf(sheet.id), list = rows(sheet), now = nowOf(sheet), edit = can() && !sheet.stopped, empty = open(sheet).filter(period => !turns[period]).length;
       const others = sheet.people.filter(person => person.uid !== office.uid());
       const line = period => {
         const turn = turns[period], asked = swaps[period], mine = turn?.uid === office.uid(), past = period < now || (!now && period < today()), names = sheet.people.map(person => [person.uid, person.name]);
@@ -107,7 +109,7 @@ ${can() && !form ? `<div class="project-actions"><button type="button" class="se
       if (name === 'duty-range') { const at = new Date(Number(month.slice(0, 4)) + (month.length === 4 ? Number(value) : 0), month.length === 4 ? 0 : Number(month.slice(5)) - 1 + Number(value), 1); month = base.textOf(at).slice(0, month.length); swap = null; return refresh(); }
       if (name === 'duty-print') return print(sheet);
       if (name === 'duty-fill') {
-        const list = rows(sheet), turns = store.turnsOf(sheet.id);
+        const list = open(sheet), turns = store.turnsOf(sheet.id);
         if (await work.run(async () => { let before = ''; try { before = await store.lastBefore(sheet.id, list[0]); } catch (error) { console.warn(error); return { ok: false, error: 'network' }; } return store.setTurns(sheet.id, core.fill(list, sheet.people, turns, before)); }, '順番で埋めました')) work.error = '';
         return refresh();
       }
