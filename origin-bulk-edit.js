@@ -67,7 +67,7 @@
     return { patch, lines, error };
   }
 
-  function create({ mount, esc, notify, getSnapshot, getStart, send, isBusy, dateControl, attachDates, onChanged }) {
+  function create({ mount, esc, notify, getSnapshot, getStart, send, isBusy, dateControl, attachDates, today, onChanged }) {
     let review = null, notice = null, timer = 0;
 
     // ---- 確認画面 ----------------------------------------------------------
@@ -92,7 +92,7 @@
       return `${select('status', '状態', root.WorkBoardProjectCore.sharedStatuses(snapshot, review.items.map(item => taskById(item.id))).filter(value => value !== DONE))}${select('assignee', '担当', snapshot.assignees)}${select('priority', '優先度', ['緊急', '高', '中', '低'])}${select('category', '分類', snapshot.categories)}
 ${planMarkup()}
 <label class="form-field">期限<select name="dueMode"><option value="">変えない</option><option value="set">この日にする</option><option value="shift">日数でずらす</option><option value="clear">期限をなくす</option></select></label>
-<label class="form-field" data-due="set" hidden>新しい期限日${dateControl('dueDate', '')}</label>
+<div class="date-pick-field" data-due="set" hidden><label class="form-field">新しい期限日${dateControl('dueDate', '')}</label>${root.WorkBoardOriginDatePicks.markup('dueDate', today(), { none: false })}</div>
 <label class="form-field" data-due="shift" hidden>ずらす日数（前にずらすときは −）<span class="bulk-shift"><input type="number" name="days" step="1" min="-${SHIFT_LIMIT}" max="${SHIFT_LIMIT}" value="1"/>日</span></label>`;
     }
     // マイルストーンは、移す先（選んでいなければ、全部に共通するいまの所属）のものを選べる。

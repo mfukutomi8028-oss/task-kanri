@@ -304,6 +304,8 @@
         "origin-links.js",
         "origin-connection.js",
         "origin-undo.js",
+        "origin-date-picks.js",
+        "origin-quick-edit.js",
         "origin-trash.js",
         "origin-audit-log.js",
         "origin-role-view.js",
