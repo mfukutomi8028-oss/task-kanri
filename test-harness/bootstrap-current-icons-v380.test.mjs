@@ -31,7 +31,7 @@ test('Ver.380: bootstrap nav and summary icons use canonical SVG without legacy 
     assert.ok(tags.some(src => src.includes(canonical)), 'canonical bootstrap icon missing: ' + canonical);
     assert.ok(fs.existsSync(path.join(ROOT, 'assets', canonical)), 'canonical SVG missing: ' + canonical);
   }
-  assert.ok(html.includes('<link rel="icon" type="image/png" href="assets/matomia-icon.png?v=' + release + '"'),
+  assert.ok(html.includes('<link rel="icon" type="image/png" href="assets/matoria-icon.png?v=' + release + '"'),
     'brand bootstrap is intentionally kept for a separate audit');
   assert.ok(html.includes('<script src="release-manifest.js?v=' + release + '"></script>'));
   assert.ok(html.includes('<script src="config.js?v=' + release + '"></script>'));
@@ -62,7 +62,7 @@ test('Ver.380: retired HTML icon sources remain first-paint/cache compatible', (
 });
 
 test('Ver.380: legacy brand and dynamic work-memo boot paths remain compatible', () => {
-  assert.ok(html.includes('assets/matomia-icon.png?v=' + release));
+  assert.ok(html.includes('assets/matoria-icon.png?v=' + release));
   assert.match(fs.readFileSync(path.join(ROOT, 'work-features-v167.js'), 'utf8'), /nav-memo-v167\.svg/);
   assert.ok(fs.existsSync(path.join(ROOT, 'assets/nav-memo-v167.svg')));
 });

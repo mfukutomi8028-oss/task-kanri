@@ -122,7 +122,7 @@
   // 画面が出す通知も同じ窓口から出し、閉じているときの通知と二重に並ばないようにする。
   function show(title, options, item) {
     if (!on || !registration) return false;
-    void registration.getNotifications({ tag: options.tag }).then(shown => registration.showNotification(title, { ...options, icon: 'assets/matomia-app-192.png', renotify: !shown.length,
+    void registration.getNotifications({ tag: options.tag }).then(shown => registration.showNotification(title, { ...options, icon: 'assets/matoria-app-192.png', renotify: !shown.length,
       data: { board: session.roomId, kind: item.kind, id: item.id, key: item.key } })).catch(error => console.warn('通知を出せませんでした', error));
     return true;
   }

@@ -3,6 +3,7 @@
 (function installOriginAppEntry(root) {
   'use strict';
   if (root.WorkBoardOriginAppEntry) return;
+  // 端末に残る以前の push-worker.js とも受け渡せるよう、名前は製品名に合わせて変えない。
   const SHARE_CACHE = 'matomia-share', KEEP_MS = 24 * 60 * 60 * 1000, STARTS = ['task', 'today', 'search'];
   const isApp = () => root.matchMedia('(display-mode: standalone)').matches;
   const clean = (value, max) => String(value || '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);

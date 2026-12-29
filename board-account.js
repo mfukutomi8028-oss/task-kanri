@@ -217,7 +217,7 @@
     } catch (error) { console.warn('Seat is unavailable', error); report('人数を確認できませんでした。もう一度お試しください。', true); }
     return null;
   }
-  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || 'Matomia').slice(0, 40);
+  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || 'Matoria').slice(0, 40);
   function inviteRow([token, item]) {
     const until = new Date(item.expiresAt), expired = item.expiresAt <= Date.now();
     return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? 'リンクの期限切れ' : `登録は${until.getMonth() + 1}月${until.getDate()}日まで`}`)),

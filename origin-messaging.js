@@ -426,7 +426,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       if(await globalThis.WorkBoardAudit.around('export.file','会話',async()=>true,{refused:false})===false)throw Error('Unrecorded');
       const rows=result.messages.map(m=>[dateTimeText(m.createdAt),resolvePerson(m.senderId)||'メンバー',m.deletedAt==null?inlineBodyPreview(m.body,m.refs):'（削除したメッセージ）',m.attachmentIds?.length||'']);
       const url=URL.createObjectURL(new Blob([globalThis.WorkBoardTaskCsv.stringify([['日時','名前','本文','添付の数'],...rows])],{type:'text/csv;charset=utf-8'})),anchor=el('a');
-      anchor.href=url;anchor.download='Matomia_会話_'+title.replace(/[\\/:*?"<>|]/g,'_')+'.csv';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      anchor.href=url;anchor.download='Matoria_会話_'+title.replace(/[\\/:*?"<>|]/g,'_')+'.csv';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
       if(current())status.textContent=rows.length+'件を書き出しました。'+(result.complete?'':'量が多いため、新しいほうから'+rows.length+'件までです。')+'添付ファイルは含まれません。';
     }catch(_){if(current())status.textContent='書き出せませんでした。通信を確認して、もう一度お試しください。';}
     finally{action.disabled=false;}

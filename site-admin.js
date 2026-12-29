@@ -1,4 +1,4 @@
-// 管理者ボード。Matomia全体の管理者が、企業の作成、人数と部署数の上限、契約の期間、停止、お知らせを管理する。
+// 管理者ボード。Matoria全体の管理者が、企業の作成、人数と部署数の上限、契約の期間、停止、お知らせを管理する。
 // 企業の中のタスクや会話は、この画面からは読めない（security/account-rules.mjs が断る）。操作はすべて siteAudit へ同じ更新で残す。
 (async function installSiteAdmin(root) {
   'use strict';
@@ -89,7 +89,7 @@ ${unregistered.map(item => `<section class="panel"><h2>「${esc(item.name)}」�
   }
   function newMarkup() {
     if (made) return `<div class="head"><div><h1 tabindex="-1">「${esc(made.name)}」を作りました</h1></div></div><section class="panel"><p>次のリンクを、最初の管理者になる${esc(made.admin)}さんへ送ってください。${INVITE_DAYS}日以内に開いて登録すると、この企業の管理者として使い始められます。</p>${linkBox(made.id, made.token)}<p class="note">リンクを知った人は誰でも管理者になれるため、本人だけに届く方法で送ってください。</p><div class="actions"><button type="button" data-action="list">企業の一覧へ</button></div></section>`;
-    return `<div class="head"><div><h1 tabindex="-1">企業を作る</h1><p class="note">1つの企業に、Matomiaのルームを1つ作ります。</p></div></div><section class="panel"><form data-form="create">${planFields({})}<label>最初の管理者の名前<input name="admin" maxlength="12" autocomplete="off" required><small>12文字まで。画面に担当者名として出ます。社員の招待は、この人が行います。</small></label>${errorBox()}<div class="actions"><button class="primary">作成して招待リンクを作る</button><button type="button" data-action="list">やめる</button></div></form></section>`;
+    return `<div class="head"><div><h1 tabindex="-1">企業を作る</h1><p class="note">1つの企業に、Matoriaのルームを1つ作ります。</p></div></div><section class="panel"><form data-form="create">${planFields({})}<label>最初の管理者の名前<input name="admin" maxlength="12" autocomplete="off" required><small>12文字まで。画面に担当者名として出ます。社員の招待は、この人が行います。</small></label>${errorBox()}<div class="actions"><button class="primary">作成して招待リンクを作る</button><button type="button" data-action="list">やめる</button></div></form></section>`;
   }
   const noticeForm = (current, id) => `<form data-form="notice" data-id="${esc(id)}"><label>内容<textarea name="text" maxlength="200" required>${esc(core.noticeOpen(current) ? current.text : '')}</textarea></label><label>いつまで出すか<input name="until" type="date" required min="${core.dateOf(Date.now())}" value="${core.noticeOpen(current) ? core.dateOf(current.until) : core.dateOf(Date.now() + 7 * DAY)}"></label><div class="actions"><button class="primary">${core.noticeOpen(current) ? 'お知らせを更新' : 'お知らせを出す'}</button>${core.noticeOpen(current) ? `<button type="button" data-action="notice-clear" data-id="${esc(id)}">取り下げる</button>` : ''}</div></form>`;
   function companyMarkup(item) {
@@ -165,7 +165,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     const item = companyOf(opened), scroll = root.scrollY;
     const body = state === 'loading' ? '<p class="note" role="status">読み込んでいます…</p>' : state === 'error' ? '<section class="panel"><p>読み込めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="reload">もう一度読み込む</button></div></section>'
       : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
-    mount.innerHTML = `<header class="top"><strong><img src="assets/matomia-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matomiaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
+    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
     if (focus) { root.scrollTo(0, 0); mount.querySelector('h1')?.focus({ preventScroll: true }); } else root.scrollTo(0, scroll);
   }
 
@@ -261,7 +261,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       month = values.month;
       const result = await server.ask('billing', { month }, CALL_TIME);
       if (result.status !== 'ok') return report('月末の人数を読めませんでした。もう一度お試しください');
-      saveFile(`Matomia_月末の人数_${month}.csv`, usage.csv(month, result.rows)); report(`${month}の${result.rows.length}社分を保存しました`);
+      saveFile(`Matoria_月末の人数_${month}.csv`, usage.csv(month, result.rows)); report(`${month}の${result.rows.length}社分を保存しました`);
     },
     async release(form, values) {
       const email = values.email.trim();
