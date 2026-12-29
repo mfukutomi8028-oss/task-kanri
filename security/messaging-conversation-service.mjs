@@ -25,7 +25,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   async function authorize(token,roomId){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(!uidKey(identity?.uid))return null;
-    const uid=identity.uid,binding=await readBinding({roomId,uid});
+    const uid=identity.uid,binding=await readBinding({roomId,uid,login:identity.auth_time});
     if(!record(binding)||binding.uid!==uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
     const roster=decodeRoster(await readRoster({roomId}));
     if(!roster.people.some(p=>p.personId===binding.personId&&!p.left))return null;
@@ -38,7 +38,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   async function reauthorize(token,roomId,first){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(identity?.uid!==first.uid)return null;
-    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid}),readRoster({roomId})]);
+    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid,login:identity.auth_time}),readRoster({roomId})]);
     if(bindingRead.status==='rejected')throw bindingRead.reason;
     const binding=bindingRead.value;
     if(!record(binding)||binding.uid!==first.uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;

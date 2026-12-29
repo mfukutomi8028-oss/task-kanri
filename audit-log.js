@@ -11,7 +11,7 @@
     'delete.task': 'タスクを削除', 'delete.schedule': '予定を削除', 'delete.series': '繰り返しをまとめて削除', 'delete.memo': '業務メモを削除', 'delete.knowledge': 'ナレッジを削除', 'delete.comment': 'コメントを削除',
     'delete.document': '文書を削除', 'delete.file': '添付を削除', 'delete.project': 'プロジェクトを削除', 'delete.template': 'テンプレートを削除', 'delete.intake': '受付を削除',
     'delete.forever': 'ごみ箱から完全に削除', 'delete.expired': '30日を過ぎて削除', 'restore.task': 'タスクを復元', 'restore.schedule': '予定を復元', 'restore.memo': '業務メモを復元', 'restore.knowledge': 'ナレッジを復元', 'restore.document': '文書を復元', 'restore.project': 'プロジェクトを復元',
-    'export.file': 'ファイルに書き出し', 'member.approve': '利用を承認', 'member.role': '権限を変更', 'member.stop': '利用を停止', 'member.reject': '申請を却下', 'member.invite': '招待リンクを作成', 'member.uninvite': '招待を取り消し', 'member.handover': '担当を引き継ぎ', 'member.review': '権限を見直し',
+    'export.file': 'ファイルに書き出し', 'member.approve': '利用を承認', 'member.role': '権限を変更', 'member.stop': '利用を停止', 'member.reject': '申請を却下', 'member.invite': '招待リンクを作成', 'member.device': '端末を外す', 'member.uninvite': '招待を取り消し', 'member.handover': '担当を引き継ぎ', 'member.review': '権限を見直し',
     'privacy.create': '限定プロジェクトを作成', 'privacy.restrict': '限定に変更', 'privacy.release': '限定をやめる', 'privacy.people': '見られる人を変更', 'department.create': '部署を作成', 'department.rename': '部署の名前を変更', 'department.role': '部署での権限を変更', 'department.archive': '部署をしまう', 'department.restore': '部署を戻す', 'privacy.relocate': '別の場所へ移す',
     'company.request': '上限を増やす申し込み', 'company.withdraw': '申し込みを取り下げ',
     'audit.purge': '1年より古い記録を整理'

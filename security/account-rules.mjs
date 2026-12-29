@@ -272,6 +272,11 @@ export const accountRules = {
       ...noOther
     }
   },
+  // 控えから戻せるかを確かめた、最後の訓練。それまでの分は siteAudit に残る。
+  siteDrill: {
+    '.read': isSiteAdmin, '.write': `${isSiteAdmin} && newData.exists()`, '.validate': "newData.hasChildren(['at', 'ok', 'minutes'])",
+    at: nowOnly, ok: { '.validate': 'newData.isBoolean()' }, minutes: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 999 && newData.val() % 1 === 0' }, memo: text(1, 200), ...noOther
+  },
   // 使う人から全体の管理者への問い合わせ。送った本人と全体の管理者だけが読める。企業のほかの人には見えない。
   siteInquiries: {
     '.read': `${isSiteAdmin} || (${signedIn} && query.orderByChild === 'uid' && query.equalTo === auth.uid)`, '.indexOn': ['uid', 'at', 'company'],

@@ -503,7 +503,12 @@
       resolveReady(current);
     } catch (error) {
       if (isDenied(error)) {
-        const account = accountOf(connection.auth), paused = await read(`companies/${companyId}/paused`).catch(() => null);
+        const account = accountOf(connection.auth), { auth_time: login } = (await account.getIdTokenResult()).claims;
+        if (await read(accessPath(companyId, `logins/${account.uid}/s${login}/out`)).catch(() => null)) {
+          await connection.sdk.auth.signOut(connection.auth);
+          return showLogin('この端末は、ログインしている端末の一覧から外されました。続けて使うときは、もう一度ログインしてください。');
+        }
+        const paused = await read(`companies/${companyId}/paused`).catch(() => null);
         return paused ? showPaused(account, paused) : isInside(roomId) ? showInside(account, roomId) : showRequest(roomId, false);
       }
       showFailure(error);
@@ -536,6 +541,7 @@
   async function leave({ keepDrafts = false } = {}) {
     // この端末への届け先は、ログインの印があるうちに消す。
     await root.WorkBoardPush?.release().catch(error => console.warn('お知らせの届け先を消せませんでした', error));
+    await root.WorkBoardLogins?.left().catch(error => console.warn('ログアウトを記録できませんでした', error));
     await connection.sdk.auth.signOut(connection.auth);
     clearCachedBoardData();
     if (!keepDrafts) clearDrafts();

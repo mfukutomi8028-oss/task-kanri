@@ -39,7 +39,7 @@
           el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
           inviteSection(), message) : null,
-    idleSection(),
+    root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
       el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
       session.siteAdmin ? el('a', { class: 'ghost-button', href: 'admin.html' }, '管理者ボード') : null,
@@ -228,6 +228,7 @@
     return el('li', {}, el('strong', {}, member.name), role,
       own ? el('span', { class: 'account-self' }, '自分')
         : el('div', { class: 'account-row-actions' }, el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の担当を引き継ぐ`, onclick: () => root.WorkBoardHandover.open({ uid, name: member.name, members }) }, '引き継ぐ'),
+          el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の端末を見る`, onclick: () => root.WorkBoardLogins.open({ uid, name: member.name }) }, '端末'),
           el('button', { type: 'button', class: 'ghost-button', onclick: () => {
           if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、もう一度承認すると使えるようになります。\n担当中の仕事を渡すときは、先に「引き継ぐ」を使ってください。`)) return;
           void saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),

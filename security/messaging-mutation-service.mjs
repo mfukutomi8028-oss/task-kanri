@@ -65,7 +65,7 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
     let identity;
     try{identity=await verifyToken(token);}catch(_){return false;}
     if(identity?.uid!==access.uid)return false;
-    const [bindingRead,controlRead]=await Promise.allSettled([readBinding({roomId,uid:access.uid}),readControl({roomId,conversationId})]);
+    const [bindingRead,controlRead]=await Promise.allSettled([readBinding({roomId,uid:access.uid,login:identity.auth_time}),readControl({roomId,conversationId})]);
     if(bindingRead.status==='rejected')throw bindingRead.reason;
     const binding=bindingRead.value;
     if(!binding||typeof binding!=='object'||Array.isArray(binding)||binding.uid!==access.uid||binding.roomId!==roomId

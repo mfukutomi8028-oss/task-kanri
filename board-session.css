@@ -192,3 +192,7 @@
 .roster-scroll th, .roster-scroll td { padding: 8px 10px; border-bottom: 1px solid var(--account-line); text-align: left; vertical-align: middle; }
 .roster-scroll thead th { font-size: 12px; white-space: nowrap; }
 .roster-scroll tr.is-problem td:last-child { font-weight: 700; }
+.account-logins { margin: 0 0 8px; padding: 0; list-style: none; }
+.account-logins li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 9px 0; border-top: 1px solid var(--account-line); font-size: 14px; }
+.account-logins small { display: block; font-size: 12px; line-height: 1.6; }
+.account-here { margin-left: 8px; padding: 1px 7px; border: 1px solid var(--account-line); border-radius: 6px; font-size: 11px; font-weight: 600; }

@@ -205,6 +205,7 @@ try {
 
   // ログインの記録と、端末を外すこと。
   const loginOf = async user => `s${(await user.auth.currentUser.getIdTokenResult()).claims.auth_time}`, clerkLogin = await loginOf(clerk), clerkPath = `${A}/logins/${clerk.uid}`, seen = change => ({ seen: stamp, device: 'Windows・Edge', ...change });
+  await new Promise(done => setTimeout(done, 1100)); // 番号は秒の単位
   const again = await connect('課員', '2台目'), secondLogin = await loginOf(again);
   assert.notEqual(clerkLogin, secondLogin);
   await allow('この端末の記録', () => clerk.set(`${clerkPath}/${clerkLogin}`, seen()));
@@ -280,6 +281,9 @@ try {
   await deny('ほかの企業へのお知らせの読取', () => other.get(`companies/${C}/notice`));
   await allow('連絡先とメモ', () => site.set(`companies/${C}/contact`, { person: '担当', memo: 'メモ' }));
   await allow('管理の記録', () => site.set('siteAudit/a1' + Date.now(), { at: stamp, uid: site.uid, action: 'company.create', target: C }));
+  await allow('復旧の訓練の記録', () => site.set('siteDrill', { at: stamp, ok: true, minutes: 25, memo: '合成' }));
+  for (const [label, value] of [['時間のない', { at: stamp, ok: true }], ['うその日時の', { at: 1, ok: true, minutes: 5 }]]) await deny(`${label}訓練の記録`, () => site.set('siteDrill', value));
+  await deny('訓練の記録の削除', () => site.set('siteDrill', null)); await deny('企業の管理者による訓練の記録', () => boss.set('siteDrill', { at: stamp, ok: true, minutes: 5 })); await deny('企業の管理者による訓練の読取', () => boss.get('siteDrill'));
   const kept = `siteAudit/k${Date.now()}`; await put(kept, { at: 1, uid: site.uid, action: 'company.create', target: C });
   await deny('管理の記録の書き換え', () => site.set(`${kept}/target`, 'x')); await deny('管理の記録の削除', () => site.set(kept, null));
 

@@ -20,7 +20,7 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
     try{identity=await verifyToken(token);}catch(_){return null;}
     if(!uidKey(identity?.uid))return null;
     const uid=identity.uid;
-    const binding=await readBinding({roomId,uid});
+    const binding=await readBinding({roomId,uid,login:identity.auth_time});
     if(!isRecord(binding)||binding.uid!==uid||binding.roomId!==roomId||binding.approved!==true
         ||binding.active!==true||!isPersonId(binding.personId))return null;
     const personId=binding.personId;
@@ -35,7 +35,7 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
     let identity;
     try{identity=await verifyToken(token);}catch(_){return false;}
     if(identity?.uid!==access.uid)return false;
-    const [binding,member]=await Promise.all([readBinding({roomId,uid:access.uid}),readMember({roomId,conversationId,personId:access.personId})]);
+    const [binding,member]=await Promise.all([readBinding({roomId,uid:access.uid,login:identity.auth_time}),readMember({roomId,conversationId,personId:access.personId})]);
     return isRecord(binding)&&binding.uid===access.uid&&binding.roomId===roomId&&binding.approved===true&&binding.active===true&&binding.personId===access.personId
       &&isRecord(member)&&member.active===true&&member.joinedAt===access.joinedAt;
   }

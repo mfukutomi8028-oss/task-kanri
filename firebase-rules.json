@@ -52,6 +52,26 @@
         }
       }
     },
+    "siteDrill": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('siteAdmins/' + auth.uid).val() === true",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('siteAdmins/' + auth.uid).val() === true && newData.exists()",
+      ".validate": "newData.hasChildren(['at', 'ok', 'minutes'])",
+      "at": {
+        ".validate": "newData.val() === now"
+      },
+      "ok": {
+        ".validate": "newData.isBoolean()"
+      },
+      "minutes": {
+        ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 999 && newData.val() % 1 === 0"
+      },
+      "memo": {
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
     "siteInquiries": {
       ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('siteAdmins/' + auth.uid).val() === true || (auth != null && auth.token.firebase.sign_in_provider === 'password' && query.orderByChild === 'uid' && query.equalTo === auth.uid)",
       ".indexOn": [

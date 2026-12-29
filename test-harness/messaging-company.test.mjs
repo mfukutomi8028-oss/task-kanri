@@ -92,6 +92,17 @@ test('呼び出せるのは、停止していない企業のメンバーだけ',
   assert.equal(await f.sync.authorize({token:'uidB',roomId}),null);
 });
 
+test('外した端末からは、呼び出しも本人の確認も断る',async()=>{
+  const f=setup();await f.sync.sync({roomId});
+  const readBinding=createCompanyBindingReader(f.database),out=login=>`roomsV2/${roomId}/access/logins/uidB/s${login}`;
+  f.db.write(out(1766990000),{seen:1,device:'Windows・Edge',out:2});f.db.write(out(1766990001),{seen:1,device:'iPhone・Safari'});
+  assert.equal(await readBinding({roomId,uid:'uidB',login:1766990000}),null);
+  assert.equal((await readBinding({roomId,uid:'uidB',login:1766990001})).personId,B);
+  assert.equal(await f.sync.authorize({token:'uidB',roomId}).then(actor=>actor.personId),B);
+  f.db.write(out(undefined),{out:2});
+  assert.equal(await f.sync.authorize({token:'uidB',roomId}),null);
+});
+
 test('以前の利用者番号は、同じアカウントなら引き継ぐ',async()=>{
   const old='p_'+'9'.repeat(32),f=setup({messagingAccessV1:{[roomId]:{uidB:{uid:'uidB',roomId,personId:old,displayName:'前の名前',approved:true,active:true}}}});
   await f.sync.sync({roomId});
