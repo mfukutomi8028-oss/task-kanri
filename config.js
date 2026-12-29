@@ -60,6 +60,12 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
     ...ALL_SCRIPTS.filter(([, name]) =>
       !deferredScriptModes.has(name) || deferredScriptModes.get(name) === INITIAL_MODE)
   ];
+  // 公開のとき、test-harness/pages-bundles.mjs がここへ「まとめたファイル」の一覧を入れる。
+  // 手元では null のままで、これまでどおり1つずつ読む。release-manifest.js の bundleAssets を false にすると、公開側も1つずつに戻る。
+  const BUNDLES = null;
+  const bundled = INITIAL_MODE === 'modern' ? BUNDLES : null;
+  const bundledDone = new Set();
+  if (bundled) window.WORK_BOARD_BUNDLE_DONE = name => bundledDone.add(name);
   let initialLoadComplete = false;
   let mobileScriptsLoadPromise = null;
 
@@ -134,6 +140,7 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
 
   function loadScript(src, marker) {
     return new Promise(resolve => {
+      if (bundledDone.has(marker)) { resolve(true); return; }
       const existing = document.querySelector(`script[data-workboard-stable="${marker}"]`);
       if (existing) {
         if (existing.dataset.loaded === "true") { resolve(true); return; }
@@ -164,6 +171,31 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
     const timeoutId = setTimeout(() => finish(false, "timeout"), ASSET_TIMEOUT_MS);
     element.addEventListener("load", () => finish(true, "loaded"), { once: true });
     element.addEventListener("error", () => finish(false, "error"), { once: true });
+  }
+
+  function preload(kind, href) {
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = kind;
+    link.href = href;
+    document.head.appendChild(link);
+  }
+  async function loadBundledStyles() {
+    if (await loadStylesheet(assetUrl(bundled.styles.file), bundled.styles.file)) return STYLES.map(() => true);
+    return Promise.all(STYLES.map(([href, marker]) => loadStylesheet(href, marker)));
+  }
+  // まとめたファイルの途中で1つが失敗しても、別々に読んだときと同じく、残りは続ける。
+  async function loadBundledScripts() {
+    const results = [];
+    if (isMobile) for (const [src, marker] of MOBILE_SCRIPTS) results.push(await loadScript(src, marker));
+    for (const { file, names } of bundled.scripts) {
+      const arrived = await loadScript(assetUrl(file), file);
+      const stopped = names.findIndex(name => !bundledDone.has(name));
+      if (stopped < 0) { results.push(...names.map(() => true)); continue; }
+      if (arrived) bundledDone.add(names[stopped]);
+      for (const name of names) results.push(await loadScript(assetUrl(name), name));
+    }
+    return results;
   }
 
   async function ensureMobileScripts() {
@@ -230,6 +262,18 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
     window.dispatchEvent(new CustomEvent("workboard:assets-ready", { detail }));
   }
 
+  // 前にログインした端末では、確認を待つ間に、まとめたファイルの受け取りだけを始める。動かすのは確認が終わってから。
+  const loggedInBefore = () => { try { return Boolean(localStorage.getItem('systemTaskUser')); } catch { return false; } };
+  function preloadBundles() {
+    if (!bundled || preloadBundles.done) return;
+    preloadBundles.done = true;
+    preload('style', assetUrl(bundled.styles.file));
+    for (const [src] of isMobile ? MOBILE_SCRIPTS : []) preload('script', src);
+    bundled.scripts.forEach(({ file }) => preload('script', assetUrl(file)));
+  }
+
+  if (loggedInBefore()) preloadBundles();
+
   async function start() {
     // ログインと権限の確認が終わるまで、画面の部品も読み込まない。
     await window.WorkBoardSession.ready;
@@ -238,18 +282,20 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
     try {
       setVersion();
       preserveStyleOrder();
-      preloadUpcomingScripts(0);
+      if (bundled) preloadBundles();
+      else preloadUpcomingScripts(0);
 
       // CSS links are appended in cascade order, but CSS download and the
       // dependency-sensitive script chain can overlap. Keep the first-paint
       // guard until BOTH groups settle; do not expose partially styled UI.
-      const stylesReady = Promise.all(
+      const stylesReady = bundled ? loadBundledStyles() : Promise.all(
         STYLES.map(([href, marker]) => loadStylesheet(href, marker))
       );
 
       // Network requests overlap, but existing script execution remains strictly serial.
       let scriptIndex = 0;
-      for (const [src, marker] of SCRIPTS) {
+      if (bundled) scriptResults.push(...await loadBundledScripts());
+      else for (const [src, marker] of SCRIPTS) {
         preloadUpcomingScripts(scriptIndex++);
         scriptResults.push(await loadScript(src, marker));
         scriptPreloads.get(marker)?.remove();
