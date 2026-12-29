@@ -27,7 +27,7 @@
 .notice-times label{display:flex;align-items:center;gap:8px;font-size:14px}
 .notice-times input{width:auto;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}
 .notice-dialog p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}
-.notice-dialog .notice-error{color:var(--red);font-size:13px;font-weight:650}
+.notice-dialog .notice-error,.notice-dialog .notice-push-error{color:var(--red);font-size:13px;font-weight:650}
 .notice-dialog .notice-error:empty{display:none}
 .notice-dialog .origin-bulk-review-footer .is-main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .notice-push{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
@@ -67,7 +67,9 @@
     on: 'この端末では、ボードを閉じていても届きます。'
   };
   const PUSH_ERRORS = { denied: '通知が許可されなかったため、変えていません。', limit: '登録できる端末の上限（1人10台）か、短い時間の回数の上限に達しました。', forbidden: 'ログインを確かめられませんでした。読み込み直してください。',
-    missing: 'この端末の登録が見つかりません。いったん止めてから、もう一度受け取るようにしてください。', browser: 'ブラウザが受け取る準備をできませんでした。時間をおいてお試しください。' };
+    missing: 'この端末の登録が見つかりません。いったん止めてから、もう一度受け取るようにしてください。', browser: 'ブラウザが受け取る準備をできませんでした。時間をおいてお試しください。',
+    service: 'ブラウザ会社の配信サービスにつながりませんでした。時間をおいても変わらないときは、ネットワークかブラウザの設定で止められています。',
+    brave: 'Braveの設定で止められています。アドレス欄に brave://settings/privacy と入れて開き、「プッシュメッセージングにGoogleサービスを使用」をオンにしてから、この画面を読み込み直してください。' };
 
   function create({ mount, esc, notify, returnFocus }) {
     const dialog = document.createElement('dialog');
@@ -99,15 +101,15 @@ ${store.KINDS.map(kind => `<tr><th scope="row">${kind.label}${kind.note ? `<smal
 <p>止めている間に届いたお知らせも、受信箱と画面には残ります。</p></fieldset>
 <p class="notice-error" role="alert"></p></form></div>
 <footer class="origin-bulk-review-footer"><button type="button" data-notice="close">閉じる</button><button type="button" data-notice="save" class="is-main">保存</button></footer>`;
-      syncFields(); drawPush();
+      pushError = ''; syncFields(); drawPush();
     }
-    let pushing = false;
+    let pushing = false, pushError = '';
     function drawPush() {
       const box = dialog.querySelector('.notice-push'), push = root.WorkBoardPush, state = push?.state() || 'off-server';
       if (!box) return;
       box.hidden = state === 'off-server';
       const focused = box.contains(mount.getRootNode().activeElement);
-      box.innerHTML = `<h3 id="noticePushTitle">ボードを閉じていても受け取る</h3><p class="notice-push-state" role="status">${PUSH[state] || ''}</p>
+      box.innerHTML = `<h3 id="noticePushTitle">ボードを閉じていても受け取る</h3><p class="notice-push-state" role="status">${PUSH[state] || ''}</p>${pushError ? `<p class="notice-push-error" role="alert">${esc(pushError)}</p>` : ''}
 ${state === 'on' || state === 'off' ? `<div>${state === 'on' ? '<button type="button" data-notice="push-test">試しに送る</button><button type="button" data-notice="push-off">この端末では止める</button>' : '<button type="button" data-notice="push-on">この端末で受け取る</button>'}</div>
 <p>届くのは、予定の15分前、担当になったとき、メンション・返信、担当タスクの期限です。受け取らない種類と、止める時間は、ここでも効きます。ブラウザ会社の配信を通るため、件名や名前は送らず「担当になりました」のように出ます。PCでは、ブラウザを完全に終わらせている間は届きません。</p>` : ''}`;
       if (pushing) for (const button of box.querySelectorAll('button')) button.disabled = true;
@@ -117,11 +119,12 @@ ${state === 'on' || state === 'off' ? `<div>${state === 'on' ? '<button type="bu
     async function runPush(command) {
       if (pushing) return;
       const push = root.WorkBoardPush;
-      pushing = true; fail(''); drawPush();
+      pushing = true; pushError = ''; drawPush();
       const { status } = await (command === 'push-on' ? push.enable() : command === 'push-off' ? push.disable() : push.test());
-      pushing = false; drawPush();
+      pushing = false; if (status !== 'ok') pushError = PUSH_ERRORS[status] || 'サーバーに届きませんでした。通信を確認して、もう一度お試しください。';
+      drawPush();
       dialog.querySelector('.notice-push button')?.focus();
-      if (status !== 'ok') return fail(PUSH_ERRORS[status] || 'サーバーに届きませんでした。通信を確認して、もう一度お試しください。');
+      if (status !== 'ok') return;
       notify(command === 'push-on' ? 'この端末で、閉じていても受け取ります。' : command === 'push-off' ? 'この端末では、開いている間だけ受け取ります。' : 'お知らせを送りました。数秒で届きます。');
     }
     const field = name => dialog.querySelector(`[name="${name}"]`);

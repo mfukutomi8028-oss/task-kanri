@@ -132,6 +132,21 @@ test('ログアウトすると、この端末の届け先はサーバーにも�
   expect(await page.evaluate(() => [localStorage.getItem('workBoardPush'), localStorage.getItem('synthetic-push')])).toEqual([null, null]);
 });
 
+test('配信サービスにつながらないときは、理由と、Braveでの直し方を示す', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const root = await openBoard(page, '管理'), dialog = await settings(root), error = dialog.locator('.notice-push-error'), start = dialog.getByRole('button', { name: 'この端末で受け取る' });
+  await page.evaluate(() => { PushManager.prototype.subscribe = async () => { throw new DOMException('Registration failed - push service error', 'AbortError'); }; });
+  await start.click();
+  await expect(error).toContainText('配信サービスにつながりませんでした');
+  await page.evaluate(() => Object.defineProperty(navigator, 'brave', { configurable: true, value: {} }));
+  await start.click();
+  await expect(error).toContainText('brave://settings/privacy');
+  await expect(start).toBeEnabled();
+  expect(server.devices).toHaveLength(0);
+  await error.scrollIntoViewIfNeeded(); await shot(page, 'push-brave-390');
+  expect(await dialog.locator('.origin-bulk-review-body').evaluate(body => body.scrollWidth - body.clientWidth)).toBe(0);
+});
+
 test('ブラウザを閉じるとログアウトする端末では、使えない理由を示す', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const root = await openBoard(page, '管理', { keep: false }), box = (await settings(root)).locator('.notice-push');
