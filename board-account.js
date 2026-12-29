@@ -120,7 +120,7 @@
     const allow = el('button', { type: 'submit', class: 'ghost-button' }, '見せる'), open = el('ul', { class: 'account-members' });
     const form = el('form', { class: 'account-board', novalidate: true }, el('label', { for: 'accountSupportPlace' }, '見せる場所'), place, el('label', { for: 'accountSupportHours' }, '見せる時間'), el('div', {}, hours, allow));
     const box = el('details', { class: 'account-roles' }, el('summary', {}, '運営者に見てもらう'),
-      el('p', { class: 'account-note' }, '困ったときに、Matomiaの運営者へ画面を見せられます。運営者は、選んだ場所のタスク・予定・メモ・文書などを、決めた時間だけ読めます。変えることや書き出すことはできません。会話、付箋、ToDo、限定プロジェクトは見えません。開いたことは「操作の記録」に残ります。'), form, open);
+      el('p', { class: 'account-note' }, '困ったときに、Matoriaの運営者へ画面を見せられます。運営者は、選んだ場所のタスク・予定・メモ・文書などを、決めた時間だけ読めます。変えることや書き出すことはできません。会話、付箋、ToDo、限定プロジェクトは見えません。開いたことは「操作の記録」に残ります。'), form, open);
     let places = [];
     async function load() {
       places = await company.supports();
@@ -140,7 +140,7 @@
     form.addEventListener('submit', event => {
       event.preventDefault();
       const item = places.find(entry => entry.id === place.value), time = hours.selectedOptions[0].textContent;
-      if (root.confirm(`「${item.name}」を、これから${time}、Matomiaの運営者に見せますか？\nこの場所の内容をすべて読めるようになります。`)) void change(item, Number(hours.value), `「${item.name}」を${time}見せるようにしました。「問い合わせ」で、困っていることを知らせてください。`);
+      if (root.confirm(`「${item.name}」を、これから${time}、Matoriaの運営者に見せますか？\nこの場所の内容をすべて読めるようになります。`)) void change(item, Number(hours.value), `「${item.name}」を${time}見せるようにしました。「問い合わせ」で、困っていることを知らせてください。`);
     });
     box.addEventListener('toggle', () => { if (box.open) void load().catch(failed); });
     return box;
@@ -251,7 +251,7 @@
     } catch (error) { console.warn('Seat is unavailable', error); report('人数を確認できませんでした。もう一度お試しください。', true); }
     return null;
   }
-  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || 'Matomia').slice(0, 40);
+  const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || 'Matoria').slice(0, 40);
   function inviteRow([token, item]) {
     const until = new Date(item.expiresAt), expired = item.expiresAt <= Date.now();
     return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? 'リンクの期限切れ' : `登録は${until.getMonth() + 1}月${until.getDate()}日まで`}`)),

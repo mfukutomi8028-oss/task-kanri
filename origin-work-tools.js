@@ -252,7 +252,7 @@ ${data.buckets.map((bucket, n) => { const middle = left + step * (n + 0.5); retu
       const change = (now, before) => now === before ? '同じ' : `${now > before ? '＋' : '−'}${Math.abs(now - before)}件`, late = data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]);
       root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `${month ? '月次報告' : '業務レポート'} ${esc(data.period.label)}`,
         style: `@page{size:A4 portrait;margin:15mm}header{display:flex;justify-content:space-between;align-items:flex-end;gap:10mm;border-bottom:1.2pt solid #111;padding-bottom:2mm}h1{font-size:17pt;line-height:1.3;margin:0}header p{text-align:right;font-size:9.5pt}h2{font-size:12pt;margin:6mm 0 1.5mm;break-after:avoid}p{margin:0}table{width:100%;border-collapse:collapse;font-size:9.5pt}tr{break-inside:avoid}th,td{border:.6pt solid #777;padding:1.2mm 2mm;text-align:left;overflow-wrap:anywhere}th{white-space:nowrap}th.wide{width:45%}svg{display:block;width:100%}svg text{font-size:9px;font-family:inherit}.key{font-size:9pt}.key svg{display:inline-block;width:9pt;height:9pt;margin-right:3pt;vertical-align:-1pt}section{break-inside:avoid}`,
-        body: `<header><h1>${month ? '月次報告' : '業務レポート'}　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || 'Matomia')}${data.assignee ? `<br>担当：${esc(data.assignee)}` : ''}<br>作成日 ${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日</p></header>
+        body: `<header><h1>${month ? '月次報告' : '業務レポート'}　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || 'Matoria')}${data.assignee ? `<br>担当：${esc(data.assignee)}` : ''}<br>作成日 ${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日</p></header>
 <h2>実績</h2>${table(['', '今回', data.comparedName, '増減'], [
           ['完了', `${data.completed.length}件`, `${previous.completed.length}件`, change(data.completed.length, previous.completed.length)], ['新規', `${data.created.length}件`, `${previous.created.length}件`, change(data.created.length, previous.created.length)],
           ['期限内完了率', report.percent(data.onTimeRate), report.percent(previous.onTimeRate), ''], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(previous.medianDays), ''],
@@ -273,7 +273,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       const d = new Date(), pad = value => String(value).padStart(2, '0');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([text], { type: `${FILES[extension].type};charset=utf-8` }));
-      link.download = `Matomia_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${extension}`;
+      link.download = `Matoria_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${extension}`;
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       notify(`${name}を${FILES[extension].label}で保存しました。`);

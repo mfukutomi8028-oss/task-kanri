@@ -47,7 +47,7 @@ const isAdmin = `${signedIn} && ${role} === 'admin' && ${isOpen}`;
 // CSVなどの書き出しは、先に操作の記録を残す。記録できない人は書き出せない。
 const exportFrom = `root.child('roomsV2/' + ${company} + '/access/exportFrom')`, mayExport = `(!${exportFrom}.exists() || ${role} === 'admin' || (${exportFrom}.val() === 'editor' && ${role} === 'editor'))`;
 const isOwner = `${isSelf} && ${member('$uid')}.exists() && ${isOpen}`;
-// Matomia全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
+// Matoria全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
 const isSiteAdmin = `${signedIn} && root.child('siteAdmins/' + auth.uid).val() === true`;
 // 代理確認。企業の管理者が許した1つの場所を、許した時間だけ、全体の管理者が読める。開いた時刻（openedAt）を残してからでないと読めず、書くことはできない。
 const isSupport = `(${isSiteAdmin} && root.child('siteSupport/' + $board + '/until').val() > now && root.child('siteSupport/' + $board + '/openedAt').exists())`;
@@ -159,7 +159,10 @@ const isOutside = `(newData.child('guest').val() === true && newData.child('role
 const entersPlace = `(${isSelf} && ${isSub} && !data.exists() && newData.child('guest').val() === true && !root.child('roomsV2/' + ${company} + '/access/guests/' + auth.uid).exists() && ${asGuest}.child('role').val() === newData.child('role').val())`;
 const keepsAdmin = `(!${isSub} || ${inCompany}.child('role').val() !== 'admin' || newData.child('role').val() === 'admin')`;
 const keepsSeat = "(!newData.exists() || !data.hasChild('seat') || newData.hasChild('seat'))";
+// 運営者が作った招待の名前として保存する値。画面には出ない。保存済みの招待と本番のRulesが一致しなくなるので、製品名に合わせて変えない。
 const OPERATOR = 'Matomia';
+// 代理確認で開いた人の名前。操作の記録に出る。画面（board-session.js の SUPPORT_NAME）と同じにする。
+const SUPPORT_NAME = '運営者';
 const dateText = { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' };
 const limitOf = (kind, slot, min) => ({ '.validate': `newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= ${min} && newData.val() <= ${LIMITS[kind]} && !newData.parent().parent().parent().parent().child('roomsV2/' + $board + '/access/${slot}/s' + (newData.val() + 1)).exists()` });
 const wanted = (kind, min) => ({ '.validate': `newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= ${min} && newData.val() <= ${LIMITS[kind]}` });
@@ -737,7 +740,7 @@ export const accountRules = {
           '.validate': "newData.hasChildren(['at', 'uid', 'name', 'action', 'target'])",
           at: { '.validate': 'newData.val() === now' },
           uid: { '.validate': 'newData.val() === auth.uid' },
-          name: { '.validate': `${memberName} || (${isSupport} && newData.val() === '${OPERATOR}') || (${isGuestBelow} && newData.val() === ${guest}.child('name').val())` },
+          name: { '.validate': `${memberName} || (${isSupport} && newData.val() === '${SUPPORT_NAME}') || (${isGuestBelow} && newData.val() === ${guest}.child('name').val())` },
           action: { '.validate': `newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/) && (newData.val() !== 'export.file' || ${mayExport})` },
           target: text(1, 120), detail: text(1, 80),
           ...noOther

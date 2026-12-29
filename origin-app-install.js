@@ -53,7 +53,7 @@
       const status = mount.querySelector('#originAppStatus'), button = mount.querySelector('#originAppButton');
       if (!status) return;
       button.hidden = isApp() || !canAsk();
-      status.textContent = isApp() ? `アプリとして開いています。${/Android/.test(nav.userAgent) ? 'ほかのアプリの「共有」でMatomiaを選ぶと、内容の入ったタスクの登録画面が開きます。' : isApple() ? 'iPhoneの「共有」には出ません。登録したいリンクや文は、タスクの説明へ貼り付けてください。' : ''}` : canAsk() ? '追加すると、専用の窓で開けます。'
+      status.textContent = isApp() ? `アプリとして開いています。${/Android/.test(nav.userAgent) ? 'ほかのアプリの「共有」でMatoriaを選ぶと、内容の入ったタスクの登録画面が開きます。' : isApple() ? 'iPhoneの「共有」には出ません。登録したいリンクや文は、タスクの説明へ貼り付けてください。' : ''}` : canAsk() ? '追加すると、専用の窓で開けます。'
         : isApple() ? steps : 'ChromeやEdgeでは、アドレス欄の右の「インストール」か、ブラウザのメニューから追加できます。';
     }
     function hint() {

@@ -120,7 +120,7 @@ for (const width of [1366, 390]) {
       width: document.documentElement.scrollWidth
     }));
     expect(ready.version).toBe(CURRENT_RELEASE);
-    expect(ready.brand).toContain('matomia-icon.svg');
+    expect(ready.brand).toContain('matoria-icon.svg');
     expect(ready.today).toContain('nav-today-v169.svg');
     await expect(page.locator('#todayView')).toBeVisible();
 
@@ -153,8 +153,9 @@ for (const width of [1366, 390]) {
       ['ui-v156.css', 'ui-comment-mentions-v191.css'],
       ['assets/summary-today.png', 'assets/nav-today-v87.png'],
       ['assets/brand-v184.png', 'assets/brand.png'],
-      ['assets/brand-v184.svg', 'assets/matomia-icon.svg'],
-      ['assets/app-192.png', 'assets/matomia-app-192.png']
+      ['assets/brand-v184.svg', 'assets/matoria-icon.svg'],
+      ['assets/app-192.png', 'assets/matoria-app-192.png'],
+      ['assets/matomia-app-192.png', 'assets/matoria-app-192.png']
     ]) {
       const oldAsset = await page.request.get(host() + legacy);
       const newAsset = await page.request.get(host() + current);
@@ -227,7 +228,7 @@ test('Ver.433 cached-image URLs stay reachable and original under /task-kanri/',
 });
 
 const LEGACY_FIRST_PAINT_PAIRS_V434 = Object.freeze([
-  ['assets/brand.png', 'assets/matomia-icon.svg'],
+  ['assets/brand.png', 'assets/matoria-icon.svg'],
   ['assets/nav-today-v87.png', 'assets/nav-today-v169.svg'],
   ['assets/nav-todo-v142.svg', 'assets/nav-todo-v168.svg'],
   ['assets/nav-task-v87.png', 'assets/nav-task-v169.svg'],

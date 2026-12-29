@@ -78,7 +78,7 @@
   // 「ログインのきまり」に入れる、もう一度ログインするまでの日数。
   function loginDays(save) {
     const select = el('select', { id: 'accountLoginDays', disabled: true }, el('option', { value: '0' }, '決めない'), ...DAYS.map(value => el('option', { value: String(value) }, `${value}日`)));
-    const note = el('p', { class: 'account-note' }, 'ログインしてからこの日数がたつと、どの端末でも、もう一度パスワードを入れるまで使えません。パスワードの長さは、Matomia全体で8文字以上です。');
+    const note = el('p', { class: 'account-note' }, 'ログインしてからこの日数がたつと、どの端末でも、もう一度パスワードを入れるまで使えません。パスワードの長さは、Matoria全体で8文字以上です。');
     const load = async () => { try { select.value = String((await get(ref(session.db, path('loginDays')))).val() || 0); select.disabled = false; } catch (error) { console.warn('ログインの日数を読めませんでした', error); note.textContent = READ; } };
     select.addEventListener('change', async () => {
       const days = Number(select.value);

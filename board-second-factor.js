@@ -3,7 +3,7 @@
 (function installSecondFactor(root) {
   'use strict';
   if (root.WorkBoardSecondFactor) return;
-  const ISSUER = 'Matomia', codeOf = error => String(error?.code || '');
+  const ISSUER = 'Matoria', codeOf = error => String(error?.code || '');
   function messageOf(error) {
     const code = codeOf(error);
     if (/invalid-verification-code|missing-code|totp-challenge-timeout/.test(code)) return 'コードが違います。いま出ている6桁を入れてください。続けて違うときは、スマートフォンの時刻が合っているか確かめてください。';
