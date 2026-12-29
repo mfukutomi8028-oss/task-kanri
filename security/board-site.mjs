@@ -18,8 +18,8 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,report}={}){
+  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
   async function guard(value,work,allowed=isSiteAdmin){
     if(!token(value))return fail('invalid');
@@ -139,7 +139,11 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     },
     async tick(){
       const now=clock(),last=await lastMeasured();
-      if(!(last+MEASURE_GAP>now)){await movePeople(now);await allowSecondFactor();await takeRecords(now);}
+      if(last+MEASURE_GAP>now)return {status:'ok'};
+      // 1つがうまくいかなくても、残りは進める。止まった所は記録に残し、次の日にやり直す。
+      for(const [step,work] of Object.entries({movePeople,allowSecondFactor,takeRecords})){
+        try{await work(now);}catch(error){report(step,error);}
+      }
       return {status:'ok'};
     }
   });
