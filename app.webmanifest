@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Matomia",
-  "short_name": "Matomia",
+  "name": "Matoria",
+  "short_name": "Matoria",
   "description": "タスク、予定、プロジェクト、メッセージをまとめるチームの仕事場",
   "lang": "ja",
   "start_url": "./",
@@ -16,13 +16,13 @@
     "params": { "title": "title", "text": "text", "url": "url" }
   },
   "shortcuts": [
-    { "name": "タスクを登録", "url": "./?start=task", "icons": [{ "src": "assets/matomia-app-192.png", "sizes": "192x192" }] },
-    { "name": "今日", "url": "./?start=today", "icons": [{ "src": "assets/matomia-app-192.png", "sizes": "192x192" }] },
-    { "name": "検索", "url": "./?start=search", "icons": [{ "src": "assets/matomia-app-192.png", "sizes": "192x192" }] }
+    { "name": "タスクを登録", "url": "./?start=task", "icons": [{ "src": "assets/matoria-app-192.png", "sizes": "192x192" }] },
+    { "name": "今日", "url": "./?start=today", "icons": [{ "src": "assets/matoria-app-192.png", "sizes": "192x192" }] },
+    { "name": "検索", "url": "./?start=search", "icons": [{ "src": "assets/matoria-app-192.png", "sizes": "192x192" }] }
   ],
   "icons": [
-    { "src": "assets/matomia-app-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "assets/matomia-app-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "assets/matomia-app-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "assets/matoria-app-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/matoria-app-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/matoria-app-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

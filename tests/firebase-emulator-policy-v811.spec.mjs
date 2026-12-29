@@ -105,7 +105,7 @@ test('本人のデータを集めて保存し、利用を停止した人だけ�
   await pick.selectOption({ label: '退職者' });
   const [file] = await Promise.all([boss.waitForEvent('download'), box.getByRole('button', { name: '記録を集めて保存' }).click()]);
   const csv = readFileSync(await file.path(), 'utf8');
-  expect(file.suggestedFilename()).toMatch(/^Matomia_本人のデータ_退職者_/);
+  expect(file.suggestedFilename()).toMatch(/^Matoria_本人のデータ_退職者_/);
   expect(csv).toContain('退職者の仕事'); expect(csv).not.toContain('本人だけのToDo'); expect(csv).not.toMatch(/(^|[,"])=式/m);
   await expect(box).toContainText('件を保存しました。'); await shot(boss, 'v811-person');
   await box.getByRole('button', { name: 'この人だけの記録を消す' }).click();

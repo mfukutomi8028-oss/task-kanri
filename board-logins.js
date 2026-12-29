@@ -51,7 +51,7 @@
       try {
         items = await list(person.uid);
         rows.replaceChildren(...items.map(row));
-        if (!items.length) rows.append(el('li', {}, 'まだ記録がありません。次にMatomiaを開いたときから残ります。'));
+        if (!items.length) rows.append(el('li', {}, 'まだ記録がありません。次にMatoriaを開いたときから残ります。'));
         others.hidden = !own || !items.some(item => item.open && !item.here);
       } catch (error) { console.warn('ログインの記録を読めませんでした', error); report('ログインの記録を読めませんでした。通信を確認して、もう一度開いてください。', true); }
     }

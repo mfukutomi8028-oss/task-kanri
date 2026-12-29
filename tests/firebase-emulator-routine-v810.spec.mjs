@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createAccount, deleteDb, login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
 
 // 予約、当番表、会議の記録、台帳、受付の案内、自動のきまり、使う機能を、本番と同じ保存規則と合成アカウントで確認する。
-const PROJECT = 'demo-task-kanri', ROOM = 'test-company-v809', DEPT = `d-${'v809'.padEnd(24, 'a')}`, NOW = Date.UTC(2027, 0, 5);
+const PROJECT = 'demo-task-kanri', ROOM = 'test-company-v810', DEPT = `d-${'v810'.padEnd(24, 'a')}`, NOW = Date.UTC(2027, 0, 5);
 const PRODUCTION = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app)\//i, NAMES = ['社長', '課長', '社員', '課員'];
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated Firebase emulators');
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -54,10 +54,10 @@ test('会議室を登録して予約し、重なる予約は断る', async ({ pa
   await page.getByRole('button', { name: '会議室Aを予約する' }).click();
   await page.locator('#bookingTitle').fill('課内会議'); await page.locator('#bookingFrom').selectOption({ label: '10:00' }); await page.locator('#bookingTo').selectOption({ label: '11:30' });
   await page.locator('[data-bookings-form] [name="times"]').selectOption({ label: '毎週、2回' });
-  await shot(page, 'v809-booking-form');
+  await shot(page, 'v810-booking-form');
   await page.getByRole('button', { name: '予約する', exact: true }).click();
   await expect(page.locator('.booking-items')).toContainText('10:00〜11:30');
-  await shot(page, 'v809-booking');
+  await shot(page, 'v810-booking');
   const id = Object.keys(await readDb(`roomsV2/${ROOM}/bookings/resources`))[0];
   expect(Object.keys(await readDb(`roomsV2/${ROOM}/bookings/slots/${id}`))).toEqual([day(1), day(8)]);
 
@@ -74,7 +74,7 @@ test('会議室を登録して予約し、重なる予約は断る', async ({ pa
   await staff.locator('#bookingFrom').selectOption({ label: '11:30' });
   await staff.getByRole('button', { name: '予約する', exact: true }).click();
   await expect(staff.locator('.booking-items')).toContainText('打ち合わせ');
-  expect(await fits(staff)).toBe(true); await shot(staff, 'v809-booking-390');
+  expect(await fits(staff)).toBe(true); await shot(staff, 'v810-booking-390');
   await page.getByRole('button', { name: '10:00からの予約を取り消す' }).click();
   await expect(page.locator('.booking-items')).not.toContainText('課内会議');
 });
@@ -85,11 +85,11 @@ test('当番を順番で割り当て、頼まれた人が引き受けると入�
   await page.getByRole('button', { name: '当番表を作る' }).click();
   await page.locator('#dutyTitle').fill('電話当番'); await page.locator('[data-duty-form] [name="cycle"]').selectOption({ label: '毎日' });
   for (const name of ['社長', '課長']) await page.locator('#dutyPerson').selectOption({ label: name });
-  await shot(page, 'v809-duty-form');
+  await shot(page, 'v810-duty-form');
   await page.getByRole('button', { name: '作る', exact: true }).click();
   await page.getByRole('button', { name: /順番で埋める/ }).click();
   await expect(page.getByRole('button', { name: '空いている0回を順番で埋める' })).toBeDisabled();
-  await shot(page, 'v809-duty');
+  await shot(page, 'v810-duty');
   const id = Object.keys(await readDb(`roomsV2/${ROOM}/duties/sheets`))[0], turns = () => readDb(`roomsV2/${ROOM}/duties/turns/${id}`);
   await putDb(`roomsV2/${ROOM}/duties/turns/${id}/${day(0)}`, { uid: uidOf('社長'), name: '社長' });
   await page.locator('tr.is-now').getByRole('button', { name: /交代を頼む/ }).click();
@@ -97,7 +97,7 @@ test('当番を順番で割り当て、頼まれた人が引き受けると入�
   await expect(page.locator('tr.is-now')).toContainText('課長さんへ交代を依頼中');
   const boss = await open(browser, '課長', undefined, { width: 390, height: 844 });
   await expect(boss.locator('.duty-now')).toContainText('社長さんから交代の依頼');
-  await shot(boss, 'v809-duty-390'); expect(await fits(boss)).toBe(true);
+  await shot(boss, 'v810-duty-390'); expect(await fits(boss)).toBe(true);
   await boss.getByRole('button', { name: '引き受ける' }).click();
   await expect(boss.locator('.duty-now')).toContainText('課長（あなた）');
   expect((await turns())[day(0)].uid).toBe(uidOf('課長'));
@@ -111,11 +111,11 @@ test('会議の宿題をタスクにし、終わっていない分は次の会�
   await page.locator('[data-homework] [name="text"]').fill('見積もりを取る'); await page.locator('[data-homework] [name="who"]').selectOption('課長');
   await page.getByRole('button', { name: '宿題を足す' }).click();
   await page.locator('[data-homework]').nth(1).locator('[name="text"]').fill('資料を直す');
-  await shot(page, 'v809-meeting-form');
+  await shot(page, 'v810-meeting-form');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.getByRole('button', { name: '「見積もりを取る」をタスクにする' }).click();
   await expect(page.getByRole('button', { name: '「見積もりを取る」のタスクを開く' })).toBeVisible();
-  await shot(page, 'v809-meeting');
+  await shot(page, 'v810-meeting');
   const made = Object.values(await readDb(`${sharedPath(ROOM)}/tasks`)).find(item => item.title === '見積もりを取る');
   expect(made).toMatchObject({ assignee: '課長' }); expect(made.description).toContain('月次の定例');
   // 昨日の会議にすると、今日の会議で、残りの宿題が見える。
@@ -131,7 +131,7 @@ test('台帳で貸し出しと契約の期限を管理する', async ({ page }) 
   await more(page, /^台帳/);
   await page.getByRole('button', { name: '機器・備品を足す' }).click();
   await page.locator('#ledgerTitle').fill('ノートパソコン'); await page.locator('[name="number"]').fill('PC-012');
-  await shot(page, 'v809-ledger-form');
+  await shot(page, 'v810-ledger-form');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.getByRole('button', { name: '貸し出す', exact: true }).click();
   await page.locator('#ledgerHolder').fill('総務課 佐藤'); await page.getByRole('button', { name: '貸し出す', exact: true }).click();
@@ -143,7 +143,7 @@ test('台帳で貸し出しと契約の期限を管理する', async ({ page }) 
   await expect(side(page, /^台帳.*1/)).toBeVisible();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await expect(page.locator('.ledger-list .routine-near')).toContainText('申し出の期限');
-  await shot(page, 'v809-ledger');
+  await shot(page, 'v810-ledger');
   await page.locator('#ledgerSearch').fill('ない名前'); await expect(page.locator('.ledger-list')).toContainText('当てはまるものはありません');
   await page.locator('#ledgerSearch').fill('');
   await page.getByRole('button', { name: '保守契約を開く' }).click(); await page.getByRole('button', { name: '更新の検討をタスクにする' }).click();
@@ -159,7 +159,7 @@ test('返事の目安とよくある質問が、受付フォームに出る', as
   await page.locator('[data-intake-guide] [name="days"]').selectOption('2'); await page.locator('[data-intake-guide] [name="days:1"]').selectOption('0');
   await page.getByRole('button', { name: '質問を足す' }).click();
   await page.locator('[name="q:0"]').fill('印刷できないときは'); await page.locator('[name="a:0"]').fill('電源を入れ直してください。');
-  await shot(page, 'v809-guide-form');
+  await shot(page, 'v810-guide-form');
   await page.locator('[data-intake-guide]').getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('返事の目安：2営業日以内')).toBeVisible();
   const guest = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
@@ -168,7 +168,7 @@ test('返事の目安とよくある質問が、受付フォームに出る', as
   await expect(guest.locator('[name="title"]')).toHaveValue('PC-012 ノートパソコン');
   await guest.locator('[name="kind"]').selectOption('至急'); await expect(guest.getByText('返事の目安：その日のうち')).toBeVisible();
   await guest.getByText('印刷できないときは').click(); await expect(guest.getByText('電源を入れ直してください。')).toBeVisible();
-  await shot(guest, 'v809-request-390'); expect(await fits(guest)).toBe(true);
+  await shot(guest, 'v810-request-390'); expect(await fits(guest)).toBe(true);
 });
 
 test('きまりの状態になると知らせ、使わない機能は全員の画面から消える', async ({ page, browser }) => {
@@ -177,14 +177,14 @@ test('きまりの状態になると知らせ、使わない機能は全員の�
   await more(page, /^管理/);
   await page.getByRole('button', { name: 'きまりを足す' }).click();
   await page.locator('[data-auto-form] [name="value"]').selectOption('対応中'); await page.locator('[data-auto-form]').getByLabel('課長').check();
-  await shot(page, 'v809-rule-form');
+  await shot(page, 'v810-rule-form');
   await page.locator('[data-auto-form]').getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.locator('.auto-list')).toContainText('タスクが「対応中」になったら、課長さんに知らせる');
   const staff = await open(browser, '社員');
   await expect(side(staff, '掲示板')).toBeVisible();
   await page.locator('[data-feature="bulletin"]').uncheck();
   await expect(side(staff, '掲示板')).toHaveCount(0);
-  await shot(page, 'v809-features');
+  await shot(page, 'v810-features');
   await page.evaluate(() => { const snapshot = window.WorkBoardPaletteBridge.readSnapshot(); return window.WorkBoardPaletteBridge.dispatch({ type: 'task.status', id: 'task-a', status: '対応中', revision: 1, ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }); });
   await expect.poll(async () => Object.values(await readDb(`roomsV2/${ROOM}/personal/${uidOf('課長')}/inbox`) || {}).filter(item => item.type === 'rule').length).toBe(1);
 });

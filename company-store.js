@@ -330,7 +330,7 @@
       if (!seat) return { ok: false, error: 'guest-limit', limit };
       const users = Object.values(clean(await read(`${base(place)}/shared/meta/users`)));
       await write({
-        [access(home, `guestInvites/${token}`)]: { board: `${company.name || 'Matomia'}：${placeName}`.slice(0, 40), place, name, role, until: core.trialEndOf(day), seat, by: session.user, createdAt: serverTimestamp(), expiresAt: Date.now() + core.INVITE_DAYS * 86400000 - 3600000 },
+        [access(home, `guestInvites/${token}`)]: { board: `${company.name || 'Matoria'}：${placeName}`.slice(0, 40), place, name, role, until: core.trialEndOf(day), seat, by: session.user, createdAt: serverTimestamp(), expiresAt: Date.now() + core.INVITE_DAYS * 86400000 - 3600000 },
         [`${guestSeats()}/s${seat}`]: token, ...(users.includes(name) ? {} : { [`${base(place)}/shared/meta/users`]: [...users, name] }), ...await audited('guest.invite', name, `${placeName}：${label(role)}（${day}まで）`)
       });
       return { ok: true, link: root.WorkBoardSession.inviteLink(home, token, true) };

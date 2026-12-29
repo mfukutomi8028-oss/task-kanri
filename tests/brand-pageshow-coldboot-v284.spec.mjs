@@ -5,10 +5,10 @@ const ROOM = 'test-brand-pageshow-persisted-v285';
 function expectedCanonicalIcons(icons) {
   expect(icons).toHaveLength(4);
   expect(icons).toEqual(expect.arrayContaining([
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.svg\?v=185$/), type: 'image/svg+xml' }),
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
-    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png' }),
-    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/matomia-app-180\.png$/) })
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matoria-icon\.svg\?v=185$/), type: 'image/svg+xml' }),
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matoria-icon\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
+    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/matoria-icon\.png\?v=185$/), type: 'image/png' }),
+    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/matoria-app-180\.png$/) })
   ]));
 }
 
@@ -119,7 +119,7 @@ function expectCanonicalState(state) {
   expect(state.guardActive).toBe(false);
   expect(state.assetsReady).toBe(true);
   expect(state.brandVersion).toBe('185');
-  expect(state.brandMark).toContain('assets/matomia-icon.svg?v=185');
+  expect(state.brandMark).toContain('assets/matoria-icon.svg?v=185');
   expect(state.notificationBrand).toBe('185');
   expectedCanonicalIcons(state.icons);
 }
@@ -219,7 +219,7 @@ test('Ver.285 product: persisted pageshow still repairs synthetic brand, favicon
   expect(result.after.iconRemoves).toBeGreaterThan(result.before.iconRemoves);
   expect(result.after.notificationWraps).toBe(result.before.notificationWraps + 1);
   expect(result.after.datasetAssignments).toBe(result.before.datasetAssignments);
-  expect(result.brandMark).toContain('assets/matomia-icon.svg?v=185');
+  expect(result.brandMark).toContain('assets/matoria-icon.svg?v=185');
   expect(result.notificationBrand).toBe('185');
   expectedCanonicalIcons(result.icons);
 });

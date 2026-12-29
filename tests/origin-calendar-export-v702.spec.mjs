@@ -50,7 +50,7 @@ for (const width of [1366, 390]) test(`${width}px：予定の画面から、期�
   await expect(dialog.getByRole('alert')).toHaveText('書き出すものがありません。期間か種類を変えてください。');
   await dialog.getByLabel('予定', { exact: true }).check();
   const { name, text } = await save(page, dialog);
-  expect(name).toBe('Matomia_予定表_2027-01-15.ics');
+  expect(name).toBe('Matoria_予定表_2027-01-15.ics');
   expect(text).toContain('SUMMARY:合成の打ち合わせ'); expect(text).toContain('SUMMARY:佐藤の外出');
   expect(text).not.toContain('合成のメモ');
   await expect(dialog).toHaveCount(0);
