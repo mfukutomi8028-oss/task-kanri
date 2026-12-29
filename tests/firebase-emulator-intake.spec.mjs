@@ -169,6 +169,8 @@ test('番号は重ならずに付き、テンプレートとガントの変更�
     return bridge.dispatch({ type: 'project.start', ownerRoom: roomId, ownerUser: currentUser, ...next });
   }, name);
   expect((await start(page, '合成の導入A')).ok).toBe(true);
+  // 1人目が増やした分類が2人目へ届く前だと、古い一覧からの保存として断られる。
+  await second.waitForFunction(() => window.WorkBoardPaletteBridge.readSnapshot().projects.some(project => project.name === '合成の導入A'));
   expect((await start(second, '合成の導入B')).ok).toBe(true);
   await expect.poll(async () => Object.keys((await readDb(`${sharedPath(ROOM)}/numbering`))?.ids || {}).length, { timeout: 15_000 }).toBe(19);
   const { ids, next } = await readDb(`${sharedPath(ROOM)}/numbering`);

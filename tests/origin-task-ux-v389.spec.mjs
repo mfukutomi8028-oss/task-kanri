@@ -8,7 +8,7 @@ async function boot(page,room,user,width=390){
  },{room,user});
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await expect(root).toBeVisible();
  await root.locator(width<=770?'#mobileNav [data-route="tasks"]':'#desktopNav [data-route="tasks"]').click();

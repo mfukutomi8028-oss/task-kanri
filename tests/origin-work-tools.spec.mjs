@@ -16,7 +16,7 @@ async function launch(page, width, slug, theme = 'light') {
   }, room);
   await page.goto(`/?room=${room}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30000 });
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(element => element.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root = page.locator('#modernOriginRoot');
   await expect(root).toBeVisible();
   if (theme === 'dark') await root.evaluate(element => { element.dataset.theme = 'dark'; });
@@ -212,7 +212,7 @@ for (const [width, theme] of [[390, 'dark'], [1366, 'light']]) test(`moves a Bac
   // 読み込み直した後でも、前回の対応付けが使われ、まとめて取り消せる。
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && window.WorkBoardPaletteBridge?.readSnapshot().tasks.length >= 4);
-  if (!await root.isVisible()) await page.locator('[data-wb-display-choice="modern"]').evaluate(element => element.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   await openTool(root, 'transfer');
   await pick(root, 'backlog.csv', MOVE);
   await expect(root.locator('.work-tool')).toContainText('前回の対応付けを使っています');

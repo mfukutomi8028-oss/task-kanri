@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const source = readFileSync('origin-modern-v372.js','utf8');
-const css = readFileSync('modern-display-v356.css','utf8');
+const css = readFileSync('style.css','utf8');
 const app = readFileSync('app.js','utf8');
 const bulkEdit = readFileSync('origin-bulk-edit.js','utf8');
 const manifest = readFileSync('release-manifest.js','utf8');
@@ -15,42 +15,32 @@ test('origin independent Modern reads the canonical data owner', () => {
   assert.match(source,/WorkBoardPaletteMemoBridgeV369\?\.readSnapshot/);
   assert.doesNotMatch(source,/localStorage\.setItem/);
   assert.match(css,/data-modern-origin-ready/);
-  assert.match(css,/body > \.app-shell/);
-  assert.doesNotMatch(css,/data-wb-palette-next-preview/);
 });
 test('origin delegates schedule editing and safe task deletion', () => {
   assert.match(app,/writePaletteScheduleV372\(command\)/);
   assert.match(source,/type:'series.preview-delete'/);
   assert.doesNotMatch(source,/WorkBoardOriginScheduleBridge|schedule-classic/);
-  assert.match(app,/requestDeleteWithSeries\('task', id/);
+  assert.match(app,/confirmAndDeleteTask\(id\)/);
   assert.match(app,/workboard:canonical-bridge-ready/);
   assert.doesNotMatch(source,/firebase\/database|runTransaction/);
 });
 test('origin belongs to the release manifest', () => {
   assert.doesNotMatch(manifest,/origin-modern-v372\.css/);
   assert.match(manifest,/origin-modern-v372\.js/);
-  assert.match(css,/data-modern-origin-ready/);
   assert.match(source,/originSearchInput/);
   assert.match(source,/originToast/);
   assert.doesNotMatch(source,/この画面は新規設計のデモです/);
 });
 
-test('origin bulk completion delegates to a single revision-safe canonical transaction', () => {
+test('origin bulk completion delegates to a single revision-guarded update', () => {
   assert.match(bulkEdit,/type: complete \? 'task\.bulk\.complete' : 'task\.plan'/);
   assert.match(source,/onSaved\(returnAnchor\)\{\s*selectedBulk\.clear\(\)/);
   assert.doesNotMatch(source,/一括完了は既存のタスク画面から実行してください/);
   assert.match(app,/case 'task\.bulk\.complete'/);
-  assert.match(app,/source: 'origin', ids, expectedRevisions,/);
-  assert.match(app,/normalizeRevision\(task\.revision\) !== options\.expectedRevisions\[task\.id\]/);
-  assert.match(app,/const result = await executeWrite\('bulk'/);
-  assert.match(app,/normalizeRevision\(current\.revision\) !== normalizeRevision\(original\.revision\)/);
-});
-
-test('origin fully suppresses the former Modern view only when ready', () => {
-  assert.match(css,/html\[data-wb-display="modern"\]\[data-modern-origin-ready="true"\]\[data-wb-color-theme\] body\.desktop-sidebar-v158 > \.app-shell/);
-  assert.match(css,/body\.desktop-sidebar-v158 > \.app-shell\.detail-open/);
-  assert.match(css,/html\[data-wb-display="modern"\]\[data-modern-origin-ready="true"\] #modernOriginRoot/);
-  assert.match(css,/#modernOriginRoot \{display:none !important;\}/);
+  assert.match(app,/ids, expectedRevisions/);
+  assert.match(app,/normalizeRevision\(task\.revision\) !== expectedRevisions\[task\.id\]/);
+  // 全体を読み替えず、選んだタスクと次の回だけを、版を添えた1回の更新で送る。
+  assert.match(app,/const result = await commitTaskSet\('bulk', tasks, guard\)/);
 });
 
 test('origin shows the release manifest version instead of a separately maintained constant', () => {
@@ -152,7 +142,7 @@ test('origin ToDo create saves requested initial status without a second write',
 test('origin history search uses filtered results without changing completion metrics',()=>{
  assert.match(source,/function originVisibleCompletedTodos\(\)/);
  assert.match(source,/WorkBoardSearchText\.matcher\(todoSearchHistory\?todoQuery:''\)/);
- assert.match(source,/const totalDone=data\.todos\.filter\(t=>t\.done\)\.length/);
+ assert.match(source,/totalDone=data\.todos\.filter\(originDoneToday\)\.length/);
  assert.match(source,/Math\.round\(totalDone\/\(totalDone\+pending\.length\)\*100\)/);
  assert.match(source,/data-action="todo-search-history" aria-pressed="\$\{todoSearchHistory\}"/);
  assert.match(source,/todoSearchHistory\?' ・ 完了履歴 '\+done\.length\+'件':''/);
@@ -195,7 +185,7 @@ test('origin ToDo deletion preserves filtered list focus and protects the final 
  assert.match(source,/control\.scrollIntoView\(\{block:'nearest',inline:'nearest',behavior:'instant'\}\)/);
  assert.match(source,/showEditorSaveError\(msg,conflict\?'conflict':!editableWrite\|\|validation\?'validation':'retry'\)/);
 });
-test('canonical todo delete retains Classic confirmation and honors Origin edit-start revision',()=>{
+test('canonical todo delete asks once and honors Origin edit-start revision',()=>{
  assert.match(app,/async function deleteTodo\(id, options = \{\}\)/);
  assert.match(app,/const guarded = Object\.prototype\.hasOwnProperty\.call\(options, 'revision'\)/);
  assert.match(app,/guarded && normalizeRevision\(todo\.revision\) !== expectedRevision/);

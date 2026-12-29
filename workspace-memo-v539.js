@@ -1,6 +1,6 @@
 // Ver.539: canonical business-memo write adapter shared by future presentations.
 // Registered before the existing work-features sidecar; this module never starts
-// Firebase, subscribes to data, owns a second cache, or creates Classic UI.
+// Firebase, subscribes to data, owns a second cache, or creates UI.
 (function installMemoPersistenceV539(root) {
   'use strict';
   if (root.WorkBoardMemoPersistenceV539) return;

@@ -7,7 +7,6 @@ for (const width of [1366, 390]) test(`${width}px：起きた不具合が「困�
     localStorage.setItem('systemTaskRoomId', 'test-trouble');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-trouble', JSON.stringify(['田中']));
-    localStorage.removeItem('workBoardFallbackDisplay');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied = text; } } });
   });
   await page.goto('/?room=test-trouble');

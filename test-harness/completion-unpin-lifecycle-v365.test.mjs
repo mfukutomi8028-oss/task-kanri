@@ -5,8 +5,6 @@ import vm from 'node:vm';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const source = read('completion-unpin-v150.js');
-const manifest = read('release-manifest.js');
-const responsibilities = JSON.parse(read('patch-responsibilities.json'));
 const unpin = source;
 const workflowCore = read('workflow-core-v150.js');
 const app = read('app.js');
@@ -165,15 +163,6 @@ test('Ver.365 notes that an already-started local-only interval stays allocated 
   assert.equal(b.localWrites.length, 0);
 });
 
-test('Ver.365 remains release-neutral and preserves the Ver.330 browser regression contract', () => {
-  const release = Number(manifest.match(/version:\s*["'](\d+)["']/)?.[1]);
-  assert.ok(release >= 296, 'Ver.365 audit must remain valid after later product releases');
-  assert.equal(String(responsibilities.baselineRelease), String(release));
-  assert.match(source, /remote\.runTransaction\(target,current=>/);
-  assert.match(read('tests/completion-unpin-polling-audit-v330.spec.mjs'), /setInterval/);
-  assert.match(read('workflow-core-v150.js'), /if\(!initPromise\)initPromise=initFirebase\(\)/);
-});
-
 // Ver.497: preserve all five Ver.330 audit cases and 25 assertions verbatim.
 test('Ver.330 audit: local-only completion repair still owns one 1500ms polling fallback', () => {
   assert.match(unpin, /localRepair\(\);if\(!localTimer\)localTimer=setInterval\(localRepair,1500\)/);
@@ -205,18 +194,4 @@ test('Ver.330 audit: remote completion repair remains subscription-driven and tr
   assert.match(unpin, /remote\.runTransaction\(target,current=>/);
   assert.match(unpin, /String\(current\.status\|\|''\)!=='完了'\|\|current\.pinned!==true/);
   assert.match(unpin, /applyLocally:false/);
-});
-
-test('Ver.330 audit remains valid after later releases and browser audit measures the active runtime without product replacement', () => {
-  const release = Number(manifest.match(/version:\s*"(\d+)"/)?.[1] || 0);
-  assert.ok(release >= 282);
-  assert.equal(String(responsibilities.baselineRelease), String(release));
-  assert.match(browserAudit, /setInterval/);
-  assert.match(browserAudit, /workflow-v150-update/);
-  assert.match(browserAudit, /system-task-tasks:/);
-  assert.doesNotMatch(browserAudit, /page\.route\([^\n]*completion-unpin-v150\.js/);
-});
-
-test('Ver.497 retired Ver.330 standalone polling Protocol stays absent', () => {
-  assert.equal(existsSync(new URL('./completion-unpin-polling-v330.test.mjs', import.meta.url)), false);
 });

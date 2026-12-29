@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {holdOrigin} from './helpers/hold-origin.mjs';
 
 // Real Origin host, session, unread synchronization, view and inbox; only
 // Firebase and the authenticated Edge transport are synthetic.
@@ -14,10 +15,10 @@ test('restored device receives unread messages before its first dialog open',asy
   localStorage.setItem('systemTaskUser','Synthetic Receiver');
   localStorage.setItem('systemTaskRoomId',room);
   localStorage.setItem('system-task-users:'+room,JSON.stringify(['Synthetic Receiver','Synthetic Peer']));
-  localStorage.setItem('workBoardFallbackDisplay','classic');
  },{endpoint,room});
+ const origin=await holdOrigin(page);
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
+ await origin.ready();
  await page.evaluate(endpoint=>{
   const base=window.WorkBoardPaletteBridge,roomId=base.readSnapshot().roomId,name=base.readSnapshot().currentUser;
   const personId='p_'+'a'.repeat(32),peerId='p_'+'b'.repeat(32),uid='synthetic-receiver',id='dm_'+personId+'_'+peerId;
@@ -67,7 +68,8 @@ test('restored device receives unread messages before its first dialog open',asy
    revoke(){approved=false;signal(bindingPath);}
   };
  },endpoint);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await origin.release();
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot'),trigger=root.locator('.origin-message-trigger'),badge=root.locator('.origin-message-badge'),dialog=root.locator('dialog.origin-message-host');
  await expect(trigger).toHaveAttribute('aria-label',/未読 0件/);
  await expect(dialog).not.toHaveAttribute('open','');

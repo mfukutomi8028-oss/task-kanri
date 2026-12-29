@@ -5,7 +5,7 @@
   if (root.WorkBoardTroubleLog) return;
   const KEY = 'work-board-trouble-log', LIMIT = 50, SAME_MS = 60 * 1000;
   const NAME = /^[A-Za-z][A-Za-z0-9]{0,39}$/, CODE = /^[A-Za-z][A-Za-z0-9_/-]{0,59}$/;
-  // 「…/app.js?v=807:120:15」のうち、ファイル名と行だけを取り出す。
+  // 「…/app.js?v=811:120:15」のうち、ファイル名と行だけを取り出す。
   const placeOf = stack => { const found = /([\w.-]+\.m?js)(?:\?[^\s:)]*)?:(\d+)(?::\d+)?/.exec(String(stack || '')); return found ? `${found[1]}:${found[2]}` : ''; };
   // 値からは、決まった形の種類・符号・場所だけを写す。文章は写さない。
   function describe(error, fallback = '') {

@@ -13,7 +13,6 @@ async function open(page, width = 1366) {
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['田中', '佐藤']));
     localStorage.setItem(`system-task-schedules:${room}`, JSON.stringify([item('s1', '合成の打ち合わせ', '2027-01-16T09:30', '2027-01-16T10:00', '田中'), item('s2', '佐藤の外出', '2027-01-17T09:30', '2027-01-17T10:00', '佐藤')]));
-    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   await page.goto(`/?room=${ROOM}`);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');

@@ -8,7 +8,6 @@ async function open(page, width = 1366) {
     localStorage.setItem('systemTaskRoomId', 'split-synthetic');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:split-synthetic', JSON.stringify(['田中', '佐藤']));
-    localStorage.setItem('workBoardFallbackDisplay', 'modern');
   });
   await page.goto('/?room=split-synthetic');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');
