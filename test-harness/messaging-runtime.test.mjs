@@ -37,7 +37,7 @@ test('complete configuration initializes a single trusted API and reuses it acro
 });
 test('actor databases are scoped, isolated and deleted even if an operation fails',async()=>{
   const f=fixture(),server=createMessagingRuntime(f.deps);await server(request());const {withActorDatabase}=f.services.find(([kind])=>kind==='mutation')[1];
-  const override={uid:'synthetic',token:{workboardMessageMutationV1:true,roomId:'synthetic',conversationId:'self_p_'+'a'.repeat(32),personId:'p_'+'a'.repeat(32),joinedAt:1000,messageId:'msg_p_'+'a'.repeat(32)+'_q_'+'b'.repeat(32)}};
+  const override={uid:'synthetic',token:{auth_time:900,firebase:{sign_in_second_factor:'verified'},workboardMessageMutationV1:true,roomId:'synthetic',conversationId:'self_p_'+'a'.repeat(32),personId:'p_'+'a'.repeat(32),joinedAt:1000,messageId:'msg_p_'+'a'.repeat(32)+'_q_'+'b'.repeat(32)}};
   const result=await withActorDatabase(override,async db=>{assert.deepEqual(db.app.options.databaseAuthVariableOverride,override);return 'success';});assert.equal(result,'success');
   await assert.rejects(withActorDatabase(override,async()=>{throw Error('failure');}),/failure/);
   assert.equal(f.apps.length,3);assert.notEqual(f.apps[1].name,f.apps[2].name);assert.deepEqual(f.deleted,f.apps.slice(1));assert.equal(f.apps[0].options.databaseAuthVariableOverride,undefined);

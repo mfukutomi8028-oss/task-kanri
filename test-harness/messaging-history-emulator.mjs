@@ -7,6 +7,7 @@ import {getAuth} from 'firebase-admin/auth';
 import {getDatabase} from 'firebase-admin/database';
 import {createFirebaseMessagingHistoryService} from '../security/messaging-history-service.mjs';
 import {applyConversationCommand} from '../security/messaging-conversation-commands.mjs';
+import {loginClaims} from '../security/board-access.mjs';
 import {createFirebaseMessagingMutationService} from '../security/messaging-mutation-service.mjs';
 import {createFirebaseMessagingConversationService} from '../security/messaging-conversation-service.mjs';
 import {createFirebaseMessagingDirectoryServices} from '../security/messaging-directory-service.mjs';
@@ -171,18 +172,18 @@ try{
   const activityPath=root+'/activity/'+mutationGroup;
   const firstSignal=(await db.ref(activityPath).get()).val();
   assert.match(firstSignal,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  await withActorDatabase({uid:bob.localId,token:{}},async scoped=>{
+  await withActorDatabase({uid:bob.localId,token:{auth_time:1}},async scoped=>{
     assert.equal((await scoped.ref(activityPath).get()).val(),firstSignal);
     await assert.rejects(scoped.ref(root+'/activity').get(),/permission.denied/i);
     await assert.rejects(scoped.ref(activityPath).set(firstSignal),/permission.denied/i);
     await assert.rejects(scoped.ref('messagingV1/otherRoom/activity/'+mutationGroup).get(),/permission.denied/i);
   });
-  await withActorDatabase({uid:unknown.localId,token:{}},async scoped=>{
+  await withActorDatabase({uid:unknown.localId,token:{auth_time:1}},async scoped=>{
     await assert.rejects(scoped.ref(activityPath).get(),/permission.denied/i);
   });
   await mutationControl.child('members/'+other+'/active').set(false);
   try{
-    await withActorDatabase({uid:bob.localId,token:{}},async scoped=>{
+    await withActorDatabase({uid:bob.localId,token:{auth_time:1}},async scoped=>{
       await assert.rejects(scoped.ref(activityPath).get(),/permission.denied/i);
     });
   }finally{await mutationControl.child('members/'+other+'/active').set(true);}
@@ -197,6 +198,12 @@ try{
     await assert.rejects(scoped.ref(root+'/messages/'+mutationGroup+'/'+msgId(999)).set({id:msgId(999),body:'Wrong scoped record'}),/permission.denied/i);
     await assert.rejects(scoped.ref(access+'/'+alice.localId+'/approved').set(false),/permission.denied/i);
   });
+  // 2段階認証を求める企業では、サーバーが代わりに書き込むときも、2段階認証を済ませたログインだけが通る。
+  const factor=db.ref('roomsV2/'+room+'/access/secondFactor'),strongScope={...firstScope,token:{...firstScope.token,...loginClaims({at:firstScope.token.auth_time,strong:true})}};
+  await factor.set({by:'synthetic',at:1});
+  await withActorDatabase(firstScope,scoped=>assert.rejects(scoped.ref(root+'/messages/'+mutationGroup+'/'+writeId).once('value'),/permission.denied/i));
+  await withActorDatabase(strongScope,scoped=>scoped.ref(root+'/messages/'+mutationGroup+'/'+writeId).once('value'));
+  await factor.remove();
   const edit={...writeCall,command:{type:'edit',messageId:writeId,expectedRevision:1,input:{body:'Updated report'}}};
   assert.deepEqual(await writer.mutate({...edit,token:bob.idToken}),{status:'forbidden'});
   const edited=await writer.mutate(edit);assert.equal(edited.status,'ok');assert.equal(edited.message.revision,2);
