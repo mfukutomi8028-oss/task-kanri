@@ -192,3 +192,24 @@
 .roster-scroll th, .roster-scroll td { padding: 8px 10px; border-bottom: 1px solid var(--account-line); text-align: left; vertical-align: middle; }
 .roster-scroll thead th { font-size: 12px; white-space: nowrap; }
 .roster-scroll tr.is-problem td:last-child { font-weight: 700; }
+.account-logins { margin: 0 0 8px; padding: 0; list-style: none; }
+.account-logins li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 9px 0; border-top: 1px solid var(--account-line); font-size: 14px; }
+.account-logins small { display: block; font-size: 12px; line-height: 1.6; }
+.account-here { margin-left: 8px; padding: 1px 7px; border: 1px solid var(--account-line); border-radius: 6px; font-size: 11px; font-weight: 600; }
+/* 2段階認証。ログイン画面と、アカウントの画面で使う。 */
+.second-factor-form { display: grid; gap: 6px; margin: 12px 0; }
+.second-factor-form label { font-size: 14px; font-weight: 700; }
+.second-factor-form input[name="code"], .board-session .second-factor-form input { max-width: 220px; min-height: 46px; margin: 0; font-size: 22px; letter-spacing: .18em; font-variant-numeric: tabular-nums; }
+.second-factor-form .board-session-primary, .second-factor-actions .board-session-primary { min-height: 44px; }
+.account-part-status:empty { display: none; }
+.account-part-status { margin: 4px 0; font-size: 14px; }
+.account-part-status.is-error { color: #b91c2b; font-weight: 700; }
+.account-dialog[data-theme="dark"] .account-part-status.is-error { color: #e695a0; }
+.second-factor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.second-factor-qr svg { display: block; width: 190px; height: 190px; border-radius: 8px; }
+.second-factor-key { display: block; margin: 0 0 12px; font-size: 16px; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; }
+.second-factor-note { font-size: 13px; }
+.account-dialog .account-require { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.account-dialog .account-require input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; }
+.account-dialog .second-factor-form { padding: 0; }
+.account-dialog .board-session-primary { width: auto; margin: 0; border-color: #4552c4; border-radius: 9px; background: #4552c4; }

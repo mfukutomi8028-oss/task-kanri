@@ -4,14 +4,14 @@
   'use strict';
   const session = await root.WorkBoardSession.ready, core = root.WorkBoardCompanyCore, { sanitizeName, inviteLink, accessPath } = root.WorkBoardSession;
   const { ref, get, update, push, query, orderByChild, limitToLast, serverTimestamp } = session.sdk.database;
-  const mount = document.getElementById('siteAdmin'), DAY = 86400000, INVITE_DAYS = 7, SHOWN = 200, { LIMITS } = core;
+  const mount = document.getElementById('siteAdmin'), DAY = 86400000, INVITE_DAYS = 7, DRILL_DAYS = 182, SHOWN = 200, { LIMITS } = core;
   const KINDS = root.WorkBoardInquiry.KINDS, usage = root.WorkBoardSiteUsage, server = root.WorkBoardSession.service('WORK_BOARD_SITE', 'site');
   const CALL_TIME = 30000, REMOVE_TIME = 150000;
   const ACTIONS = Object.freeze({
     'company.create': '企業を作成', 'company.register': '企業として登録', 'company.plan': '上限と契約を変更', 'company.contact': '連絡先とメモを変更', 'company.pause': '利用を停止', 'company.resume': '利用を再開',
     'company.notice': '企業へのお知らせ', 'company.invite': '管理者を招待', 'company.uninvite': '管理者の招待を取り消し', 'site.notice': '全企業へのお知らせ',
     'company.closing': '解約の手続きを開始', 'company.unclose': '解約の手続きを中止', 'company.arm': '企業の削除を予約', 'company.disarm': '削除の予約を取り消し', 'company.remove': '企業を削除',
-    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す'
+    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.release': '2段階認証を外す'
   });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const clean = value => value && typeof value === 'object' ? value : {};
@@ -19,6 +19,7 @@
   const day = at => at ? core.dateOf(at).replaceAll('-', '/') : '';
   const clock = at => { const d = new Date(at); return `${day(at)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   let companies = [], unregistered = [], notice = null, log = [], inquiries = [], closedShown = false, tab = 'companies', opened = '', creating = false, busy = false, problem = '', made = null, state = 'loading';
+  let drill = null; // 最後の復旧の訓練
   let measured = null, month = ''; // 無料枠と月末の人数。タブを開いたときにサーバーから読む。
 
   const companyOf = id => companies.find(item => item.id === id);
@@ -26,7 +27,7 @@
   // ---- 読み書き --------------------------------------------------------------
   async function load() {
     try {
-      const [all, own, site, records, asked] = await Promise.all([read('companies'), read(`userBoards/${session.uid}`), read('siteNotice'), get(query(ref(session.db, 'siteAudit'), orderByChild('at'), limitToLast(SHOWN))), get(query(ref(session.db, 'siteInquiries'), orderByChild('at'), limitToLast(SHOWN)))]);
+      const [all, own, site, trained, records, asked] = await Promise.all([read('companies'), read(`userBoards/${session.uid}`), read('siteNotice'), read('siteDrill'), get(query(ref(session.db, 'siteAudit'), orderByChild('at'), limitToLast(SHOWN))), get(query(ref(session.db, 'siteInquiries'), orderByChild('at'), limitToLast(SHOWN)))]);
       companies = (await Promise.all(Object.entries(clean(all)).filter(([, item]) => item.plan).map(async ([id, item]) => {
         const [seats, slots, invite] = await Promise.all([read(accessPath(id, 'seats')), read(accessPath(id, 'departmentSlots')), item.invite ? read(accessPath(id, `invites/${item.invite.token}`)) : null]);
         return { id, ...item, seats: clean(seats), used: core.used(seats), departments: core.used(slots), pending: invite && !invite.usedBy ? { ...item.invite, expiresAt: invite.expiresAt } : null };
@@ -35,7 +36,7 @@
         try { return await read(accessPath(id, `members/${session.uid}/role`)) === 'admin' ? { id, name: String(await read(`roomsV2/${id}/shared/meta/roomName`) || id), members: clean(await read(accessPath(id, 'members'))), invites: clean(await read(accessPath(id, 'invites'))) } : null; }
         catch { return null; }
       }))).filter(Boolean);
-      notice = site; log = Object.entries(clean(records.val())).map(([id, item]) => ({ id, ...item })).sort((a, b) => b.at - a.at);
+      notice = site; drill = trained; log = Object.entries(clean(records.val())).map(([id, item]) => ({ id, ...item })).sort((a, b) => b.at - a.at);
       inquiries = Object.entries(clean(asked.val())).map(([id, item]) => ({ id, ...item })).sort((a, b) => b.at - a.at);
       state = 'ready';
     } catch (error) { console.warn('管理者ボードを読めませんでした', error); state = 'error'; }
@@ -126,13 +127,24 @@ ${step.at === 4 ? typed('arm', '削除を予約する', '') : ''}${step.at === 5
     return `<div class="head"><div><h1 tabindex="-1">問い合わせ</h1><p class="note">使っている人から届いた困りごとや要望です。返信は、送った本人だけが読めます。</p></div></div>
 <nav class="tabs" aria-label="問い合わせの状況">${[[false, '未対応', waiting], [true, '対応済み', done]].map(([value, label, items]) => `<button type="button" data-action="inquiry-tab" data-id="${value ? 'done' : ''}"${closedShown === value ? ' aria-current="page"' : ''}>${label} ${items.length}</button>`).join('')}</nav>${errorBox()}
 ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KINDS[item.kind] || item.kind)}：${esc(nameOf(item.company))} ${esc(item.name)}さん</h2><p class="note">${clock(item.at)}・画面「${esc(item.screen)}」・Ver.${esc(item.version)}</p></div></div><p class="message">${esc(item.text)}</p>
-<form data-form="reply" data-id="${esc(item.id)}"><label>返信<textarea name="text" maxlength="1000">${esc(item.reply || '')}</textarea></label><div class="actions"><button class="primary">${item.reply ? '返信を直す' : '返信して対応済みにする'}</button><button type="button" data-action="inquiry-close" data-id="${esc(item.id)}">${item.closedAt ? '未対応に戻す' : '返信せず対応済みにする'}</button></div></form></section>`).join('') || `<section class="panel"><p class="note">${closedShown ? '対応済みの' : '未対応の'}問い合わせはありません。</p></section>`}`;
+<form data-form="reply" data-id="${esc(item.id)}"><label>返信<textarea name="text" maxlength="1000">${esc(item.reply || '')}</textarea></label><div class="actions"><button class="primary">${item.reply ? '返信を直す' : '返信して対応済みにする'}</button><button type="button" data-action="inquiry-close" data-id="${esc(item.id)}">${item.closedAt ? '未対応に戻す' : '返信せず対応済みにする'}</button></div></form></section>`).join('') || `<section class="panel"><p class="note">${closedShown ? '対応済みの' : '未対応の'}問い合わせはありません。</p></section>`}
+<section class="panel"><h2>ログインできなくなった人の2段階認証を外す</h2><p class="note">メンバーの分は、その企業の管理者が外せます。管理者が1人だけの企業で、その人がスマートフォンをなくしたときに使います。本人だと、登録してある連絡先への電話などで確かめてから外してください。</p>
+<form data-form="release"><label>その人のメールアドレス<input name="email" type="email" maxlength="254" autocomplete="off"></label><div class="actions"><button>2段階認証を外す</button></div></form></section>`;
   }
   function usageMarkup() {
     if (!server.endpoint()) return '<div class="head"><div><h1 tabindex="-1">利用量</h1></div></div><section class="panel"><p class="note">いまは使えません。</p></section>';
     const body = !measured ? '<section class="panel"><p class="note" role="status">読み込んでいます…</p></section>' : measured.status !== 'ok' ? '<section class="panel"><p>利用量を読めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="usage-reload">もう一度読み込む</button></div></section>'
       : `${usage.usageMarkup(measured.days)}<section class="panel"><h2>月末の人数</h2><p class="note">請求のもとになる一覧です。今月の分は、最後に測った日の人数です。人数には招待中の人も入ります。</p>${measured.months.length ? `<form data-form="billing"><label>月<select name="month">${measured.months.map(item => `<option${item === month ? ' selected' : ''}>${esc(item)}</option>`).join('')}</select></label><div class="actions"><button class="primary">CSVで保存</button></div></form>` : '<p class="note">まだ記録がありません。</p>'}</section>`;
     return `<div class="head"><div><h1 tabindex="-1">利用量</h1><p class="note">無料で使える量のうち、どこまで使っているかを1日1回測ります。</p></div></div>${errorBox()}${body}`;
+  }
+  // 復旧の訓練。控えが本当に戻せるかは、戻してみないと分からないため、半年ごとに確かめる。
+  const drillDue = () => state === 'ready' && !(drill?.ok && drill.at > Date.now() - DRILL_DAYS * DAY);
+  function drillMarkup() {
+    const step = (title, text) => `<li><strong>${title}</strong><p>${text}</p></li>`;
+    return `<div class="head"><div><h1 tabindex="-1">復旧の訓練</h1><p class="note">控えから本当に戻せるかを、半年に1回確かめます。使っている企業ではなく、訓練用の企業で行います。</p></div>${drillDue() ? '<span class="tag warn">訓練の時期です</span>' : `<span class="tag ok">次は${day(drill.at + DRILL_DAYS * DAY)}まで</span>`}</div>
+<section class="panel"><h2>前回の訓練</h2>${drill ? `<dl class="facts"><dt>日時</dt><dd>${clock(drill.at)}</dd><dt>結果</dt><dd>${drill.ok ? '戻せた' : '戻せなかった'}</dd><dt>かかった時間</dt><dd>${esc(drill.minutes)}分</dd>${drill.memo ? `<dt>メモ</dt><dd>${esc(drill.memo)}</dd>` : ''}</dl>` : '<p class="note">まだ行っていません。</p>'}</section>
+<section class="panel"><h2>手順</h2><ol class="steps">${step('訓練用の企業を開く', 'なければ「企業を作る」で「訓練用」という名前の企業を作り、自分を管理者として招きます。見本のタスクと文書を何件か入れておきます。')}${step('控えを保存する', '訓練用の企業の「設定」にある「控えと復元」で、「控えを保存」を押します。')}${step('控えから新しい部署へ戻す', '同じ場所の「控えから新しい部署を作る」で、いま保存したファイルを選びます。')}${step('一致したかを確かめる', '「控えと一致しました」と出れば成功です。戻した部署を開き、タスクと文書が読めることも見ます。')}${step('後片付けをする', '戻した部署を「部署と権限」でしまい、保存したファイルをパソコンから消します。')}</ol></section>
+<section class="panel"><h2>結果を記録する</h2><form data-form="drill"><label>結果<select name="ok"><option value="">選んでください</option><option value="1">戻せた</option><option value="0">戻せなかった</option></select></label><label>かかった時間（分）<input name="minutes" type="number" min="1" max="999" step="1" inputmode="numeric"></label><label>メモ（任意）<input name="memo" maxlength="200" autocomplete="off"></label>${errorBox()}<div class="actions"><button class="primary">記録する</button></div></form></section>`;
   }
   async function loadUsage() {
     measured = null; render();
@@ -152,8 +164,8 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   function render(focus = false) {
     const item = companyOf(opened), scroll = root.scrollY;
     const body = state === 'loading' ? '<p class="note" role="status">読み込んでいます…</p>' : state === 'error' ? '<section class="panel"><p>読み込めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="reload">もう一度読み込む</button></div></section>'
-      : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
-    mount.innerHTML = `<header class="top"><strong><img src="assets/matomia-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matomiaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
+      : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
+    mount.innerHTML = `<header class="top"><strong><img src="assets/matomia-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matomiaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
     if (focus) { root.scrollTo(0, 0); mount.querySelector('h1')?.focus({ preventScroll: true }); } else root.scrollTo(0, scroll);
   }
 
@@ -250,6 +262,22 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       const result = await server.ask('billing', { month }, CALL_TIME);
       if (result.status !== 'ok') return report('月末の人数を読めませんでした。もう一度お試しください');
       saveFile(`Matomia_月末の人数_${month}.csv`, usage.csv(month, result.rows)); report(`${month}の${result.rows.length}社分を保存しました`);
+    },
+    async release(form, values) {
+      const email = values.email.trim();
+      problem = /^[^\s@]+@[^\s@]+$/.test(email) ? '' : 'メールアドレスを入力してください。';
+      if (problem) return fail(form);
+      if (!root.confirm(`${email} の2段階認証を外しますか？\nパスワードだけでログインできるようになります。`)) return;
+      const result = await server.ask('release', { email }, CALL_TIME);
+      problem = result.status === 'ok' ? '' : result.status === 'missing' ? 'このメールアドレスの人は見つかりません。' : '外せませんでした。もう一度お試しください。';
+      if (problem) return fail(form);
+      await load(); render(); report('2段階認証を外しました');
+    },
+    async drill(form, values) {
+      const minutes = Number(values.minutes), ok = values.ok === '1', memo = values.memo.trim();
+      problem = !values.ok ? '結果を選んでください。' : !(Number.isInteger(minutes) && minutes >= 1 && minutes <= 999) ? 'かかった時間は、1〜999分で入力してください。' : '';
+      if (problem) return fail(form);
+      await save({ siteDrill: { at: serverTimestamp(), ok, minutes, ...(memo ? { memo } : {}) }, ...entry('site.drill', 'site', `${ok ? '戻せた' : '戻せなかった'}・${minutes}分${memo ? `・${memo}` : ''}`) }, '訓練の結果を記録しました');
     },
     async notice(form, values, id) {
       const text = values.text.trim(), until = Date.parse(`${values.until}T23:59:59`);

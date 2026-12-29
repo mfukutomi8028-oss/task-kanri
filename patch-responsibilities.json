@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "806",
+  "baselineRelease": "807",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -142,6 +142,7 @@
         "office-store.js",
         "board-inquiry.js",
         "board-idle.js",
+        "board-logins.js",
         "board-handover.js",
         "board-roster.js",
         "board-account.js"

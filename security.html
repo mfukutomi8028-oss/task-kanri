@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja" data-page="public">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="description" content="Matomiaの情報の保存先、権限、控え、終了時のデータの扱いの説明です。">
+  <title>安全についての説明 | Matomia</title>
+  <link rel="icon" type="image/png" href="assets/matomia-icon.png?v=807">
+  <link rel="stylesheet" href="public-page.css?v=807">
+</head>
+<body>
+  <header>
+    <strong><img src="assets/matomia-icon.svg" alt="" width="28" height="28">Matomia</strong>
+    <nav aria-label="ページ"><a href="about.html">Matomiaの紹介</a></nav>
+  </header>
+  <main>
+    <h1>安全についての説明</h1>
+    <p class="lead">会社で使うかどうかを決めるときに確かめる項目へ、順に答えています。項目は、IPA（情報処理推進機構）の<a href="https://www.ipa.go.jp/security/guide/sme/ug65p90000019cbk-att/sme_guideline_v4.0_app_cloudservice.pdf">中小企業のためのクラウドサービス安全利用の手引き</a>に沿っています。IPAの審査や認定を受けたものではありません。</p>
+    <p class="stage">いまは試験運用中です。患者さんの情報、マイナンバー、パスワードなど、漏れると重大な影響がある情報は入れないでください。</p>
+    <section>
+      <h2>まだできていないこと</h2>
+      <ul>
+        <li>運営者が行う、毎日の自動の控えはありません。会社の管理者が、控えを保存してください。</li>
+        <li>動いている時間の割合や、直すまでの時間の約束（SLA）はありません。</li>
+        <li>Matomiaとして取得した、情報セキュリティの認証はありません。</li>
+        <li>電話の窓口と、夜間や休日の対応はありません。</li>
+      </ul>
+    </section>
+    <section>
+      <h2>選ぶとき</h2>
+      <table><thead><tr><th scope="col">確認すること</th><th scope="col">Matomiaの場合</th></tr></thead><tbody>
+        <tr><th scope="row">どの業務に使うか</th><td>タスク、計画、予定、社内の文書、社内の会話に使います。診療の記録、会計、給与の計算には使えません。</td></tr>
+        <tr><th scope="row">サービスの種類</th><td>ブラウザで使うサービスです。社内にサーバーを置く必要はありません。</td></tr>
+        <tr><th scope="row">扱う情報の重要度</th><td>仕事の進み具合や連絡など、社内の一般的な情報を想定しています。</td></tr>
+        <tr><th scope="row">社内のルールとの整合</th><td>情報は社外のサーバーに保存します。社外に置けない決まりの情報は、入れないでください。</td></tr>
+        <tr><th scope="row">事業者の信頼性</th><td>試験運用中のため、会社としての財務情報や利用の実績は公表していません。</td></tr>
+        <tr><th scope="row">サービスの信頼性</th><td>稼働の約束はありません。止める予定や不具合は、画面の「今日」にお知らせを出します。</td></tr>
+      </tbody></table>
+    </section>
+    <section>
+      <h2>使うとき</h2>
+      <table><thead><tr><th scope="col">確認すること</th><th scope="col">Matomiaの場合</th></tr></thead><tbody>
+        <tr><th scope="row">管理する人</th><td>会社ごとに管理者を決めます。もしものときのために、2人以上をおすすめします。</td></tr>
+        <tr><th scope="row">使える人の範囲</th><td>招待された人だけが入れます。権限は、管理者、編集者、登録のみ、閲覧者の4つです。部署の内容は、その部署の人と、会社の管理者だけが見られます。この制限は、画面の表示だけでなく、保存先のサーバーでも判定しています。</td></tr>
+        <tr><th scope="row">本人の確認</th><td>1人に1つのIDとパスワードを使います。スマートフォンの認証アプリを使う2段階認証も選べ、管理者は全員に求めることもできます。管理者は、だれがどの端末でログインしているかを見て、端末を外せます。使っていないときの自動ログアウトも決められます。</td></tr>
+        <tr><th scope="row">控え</th><td>会社の管理者は、会社のデータを1つのファイルに保存し、そのファイルから新しい部署へ戻せます。会話、添付したファイル、個人のToDoと付箋は、この控えに入りません。</td></tr>
+        <tr><th scope="row">操作の記録</th><td>招待、権限の変更、削除などの大事な操作は、日時と行った人が残ります。</td></tr>
+      </tbody></table>
+    </section>
+    <section>
+      <h2>守りの仕組みと、やめるとき</h2>
+      <table><thead><tr><th scope="col">確認すること</th><th scope="col">Matomiaの場合</th></tr></thead><tbody>
+        <tr><th scope="row">通信と保存の暗号化</th><td>通信はすべて暗号化しています。保存先の<a href="https://firebase.google.com/support/privacy">Firebase</a>と<a href="https://supabase.com/security">Supabase</a>は、保存しているデータも暗号化していると公表しています。</td></tr>
+        <tr><th scope="row">運営者が見られる範囲</th><td>運営者用の画面では、会社の名前、人数、部署の数、最後に使った日だけが見えます。ただし、保存先のサービスを管理する権限を持つ運営者は、技術的にはデータを開くことができます。不具合の調査など、必要なとき以外は開きません。</td></tr>
+        <tr><th scope="row">問い合わせ</th><td>画面の「問い合わせ」から送れます。返信も画面に届きます。</td></tr>
+        <tr><th scope="row">やめるときのデータ</th><td>使い終わる日を決めると、その日の後は読むことだけができます。管理者は控えを保存できます。利用を止めてから30日がたった後に、会社のデータを削除します。</td></tr>
+        <tr><th scope="row">利用しているサービス</th><td>データの保存とログインにGoogleのFirebase、会話と添付ファイルにSupabase、画面の配信にGitHubを使っています。</td></tr>
+        <tr><th scope="row">データの保存先</th><td>タスク、予定、文書、ログインの情報は米国、会話と添付ファイルは日本（東京）に保存します。送り届ける途中の処理は、米国で行うことがあります。</td></tr>
+      </tbody></table>
+    </section>
+  </main>
+  <footer><p>Matomia（マトミア）　2026年12月29日の内容です。変わったときは、このページを直します。</p></footer>
+</body>
+</html>

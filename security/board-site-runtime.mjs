@@ -10,7 +10,7 @@ const DAY=86400000,FILES_AT_ONCE=100,PATHS_AT_ONCE=200;
 const METRICS=Object.freeze({firebase_bytes:['storage/total_bytes','last'],firebase_sent:['network/monthly_sent','last'],firebase_connections:['network/active_connections','max']});
 
 export function createBoardSiteAdapters({auth,verifyToken,database,supabase,projectId,databaseURL,getAccessToken,fetchImpl=globalThis.fetch,clock=Date.now}={}){
-  if(typeof verifyToken!=='function'||typeof auth?.deleteUsers!=='function'||typeof database?.ref!=='function'||typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function'||typeof getAccessToken!=='function')throw new TypeError('Trusted cloud adapters required');
+  if(typeof verifyToken!=='function'||['deleteUsers','updateUser','getUserByEmail','projectConfigManager'].some(name=>typeof auth?.[name]!=='function')||typeof database?.ref!=='function'||typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function'||typeof getAccessToken!=='function')throw new TypeError('Trusted cloud adapters required');
   const budget=createMessagingBudget(supabase),read=async path=>(await database.ref(path).get()).val();
   const must=({data,error})=>{if(error)throw new Error('Site database unavailable');return data;};
   const google=async url=>{
@@ -74,6 +74,15 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
       for(let at=0;at<gone.length;at+=1000){const result=await auth.deleteUsers(gone.slice(at,at+1000));if(result.failureCount)throw new Error('Accounts were not removed');}
       return gone.length;
     },
+    // 認証アプリの6桁のコードを使えるようにする。Firebaseの画面には切り替えが無いため、ここで整える。電話の番号（SMS）は使わない。
+    allowSecondFactor:async()=>{
+      const manager=auth.projectConfigManager(),{multiFactorConfig:now}=await manager.getProjectConfig();
+      if(now?.providerConfigs?.some(item=>item.state==='ENABLED'&&item.totpProviderConfig))return;
+      await manager.updateProjectConfig({multiFactorConfig:{state:'ENABLED',providerConfigs:[{state:'ENABLED',totpProviderConfig:{adjacentIntervals:1}}]}});
+    },
+    findPerson:async email=>{try{return (await auth.getUserByEmail(email)).uid;}catch(error){if(error?.code==='auth/user-not-found')return '';throw error;}},
+    clearSecondFactor:uid=>auth.updateUser(uid,{multiFactor:{enrolledFactors:null}}),
+    recordRelease:(by,uid)=>database.ref().update({[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid:by,action:'site.release',target:uid.slice(0,60)}}),
     finish:(company,uid,detail)=>database.ref().update({[`companies/${company}`]:null,[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid,action:'company.remove',target:company,detail}})
   });
 }

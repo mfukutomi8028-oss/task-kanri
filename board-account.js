@@ -9,7 +9,7 @@
   if (!session?.account) return;
 
   const { element: el, sanitizeName, ROLES } = board;
-  const { ref, update, onValue } = session.sdk.database;
+  const { ref, get, update, onValue } = session.sdk.database;
   const isAdmin = session.role === 'admin', company = root.WorkBoardCompany, core = root.WorkBoardCompanyCore;
   const isPrivate = board.isPrivateBoard(session.roomId), isDepartment = board.isDepartment(session.roomId);
   // 人の招待と企業での権限は、企業のルーム（全社）だけで扱う。
@@ -38,8 +38,8 @@
         : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
           el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
-          inviteSection(), message) : null,
-    idleSection(),
+          inviteSection(), requireSection(), message) : null,
+    secondSection(), root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
       el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
       session.siteAdmin ? el('a', { class: 'ghost-button', href: 'admin.html' }, '管理者ボード') : null,
@@ -47,6 +47,48 @@
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
   document.body.append(dialog);
+
+  // 自分の2段階認証。
+  function secondSection() {
+    const { second } = session, title = el('summary', {}), body = el('div', {}), box = el('details', { class: 'account-roles', id: 'accountSecond' }, title, body), result = el('p', { class: 'account-note', role: 'status' });
+    const heading = () => { title.textContent = `2段階認証（${second.enrolled().length ? '使用中' : '未設定'}）`; };
+    const note = text => el('p', { class: 'account-note' }, text);
+    async function draw(text = '') {
+      heading(); result.textContent = text;
+      if (!second.enrolled().length) {
+        const begin = el('button', { type: 'button', class: 'ghost-button', onclick: () => body.replaceChildren(second.setup(() => { void session.auth.currentUser.getIdToken(true); return draw('設定しました。次のログインから、コードも入力します。'); })) }, '設定を始める');
+        return body.replaceChildren(note('パスワードを知られても、スマートフォンの認証アプリに出るコードがなければログインできなくなります。'), begin, result);
+      }
+      const needed = !isPrivate && !isDepartment && (await get(ref(session.db, board.accessPath(session.companyId, 'secondFactor'))).catch(() => null))?.val();
+      const end = el('button', { type: 'button', class: 'ghost-button', disabled: Boolean(needed), onclick: async () => {
+        if (!root.confirm('2段階認証をやめますか？\nパスワードだけでログインできるようになります。')) return;
+        end.disabled = true;
+        try { await second.stop(); await draw('やめました。'); } catch (error) { console.warn('2段階認証をやめられませんでした', error); end.disabled = false; result.textContent = second.messageOf(error); }
+      } }, '2段階認証をやめる');
+      body.replaceChildren(note(needed ? 'この企業では全員に必要なため、やめられません。スマートフォンを替えるときは、管理者に一度外してもらってください。' : 'スマートフォンを替えるときは、一度やめてから設定し直してください。'), end, result);
+    }
+    heading();
+    box.addEventListener('toggle', () => { if (box.open) void draw(); });
+    return box;
+  }
+  // 全員に2段階認証を求める。求めた後に、自分が入れなくならないよう、先に自分が使っていることを確かめる。
+  function requireSection() {
+    const check = el('input', { type: 'checkbox', id: 'accountRequireSecond', disabled: true }), note = el('p', { class: 'account-note' });
+    const box = el('details', { class: 'account-roles' }, el('summary', {}, 'ログインのきまり'), el('label', { class: 'account-require', for: 'accountRequireSecond' }, check, '全員に2段階認証を求める'), note);
+    async function load() {
+      const [needed, used] = await Promise.all([get(ref(session.db, path('secondFactor'))), session.second.used()]);
+      check.checked = needed.val() === true; check.disabled = !check.checked && !used;
+      note.textContent = check.disabled ? '先に、下の「2段階認証」で自分の設定を済ませ、ログインし直してください。' : 'まだ設定していない人は、次に開いたときに設定するまで使えません。';
+    }
+    box.addEventListener('toggle', () => { if (box.open) void load().catch(error => { console.warn('ログインのきまりを読めませんでした', error); note.textContent = '読み込めませんでした。通信を確認して、もう一度開いてください。'; }); });
+    check.addEventListener('change', async () => {
+      const wanted = check.checked;
+      if (wanted && !root.confirm('全員に2段階認証を求めますか？\nいま開いている人も、設定するまで使えなくなります。先に知らせておくことをおすすめします。')) { check.checked = false; return; }
+      await saveWith(async () => ({ [path('secondFactor')]: wanted || null }), wanted ? '全員に2段階認証を求めるようにしました。' : '2段階認証は、使いたい人だけにしました。', ['member.second', '全員', wanted ? '求める' : '求めない']);
+      await load().catch(() => {});
+    });
+    return box;
+  }
 
   // 共用のパソコンの自動ログアウト。この端末だけの設定（board-idle.js）。
   function idleSection() {
@@ -228,6 +270,7 @@
     return el('li', {}, el('strong', {}, member.name), role,
       own ? el('span', { class: 'account-self' }, '自分')
         : el('div', { class: 'account-row-actions' }, el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の担当を引き継ぐ`, onclick: () => root.WorkBoardHandover.open({ uid, name: member.name, members }) }, '引き継ぐ'),
+          el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の端末を見る`, onclick: () => root.WorkBoardLogins.open({ uid, name: member.name }) }, '端末'),
           el('button', { type: 'button', class: 'ghost-button', onclick: () => {
           if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、もう一度承認すると使えるようになります。\n担当中の仕事を渡すときは、先に「引き継ぐ」を使ってください。`)) return;
           void saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),

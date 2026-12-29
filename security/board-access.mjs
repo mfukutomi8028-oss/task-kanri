@@ -11,10 +11,15 @@ export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const isBoardMember=member=>record(member)&&['admin','editor','contributor','viewer'].includes(member.role);
 
 // 停止中の企業は、だれも使えない。部署と限定プロジェクトは、それを持つ企業を抜けた人も使えない。
-export async function mayUseCompany(read,room,uid){
+// ログインした時刻と、2段階認証を使ったか。外された端末（logins の out）と、企業が求める2段階認証を使っていないログインは断る。
+// 許可の設定（account-rules.mjs）の keptIn・isStrong と同じ判定。
+export const loginOf=identity=>({at:identity.auth_time,strong:typeof identity.firebase?.sign_in_second_factor==='string'});
+/** サーバーが本人の代わりに書き込むときの印。許可の設定は、ここでも本人のログインの時刻と2段階認証を確かめる。 */
+export const loginClaims=login=>({auth_time:login?.at??0,...(login?.strong?{firebase:{sign_in_second_factor:'verified'}}:{})});
+export async function mayUseCompany(read,room,uid,login){
   const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,company=origin?.company||origin?.from||room;
-  const [paused,member]=await Promise.all([read(`companies/${company}/paused`),company===room||read(`roomsV2/${company}/access/members/${uid}`)]);
-  return paused===null&&(member===true||isBoardMember(member));
+  const [paused,member,out,needed]=await Promise.all([read(`companies/${company}/paused`),company===room||read(`roomsV2/${company}/access/members/${uid}`),read(`roomsV2/${company}/access/logins/${uid}/s${login?.at}/out`),read(`roomsV2/${company}/access/secondFactor`)]);
+  return paused===null&&out===null&&(needed===null||login?.strong===true)&&(member===true||isBoardMember(member));
 }
 
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。許可の設定（account-rules.mjs の inTerm）と同じ判定。
@@ -28,7 +33,7 @@ export async function readBoardActor({verifyToken,read},value,room){
   let identity;try{identity=await verifyToken(value);}catch(_){return null;}
   const uid=identity?.uid;
   if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password')return null;
-  const [member,binding,allowed,writable]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid),isCompanyWritable(read,room)]);
+  const [member,binding,allowed,writable]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid,loginOf(identity)),isCompanyWritable(read,room)]);
   if(!isBoardMember(member)||!allowed)return null;
   const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
   return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:writable&&(member.role==='admin'||member.role==='editor'),canAdd:writable&&member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};

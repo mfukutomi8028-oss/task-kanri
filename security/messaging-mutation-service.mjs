@@ -1,3 +1,4 @@
+import {loginClaims,loginOf} from './board-access.mjs';
 import {createCompanyBindingReader,readApprovedMessagingActor} from './messaging-authorization.mjs';
 // Server-side orchestration. Persistence must enforce the exact supplied actor,
 // membership epoch and record at commit time, not just before a transaction.
@@ -47,11 +48,11 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
   async function authorize(token,roomId,conversationId){
     const actor=await readApprovedMessagingActor({token,roomId,verifyToken,readBinding});
     if(!actor)return null;
-    const {uid,personId}=actor;
+    const {uid,personId,login}=actor;
     const control=await readControl({roomId,conversationId});
     const member=control?.members?.[personId];
     if(control?.status!=='active'||member?.active!==true||!isMessagingTimestamp(member.joinedAt))return null;
-    return {uid,roomId,conversationId,personId,joinedAt:member.joinedAt,members:control.members,controlRevision:control.revision};
+    return {uid,login,roomId,conversationId,personId,joinedAt:member.joinedAt,members:control.members,controlRevision:control.revision};
   }
   // Re-check of an access that authorize() already granted in this request.
   // The first check stays sequential (no control read before an approved
@@ -65,7 +66,7 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
     let identity;
     try{identity=await verifyToken(token);}catch(_){return false;}
     if(identity?.uid!==access.uid)return false;
-    const [bindingRead,controlRead]=await Promise.allSettled([readBinding({roomId,uid:access.uid}),readControl({roomId,conversationId})]);
+    const [bindingRead,controlRead]=await Promise.allSettled([readBinding({roomId,uid:access.uid,login:loginOf(identity)}),readControl({roomId,conversationId})]);
     if(bindingRead.status==='rejected')throw bindingRead.reason;
     const binding=bindingRead.value;
     if(!binding||typeof binding!=='object'||Array.isArray(binding)||binding.uid!==access.uid||binding.roomId!==roomId
@@ -186,7 +187,7 @@ export function createFirebaseMessagingMutationService({auth,database,withActorD
     readBinding:createCompanyBindingReader(database),
     readControl:({roomId,conversationId})=>read('messagingV1/'+roomId+'/control/'+conversationId),
     async transactMessage(scope,decide,timed){
-      const override={uid:scope.uid,token:{workboardMessageMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,joinedAt:scope.joinedAt,messageId:scope.messageId,...(scope.controlRevision===undefined?{}:{controlRevision:scope.controlRevision})}};
+      const override={uid:scope.uid,token:{...loginClaims(scope.login),workboardMessageMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,joinedAt:scope.joinedAt,messageId:scope.messageId,...(scope.controlRevision===undefined?{}:{controlRevision:scope.controlRevision})}};
       let stage='scoped-app';
       try{
         return await withActorDatabase(override,async db=>{

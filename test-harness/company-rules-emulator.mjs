@@ -8,13 +8,13 @@ import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from 
 const PROJECT = 'demo-task-kanri';
 if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
 let checks = 0;
-async function connect(name) {
-  const app = initializeApp({ apiKey: 'demo', projectId: PROJECT, databaseURL: `http://127.0.0.1:9000/?ns=${PROJECT}` }, `company-${name}`);
+async function connect(name, place = '') {
+  const app = initializeApp({ apiKey: 'demo', projectId: PROJECT, databaseURL: `http://127.0.0.1:9000/?ns=${PROJECT}` }, `company-${name}${place}`);
   const auth = getAuth(app), db = getDatabase(app);
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
   if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
-  return { db, uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
+  return { db, auth, uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
 }
 const allow = async (label, work) => { checks += 1; await assert.doesNotReject(work, `許可されるはず: ${label}`); };
 const deny = async (label, work) => { checks += 1; await assert.rejects(work, /permission/i, `拒否されるはず: ${label}`); };
@@ -26,7 +26,7 @@ try {
   await prepareBoard(PROJECT, 'test-company-other', { 他社: 'admin' });
   for (const name of ['運営', '社長', '社員', '課員', '新入', '余分']) await createAccount(PROJECT, name);
   await put('siteAdmins', { [uidOf('運営')]: true });
-  const [site, boss, staff, clerk, rookie, extra, other, nobody] = await Promise.all(['運営', '社長', '社員', '課員', '新入', '余分', '他社', '未ログイン'].map(connect));
+  const [site, boss, staff, clerk, rookie, extra, other, nobody] = await Promise.all(['運営', '社長', '社員', '課員', '新入', '余分', '他社', '未ログイン'].map(name => connect(name)));
   const C = fresh('b'), R = `roomsV2/${C}`, A = `${R}/access`, OP = 'Matomia';
   const plan = change => ({ name: '合成株式会社', seats: 3, departments: 2, ...change });
   const invitation = change => ({ board: '合成株式会社', role: 'admin', name: '社長', by: OP, createdAt: stamp, expiresAt: Date.now() + DAY, seat: 1, ...change });
@@ -203,6 +203,58 @@ try {
   await allow('正式な契約にする', () => site.set(`companies/${C}/trialEnd`, null));
   await allow('正式な契約の後の書込', () => boss.set(`${R}/shared/meta/roomName`, '合成株式会社'));
 
+  // ログインの記録と、端末を外すこと。
+  const loginOf = async user => `s${(await user.auth.currentUser.getIdTokenResult()).claims.auth_time}`, clerkLogin = await loginOf(clerk), clerkPath = `${A}/logins/${clerk.uid}`, seen = change => ({ seen: stamp, device: 'Windows・Edge', ...change });
+  await new Promise(done => setTimeout(done, 1100)); // 番号は秒の単位
+  const again = await connect('課員', '2台目'), secondLogin = await loginOf(again);
+  assert.notEqual(clerkLogin, secondLogin);
+  await allow('この端末の記録', () => clerk.set(`${clerkPath}/${clerkLogin}`, seen()));
+  await deny('ほかの端末になりすました記録', () => clerk.set(`${clerkPath}/${secondLogin}`, seen()));
+  await deny('ほかの人の記録', () => clerk.set(`${A}/logins/${boss.uid}/${clerkLogin}`, seen()));
+  await deny('うその時刻の記録', () => clerk.set(`${clerkPath}/${clerkLogin}`, seen({ seen: 1 })));
+  await allow('2台目の記録', () => again.set(`${clerkPath}/${secondLogin}`, seen({ device: 'iPhone・Safari' })));
+  await allow('本人による一覧', () => clerk.get(clerkPath));
+  await allow('企業の管理者による一覧', () => boss.get(clerkPath));
+  await deny('ほかの人による一覧', () => rookie.get(clerkPath));
+  await deny('全体の管理者による一覧', () => site.get(clerkPath));
+  await deny('90日たっていない記録の削除', () => clerk.set(`${clerkPath}/${secondLogin}`, null));
+  await allow('外す前の読取', () => again.get(`${R}/shared`));
+  await deny('ほかの人が端末を外す', () => rookie.set(`${clerkPath}/${secondLogin}/out`, stamp));
+  await allow('本人が2台目を外す', () => clerk.set(`${clerkPath}/${secondLogin}/out`, stamp));
+  await deny('外された端末からの読取', () => again.get(`${R}/shared`));
+  await deny('外された端末からの書込', () => again.set(`${R}/shared/meta/roomName`, 'x'));
+  await deny('外された端末が、外した記録を取り消す', () => again.set(`${clerkPath}/${secondLogin}/out`, null));
+  await deny('本人による取り消し', () => clerk.set(`${clerkPath}/${secondLogin}/out`, null));
+  await allow('外された端末で、理由を確かめる', () => again.get(`${clerkPath}/${secondLogin}/out`));
+  await allow('もとの端末は使える', () => clerk.get(`${R}/shared`));
+  await put(`${clerkPath}/s1700000000`, { seen: Date.now() - 91 * DAY, device: '古い端末' }); await put(`${clerkPath}/s1700000001`, { seen: Date.now() - 91 * DAY, device: '古い端末', out: Date.now() - 91 * DAY });
+  await allow('90日たった記録の片付け', () => clerk.set(`${clerkPath}/s1700000000`, null));
+  await deny('外した端末の記録の片付け', () => clerk.set(`${clerkPath}/s1700000001`, null));
+  await allow('ログアウトの記録', () => clerk.update({ [`${clerkPath}/${clerkLogin}/left`]: stamp }));
+
+  // 2段階認証。認証アプリを使ったログインの印を付けた通行証で、同じ人として読み書きする。
+  const strongly = async user => {
+    const [head, body] = (await user.auth.currentUser.getIdToken()).split('.'), claims = JSON.parse(Buffer.from(body, 'base64url')), again = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const pass = `${head}.${again({ ...claims, firebase: { ...claims.firebase, sign_in_second_factor: 'totp' } })}.`;
+    const ask = async (child, options) => { const response = await fetch(`http://127.0.0.1:9000/${child.split('/').map(encodeURIComponent).join('/')}.json?ns=${PROJECT}&auth=${pass}`, options), value = await response.json(); if (!response.ok) throw new Error(value.error); return value; };
+    return { get: child => ask(child), set: (child, value) => ask(child, { method: 'PUT', body: JSON.stringify(value === stamp ? { '.sv': 'timestamp' } : value) }) };
+  };
+  const strongBoss = await strongly(boss), strongClerk = await strongly(clerk), needed = `${A}/secondFactor`;
+  await deny('使っていない管理者が、全員に2段階認証を求める', () => boss.set(needed, true));
+  await deny('管理者でない人が求める', () => strongClerk.set(needed, true));
+  await deny('使っていないログインを、使ったと記録する', () => clerk.set(`${clerkPath}/${clerkLogin}/strong`, true));
+  await allow('使ったログインの記録', () => strongClerk.set(`${clerkPath}/${clerkLogin}/strong`, true));
+  await deny('ほかの値で求める', () => strongBoss.set(needed, 'yes'));
+  await allow('使っている管理者が求める', () => strongBoss.set(needed, true));
+  await deny('求められた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
+  await deny('求められた後の、使っていない管理者の読取', () => boss.get(`${R}/shared`));
+  await deny('使っていない管理者が、求めるのをやめる', () => boss.set(needed, null));
+  await allow('求められていることの確認', () => clerk.get(needed));
+  await deny('外の人による確認', () => other.get(needed));
+  await allow('使っている人の読取', () => strongClerk.get(`${R}/shared`));
+  await allow('求めるのをやめる', () => strongBoss.set(needed, null));
+  await allow('やめた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
+
   // 解約の手続き。始める・やめる・予約するのは全体の管理者、控えを受け取った記録は企業の管理者だけ。
   const leaving = `companies/${C}/closing`, begin = change => ({ at: stamp, lastDay: '2027-01-31', ...change });
   await deny('企業の管理者による解約の開始', () => boss.set(leaving, begin()));
@@ -252,6 +304,9 @@ try {
   await deny('ほかの企業へのお知らせの読取', () => other.get(`companies/${C}/notice`));
   await allow('連絡先とメモ', () => site.set(`companies/${C}/contact`, { person: '担当', memo: 'メモ' }));
   await allow('管理の記録', () => site.set('siteAudit/a1' + Date.now(), { at: stamp, uid: site.uid, action: 'company.create', target: C }));
+  await allow('復旧の訓練の記録', () => site.set('siteDrill', { at: stamp, ok: true, minutes: 25, memo: '合成' }));
+  for (const [label, value] of [['時間のない', { at: stamp, ok: true }], ['うその日時の', { at: 1, ok: true, minutes: 5 }]]) await deny(`${label}訓練の記録`, () => site.set('siteDrill', value));
+  await deny('訓練の記録の削除', () => site.set('siteDrill', null)); await deny('企業の管理者による訓練の記録', () => boss.set('siteDrill', { at: stamp, ok: true, minutes: 5 })); await deny('企業の管理者による訓練の読取', () => boss.get('siteDrill'));
   const kept = `siteAudit/k${Date.now()}`; await put(kept, { at: 1, uid: site.uid, action: 'company.create', target: C });
   await deny('管理の記録の書き換え', () => site.set(`${kept}/target`, 'x')); await deny('管理の記録の削除', () => site.set(kept, null));
 

@@ -3,7 +3,7 @@
 // sync は、名簿・本人の対応・部署の会話の参加者を、その表にそろえるだけで、許可は与えない。
 import {createHash,createHmac} from 'node:crypto';
 import {isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId,isSubRoomId} from '../workspace-messaging-core.js';
-import {isBoardMember,mayUseCompany} from './board-access.mjs';
+import {isBoardMember,loginOf,mayUseCompany} from './board-access.mjs';
 import {isValidConversationControl} from './messaging-conversation-commands.mjs';
 import {createFirebaseMessagingDirectoryServices} from './messaging-directory-service.mjs';
 const fail=status=>({status});
@@ -50,7 +50,7 @@ export function createMessagingCompanySync({verifyToken,read,update,transact,rec
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     const uid=identity?.uid;
     if(!validUid(uid)||identity.firebase?.sign_in_provider!=='password')return null;
-    const [member,allowed,binding]=await Promise.all([read(`${membersOf(roomId)}/${uid}`),mayUseCompany(read,roomId,uid),read(`messagingAccessV1/${roomId}/${uid}`)]);
+    const [member,allowed,binding]=await Promise.all([read(`${membersOf(roomId)}/${uid}`),mayUseCompany(read,roomId,uid,loginOf(identity)),read(`messagingAccessV1/${roomId}/${uid}`)]);
     return isBoardMember(member)&&allowed?{uid,personId:isPersonId(binding?.personId)?binding.personId:personOf(uid)}:null;
   }
   async function sync({roomId}){

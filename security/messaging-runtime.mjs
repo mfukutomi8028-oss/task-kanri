@@ -22,11 +22,13 @@ function validActorOverride(override){
   if(!override||typeof override!=='object'||Array.isArray(override)||Object.keys(override).some(k=>!['uid','token'].includes(k))||typeof override.uid!=='string'||override.uid.length<1||override.uid.length>128||/[.#$\/\[\]\u0000-\u001f\u007f]/.test(override.uid))return false;
   const t=override.token;
   if(!t||typeof t!=='object'||Array.isArray(t)||!isMessagingRoomId(t.roomId)||!isPersonId(t.personId)||!isConversationId(t.conversationId))return false;
+  // 本人のログインの時刻と2段階認証の印。許可の設定が、ログアウトさせた端末などを確かめるために使う。
+  if(!Number.isSafeInteger(t.auth_time)||t.auth_time<0||t.firebase!==undefined&&(Object.keys(t.firebase).join()!=='sign_in_second_factor'||typeof t.firebase.sign_in_second_factor!=='string'))return false;
   if(t.workboardMessageMutationV1===true){
-    return Object.keys(t).every(k=>['workboardMessageMutationV1','roomId','conversationId','personId','joinedAt','messageId','controlRevision'].includes(k))&&isMessagingTimestamp(t.joinedAt)&&isMessageId(t.messageId)&&t.messageId.startsWith('msg_'+t.personId+'_')&&(t.controlRevision===undefined||Number.isSafeInteger(t.controlRevision)&&t.controlRevision>=1);
+    return Object.keys(t).every(k=>['auth_time','firebase','workboardMessageMutationV1','roomId','conversationId','personId','joinedAt','messageId','controlRevision'].includes(k))&&isMessagingTimestamp(t.joinedAt)&&isMessageId(t.messageId)&&t.messageId.startsWith('msg_'+t.personId+'_')&&(t.controlRevision===undefined||Number.isSafeInteger(t.controlRevision)&&t.controlRevision>=1);
   }
   if(t.workboardConversationMutationV1===true){
-    return Object.keys(t).every(k=>['workboardConversationMutationV1','roomId','conversationId','personId','rosterRevision'].includes(k))&&Number.isSafeInteger(t.rosterRevision)&&t.rosterRevision>=1;
+    return Object.keys(t).every(k=>['auth_time','firebase','workboardConversationMutationV1','roomId','conversationId','personId','rosterRevision'].includes(k))&&Number.isSafeInteger(t.rosterRevision)&&t.rosterRevision>=1;
   }
   return false;
 }

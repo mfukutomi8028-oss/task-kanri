@@ -1,6 +1,7 @@
 // Trusted conversation commands. No user-supplied identity, credentials or
 // direct client control writes. The persistence adapter must enforce the
 // binding and roster revision at the commit boundary.
+import {loginClaims,loginOf} from './board-access.mjs';
 import {createCompanyBindingReader} from './messaging-authorization.mjs';
 import {isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 import {applyConversationCommand} from './messaging-conversation-commands.mjs';
@@ -25,11 +26,11 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   async function authorize(token,roomId){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(!uidKey(identity?.uid))return null;
-    const uid=identity.uid,binding=await readBinding({roomId,uid});
+    const uid=identity.uid,login=loginOf(identity),binding=await readBinding({roomId,uid,login});
     if(!record(binding)||binding.uid!==uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
     const roster=decodeRoster(await readRoster({roomId}));
     if(!roster.people.some(p=>p.personId===binding.personId&&!p.left))return null;
-    return {uid,personId:binding.personId,roster};
+    return {uid,login,personId:binding.personId,roster};
   }
   // Final re-check of an actor authorized earlier in this request: the uid is
   // known, so the binding and the roster are read together. The result is what
@@ -38,7 +39,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   async function reauthorize(token,roomId,first){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(identity?.uid!==first.uid)return null;
-    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid}),readRoster({roomId})]);
+    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid,login:loginOf(identity)}),readRoster({roomId})]);
     if(bindingRead.status==='rejected')throw bindingRead.reason;
     const binding=bindingRead.value;
     if(!record(binding)||binding.uid!==first.uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
@@ -54,8 +55,8 @@ export function createMessagingConversationService({verifyToken,readBinding,read
     if(!validToken(token)||!isMessagingRoomId(roomId)||!isConversationId(conversationId)||expectedPersonId!==undefined&&!isPersonId(expectedPersonId)||!record(command))return fail('invalid');
     try{
       const actor=await authorize(token,roomId);if(!actor||expectedPersonId!==undefined&&actor.personId!==expectedPersonId)return fail('forbidden');
-      const {uid,personId,roster}=actor,now=clock();if(!isMessagingTimestamp(now))return fail('unavailable');
-      const scope=Object.freeze({uid,personId,roomId,conversationId,rosterRevision:roster.revision});
+      const {uid,login,personId,roster}=actor,now=clock();if(!isMessagingTimestamp(now))return fail('unavailable');
+      const scope=Object.freeze({uid,login,personId,roomId,conversationId,rosterRevision:roster.revision});
       const result=await transactControl(scope,current=>applyConversationCommand(current,command,{roomId,conversationId,personId,now,approvedPersonIds:roster.people.filter(p=>!p.left).map(p=>p.personId)}));
       if(result?.status!=='ok')return fail(result?.status==='forbidden'?'forbidden':'unavailable');
       const decision=result.decision;if(decision?.status!=='ok')return fail(['invalid','forbidden','conflict','limit'].includes(decision?.status)?decision.status:'unavailable');
@@ -86,7 +87,7 @@ export function createFirebaseMessagingConversationService({auth,database,withAc
   return createMessagingConversationService({clock,verifyToken:token=>auth.verifyIdToken(token,true),readBinding:createCompanyBindingReader(database),readRoster:({roomId})=>read('messagingRosterV1/'+roomId),reconcileIndex:scope=>index.reconcile(scope),
     async transactControl(scope,decide){
       // This override belongs only to a server-owned scoped database instance.
-      const override={uid:scope.uid,token:{workboardConversationMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,rosterRevision:scope.rosterRevision}};
+      const override={uid:scope.uid,token:{...loginClaims(scope.login),workboardConversationMutationV1:true,roomId:scope.roomId,conversationId:scope.conversationId,personId:scope.personId,rosterRevision:scope.rosterRevision}};
       try{return await withActorDatabase(override,async db=>{
         const ref=db.ref('messagingV1/'+scope.roomId+'/control/'+scope.conversationId),observer=()=>{};let decision;
         ref.on('value',observer,()=>{});

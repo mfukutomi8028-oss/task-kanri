@@ -1,6 +1,7 @@
 // 管理者ボードのサーバー側。無料枠の残りと月末の人数を1日1回測り、解約した企業の中身を消す。
 // 使えるのは全体の管理者（siteAdmins）だけ。企業の中のタスクや会話は、ここからも返さない。
-import {board,createBoardGate,exact,fail,key,readBoardAction,record,token} from './board-access.mjs';
+// 例外は releaseMember で、企業の管理者が、スマートフォンをなくしたメンバーの2段階認証を外すときに使う。
+import {board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
 const DAY=86400000,HOUR=3600000,JST=9*HOUR;
 export const KEEP_DAYS=30,COOL_HOURS=24,MEASURE_GAP=6*HOUR,SHOWN_DAYS=31;
 export const dayOf=now=>new Date(now+JST).toISOString().slice(0,10);
@@ -16,13 +17,14 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
-  async function guard(value,work){
+export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease}={}){
+  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+  const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
+  async function guard(value,work,allowed=isSiteAdmin){
     if(!token(value))return fail('invalid');
     let identity;try{identity=await verifyToken(value);}catch(_){return fail('forbidden');}
     const uid=identity?.uid;
-    if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password'||await read(`siteAdmins/${uid}`)!==true)return fail('forbidden');
+    if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password'||!await allowed(identity))return fail('forbidden');
     const budget=await reserveRequest(uid);
     return budget?.status==='ok'?work(uid):fail(budget?.status==='limit'?'limit':'unavailable');
   }
@@ -33,6 +35,15 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
       if(record(origin)&&(origin.company||origin.from)===company)found.push(id);
     }
     return found;
+  }
+  // その人が使う場所が、すべてこの企業の中にあるか。ほかの企業でも使う人のログインは、1つの企業の判断では弱められない。
+  async function onlyIn(company,uid){
+    for(const id of Object.keys(await read(`userBoards/${uid}`)||{})){
+      if(id===company)continue;
+      const origin=/^[dp]-/.test(id)&&board(id)?await read(`roomsV2/${id}/access/origin`):null;
+      if(!record(origin)||(origin.company||origin.from)!==company)return false;
+    }
+    return true;
   }
   // 1日1回の測定。同じ日の値は上書きするので、月の最後の値が月末の人数として残る。
   async function takeRecords(now){
@@ -73,15 +84,37 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         return {status:'ok',places:places.length,accounts,files};
       });
     },
+    // 認証アプリの入ったスマートフォンをなくした人の、2段階認証を外す。本人は、パスワードだけでログインして設定し直す。
+    releaseMember(request){
+      if(!exact(request,['token','company','uid'])||!isCompanyId(request.company)||!key(request.uid,128))return fail('invalid');
+      const {company,uid}=request;
+      return guard(request.token,async()=>{
+        if(!isBoardMember(await read(`roomsV2/${company}/access/members/${uid}`)))return fail('missing');
+        if(await read(`siteAdmins/${uid}`)!==null||!await onlyIn(company,uid))return fail('conflict');
+        await clearSecondFactor(uid);
+        return {status:'ok'};
+      },async identity=>identity.uid!==uid&&(await read(`roomsV2/${company}/access/members/${identity.uid}`))?.role==='admin'&&mayUseCompany(read,company,identity.uid,loginOf(identity)));
+    },
+    // 企業の中に外せる人がいないときは、全体の管理者が、本人かどうかを確かめたうえで外す。
+    release(request){
+      if(!exact(request,['token','email'])||typeof request.email!=='string'||request.email.length>254||!/^[^\s@]+@[^\s@]+$/.test(request.email))return fail('invalid');
+      return guard(request.token,async by=>{
+        const uid=await findPerson(request.email);
+        if(!uid)return fail('missing');
+        await clearSecondFactor(uid);
+        await recordRelease(by,uid);
+        return {status:'ok'};
+      });
+    },
     async tick(){
       const now=clock(),last=await lastMeasured();
-      if(!(last+MEASURE_GAP>now))await takeRecords(now);
+      if(!(last+MEASURE_GAP>now)){await allowSecondFactor();await takeRecords(now);}
       return {status:'ok'};
     }
   });
 }
 
-const ACTIONS=Object.freeze(['usage','billing','remove']),MAX_JSON=2000;
+const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','release']),MAX_JSON=2000;
 export function createBoardSiteHandler({allowedOrigins,service}={}){
   if([...ACTIONS,'tick'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board site service required');
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});
