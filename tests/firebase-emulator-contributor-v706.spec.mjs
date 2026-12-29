@@ -47,7 +47,7 @@ for (const width of [1366, 390]) test(`${width}px：登録のみの人は、登�
   await expect.poll(async () => Object.values(await tasks()).map(task => task.title)).toContain('プリンタの交換をお願いします');
   const made = Object.values(await tasks()).find(task => task.title.startsWith('プリンタ'));
   expect(made).toMatchObject({ createdBy: '他部署', revision: 1 });
-  if (await page.locator('#sheet [data-action="close"]:visible').count()) await page.locator('#sheet [data-action="close"]:visible').first().click();
+  await expect(page.locator('#sheet [data-action="close"]:visible')).toHaveCount(0); // 登録を終えると自分で閉じる。
 
   await openTask(page);
   const sheet = page.locator('#sheet');
