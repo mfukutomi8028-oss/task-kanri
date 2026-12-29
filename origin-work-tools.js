@@ -236,16 +236,6 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
         ...hoursLogs().slice().reverse().map(log => { const task = taskOf(log.task); return [log.date, log.by, log.minutes, Math.round(log.minutes / 60 * 100) / 100, task?.number || '', task?.title || '（削除したタスク）', projects.get(task?.projectId) || '', log.note]; })]);
     }
 
-    async function copyText(text) {
-      try { await navigator.clipboard.writeText(text); return true; } catch { /* 許可がない環境では下の方法を使う */ }
-      const area = document.createElement('textarea');
-      area.value = text; area.style.cssText = 'position:fixed;opacity:0';
-      document.body.append(area); area.select();
-      const copied = document.execCommand('copy');
-      area.remove();
-      return copied;
-    }
-
     function printReport() {
       const data = currentReport(), worked = hoursOf(data.period), sheet = hoursTable(worked, data.period), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
       root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `業務レポート ${esc(data.period.label)}`, style: `h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}`, body: `<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || 'Matomia')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
@@ -522,7 +512,7 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       else if (id === 'shift') view.offset = Math.min(0, view.offset + Number(value));
       else if (id === 'dimension') Object.assign(view, { dimension: value, allRows: false });
       else if (id === 'more') view[value] = !view[value];
-      else if (id === 'copy') { notify(await copyText(report.toText(currentReport()) + hoursText(currentReport().period)) ? '報告文をコピーしました。貼り付けて編集できます。' : 'コピーできませんでした。ブラウザの設定を確認してください。'); return; }
+      else if (id === 'copy') { notify(await root.WorkBoardOriginLinks.copyText(report.toText(currentReport()) + hoursText(currentReport().period)) ? '報告文をコピーしました。貼り付けて編集できます。' : 'コピーできませんでした。ブラウザの設定を確認してください。'); return; }
       else if (id === 'print') { printReport(); return; }
       else if (id === 'hours-csv') { download(`作業時間_${currentReport().period.label}`.replace(/[\\/:*?"<>|]/g, '-'), hoursCsv()); return; }
       else if (id === 'report-csv') {

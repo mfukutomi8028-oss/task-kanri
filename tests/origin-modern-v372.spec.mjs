@@ -108,7 +108,7 @@ test('Origin schedule creates and edits in the Modern drawer, using the canonica
   const root=page.locator('#modernOriginRoot');
   await expect(root).toBeVisible();
   await root.locator('#desktopNav [data-route="calendar"]').click();
-  await root.locator('.weekday-add').first().click();
+  await root.locator('.cal-day').first().click();
   const form=root.locator('#editForm[data-kind="events"]');
   await expect(form).toBeVisible();
   await expect(page.locator('#scheduleDialog')).toBeHidden();
@@ -119,8 +119,8 @@ test('Origin schedule creates and edits in the Modern drawer, using the canonica
   await expect(form.locator('[name="endAt"]')).toHaveValue(day+'T11:00');
   await root.locator('button[form="editForm"]').click();
   await expect(form).toHaveCount(0);
-  await expect(root.locator('.schedule-event',{hasText:'Modern予定の操作確認'})).toHaveCount(1);
-  await root.locator('.schedule-event',{hasText:'Modern予定の操作確認'}).click();
+  await expect(root.locator('.cal-day .cal-item',{hasText:'Modern予定の操作確認'})).toHaveCount(1);
+  await root.locator('.cal-day .cal-item',{hasText:'Modern予定の操作確認'}).click();
   await expect(root.locator('#sheet')).toContainText('Modern予定の操作確認');
   await root.locator('#sheet [data-action="edit"]').click();
   await root.locator('#editForm [name="title"]').fill('Modern予定を更新しました');
@@ -526,13 +526,13 @@ test('Origin day schedule focuses selected date and preserves canonical event',a
  await expect(host.locator('.origin-schedule-toolbar .period')).toHaveText(previousWeek);
  await host.locator('[data-action="calendar-view"][data-value="day"]').click();
  await host.locator('#originDateJump').fill(day);
- await expect(host.locator('.origin-day-entry',{hasText:'日別で確認する予定'})).toHaveCount(1);
- await expect(host.locator('.origin-day-entry')).toContainText('09:30–10:00');
+ await expect(host.locator('.cal-day .cal-item',{hasText:'日別で確認する予定'})).toHaveCount(1);
+ await expect(host.locator('.cal-day .cal-item')).toHaveAttribute('title',/09:30.10:00/);
  await host.locator('[data-action="day-next"]').click();
- await expect(host.locator('.origin-day-entry')).toHaveCount(0);
+ await expect(host.locator('.cal-day .cal-item')).toHaveCount(0);
  await host.locator('[data-action="day-prev"]').click();
- await expect(host.locator('.origin-day-entry',{hasText:'日別で確認する予定'})).toHaveCount(1);
- await host.locator('.origin-day-entry').click();
+ await expect(host.locator('.cal-day .cal-item',{hasText:'日別で確認する予定'})).toHaveCount(1);
+ await host.locator('.cal-day .cal-item').click();
  await expect(host.locator('#sheet')).toContainText('日別で確認する予定');
  await host.locator('#sheet .sheet-close').click();
  expect(await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().schedules.map(item=>({id:item.id,revision:item.revision})))).toEqual(before);
@@ -872,7 +872,9 @@ test('Origin global search ranks results, filters types and supports keyboard an
  await page.keyboard.press('Escape');
  await expect(results).toBeHidden();
  await expect(input).toHaveValue('');
- await expect(input).toHaveAttribute('aria-expanded','false');
+ // 検索欄（searchbox）に aria-expanded は使えない決まりなので、付いていないことを確かめる。
+ await expect(input).not.toHaveAttribute('aria-expanded');
+ await expect(input).toHaveAttribute('aria-controls','searchResults');
  await page.setViewportSize({width:320,height:760});
  await input.fill('統合検索検証');
  await expect(results).toBeVisible();
@@ -2158,9 +2160,9 @@ test('Origin mobile details share a readable hierarchy for tasks, ToDo, appointm
  await sheet.locator('.sheet-close').click();
 
  await nav.locator('[data-route="calendar"]').click();
- // At phone width the desktop week-board stays in DOM, but is hidden.
+ // At phone width the desktop time grid is not rendered.
  // Interact with the visible, equivalent mobile agenda control.
- await expect(host.locator('.week-board')).toBeHidden();
+ await expect(host.locator('.cal-grid')).toBeHidden();
  const mobileEvent=host.locator('.mobile-agenda .agenda-entry[data-kind="events"]',
    {hasText:'詳細の日時表示'});
  await expect(mobileEvent).toBeVisible();
@@ -2424,14 +2426,14 @@ test('Origin busy week days preview four entries, expand, browse hidden records,
  await expect(host.locator('.origin-agenda-entry')).toHaveCount(7);
  await expect(host.locator('.mobile-agenda')).toHaveCount(0);
  await host.locator('[data-action="calendar-view"][data-value="day"]').click();
- await expect(host.locator('.origin-day-entry')).toHaveCount(7);
+ await expect(host.locator('.cal-day .cal-item')).toHaveCount(7);
  await host.locator('[data-action="calendar-view"][data-value="week"]').click();
  await page.setViewportSize({width:1366,height:768});
- await expect(host.locator('.week-board .weekday-col')).toHaveCount(7);
+ await expect(host.locator('.cal-grid .cal-day')).toHaveCount(7);
  await expect(host.locator('.mobile-agenda')).toHaveCount(0);
  await page.setViewportSize({width:320,height:720});
  await expect(host.locator('.mobile-agenda .agenda-day')).toHaveCount(7);
- await expect(host.locator('.week-board')).toHaveCount(0);
+ await expect(host.locator('.cal-grid')).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
  const after=await page.evaluate(ids=>window.WorkBoardPaletteBridge.readSnapshot().schedules
   .filter(x=>ids.includes(x.id)).map(x=>({id:x.id,revision:x.revision})),fixture.ids);
@@ -4069,7 +4071,7 @@ test('Origin schedule marks the displayed week accurately when navigating forwar
   await expect(count).toHaveText('今週 0件');
   await root.getByRole('button',{name:'次の週'}).click();
   await expect(count).toHaveText('表示中の週 1件',{timeout:2000});
-  await expect(root.locator('.week-board .schedule-event')).toContainText('翌週の予定');
+  await expect(root.locator('.cal-grid .cal-day .cal-item')).toContainText('翌週の予定');
   await root.getByRole('button',{name:'前の週'}).click();
   await expect(count).toHaveText('今週 0件');
 
@@ -4129,7 +4131,7 @@ test('Origin keeps exact date focus in Today and Schedule after repaint',async({
  await expect(firstDayButton).not.toBeFocused();
 
  await root.locator('#desktopNav [data-route="calendar"]').click();
- const calendarChip=root.locator('#workspace .origin-weekday-focus[data-date="'+wantedDate+'"]');
+ const calendarChip=root.locator('#workspace .cal-date[data-date="'+wantedDate+'"]');
  await calendarChip.focus();
  await page.evaluate(async date=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();
@@ -4139,7 +4141,7 @@ test('Origin keeps exact date focus in Today and Schedule after repaint',async({
        assignee:s.currentUser,category:s.categories[0],relatedTaskId:'',location:'',memo:''}});
    if(!res?.ok)throw Error('Schedule fixture failed: '+JSON.stringify(res));
  },wantedDate);
- await expect(calendarChip).toContainText('1件');
+ await expect(calendarChip).toHaveAttribute('aria-label',/1件/);
  await expect(calendarChip).toBeFocused({timeout:2000});
 });
 

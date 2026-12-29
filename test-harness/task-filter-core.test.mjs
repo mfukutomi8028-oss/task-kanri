@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import '../search-text-core.js';
 import '../task-filter-core.js';
 
 const core = globalThis.WorkBoardTaskFilterCore;

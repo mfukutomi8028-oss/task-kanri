@@ -142,7 +142,7 @@
 <form class="condition-range" data-condition-range><label>開始日${dateControl('from', rangeDraft?.from ?? chosen?.from ?? '')}</label><label>終了日${dateControl('to', rangeDraft?.to ?? chosen?.to ?? '')}</label><button class="secondary-button">この期間で絞る</button></form>`;
       } else {
         const list = options(open), picked = new Set((chosen || []).map(value => open === 'assignee' && value === me() ? ME : value));
-        body = `<fieldset class="condition-options" data-field="${open}" aria-label="${field.label}">${list.map(({ value, label }, index) => `<label data-label="${esc(label.toLocaleLowerCase())}"><input type="checkbox" id="condition-${open}-${index}" data-condition-value="${esc(value)}" ${picked.has(value) ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
+        body = `<fieldset class="condition-options" data-field="${open}" aria-label="${field.label}">${list.map(({ value, label }, index) => `<label data-label="${esc(label)}"><input type="checkbox" id="condition-${open}-${index}" data-condition-value="${esc(value)}" ${picked.has(value) ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
         if (list.length > SEARCH_FROM) body = `<input type="search" id="conditionSearch" placeholder="${field.label}の候補を絞る" aria-label="${field.label}の候補を絞る" autocomplete="off">${body}`;
       }
       return `<section class="condition-panel" id="taskConditionPanel" aria-label="くわしい条件"><div class="condition-fields" role="group" aria-label="条件の種類" data-origin-scroll-key="condition-fields">${fields}</div>
@@ -184,8 +184,8 @@
     mount.addEventListener('input', event => {
       keepRange(event.target);
       if (event.target.id !== 'conditionSearch') return;
-      const words = event.target.value.trim().toLocaleLowerCase();
-      for (const label of mount.querySelectorAll('.condition-options [data-label]')) label.hidden = Boolean(words) && !label.dataset.label.includes(words);
+      const matches = root.WorkBoardSearchText.matcher(event.target.value);
+      for (const label of mount.querySelectorAll('.condition-options [data-label]')) label.hidden = !matches(label.dataset.label);
     });
     mount.addEventListener('scroll', event => { if (event.target.matches?.('.condition-options')) scroll = event.target.scrollTop; }, true);
     mount.addEventListener('keydown', event => {
@@ -204,7 +204,8 @@
       if (root.location.hash === hash) return;
       const url = `${root.location.pathname}${root.location.search}${hash}`;
       const push = steps && !core.same({ ...readUrl(), words: '' }, { ...value, words: '' });
-      root.history[push ? 'pushState' : 'replaceState'](root.history.state, '', url);
+      const state = root.history.state;
+      root.history[push ? 'pushState' : 'replaceState'](push && state?.board ? { ...state, board: { ...state.board, doubled: false } } : state, '', url);
     }
 
     return Object.freeze({

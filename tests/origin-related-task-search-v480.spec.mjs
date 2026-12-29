@@ -63,7 +63,7 @@ test('Origin related task search keeps selection, and unlink changes only the sc
   expect(saved).toBeTruthy();
   // A generic first match selects the hidden PC calendar button on phones.
   // Click the displayed mobile agenda record to test the user's actual path.
-  await expect(host.locator('.week-board')).toBeHidden();
+  await expect(host.locator('.cal-grid')).toBeHidden();
   // The current mobile agenda folds days other than the selected day.
   // Open the saved appointment's actual day before looking for its card.
   const savedDate=await page.evaluate(id=>{

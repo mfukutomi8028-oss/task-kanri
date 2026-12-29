@@ -38,15 +38,15 @@ async function seed(page,title){
  },title);
 }
 
-test('Origin desktop week focus restores the exact side-rail appointment after closing detail',async({page})=>{
+test('Origin desktop week grid restores the exact appointment after closing detail',async({page})=>{
  test.setTimeout(90000);
  const root=await launch(page,1366,'desktop');
- const {id}=await seed(page,'サイド欄からの詳細確認');
+ const {id}=await seed(page,'週の目盛りからの詳細確認');
  await root.locator('#desktopNav [data-route="calendar"]').click();
- const source=root.locator('.origin-week-focus-entry[data-id="'+id+'"]');
+ const source=root.locator('.cal-day .cal-item[data-id="'+id+'"]');
  await expect(source).toBeVisible();
  await source.click();
- await expect(root.locator('#sheet')).toContainText('サイド欄からの詳細確認');
+ await expect(root.locator('#sheet')).toContainText('週の目盛りからの詳細確認');
  await root.locator('#sheet .sheet-close').click();
  await expect(source).toBeFocused();
  expect(await root.locator('.origin-schedule-view [data-value="week"]').getAttribute('aria-pressed')).toBe('true');
@@ -102,7 +102,7 @@ test('Origin mobile editor changing a schedule week preserves context and offers
  await go.click();
  await expect(root.locator('#originDateJump')).toHaveValue(event.futureDate);
  await expect(root.locator('.origin-schedule-view [data-value="day"]')).toHaveAttribute('aria-pressed','true');
- await expect(root.locator('.origin-day-entry[data-id="'+event.id+'"]')).toBeVisible();
+ await expect(root.locator('.cal-day .cal-item[data-id="'+event.id+'"]')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
 });
 
@@ -128,7 +128,7 @@ test('Origin preserves schedule search conditions after a moved date until the u
  await expect(go).toContainText('条件を解除');
  await go.click();
  await expect(root.locator('#originDateJump')).toHaveValue(event.futureDate);
- await expect(root.locator('.origin-day-entry')).toContainText('変更後の予約');
+ await expect(root.locator('.cal-day .cal-item')).toContainText('変更後の予約');
  await root.locator('[data-action="calendar-view"][data-value="week"]').click();
  await toggle.click();
  await expect(root.locator('#originScheduleSearch')).toHaveValue('');
