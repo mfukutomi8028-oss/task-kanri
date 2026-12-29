@@ -59,6 +59,10 @@
     try { Object.keys(localStorage).filter(key => key.startsWith('work-board-draft:')).forEach(key => localStorage.removeItem(key)); }
     catch { /* 同上 */ }
   }
+  // アイコンの未読数と、まだ登録していない「共有」の内容（origin-app-entry.js）も残さない。
+  async function clearAppEntry() {
+    await Promise.allSettled([navigator.clearAppBadge?.(), root.caches?.delete('matomia-share')]);
+  }
   function withTimeout(promise) {
     let timer = 0;
     const limit = new Promise((_, reject) => {
@@ -205,6 +209,8 @@
 
   function showLogin(notice = '') {
     if (!isSitePage) clearCachedBoardData();
+    // 未読数だけを消す。「共有」の内容は、ログインした後に使うので残す。
+    void navigator.clearAppBadge?.().catch(() => {});
     const { email, password, nodes, persist } = accountFields('current-password');
     const form = el('form', { class: 'board-session-form', novalidate: true }, ...nodes,
       status(notice, Boolean(notice)),
@@ -511,6 +517,7 @@
     await connection.sdk.auth.signOut(connection.auth);
     clearCachedBoardData();
     clearDrafts();
+    await clearAppEntry();
     try { [USER_KEY, OWNER_KEY].forEach(key => localStorage.removeItem(key)); } catch { /* 同上 */ }
     location.reload();
   }

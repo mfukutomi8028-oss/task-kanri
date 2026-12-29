@@ -2358,8 +2358,10 @@ function originInboxData(){
  const sorter=(a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id);
  return {important:important.sort(sorter),activity:activity.sort(sorter),unread:Object.values(inbox).filter(x=>x&&!Number(x.readAt)).length,messageCount};
 }
+let originAppEntry=null;
 function originInboxUpdateBadge(){
  const count=Number(window.WorkBoardWorkflowV152?.unreadCount?.()||0)+originMessagingUnreadCount();
+ originAppEntry?.setBadge(count);
  const badge=$('#originInboxBadge'),trigger=$('#originInboxButton');
  if(badge){badge.hidden=count===0;badge.textContent=count>99?'99+':String(count)}
  if(trigger)trigger.setAttribute('aria-label',count?'受信箱を開く・未読'+count+'件':'受信箱を開く');
@@ -2638,6 +2640,9 @@ const originLinks=window.WorkBoardOriginLinks.create({notify,getSnapshot:()=>sna
  }
 });
 originLinks.openFromAddress();
+originAppEntry=window.WorkBoardOriginAppEntry.create({notify,getSnapshot:()=>snapshot,
+ newTask(seed){if(closePanel(false,false))panelShow('tasks',null,true,seed)},openToday:()=>handleRoute('today'),openSearch:()=>$('#originSearchInput').focus()
+});
 // 条件つきのURLで開いたときは、その条件のタスク画面から始める。
 let originTaskUrlShown=false;
 const originUrlFilter=originConditions.readUrl();
