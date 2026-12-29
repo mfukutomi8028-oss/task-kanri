@@ -78,7 +78,7 @@
   const planFields = (plan, trialEnd = null) => `<label>企業の名前<input name="name" maxlength="40" required value="${esc(plan.name || '')}"></label>
 ${presets.companyFields(plans, plan)}
 <div class="pair"><label>人数の上限<input name="seats" type="number" min="1" max="${LIMITS.seats}" step="1" required value="${esc(plan.seats ?? 10)}"><small>招待中の人も数えます。</small></label><label>部署数の上限<input name="departments" type="number" min="0" max="${LIMITS.departments}" step="1" required value="${esc(plan.departments ?? 5)}"><small>しまった部署は数えません。</small></label></div>
-<label>社外の人の上限<input name="guests" type="number" min="0" max="${LIMITS.guests}" step="1" required value="${esc(plan.guests ?? 0)}"><small>1つの部署か限定プロジェクトだけを使う、取引先などの人です。人数の上限とは別に数えます。</small></label>
+<label>社外の人の上限<input name="guests" type="number" min="0" max="${LIMITS.guests}" step="1" required value="${esc(plan.guests ?? 0)}"><small>1つの部署か限定プロジェクトだけを使う、取引先などの人です。使う人の数とは別に数えます。</small></label>
 ${presets.featureFields(plan.off)}
 <div class="pair"><label>契約の開始日（任意）<input name="start" type="date" value="${esc(plan.start || '')}"></label><label>契約の終了日（任意）<input name="until" type="date" value="${esc(plan.until || '')}"></label></div>
 <label class="check"><input type="checkbox" name="trial" value="1"${trialEnd ? ' checked' : ''}><span>お試しとして使ってもらう<small>終了日を過ぎると、読むことだけできるようになります。タスクや文書は残り、外して保存すると続きから使えます。</small></span></label>`;
