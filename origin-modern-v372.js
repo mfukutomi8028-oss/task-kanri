@@ -532,7 +532,7 @@ function syncSnapshot(){
    pinned:t.pinned,favorite:Boolean(t.favorite),recurrence:t.recurrence||'none',recurrenceRule:t.recurrenceRule||{},hasSeries:t.hasSeries,knowledgeId:t.knowledgeId||'',requester:t.requester||'',tags:t.tags||[],checklist:t.checklist||[],history:t.history||[]}));
  data.todos=snapshot.todos.map(t=>({id:t.id,title:t.text,due:'',done:t.completed,
    memo:t.memo||'',revision:t.revision,completedAt:Number(t.completedAt||0),updatedAt:Number(t.updatedAt||0)}));
- data.events=snapshot.schedules.map(t=>({id:t.id,title:t.title,date:key(new Date(t.startAt)),
+ data.events=snapshot.schedules.map(t=>({id:t.id,title:t.title,date:key(new Date(t.startAt)),endDate:window.WorkBoardCalendarLayout.period(t)?.last||key(new Date(t.startAt)),
    time:clock(t.startAt),end:clock(t.endAt),startAt:t.startAt,endAt:t.endAt,
    assignee:t.assignee||'',category:t.category||'',relatedTaskId:t.relatedTaskId||'',
    recurrenceSeriesId:t.recurrenceSeriesId||'',location:t.location||'',desc:t.memo||'',revision:t.revision}));
@@ -806,7 +806,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      // The same snapshot repaint still precedes every focus restoration.
      if(command.type.startsWith('schedule.')){
        const movedDate=String(command.values?.startAt||'').slice(0,10);
-       originScheduleMoveNotice=command.type==='schedule.update'
+       originScheduleMoveNotice=command.type==='schedule.update'&&!command.dragged
          &&previousScheduleDate&&/^\d{4}-\d{2}-\d{2}$/.test(movedDate)
          &&movedDate!==previousScheduleDate
          ?{id:command.id,date:movedDate,title:command.values.title}:null;
@@ -1178,6 +1178,7 @@ function render(){
  if(['project','start'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
  if(view==='project'||originTaskGanttOpen())originProjects.afterRender();
  if(view==='tools')originWorkTools.afterRender();
+ if(view==='calendar')originCalendar.afterRender();
  if(view==='notes'){
    // Desktop selection is in the header. Touch selection shares the heading.
    const heading=$('#workspace .page-heading');
@@ -1257,7 +1258,7 @@ function originTodayItem(t,index,grouped){
  return `<div class="focus-item"><div class="focus-order">${String(index+1).padStart(2,'0')}</div><div class="focus-main"><button type="button" class="focus-name" data-action="open" data-kind="tasks" data-id="${esc(t.id)}" title="${esc(t.title)}"><span>${esc(t.title)}</span></button><div class="focus-meta">${named?`<span class="origin-today-reason" data-tone="${reason.tone}">${reason.label}</span>`:''}<span>${esc(t.status)}</span><span>${esc(t.assignee||'担当未設定')}</span><span>${esc(t.category||'分類なし')}</span>${t.due?`<span class="origin-today-due ${t.due<base?'urgent':''}">${esc(humanDue(t.due))}${t.dueTime?' '+esc(t.dueTime):''}</span>`:''} </div></div><div class="focus-actions"><button type="button" class="row-action" data-action="task-done" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする">完了</button></div></div>`;
 }
 function renderToday(){
- const d=parseDay(selectedDay), start=monday(d);const weekdays=[0,1,2,3,4,5,6].map(i=>{const x=addDay(start,i),k=key(x),evt=data.events.filter(e=>e.date===k).length;
+ const d=parseDay(selectedDay), start=monday(d);const weekdays=[0,1,2,3,4,5,6].map(i=>{const x=addDay(start,i),k=key(x),evt=data.events.filter(e=>e.date<=k&&e.endDate>=k).length;
  return `<button type="button" class="day-chip ${k===selectedDay?'active':''} ${(i===5||i===6)?'weekend':''}" data-action="pick-day" data-date="${k}" aria-pressed="${k===selectedDay}"><span class="dow">${days[x.getDay()]}曜日</span><span class="number">${x.getDate()}</span><span class="dots">${evt?'<i class="tiny-dot"></i>'.repeat(Math.min(evt,3)):''}</span></button>`}).join('');
  const active=activeTasks();
  const priorityPool=active.filter(t=>(t.due&&t.due<=selectedDay)||t.status==='対応中').sort(taskSort);
@@ -1266,7 +1267,7 @@ function renderToday(){
  const pool=group?group.tasks:priorityPool,shown=pool.slice(0,5);
  const groupTabs=groups.length?`<div class="tab-pills origin-today-groups" role="group" aria-label="表示するタスク" data-origin-scroll-key="today-groups">${[{id:'',label:'優先'},...groups].map(item=>`<button type="button" data-action="today-group" data-value="${item.id}" aria-pressed="${(group?.id||'')===item.id}">${item.label}${item.tasks?` <small>${item.tasks.length}</small>`:''}</button>`).join('')}</div>`:'';
  const summaryCounts=Object.fromEntries([['active',{scope:'active'}],['late',{scope:'late'}],['waiting',{scope:'active',status:['確認待ち']}]].map(([id,filter])=>[id,originTasksMatching(filter).length]));
- const todayEvents=data.events.filter(e=>e.date===selectedDay).sort((a,b)=>a.time.localeCompare(b.time));
+ const todayEvents=data.events.filter(e=>e.date<=selectedDay&&e.endDate>=selectedDay).sort((a,b)=>a.time.localeCompare(b.time));
  const pendingTodos=data.todos.filter(t=>!t.done);
  const todos=pendingTodos.slice(0,4);
  const chosenToday=selectedDay===base;
@@ -1286,7 +1287,7 @@ function renderToday(){
   :pool.length>shown.length?`<button type="button" class="origin-today-more" data-route="tasks">残り${pool.length-shown.length}件をタスク一覧で確認 ${icon('right',13)}</button>`:''}
  </div></section>
  <div class="right-stack">${originTodayReminders()}<section class="surface"><div class="surface-section"><div class="section-head"><h2>${chosenToday?'今日':'選択日'}の予定 <span class="count">${todayEvents.length}</span></h2><button type="button" class="text-button" data-action="today-calendar-day" aria-label="${esc(dateLabel(selectedDay))}の予定を日の表示で開く">この日の予定を開く ${icon('right',13)}</button></div>
- ${todayEvents.length?`<div class="agenda-line">${todayEvents.map(e=>`<button class="agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><span class="agenda-time">${esc(e.time)}</span><span><span class="agenda-name">${esc(e.title)}</span><span class="agenda-location">${e.end?esc(e.end)+'まで':''}${e.location?' · '+esc(e.location):e.assignee?' · '+esc(e.assignee):''}</span></span></button>`).join('')}</div>`:empty('予定はありません','追加から今日の予定を登録できます。')}
+ ${todayEvents.length?`<div class="agenda-line">${todayEvents.map(e=>`<button class="agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><span class="agenda-time">${esc(originCalendar.dayTime(e,selectedDay))}</span><span><span class="agenda-name">${esc(e.title)}</span><span class="agenda-location">${esc([e.location||e.assignee].filter(Boolean).join(''))}</span></span></button>`).join('')}</div>`:empty('予定はありません','追加から今日の予定を登録できます。')}
  <button class="text-button" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',14)} 予定を追加</button></div></section>
  <section class="surface"><div class="surface-section"><div class="section-head"><h2>ToDo <span class="count">${pendingTodos.length}</span></h2><button class="text-button" data-route="todos">一覧へ ${icon('right',13)}</button></div>
  <form class="small-add origin-today-todo-add" data-form="quick-todo"><input name="title" placeholder="やることを入力してEnter" aria-label="ToDoの追加" required maxlength="${snapshot.todoTitleMaxLength}" autocomplete="off"/><button type="submit" aria-label="ToDoを登録">${icon('plus',16)}</button></form>${originListEntry.slot('todo')}
@@ -1809,11 +1810,15 @@ function originScheduleMeta(e){
  return items.length?'<span class="origin-event-meta">'+items.join('')+'</span>':'';
 }
 function renderCalendar(){
- const start=monday(parseDay(selectedDay)),end=addDay(start,6),query=scheduleQuery.trim(),matchesWords=window.WorkBoardSearchText.matcher(query);
+ const monthly=scheduleView==='month',monthWeeks=monthly?window.WorkBoardCalendarLayout.monthWeeks(selectedDay):[];
+ const start=monthly?parseDay(monthWeeks[0][0]):monday(parseDay(selectedDay)),end=addDay(start,monthly?monthWeeks.length*7-1:6),query=scheduleQuery.trim(),matchesWords=window.WorkBoardSearchText.matcher(query);
  const filterCount=Number(Boolean(query))+Number(scheduleAssignee!=='all')+
    (scheduleSearchScope==='all'?Number(scheduleCategory!=='all')+Number(Boolean(scheduleDateFrom))+Number(Boolean(scheduleDateTo)):0);
- const weekAll=data.events.filter(e=>e.date>=key(start)&&e.date<=key(end));
- const weekCountLabel=originDisplayedWeekLabel(start);
+ // 日をまたぐ予定は、かかっているすべての日に出す。月の表示では、前後の月の日も数に入れない。
+ const onDay=(event,day)=>event.date<=day&&event.endDate>=day;
+ const inRange=monthly?[selectedDay.slice(0,7)+'-01',window.WorkBoardCalendarLayout.addDays(window.WorkBoardCalendarLayout.shiftMonth(selectedDay.slice(0,7)+'-01',1),-1)]:[key(start),key(end)];
+ const weekAll=data.events.filter(e=>e.date<=inRange[1]&&e.endDate>=inRange[0]);
+ const periodName=monthly?'この月':'この週',weekCountLabel=monthly?(selectedDay.slice(0,7)===base.slice(0,7)?'今月':'表示中の月'):originDisplayedWeekLabel(start);
  // A cross-week query does not erase the visible calendar week.
  const matchesConditions=e=>(scheduleAssignee==='all'||e.assignee===scheduleAssignee)
    &&matchesWords(e.title,e.location,e.assignee,e.category,e.desc);
@@ -1847,9 +1852,11 @@ function renderCalendar(){
  scheduleGlobalResultIds=globalResults.map(event=>event.id);
  // Group the displayed week once instead of re-filtering all events for every day.
  const eventsByDay=new Map();
- for(const event of shown){
-   if(!eventsByDay.has(event.date))eventsByDay.set(event.date,[]);
-   eventsByDay.get(event.date).push(event);
+ for(const event of monthly?[]:shown){
+   for(let day=event.date<key(start)?key(start):event.date;day<=event.endDate&&day<=key(end);day=shift(day,1)){
+     if(!eventsByDay.has(day))eventsByDay.set(day,[]);
+     eventsByDay.get(day).push(event);
+   }
  }
  for(const events of eventsByDay.values())
    events.sort((a,b)=>a.time.localeCompare(b.time)||String(a.id).localeCompare(String(b.id)));
@@ -1857,13 +1864,8 @@ function renderCalendar(){
    const date=addDay(start,i),dateKey=key(date);
    return {date,dateKey,events:eventsByDay.get(dateKey)||[]};
  });
- scheduleWeekResultIds=daysInWeek.flatMap(day=>day.events.map(event=>event.id));
+ scheduleWeekResultIds=monthly?[...shown].sort((a,b)=>String(a.startAt).localeCompare(String(b.startAt))).map(event=>event.id):[...new Set(daysInWeek.flatMap(day=>day.events.map(event=>event.id)))];
  calendarRenderedMobile=window.innerWidth<=770;
- const wide=scheduleView==='week'&&!calendarRenderedMobile?daysInWeek.map(({date,dateKey,events})=>`
- <section data-date="${dateKey}" class="weekday-col ${dateKey===base?'current':''} ${dateKey===selectedDay?'origin-selected':''}">
-   <div class="weekday-head"><button type="button" class="origin-weekday-focus" data-action="schedule-week-day" data-date="${dateKey}" aria-pressed="${dateKey===selectedDay}" aria-label="${dateLabel(dateKey)}の予定を選択"><span>${days[date.getDay()]}曜日</span><strong>${date.getDate()}</strong><small>${events.length}件</small></button></div>
-   <div class="weekday-body">${events.slice(0,2).map(e=>`<button class="schedule-event ${e.time<'12:00'?'':'blue'}" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><div class="time">${esc(e.time)}–${esc(e.end)}</div><div class="title">${esc(e.title)}</div>${originScheduleMeta(e)}</button>`).join('')}${events.length>2?`<button type="button" class="origin-week-more" data-action="schedule-week-day" data-date="${dateKey}">残り${events.length-2}件を見る</button>`:''}<button class="weekday-add" data-action="new" data-kind="events" data-date="${dateKey}" aria-label="${dateLabel(dateKey)}に予定追加">＋</button></div>
- </section>`).join(''):'';
  const mobile=scheduleView==='week'&&calendarRenderedMobile?daysInWeek.map(({date,dateKey,events})=>{
     const selected=dateKey===selectedDay;
     const condensed=scheduleWeekDensity==='compact'&&!selected;
@@ -1874,28 +1876,30 @@ function renderCalendar(){
      <div class="agenda-day-head">
        <button type="button" class="origin-agenda-day-label" data-action="${dayAction}" data-date="${dateKey}" aria-label="${esc(dayActionLabel)}" ${condensed?'aria-expanded="false"':''}>
          <span class="origin-agenda-day-line"><strong>${date.getMonth()+1}/${date.getDate()}（${days[date.getDay()]}）${dateKey===base?' · 今日':''}</strong><span class="origin-agenda-day-count">${events.length}件</span></span>
-         ${condensed&&events.length?`<span class="origin-agenda-day-preview"><time>${esc(events[0].time)}</time> ${esc(events[0].title)}</span>`:''}
+         ${condensed&&events.length?`<span class="origin-agenda-day-preview"><time>${esc(originCalendar.dayTime(events[0],dateKey))}</time> ${esc(events[0].title)}</span>`:''}
        </button>
        <button type="button" data-action="new" data-kind="events" data-date="${dateKey}" aria-label="${esc(dateLabel(dateKey))}に予定を追加">＋ 予定</button>
      </div>
-     ${condensed?'':events.length?visible.map(e=>`<button class="agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><span class="agenda-time">${esc(e.time)}–${esc(e.end)}</span><span><span class="agenda-name">${esc(e.title)}</span>${e.location?`<span class="agenda-location">${esc(e.location)}</span>`:''}${originScheduleMeta(e)}</span></button>`).join(''):'<span class="quiet-small">予定なし</span>'}
+     ${condensed?'':events.length?visible.map(e=>`<button class="agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><span class="agenda-time">${esc(originCalendar.dayTime(e,dateKey))}</span><span><span class="agenda-name">${esc(e.title)}</span>${e.location?`<span class="agenda-location">${esc(e.location)}</span>`:''}${originScheduleMeta(e)}</span></button>`).join(''):'<span class="quiet-small">予定なし</span>'}
      ${!condensed&&events.length>ORIGIN_MOBILE_DAY_PREVIEW?`<button type="button" class="origin-agenda-more" data-action="schedule-day-expand" data-date="${dateKey}" aria-expanded="${expanded}" aria-label="${esc(dateLabel(dateKey))}の予定を${expanded?'折りたたむ':'すべて表示'}">${expanded?'折りたたむ':'残り'+(events.length-ORIGIN_MOBILE_DAY_PREVIEW)+'件を見る'} ${icon(expanded?'arrowUp':'chevron',14)}</button>`:''}
     </div>`;
  }).join(''):'';
  // Agenda scans scheduled days only; weekly view still shows all seven days.
  const agendaDays=scheduleView==='agenda'?daysInWeek.filter(({events})=>events.length>0):[];
  const agenda=scheduleView!=='agenda'?'':agendaDays.length
-  ?agendaDays.map(({dateKey,events})=>`<section class="origin-agenda-group"><strong>${dateLabel(dateKey)} · ${events.length}件</strong>${events.map(e=>`<button class="origin-agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><time>${esc(e.time)}–${esc(e.end)}</time><strong>${esc(e.title)}</strong><small>${esc(e.location||'')}</small>${originScheduleMeta(e)}</button>`).join('')}</section>`).join('')
+  ?agendaDays.map(({dateKey,events})=>`<section class="origin-agenda-group"><strong>${dateLabel(dateKey)} · ${events.length}件</strong>${events.map(e=>`<button class="origin-agenda-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><time>${esc(originCalendar.dayTime(e,dateKey))}</time><strong>${esc(e.title)}</strong><small>${esc(e.location||'')}</small>${originScheduleMeta(e)}</button>`).join('')}</section>`).join('')
   :`<div class="origin-schedule-empty">${empty('この週に該当する予定はありません',query||scheduleAssignee!=='all'?'検索や担当者の条件を変更してください。':'上の「予定を追加」から登録できます。')}</div>`;
+ // 月の表示では、前後の月にはみ出した日の予定も出す。
+ const shownEvents=monthly?data.events.filter(e=>e.date<=key(end)&&e.endDate>=key(start)&&(scheduleSearchScope==='all'||matchesConditions(e))):shown;
  const focused=scheduleView==='day'?eventsByDay.get(selectedDay)||[]:[];
- const dayView=scheduleView==='day'?`<div class="origin-day-focus"><div class="origin-day-heading"><div><h2>${dateLabel(selectedDay)} <span>${focused.length}件</span></h2></div><div class="origin-day-controls"><button type="button" data-action="day-prev" aria-label="前の日へ">${icon('left',17)}</button><button type="button" data-action="day-next" aria-label="次の日へ">${icon('right',17)}</button></div></div><div class="origin-day-items">${focused.length?focused.map(e=>`<button type="button" class="origin-day-entry" data-action="open" data-kind="events" data-id="${esc(e.id)}" title="${esc(e.title)}"><time>${esc(e.time)}–${esc(e.end)}</time><span><strong>${esc(e.title)}</strong>${e.location?`<small>${esc(e.location)}</small>`:''}${originScheduleMeta(e)}</span><span class="origin-day-open">${icon('right',17)}</span></button>`).join(''):empty(scheduleSearchScope==='week'&&(query||scheduleAssignee!=='all')&&weekAll.some(e=>e.date===selectedDay)?'条件に一致する予定はありません':'この日の予定はありません','ほかの日付を選ぶか、検索条件を変更して新しい予定を登録してください。')}</div><button class="text-button origin-day-add" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',15)} この日に予定を追加</button></div>`:'';
+ const dayView=scheduleView==='day'?`<div class="origin-day-focus"><div class="origin-day-heading"><div><h2>${dateLabel(selectedDay)} <span>${focused.length}件</span></h2></div><div class="origin-day-controls"><button type="button" data-action="day-prev" aria-label="前の日へ">${icon('left',17)}</button><button type="button" data-action="day-next" aria-label="次の日へ">${icon('right',17)}</button></div></div>${!focused.length&&scheduleSearchScope==='week'&&(query||scheduleAssignee!=='all')&&weekAll.some(e=>onDay(e,selectedDay))?'<p class="quiet-small">条件に一致する予定はありません</p>':''}${originCalendar.grid(shownEvents,[selectedDay])}<button class="text-button origin-day-add" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',15)} この日に予定を追加</button></div>`:'';
  const weekJump=scheduleView==='week'&&calendarRenderedMobile?`<div class="origin-week-jump" role="group" aria-label="週間の日付へ移動">${daysInWeek.map(({date,dateKey,events})=>
    `<button type="button" data-action="schedule-week-focus" data-date="${dateKey}" aria-pressed="${dateKey===selectedDay}" aria-label="${dateLabel(dateKey)}の予定${events.length}件へ移動" class="${dateKey===base?'origin-week-today':''}"><span>${days[date.getDay()]}曜日</span><strong>${date.getMonth()+1}/${date.getDate()}</strong><small>${events.length}件</small></button>`).join('')}</div>`:'';
  const weekFooter=scheduleView==='week'&&calendarRenderedMobile?`<div class="origin-mobile-week-actions" role="group" aria-label="週を移動"><button type="button" data-action="week-prev">${icon('left',16)} 前の週</button><button type="button" data-action="week-next">次の週 ${icon('right',16)}</button></div>`:'';
 
  const focusDay=daysInWeek.find(day=>day.dateKey===selectedDay)||daysInWeek[0];
  const focusEvents=focusDay.events;
- const dayRegisteredCount=weekAll.filter(e=>e.date===focusDay.dateKey).length;
+ const dayRegisteredCount=weekAll.filter(e=>onDay(e,focusDay.dateKey)).length;
  const weekFiltered=scheduleSearchScope==='week'&&(Boolean(query)||scheduleAssignee!=='all');
  // The current-week board must not claim a date is empty when only its filters hide matches.
  const scheduleDayEmpty=weekFiltered&&dayRegisteredCount
@@ -1912,7 +1916,7 @@ function renderCalendar(){
    ${focusEvents.length?`<div class="origin-schedule-day-next-row"><span>最初の予定</span>
      <button type="button" class="origin-schedule-day-next" data-action="open" data-kind="events"
        data-id="${esc(focusEvents[0].id)}" title="${esc(focusEvents[0].title)}">
-       <time>${esc(focusEvents[0].time)}</time><strong>${esc(focusEvents[0].title)}</strong>${icon('right',16)}</button>
+       <time>${esc(originCalendar.dayTime(focusEvents[0],focusDay.dateKey))}</time><strong>${esc(focusEvents[0].title)}</strong>${icon('right',16)}</button>
      </div>`:
      `<p class="origin-schedule-day-empty">${scheduleDayEmpty}</p>`}
    <div class="origin-schedule-day-actions">
@@ -1921,18 +1925,9 @@ function renderCalendar(){
      ${weekFiltered&&!focusEvents.length&&dayRegisteredCount>0?`<button type="button" data-action="schedule-filter-reset">条件を解除</button>`:''}
    </div>
  </section>`:'';
- const weekFocus=scheduleView==='week'&&!calendarRenderedMobile
-  ?'<aside class="origin-week-focus" aria-label="選択した日の予定">'
-   +'<div class="origin-week-focus-head"><div><small>選択日</small><h3 aria-level="2">'+esc(dateLabel(focusDay.dateKey))+'<span>'+(weekFiltered?'一致'+focusEvents.length+'件 / 登録'+dayRegisteredCount+'件':focusEvents.length+'件')+'</span></h3></div>'
-   +'<button type="button" data-action="calendar-day" data-date="'+focusDay.dateKey+'">日の表示へ</button></div>'
-   +(focusEvents.length?'<div class="origin-week-focus-list">'+focusEvents.map(e=>
-    '<button type="button" class="origin-week-focus-entry" data-action="open" data-kind="events" data-id="'+esc(e.id)+'" title="'+esc(e.title)+'">'
-    +'<time>'+esc(e.time)+'–'+esc(e.end)+'</time><span><strong>'+esc(e.title)+'</strong><small>'
-    +esc([e.location,e.assignee].filter(Boolean).join(' · '))+'</small></span></button>').join('')+'</div>'
-    :'<p class="origin-week-focus-empty">'+scheduleDayEmpty+'。'+(weekFiltered&&dayRegisteredCount?'検索・担当者の条件を変更してください。':'新しい予定を登録できます。')+'</p>')
-   +'<button type="button" class="origin-week-focus-new" data-action="new" data-kind="events" data-date="'+focusDay.dateKey+'">'
-   +icon('plus',15)+' この日に予定を追加</button></aside>':'';
- const calendarBody=scheduleView==='day'?dayView:scheduleView==='agenda'?agenda:`${weekJump}${mobileDayOverview}${calendarRenderedMobile?'<div class="mobile-agenda" data-density="'+scheduleWeekDensity+'">'+mobile+'</div>':'<div class="origin-week-layout"><div class="origin-week-board"><div class="week-board">'+wide+'</div></div>'+weekFocus+'</div>'}${weekFooter}`;
+ const calendarBody=scheduleView==='day'?dayView:scheduleView==='agenda'?agenda:monthly?originCalendar.month(shownEvents,selectedDay,calendarRenderedMobile)
+  :calendarRenderedMobile?`${weekJump}${mobileDayOverview}<div class="mobile-agenda" data-density="${scheduleWeekDensity}">${mobile}</div>${weekFooter}`
+  :originCalendar.grid(shownEvents,daysInWeek.map(day=>day.dateKey));
  const globalPanel=scheduleSearchScope==='all'? `<section class="origin-schedule-global-results" aria-label="全期間の予定検索結果">
    <div class="origin-schedule-global-head"><strong>全期間の検索結果</strong><small role="status">${invalidSchedulePeriod?'期間を確認してください':hasGlobalCriteria?globalResults.length+'件一致'+(globalResults.length>globalVisible.length?' · '+globalVisible.length+'件表示':''):'条件を指定して検索してください'}</small></div>
    ${hasGlobalCriteria&&!invalidSchedulePeriod?originCompletionFilter('schedule-completion',scheduleCompletion,scheduleCompletionCounts,scheduleCompletionLabels):''}
@@ -1940,7 +1935,7 @@ function renderCalendar(){
      !hasGlobalCriteria?'<p class="origin-schedule-global-empty">検索語・担当者・分類・期間のいずれかを指定すると、全期間から探せます。</p>':
      globalResults.length?`<div class="origin-schedule-global-list">${globalVisible.map(e=>`
        <article class="origin-schedule-global-item" data-id="${esc(e.id)}">
-        <div class="origin-schedule-global-when"><time datetime="${esc(e.startAt||e.date)}"><strong>${esc(e.date.slice(5).replace('-','/'))}<span>（${esc(days[parseDay(e.date).getDay()])}）</span></strong><small>${esc(e.date.slice(0,4))}年 · ${esc(e.time)}–${esc(e.end)}</small></time></div>
+        <div class="origin-schedule-global-when"><time datetime="${esc(e.startAt||e.date)}"><strong>${esc(e.date.slice(5).replace('-','/'))}<span>（${esc(days[parseDay(e.date).getDay()])}）</span></strong><small>${esc(e.date.slice(0,4))}年 · ${esc(originCalendar.timeText(e))}</small></time></div>
         <div class="origin-schedule-global-info"><strong>${esc(e.title)}</strong>${e.location?'<small>'+esc(e.location)+'</small>':''}${originScheduleMeta(e)}</div>
         <div class="origin-schedule-global-actions"><button type="button" data-action="schedule-global-week" data-id="${esc(e.id)}" aria-label="${esc(e.title)}の週へ移動">該当週へ</button><button type="button" data-action="open" data-kind="events" data-id="${esc(e.id)}" aria-label="${esc(e.title)}の詳細を開く">詳細</button></div>
        </article>`).join('')}</div>${globalResults.length>globalVisible.length?`<button type="button" class="origin-schedule-global-more" data-action="schedule-global-more">さらに${Math.min(30,globalResults.length-globalVisible.length)}件表示</button>`:''}`:
@@ -1974,16 +1969,16 @@ function renderCalendar(){
      <button type="button" data-action="schedule-move-dismiss">閉じる</button>
    </div>
  </section>`:'';
- return `${head('予定','週全体と選択日の予定を、用途に合わせて切り替えられます。',`<span>${weekCountLabel} ${weekAll.length}件</span><button type="button" class="secondary-button" data-action="calendar-export">${icon('calendar',16)} 予定表へ書き出す</button><button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="events">${icon('plus',16)} 予定を追加</button>`)}
- <div class="work-toolbar origin-schedule-toolbar"><div class="calendar-tools"><button data-action="week-prev" aria-label="前の週">${icon('left')}</button><span class="period">${rangeLabel(selectedDay)}</span><button data-action="week-next" aria-label="次の週">${icon('right')}</button></div><div class="origin-calendar-controls">
+ return `${head('予定','日・週・月・一覧を、用途に合わせて切り替えられます。',`<span>${weekCountLabel} ${weekAll.length}件</span><button type="button" class="secondary-button" data-action="calendar-export">${icon('calendar',16)} 予定表へ書き出す</button><button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="events">${icon('plus',16)} 予定を追加</button>`)}
+ <div class="work-toolbar origin-schedule-toolbar"><div class="calendar-tools"><button data-action="week-prev" aria-label="前の${monthly?'月':'週'}">${icon('left')}</button><span class="period">${monthly?Number(selectedDay.slice(0,4))+'年'+Number(selectedDay.slice(5,7))+'月':rangeLabel(selectedDay)}</span><button data-action="week-next" aria-label="次の${monthly?'月':'週'}">${icon('right')}</button></div><div class="origin-calendar-controls">
   <input type="date" id="originDateJump" aria-label="表示する日付を選ぶ" value="${selectedDay}"/>
-  <div class="origin-schedule-view" role="group" aria-label="予定の表示形式">${[['week','週'],['agenda','一覧'],['day','日']].map(([mode,label])=>`<button type="button" data-action="calendar-view" data-value="${mode}" class="${scheduleView===mode?'active':''}" aria-pressed="${scheduleView===mode}">${label}</button>`).join('')}</div>
+  <div class="origin-schedule-view" role="group" aria-label="予定の表示形式">${[['day','日'],['week','週'],['month','月'],['agenda','一覧']].map(([mode,label])=>`<button type="button" data-action="calendar-view" data-value="${mode}" class="${scheduleView===mode?'active':''}" aria-pressed="${scheduleView===mode}">${label}</button>`).join('')}</div>
   <button type="button" class="origin-schedule-filter-toggle" data-action="schedule-filter-toggle" aria-controls="originScheduleFilterPanel" aria-expanded="${scheduleFiltersOpen}" aria-label="予定の検索と絞り込みを${scheduleFiltersOpen?'閉じる':'開く'}">${icon('search',16)} 検索・絞り込み ${filterCount?'<span class="origin-schedule-filter-count">'+filterCount+'件</span>':''}</button>
   <span class="origin-schedule-filter-summary" role="status" aria-live="polite">${scheduleSearchScope==='all'?'全期間 '+globalResults.length+'件':'表示 '+shown.length+' / '+weekAll.length+'件'}</span>
   <div id="originScheduleFilterPanel" class="origin-schedule-filter-panel" data-open="${scheduleFiltersOpen}" role="group" aria-label="予定の検索条件">
-   <input type="search" id="originScheduleSearch" class="origin-calendar-search" value="${esc(scheduleQuery)}" placeholder="${scheduleSearchScope==='all'?'全期間の予定を検索':'この週の予定を検索'}" aria-label="予定を検索"/>
+   <input type="search" id="originScheduleSearch" class="origin-calendar-search" value="${esc(scheduleQuery)}" placeholder="${scheduleSearchScope==='all'?'全期間の予定を検索':periodName+'の予定を検索'}" aria-label="予定を検索"/>
     <div class="origin-schedule-scope" role="group" aria-label="予定の検索範囲">
-      <button type="button" data-action="schedule-search-scope" data-value="week" aria-pressed="${scheduleSearchScope==='week'}">この週</button>
+      <button type="button" data-action="schedule-search-scope" data-value="week" aria-pressed="${scheduleSearchScope==='week'}">${periodName}</button>
       <button type="button" data-action="schedule-search-scope" data-value="all" aria-pressed="${scheduleSearchScope==='all'}">全期間</button>
     </div>
    ${scheduleSearchScope==='all'?`<button type="button" class="origin-schedule-advanced-trigger" data-action="schedule-advanced-toggle" aria-expanded="${scheduleAdvancedOpen}" aria-controls="originScheduleAdvanced">詳細条件 ${scheduleCategory!=='all'||scheduleDateFrom||scheduleDateTo||scheduleSearchSort!=='upcoming'?'・指定中':''} ${icon('chevron',14)}</button><div id="originScheduleAdvanced" class="origin-schedule-advanced" role="group" aria-label="全期間の詳細条件" ${scheduleAdvancedOpen?'':'hidden'}>
@@ -1992,13 +1987,13 @@ function renderCalendar(){
     <label>終了日<input type="date" id="originScheduleTo" aria-label="検索期間の終了日" value="${esc(scheduleDateTo)}"/></label>
     <label>並び順<select id="originScheduleSort" aria-label="全期間の検索結果の並び順">${[['upcoming','近日優先'],['newest','新しい順'],['oldest','古い順']].map(([v,l])=>`<option value="${v}" ${scheduleSearchSort===v?'selected':''}>${l}</option>`).join('')}</select></label>
    </div>`:''}
-   <button type="button" class="origin-jump-result" data-action="jump-result" data-kind="events" aria-label="${scheduleSearchScope==='all'?'全期間の検索結果':'この週の予定'}の先頭へ移動" ${jumpCandidates.length?'':'disabled'}>${icon('arrow',16)} <span>結果へ</span></button>
+   <button type="button" class="origin-jump-result" data-action="jump-result" data-kind="events" aria-label="${scheduleSearchScope==='all'?'全期間の検索結果':periodName+'の予定'}の先頭へ移動" ${jumpCandidates.length?'':'disabled'}>${icon('arrow',16)} <span>結果へ</span></button>
    <select class="select-small" id="originScheduleAssignee" aria-label="予定担当者で絞り込む"><option value="all">担当者：全員</option>${[...new Set(data.events.map(e=>e.assignee).filter(Boolean))].map(a=>`<option value="${esc(a)}" ${scheduleAssignee===a?'selected':''}>${esc(a)}</option>`).join('')}</select>
   </div>
   ${filterCount?'<button type="button" class="origin-schedule-filter-reset" data-action="schedule-filter-reset" aria-label="予定の検索語・担当者・分類・期間などの条件を解除">条件を解除</button>':''}
 
  </div><div class="spacer"></div><button class="secondary-button" data-action="pick-today">今日に戻る</button></div>
- ${activeCriteria}${movedNotice}<section class="surface">${calendarBody}<div class="calendar-footer"><span>予定を押すと詳細を確認できます</span><span>表示 ${shown.length}件 ／ この週 ${weekAll.length}件</span></div></section>${globalPanel}`;
+ ${activeCriteria}${movedNotice}${scheduleView==='agenda'||calendarRenderedMobile&&scheduleView==='week'?'':originCalendar.options()}<section class="surface">${calendarBody}<div class="calendar-footer"><span>${scheduleView==='agenda'||calendarRenderedMobile?'予定を押すと詳細を確認できます':'予定を押すと詳細、つまんで動かすと日時を変えられます。空いた所を押すと登録できます'}</span><span>表示 ${shown.length}件 ／ ${periodName} ${weekAll.length}件</span></div></section>${globalPanel}`;
 }
 const MEMO_RENDER_BATCH=24;
 const memoColors=[['ivory','白'],['lemon','レモン'],['peach','ピーチ'],['mint','ミント'],['sky','スカイ'],['lavender','ラベンダー']];function memoColor(v){return memoColors.some(x=>x[0]===v)?v:'ivory'}
@@ -2154,15 +2149,16 @@ function originScheduleEditor(v,id){
  return `<div class="origin-schedule-intro"><strong>${v.originTaskDraft?'タスクから関連予定を作成':'予定を登録・編集'}</strong><p>${v.originTaskDraft?'タスク名と関連付けを引き継ぎました。日時は仮入力です。確認してから登録してください。':'日時と担当者を選び、この画面でそのまま保存できます。'}</p></div>
  <div class="form-grid">
  <label class="form-field full">予定名<input name="title" value="${esc(v.title||'')}" maxlength="80" required placeholder="例：部署ミーティング"/></label>
- <label class="form-field">開始日時${originDateControl('startAt',start,'datetime',true)}</label>
- <label class="form-field">終了日時${originDateControl('endAt',end,'datetime',true)}</label>
- <div class="form-field full origin-schedule-duration" role="group" aria-label="所要時間"><span>所要時間</span><button type="button" data-action="schedule-duration" data-minutes="30">30分</button><button type="button" data-action="schedule-duration" data-minutes="60">1時間</button><button type="button" data-action="schedule-duration" data-minutes="120">2時間</button></div>
+ ${originCalendar.editorMarkup(start,end)}
+ <label class="form-field" data-schedule-times>開始日時${originDateControl('startAt',start,'datetime',true)}</label>
+ <label class="form-field" data-schedule-times>終了日時${originDateControl('endAt',end,'datetime',true)}</label>
+ <div class="form-field full origin-schedule-duration" data-schedule-times role="group" aria-label="所要時間"><span>所要時間</span><button type="button" data-action="schedule-duration" data-minutes="30">30分</button><button type="button" data-action="schedule-duration" data-minutes="60">1時間</button><button type="button" data-action="schedule-duration" data-minutes="120">2時間</button></div>
  <label class="form-field">担当者<select name="assignee" required>${options(snapshot.assignees,assignee)}</select></label>
  <label class="form-field">分類<select name="category" required>${options(snapshot.categories,category)}</select></label>
  <div class="form-field full origin-related-picker" role="group" aria-label="関連するタスク"><span>関連するタスク（任意）</span>${originTaskPickField('relatedTaskId',v.relatedTaskId||'','related-task-pick','related-task-clear')}<span id="originRelatedTaskHint" class="origin-related-picker-hint" role="status" aria-live="polite"></span></div>
  <label class="form-field full">場所・方法<input name="location" maxlength="60" value="${esc(v.location||'')}" placeholder="会議室・オンラインなど"/></label>
  <label class="form-field full">メモ<textarea name="memo" maxlength="1000" placeholder="議題や補足">${esc(v.desc||'')}</textarea></label>
- </div><p id="originScheduleError" class="origin-schedule-error" role="alert" hidden></p>
+ </div><div id="originScheduleClash" class="origin-schedule-clash" role="status" hidden></div><p id="originScheduleError" class="origin-schedule-error" role="alert" hidden></p>
  ${v.recurrenceSeriesId?'<p class="origin-schedule-note">繰り返し予定のこの1件のみ編集し、系列の設定は維持します。</p>':''}
  ${!id?originScheduleBatchFields(v):''}
 `;
@@ -2648,7 +2644,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+`
 small{font-size:max(11px,.85em)}
 .section-head h2{white-space:nowrap}
 .searchbox input{min-height:28px}
@@ -2907,6 +2903,18 @@ async function submitOriginComment(form){
   originComments.focus();
  }
 }
+// 祝日の名前は、読み込めてから出す。読み込めなくても予定は使える。
+let originHolidayName=()=>'';
+void import('./japanese-holidays.js').then(module=>{originHolidayName=module.getJapaneseHolidayName;if(view==='calendar'&&!panelOpen)render();}).catch(error=>console.warn('祝日を読み込めませんでした',error));
+const originCalendar=window.WorkBoardOriginCalendar.create({
+ mount,esc,icon,notify,getSnapshot:()=>snapshot,today:()=>base,holidayOf:day=>originHolidayName(parseDay(day)),colorOf:name=>originCategoryStyle.color(name),
+ render:()=>render(),dateControl:originDateControl,attachDates:attachOriginDateControls,
+ // 予定の担当者と検索語の絞り込みを、期限の表示にも使う。
+ getTasks(){const words=window.WorkBoardSearchText.matcher(scheduleQuery.trim());return data.tasks.filter(task=>!task.completed&&task.due&&(scheduleAssignee==='all'||task.assignee===scheduleAssignee)&&words(task.title));},
+ save:(item,startAt,endAt,label)=>send({type:'schedule.update',id:item.id,revision:Number(item.revision),ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser,dragged:true,clashShown:true,
+  values:{title:item.title,startAt,endAt,assignee:item.assignee,category:item.category,relatedTaskId:item.relatedTaskId||'',location:item.location||'',memo:item.memo||''}},label),
+ createAt(startAt,endAt,assignee){if(closePanel(false,false))panelShow('events',null,true,{date:startAt.slice(0,10),startAt,endAt,...(assignee?{assignee}:{})});}
+});
 const originQuickEdit=window.WorkBoardOriginQuickEdit.create({
  mount,esc,icon,notify,getSnapshot:()=>snapshot,getStart:id=>findItem('tasks',id)?.startDate||'',today:()=>base,
  dateControl:originDateControl,attachDates:attachOriginDateControls,statusesOf:originStatusChoices,setStatus:setOriginTaskStatus,
@@ -3078,7 +3086,7 @@ function captureDetailSequence(kind,id,trigger){
    detailSequence={kind,view,ids};
    return;
  }
- if(kind==='events'&&view==='calendar'&&scheduleView==='week'&&trigger?.closest('.mobile-agenda,.week-board')){
+ if(kind==='events'&&view==='calendar'&&['week','month'].includes(scheduleView)&&trigger?.closest('.mobile-agenda,.cal-grid,.cal-month,.cal-selected')){
    const ids=scheduleWeekResultIds.filter(candidate=>findItem(kind,candidate));
    if(id&&!ids.includes(id))ids.push(id);
    detailSequence={kind,view,ids};
@@ -3125,7 +3133,7 @@ function originReturnCard(kind,id){
   :kind==='memos'?'.memo-grid .memo-card[data-action="open"][data-kind="memos"]'
   :kind==='todos'?'.origin-todo-main .todo-text[data-action="open"][data-kind="todos"]'
   :kind==='events'?
-    '.mobile-agenda .agenda-entry[data-action="open"][data-kind="events"],.week-board .schedule-event[data-action="open"][data-kind="events"],.origin-day-entry[data-action="open"][data-kind="events"],.origin-agenda-entry[data-action="open"][data-kind="events"]':'';
+    '.mobile-agenda .agenda-entry[data-action="open"][data-kind="events"],.cal-item[data-action="open"][data-kind="events"],.origin-agenda-entry[data-action="open"][data-kind="events"]':'';
  if(!selector)return null;
  return Array.from($('#workspace').querySelectorAll(selector))
   .find(button=>button.dataset.id===id&&button.getClientRects().length)||null;
@@ -3140,8 +3148,7 @@ function originReturnRow(kind,card){
 function captureOriginReturnAnchor(kind,id,trigger){
  if(!((view==='tasks'&&kind==='tasks')||(view==='notes'&&kind==='memos')
    ||(view==='todos'&&kind==='todos')||(view==='calendar'&&kind==='events')))return null;
- const surface=kind==='events'&&trigger?.closest('.origin-schedule-day-overview')?'day-overview'
-   :kind==='events'&&trigger?.closest('.origin-week-focus')?'week-focus':'';
+ const surface=kind==='events'&&trigger?.closest('.origin-schedule-day-overview')?'day-overview':'';
  // Preserve the actual clicked source rather than another card for the same event.
  const card=surface?trigger:originReturnCard(kind,id);
  if(!card||!trigger)return null;
@@ -3293,9 +3300,7 @@ function restorePanelReturnPosition(kind,id){
    const moved=kind==='events'&&originScheduleMoveNotice?.id===id
      ?$('#workspace .origin-schedule-move-notice [data-action="schedule-move-open"]'):null;
    const original=anchor.surface==='day-overview'
-     ?$('#workspace .origin-schedule-day-overview .origin-schedule-day-next[data-id="'+id+'"]')
-     :anchor.surface==='week-focus'
-       ?$('#workspace .origin-week-focus-entry[data-id="'+id+'"]'):null;
+     ?$('#workspace .origin-schedule-day-overview .origin-schedule-day-next[data-id="'+id+'"]'):null;
    const visible=button=>button&&button.getClientRects().length?button:null;
    const target=revealOriginReturnCard(kind,id)||revealOriginAdjacentReturnCard(kind,id);
    const resolved=visible(moved)||visible(original)||target;
@@ -3526,6 +3531,7 @@ function panelShow(kind,id,edit=false,seed={}){
    if(editor)originMemoEditors.set(form,editor);
  }
  if(kind==='tasks')attachOriginDescription($('#editForm'),v.desc,v.descFormat);
+ if(kind==='events')originCalendar.syncEditor($('#editForm'));
  if(kind==='events')$('#editForm').dataset.startAt=$('#editForm').elements.namedItem('startAt').value;
  attachOriginDateControls($('#editForm'));
  initialFormSnapshot=formSnapshot($('#editForm'));
@@ -3544,11 +3550,12 @@ function panelShow(kind,id,edit=false,seed={}){
     ?'期限 '+humanDue(linked.dueDate)+(linked.dueTime?' '+linked.dueTime:'')
     :'期限なし';
   const linkedLate=Boolean(linked?.dueDate&&linked.dueDate<base&&linked.status!=='完了');
+  const span=window.WorkBoardCalendarLayout.period(t);
   const formatAt=value=>value?new Date(value).toLocaleString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'未設定';
   const sameDay=Boolean(t.startAt&&t.endAt&&String(t.startAt).slice(0,10)===String(t.endAt).slice(0,10));
   const endText=sameDay?new Date(t.endAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'}):formatAt(t.endAt);
   body=`<dl class="detail-list origin-schedule-facts origin-detail-summary" aria-label="予定の要点">
-  <div class="origin-event-times origin-detail-main-fact"><dt>日時</dt><dd><time>${esc(formatAt(t.startAt))}</time><span aria-hidden="true"> → </span><time>${esc(endText)}</time></dd></div>
+  <div class="origin-event-times origin-detail-main-fact"><dt>日時</dt><dd>${span?.allDay?`<time>${esc([...new Set([span.first,span.last])].map(day=>day.replaceAll('-','/')).join('〜'))} 終日</time>`:`<time>${esc(formatAt(t.startAt))}</time><span aria-hidden="true"> → </span><time>${esc(endText)}</time>`}</dd></div>
   <div><dt>担当者</dt><dd>${esc(t.assignee||'未設定')}</dd></div>
   <div><dt>分類</dt><dd>${esc(t.category||'未設定')}</dd></div>
   <div><dt>場所・方法</dt><dd>${esc(t.location||'指定なし')}</dd></div>
@@ -4185,7 +4192,7 @@ function originSearchMatches(query){
      if(kind==='tasks')details=[item.number?'#'+item.number:'',item.status,item.due?humanDue(item.due):''].filter(Boolean).join(' · ');
      if(kind==='todos')details=item.done?'完了':'未完了';
      const finished=originIsFinished(kind,item);
-     if(kind==='events')details=[item.date,item.time,finished?'終了':''].filter(Boolean).join(' ');
+     if(kind==='events')details=[item.date,originCalendar.dayTime(item,item.date),finished?'終了':''].filter(Boolean).join(' ');
      if(kind==='memos')details=item.category||'';
      const snippet=score>2?originSearchSnippet(item.desc||item.body||item.memo,tokens)||originSearchSnippet((item.tags||[]).map(tag=>'#'+tag).join(' '),tokens):'';
      found.push({kind,id:item.id,label,title,details,snippet,score,order,finished});
@@ -4448,7 +4455,7 @@ async function saveForm(f){
      return send({...command,type:'schedule.batch'},'複数日の予定を登録しました',{close:true,returnToTask:Boolean(originTaskScheduleSource)});
    }
    return send({type:id?'schedule.update':'schedule.create',id,revision,
-     ownerRoom:f.dataset.ownerRoom,ownerUser:f.dataset.ownerUser,values},
+     ownerRoom:f.dataset.ownerRoom,ownerUser:f.dataset.ownerUser,values,clashShown:originCalendar.clashShown(f)},
      id?'予定を更新しました':'予定を登録しました',{close:true,returnToTask:Boolean(originTaskScheduleSource)});
  }
  const existing=id ? (kind==='tasks'?snapshot.tasks.find(t=>t.id===id):
@@ -4964,15 +4971,8 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
   else $('#workspace .origin-week-jump [data-action="schedule-week-focus"][aria-pressed="true"]')?.focus({preventScroll:true});
   return;
  }
- if(a==='schedule-week-day'){
-  const date=el.dataset.date||'';
-  if(view!=='calendar'||scheduleView!=='week'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date))return;
-  selectedDay=date;render();
-  $('#workspace .origin-weekday-focus[data-date="'+date+'"]')?.focus({preventScroll:true});
-  return;
- }
  if(a==='calendar-export')return originCalendarExport.open();
- if(a==='calendar-view'){scheduleView=['week','agenda','day'].includes(value)?value:'week';return render()}
+ if(a==='calendar-view'){scheduleView=['week','agenda','day','month'].includes(value)?value:'week';originCalendar.resetScroll();return render()}
  if(a==='calendar-day'){if(/^\d{4}-\d{2}-\d{2}$/.test(el.dataset.date||'')){selectedDay=el.dataset.date;scheduleView='day';return render()}}
  if(a==='schedule-day-expand'){
    const date=el.dataset.date||'';
@@ -5060,7 +5060,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    selectedDay=changed.date;scheduleView='day';scheduleSearchScope='week';
    scheduleQuery='';scheduleAssignee='all';scheduleFiltersOpen=false;scheduleSearchLimit=30;
    originScheduleMoveNotice=null;render();
-   const target=Array.from($('#workspace').querySelectorAll('.origin-day-entry[data-id]'))
+   const target=Array.from($('#workspace').querySelectorAll('.cal-grid .cal-item[data-id]'))
      .find(button=>button.dataset.id===changed.id);
    (target||$('#originDateJump'))?.focus({preventScroll:true});
    target?.scrollIntoView({block:'center',behavior:'instant'});
@@ -5076,7 +5076,7 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
  if(a==='pick-today'){selectedDay=base;return render()}
  if(a==='week-prev'||a==='week-next'){
   const fromBottom=Boolean(el.closest('.origin-mobile-week-actions'));
-  selectedDay=shift(selectedDay,a==='week-prev'?-7:7);render();
+  selectedDay=scheduleView==='month'?window.WorkBoardCalendarLayout.shiftMonth(selectedDay,a==='week-prev'?-1:1):shift(selectedDay,a==='week-prev'?-7:7);render();
   if(fromBottom){
    $('#workspace .origin-week-jump')?.scrollIntoView({block:'start',behavior:'instant'});
    $('#workspace .origin-week-jump button[aria-pressed="true"]')?.focus({preventScroll:true});

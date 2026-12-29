@@ -309,6 +309,8 @@
         "origin-quick-entry.js",
         "origin-list-entry.js",
         "origin-comment-phrases.js",
+        "calendar-layout-core.js",
+        "origin-calendar.js",
         "origin-trash.js",
         "origin-audit-log.js",
         "origin-role-view.js",

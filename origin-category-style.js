@@ -78,7 +78,7 @@
       box.hidden = Boolean(form.elements.desc.value.trim()) || !styleOf(name).template;
       box.innerHTML = box.hidden ? '' : `<button type="button" class="secondary-button" data-action="category-starter">「${esc(name)}」のテンプレートを入れる</button>`;
     }
-    return Object.freeze({ dot, settings, save, insert, offer, slot: '<div class="category-starter" data-category-starter hidden></div>' });
+    return Object.freeze({ dot, color: name => styleOf(name).color || '', settings, save, insert, offer, slot: '<div class="category-starter" data-category-starter hidden></div>' });
   }
 
   root.WorkBoardOriginCategoryStyle = Object.freeze({ css, create });
