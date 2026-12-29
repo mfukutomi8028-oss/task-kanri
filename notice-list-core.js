@@ -52,7 +52,7 @@
         .sort((a, b) => String(a.dueTime || '99').localeCompare(String(b.dueTime || '99')));
       if (!due.length) return [];
       const names = due.slice(0, 3).map(task => `${task.dueTime ? `${task.dueTime} ` : ''}${task.title}`).join('、');
-      return [{ key: `due:${slot}:${today}`, kind: 'due', notice: 'due', id: slot === 'morning' ? 'today' : 'tomorrow', title: `${word}が期限のタスクが${due.length}件あります`, note: `${names}${due.length > 3 ? `、ほか${due.length - 3}件` : ''}`, at: start, until: midnight }];
+      return [{ key: `due:${slot}:${today}`, kind: 'due', notice: 'due', id: day, title: `${word}が期限のタスクが${due.length}件あります`, note: `${names}${due.length > 3 ? `、ほか${due.length - 3}件` : ''}`, at: start, until: midnight }];
     });
   }
   // 次に内容が変わりうる時刻。

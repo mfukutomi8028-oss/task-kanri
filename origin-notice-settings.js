@@ -91,7 +91,7 @@ ${store.KINDS.map(kind => `<tr><th scope="row">${kind.label}${kind.note ? `<smal
 <section class="notice-push" aria-labelledby="noticePushTitle" hidden></section>
 <fieldset class="notice-quiet"><legend>タスクの期限を知らせる時刻</legend>
 <div class="notice-times is-due"><label>前の日の<input type="time" name="evening" value="${due.evening}" required/></label><label>当日の<input type="time" name="morning" value="${due.morning}" required/></label></div>
-<p>ボードを開いているときに届きます。</p></fieldset>
+<p>閉じているときは、「ボードを閉じていても受け取る」を入れた端末に届きます。</p></fieldset>
 <fieldset class="notice-quiet"><legend>音と通知を止める時間</legend>
 <label><input type="checkbox" name="quiet" ${quiet.on ? 'checked' : ''}/>毎日、決めた時間は止める</label>
 <div class="notice-times"><input type="time" name="from" aria-label="止め始める時刻" value="${quiet.from}" required/><span>から</span><input type="time" name="to" aria-label="終わる時刻" value="${quiet.to}" required/><span>まで</span></div>

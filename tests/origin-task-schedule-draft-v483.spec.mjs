@@ -13,7 +13,7 @@ test('Origin creates a linked schedule from a task and restores inspector after 
  });
  await page.goto('/?room=origin-task-schedule-draft-v483-room',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const host=page.locator('#modernOriginRoot'),sheet=host.locator('#sheet');
  const created=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();

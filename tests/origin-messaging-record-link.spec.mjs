@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {holdOrigin} from './helpers/hold-origin.mjs';
 // Product-screen flows for record links. Synthetic data only. The fake backend
 // mirrors the reviewed server and Rules outcomes (checked separately with the
 // real Firebase SDK in the emulator): browsers cannot write links; the server
@@ -13,8 +14,10 @@ const TITLE='Synthetic task from a message';
 
 // recordLinks: the deferred link feature is exercised only when explicitly enabled;
 // the first release keeps it off (config.js recordLinksEnabled:false).
+const held=new WeakMap();
 async function boot(page,{user='Synthetic Startup',reload=false,width=1366,height=900,recordLinks=true}={}){
   await page.setViewportSize({width,height});
+  // install() puts the synthetic backend in place before Origin captures the bridge.
   if(!reload){
     await page.route('**/*',route=>new URL(route.request().url()).origin===ORIGIN?route.continue():route.abort('blockedbyclient'));
     await page.addInitScript(({room,user,endpoint,recordLinks})=>{
@@ -23,18 +26,14 @@ async function boot(page,{user='Synthetic Startup',reload=false,width=1366,heigh
       localStorage.setItem('system-task-users:'+room,JSON.stringify([user]));
       localStorage.setItem('systemTaskUser',user);
       localStorage.setItem('systemTaskRoomId',room);
-      // Every tab starts in the default display, so the synthetic backend is
-      // installed before Origin captures the board bridge.
-      localStorage.setItem('workBoardFallbackDisplay','classic');
     },{room,user,endpoint,recordLinks});
+    held.set(page,await holdOrigin(page));
     await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
   }else{
-    // Start the reload in the default display so the synthetic backend is
-    // installed before Origin captures the board bridge (normal launch order).
-    await page.evaluate(()=>localStorage.setItem('workBoardFallbackDisplay','classic'));
+    held.set(page,await holdOrigin(page));
     await page.reload({waitUntil:'domcontentloaded'});
   }
-  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
+  await held.get(page).ready();
 }
 // Installs the synthetic messaging backend for one person. Server state (links,
 // reservations, deletion) lives in localStorage so it survives reloads and is
@@ -141,7 +140,8 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
       return Promise.reject(Error('Unexpected synthetic action '+action));
     };
   },{personId,member,approved,connected,unknownFirstCreate,group,sourceId,SERVER,pA,pB,endpoint});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  held.get(page).release();
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
 }
 const ui=page=>{const root=page.locator('#modernOriginRoot');return {root,trigger:root.locator('.origin-message-trigger'),dialog:root.locator('dialog.origin-message-host')};};
 async function openTask(page,title){

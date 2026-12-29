@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { classifyPaths } from './ci-scope-v590.mjs';
 
-test('CI scope: a Classic-only CSS change needs targeted browser, not Firebase or Auth', () => {
-  const result = classifyPaths(['ui-todo-light-v189.css']);
+test('CI scope: a style-only change needs targeted browser, not Firebase or Auth', () => {
+  const result = classifyPaths(['style.css']);
   assert.equal(result.mode, 'targeted');
   assert.deepEqual(result.shards, [1]);
-  assert.match(result.targets, /mobile-regression-v187/);
+  assert.match(result.targets, /origin-modern-v372/);
   assert.equal(result.firebase, false);
   assert.equal(result.authorization, false);
 });
@@ -19,10 +20,15 @@ test('CI scope: Origin keeps its browser contract', () => {
   assert.equal(result.firebase, false);
 });
 
-test('CI scope: removing obsolete Palette tests does not schedule deleted spec files', () => {
-  const result=classifyPaths(['tests/palette-next-v369.spec.mjs','palette-next-v369.js']);
-  assert.doesNotMatch(result.targets,/tests\/palette-next-v369\.spec\.mjs/);
-  assert.match(result.targets,/origin-modern-v372/);
+test('CI scope: a deleted spec is never scheduled; the core checks run instead', () => {
+  const result = classifyPaths(['tests/removed-example.spec.mjs']);
+  assert.doesNotMatch(result.targets, /removed-example/);
+  assert.match(result.targets, /origin-modern-v372/);
+});
+
+test('CI scope: every spec named by the classifier exists', () => {
+  const targets = classifyPaths(['origin-gantt-print.js', 'recurrence-series-v354.js', 'color-themes-v329.css', 'style.css']).targets.split(' ');
+  for (const file of targets) assert.ok(fs.existsSync(new URL('../' + file, import.meta.url)), file);
 });
 
 test('CI scope: shared application data code is always full-risk', () => {
@@ -39,7 +45,7 @@ test('CI scope: write-side shared code protects Firebase and quick browser route
   assert.equal(result.mode, 'targeted');
   assert.equal(result.firebase, true);
   assert.equal(result.authorization, false);
-  assert.match(result.targets, /ui-smoke/);
+  assert.match(result.targets, /startup-direct-mode/);
 });
 
 test('CI scope: auth rules trigger both security and database emulator checks', () => {
@@ -49,15 +55,15 @@ test('CI scope: auth rules trigger both security and database emulator checks', 
 });
 
 test('CI scope: release notes and manifests stay fast, with Protocol always enforced by workflow', () => {
-  const result = classifyPaths(['release-manifest.js', 'release-notes.md', 'patch-responsibilities.json']);
+  const result = classifyPaths(['release-manifest.js', 'release-notes.md']);
   assert.equal(result.mode, 'protocol-only');
   assert.equal(result.browser, false);
   assert.equal(result.firebase, false);
 });
 
 test('CI scope: changed Playwright spec runs itself, while changed emulator spec runs emulator', () => {
-  const browser = classifyPaths(['tests/mobile-regression-v187.spec.mjs']);
-  assert.equal(browser.targets, 'tests/mobile-regression-v187.spec.mjs');
+  const browser = classifyPaths(['tests/origin-keys-guide-v710.spec.mjs']);
+  assert.equal(browser.targets, 'tests/origin-keys-guide-v710.spec.mjs');
   const emulator = classifyPaths(['tests/firebase-emulator-todo.spec.mjs']);
   assert.equal(emulator.firebase, true);
   assert.equal(emulator.browser, false);
@@ -81,7 +87,7 @@ test('CI scope: manual and scheduled checks always run all suites independently 
 });
 
 test('CI scope: results are deterministic, sorted and never include arbitrary shell targets', () => {
-  const result = classifyPaths(['ui-task-light-v189.css', 'ui-todo-light-v189.css', 'ui-task-light-v189.css']);
+  const result = classifyPaths(['style.css', 'recurrence-series-v354.js', 'style.css']);
   const targets = result.targets.split(' ');
   assert.deepEqual(targets, [...new Set(targets)].sort());
   assert.ok(targets.every(file => /^tests\/[a-z0-9-]+\.spec\.mjs$/.test(file)));

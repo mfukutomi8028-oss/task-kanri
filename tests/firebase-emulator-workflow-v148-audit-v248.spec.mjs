@@ -13,7 +13,7 @@ test.describe.configure({ mode: 'serial' });
 async function installEmulatorBoundary(page) {
   const productionRequests = [];
   await page.addInitScript(({ project, room, host, port }) => {
-    try { localStorage.clear(); localStorage.setItem('workBoardFallbackDisplay', 'classic'); localStorage.setItem('systemTaskUser', '福冨'); localStorage.setItem('systemTaskRoomId', room); } catch {}
+    try { localStorage.clear(); localStorage.setItem('systemTaskUser', '福冨'); localStorage.setItem('systemTaskRoomId', room); } catch {}
     const demoConfig = Object.freeze({ apiKey: 'demo-api-key', authDomain: `${project}.firebaseapp.com`, databaseURL: `http://${host}:${port}/?ns=${project}`, projectId: project, appId: '1:000000000000:web:firebase-emulator-only' });
     window.WORK_BOARD_TEST = Object.freeze({ emulator: true, host, port });
     Object.defineProperty(window, 'firebaseConfig', { configurable: true, get() { return demoConfig; }, set() {} });
