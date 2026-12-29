@@ -75,7 +75,11 @@
   Base.writeReminder=writeReminder;
   // 受け取らない設定の種類は、消さずに隠す。設定を戻すとまた出る。
   const receives=item=>window.WorkBoardNoticeSettings?.receives(item.type)!==false;
-  function inboxFor(user=currentUser()){return Object.fromEntries(Object.entries(data.inbox?.[userKey(user)]||{}).filter(([,item])=>receives(item)))}
+  // 「あとで確認」にした未読は、選んだ時刻まで一覧と件数から外す。
+  const isLater=(id,item)=>!item.readAt&&window.WorkBoardNoticeLater?.isHidden(id)===true;
+  const receivedInbox=(user,later)=>Object.fromEntries(Object.entries(data.inbox?.[userKey(user)]||{}).filter(([id,item])=>receives(item)&&isLater(id,item)===later));
+  function inboxFor(user=currentUser()){return receivedInbox(user,false)}
+  function laterInbox(user=currentUser()){return receivedInbox(user,true)}
   function mutedCount(user=currentUser()){return Object.values(data.inbox?.[userKey(user)]||{}).filter(item=>!item.readAt&&!receives(item)).length}
   function unreadCount(user=currentUser()){return Object.values(inboxFor(user)).filter(x=>!x.readAt).length}
   // Keep the workflow sidecar as the sole subscriber, cache and event emitter.
@@ -176,7 +180,7 @@
     return duplicateMetadata.write(sourceId,targetId,expectedDuplicate,arguments.length>=3);
   }
   load();
-  const api=Object.assign({},Base,{ensureV152Remote:ensureRemote,currentUser,users,writeReminder,inboxFor,unreadCount,mutedCount,writeInboxEvent,markInboxRead,markAllInboxRead,isArchived,archiveInfo,archiveTask,unarchiveTask,duplicateOf,duplicateInfo,markDuplicate});
+  const api=Object.assign({},Base,{ensureV152Remote:ensureRemote,currentUser,users,writeReminder,inboxFor,laterInbox,unreadCount,mutedCount,writeInboxEvent,markInboxRead,markAllInboxRead,isArchived,archiveInfo,archiveTask,unarchiveTask,duplicateOf,duplicateInfo,markDuplicate});
   Object.defineProperties(api,{workflow:{enumerable:true,get:()=>Base.workflow},v152:{enumerable:true,get:()=>data},v152State:{enumerable:true,get:()=>remoteState}});
   window.WorkBoardWorkflowV152=api;document.documentElement.dataset.workflowVersion='152';initPromise=initRemote();
 })();

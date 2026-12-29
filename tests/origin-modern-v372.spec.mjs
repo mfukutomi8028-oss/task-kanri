@@ -3822,13 +3822,19 @@ for(const width of [1366,390,320]){
   const host=await launchOriginV415(page,'origin-inbox-subject-v575-'+width,width);
   const fixtures=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge,flow=window.WorkBoardWorkflowV152,s=bridge.readSnapshot();
-   const task=await bridge.dispatch({type:'task.create',revision:0,ownerRoom:s.roomId,
-    ownerUser:s.currentUser,title:'病棟PC点検',description:'',assignee:s.currentUser,
-    status:s.statuses[0],category:s.categories[0],priority:'中',tags:'',requester:'',
-    checklist:'',checklistDone:[],dueDate:'',dueTime:'',pinned:false});
-   if(!task?.ok)throw Error('fixture task failed');
-   const id=bridge.readSnapshot().tasks.find(t=>t.title==='病棟PC点検')?.id;
-   if(!id)throw Error('task ID missing');
+   // 同じタスクの未読は1行にまとまるため、件名の確認ではタスクを1件ずつ分ける。
+   const ids=[];
+   const addTask=async()=>{
+    const task=await bridge.dispatch({type:'task.create',revision:0,ownerRoom:s.roomId,
+     ownerUser:s.currentUser,title:'病棟PC点検',description:'',assignee:s.currentUser,
+     status:s.statuses[0],category:s.categories[0],priority:'中',tags:'',requester:'',
+     checklist:'',checklistDone:[],dueDate:'',dueTime:'',pinned:false});
+    if(!task?.ok)throw Error('fixture task failed');
+    const id=bridge.readSnapshot().tasks.find(t=>t.title==='病棟PC点検'&&!ids.includes(t.id))?.id;
+    if(!id)throw Error('task ID missing');
+    ids.push(id);return id;
+   };
+   const id=await addTask();
    const start=new Date();start.setHours(10,0,0,0);
    const appointment=await bridge.dispatch({type:'schedule.create',revision:0,
     ownerRoom:s.roomId,ownerUser:s.currentUser,
@@ -3849,7 +3855,8 @@ for(const width of [1366,390,320]){
     ['subject-custom','mention','独自の重要連絡','土屋：特記事項',id],
     ['subject-orphan','comment','コメントが追加されました','土屋：対象削除後のコメント','missing-target']
    ]){
-    const result=await flow.writeInboxEvent(s.currentUser,key,{taskId,type,title,body,actor:'土屋',createdAt:Date.now()});
+    const targetId=taskId===id?await addTask():taskId;
+    const result=await flow.writeInboxEvent(s.currentUser,key,{taskId:targetId,type,title,body,actor:'土屋',createdAt:Date.now()});
     if(!result?.ok)throw Error('notification '+key+' write failed');
    }
    return {id,eventId};

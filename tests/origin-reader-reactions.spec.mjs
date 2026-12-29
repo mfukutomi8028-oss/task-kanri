@@ -127,6 +127,8 @@ for(const width of [320,390,1366]){
   }
   await summary.focus();
   await summary.press('Tab');
+  await expect(extra.locator('[data-day-pick]')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(star).toBeFocused();
   const layout=await sheet.evaluate(el=>{
    const footer=el.querySelector('.sheet-foot'),list=el.querySelector('.origin-task-more-actions .origin-sheet-secondary');
