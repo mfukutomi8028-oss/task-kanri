@@ -216,7 +216,7 @@ test('Origin global search uses ranked view-only results with accessible mobile 
  assert.match(origin,/item\.action:'search-open'/);
  assert.match(origin,/if\(e\.key==='ArrowDown'/);
  assert.match(origin,/if\(e\.key==='ArrowUp'/);
- assert.match(origin,/if\(e\.key==='Enter'&&e\.target===input&&hits\.length\)/);
+ assert.match(origin,/if\(e\.key==='Enter'&&e\.target===input&&input\.value\.trim\(\)&&hits\.length\)/);
  assert.match(origin,/addEventListener\('compositionend',e=>/);
  assert.match(origin,/aria-controls=\\"searchResults\\"/);
  assert.match(origin,/aria-expanded=\\"false\\"/);
@@ -373,7 +373,7 @@ test('Origin ToDo search filters pending titles and memos without hiding existin
  assert.match(origin,/todoSearchOpen=false,todoSearchHistory=false,todoQuery='',todoComposing=false/);
  assert.match(origin,/WorkBoardSearchText\.matcher\(todoQuery\)/);
  assert.match(origin,/function originVisiblePendingTodos\(\)/);
- assert.match(origin,/data\.todos\.filter\(t=>!t\.done&&matches\(t\.title,t\.memo\)\)/);
+ assert.match(origin,/originPendingTodos\(\),\.\.\.\(todoQuery\.trim\(\)\?originLaterTodos\(\):\[\]\)\]\.filter\(t=>matches\(t\.title,t\.memo\)\)/);
  assert.match(origin,/const shown=originVisiblePendingTodos\(\)/);
  assert.match(origin,/const mountedPending=shown\.slice\(0,todoPendingLimit\)/);
  assert.match(origin,/id="originTodoSearchPanel"/);

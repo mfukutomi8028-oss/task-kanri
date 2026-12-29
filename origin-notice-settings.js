@@ -23,6 +23,8 @@
 .notice-times span{flex:none;white-space:nowrap}
 @media(max-width:480px){.notice-table thead th+th,.notice-table td{width:62px}}
 .notice-times{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-left:29px}
+.notice-times.is-due{padding-left:0}
+.notice-times label{display:flex;align-items:center;gap:8px;font-size:14px}
 .notice-times input{width:auto;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}
 .notice-dialog p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}
 .notice-dialog .notice-error{color:var(--red);font-size:13px;font-weight:650}
@@ -36,7 +38,17 @@
 .notice-push button{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
 .notice-push button:disabled{opacity:.55;cursor:default}
 .origin-inbox-muted{margin:14px 0 4px;text-align:center;color:var(--muted);font-size:12px}
-.origin-inbox-muted button{min-height:44px;padding:0 6px;border:0;background:none;color:var(--accent-dark);font:inherit;text-decoration:underline;cursor:pointer}`;
+.origin-inbox-later{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.origin-inbox-later button,.origin-inbox-later-list button{min-height:36px;padding:6px 12px;border:1px solid var(--accent);border-radius:8px;background:var(--paper);color:var(--accent-dark);font:inherit;font-size:12px;font-weight:650;cursor:pointer}
+@media(max-width:770px){.origin-inbox-later button,.origin-inbox-later-list button{min-height:44px}}
+.origin-inbox-members{display:grid;gap:8px;margin:0 0 10px;padding:0 0 0 12px;border-left:2px solid var(--line);list-style:none;color:var(--ink);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.origin-inbox-members small{display:block;color:var(--muted);font-size:11px}
+.origin-inbox-later-list{margin:4px 0 0;padding:0;list-style:none;text-align:left}
+.origin-inbox-later-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px;border-top:1px solid var(--line)}
+.origin-inbox-later-list span{min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.origin-inbox-later-list small{display:block;color:var(--muted)}
+.origin-inbox-later-list button{flex:none;white-space:nowrap}
+.origin-inbox-muted>button{min-height:44px;padding:0 6px;border:0;background:none;color:var(--accent-dark);font:inherit;text-decoration:underline;cursor:pointer}`;
 
   const ERRORS = { 'not-ready': '設定を読み込めていません。通信を確認して、もう一度お試しください。', storage: 'この端末に保存できませんでした。', network: '保存できませんでした。通信を確認して、もう一度お試しください。' };
   const PERMISSION = {
@@ -67,7 +79,7 @@
     const permission = () => root.WorkBoardReminderCenter?.permission() || 'unsupported';
 
     function draw() {
-      const { kinds, quiet } = store.current(), check = (name, label, checked, disabled) =>
+      const { kinds, quiet, due } = store.current(), check = (name, label, checked, disabled) =>
         `<label><input type="checkbox" name="${name}" aria-label="${esc(label)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}/></label>`;
       dialog.innerHTML = `<header class="origin-bulk-review-head"><h2 id="noticeSettingsTitle">受け取るお知らせ</h2></header>
 <div class="origin-bulk-review-body"><form>
@@ -77,6 +89,9 @@ ${store.KINDS.map(kind => `<tr><th scope="row">${kind.label}${kind.note ? `<smal
 </tbody></table>
 <p>PCの通知は、ボードを開いている間、ほかの作業をしていても届きます。${esc(PERMISSION[permission()] || '')}</p>
 <section class="notice-push" aria-labelledby="noticePushTitle" hidden></section>
+<fieldset class="notice-quiet"><legend>タスクの期限を知らせる時刻</legend>
+<div class="notice-times is-due"><label>前の日の<input type="time" name="evening" value="${due.evening}" required/></label><label>当日の<input type="time" name="morning" value="${due.morning}" required/></label></div>
+<p>ボードを開いているときに届きます。</p></fieldset>
 <fieldset class="notice-quiet"><legend>音と通知を止める時間</legend>
 <label><input type="checkbox" name="quiet" ${quiet.on ? 'checked' : ''}/>毎日、決めた時間は止める</label>
 <div class="notice-times"><input type="time" name="from" aria-label="止め始める時刻" value="${quiet.from}" required/><span>から</span><input type="time" name="to" aria-label="終わる時刻" value="${quiet.to}" required/><span>まで</span></div>
@@ -112,6 +127,7 @@ ${state === 'on' || state === 'off' ? `<div>${state === 'on' ? '<button type="bu
     const field = name => dialog.querySelector(`[name="${name}"]`);
     function syncFields() {
       for (const kind of store.KINDS) field(`pc-${kind.id}`).disabled = !field(`on-${kind.id}`).checked;
+      for (const name of ['evening', 'morning']) field(name).disabled = !field('on-due').checked;
       for (const name of ['from', 'to']) field(name).disabled = !field('quiet').checked;
     }
     const fail = message => { dialog.querySelector('.notice-error').textContent = message; };
@@ -126,7 +142,7 @@ ${state === 'on' || state === 'off' ? `<div>${state === 'on' ? '<button type="bu
       const asked = asks ? root.WorkBoardReminderCenter.requestPermission() : null;
       saving = true;
       for (const button of dialog.querySelectorAll('footer button')) button.disabled = true;
-      const result = await store.save({ kinds, quiet });
+      const result = await store.save({ kinds, quiet, due: { evening: field('evening').value || before.due.evening, morning: field('morning').value || before.due.morning } });
       await asked;
       saving = false;
       for (const button of dialog.querySelectorAll('footer button')) button.disabled = false;
