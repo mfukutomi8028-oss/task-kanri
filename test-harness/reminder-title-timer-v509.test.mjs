@@ -9,7 +9,7 @@ const end = app.indexOf('function playReminderBeep()', start);
 assert.ok(start >= 0 && end > start, 'reminder title lifecycle section must exist');
 const source = app.slice(start, end);
 
-function harness(initialTitle = 'Matomia') {
+function harness(initialTitle = 'Matoria') {
   let now = 0, next = 0;
   const tasks = new Map();
   const document = { title: initialTitle };
@@ -52,7 +52,7 @@ test('Ver.509 a single reminder restores the original title after 15 seconds', (
   h.advance(14999);
   assert.equal(h.document.title,'🔔 A');
   h.advance(1);
-  assert.equal(h.document.title,'Matomia');
+  assert.equal(h.document.title,'Matoria');
   assert.equal(h.pending(),0);
 });
 

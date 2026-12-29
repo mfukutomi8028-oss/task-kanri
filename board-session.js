@@ -18,8 +18,8 @@
   const IDLE_KEY = 'work-board-idle-minutes';
   const ACTIVE_KEY = 'work-board-last-active';
   const ROLES = Object.freeze({ admin: '管理者', editor: '編集者', contributor: '登録のみ', viewer: '閲覧者' });
-  // 代理確認で開いた人の名前。許可の設定（account-rules.mjs の OPERATOR）と同じ。
-  const OPERATOR = 'Matomia';
+  // 代理確認で開いた人の名前。許可の設定（account-rules.mjs の SUPPORT_NAME）と同じ。
+  const SUPPORT_NAME = '運営者';
   const canEditAs = role => role === 'admin' || role === 'editor';
   // サーバーに正本があり、次のログイン時に取り直せる控えと、最近開いたものの記録だけを消す。
   // スターや表示設定など、この端末にしか無いものは含めない。
@@ -157,7 +157,7 @@
     const heading = el('h1', { id: 'boardSessionTitle', tabindex: '-1' }, title);
     view.replaceChildren(el('div', { class: 'board-session-panel' },
       el('p', { class: 'board-session-brand' },
-        el('img', { src: 'assets/matomia-icon.svg', alt: '', width: '28', height: '28' }), 'Matomia'),
+        el('img', { src: 'assets/matoria-icon.svg', alt: '', width: '28', height: '28' }), 'Matoria'),
       heading, ...children));
     (view.querySelector('[data-focus]') || heading).focus({ preventScroll: true });
   }
@@ -270,7 +270,7 @@
       });
     });
     show('ログイン', form, companyButton(form, '会社のMicrosoftアカウントでログイン', persist, () => enter()), button('パスワードを設定・再設定する', () => showReset(email.value.trim())),
-      el('a', { class: 'board-session-link', href: 'about.html' }, 'Matomiaについて'));
+      el('a', { class: 'board-session-link', href: 'about.html' }, 'Matoriaについて'));
   }
 
   // 2段階認証を使っている人の、パスワードの次の画面。
@@ -437,7 +437,7 @@
   let siteAdmin = false;
   const siteLink = () => siteAdmin ? el('p', {}, el('a', { class: 'board-session-link', href: 'admin.html' }, '管理者ボードを開く')) : null;
   async function enterSite(account) {
-    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、Matomia全体の管理者だけが使えます。'),
+    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、Matoria全体の管理者だけが使えます。'),
       button('自分のボードへ戻る', () => location.assign('./'), 'board-session-primary'), signedInNote(account.email));
     const { app, auth, db, sdk } = connection;
     current = Object.freeze({ account: true, site: true, uid: account.uid, email: account.email, app, auth, db, sdk });
@@ -558,7 +558,7 @@
       const origin = isInside(roomId) ? await read(accessPath(roomId, 'origin')) : null;
       companyId = origin ? String(origin.company || origin.from) : roomId;
       const [members, trialEnd, boards] = await Promise.all([read(accessPath(roomId, 'members')), read(`companies/${companyId}/trialEnd`), choices]);
-      const member = support ? { role: 'viewer', name: OPERATOR } : members?.[account.uid];
+      const member = support ? { role: 'viewer', name: SUPPORT_NAME } : members?.[account.uid];
       const outside = support ? 'support' : member?.guest ? 'guest' : '';
       const endPath = support ? `siteSupport/${roomId}/until` : accessPath(companyId, `guests/${account.uid}/until`), until = outside ? await read(endPath) : null;
       const user = sanitizeName(member?.name);
@@ -639,7 +639,7 @@
   // 代理確認で開いたことを、企業の管理者が確かめられるよう、その場所の「操作の記録」に残す。残せなければ開かない。
   async function recordSupport(roomId, uid) {
     const { db, sdk } = connection, { ref, push, set, serverTimestamp } = sdk.database;
-    await withTimeout(set(push(ref(db, `roomsV2/${roomId}/audit`)), { at: serverTimestamp(), uid, name: OPERATOR, action: 'support.open', target: '運営者による確認' }));
+    await withTimeout(set(push(ref(db, `roomsV2/${roomId}/audit`)), { at: serverTimestamp(), uid, name: SUPPORT_NAME, action: 'support.open', target: '運営者による確認' }));
   }
   // 社外の人と代理確認の、使える最後の時刻。過ぎたときと変わったときは読み込み直し、開けるかどうかは openBoard が決める。
   function watchEnd(path, end) {

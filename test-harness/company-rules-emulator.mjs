@@ -36,7 +36,7 @@ try {
     [`companies/${room}/plan`]: plan(), [`companies/${room}/createdAt`]: stamp, [`roomsV2/${room}/access/origin`]: { from: 'site', by: user.uid }, [`roomsV2/${room}/shared/meta`]: { roomName: '合成株式会社', users: ['社長'] },
     [`roomsV2/${room}/access/invites/${token('a')}`]: invitation(), [`roomsV2/${room}/access/seats/s1`]: token('a'), ...change });
 
-  // 企業を作れるのは、Matomia全体の管理者だけ。
+  // 企業を作れるのは、Matoria全体の管理者だけ。
   for (const [label, user] of [['ほかの企業の管理者', other], ['一般の人', staff], ['未ログイン', nobody]]) {
     await deny(`${label}の企業の作成`, () => user.update(found(user)));
     await deny(`${label}のルームだけの作成`, () => user.update({ [`${A}/origin`]: { from: 'test-company-other', by: user.uid }, [`${A}/members/${user.uid}`]: { role: 'admin', name: '他社' }, [`userBoards/${user.uid}/${C}`]: true }));

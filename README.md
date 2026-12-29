@@ -1,6 +1,6 @@
-# Matomia（マトミア）
+# Matoria（マトリア）
 
-以前の名称は「業務管理ボード」。病院のシステム課などで、日常業務のタスク・予定・個人ToDo・申し送りを整理する静的Webアプリです。GitHub Pagesで配布し、Firebase Realtime Databaseへの接続時に共有データを同期します。現行実装は認証・閲覧権限の安全な境界を保証していないため、**患者情報、要配慮個人情報、パスワードなどの機密情報を入力しないでください**。
+以前の名称は「業務管理ボード」、続いて「Matomia」。病院のシステム課などで、日常業務のタスク・予定・個人ToDo・申し送りを整理する静的Webアプリです。GitHub Pagesで配布し、Firebase Realtime Databaseへの接続時に共有データを同期します。現行実装は認証・閲覧権限の安全な境界を保証していないため、**患者情報、要配慮個人情報、パスワードなどの機密情報を入力しないでください**。
 
 本READMEは**現行構成の入口**です。過去Ver.1〜143の詳細な更新履歴は[旧README（Ver.383時点の履歴）](https://github.com/mfukutomi8028-oss/task-kanri/blob/244fb55479a16789e85c3acdd3e2ada4eae976cb/README.md)およびGit履歴に残しています。
 

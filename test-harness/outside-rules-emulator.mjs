@@ -112,7 +112,7 @@ try {
   for (const id of [C, E, P]) await deny('許可の無い場所の読取', () => site.get(`roomsV2/${id}/shared`));
   await deny('代理確認での書込', () => site.set(`roomsV2/${D}/shared/tasks/t9`, { title: 'x' }));
   const entry = name => ({ at: stamp, uid: site.uid, name, action: 'support.open', target: '合成' });
-  await allow('その部署の操作の記録に残す', () => site.set(`roomsV2/${D}/audit/s${Date.now()}`, entry('Matomia'))); await deny('ほかの人を名乗る記録', () => site.set(`roomsV2/${D}/audit/t${Date.now()}`, entry('社長')));
+  await allow('その部署の操作の記録に残す', () => site.set(`roomsV2/${D}/audit/s${Date.now()}`, entry('運営者'))); await deny('ほかの人を名乗る記録', () => site.set(`roomsV2/${D}/audit/t${Date.now()}`, entry('社長')));
   await put(`siteSupport/${D}/until`, Date.now() - 1000); await deny('時間を過ぎた読取', () => site.get(`roomsV2/${D}/shared`));
   await allow('許可を出し直す', () => support(boss, D)); await allow('全体の管理者が終える', () => site.set(`siteSupport/${D}`, null)); await deny('終えた後の読取', () => site.get(`roomsV2/${D}/shared`));
 

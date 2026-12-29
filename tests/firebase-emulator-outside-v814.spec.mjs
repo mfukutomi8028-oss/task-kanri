@@ -113,7 +113,7 @@ for (const width of [1366, 390]) test(`${width}px：許した場所だけを、�
   expect(await titles(site)).toEqual(['一緒に進める仕事']);
   await expect(site.locator('.company-notice')).toContainText('代理確認で開いています'); await shot(site, `v814-support-view-${width}`); await fits(site);
   expect(await site.evaluate(() => { const now = window.WorkBoardSession.current(); return [now.canEdit, now.canAdd, now.readOnly]; })).toEqual([false, false, true]);
-  await expect.poll(async () => Object.values(await readDb(`roomsV2/${DEPT}/audit`) || {}).map(item => `${item.name}/${item.action}`)).toContain('Matomia/support.open');
+  await expect.poll(async () => Object.values(await readDb(`roomsV2/${DEPT}/audit`) || {}).map(item => `${item.name}/${item.action}`)).toContain('運営者/support.open');
   const other = await open(browser, '運営', { width, path: `/?room=${ROOM}`, board: false });
   await expect(other.getByRole('heading', { name: 'この場所は開けません' })).toBeVisible();
 
