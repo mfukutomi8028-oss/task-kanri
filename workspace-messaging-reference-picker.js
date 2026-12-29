@@ -1,10 +1,10 @@
 // Pure, identity-scoped selection and sorting for the authorized business picker.
+import './search-text-core.js';
 import {validateRoomMessageInput} from './workspace-messaging-core.js';
 
 const DAY=86400000, JST=9*3600000;
 const refKey=ref=>JSON.stringify([ref.roomId,ref.type,ref.recordId]);
 const text=value=>typeof value==='string'?value.trim():'';
-const fold=value=>text(value).normalize('NFKC').toLocaleLowerCase('ja');
 const stamp=value=>typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=8640000000000000-JST?value:null;
 const instant=value=>typeof value==='string'&&/T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(value)?stamp(Date.parse(value)):null;
 function dayStart(day){
@@ -46,13 +46,10 @@ export function filterSortPickerRows(rows,{type='all',query='',assignee='',assig
     if(from===null||to===null||from>to)return [];
     to+=DAY;
   }
-  const needles=fold(query).split(/\s+/).filter(Boolean);
+  const matches=globalThis.WorkBoardSearchText.matcher(query);
   return rows.filter(row=>{
     if(!row||type!=='all'&&row.ref.type!==type)return false;
-    if(needles.length){
-      const haystack=fold([row.title,row.assignee,row.keywords].filter(Boolean).join(' '));
-      if(!needles.every(needle=>haystack.includes(needle)))return false;
-    }
+    if(!matches(row.title,row.assignee,row.keywords))return false;
     if(completion!=='all'&&pickerRowFinished(row,now)!==(completion==='finished'))return false;
     if(assignee&&row.assignee!==assignee)return false;
     // A missing owner is not evidence that someone else owns the record.

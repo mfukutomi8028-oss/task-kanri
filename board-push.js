@@ -127,21 +127,6 @@
     return true;
   }
   const openNotice = item => root.WorkBoardReminderCenter?.openKey(item);
-  function openFromAddress() {
-    const url = new URL(root.location.href), [, kind, id] = /^(task|schedule)\.(.{1,120})$/.exec(url.searchParams.get('open') || '') || [];
-    if (!url.searchParams.has('open')) return;
-    url.searchParams.delete('open');
-    root.history.replaceState(root.history.state, '', url);
-    if (!kind) return;
-    // ボードの内容が届いてから開く。1分待っても届かないときは、何もしない。
-    let tries = 0;
-    const timer = setInterval(() => {
-      const ready = document.documentElement.dataset.modernOriginReady === 'true' && root.WorkBoardPaletteBridge?.readSnapshot().connectionMode === 'remote-online';
-      if (!ready && ++tries < 200) return;
-      clearInterval(timer);
-      if (ready) openNotice({ kind, id });
-    }, 300);
-  }
 
   async function resume() {
     const saved = read(SAVED);

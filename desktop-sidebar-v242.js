@@ -117,6 +117,9 @@
     applyState();
   }
 
+  // 項目を押している間に広げると、位置がずれて、離したときに別の場所を押したことになる。
+  const isPressingNav = () => pointerNavActivation && Boolean(sidebar?.matches(":active"));
+
   function scheduleExpand(delay = 80) {
     if (!media.matches || pinned) return;
     if (collapseTimer) window.clearTimeout(collapseTimer);
@@ -125,7 +128,7 @@
     if (expandTimer) window.clearTimeout(expandTimer);
     expandTimer = window.setTimeout(() => {
       expandTimer = 0;
-      setExpanded(true);
+      if (!isPressingNav()) setExpanded(true);
     }, delay);
   }
 
@@ -195,15 +198,13 @@
       pointerNavActivation = Boolean(
         navItem && (event.pointerType === "mouse" || event.pointerType === "pen")
       );
-      // 押してから離すまでの間に広げると、項目が動いて別の場所を押したことになる。離した後まで待つ。
-      if (pointerNavActivation) clearTimers();
     });
     sidebar.addEventListener("pointercancel", () => {
       pointerNavActivation = false;
     });
 
     sidebar.addEventListener("focusin", () => {
-      if (!pinned && !pointerNavActivation) {
+      if (!pinned && !isPressingNav()) {
         clearTimers();
         setExpanded(true);
       }

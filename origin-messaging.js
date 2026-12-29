@@ -155,9 +155,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   function syncListIdentity(){const current=listIdentity();if(sameScope(current,listScope))return false;listScope=current;listGeneration++;listLoading=Boolean(current);resetOriginal();conversations=[];invites=[];inviteArea.replaceChildren();inviteArea.hidden=true;fileInput.value='';expandTools(false);expandHistory(false);if(!summaryOwner)notifications.bind(current);$('.om-unread-total').textContent='';$('.om-list-notice').hidden=true;$('.om-list-notice').textContent='';closeDialog();shared.hidden=true;shell.dataset.shared='false';shell.dataset.mobileView='list';renderList();return true;}
   const filterNames=[['all','すべて'],['unread','未読'],['favorite','お気に入り'],['archived','アーカイブ']];
   function renderList(){
-    const needle=$('#om-list-search').value.trim().toLocaleLowerCase();
+    const matches=globalThis.WorkBoardSearchText.matcher($('#om-list-search').value);
     $('.om-filters').replaceChildren(...filterNames.map(([v,name])=>{const b=button(name,()=>{filter=v;renderList();});b.setAttribute('aria-pressed',String(filter===v));return b;}));
-    const visible=conversations.filter(c=>(filter==='archived'?c.archived:!c.archived)&&(filter!=='unread'||c.unread>0)&&(filter!=='favorite'||c.favorite)&&(!needle||c.title.toLocaleLowerCase().includes(needle)||c.participantIds?.some(id=>resolvePerson(id)?.toLocaleLowerCase().includes(needle))));
+    const visible=conversations.filter(c=>(filter==='archived'?c.archived:!c.archived)&&(filter!=='unread'||c.unread>0)&&(filter!=='favorite'||c.favorite)&&(matches(c.title)||c.participantIds?.some(id=>matches(resolvePerson(id)))));
     // Teamsと同じ2つの並び。チャットは新しい順、部署は決まった順（全社が先頭）に置く。
     const pinnedFirst=(a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned));
     const groups=[['チャット',c=>!c.channel,(a,b)=>pinnedFirst(a,b)||(b.updatedAt||0)-(a.updatedAt||0)],

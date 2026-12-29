@@ -49,8 +49,8 @@
     .sticky-origin-card .origin-note-editable:focus-visible{outline:2px solid #4659cc;outline-offset:-2px}
     .sticky-origin-foot{padding:4px 6px 6px;font-size:11px;min-height:38px;display:grid;grid-template-columns:32px 32px minmax(0,1fr) 42px auto 32px;gap:3px;align-items:center;color:#4f596c}
     .sticky-origin-foot-spacer{min-width:0;pointer-events:none}
-    .sticky-origin-save-feedback{position:absolute;left:8px;bottom:46px;z-index:2;max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 6px;border:1px solid rgba(70,85,120,.16);border-radius:6px;background:rgba(255,255,255,.9);color:#4a5872;font-size:10px;line-height:1.5;pointer-events:none}
-    .sticky-origin-char-count{white-space:nowrap;font-size:10px;letter-spacing:-.15px;font-variant-numeric:tabular-nums;justify-self:end}
+    .sticky-origin-save-feedback{position:absolute;left:8px;bottom:46px;z-index:2;max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 6px;border:1px solid rgba(70,85,120,.16);border-radius:6px;background:rgba(255,255,255,.9);color:#4a5872;font-size:11px;line-height:1.5;pointer-events:none}
+    .sticky-origin-char-count{white-space:nowrap;font-size:11px;letter-spacing:-.15px;font-variant-numeric:tabular-nums;justify-self:end}
     .sticky-origin-card button.sticky-origin-resize{position:static;min-width:32px;min-height:32px;width:32px;height:32px;border:0;background:transparent;color:#455067;cursor:nwse-resize;touch-action:none;padding:0;display:grid;place-items:center;justify-self:end}
     /* A soft, round swatch and an unobtrusive trash icon stay at the note's lower left. */
     .sticky-origin-card button.sticky-origin-color-toggle{position:relative;justify-self:start;box-sizing:border-box;display:grid;place-items:center;width:32px;height:32px;min-width:32px;min-height:32px;padding:0;border:1px solid #9ba6b9;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(30,42,64,.12);cursor:pointer}
@@ -63,7 +63,7 @@
     .sticky-origin-card button.sticky-origin-color-toggle:focus-visible,.sticky-origin-card button.sticky-origin-delete:focus-visible{outline:2px solid #4659cc;outline-offset:2px}
     .sticky-origin-palette{position:absolute;left:8px;bottom:44px;right:auto;top:auto;z-index:30;display:grid;grid-template-columns:repeat(3,44px);gap:5px;padding:8px;background:#fff;border:1px solid rgba(25,40,60,.2);border-radius:11px;box-shadow:0 8px 20px rgba(20,30,50,.18)}
     .sticky-origin-palette[hidden]{display:none}
-    .sticky-origin-page-move{width:42px;min-width:42px;max-width:42px;min-height:30px;padding:0 1px;font-size:10px;border:1px solid rgba(30,40,60,.18);border-radius:6px;background:rgba(255,255,255,.4);color:#273040}
+    .sticky-origin-page-move{width:42px;min-width:42px;max-width:42px;min-height:30px;padding:0 1px;font-size:11px;border:1px solid rgba(30,40,60,.18);border-radius:6px;background:rgba(255,255,255,.4);color:#273040}
     .sticky-origin-pages{display:flex;align-items:center;gap:3px;margin-left:auto;white-space:nowrap}
     .sticky-origin-pages button{min-width:44px;min-height:44px;padding:6px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--ink-soft);font-size:12px;font-weight:800}
     .sticky-origin-pages button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent-dark);border-color:var(--accent)}
@@ -438,14 +438,14 @@
     }
     function refreshStickyCards(canvas) {
       if(!canvas)return;
-      const term=query.normalize('NFKC').toLocaleLowerCase('ja');
+      const matches=window.WorkBoardSearchText.matcher(query);
       const shown=pageNotes().filter(note=>(colorFilter==='all'||note.appearance.color===colorFilter)
-        && (!term || note.content.text.normalize('NFKC').toLocaleLowerCase('ja').includes(term)))
+        && matches(note.content.text))
         .sort((a,b)=>a.mobile.order-b.mobile.order||a.createdAt-b.createdAt||a.id.localeCompare(b.id));
       canvas.replaceChildren();
       if(!shown.length) {
         canvas.append(createElement('p','sticky-origin-empty',
-          term||colorFilter!=='all'?'条件に合う付箋はありません':'このページにはまだ付箋がありません。「＋ 付箋を追加」で作成できます。'));
+          query.trim()||colorFilter!=='all'?'条件に合う付箋はありません':'このページにはまだ付箋がありません。「＋ 付箋を追加」で作成できます。'));
       } else shown.forEach(note=>canvas.append(buildCard(note)));
     }
     // This index is independent of canvas overlap and active filters.

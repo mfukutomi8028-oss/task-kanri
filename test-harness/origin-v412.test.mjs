@@ -53,7 +53,7 @@ test('Ver.415 Origin retains pending drafts, refocuses swatches and supports sch
 
 test('Origin memo library navigation keeps pinned order and adds safe view-only search',()=>{
  assert.ok(origin.includes("function renderNotes(){"));
- assert.ok(origin.includes("memoQuery.trim().toLocaleLowerCase()"));
+ assert.ok(origin.includes("originMemoMatchesQuery(m,query)"));
  assert.ok(origin.includes("memoSort==='title'"));
  assert.ok(origin.includes("memoSort==='category'"));
  assert.ok(origin.includes("if(a==='memo-reset')"));
@@ -209,8 +209,8 @@ test('Origin status write refreshes only the matching detail without losing posi
 
 test('Origin global search uses ranked view-only results with accessible mobile and keyboard controls',()=>{
  assert.match(origin,/function renderSearch\(q\)/);
- assert.match(origin,/const tokens=term\.split\(\/\\s\+\/\)/);
- assert.match(origin,/matches\.sort\(\(a,b\)=>a\.score-b\.score/);
+ assert.match(origin,/tokens=window\.WorkBoardSearchText\.words\(term\)/);
+ assert.match(origin,/shown\.sort\(\(a,b\)=>a\.score-b\.score/);
  assert.match(origin,/const filtered=searchKind==='all'\?matches:matches\.filter/);
  assert.match(origin,/data-action="search-kind"/);
  assert.match(origin,/item\.action:'search-open'/);
@@ -289,11 +289,8 @@ test('Origin shared task, ToDo and schedule controls use readable typography and
  ".calendar-tools button{width:44px;height:44px",
  ".origin-day-controls button{display:grid;place-items:center;width:44px;height:44px",
  ".origin-schedule-view button{min-height:44px",
- ".origin-day-entry strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px",
- ".origin-day-entry time{font-size:12px",
  ".origin-agenda-entry strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px",
  ".origin-agenda-entry time{font-size:12px",
- ".origin-day-entry{grid-template-columns:84px minmax(0,1fr) 16px",
  ".status-marker .label{font-size:11px",
  ".select-small{min-height:44px",
  ".section-head h2{font-size:16px",
@@ -309,7 +306,7 @@ test('Origin shared task, ToDo and schedule controls use readable typography and
 });
 
 test("Origin Today clips only visible lines and retains complete schedule labels",()=>{
- assert.ok(origin.includes(".focus-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden"));
+ assert.ok(origin.includes(".focus-name>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden"));
  assert.ok(origin.includes(".todo-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden"));
  assert.ok(origin.includes("class=\"agenda-entry\" data-action=\"open\" data-kind=\"events\" data-id=\"${esc(e.id)}\" title=\"${esc(e.title)}\""));
 });
@@ -317,7 +314,6 @@ test("Origin Today clips only visible lines and retains complete schedule labels
 test("Origin long metadata wraps without expanding mobile viewport",()=>{
  assert.ok(origin.includes(".agenda-location{display:block;min-width:0"));
  assert.ok(origin.includes(".origin-agenda-entry small{min-width:0"));
- assert.ok(origin.includes(".origin-day-entry small{display:block;min-width:0"));
  assert.ok(origin.includes(".origin-task-collection .origin-task-meta{min-width:0;overflow-wrap:anywhere}"));
  assert.ok(origin.includes(".focus-meta>span{min-width:0;overflow-wrap:anywhere}"));
 });
@@ -351,7 +347,9 @@ test('Origin appointment list skips empty days but preserves weekly calendar',()
  assert.match(origin,/この週に該当する予定はありません/);
  assert.match(origin,/query\|\|scheduleAssignee!=='all'/);
  assert.match(origin,/scheduleView==='day'\?dayView:scheduleView==='agenda'\?agenda/);
- assert.match(origin,/class="week-board"/);
+ // PCの週と日は、時間の目盛り付きの表示（origin-calendar.js）を使う。
+ assert.match(origin,/originCalendar\.grid\(shownEvents,daysInWeek\.map/);
+ assert.match(origin,/originCalendar\.grid\(shownEvents,\[selectedDay\]\)/);
 });
 
 test('Origin mobile searches are visible before secondary task and memo filters',()=>{
@@ -373,9 +371,9 @@ test('Origin mobile searches are visible before secondary task and memo filters'
 
 test('Origin ToDo search filters pending titles and memos without hiding existing features',()=>{
  assert.match(origin,/todoSearchOpen=false,todoSearchHistory=false,todoQuery='',todoComposing=false/);
- assert.match(origin,/const q=todoQuery\.trim\(\)\.toLocaleLowerCase\(\)/);
+ assert.match(origin,/WorkBoardSearchText\.matcher\(todoQuery\)/);
  assert.match(origin,/function originVisiblePendingTodos\(\)/);
- assert.match(origin,/data\.todos\.filter\(t=>!t\.done&&\(!query\|\|\[t\.title,t\.memo\]/);
+ assert.match(origin,/data\.todos\.filter\(t=>!t\.done&&matches\(t\.title,t\.memo\)\)/);
  assert.match(origin,/const shown=originVisiblePendingTodos\(\)/);
  assert.match(origin,/const mountedPending=shown\.slice\(0,todoPendingLimit\)/);
  assert.match(origin,/id="originTodoSearchPanel"/);
@@ -541,7 +539,7 @@ test('Origin detail reader places type-specific summary before long text across 
  assert.match(origin,/const reading=panelMode==='detail'/);
  assert.match(origin,/class="origin-detail-reading" data-kind=/);
  assert.match(origin,/class="origin-task-overview" id="originTaskOverview" aria-label="タスクの要点"/);
- assert.match(origin,/class="origin-detail-main-fact \$\{t\.due/);
+ assert.match(origin,/originQuickEdit\.facts\(t,\{due,dueClass:t\.due/);
  assert.match(origin,/is-overdue/);
  assert.match(origin,/class="origin-detail-summary origin-todo-overview"/);
  assert.match(origin,/補足メモはありません。/);

@@ -6,7 +6,7 @@ const core = globalThis.WorkBoardProjectCore;
 const PLAN_LIMIT = 200, STARTER_TASKS = 200;
 const NUMBERING_DELAY = 1200;
 const VALUE_LABELS = { status: '状態', assignee: '担当', priority: '優先度', category: '分類' };
-const CHANGE_NAMES = { bulk: '一括変更', undo: '変更の取り消し' };
+const CHANGE_NAMES = { bulk: '一括変更', undo: '変更の取り消し', detail: '詳細画面からの変更' };
 
 export function createProjectStore({
   sharedPath, localKey, api, canEdit, mode, tasks, currentUser, revisionOf, newId,

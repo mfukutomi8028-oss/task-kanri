@@ -237,7 +237,7 @@
 @media(prefers-reduced-motion:reduce){.side-nav{transition:none!important}}
 `;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, sideChanged, placesMarkup, inboxLink, copySection, holidayName, deviceDrafts, files, newTask, onDocuments, exportCalendar, picked, boardMarkup, bulkBar, searchInTasks }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, attachDates, today, getData, getSnapshot, dispatch, setStatus, openView, refresh, isActive, isTaskGantt, sideChanged, placesMarkup, inboxLink, copySection, holidayName, deviceDrafts, files, copyLink, newTask, onDocuments, exportCalendar, picked, boardMarkup, bulkBar, searchInTasks }) {
     let selected = ALL, tab = 'home', layout = 'list', creating = false, dragging = null, pendingMove = null, keyMove = null, linked = false;
     // 注意のあるものだけに絞っているか。shown は、いま表に出ている内容（印刷に使う）。
     let alertOnly = false, shown = null;
@@ -292,7 +292,7 @@
     const links = root.WorkBoardOriginTaskLinks.create({ mount, esc, notify, getData, getSnapshot, dispatch });
     const setup = root.WorkBoardOriginProjectSetup.create({ mount, esc, icon, dateControl, getData, getSnapshot, write, refresh });
 
-    const documents = root.WorkBoardOriginDocuments.create({ mount, esc, icon, notify, confirm: message => root.confirm(message), drafts: deviceDrafts, today, dateLabel, getProject: current, getProjects: projects, getTasks: () => getData().tasks, files, canWork: canEdit, refresh, onLoaded: () => onDocuments(),
+    const documents = root.WorkBoardOriginDocuments.create({ copyLink, mount, esc, icon, notify, confirm: message => root.confirm(message), drafts: deviceDrafts, today, dateLabel, getProject: current, getProjects: projects, getTasks: () => getData().tasks, files, canWork: canEdit, refresh, onLoaded: () => onDocuments(),
       isActive: () => isActive() && !creating && tab === 'links' && Boolean(current()), openProject: id => show(id, 'links'), newTask, linksMarkup: () => linksMarkup(), linkCount: () => current().links.length });
 
     const privacy = { inside: Boolean(root.WorkBoardProjectPrivacy?.inside()), ...root.WorkBoardOriginProjectPrivacy.create({ mount, esc, notify, getSnapshot,
@@ -371,11 +371,11 @@ ${project.description ? `<section class="project-panel"><div class="project-pane
 
     // ---- 絞り込み（一覧・ボード・ガントチャートで共通）---------------------------
     function filtered({ ignoreState = false } = {}) {
-      const words = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const matches = root.WorkBoardSearchText.matcher(filters.query);
       return scoped().filter(task => (ignoreState || filters.state === 'all' || task.completed === (filters.state === 'done'))
         && (!filters.assignee || (task.assignee || '') === filters.assignee)
         && (!filters.milestone || (filters.milestone === 'none' ? !task.milestoneId : task.milestoneId === filters.milestone))
-        && words.every(word => `#${task.number} ${task.title} ${task.desc} ${task.category} ${task.tags.join(' ')} ${task.fieldWords}`.toLocaleLowerCase().includes(word)));
+        && matches(`#${task.number}`, task.title, task.desc, task.category, task.tags, task.fieldWords));
     }
     function filterBar(extra = '') {
       const project = current(), people = [...new Set(scoped().map(task => task.assignee).filter(Boolean))].sort((a, b) => a === '自分' ? -1 : b === '自分' ? 1 : a.localeCompare(b, 'ja'));
@@ -890,6 +890,14 @@ ${privacy.settingsMarkup(project)}
 
     return Object.freeze({
       render, action, privacyAction: privacy.action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, fields: Object.freeze({ inputs: setup.inputs, read: setup.read }), show, taskGantt,
+      // 「戻る」で同じ所を開くための、いま見ている場所。
+      place: () => creating ? 'new' : JSON.stringify([selected, tab === 'tasks' ? layout : tab, tab === 'links' ? documents.openId() : '']),
+      openPlace(value) {
+        if (value === 'new') { creating = true; return openView('project'); }
+        const [id, name, doc] = JSON.parse(value);
+        if (doc) documents.open(id, doc);
+        show(id, name);
+      },
       isOverview: () => !creating && !current(), afterRender: placeGantt, offerShift: links.offer, waiting: links.waiting, documents, isHeld: () => documents.isHeld() || Boolean(dragging || keyMove || links.isDragging()), number, ALL
     });
   }
