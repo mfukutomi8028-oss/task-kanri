@@ -15,7 +15,11 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
   const must=({data,error})=>{if(error)throw new Error('Site database unavailable');return data;};
   const google=async url=>{
     const {access_token}=await getAccessToken(),response=await fetchImpl(url,{headers:{Authorization:'Bearer '+access_token},redirect:'error'});
-    if(!response.ok)throw Object.assign(new Error('Google request failed'),{code:`http-${response.status}`});
+    if(!response.ok){
+      // Googleが決めた理由の符号（IAM_PERMISSION_DENIED など）だけを読む。
+      const reason=(await response.json().catch(()=>null))?.error?.details?.find(item=>item?.reason)?.reason;
+      throw Object.assign(new Error('Google request failed'),{code:`http-${response.status}${typeof reason==='string'?`-${reason}`:''}`});
+    }
     return response.json();
   };
   // 種類を表す短い符号だけを残す。文面には設定値や番号が入りうるので書かない。
