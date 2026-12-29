@@ -9,6 +9,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 header, main, footer { max-width: 960px; margin: 0 auto; padding-inline: clamp(18px, 4vw, 32px); }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding-block: 14px; }
 header strong { display: flex; align-items: center; gap: 9px; margin-right: auto; font-size: 18px; }
+header nav { display: flex; flex-wrap: wrap; gap: 0 20px; }
 header a, footer a { display: inline-flex; align-items: center; min-height: 44px; }
 main { padding-block: 24px 48px; }
 h1, h2, h3, p, ul, ol, figure { margin: 0; }
@@ -19,6 +20,8 @@ p, li { max-width: 44em; overflow-wrap: anywhere; }
 .lead { margin-top: 14px; font-size: 17px; }
 .stage { margin-top: 22px; padding: 12px 18px; border-radius: 10px; background: var(--accent-bg); }
 .note { color: var(--soft); font-size: 14px; }
+.action { display: inline-flex; align-items: center; min-height: 48px; margin: 18px 0 6px; padding: 8px 22px; border-radius: 8px; background: var(--accent); color: var(--paper); font-weight: 700; text-decoration: none; }
+.action:hover { text-decoration: underline; }
 figure { margin-top: 32px; }
 figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
 figcaption { margin-top: 8px; color: var(--soft); font-size: 14px; }
@@ -47,3 +50,13 @@ footer { padding-block: 20px 40px; border-top: 1px solid var(--line); color: var
   h2, h3 { break-after: avoid; }
   tr, .points li, figure { break-inside: avoid; }
 }
+
+/* 稼働状況（status.html） */
+[data-state] h3::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 10px; border-radius: 50%; background: var(--soft); }
+[data-state="ok"] h3::before { background: #2c8a57; }
+[data-state="stop"] h3::before { border-radius: 2px; background: #c8323f; }
+.incident { padding: 14px 0; border-top: 1px solid var(--line); }
+.incident-body { white-space: pre-wrap; }
+button { min-height: 44px; padding: 6px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .6; cursor: default; }

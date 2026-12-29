@@ -209,6 +209,8 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       if (name === 'dept-move') { moving = element.dataset.value ? { uid: '', date: '', roles: {} } : null; refresh(); return mount.querySelector(moving ? '#moveUid' : '[data-action="dept-move"]')?.focus({ preventScroll: true }); }
       if (name === 'dept-move-cancel') { const item = table.moves.find(entry => entry.id === id); if (root.confirm(`${item.name}の異動の予約を取り消しますか？`)) await run(() => store.cancelMove(item), '予約を取り消しました'); return; }
       if (name === 'dept-reload') { failed = false; return refresh(); }
+      if (name === 'dept-demo-reset') return void (root.confirm('見本を、最初の内容に戻しますか？') && root.WorkBoardDemo.reset());
+      if (name === 'dept-demo-end') return root.WorkBoardDemo.end();
       if (name === 'dept-notice-close') { const text = element.dataset.value; try { root.localStorage.setItem(HIDDEN + store.companyId(), text); } catch { /* 覚えられない端末では、また出る */ } return refresh(); }
       if (name === 'dept-rename') { const before = renaming; renaming = id; refresh(); (id ? mount.querySelector('#deptRename') : mount.querySelector(`[data-action="dept-rename"][data-id="${before}"]`))?.focus(); return; }
       if (name === 'dept-archive') {
@@ -271,7 +273,9 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       const last = dayText(Date.parse(`${lastDay}T00:00:00`));
       return `<div class="company-notice is-closed" role="status"><p>${over ? `利用の最終日（${last}）を過ぎました。いまは、読むことと控えの保存だけできます。` : `解約の手続き中です。利用の最終日は${last}で、その後は読むことと控えの保存だけできます。`}\n${copiedAt ? `控えは${dayText(copiedAt)}に受け取り済みです。` : '全社と部署のそれぞれを開いて、控えを保存してください。添付ファイルは控えに入らないため、必要なものを別に保存してください。'}</p><button type="button" class="secondary-button" data-action="backup-save">控えを保存</button>${copiedAt ? '' : `<button type="button" class="secondary-button" data-action="dept-copied"${busy ? ' disabled' : ''}>控えを受け取った</button>`}</div>`;
     }
+    const demoMarkup = () => '<div class="company-notice is-closed" role="status"><p>見本の企業です。自由に試せます。入れた内容はどこにも送らず、このタブを閉じると消えます。会話と添付は使えません。</p><button type="button" class="secondary-button" data-action="dept-demo-reset">最初に戻す</button><button type="button" class="secondary-button" data-action="dept-demo-end">見本を終える</button></div>';
     function banner() {
+      if (root.WorkBoardDemo) return demoMarkup();
       let hidden = '';
       try { hidden = root.localStorage.getItem(HIDDEN + store.companyId()) || ''; } catch { /* 出すだけ */ }
       const items = store.notices().map(item => ({ key: `n${item.at}`, text: item.text }));

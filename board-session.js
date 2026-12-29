@@ -108,6 +108,7 @@
 
   async function connect(config) {
     if (connection) return connection;
+    if (root.WorkBoardDemo) return connection = withLogin(root.WorkBoardDemo.connect());
     const [appSdk, authSdk, database] = await withTimeout(Promise.all([
       import(`${SDK_BASE}firebase-app.js`),
       import(`${SDK_BASE}firebase-auth.js`),
@@ -120,10 +121,10 @@
     useEmulator(config, auth, db, sdk);
     auth.languageCode = 'ja';
     await withTimeout(auth.authStateReady());
-    connection = { app, auth, db, sdk, second: root.WorkBoardSecondFactor.create({ auth, sdk: authSdk, element: el }),
-      company: root.WorkBoardCompanyLogin.create({ auth, sdk: authSdk }) };
-    return connection;
+    return connection = withLogin({ app, auth, db, sdk });
   }
+  const withLogin = parts => ({ ...parts, second: root.WorkBoardSecondFactor.create({ auth: parts.auth, sdk: parts.sdk.auth, element: el }),
+    company: root.WorkBoardCompanyLogin.create({ auth: parts.auth, sdk: parts.sdk.auth }) });
 
   // メッセージ機能の旧方式が残した匿名の利用者は、ログイン済みとして扱わない。
   const accountOf = auth => auth.currentUser?.providerData?.some(item => item.providerId === 'password' || item.providerId === 'microsoft.com')
@@ -496,7 +497,8 @@
     console.error('Board session could not be confirmed', error);
     show('ボードを開けませんでした',
       el('p', {}, 'ログインと権限を確認できませんでした。通信の状態を確認して、もう一度お試しください。'),
-      el('button', { type: 'button', class: 'board-session-primary', onclick: () => location.reload() }, 'もう一度試す'));
+      el('button', { type: 'button', class: 'board-session-primary', onclick: () => location.reload() }, 'もう一度試す'),
+      el('a', { class: 'board-session-link', href: 'status.html' }, '稼働状況を確かめる'));
   }
 
   // ---- 進行 ----------------------------------------------------------------

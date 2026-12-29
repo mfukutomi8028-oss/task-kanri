@@ -45,8 +45,8 @@ export async function readBoardActor({verifyToken,read},value,room){
 }
 
 const CODES=Object.freeze({ok:200,invalid:400,forbidden:403,missing:404,conflict:409,expired:409,'storage-limit':429,'daily-limit':429,limit:429,unavailable:503});
-/** 許可した画面からの要求だけを通す。答えが決まったときは response、続けてよいときは bearer を返す。 */
-export function createBoardGate({allowedOrigins,requestHeaders}){
+/** 許可した画面からの要求だけを通す。答えが決まったときは response、続けてよいときは bearer を返す。openRead は、ログインの要らない読み取り（GET）も受けて open を返す指定。 */
+export function createBoardGate({allowedOrigins,requestHeaders,openRead=false}){
   if(!Array.isArray(allowedOrigins)||!allowedOrigins.length)throw new TypeError('Allowed origins required');
   const origins=new Set(allowedOrigins);
   return request=>{
@@ -60,6 +60,7 @@ export function createBoardGate({allowedOrigins,requestHeaders}){
       headers.set('Access-Control-Max-Age','600');headers.set('Access-Control-Allow-Methods','POST, OPTIONS');headers.set('Access-Control-Allow-Headers',requestHeaders);
       return {response:new Response(null,{status:204,headers})};
     }
+    if(openRead&&request.method==='GET')return {open:true,json,reply};
     if(request.method!=='POST')return {response:json(405,{status:'invalid'})};
     const bearer=/^Bearer ([^\s,]+)$/i.exec(request.headers.get('Authorization')||'')?.[1];
     return bearer?{bearer,headers,json,reply}:{response:json(401,{status:'forbidden'})};

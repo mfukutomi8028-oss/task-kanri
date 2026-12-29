@@ -1,8 +1,8 @@
 // 管理者ボードのサーバー側で使う、Supabaseの代わり。サーバー側の検査と、画面の通しの検査で使う。
 // 本物のSQLは messaging-postgres-regression.sh が確かめる。
 export function createFakeSiteStore(){
-  const tables={workboard_site_usage_v1:[],workboard_site_billing_v1:[],workboard_attachments_v1:[],workboard_push_devices_v1:[]},stored=new Set(),forgotten=[],state={budget:{status:'ok'},size:{database:21000000,files:3000000},broken:''};
-  const KEYS={workboard_site_usage_v1:['day'],workboard_site_billing_v1:['month','company_id']};
+  const tables={workboard_site_usage_v1:[],workboard_site_billing_v1:[],workboard_attachments_v1:[],workboard_push_devices_v1:[],workboard_site_incidents_v1:[]},stored=new Set(),forgotten=[],state={budget:{status:'ok'},size:{database:21000000,files:3000000},broken:''};
+  const KEYS={workboard_site_usage_v1:['day'],workboard_site_billing_v1:['month','company_id'],workboard_site_incidents_v1:['id']};
   const done=data=>({data:structuredClone(data),error:null});
   const rpc=async(name,args)=>{
     if(state.broken===name)return {data:null,error:{message:'broken'}};

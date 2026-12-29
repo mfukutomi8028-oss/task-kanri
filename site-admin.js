@@ -5,13 +5,13 @@
   const session = await root.WorkBoardSession.ready, core = root.WorkBoardCompanyCore, { sanitizeName, inviteLink, accessPath } = root.WorkBoardSession;
   const { ref, get, update, push, query, orderByChild, limitToLast, serverTimestamp } = session.sdk.database;
   const mount = document.getElementById('siteAdmin'), DAY = 86400000, INVITE_DAYS = 7, DRILL_DAYS = 182, SHOWN = 200, { LIMITS } = core;
-  const KINDS = root.WorkBoardInquiry.KINDS, usage = root.WorkBoardSiteUsage, presets = root.WorkBoardSitePlans, server = root.WorkBoardSession.service('WORK_BOARD_SITE', 'site');
+  const KINDS = root.WorkBoardInquiry.KINDS, usage = root.WorkBoardSiteUsage, presets = root.WorkBoardSitePlans, incidents = root.WorkBoardSiteIncidents, server = root.WorkBoardSession.service('WORK_BOARD_SITE', 'site');
   const CALL_TIME = 30000, REMOVE_TIME = 150000;
   const ACTIONS = Object.freeze({
     'company.create': '企業を作成', 'company.register': '企業として登録', 'company.plan': '上限と契約を変更', 'company.contact': '連絡先とメモを変更', 'company.pause': '利用を停止', 'company.resume': '利用を再開',
     'company.notice': '企業へのお知らせ', 'company.invite': '管理者を招待', 'company.uninvite': '管理者の招待を取り消し', 'site.notice': '全企業へのお知らせ',
     'company.closing': '解約の手続きを開始', 'company.unclose': '解約の手続きを中止', 'company.arm': '企業の削除を予約', 'company.disarm': '削除の予約を取り消し', 'company.remove': '企業を削除',
-    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.preset': 'プランを変更', 'site.release': '2段階認証を外す', 'support.open': '代理確認で開く', 'support.end': '代理確認を終える'
+    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.preset': 'プランを変更', 'site.release': '2段階認証を外す', 'site.incident': '稼働状況のお知らせ', 'support.open': '代理確認で開く', 'support.end': '代理確認を終える'
   });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const clean = value => value && typeof value === 'object' ? value : {};
@@ -21,6 +21,7 @@
   let companies = [], unregistered = [], notice = null, log = [], inquiries = [], closedShown = false, tab = 'companies', opened = '', creating = false, busy = false, problem = '', made = null, state = 'loading';
   let plans = [], editing = ''; // プランの一覧と、直しているプラン（'new' は新しいプラン）
   let drill = null; // 最後の復旧の訓練
+  let reported = null; // 稼働状況のお知らせ。null は読み込み中、false は読めなかった。
   let measured = null, month = ''; // 無料枠と月末の人数。タブを開いたときにサーバーから読む。
 
   const companyOf = id => companies.find(item => item.id === id);
@@ -157,6 +158,11 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     measured = await server.ask('usage', {}, CALL_TIME);
     if (tab === 'usage') render();
   }
+  async function loadIncidents() {
+    reported = null; render();
+    reported = server.endpoint() ? await incidents.load(server.endpoint()) : false;
+    if (tab === 'status') render();
+  }
   function saveFile(name, text) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); link.download = name;
@@ -170,8 +176,8 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   function render(focus = false) {
     const item = companyOf(opened), scroll = root.scrollY;
     const body = state === 'loading' ? '<p class="note" role="status">読み込んでいます…</p>' : state === 'error' ? '<section class="panel"><p>読み込めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="reload">もう一度読み込む</button></div></section>'
-      : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'plans' ? presets.markup(plans, companies, editing, problem) : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
-    mount.innerHTML = `<header class="top"><strong><img src="assets/matomia-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matomiaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
+      : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'status' ? incidents.markup({ esc, clock, items: reported, errorBox: errorBox() }) : tab === 'plans' ? presets.markup(plans, companies, editing, problem) : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
+    mount.innerHTML = `<header class="top"><strong><img src="assets/matomia-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['status', '稼働状況'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matomiaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
     if (focus) { root.scrollTo(0, 0); mount.querySelector('h1')?.focus({ preventScroll: true }); } else root.scrollTo(0, scroll);
   }
 
@@ -279,6 +285,15 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       if (result.status !== 'ok') return report('月末の人数を読めませんでした。もう一度お試しください');
       saveFile(`Matomia_月末の人数_${month}.csv`, usage.csv(month, result.rows)); report(`${month}の${result.rows.length}社分を保存しました`);
     },
+    async incident(form, values, id) {
+      const row = { id: id || null, title: values.title.trim(), body: values.body.trim(), state: values.state };
+      problem = row.title && row.body ? '' : '件名と内容を入力してください。';
+      if (problem) return fail(form);
+      const result = await server.ask('incident', row, CALL_TIME);
+      problem = result.status === 'ok' ? '' : '載せられませんでした。通信を確認して、もう一度お試しください。';
+      if (problem) return fail(form);
+      await Promise.all([load(), loadIncidents()]); render(); report(id ? '更新しました' : '稼働状況のページに載せました');
+    },
     async release(form, values) {
       const email = values.email.trim();
       problem = /^[^\s@]+@[^\s@]+$/.test(email) ? '' : 'メールアドレスを入力してください。';
@@ -339,6 +354,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       return void save({ [`sitePlans/${id}`]: null, ...entry('site.preset', 'site', `「${plan.name}」を消した`) }, `プラン「${plan.name}」を消しました`);
     }
     if (action === 'usage-reload') return void loadUsage();
+    if (action === 'incidents-reload') return void loadIncidents();
     if (action === 'notice-clear') return void save({ [id ? `companies/${id}/notice` : 'siteNotice']: null, ...entry(id ? 'company.notice' : 'site.notice', id || 'site', '取り下げ') }, 'お知らせを取り下げました');
     if (action === 'uninvite') {
       if (!root.confirm(`${item.pending.name}さんへの招待を取り消しますか？\n送ったリンクは使えなくなります。`)) return;
@@ -357,7 +373,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     problem = '';
     if (action === 'inquiry-tab') { closedShown = id === 'done'; return render(); }
     if (action === 'reload') { state = 'loading'; render(); await load(); return render(); }
-    if (action === 'tab') { tab = id; opened = ''; editing = ''; creating = false; made = null; if (id === 'usage' && measured?.status !== 'ok' && server.endpoint()) void loadUsage(); }
+    if (action === 'tab') { tab = id; opened = ''; editing = ''; creating = false; made = null; if (id === 'usage' && measured?.status !== 'ok' && server.endpoint()) void loadUsage(); if (id === 'status') return void loadIncidents(); }
     if (action.startsWith('preset-')) {
       editing = action === 'preset-new' ? 'new' : action === 'preset-edit' ? id : ''; render();
       return void mount.querySelector(editing ? 'form[data-form="preset"] input' : 'h1')?.focus();

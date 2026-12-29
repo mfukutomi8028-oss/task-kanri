@@ -16,7 +16,7 @@ SQL
 for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1 workboard-push-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
-for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2 workboard-site-v3; do
+for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2 workboard-site-v3 workboard-site-v4; do
   "${db[@]}" -f "security/supabase/${migration}.sql" >/dev/null
 done
 "${db[@]}" -c 'update public.workboard_messaging_budget_policy_v1 set requests_per_day=3,sends_per_minute=2,sends_per_day=2' >/dev/null
@@ -242,7 +242,7 @@ do $$
 declare role_name text;table_name text;
 begin
   foreach role_name in array array['anon','authenticated'] loop
-    foreach table_name in array array['workboard_site_usage_v1','workboard_site_billing_v1'] loop
+    foreach table_name in array array['workboard_site_usage_v1','workboard_site_billing_v1','workboard_site_incidents_v1'] loop
       if has_table_privilege(role_name,'public.'||table_name,'SELECT') then raise exception 'Unexpected grant on %',table_name; end if;
     end loop;
     if has_function_privilege(role_name,'public.workboard_site_forget_rooms_v1(text[])','EXECUTE') or has_function_privilege(role_name,'public.workboard_site_size_v1()','EXECUTE')
