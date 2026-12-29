@@ -54,6 +54,8 @@
     await subscription?.unsubscribe();
     write(SAVED, null);
   }
+  // 配信サービスにつながらないときは AbortError になる。Braveは初めの設定でこれを止めているため、直し方を分けて案内する。
+  const refusal = error => error?.name !== 'AbortError' ? 'browser' : nav.brave ? 'brave' : 'service';
   async function enable() {
     // 許可の確認は、ボタンを押した操作の中でしか出せない。
     if (await root.Notification.requestPermission() !== 'granted') { emit(); return { status: 'denied' }; }
@@ -67,7 +69,7 @@
       const status = await send(subscription);
       if (status === 'ok') on = true; else if (!Object.keys(read(SAVED)?.boards || {}).length) await forget();
       return { status };
-    } catch (error) { console.warn('この端末で受け取る準備ができませんでした', error); return { status: 'browser' }; } finally { emit(); }
+    } catch (error) { console.warn('この端末で受け取る準備ができませんでした', error); return { status: refusal(error) }; } finally { emit(); }
   }
   async function disable() {
     const saved = read(SAVED);
