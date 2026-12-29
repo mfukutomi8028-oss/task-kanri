@@ -132,8 +132,6 @@ test('期限のお知らせは時刻を変えられ、受け取らない設定�
   const cards = page.locator('#workBoardReminderCenter article');
   await page.clock.fastForward('06:00');
   await expect(cards).toHaveCount(1);
-  // 狭い画面ではお知らせが上端に重なるため、残したまま設定を開く操作は広い画面で行う。
-  await page.setViewportSize({ width: 1366, height: 900 });
   dialog = await settings();
   await dialog.getByLabel('タスクの期限を受け取る', { exact: true }).uncheck();
   await expect(dialog.locator('[name="evening"]')).toBeDisabled();
