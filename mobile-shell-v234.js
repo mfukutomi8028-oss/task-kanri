@@ -70,8 +70,8 @@
     header.innerHTML = `
       <button type="button" class="work-mobile-menu-button" aria-label="メニューを開く" aria-expanded="false">☰</button>
       <div class="work-mobile-title">
-        <img src="assets/matomia-icon.svg?v=${VERSION}" alt="" />
-        <span class="work-mobile-title-text">Matomia</span>
+        <img src="assets/matoria-icon.svg?v=${VERSION}" alt="" />
+        <span class="work-mobile-title-text">Matoria</span>
       </div>
       <button type="button" class="work-mobile-action-button" aria-label="新しいタスクまたは予定を作成" aria-expanded="false" aria-controls="workMobileCreateMenu">＋</button>
       <div id="workMobileCreateMenu" class="work-mobile-create-menu">
@@ -170,8 +170,8 @@
     if (!title) return;
     const active = document.querySelector(".nav-item.active");
     const activeIcon = active?.querySelector("img")?.getAttribute("src");
-    title.textContent = active?.textContent?.trim() || "Matomia";
-    if (icon) icon.src = activeIcon || `assets/matomia-icon.svg?v=${VERSION}`;
+    title.textContent = active?.textContent?.trim() || "Matoria";
+    if (icon) icon.src = activeIcon || `assets/matoria-icon.svg?v=${VERSION}`;
   }
 
   function getBoardColumnLabel(column) {

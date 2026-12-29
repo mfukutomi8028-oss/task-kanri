@@ -1,4 +1,4 @@
-// 使っている人から、Matomia全体の管理者への問い合わせ。送る画面と、自分が送った分の返信の確認を受け持つ。
+// 使っている人から、Matoria全体の管理者への問い合わせ。送る画面と、自分が送った分の返信の確認を受け持つ。
 // 届いた問い合わせに返信する側は site-admin.js。読める人を守るのは許可の設定（security/account-rules.mjs の siteInquiries）。
 (function installBoardInquiry(root) {
   'use strict';
@@ -67,7 +67,7 @@
     });
     const box = el('dialog', { id: 'inquiryDialog', class: 'dialog small-dialog account-dialog', 'aria-labelledby': 'inquiryTitle' },
       el('div', { class: 'dialog-head' }, el('h2', { id: 'inquiryTitle' }, '問い合わせ'), el('button', { type: 'button', class: 'icon-button', 'aria-label': '問い合わせを閉じる', onclick: () => box.close() }, '×')),
-      el('p', { class: 'account-note' }, '困っていることや要望を、Matomiaの運営者へ送ります。企業のほかの人には見えません。'), form, message, history);
+      el('p', { class: 'account-note' }, '困っていることや要望を、Matoriaの運営者へ送ります。企業のほかの人には見えません。'), form, message, history);
     box.addEventListener('close', () => { box.remove(); dialog = null; });
     document.body.append(box);
     void showHistory();

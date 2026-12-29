@@ -15,8 +15,11 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
   const must=({data,error})=>{if(error)throw new Error('Site database unavailable');return data;};
   const google=async url=>{
     const {access_token}=await getAccessToken(),response=await fetchImpl(url,{headers:{Authorization:'Bearer '+access_token},redirect:'error'});
-    return response.ok?response.json():null;
+    if(!response.ok)throw Object.assign(new Error('Google request failed'),{code:`http-${response.status}`});
+    return response.json();
   };
+  // 種類を表す短い符号だけを残す。文面には設定値や番号が入りうるので書かない。
+  const report=(step,error)=>console.error(`board-site ${step}: ${/^[a-z0-9/_-]{1,60}$/i.exec(error?.code||error?.name||'')?.[0]||'error'}`);
   // 読む許可が無い、まだ値が無い、といったときは空にする。0とは区別する。
   async function metric([name,pick],now){
     try{
@@ -24,7 +27,7 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
       const found=await google(`https://monitoring.googleapis.com/v3/projects/${projectId}/timeSeries?${query}`);
       const series=(found?.timeSeries||[]).map(item=>(item.points||[]).map(point=>Number(point.value?.int64Value??point.value?.doubleValue)).filter(Number.isFinite)).filter(points=>points.length);
       return series.length?Math.round(series.reduce((sum,points)=>sum+(pick==='max'?Math.max(...points):points[0]),0)):null;
-    }catch(_){return null;}
+    }catch(error){report(`metric ${name}`,error);return null;}
   }
   async function update(changes){
     const entries=Object.entries(changes);
@@ -32,8 +35,7 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
   }
   return createBoardSiteService({
     clock,read,verifyToken,
-    // 種類を表す短い符号だけを残す。文面には設定値や番号が入りうるので書かない。
-    report:(step,error)=>console.error(`board-site ${step}: ${/^[a-z0-9/_-]{1,60}$/i.exec(error?.code||error?.name||'')?.[0]||'error'}`),
+    report,
     reserveRequest:uid=>budget.reserveRequest('site',8,'p_'+sha(uid).slice(0,32)),
     // 中身を読まず、場所の番号だけを取り出す。
     listBoards:async()=>{const found=await google(new URL('roomsV2.json?shallow=true',databaseURL).href);if(!record(found))throw new Error('Board list unavailable');return Object.keys(found);},

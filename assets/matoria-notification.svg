@@ -1,3 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Matomia">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Matoria">
   <!-- Windows/Chromium notifications may crop icons aggressively. Keep the mark inside a generous transparent safe area. -->
   <rect x="24" y="24" width="80" height="80" rx="18" fill="#2a3bb7"/><g transform="translate(24 24) scale(.625)"><path d="M32 96V52a16 16 0 0 1 32 0V84M64 52a16 16 0 0 1 32 0V65" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><circle cx="96" cy="92" r="9.5" fill="#ffc53d"/></g></svg>

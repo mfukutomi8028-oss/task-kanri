@@ -46,7 +46,7 @@ for (const width of [1366, 390]) {
     await page.goto('/?room=' + ROOM, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
     await page.waitForFunction(() => document.documentElement.dataset.firstPaintVersion === window.WORK_BOARD_RELEASE?.version);
-    await expect(page.locator('.brand-mark img')).toHaveAttribute('src', /matomia-icon\.svg/);
+    await expect(page.locator('.brand-mark img')).toHaveAttribute('src', /matoria-icon\.svg/);
     for (const [selector, basename] of selectors) {
       await expect(page.locator(selector)).toHaveAttribute('src', new RegExp(basename.replace('.', '\\.')));
     }
