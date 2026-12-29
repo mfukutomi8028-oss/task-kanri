@@ -140,7 +140,7 @@ async function install(page,{personId=pA,member=true,approved=true,connected=tru
       return Promise.reject(Error('Unexpected synthetic action '+action));
     };
   },{personId,member,approved,connected,unknownFirstCreate,group,sourceId,SERVER,pA,pB,endpoint});
-  held.get(page).release();
+  await held.get(page).release();
   await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
 }
 const ui=page=>{const root=page.locator('#modernOriginRoot');return {root,trigger:root.locator('.origin-message-trigger'),dialog:root.locator('dialog.origin-message-host')};};
