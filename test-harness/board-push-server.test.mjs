@@ -1,6 +1,7 @@
 // 閉じていても届くお知らせのサーバー側。記憶だけのFirebaseとSupabaseと配信サービスで、だれに何が届くかを確かめる。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {createBoardPushAdapters,createBoardPushRuntime} from '../security/board-push-runtime.mjs';
 import {createBoardPushHandler,localTime,scheduleReceivers} from '../security/board-push.mjs';
 import {createFakePushStore} from './fake-push-store.mjs';
@@ -105,6 +106,12 @@ test('期限は、手元の時刻で夕方に翌日分、朝に当日分を1回�
   assert.equal(await until('2026-12-29T18:00:00+09:00'),3,'受け取らない設定');
   edit.noticeSettings={due:{evening:'20:00',morning:'08:30'}};
   assert.equal(await until('2026-12-29T19:59:00+09:00'),3);assert.equal(await until('2026-12-29T20:10:00+09:00'),4,'本人が選んだ時刻');
+});
+
+test('期限を知らせる間隔ごとに、受け取る端末があれば定期処理が呼ぶ',async()=>{
+  const [cron,push]=await Promise.all(['supabase/workboard-push-cron-v1.sql','board-push.mjs'].map(file=>readFile(new URL(`../security/${file}`,import.meta.url),'utf8')));
+  const every=push.match(/DUE_EVERY=(\d+)/)[1];
+  assert.ok(cron.includes(`or (extract(minute from now())::int%${every}=0 and exists(select 1 from public.workboard_push_devices_v1))`));
 });
 
 test('受け取らない種類と、止める時間には送らない',async()=>{
