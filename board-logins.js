@@ -38,7 +38,7 @@
   }
 
   function view(person) {
-    const own = person.uid === session.uid, rows = el('ul', { class: 'account-logins' }), message = el('p', { class: 'account-status', role: 'status' });
+    const own = person.uid === session.uid, rows = el('ul', { class: 'account-logins' }), message = el('p', { class: 'account-part-status', role: 'status' });
     const others = el('button', { type: 'button', class: 'ghost-button', hidden: true }, 'この端末以外をすべて外す');
     let items = [];
     const report = (text, error = false) => { message.textContent = text; message.classList.toggle('is-error', error); };
@@ -76,7 +76,7 @@
   const REFUSED = { forbidden: '外せませんでした。画面を読み込み直してから、もう一度お試しください。', conflict: 'ほかの企業でも使っている人のため、ここからは外せません。「問い合わせ」から知らせてください。', missing: 'この企業のメンバーではありません。', limit: '1日に外せる数を超えました。明日お試しください。' };
   function releaseSection(person) {
     if (!server.endpoint()) return null;
-    const message = el('p', { class: 'account-status', role: 'status' }), report = (text, error = false) => { message.textContent = text; message.classList.toggle('is-error', error); };
+    const message = el('p', { class: 'account-part-status', role: 'status' }), report = (text, error = false) => { message.textContent = text; message.classList.toggle('is-error', error); };
     const press = el('button', { type: 'button', class: 'ghost-button', onclick: async () => {
       if (!root.confirm(`${person.name}の2段階認証を外しますか？\n本人からの依頼だと、電話や対面で確かめてから進めてください。外すと、パスワードだけでログインできます。`)) return;
       press.disabled = true; report('外しています…');

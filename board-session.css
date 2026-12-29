@@ -201,10 +201,10 @@
 .second-factor-form label { font-size: 14px; font-weight: 700; }
 .second-factor-form input[name="code"], .board-session .second-factor-form input { max-width: 220px; min-height: 46px; margin: 0; font-size: 22px; letter-spacing: .18em; font-variant-numeric: tabular-nums; }
 .second-factor-form .board-session-primary, .second-factor-actions .board-session-primary { min-height: 44px; }
-.second-factor-status:empty { display: none; }
-.second-factor-status { margin: 4px 0; font-size: 14px; }
-.second-factor-status.is-error { color: #b91c2b; font-weight: 700; }
-.account-dialog[data-theme="dark"] .second-factor-status.is-error { color: #e695a0; }
+.account-part-status:empty { display: none; }
+.account-part-status { margin: 4px 0; font-size: 14px; }
+.account-part-status.is-error { color: #b91c2b; font-weight: 700; }
+.account-dialog[data-theme="dark"] .account-part-status.is-error { color: #e695a0; }
 .second-factor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .second-factor-qr svg { display: block; width: 190px; height: 190px; border-radius: 8px; }
 .second-factor-key { display: block; margin: 0 0 12px; font-size: 16px; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; }

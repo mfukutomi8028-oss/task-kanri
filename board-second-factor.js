@@ -25,7 +25,7 @@
     const enrolled = () => sdk.multiFactor(auth.currentUser).enrolledFactors;
     // このログインで、コードまで確かめたか。サーバーと許可の設定も、同じ印を見る。
     const used = async (fresh = false) => Boolean((await auth.currentUser.getIdTokenResult(fresh)).claims.firebase?.sign_in_second_factor);
-    const line = () => el('p', { class: 'second-factor-status', role: 'status' });
+    const line = () => el('p', { class: 'account-part-status', role: 'status' });
     const tell = (node, text, error = false) => { node.textContent = text; node.classList.toggle('is-error', error); };
 
     // 6桁のコードの欄。全角の数字や空白が入っても受け取る。
@@ -56,7 +56,7 @@
       const box = el('div', { class: 'second-factor' });
       const press = (text, work, className = 'ghost-button') => {
         const node = el('button', { type: 'button', class: className, onclick: async () => {
-          const status = box.querySelector('.second-factor-status');
+          const status = box.querySelector('.account-part-status');
           node.disabled = true; tell(status, '');
           try { await work(status); } catch (error) { console.warn('2段階認証を設定できませんでした', codeOf(error) || error); tell(status, messageOf(error), true); } finally { node.disabled = false; }
         } }, text);

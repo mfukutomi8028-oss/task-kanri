@@ -19,7 +19,10 @@ export function createSiteServer({ clock = Date.now, metrics = {} } = {}) {
     const value = Object.entries(metrics).find(([name]) => decodeURIComponent(url).includes(name))?.[1];
     return Response.json(value === undefined ? {} : { timeSeries: [{ points: [{ value: { int64Value: String(value) } }] }] });
   };
-  const handle = createBoardSiteHandler({ allowedOrigins: [ORIGIN], service: createBoardSiteAdapters({ auth: { deleteUsers: async ids => { accounts.push(...ids); return { failureCount: 0 }; } }, verifyToken, database: { ref },
+  const never = async () => { throw new Error('この検査では使わない'); };
+  const auth = { deleteUsers: async ids => { accounts.push(...ids); return { failureCount: 0 }; }, updateUser: never, getUserByEmail: never,
+    projectConfigManager: () => ({ getProjectConfig: async () => ({ multiFactorConfig: { state: 'ENABLED', providerConfigs: [{ state: 'ENABLED', totpProviderConfig: { adjacentIntervals: 1 } }] } }), updateProjectConfig: never }) };
+  const handle = createBoardSiteHandler({ allowedOrigins: [ORIGIN], service: createBoardSiteAdapters({ auth, verifyToken, database: { ref },
     supabase: store.supabase, projectId: 'demo', databaseURL: 'https://demo.firebaseio.com', getAccessToken: async () => ({ access_token: 'server' }), fetchImpl, clock }) });
   async function connect(page) {
     await page.addInitScript(endpoint => Object.defineProperty(window, 'WORK_BOARD_SITE', { configurable: true, get: () => ({ enabled: true, endpoint }), set() {} }), ENDPOINT);
