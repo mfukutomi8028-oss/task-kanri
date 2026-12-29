@@ -38,7 +38,7 @@
         : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
           el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
-          inviteSection(), requireSection(), message) : null,
+          inviteSection(), requireSection(), keepSection(), message) : null,
     secondSection(), root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
       el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
@@ -86,6 +86,28 @@
       if (wanted && !root.confirm('全員に2段階認証を求めますか？\nいま開いている人も、設定するまで使えなくなります。先に知らせておくことをおすすめします。')) { check.checked = false; return; }
       await saveWith(async () => ({ [path('secondFactor')]: wanted || null }), wanted ? '全員に2段階認証を求めるようにしました。' : '2段階認証は、使いたい人だけにしました。', ['member.second', '全員', wanted ? '求める' : '求めない']);
       await load().catch(() => {});
+    });
+    return box;
+  }
+
+  // 会話を残す期間。決めてから30日は消さない。短くしたときも、あらためて30日待つ。
+  function keepSection() {
+    const select = el('select', { id: 'accountMessageKeep', disabled: true }, el('option', { value: '0' }, '期間を決めない'), ...[12, 36, 60].map(months => el('option', { value: String(months) }, `${months / 12}年`)));
+    const note = el('p', { class: 'account-note' }), show = value => {
+      select.value = String(value?.months || 0); select.disabled = false;
+      note.textContent = value ? `${value.months / 12}年を過ぎたメッセージと添付を、${new Date(value.at + 30 * 86400000).toLocaleDateString('ja-JP')}から毎日自動で消します。消したものは戻せません。` : 'いまは、メッセージを自動では消しません。';
+    };
+    const load = async () => show((await get(ref(session.db, path('messageKeep')))).val());
+    const box = el('details', { class: 'account-roles' }, el('summary', {}, '会話の保存期間'),
+      el('p', { class: 'account-note' }, '残しておく決まりのある記録は、会話ではなくタスクや文書に残してください。会話は、会話設定から1つずつ書き出せます。'),
+      el('div', { class: 'account-board' }, el('label', { for: 'accountMessageKeep' }, 'メッセージを残す期間'), select), note);
+    const failed = error => { console.warn('会話の保存期間を読めませんでした', error); note.textContent = '読み込めませんでした。通信を確認して、もう一度開いてください。'; };
+    box.addEventListener('toggle', () => { if (box.open) void load().catch(failed); });
+    select.addEventListener('change', async () => {
+      const months = Number(select.value), label = months ? `${months / 12}年` : '期間を決めない';
+      if (months && !root.confirm(`メッセージを残す期間を${label}にしますか？\n30日後から、${label}を過ぎたメッセージと添付を自動で消します。消したものは戻せません。`)) { void load().catch(failed); return; }
+      await saveWith(async () => ({ [path('messageKeep')]: months ? { months, at: session.sdk.database.serverTimestamp() } : null }), '会話の保存期間を変えました。', ['member.keep', '全員', label]);
+      await load().catch(failed);
     });
     return box;
   }

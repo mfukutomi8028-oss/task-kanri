@@ -100,7 +100,7 @@ export function createMessagingLiveCommands({session,directory,api,personal,acti
     },
     manageGroup(conversationId,command){
       if(!isConversationId(conversationId)||!conversationId.startsWith('group_')||activeConversation()!==conversationId
-        ||!['rename','invite','removeMember','transferOwner','leave','setArchived'].includes(command?.type)
+        ||!['rename','invite','removeMember','transferOwner','leave','setArchived','setPosting'].includes(command?.type)
         ||!Number.isSafeInteger(command.expectedRevision)||command.expectedRevision<1)return Promise.resolve(fail('invalid'));
       return execute(conversationId,command);
     },

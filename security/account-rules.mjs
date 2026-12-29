@@ -537,6 +537,9 @@ export const accountRules = {
         },
         // 全員に2段階認証を求めるか。求める人は、先に自分が使っていること。まだ使っていない人にも、求められていることは見せる。
         secondFactor: { '.read': isListed, '.write': `!${isSub} && ${isAdmin} && (!newData.exists() || ${usedSecond})`, '.validate': 'newData.val() === true' },
+        // 会話の保存期間（月）。at から30日たつと、過ぎた会話をサーバーが消し始める。
+        messageKeep: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm} && (!newData.exists() || newData.child('at').val() === now)`, '.validate': "newData.hasChildren(['months', 'at'])",
+          months: { '.validate': 'newData.val() === 12 || newData.val() === 36 || newData.val() === 60' }, at: { '.validate': 'newData.isNumber()' }, ...noOther },
         // 企業が使わないと決めた機能。企業の全員が、画面から隠すために読む。
         off: { '.read': canRead, $feature: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `newData.val() === true && $feature.matches(/^(${FEATURES.join('|')})$/)` } },
         // だれが、いつ、どの端末でログインしているか。s とログインした時刻（秒）を番号にする。本人と企業の管理者だけが読む。

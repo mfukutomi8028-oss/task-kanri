@@ -22,8 +22,14 @@
 .people-last:focus-visible{outline:2px solid var(--accent);outline-offset:2px}`;
 
   function create({ esc, getSnapshot }) {
+    // いま開いている場所の全員。部署では部署の全員、全社では企業の全員になる。1人ずつ選べる人数のうちは出さない。
+    const EVERYONE = 3;
+    function everyone(users) {
+      const company = root.WorkBoardCompany, here = company?.departments().find(item => item.id === company.roomId());
+      return users.length < EVERYONE ? [] : [{ id: 'everyone', name: `${here?.name || (root.WorkBoardCompanyCore?.kindOf(company?.roomId()) === 'project' ? 'プロジェクト' : '全社')}の全員`, members: users }];
+    }
     // グループは、入っている人をまとめて選ぶだけ。同じ人が重なっても、お知らせは1人に1通になる。
-    const groups = () => { const users = others(); return (getSnapshot().peopleGroups || []).map(group => ({ ...group, members: group.members.filter(name => users.includes(name)) })).filter(group => group.members.length); };
+    const groups = () => { const users = others(); return [...everyone(users), ...(getSnapshot().peopleGroups || []).map(group => ({ ...group, members: group.members.filter(name => users.includes(name)) })).filter(group => group.members.length)]; };
     const key = () => `work-board-notify-last:${getSnapshot().roomId}:${getSnapshot().currentUser}`;
     const others = () => (getSnapshot().users || []).filter(name => name !== getSnapshot().currentUser);
     function last() {

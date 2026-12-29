@@ -3,6 +3,7 @@ import {createCompanyBindingReader,readApprovedMessagingActor} from './messaging
 // Server-side orchestration. Persistence must enforce the exact supplied actor,
 // membership epoch and record at commit time, not just before a transaction.
 import {messagingBudgetDecision} from './messaging-budget.mjs';
+import {mayPost} from './messaging-conversation-commands.mjs';
 import {createMessagingMessageCommands} from './messaging-message-commands.mjs';
 import {createFirebaseMessagingActivityPublisher} from './messaging-activity-publisher.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId,messageIdFor,validateRoomMessageInput} from '../workspace-messaging-core.js';
@@ -52,7 +53,7 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
     const control=await readControl({roomId,conversationId});
     const member=control?.members?.[personId];
     if(control?.status!=='active'||member?.active!==true||!isMessagingTimestamp(member.joinedAt))return null;
-    return {uid,login,roomId,conversationId,personId,joinedAt:member.joinedAt,members:control.members,controlRevision:control.revision};
+    return {uid,login,roomId,conversationId,personId,joinedAt:member.joinedAt,members:control.members,controlRevision:control.revision,mayPost:mayPost(control,personId)};
   }
   // Re-check of an access that authorize() already granted in this request.
   // The first check stays sequential (no control read before an approved
@@ -106,14 +107,14 @@ export function createMessagingMutationService({verifyToken,readBinding,readCont
       if(!access||expectedPersonId!==undefined&&access.personId!==expectedPersonId)return fail('forbidden');
       stage='prepare';
       const messageId=type==='send'?messageIdFor(access.personId,clean.requestId):clean.messageId;
-      if(!messageId.startsWith('msg_'+access.personId+'_'))return fail('forbidden');
+      if(!messageId.startsWith('msg_'+access.personId+'_')||type==='send'&&!access.mayPost)return fail('forbidden');
       if(type==='send'&&reserveSend){
         stage='send-budget';
         const budget=messagingBudgetDecision(await timed('sendBudget',()=>reserveSend(access.personId)));
         if(budget.status!=='ok')return budget;
       }
       const now=clock();if(!isMessagingTimestamp(now)||now<=access.joinedAt)return fail('conflict');
-      const {members,controlRevision,...actor}=access;
+      const {members,controlRevision,mayPost:_mayPost,...actor}=access;
       const requested=clean.input?.confirmationRequested===true;
       if(requested&&(!Number.isSafeInteger(controlRevision)||controlRevision<1))return fail('unavailable');
       if(type==='send'&&clean.input.attachmentIds.length){

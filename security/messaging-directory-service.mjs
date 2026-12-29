@@ -28,6 +28,7 @@ function project(control,personId,includePeople=false){
     if(control.kind==='group'){
       row.title=control.title;
       if(control.channel!=null)row.channel=control.channel;
+      if(control.adminsOnly===true)row.adminsOnly=true;
       if(includePeople)row.participantIds=Object.entries(control.members).filter(([,record])=>record.active).map(([person])=>person);
     }
     if(control.kind==='direct')row.peerId=Object.keys(control.members).find(id=>id!==personId);

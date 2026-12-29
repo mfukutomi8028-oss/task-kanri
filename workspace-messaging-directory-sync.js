@@ -24,7 +24,8 @@ function memberRow(row,identity){
     const ids=row.participantIds;
     if(ids!==undefined&&(!Array.isArray(ids)||ids.length!==memberCount||new Set(ids).size!==ids.length||!ids.includes(identity.personId)||ids.some(id=>!isPersonId(id))))throw new TypeError('Invalid group participants');
     if(row.channel!==undefined&&row.channel!==identity.roomId&&!isSubRoomId(row.channel))throw new TypeError('Invalid department conversation');
-    return Object.freeze({...clean,title:row.title,...(row.channel===undefined?{}:{channel:row.channel}),...(ids?{participantIds:Object.freeze([...ids])}:{})});
+    if(row.adminsOnly!==undefined&&row.adminsOnly!==true)throw new TypeError('Invalid posting rule');
+    return Object.freeze({...clean,title:row.title,...(row.channel===undefined?{}:{channel:row.channel}),...(row.adminsOnly?{adminsOnly:true}:{}),...(ids?{participantIds:Object.freeze([...ids])}:{})});
   }
   if(status!=='active'||role!=='member')throw new TypeError('Invalid individual conversation');
   if(kind==='self'&&memberCount===1&&id===conversationIdFor({...identity,kind,personIds:[identity.personId]}))return Object.freeze(clean);

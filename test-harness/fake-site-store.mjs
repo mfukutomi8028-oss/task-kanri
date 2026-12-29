@@ -8,6 +8,7 @@ export function createFakeSiteStore(){
     if(state.broken===name)return {data:null,error:{message:'broken'}};
     if(name==='workboard_reserve_messaging_request_v2')return done(state.budget);
     if(name==='workboard_site_size_v1')return done(state.size);
+    if(name==='workboard_site_forget_files_v1'){tables.workboard_attachments_v1=tables.workboard_attachments_v1.filter(row=>!args.p_ids.includes(row.attachment_id));return done({status:'ok'});}
     if(name!=='workboard_site_forget_rooms_v1')throw new Error('Unexpected rpc '+name);
     forgotten.push(...args.p_rooms);tables.workboard_attachments_v1=tables.workboard_attachments_v1.filter(row=>!args.p_rooms.includes(row.room_id));
     return done({status:'ok'});
