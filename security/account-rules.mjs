@@ -24,7 +24,10 @@ const running = `!root.child('companies/' + ${company} + '/paused').exists()`;
 // 外された端末（ログイン1回ごとの記録 logins に out が付いたもの）からは、読み書きできない。
 const loginHere = "'s' + auth.token.auth_time";
 const keptIn = `!root.child('roomsV2/' + ${company} + '/access/logins/' + auth.uid + '/' + ${loginHere} + '/out').exists()`;
-const isOpen = `${running} && ${keptIn} && (!${isSub} || root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists())`;
+// 企業が2段階認証を求めているときは、認証アプリのコードも使ったログインだけを通す。
+const usedSecond = 'auth.token.firebase.sign_in_second_factor != null';
+const isStrong = `(!root.child('roomsV2/' + ${company} + '/access/secondFactor').exists() || ${usedSecond})`;
+const isOpen = `${running} && ${keptIn} && ${isStrong} && (!${isSub} || root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists())`;
 const isListed = `${signedIn} && ${member('auth.uid')}.exists()`;
 const canRead = `${isListed} && ${isOpen}`;
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。
@@ -409,6 +412,8 @@ export const accountRules = {
             ...noOther
           }
         },
+        // 全員に2段階認証を求めるか。求める人は、先に自分が使っていること。まだ使っていない人にも、求められていることは見せる。
+        secondFactor: { '.read': isListed, '.write': `!${isSub} && ${isAdmin} && (!newData.exists() || ${usedSecond})`, '.validate': 'newData.val() === true' },
         // だれが、いつ、どの端末でログインしているか。s とログインした時刻（秒）を番号にする。本人と企業の管理者だけが読む。
         // 書けるのは、いまの端末の分だけ。ほかの端末には out（外した時刻）だけを付けられ、取り消せない。
         logins: { $uid: {
@@ -419,6 +424,7 @@ export const accountRules = {
             seen: { '.validate': `${kept} || (${isLoginHere} && newData.val() === now)` },
             device: { '.validate': `${kept} || (${isLoginHere} && newData.isString() && newData.val().length >= 1 && newData.val().length <= 40)` },
             left: { '.validate': `${kept} || (${isLoginHere} && newData.val() === now)` },
+            strong: { '.validate': `${kept} || (${isLoginHere} && newData.val() === true && ${usedSecond})` },
             out: { '.validate': `${kept} || newData.val() === now` },
             ...noOther
           }

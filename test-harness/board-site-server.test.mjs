@@ -19,7 +19,7 @@ function fixture(change={}){
   const at=path=>path?path.split('/').reduce((node,key)=>node?.[key],data):data;
   function put(path,value){const keys=path.split('/'),last=keys.pop();let node=data;for(const key of keys)node=node[key]??={};if(value===null)delete node[last];else node[last]=value;
     for(let depth=keys.length;value===null&&depth;depth--){const parent=keys.slice(0,depth-1).reduce((n,key)=>n[key],data),key=keys[depth-1];if(!Object.keys(parent[key]).length)delete parent[key];else break;}}
-  let pushed=0;const removed=[],store=createFakeSiteStore(),deleted=[];
+  let pushed=0;const removed=[],store=createFakeSiteStore(),deleted=[],cleared=[];
   store.tables.workboard_attachments_v1.push({attachment_id:'f1',room_id:A},{attachment_id:'f2',room_id:P},{attachment_id:'f3',room_id:OTHER});['f1','f2','f3'].forEach(id=>store.stored.add(id));
   const ref=(path='')=>({key:path.split('/').pop(),get:async()=>({val:()=>structuredClone(at(path))??null}),push:()=>({key:'log'+(++pushed)}),remove:async()=>{if(state.stopAt===path)throw new Error('stopped');removed.push(path);put(path,null);},
     update:async changes=>{for(const [key,value] of Object.entries(changes))put(path?`${path}/${key}`:key,value);},
@@ -31,13 +31,14 @@ function fixture(change={}){
     const name=/firebaseio|total_bytes|monthly_sent|active_connections/.exec(decodeURIComponent(url))[0];
     return Response.json({timeSeries:[{points:{total_bytes:[{value:{int64Value:'5000000'}}],monthly_sent:[{value:{int64Value:'900000000'}},{value:{int64Value:'1'}}],active_connections:[{value:{int64Value:'2'}},{value:{int64Value:'7'}}]}[name]}]});
   };
-  const users={site:'uidSite',boss:'uidBoss'};
-  const service=createBoardSiteAdapters({auth:{deleteUsers:async ids=>{deleted.push(...ids);return {failureCount:0};}},verifyToken:async value=>{if(!users[value])throw Error('bad');return {uid:users[value],firebase:{sign_in_provider:'password'}};},
+  const users={site:'uidSite',boss:'uidBoss',staff:'uidStaff'};
+  const service=createBoardSiteAdapters({auth:{deleteUsers:async ids=>{deleted.push(...ids);return {failureCount:0};},updateUser:async(uid,change)=>{assert.deepEqual(change,{multiFactor:{enrolledFactors:null}});cleared.push(uid);},
+      getUserByEmail:async email=>{if(email!=='boss@example.com')throw Object.assign(new Error('none'),{code:'auth/user-not-found'});return {uid:'uidBoss'};},projectConfigManager:()=>({getProjectConfig:async()=>state.project||{},updateProjectConfig:async change=>{state.project=change;state.updates=(state.updates||0)+1;}})},verifyToken:async value=>{if(!users[value])throw Error('bad');return {uid:users[value],firebase:{sign_in_provider:'password'}};},
     database:{ref},supabase:store.supabase,projectId:'demo',databaseURL:'https://demo.firebaseio.com',getAccessToken:async()=>({access_token:'server-token'}),fetchImpl,clock:()=>state.now});
   const handle=createBoardSiteHandler({allowedOrigins:[origin],service});
   const call=async(token,action,payload={})=>{const response=await handle(new Request('https://site.example.test/',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,payload})}));return {http:response.status,...await response.json()};};
   const tick=()=>handle(new Request('https://site.example.test/',{method:'POST',body:'{"action":"tick"}'}));
-  return {...store,store,state,data,call,tick,handle,removed,deleted};
+  return {...store,store,state,data,call,tick,handle,removed,deleted,cleared};
 }
 const ended={company:A,name:'合成株式会社'};
 
@@ -101,6 +102,30 @@ test('途中で止まったときは、企業の登録を残し、続きから�
   assert.equal((await f.call('site','remove',ended)).status,'ok');
   assert.deepEqual([f.data.roomsV2[A],f.data.companies[A],f.deleted],[undefined,undefined,['uidBoss']]);
   const g=fixture();g.state.shallow=false;assert.equal((await g.call('site','remove',ended)).http,503,'場所の一覧を読めないときは始めない');assert.deepEqual([g.removed,g.stored.size],[[],3]);
+});
+
+test('認証アプリのコードを使えるようにする設定は、1回だけ整える',async()=>{
+  const f=fixture();await f.tick();
+  assert.deepEqual(f.state.project,{multiFactorConfig:{state:'ENABLED',providerConfigs:[{state:'ENABLED',totpProviderConfig:{adjacentIntervals:1}}]}});
+  f.state.now+=DAY;await f.tick();assert.equal(f.state.updates,1);
+});
+
+test('企業の管理者は、自分の企業だけを使うメンバーの2段階認証を外せる',async()=>{
+  const f=fixture({paused:undefined,closing:undefined}),ask=(token,uid,company=A)=>f.call(token,'releaseMember',{company,uid});
+  f.data.roomsV2[A].access.members.uidNew=member('editor','新人');f.data.userBoards.uidNew={[A]:true,[D]:true,[P]:true};
+  assert.equal((await ask('boss','uidNew')).http,200);assert.deepEqual(f.cleared,['uidNew']);
+  for(const [token,uid,company,http,label] of [['boss','uidStaff',A,409,'ほかの企業でも使う人'],['boss','uidBoss',A,403,'自分'],['staff','uidNew',A,403,'管理者でない'],['boss','uidStaff',OTHER,403,'ほかの企業'],['boss','uidGone',A,404,'いない人'],['boss','uidNew',D,400,'部署'],['nobody','uidNew',A,403,'知らない人']])
+    assert.equal((await ask(token,uid,company)).http,http,label);
+  f.data.roomsV2[A].access.secondFactor=true;assert.equal((await ask('boss','uidNew')).http,403,'求めている企業では、本人も使っていること');
+  delete f.data.roomsV2[A].access.secondFactor;f.data.siteAdmins.uidNew=true;assert.equal((await ask('boss','uidNew')).http,409,'全体の管理者');
+  assert.deepEqual(f.cleared,['uidNew']);
+});
+
+test('全体の管理者は、メールアドレスを指定して外し、記録が残る',async()=>{
+  const f=fixture(),ask=(token,email)=>f.call(token,'release',{email});
+  assert.equal((await ask('boss','boss@example.com')).http,403);assert.equal((await ask('site','none@example.com')).http,404);assert.equal((await ask('site','x')).http,400);assert.deepEqual(f.cleared,[]);
+  assert.equal((await ask('site','boss@example.com')).http,200);assert.deepEqual(f.cleared,['uidBoss']);
+  const [log]=Object.values(f.data.siteAudit);assert.deepEqual([log.action,log.uid,log.target],['site.release','uidSite','uidBoss']);
 });
 
 test('設定がないときは動かない',async()=>{

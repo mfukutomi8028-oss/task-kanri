@@ -113,7 +113,7 @@
     useEmulator(config, auth, db, sdk);
     auth.languageCode = 'ja';
     await withTimeout(auth.authStateReady());
-    connection = { app, auth, db, sdk };
+    connection = { app, auth, db, sdk, second: root.WorkBoardSecondFactor.create({ auth, sdk: authSdk, element: el }) };
     return connection;
   }
 
@@ -229,11 +229,13 @@
           await persist();
           await withTimeout(sdk.auth.signInWithEmailAndPassword(auth, address, secret));
         } catch (error) {
+          if (connection.second.isNeeded(error)) return showCode(error);
           setStatus(loginMessage(error), true);
           return false;
         }
         return true;
       }).then(ok => {
+        if (ok === undefined) return;
         if (ok) { markActive(); return enter(); }
         password.value = '';
         password.focus();
@@ -241,6 +243,20 @@
     });
     show('ログイン', form, button('パスワードを設定・再設定する', () => showReset(email.value.trim())),
       el('a', { class: 'board-session-link', href: 'about.html' }, 'Matomiaについて'));
+  }
+
+  // 2段階認証を使っている人の、パスワードの次の画面。
+  function showCode(error) {
+    show('確認コードを入力', connection.second.challenge(error, () => { markActive(); return enter(); }),
+      el('p', {}, 'スマートフォンをなくしたときは、企業の管理者に「端末」の画面から2段階認証を外してもらってください。'), button('ログインへ戻る', () => showLogin()));
+  }
+  // 企業が全員に2段階認証を求めていて、このログインではまだ使っていないとき。
+  function showSecondFactor(account, reopen) {
+    clearCachedBoardData();
+    const again = notice => connection.sdk.auth.signOut(connection.auth).then(() => showLogin(notice));
+    if (connection.second.enrolled().length) return again('この企業では2段階認証が必要です。もう一度ログインして、コードを入力してください。');
+    show('2段階認証を設定してください', el('p', {}, 'この企業では、ログインに2段階認証が必要です。設定が終わると、続きから使えます。'),
+      connection.second.setup(async () => await connection.second.used(true) ? reopen() : again('設定できました。もう一度ログインして、コードを入力してください。')), signedInNote(account.email));
   }
 
   function showReset(address) {
@@ -495,7 +511,7 @@
         canEdit: canEditAs(member.role) && !readOnly, canAdd: member.role !== 'viewer' && !readOnly, readOnly,
         // 付箋とToDoは、部署を切り替えても同じものを出すため、企業のルームに置く。Ver.711までの限定プロジェクトだけは、その中に置いたまま。
         roomId, companyId, homeId: origin && !origin.company ? roomId : companyId, siteAdmin,
-        boardCount: boards.length, app, auth, db, sdk,
+        boardCount: boards.length, app, auth, db, sdk, second: connection.second,
         uidFor: name => directory.get(sanitizeName(name)) || ''
       });
       watchAccess(roomId, account.uid, member, remember);
@@ -510,6 +526,7 @@
           return showLogin('この端末は、ログインしている端末の一覧から外されました。続けて使うときは、もう一度ログインしてください。');
         }
         const paused = await read(`companies/${companyId}/paused`).catch(() => null);
+        if (!paused && await read(accessPath(companyId, 'secondFactor')).catch(() => null) && !await connection.second.used()) return showSecondFactor(account, () => openBoard(roomId, boards));
         return paused ? showPaused(account, paused) : isInside(roomId) ? showInside(account, roomId) : showRequest(roomId, false);
       }
       showFailure(error);

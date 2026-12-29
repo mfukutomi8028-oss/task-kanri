@@ -1,4 +1,5 @@
 // Trusted server-side history boundary. Never import this into the browser.
+import {loginOf} from './board-access.mjs';
 import {createCompanyBindingReader} from './messaging-authorization.mjs';
 import {isMessagingRoomId,isPersonId,compareCursor,isConversationId,isMessageId,isMessagingTimestamp,projectMessagingMessage} from '../workspace-messaging-core.js';
 
@@ -20,7 +21,7 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
     try{identity=await verifyToken(token);}catch(_){return null;}
     if(!uidKey(identity?.uid))return null;
     const uid=identity.uid;
-    const binding=await readBinding({roomId,uid,login:identity.auth_time});
+    const binding=await readBinding({roomId,uid,login:loginOf(identity)});
     if(!isRecord(binding)||binding.uid!==uid||binding.roomId!==roomId||binding.approved!==true
         ||binding.active!==true||!isPersonId(binding.personId))return null;
     const personId=binding.personId;
@@ -35,7 +36,7 @@ export function createMessagingHistoryService({verifyToken,readBinding,readMembe
     let identity;
     try{identity=await verifyToken(token);}catch(_){return false;}
     if(identity?.uid!==access.uid)return false;
-    const [binding,member]=await Promise.all([readBinding({roomId,uid:access.uid,login:identity.auth_time}),readMember({roomId,conversationId,personId:access.personId})]);
+    const [binding,member]=await Promise.all([readBinding({roomId,uid:access.uid,login:loginOf(identity)}),readMember({roomId,conversationId,personId:access.personId})]);
     return isRecord(binding)&&binding.uid===access.uid&&binding.roomId===roomId&&binding.approved===true&&binding.active===true&&binding.personId===access.personId
       &&isRecord(member)&&member.active===true&&member.joinedAt===access.joinedAt;
   }

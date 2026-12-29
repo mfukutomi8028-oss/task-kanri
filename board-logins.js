@@ -18,8 +18,8 @@
   const ready = (async () => {
     here = `s${(await session.auth.currentUser.getIdTokenResult()).claims.auth_time}`;
     const mine = (await get(ref(session.db, pathOf(session.uid)))).val() || {};
-    const old = Object.entries(mine).filter(([, item]) => !item.out && item.seen < Date.now() - KEEP).map(([login]) => [pathOf(session.uid, login), null]);
-    await update(ref(session.db), { ...Object.fromEntries(old), [`${pathOf(session.uid, here)}/seen`]: serverTimestamp(), [`${pathOf(session.uid, here)}/device`]: nameOf(navigator.userAgent) });
+    const strong = await session.second.used(), old = Object.entries(mine).filter(([, item]) => !item.out && item.seen < Date.now() - KEEP).map(([login]) => [pathOf(session.uid, login), null]);
+    await update(ref(session.db), { ...Object.fromEntries(old), [`${pathOf(session.uid, here)}/seen`]: serverTimestamp(), [`${pathOf(session.uid, here)}/device`]: nameOf(navigator.userAgent), ...(strong ? { [`${pathOf(session.uid, here)}/strong`]: true } : {}) });
     onValue(ref(session.db, `${pathOf(session.uid, here)}/out`), value => { if (value.exists()) void Promise.resolve(root.WorkBoardPush?.release()).catch(() => {}).then(() => root.location.reload()); }, () => {});
   })().catch(error => console.warn('ログインの記録を残せませんでした', error));
 
@@ -44,7 +44,7 @@
     const report = (text, error = false) => { message.textContent = text; message.classList.toggle('is-error', error); };
     const state = item => item.out ? `${time(item.out)}に外しました` : item.left ? `${time(item.left)}にログアウト` : `最後に開いた日時 ${time(item.seen)}`;
     function row(item) {
-      return el('li', {}, el('div', {}, el('strong', {}, item.device, item.here ? el('span', { class: 'account-here' }, 'この端末') : null), el('small', {}, `ログイン ${time(loggedIn(item.login))}`), el('small', {}, state(item))),
+      return el('li', {}, el('div', {}, el('strong', {}, item.device, item.here ? el('span', { class: 'account-here' }, 'この端末') : null), el('small', {}, `ログイン ${time(loggedIn(item.login))}${item.strong ? '（2段階認証）' : ''}`), el('small', {}, state(item))),
         item.open && !item.here ? el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.device}（${time(loggedIn(item.login))}にログイン）を外す`, onclick: () => void drop([item]) }, '外す') : null);
     }
     async function load() {
@@ -71,12 +71,27 @@
     box.addEventListener('toggle', () => { if (box.open) void own.load(); });
     return box;
   }
+  // スマートフォンをなくしたメンバーの2段階認証を外す。確かめて外すのはサーバー（board-site.mjs の releaseMember）。
+  const server = board.service('WORK_BOARD_SITE', 'site');
+  const REFUSED = { forbidden: '外せませんでした。画面を読み込み直してから、もう一度お試しください。', conflict: 'ほかの企業でも使っている人のため、ここからは外せません。「問い合わせ」から知らせてください。', missing: 'この企業のメンバーではありません。', limit: '1日に外せる数を超えました。明日お試しください。' };
+  function releaseSection(person) {
+    if (!server.endpoint()) return null;
+    const message = el('p', { class: 'account-status', role: 'status' }), report = (text, error = false) => { message.textContent = text; message.classList.toggle('is-error', error); };
+    const press = el('button', { type: 'button', class: 'ghost-button', onclick: async () => {
+      if (!root.confirm(`${person.name}の2段階認証を外しますか？\n本人からの依頼だと、電話や対面で確かめてから進めてください。外すと、パスワードだけでログインできます。`)) return;
+      press.disabled = true; report('外しています…');
+      const result = await root.WorkBoardAudit.around('member.release', person.name, () => server.ask('releaseMember', { company: session.companyId, uid: person.uid }, 20000), { refused: { status: 'unavailable' } });
+      press.disabled = false;
+      if (result.status === 'ok') report('外しました。本人に、ログインしてから設定し直すよう伝えてください。'); else report(REFUSED[result.status] || '外せませんでした。通信を確認して、もう一度お試しください。', true);
+    } }, '2段階認証を外す');
+    return el('details', { class: 'account-roles' }, el('summary', {}, 'スマートフォンをなくしたとき'), el('p', { class: 'account-note' }, '認証アプリのコードを出せなくなった人の2段階認証を外します。使っていない人には何も起きません。'), press, message);
+  }
   // 企業の管理者が、メンバーの行から開く。
   function open(person) {
     dialog?.remove();
     const shown = view(person), close = () => dialog.close();
     dialog = el('dialog', { id: 'loginsDialog', class: 'dialog small-dialog account-dialog', 'aria-labelledby': 'loginsTitle' },
-      el('div', { class: 'dialog-head' }, el('h2', { id: 'loginsTitle' }, `${person.name}の端末`), el('button', { type: 'button', class: 'icon-button', 'aria-label': '端末の一覧を閉じる', onclick: close }, '×')), shown.node);
+      el('div', { class: 'dialog-head' }, el('h2', { id: 'loginsTitle' }, `${person.name}の端末`), el('button', { type: 'button', class: 'icon-button', 'aria-label': '端末の一覧を閉じる', onclick: close }, '×')), shown.node, releaseSection(person));
     dialog.dataset.theme = document.getElementById('modernOriginRoot')?.dataset.theme || 'light';
     document.body.append(dialog); dialog.showModal(); void shown.load();
   }

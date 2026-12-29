@@ -232,6 +232,29 @@ try {
   await deny('外した端末の記録の片付け', () => clerk.set(`${clerkPath}/s1700000001`, null));
   await allow('ログアウトの記録', () => clerk.update({ [`${clerkPath}/${clerkLogin}/left`]: stamp }));
 
+  // 2段階認証。認証アプリを使ったログインの印を付けた通行証で、同じ人として読み書きする。
+  const strongly = async user => {
+    const [head, body] = (await user.auth.currentUser.getIdToken()).split('.'), claims = JSON.parse(Buffer.from(body, 'base64url')), again = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const pass = `${head}.${again({ ...claims, firebase: { ...claims.firebase, sign_in_second_factor: 'totp' } })}.`;
+    const ask = async (child, options) => { const response = await fetch(`http://127.0.0.1:9000/${child.split('/').map(encodeURIComponent).join('/')}.json?ns=${PROJECT}&auth=${pass}`, options), value = await response.json(); if (!response.ok) throw new Error(value.error); return value; };
+    return { get: child => ask(child), set: (child, value) => ask(child, { method: 'PUT', body: JSON.stringify(value === stamp ? { '.sv': 'timestamp' } : value) }) };
+  };
+  const strongBoss = await strongly(boss), strongClerk = await strongly(clerk), needed = `${A}/secondFactor`;
+  await deny('使っていない管理者が、全員に2段階認証を求める', () => boss.set(needed, true));
+  await deny('管理者でない人が求める', () => strongClerk.set(needed, true));
+  await deny('使っていないログインを、使ったと記録する', () => clerk.set(`${clerkPath}/${clerkLogin}/strong`, true));
+  await allow('使ったログインの記録', () => strongClerk.set(`${clerkPath}/${clerkLogin}/strong`, true));
+  await deny('ほかの値で求める', () => strongBoss.set(needed, 'yes'));
+  await allow('使っている管理者が求める', () => strongBoss.set(needed, true));
+  await deny('求められた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
+  await deny('求められた後の、使っていない管理者の読取', () => boss.get(`${R}/shared`));
+  await deny('使っていない管理者が、求めるのをやめる', () => boss.set(needed, null));
+  await allow('求められていることの確認', () => clerk.get(needed));
+  await deny('外の人による確認', () => other.get(needed));
+  await allow('使っている人の読取', () => strongClerk.get(`${R}/shared`));
+  await allow('求めるのをやめる', () => strongBoss.set(needed, null));
+  await allow('やめた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
+
   // 解約の手続き。始める・やめる・予約するのは全体の管理者、控えを受け取った記録は企業の管理者だけ。
   const leaving = `companies/${C}/closing`, begin = change => ({ at: stamp, lastDay: '2027-01-31', ...change });
   await deny('企業の管理者による解約の開始', () => boss.set(leaving, begin()));

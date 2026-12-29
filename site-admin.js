@@ -11,7 +11,7 @@
     'company.create': '企業を作成', 'company.register': '企業として登録', 'company.plan': '上限と契約を変更', 'company.contact': '連絡先とメモを変更', 'company.pause': '利用を停止', 'company.resume': '利用を再開',
     'company.notice': '企業へのお知らせ', 'company.invite': '管理者を招待', 'company.uninvite': '管理者の招待を取り消し', 'site.notice': '全企業へのお知らせ',
     'company.closing': '解約の手続きを開始', 'company.unclose': '解約の手続きを中止', 'company.arm': '企業の削除を予約', 'company.disarm': '削除の予約を取り消し', 'company.remove': '企業を削除',
-    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練'
+    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.release': '2段階認証を外す'
   });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const clean = value => value && typeof value === 'object' ? value : {};
@@ -127,7 +127,9 @@ ${step.at === 4 ? typed('arm', '削除を予約する', '') : ''}${step.at === 5
     return `<div class="head"><div><h1 tabindex="-1">問い合わせ</h1><p class="note">使っている人から届いた困りごとや要望です。返信は、送った本人だけが読めます。</p></div></div>
 <nav class="tabs" aria-label="問い合わせの状況">${[[false, '未対応', waiting], [true, '対応済み', done]].map(([value, label, items]) => `<button type="button" data-action="inquiry-tab" data-id="${value ? 'done' : ''}"${closedShown === value ? ' aria-current="page"' : ''}>${label} ${items.length}</button>`).join('')}</nav>${errorBox()}
 ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KINDS[item.kind] || item.kind)}：${esc(nameOf(item.company))} ${esc(item.name)}さん</h2><p class="note">${clock(item.at)}・画面「${esc(item.screen)}」・Ver.${esc(item.version)}</p></div></div><p class="message">${esc(item.text)}</p>
-<form data-form="reply" data-id="${esc(item.id)}"><label>返信<textarea name="text" maxlength="1000">${esc(item.reply || '')}</textarea></label><div class="actions"><button class="primary">${item.reply ? '返信を直す' : '返信して対応済みにする'}</button><button type="button" data-action="inquiry-close" data-id="${esc(item.id)}">${item.closedAt ? '未対応に戻す' : '返信せず対応済みにする'}</button></div></form></section>`).join('') || `<section class="panel"><p class="note">${closedShown ? '対応済みの' : '未対応の'}問い合わせはありません。</p></section>`}`;
+<form data-form="reply" data-id="${esc(item.id)}"><label>返信<textarea name="text" maxlength="1000">${esc(item.reply || '')}</textarea></label><div class="actions"><button class="primary">${item.reply ? '返信を直す' : '返信して対応済みにする'}</button><button type="button" data-action="inquiry-close" data-id="${esc(item.id)}">${item.closedAt ? '未対応に戻す' : '返信せず対応済みにする'}</button></div></form></section>`).join('') || `<section class="panel"><p class="note">${closedShown ? '対応済みの' : '未対応の'}問い合わせはありません。</p></section>`}
+<section class="panel"><h2>ログインできなくなった人の2段階認証を外す</h2><p class="note">メンバーの分は、その企業の管理者が外せます。管理者が1人だけの企業で、その人がスマートフォンをなくしたときに使います。本人だと、登録してある連絡先への電話などで確かめてから外してください。</p>
+<form data-form="release"><label>その人のメールアドレス<input name="email" type="email" maxlength="254" autocomplete="off"></label><div class="actions"><button>2段階認証を外す</button></div></form></section>`;
   }
   function usageMarkup() {
     if (!server.endpoint()) return '<div class="head"><div><h1 tabindex="-1">利用量</h1></div></div><section class="panel"><p class="note">いまは使えません。</p></section>';
@@ -260,6 +262,16 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       const result = await server.ask('billing', { month }, CALL_TIME);
       if (result.status !== 'ok') return report('月末の人数を読めませんでした。もう一度お試しください');
       saveFile(`Matomia_月末の人数_${month}.csv`, usage.csv(month, result.rows)); report(`${month}の${result.rows.length}社分を保存しました`);
+    },
+    async release(form, values) {
+      const email = values.email.trim();
+      problem = /^[^\s@]+@[^\s@]+$/.test(email) ? '' : 'メールアドレスを入力してください。';
+      if (problem) return fail(form);
+      if (!root.confirm(`${email} の2段階認証を外しますか？\nパスワードだけでログインできるようになります。`)) return;
+      const result = await server.ask('release', { email }, CALL_TIME);
+      problem = result.status === 'ok' ? '' : result.status === 'missing' ? 'このメールアドレスの人は見つかりません。' : '外せませんでした。もう一度お試しください。';
+      if (problem) return fail(form);
+      await load(); render(); report('2段階認証を外しました');
     },
     async drill(form, values) {
       const minutes = Number(values.minutes), ok = values.ok === '1', memo = values.memo.trim();

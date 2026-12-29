@@ -1,6 +1,7 @@
 // Trusted conversation commands. No user-supplied identity, credentials or
 // direct client control writes. The persistence adapter must enforce the
 // binding and roster revision at the commit boundary.
+import {loginOf} from './board-access.mjs';
 import {createCompanyBindingReader} from './messaging-authorization.mjs';
 import {isConversationId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 import {applyConversationCommand} from './messaging-conversation-commands.mjs';
@@ -25,7 +26,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   async function authorize(token,roomId){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(!uidKey(identity?.uid))return null;
-    const uid=identity.uid,binding=await readBinding({roomId,uid,login:identity.auth_time});
+    const uid=identity.uid,binding=await readBinding({roomId,uid,login:loginOf(identity)});
     if(!record(binding)||binding.uid!==uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
     const roster=decodeRoster(await readRoster({roomId}));
     if(!roster.people.some(p=>p.personId===binding.personId&&!p.left))return null;
@@ -38,7 +39,7 @@ export function createMessagingConversationService({verifyToken,readBinding,read
   async function reauthorize(token,roomId,first){
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     if(identity?.uid!==first.uid)return null;
-    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid,login:identity.auth_time}),readRoster({roomId})]);
+    const [bindingRead,rosterRead]=await Promise.allSettled([readBinding({roomId,uid:first.uid,login:loginOf(identity)}),readRoster({roomId})]);
     if(bindingRead.status==='rejected')throw bindingRead.reason;
     const binding=bindingRead.value;
     if(!record(binding)||binding.uid!==first.uid||binding.roomId!==roomId||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
