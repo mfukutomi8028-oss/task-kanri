@@ -73,7 +73,7 @@ for(const width of [320,390,1366]){
   await expect(board).toBeVisible();
   const groupNames=await board.locator(':scope > .origin-task-group .group-title strong').allTextContents();
   const statusOrder=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().statuses);
-  expect(groupNames).toEqual(statusOrder.filter(name=>name!=='完了'));
+  expect(groupNames).toEqual([...statusOrder.filter(name=>name!=='完了'),'完了']);
   const row=board.locator('.item-row',{hasText:'最終確認の手配'});
   await expect(row.locator('.origin-board-card-person')).toContainText('担当');
   await expect(row.locator('.origin-board-card-due.urgent')).toContainText('期限');

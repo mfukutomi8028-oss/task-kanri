@@ -54,7 +54,7 @@ for (const width of [1366, 390]) test(`${width}px：控えを保存し、新し�
   const by = { by: '編集', uid: uidOf('編集') };
   await putDb(`${BOARD}/worklogs/worklog-synthetic-1`, { task: 'mid', ...by, date: '2026-12-01', minutes: 45, note: '調べもの', createdAt: NOW - 9 * DAY, updatedAt: NOW - 8 * DAY });
   await putDb(`${BOARD}/workTotals/mid`, 45);
-  await putDb(`${BOARD}/projectTemplates`, { index: { t1: { name: 'ひな形', count: 1, by: '編集', savedAt: NOW } }, body: { t1: '{"tasks":[]}' } });
+  await putDb(`${BOARD}/projectTemplates`, { index: { t1: { name: 'テンプレート', count: 1, by: '編集', savedAt: NOW } }, body: { t1: '{"tasks":[]}' } });
   await putDb(`${BOARD}/views/view-synthetic-1`, { name: '自分の確認待ち', query: '{}', by: uidOf('編集'), byName: '編集', updatedAt: NOW });
   await putDb(`${BOARD}/personal/${uidOf('管理')}/todos/x`, { title: PRIVATE });
   await visit(page, '管理');

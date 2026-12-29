@@ -65,3 +65,45 @@ PR #1005 was merged first as Ver.668. The Hallmark candidate is therefore Ver.66
 - Preserve existing size keys and multipliers and add xlarge (150%), xxlarge (175%), huge (200%), display (250%); the metadata stays bounded. Users see explicit percentages. Older cached builds may not understand new keys, so synchronize the release identifier and retain the established plain-text fallback.
 - Do not include non-selectable field-title options. Put "文字色" and "文字サイズ" outside the native selects; reflect uniform selected styles, with no selected option and an external mixed-state indication for mixed ranges.
 - Group common commands and choices on the same toolbar. Integrate the toolbar into the sticky paper surface with a subtle divider rather than a detached floating white panel; use Origin tokens in memo context and readable light-paper colors in sticky context even in dark mode. Keep 44px controls, focus, selection, and autosave. Verify real selected ranges, mixed/default styles, persisted heading size and colors, 320/1366px geometry and existing regressions.
+
+## 画面の役割と言葉（Ver.713）
+
+同じ機能には同じ名前と同じ部品を使う。画面を足すとき、文言を書くときは、この表に合わせる。
+
+| 画面 | 目的 | 置かないもの |
+| --- | --- | --- |
+| タスク | すべてのプロジェクトを合わせて、毎日の作業を進める | 計画の設定、資料 |
+| プロジェクト一覧 | 計画どうしの進み具合を比べる | タスクの一覧・ボード・ガントチャート |
+| 1つのプロジェクト | その計画の進み具合、タスク、日程、資料を見る | ほかの計画のタスク |
+
+- 表示の切り替えは、どちらの画面でも「一覧・ボード・ガントチャート」の順に並べる。ボードは `originBoardMarkup`、ガントチャートは `origin-projects.js` の `chart` だけで描き、画面ごとに作り分けない。
+- 複数選択は `selectedBulk`、まとめての変更は `origin-bulk-edit.js` に1つだけ置く。
+- ページの見出しは、メニューの名前と同じにする（「今日」は日付、「メモ」は業務メモ・個人付箋を出す）。
+
+| 使う言葉 | 使わない言葉 |
+| --- | --- |
+| 期限超過 | 期限切れ（招待リンクの期限を除く） |
+| 担当未設定 | 担当者なし、担当なし |
+| 期限なし | 期限が未定 |
+| 今日まで | 今日が期限 |
+| テンプレート | ひな形 |
+| ToDo | 個人ToDo |
+| メンバー（ボードの参加者） | 利用者（いま操作している本人を指すときだけ使う） |
+| やめる | キャンセル |
+| 進行中（完了・予約を除いたもの） | 未完了と混ぜない |
+
+見出しの上に、意味を足さない英語の飾り文字を置かない。
+
+## 企業と部署の言葉（Ver.800）
+
+| 使う言葉 | 意味 | 使わない言葉 |
+| --- | --- | --- |
+| 企業 | 契約の単位。1つの企業に1つのルーム | 組織、スペース、別のボード |
+| 全社 | 企業の全員が使う場所 | 共通、一般 |
+| 部署 | 選んだ人だけが使う場所 | チーム、別の部署のボード |
+| 限定プロジェクト | 部署や全社の中で、さらに見る人を絞ったプロジェクト | 非公開、秘密 |
+| 管理者ボード | 業務管理ボード全体の管理者だけが使う、全企業の管理画面 | サイト管理 |
+| 企業の管理者／部署の管理者 | 企業の人と部署を管理する人／その部署の人を決める人 | ルームの管理者 |
+
+- 場所の切り替えは左メニューの一番上だけに置く。部署を開いても、画面の並びと名前は同じにする。
+- 部署の中身を隠すことは、画面ではなくデータの置き場所とRulesで守る。

@@ -17,7 +17,7 @@
 .status-ask .group-name{width:100%;min-height:44px;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit}
 .status-ask .group-delete{margin-right:auto;color:var(--red)}`;
   const ERRORS = {
-    'name-taken': '利用者やボードと同じ名前は使えません。担当者と見分けがつかなくなるためです。別の名前にしてください。',
+    'name-taken': 'メンバーやボードと同じ名前は使えません。担当者と見分けがつかなくなるためです。別の名前にしてください。',
     'revision-or-relation-mismatch': 'ほかの端末で先に変わりました。いったん閉じて、もう一度お試しください。', 'permission-denied': '編集する権限がないため、保存できませんでした。'
   };
 

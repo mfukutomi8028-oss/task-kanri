@@ -3989,12 +3989,12 @@ test('Origin new-item popup is reachable by keyboard and hands focus back on Esc
   const root=await launchOriginV415(page,'origin-create-menu-focus');
   const trigger=root.locator('#createBtn');
   const popup=root.locator('#createMenu');
-  const first=popup.getByRole('button',{name:'共有タスクを作成'});
+  const first=popup.getByRole('button',{name:'タスクを作成'});
   await trigger.press('Enter');
   await expect(first).toBeFocused({timeout:2000});
   await expect(trigger).toHaveAttribute('aria-expanded','true');
   await page.keyboard.press('Tab');
-  await expect(popup.getByRole('button',{name:'個人ToDoを作成'})).toBeFocused();
+  await expect(popup.getByRole('button',{name:'ToDoを作成'})).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
   await expect(trigger).toBeFocused();

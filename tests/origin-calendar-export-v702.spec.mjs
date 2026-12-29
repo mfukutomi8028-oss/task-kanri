@@ -60,7 +60,8 @@ for (const width of [1366, 390]) test(`${width}px：予定の画面から、期�
 test('ガントチャートからは、そのプロジェクトの期限だけを書き出す', async ({ page }) => {
   const root = await open(page);
   await root.locator('.side-list [data-action="project-open"]').filter({ hasText: '端末の入れ替え' }).click();
-  await root.locator('[data-action="project-tab"][data-value="gantt"]').click();
+  await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+  await root.locator('[data-action="project-layout"][data-value="gantt"]').click();
   await root.locator('[data-action="gantt-calendar"]').click();
   const dialog = root.locator('#originCalendarExport');
   await expect(dialog).toContainText('「端末の入れ替え」の期限を');

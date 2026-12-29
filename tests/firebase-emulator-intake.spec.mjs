@@ -159,7 +159,7 @@ test('閲覧だけの人は受付を読めるが、操作とフォームの作�
   await expect(host.locator('#sideProjects [data-action="project-new"]')).toHaveCount(0);
 });
 
-test('番号は重ならずに付き、ひな形とガントの変更が共同データへ保存される', async ({ page, browser }) => {
+test('番号は重ならずに付き、テンプレートとガントの変更が共同データへ保存される', async ({ page, browser }) => {
   await openBoard(page, '管理');
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } }), second = await context.newPage();
   await openBoard(second, '編集');

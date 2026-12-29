@@ -153,7 +153,7 @@ test('Today existing task, schedule and ToDo sections open the right details',as
   }
   await expect(root.getByRole('heading',{name:/先に進めたいこと/})).toBeVisible();
   await expect(root.getByRole('heading',{name:/今日の予定/})).toBeVisible();
-  await expect(root.getByRole('heading',{name:/個人ToDo/})).toBeVisible();
+  await expect(root.getByRole('heading',{name:/^ToDo/})).toBeVisible();
 });
 
 test('Today existing quick-add shortcuts still open each creation form',async({page})=>{
@@ -193,6 +193,6 @@ test('Today keeps the three existing sections without a duplicated briefing',asy
   await expect(root.locator('.origin-day-briefing')).toHaveCount(0);
   await expect(root.getByRole('heading',{name:/先に進めたいこと/})).toBeVisible();
   await expect(root.getByRole('heading',{name:/今日の予定/})).toBeVisible();
-  await expect(root.getByRole('heading',{name:/個人ToDo/})).toBeVisible();
+  await expect(root.getByRole('heading',{name:/^ToDo/})).toBeVisible();
   await expect(root.locator('.origin-today-shortcuts button')).toHaveCount(3);
 });

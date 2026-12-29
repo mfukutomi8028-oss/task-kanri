@@ -163,9 +163,15 @@ test('一覧とプロジェクトで、担当・優先度・期限をまとめ�
 
 test('プロジェクトの一覧からも、まとめて完了と項目の変更ができる', async ({ page }) => {
   const root = await open(page), id = await addTask(page, { title: '棚卸しの準備' });
-  await root.locator('#sideProjects .side-list [data-action="project-open"]').first().click();
+  await page.evaluate(async taskId => {
+    const bridge = window.WorkBoardPaletteBridge, { roomId, currentUser } = bridge.readSnapshot(), send = command => bridge.dispatch({ ownerRoom: roomId, ownerUser: currentUser, ...command });
+    await send({ type: 'project.save', values: { name: '合成の計画', color: 'teal' } });
+    const { tasks, projects } = bridge.readSnapshot();
+    await send({ type: 'task.plan', items: [{ id: taskId, revision: tasks.find(item => item.id === taskId).revision, patch: { projectId: projects[0].id } }] });
+  }, id);
+  await root.locator('#sideProjects .side-list [data-action="project-open"]').filter({ hasText: '合成の計画' }).click();
   await root.locator('#workspace [data-action="project-tab"][data-value="tasks"]').click();
-  await root.locator(`#workspace [data-project-pick="${id}"]`).check();
+  await root.locator(`#workspace [data-action="bulk-toggle"][data-id="${id}"]`).check();
   await root.locator('#workspace [data-action="bulk-edit"]').click();
   await root.locator('#originBulkReviewDialog [name="priority"]').selectOption('緊急');
   await root.locator('#originBulkReviewConfirm').click();

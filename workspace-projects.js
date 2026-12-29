@@ -335,8 +335,8 @@ export function createProjectStore({
     return writeProject(existing.id, existing.revision, () => null, 'project-delete');
   }
 
-  // ひな形から、プロジェクトと最初のタスクをまとめて作る。全部作るか、何も作らないかのどちらか。
-  // 自作のひな形と複製では、項目（key）どうしの親子（parentKey）と前提（needs）も、新しいタスクどうしの関係として作る。
+  // テンプレートから、プロジェクトと最初のタスクをまとめて作る。全部作るか、何も作らないかのどちらか。
+  // 自作のテンプレートと複製では、項目（key）どうしの親子（parentKey）と前提（needs）も、新しいタスクどうしの関係として作る。
   async function startProject(command) {
     if (!canEdit()) return { ok: false, error: 'permission-denied' };
     const now = Date.now(), user = currentUser(), items = Array.isArray(command.tasks) ? command.tasks : [];
@@ -357,7 +357,7 @@ export function createProjectStore({
         projectId: project.id, milestoneId: project.milestones[item.milestoneId] ? item.milestoneId : '', parentId: ids.get(item.parentKey) || '', estimate: core.hours(item.estimate), fields: extra.values, id,
         createdBy: user, createdAt: now + index, updatedBy: user, updatedAt: now + index });
       task.lastChange = makeTaskChangeInfo(null, task);
-      task.history = appendHistory([], command.source === 'copy' ? 'プロジェクトの複製で作成しました。' : 'ひな形から作成しました。');
+      task.history = appendHistory([], command.source === 'copy' ? 'プロジェクトの複製で作成しました。' : 'テンプレートから作成しました。');
       drafts[task.id] = { ...task, revision: 1 };
       if (core.isDate(item.startDate)) startChanges[task.id] = { date: item.startDate, updatedAt: now, updatedBy: user, revision: 1 };
       const before = (item.needs || []).map(key => ids.get(key)).filter(other => other && other !== id);

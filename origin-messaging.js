@@ -171,7 +171,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const scope=listScope;
     for(const invite of invites){
       const row=el('div','om-invite-row'),copy=el('div','om-invite-copy'),actions=el('div','om-invite-actions'),status=el('small','om-feedback');status.setAttribute('role','status');
-      copy.append(el('strong','',invite.title),el('small','',(resolvePerson(invite.invitedBy)||'利用者')+' からの招待'));
+      copy.append(el('strong','',invite.title),el('small','',(resolvePerson(invite.invitedBy)||'メンバー')+' からの招待'));
       let pending=false;
       async function respond(accept){if(pending||disposed||!sameScope(scope,listIdentity())||!row.isConnected)return;pending=true;yes.disabled=no.disabled=true;
         try{const result=await commands.respondInvite(invite.conversationId,accept);if(disposed||!sameScope(scope,listIdentity())||!row.isConnected)return;if(result?.status!=='ok'){status.textContent='招待を更新できません。再取得してください。';yes.disabled=no.disabled=false;}else void reloadList();}catch(_){if(row.isConnected&&sameScope(scope,listIdentity())){status.textContent='通信に失敗しました。';yes.disabled=no.disabled=false;}}finally{pending=false;}}
@@ -318,7 +318,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       const detailCurrent=()=>detailProgress?.isConnected&&dialog.open&&isCurrent();
       function showDetail(rows){
         if(!detailCurrent())return;
-        detailProgress.replaceChildren(...rows.map(r=>{const item=el('div','om-confirm-person');item.append(el('strong','',resolvePerson(r.personId)||'利用者'),el('span','',r.status==='left'?'退会':r.status==='confirmed'?'確認済み':'未確認'));if(r.confirmedAt!==null)item.append(el('time','',dateText(r.confirmedAt)+' '+timeText(r.confirmedAt)));return item;}));
+        detailProgress.replaceChildren(...rows.map(r=>{const item=el('div','om-confirm-person');item.append(el('strong','',resolvePerson(r.personId)||'メンバー'),el('span','',r.status==='left'?'退会':r.status==='confirmed'?'確認済み':'未確認'));if(r.confirmedAt!==null)item.append(el('time','',dateText(r.confirmedAt)+' '+timeText(r.confirmedAt)));return item;}));
       }
       async function refresh(membersPromise){
         if(!isCurrent())return;
@@ -402,7 +402,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         status.textContent='';content.replaceChildren();
         if(!group.channel)content.append(el('h3','','参加者'));
         const roleLabels=group.channel?{owner:'管理者',admin:'管理者',member:'メンバー'}:{owner:'所有者',admin:'管理者',member:'参加者'},names=el('ul');
-        for(const row of group.members)names.append(el('li','',(resolvePerson(row.id)||'利用者')+'（'+roleLabels[row.role]+'）'));
+        for(const row of group.members)names.append(el('li','',(resolvePerson(row.id)||'メンバー')+'（'+roleLabels[row.role]+'）'));
         content.append(names);
         if(group.invitations.length)content.append(el('p','','招待中 '+group.invitations.length+'人'));
         if(group.channel){content.append(el('p','','参加者は、'+(group.channel===c.roomId?'企業のメンバー':'部署のメンバー')+'と同じになります。変えるときは、「部署と権限」かアカウントの画面を使います。'));return;}
@@ -614,7 +614,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     content.addEventListener('pointerup',event=>{const held=press;press=null;if(!held||event.pointerId!==held.id||performance.now()-held.at<500||Math.hypot(event.clientX-held.x,event.clientY-held.y)>8)return;event.preventDefault();openMessageMenu(m,c,article,event.clientX,event.clientY);});
   }
   function renderMessage(m,c){const own=m.senderId===c.personId,article=el('article','om-message'+(own?' om-own':''));article.dataset.messageId=m.id;
-    const header=el('div','om-message-meta'),byline=el('div','om-message-byline'),name=el('strong','',resolvePerson(m.senderId)||'利用者');name.title=name.textContent;
+    const header=el('div','om-message-meta'),byline=el('div','om-message-byline'),name=el('strong','',resolvePerson(m.senderId)||'メンバー');name.title=name.textContent;
     const stamp=el('div','om-message-stamp');stamp.append(el('time','',timeText(m.createdAt)));if(m.editedAt)stamp.append(el('span','','編集済み'));byline.append(name,stamp);header.append(byline);article.append(header);
     const content=el('div','om-message-body');if(m.deletedAt!=null){content.append(el('p','om-deleted','メッセージは削除されました'));article.append(content);return article;}
     if(m.replyTo){const quote=el('div','om-quote','返信');content.append(quote);void resolver.resolveQuote(m.replyTo,c).then(r=>{if(quote.isConnected&&messageContextValid(c))quote.textContent=r.status==='available'?r.excerpt:'元のメッセージを参照できません';});}

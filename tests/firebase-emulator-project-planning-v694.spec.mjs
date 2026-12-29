@@ -54,7 +54,7 @@ test('状態の一覧とタスクの移し替えは1回で保存し、古い画�
   expect(await other.evaluate(() => window.WorkBoardPaletteBridge.readSnapshot().commonStatuses.includes('業者対応中'))).toBe(false);
 });
 
-test('分類の色とひな形は、全員に届き、同時の変更を上書きしない', async ({ page, browser }) => {
+test('分類の色とテンプレートは、全員に届き、同時の変更を上書きしない', async ({ page, browser }) => {
   await openBoard(page, '管理');
   const other = await newPage(browser);
   await openBoard(other, '編集');
