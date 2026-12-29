@@ -86,7 +86,7 @@ for (const [width, theme] of [[320, 'light'], [390, 'dark'], [1366, 'light']]) {
 
     await openTool(root, 'transfer');
     const [download] = await Promise.all([page.waitForEvent('download'), command(root, 'export', 'tasks').click()]);
-    expect(download.suggestedFilename()).toMatch(/^Matomia_タスク_\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(download.suggestedFilename()).toMatch(/^Matoria_タスク_\d{4}-\d{2}-\d{2}\.csv$/);
     const text = fs.readFileSync(await download.path(), 'utf8');
     expect(text.startsWith('\ufeff件名,')).toBe(true);
     expect(text).toContain('プリンター点検');

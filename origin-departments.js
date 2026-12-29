@@ -11,7 +11,7 @@
   const PEOPLE = svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6M16 5.2a3 3 0 0 1 0 5.6M18 14.6c1.9.8 3 2.7 3 5.4"/>');
   const ERRORS = Object.freeze({
     conflict: 'ほかの端末の更新と重なったか、権限がないため、変えられませんでした。画面を読み込み直して、もう一度お試しください。', network: '保存できませんでした。通信を確認して、もう一度お試しください。',
-    'permission-denied': 'この操作は、企業の管理者だけが行えます。', unregistered: '部署を使うには、Matomiaの運営者による企業の登録が必要です。'
+    'permission-denied': 'この操作は、企業の管理者だけが行えます。', unregistered: '部署を使うには、Matoriaの運営者による企業の登録が必要です。'
   });
   const FULL = '使わない部署をしまうか、「アカウント」の「上限を増やす申し込み」から申し込んでください。';
   const errorText = result => result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。${FULL}` : ERRORS[result.error] || ERRORS.network;
@@ -199,7 +199,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       if (name === 'dept-mine') { mineOpen = !mineOpen; refresh(); return mount.querySelector('[data-action="dept-mine"]')?.focus({ preventScroll: true }); }
       if (name === 'dept-review') return void await run(() => store.reviewed(`${table.people.length}人・${table.departments.filter(item => !item.archived).length}部署`), '権限の見直しを記録しました');
       if (name === 'dept-copied') {
-        if (root.confirm('必要な控えをすべて保存しましたか？\n記録すると、Matomiaの運営者が停止へ進めるようになります。')) await run(() => store.copied(), '控えを受け取ったことを記録しました');
+        if (root.confirm('必要な控えをすべて保存しましたか？\n記録すると、Matoriaの運営者が停止へ進めるようになります。')) await run(() => store.copied(), '控えを受け取ったことを記録しました');
         return;
       }
       if (name === 'dept-until') { const before = until; until = element.dataset.value; refresh(); return (until ? mount.querySelector('.dept-until input') : mount.querySelector(`[data-action="dept-until"][data-value="${before}"]`))?.focus({ preventScroll: true }); }
@@ -276,10 +276,10 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       const { trialEnd, plan, closing } = store.company(), over = core.trialOver(trialEnd), term = core.term(plan?.until);
       if (replies) items.push({ key: `r${replies}`, text: '問い合わせに返信が届いています。「アカウント」の「問い合わせ」で読めます。' });
       if (trialEnd && !closing && !over && term.state === 'near') items.push({ key: `t${trialEnd}`, text: `お試し期間は、あと${term.days}日です。終わると、読むことだけできるようになります。` });
-      if (!trialEnd && (term.state === 'near' || term.state === 'over')) items.push({ key: `t${plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matomiaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matomiaの運営者へ連絡してください。` });
+      if (!trialEnd && (term.state === 'near' || term.state === 'over')) items.push({ key: `t${plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matoriaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matoriaの運営者へ連絡してください。` });
       if (store.isCompanyAdmin() && store.company().review?.due) items.push({ key: `v${store.company().review.next}`, text: '人と権限を見直す時期です。左メニューの「部署と権限」で確かめて、記録してください。' });
       const key = items.map(item => item.key).join('|');
-      const closed = over ? '<div class="company-notice is-closed" role="status"><p>利用できる期間が終わりました。いまは読むことだけできます。タスクや文書は残っています。続けて使うときは、企業の管理者からMatomiaの運営者へ連絡してください。</p></div>' : '';
+      const closed = over ? '<div class="company-notice is-closed" role="status"><p>利用できる期間が終わりました。いまは読むことだけできます。タスクや文書は残っています。続けて使うときは、企業の管理者からMatoriaの運営者へ連絡してください。</p></div>' : '';
       const leaving = closing ? closingMarkup(closing, over) : over ? closed : '';
       if (!items.length || hidden === key) return leaving;
       return `${leaving}<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
