@@ -10,6 +10,7 @@
     { id: 'comment', label: 'コメント・リアクション', note: '担当しているタスクや、自分のコメントに付いたもの', types: ['comment', 'reaction'], pc: false },
     { id: 'status', label: '状態の変更', note: '担当しているタスク', types: ['status'], pc: false },
     { id: 'watch', label: '見守っているタスク', note: '', types: ['watch'], pc: false },
+    { id: 'rule', label: '自動のきまり', note: '管理者が決めたきまりによるお知らせ', types: ['rule'], pc: false },
     { id: 'intake', label: '受付に届いた依頼', note: '確認するまで画面に残ります。', types: [], place: 'screen', pc: true },
     { id: 'schedule', label: '予定・確認リマインダー', note: '確認するまで画面に残ります。', types: [], place: 'screen', pc: true },
     { id: 'due', label: 'タスクの期限', note: '担当しているタスクを、前の日と当日に1回ずつ、まとめて知らせます。', types: [], place: 'screen', pc: true }

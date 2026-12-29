@@ -518,7 +518,8 @@
         // 付箋とToDoは、部署を切り替えても同じものを出すため、企業のルームに置く。Ver.711までの限定プロジェクトだけは、その中に置いたまま。
         roomId, companyId, homeId: origin && !origin.company ? roomId : companyId, siteAdmin,
         boardCount: boards.length, app, auth, db, sdk, second: connection.second,
-        uidFor: name => directory.get(sanitizeName(name)) || ''
+        uidFor: name => directory.get(sanitizeName(name)) || '',
+        nameOf: uid => [...directory].find(([, value]) => value === uid)?.[0] || ''
       });
       watchAccess(roomId, account.uid, member, remember);
       watchTrial(companyId, readOnly);

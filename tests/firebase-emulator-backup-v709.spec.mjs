@@ -52,6 +52,8 @@ async function save(page) {
 for (const width of [1366, 390]) test(`${width}px：控えを保存し、新しい部署へ戻すと、件数と中身が一致する`, async ({ page }) => {
   await page.setViewportSize({ width, height: 860 });
   const by = { by: '編集', uid: uidOf('編集') };
+  await putDb(`${BOARD}/meetings/meeting-synthetic-1`, { title: '定例', day: '2026-12-01', decisions: '合成の決定', homework: '[]', ...by, at: NOW, updatedAt: NOW, revision: 3 });
+  await putDb(`${BOARD}/ledger/ledger-synthetic-1`, { kind: 'asset', title: '合成の機器', state: 'use', check: '2027-01-10', alert: '2026-12-27', ...by, at: NOW, updatedAt: NOW, revision: 2 });
   await putDb(`${BOARD}/worklogs/worklog-synthetic-1`, { task: 'mid', ...by, date: '2026-12-01', minutes: 45, note: '調べもの', createdAt: NOW - 9 * DAY, updatedAt: NOW - 8 * DAY });
   await putDb(`${BOARD}/workTotals/mid`, 45);
   await putDb(`${BOARD}/projectTemplates`, { index: { t1: { name: 'テンプレート', count: 1, by: '編集', savedAt: NOW } }, body: { t1: '{"tasks":[]}' } });
@@ -83,7 +85,7 @@ for (const width of [1366, 390]) test(`${width}px：控えを保存し、新し�
   expect(id).toMatch(/^d-/);
   expect(rest(await readDb(BOARD))).toEqual(rest(before));
   expect([made.shared.tasks, made.shared.projects, made.shared.numbering, made.shared.workflowV148, made.shared.taskStarts]).toEqual([before.shared.tasks, before.shared.projects, before.shared.numbering, before.shared.workflowV148, before.shared.taskStarts]);
-  expect([made.worklogs, made.workTotals, made.documents]).toEqual([before.worklogs, before.workTotals, before.documents]);
+  expect([made.worklogs, made.workTotals, made.documents, made.meetings, made.ledger]).toEqual([before.worklogs, before.workTotals, before.documents, before.meetings, before.ledger]);
   expect([made.projectTemplates.body, made.views['view-synthetic-1'].name, made.shared.meta.roomName]).toEqual([before.projectTemplates.body, '自分の確認待ち', '合成の部署（復元）']);
   expect(Object.keys(made.access.members)).toEqual([uidOf('管理')]);
   expect([made.access.moving, made.shared.backup, made.personal, made.audit]).toEqual([undefined, undefined, undefined, undefined]);

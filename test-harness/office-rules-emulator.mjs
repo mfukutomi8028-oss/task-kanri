@@ -1,4 +1,4 @@
-// 掲示板・点検表・申請・部署間の依頼の許可と拒否を、Auth / Database Emulator と合成アカウントで確認する。
+// 掲示板・点検表・申請・部署間の依頼・予約・当番・会議の記録・台帳などの許可と拒否を、Auth / Database Emulator と合成アカウントで確認する。
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
@@ -218,12 +218,91 @@ try {
   await deny('予約を書き換える', () => boss.set(`${moves}/${V}/date`, '2027-05-01'));
   await allow('予約の取り消し', () => boss.set(`${moves}/${V}`, null));
 
+  // ---- 予約。企業の全員が使え、同じ枠には1件しか入らない ----
+  const resource = id('room'), slot = (n, day = '2027-01-12') => `${R}/bookings/slots/${resource}/${day}/s${n}`, take = (user, change = {}) => ({ id: id('book'), title: '課内会議', by: user.name, uid: user.uid, at: stamp, ...change });
+  await allow('企業の管理者が会議室を作る', () => boss.set(`${R}/bookings/resources/${resource}`, { title: '会議室A', at: stamp, updatedAt: stamp }));
+  await deny('編集者が会議室を作る', () => chief.set(`${R}/bookings/resources/${id('room')}`, { title: '会議室B', at: stamp, updatedAt: stamp }));
+  await allow('閲覧者の予約', () => staff.update({ [slot('20')]: take(staff), [slot('21')]: take(staff) }));
+  await deny('ほかの人の予約と重なる予約', () => chief.update({ [slot('21')]: take(chief), [slot('22')]: take(chief) }));
+  await deny('自分の予約への上書き', () => staff.set(slot('20'), take(staff)));
+  await deny('別の人の名前での予約', () => staff.set(slot('30'), take(staff, { by: '課長' })));
+  await deny('無い時間の枠', () => staff.set(slot('48'), take(staff)));
+  await deny('ほかの人の予約の取り消し', () => chief.set(slot('20'), null));
+  await allow('本人の取り消し', () => staff.set(slot('20'), null));
+  await deny('予約のある会議室を消す', () => boss.set(`${R}/bookings/resources/${resource}`, null));
+  await allow('企業の管理者の取り消し', () => boss.set(slot('21'), null));
+  await deny('企業の外の人が予約を読む', () => other.get(`${R}/bookings`));
+  await allow('会議室を止める', () => boss.update({ [`${R}/bookings/resources/${resource}/stopped`]: true, [`${R}/bookings/resources/${resource}/updatedAt`]: stamp }));
+  await deny('止めた会議室の予約', () => staff.set(slot('24'), take(staff)));
+
+  await until(null);
+
+  // ---- 当番表 ----
+  const dutyId = id('duty'), duty = (user, change = {}) => ({ title: '電話当番', cycle: 'weekday', people: '[]', by: user.name, uid: user.uid, at: stamp, updatedAt: stamp, ...change });
+  const turn = (day = '2027-01-12') => `${E}/duties/turns/${dutyId}/${day}`, swap = (day = '2027-01-12') => `${E}/duties/swaps/${dutyId}/${day}`, who = user => ({ uid: user.uid, name: user.name }), begs = (from, to) => ({ from: from.uid, fromName: from.name, to: to.uid, toName: to.name, at: stamp });
+  await allow('編集者が当番表を作る', () => chief.set(`${E}/duties/sheets/${dutyId}`, duty(chief)));
+  await deny('登録だけできる人が当番表を作る', () => clerk.set(`${E}/duties/sheets/${id('duty')}`, duty(clerk)));
+  await allow('当番を割り当てる', () => chief.set(turn(), who(clerk)));
+  await deny('部署にいない人の割り当て', () => chief.set(turn('2027-01-13'), who(staff)));
+  await deny('違う名前の割り当て', () => chief.set(turn('2027-01-13'), { uid: clerk.uid, name: '課長' }));
+  await deny('登録だけできる人が、自分で割り当てを変える', () => clerk.set(turn(), who(chief)));
+  await deny('当番でない人の交代の依頼', () => boss.set(swap(), begs(boss, chief)));
+  await allow('当番の人の交代の依頼', () => clerk.set(swap(), begs(clerk, boss)));
+  await allow('頼まれた人が引き受ける', () => boss.update({ [turn()]: who(boss), [swap()]: null }));
+  await allow('引き受けた人から登録だけできる人へ頼む', () => boss.set(swap(), begs(boss, clerk)));
+  await deny('頼まれた人が、別の人へ割り当てる', () => clerk.update({ [turn()]: who(chief), [swap()]: null }));
+  await allow('登録だけできる人も引き受けられる', () => clerk.update({ [turn()]: who(clerk), [swap()]: null }));
+  await deny('当番表を残して割り当てを全部消す', () => chief.set(`${E}/duties/turns/${dutyId}`, null));
+  await allow('当番表をまとめて消す', () => chief.update({ [`${E}/duties/sheets/${dutyId}`]: null, [`${E}/duties/turns/${dutyId}`]: null, [`${E}/duties/swaps/${dutyId}`]: null }));
+
+  // ---- 会議の記録と台帳 ----
+  const meetId = id('meet'), meeting = (user, change = {}) => ({ title: '定例会議', day: '2027-01-12', agenda: '予算', homework: '[]', revision: 1, by: user.name, uid: user.uid, at: stamp, updatedAt: stamp, ...change });
+  await allow('会議の記録を作る', () => chief.set(`${E}/meetings/${meetId}`, meeting(chief)));
+  await deny('登録だけできる人の会議の記録', () => clerk.set(`${E}/meetings/${id('meet')}`, meeting(clerk)));
+  await allow('会議の記録を直す', () => boss.update({ [`${E}/meetings/${meetId}/agenda`]: '予算と人員', [`${E}/meetings/${meetId}/revision`]: 2, [`${E}/meetings/${meetId}/updatedAt`]: stamp }));
+  await deny('古い版からの上書き', () => chief.update({ [`${E}/meetings/${meetId}/agenda`]: '古い内容', [`${E}/meetings/${meetId}/revision`]: 2, [`${E}/meetings/${meetId}/updatedAt`]: stamp }));
+  await deny('部署の外の人が会議の記録を読む', () => staff.get(`${E}/meetings`));
+  const itemId = id('item'), asset = (user, change = {}) => ({ kind: 'asset', title: 'ノートパソコン', number: 'PC-01', state: 'use', revision: 1, by: user.name, uid: user.uid, at: stamp, updatedAt: stamp, ...change });
+  await allow('台帳に足す', () => chief.set(`${E}/ledger/${itemId}`, asset(chief)));
+  await deny('種類を変える', () => chief.update({ [`${E}/ledger/${itemId}/kind`]: 'contract', [`${E}/ledger/${itemId}/revision`]: 2, [`${E}/ledger/${itemId}/updatedAt`]: stamp }));
+  await deny('決まりにない状態', () => chief.set(`${E}/ledger/${id('item')}`, asset(chief, { state: 'gone' })));
+  await deny('登録だけできる人が台帳を変える', () => clerk.set(`${E}/ledger/${itemId}`, null));
+
+  // ---- 受付の案内と、自動のきまり ----
+  const guide = (user, change = {}) => ({ faq: '[]', promise: '{}', by: user.name, at: stamp, ...change });
+  await allow('管理者が受付の案内を書く', () => chief.set(`${E}/reception`, guide(chief)));
+  await deny('登録だけできる人が受付の案内を書く', () => clerk.set(`${E}/reception`, guide(clerk)));
+  await put(`${R}/desks/${D}`, null);
+  await deny('依頼を受け付けていない部署の案内を、企業の人が読む', () => staff.get(`${E}/reception`));
+  await put(`${R}/desks/${D}`, { name: '部署', at: 1 });
+  await allow('依頼を受け付けている部署の案内を、企業の人が読む', () => staff.get(`${E}/reception`));
+  await deny('外の人が、公開していない案内を読む', () => other.get(`${E}/reception`));
+  await allow('フォームでも見せる', () => chief.set(`${E}/reception`, guide(chief, { public: true })));
+  await allow('外の人が、公開した案内を読む', () => other.get(`${E}/reception`));
+  const auto = (user, change = {}) => ({ when: 'status', value: '確認待ち', tell: { 0: boss.uid }, by: user.name, uid: user.uid, at: stamp, updatedAt: stamp, ...change });
+  await allow('管理者が自動のきまりを作る', () => chief.set(`${E}/automation/${id('auto')}`, auto(chief)));
+  await deny('登録だけできる人が自動のきまりを作る', () => clerk.set(`${E}/automation/${id('auto')}`, auto(clerk)));
+  await deny('部署にいない人へ知らせるきまり', () => chief.set(`${E}/automation/${id('auto')}`, auto(chief, { tell: { 0: staff.uid } })));
+  await deny('何もしないきまり', () => chief.set(`${E}/automation/${id('auto')}`, auto(chief, { tell: null })));
+
+  // ---- 使わない機能 ----
+  const offAt = key => `${R}/access/off/${key}`;
+  await deny('一般の人が機能を止める', () => chief.set(offAt('bulletin'), true));
+  await deny('決まりにない機能', () => boss.set(offAt('tasks'), true));
+  await allow('企業の管理者が機能を止める', () => boss.update({ [offAt('bulletin')]: true, [offAt('ledger')]: true, [offAt('apply')]: true }));
+  await deny('止めた機能の掲示', () => chief.set(`${R}/bulletins/items/${id('news')}`, news(chief)));
+  await deny('止めた機能を、部署で使う', () => chief.set(`${E}/ledger/${id('item')}`, asset(chief)));
+  await deny('止めた機能の新しい申請', () => send(staff, id('paper')));
+  await allow('止めた機能の内容を読む', () => clerk.get(`${E}/ledger`));
+  await allow('機能を戻す', () => boss.update({ [offAt('bulletin')]: null, [offAt('ledger')]: null, [offAt('apply')]: null }));
+  await allow('戻した機能の掲示', () => chief.set(`${R}/bulletins/items/${id('news')}`, news(chief)));
+
   // ---- お試し期間が終わった企業 ----
   await put(`companies/${C}/trialEnd`, Date.now() - 1000);
   await deny('期間が終わったあとの掲示', () => chief.set(`${R}/bulletins/items/${id('news')}`, news(chief)));
   await deny('期間が終わったあとの申請', () => send(staff, id('paper')));
   await deny('期間が終わったあとの点検', () => clerk.set(box('z'), mark(clerk)));
   await allow('期間が終わったあとも読める', () => staff.get(`${items}/${A}`));
-  console.log(`掲示板・点検表・申請・部署間の依頼：${checks}項目すべて想定どおり`);
+  console.log(`掲示板・申請・予約・当番・台帳などの許可：${checks}項目すべて想定どおり`);
   process.exit(0);
 } catch (error) { console.error(error); process.exit(1); }

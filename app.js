@@ -1590,6 +1590,29 @@ function showWriteFailure(result, fallback = '保存できませんでした。�
   return toast(fallback, true);
 }
 
+// タスクを含む保存は、確定するまで画面やお知らせの監視へ流さない。
+// 流すと、同時の編集に負けて保存されなかったコメントでも、相手にお知らせが届いてしまう。
+const TASK_WRITE = { applyLocally: false };
+
+// 共有データ全体を読み替えて保存する。全体を常に受け取っている画面はないため、そのまま始めると、
+// 手元に控えがない（null）と判断して、変わっていないデータでも「変更された」と断ってしまう。
+// 保存が終わるまでの間だけ全体を受け取り、最新の内容に対して mutate を当てる。
+async function transactWithWatch(target, mutate) {
+  let stop = null, timer = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      // 通信が切れたまま、保存中の表示が残り続けないようにする。
+      timer = setTimeout(() => reject(new Error('network-or-read-failure')), 30000);
+      stop = onValue(target, resolve, reject);
+    });
+    clearTimeout(timer);
+    return await runTransaction(target, mutate, TASK_WRITE);
+  } finally {
+    clearTimeout(timer);
+    stop?.();
+  }
+}
+
 async function transactionRecord(collection, id, expectedRevision, nextRecord) {
   const path = `${SHARED_PATH}/${collection}/${id}`;
   if (state.connectionMode === 'local-only') {
@@ -1616,7 +1639,7 @@ async function transactionRecord(collection, id, expectedRevision, nextRecord) {
     const nextWithRevision = { ...next, revision: currentRevision + 1 };
     Object.assign(next, nextWithRevision);
     return nextWithRevision;
-  });
+  }, TASK_WRITE);
   if (!result.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
   const snapshot = result.snapshot?.val() ?? null;
   applyCommittedResult({ snapshot, snapshotScope: 'record', affectedPaths: [path], mutationKind: collection });
@@ -1674,7 +1697,7 @@ async function transactionShared(mutator, affectedPaths) {
     return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: 'room' };
   }
   let conflict = false;
-  const remote = await runTransaction(state.sharedRef, current => {
+  const remote = await transactWithWatch(state.sharedRef, current => {
     try { return mutator(current && typeof current === 'object' ? current : {}); }
     catch (error) { conflict = error.message === 'conflict'; return; }
   });
@@ -6344,7 +6367,7 @@ async function applyBulkAction(options = null) {
       return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: 'bulk' };
     }
     let conflict = false;
-    const remote = await runTransaction(state.sharedRef, current => {
+    const remote = await transactWithWatch(state.sharedRef, current => {
       try { return apply(current || {}); } catch (error) { conflict = error.message === 'conflict'; return; }
     });
     if (!remote.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
@@ -6930,7 +6953,7 @@ async function commitTaskDraft(kind, original, draft) {
     let conflict = false;
     const remote = await runTransaction(state.tasksRef, current => {
       try { return apply(current || {}); } catch (error) { conflict = error.message === 'conflict'; return; }
-    });
+    }, TASK_WRITE);
     if (!remote.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
     const tasks = remote.snapshot?.val() || {};
     const snapshot = { tasks };
@@ -7011,7 +7034,7 @@ async function commitMetaAndTaskUpdates(kind, fields, updates) {
       return { committed: true, snapshot: next, snapshotScope: 'root', affectedPaths, mutationKind: kind };
     }
     let conflict = false;
-    const remote = await runTransaction(state.sharedRef, current => {
+    const remote = await transactWithWatch(state.sharedRef, current => {
       try { return apply(current || {}); } catch (error) { conflict = error.message === 'conflict'; return; }
     });
     if (!remote.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');

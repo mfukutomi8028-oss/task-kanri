@@ -65,7 +65,7 @@
   const localUser = () => { try { return root.localStorage.getItem('systemTaskUser') || 'default'; } catch { return 'default'; } };
   const me = () => session?.uid || localUser();
   const board = () => session?.roomId || new URLSearchParams(root.location.search).get('room') || root.localStorage.getItem('systemTaskRoomId') || 'default';
-  const canRecord = () => state === 'ready' && session?.canEdit !== false;
+  const canRecord = () => state === 'ready' && session?.canEdit !== false && !root.WorkBoardOffice?.stopped('worklogs');
   const canChange = log => canRecord() && (log.uid === me() || !session.account || session.role === 'admin');
   const minutesOf = taskId => Math.max(0, Number(totals[taskId]) || 0);
   const failure = error => ({ ok: false, error: /permission/i.test(String(error?.code || error?.message)) ? 'conflict' : 'network' });

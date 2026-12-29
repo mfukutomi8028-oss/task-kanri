@@ -6,6 +6,11 @@
   if (!store || root.WorkBoardOriginApply) return;
   const PAPER = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12l2 2 4-4M9 18h6"/></svg>';
   const css = `
+.apply-faq{margin-top:14px}
+.apply-faq h3{margin:0 0 4px;font-size:14px}
+.apply-faq summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px;color:var(--accent-dark)}
+.apply-faq details{border-top:1px solid var(--line-soft)}
+.apply-faq p{padding-bottom:12px}
 .apply-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px;margin-top:12px}
 .apply-choice{display:grid;gap:4px;align-content:start;min-height:64px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;text-align:left}
 .apply-choice:hover{border-color:var(--accent);background:var(--hover)}
@@ -36,13 +41,15 @@
   function create({ mount, esc, icon, notify, dateLabel, dateControl, fields, openView, refresh, sideChanged, isActive }) {
     let tab = '', writing = null, noting = null, replacing = '', editing = null, error = '', busy = false, everything = null, members = null;
     const when = time => new Date(time).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const turns = () => store.enabled() ? store.turns() : [], isBoss = () => company.isCompanyAdmin();
+    const turns = () => store.uses('apply') ? store.turns() : [], isBoss = () => company.isCompanyAdmin();
+    // 依頼する先が決めた、返事の目安とよくある質問。
+    const guideMarkup = guide => !guide ? '' : `${guide.promise?.days[''] === undefined ? '' : `<p class="project-note" style="margin-top:6px">返事の目安：${root.WorkBoardRoutineCore.promiseText(guide.promise.days[''])}（土日・祝日を除く）</p>`}${guide.faq.length ? `<div class="apply-faq"><h3>よくある質問</h3>${guide.faq.map((item, n) => `<details data-keep="apply-faq-${n}"><summary>${esc(item.q)}</summary><p class="routine-text">${esc(item.a)}</p></details>`).join('')}</div>` : ''}`;
     const mine = () => store.papers().filter(item => item.uid === store.uid());
     const manages = () => store.places().filter(store.canManage), papers = () => tab === 'all' ? everything || [] : store.papers();
     store.subscribe(() => { sideChanged(); if (isActive()) refresh(); });
 
     function sideLink(activeView) {
-      if (!store.enabled()) return '';
+      if (!store.uses('apply')) return '';
       const count = turns().length, returned = mine().filter(item => item.status === 'returned').length, all = count + returned;
       if (!all && activeView !== 'apply' && !store.forms().length && !store.desks().length && !store.papers().length && !manages().length) return '';
       return `<button type="button" class="side-link" data-action="apply-open" ${activeView === 'apply' ? 'aria-current="page"' : ''}>${PAPER}<span>申請・依頼</span>${all ? `<small class="is-new" aria-label="あなたの対応を待っているもの${all}件">${all}</small>` : ''}</button>`;
@@ -84,7 +91,7 @@ ${turn || item.status === 'returned' ? contentMarkup(item) : `<details data-keep
     function writeMarkup() {
       const { form, desk, item } = writing, project = form ? core.fieldsOf(form) : null, title = form?.title || item?.title;
       const end = `${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<p class="project-note">患者さんの情報は書かないでください。${desk ? '' : '出したあとは、差し戻されたときだけ直せます。'}</p><div class="project-actions"><button class="primary-button"${busy ? ' disabled' : ''}>${desk ? '依頼する' : item ? '出し直す' : '申請する'}</button><button type="button" class="secondary-button" data-action="apply-cancel">やめる</button></div>`;
-      if (desk) return `<section class="project-panel"><h2>${esc(desk.name)}への依頼</h2>${desk.note ? `<p class="project-note" style="margin-top:6px;white-space:pre-wrap">${esc(desk.note)}</p>` : ''}<form class="project-form" data-apply-form="desk" style="margin-top:14px"><label>件名<input id="applyTitle" name="title" maxlength="80" required value="${esc(writing.title)}"></label><label>内容<textarea id="applyBody" name="body" maxlength="3000" required style="min-height:150px">${esc(writing.body)}</textarea></label><label>希望日（任意）${dateControl('due', writing.due || '')}</label>${end}</form></section>`;
+      if (desk) return `<section class="project-panel"><h2>${esc(desk.name)}への依頼</h2>${desk.note ? `<p class="project-note" style="margin-top:6px;white-space:pre-wrap">${esc(desk.note)}</p>` : ''}${guideMarkup(writing.guide)}<form class="project-form" data-apply-form="desk" style="margin-top:14px"><label>件名<input id="applyTitle" name="title" maxlength="80" required value="${esc(writing.title)}"></label><label>内容<textarea id="applyBody" name="body" maxlength="3000" required style="min-height:150px">${esc(writing.body)}</textarea></label><label>希望日（任意）${dateControl('due', writing.due || '')}</label>${end}</form></section>`;
       const names = (item ? core.waits(item.steps, item.uid).map(n => item.steps[n].name) : core.waits(form.steps, store.uid()).map(n => form.steps[n].name)).join('→');
       return `<section class="project-panel"><h2>${esc(title)}</h2>${form?.description ? `<p class="project-note" style="margin-top:6px;white-space:pre-wrap">${esc(form.description)}</p>` : ''}<p class="project-note" style="margin-top:6px">確認する人：${esc(names)}</p>${item ? historyMarkup(item) : ''}<form class="project-form" data-apply-form="paper" style="margin-top:14px"><label>件名<input id="applyTitle" name="title" maxlength="80" required value="${esc(writing.title)}"></label>${fields.inputs(project, writing.values, '')}${end}</form></section>`;
     }
@@ -110,7 +117,7 @@ ${turn || item.status === 'returned' ? contentMarkup(item) : `<details data-keep
     const empty = text => `<section class="project-panel"><p class="project-note">${text}</p></section>`;
     function render() {
       const head = `<div class="page-heading"><div><h1>申請・依頼</h1><p class="page-desc">上司などの承認が要る申請と、ほかの部署への依頼を出します。</p></div>${store.enabled() && store.canSend() && tab !== 'new' ? `<button type="button" class="primary-button" data-action="apply-new">${icon('plus', 16)} 申請・依頼を出す</button>` : ''}</div>`;
-      if (!store.enabled() || !store.loaded('papers')) return `${head}<section class="project-panel"><p class="project-note" role="status">${!store.enabled() ? '申請・依頼は、共同データに接続しているときに使えます。' : store.failed() ? '申請・依頼を読めませんでした。通信を確認して、画面を読み込み直してください。' : '読み込んでいます…'}</p></section>`;
+      if (!store.uses('apply') || !store.loaded('papers')) return `${head}<section class="project-panel"><p class="project-note" role="status">${!store.enabled() ? '申請・依頼は、共同データに接続しているときに使えます。' : !store.uses('apply') ? 'この企業では使わない設定です。' : store.failed() ? '申請・依頼を読めませんでした。通信を確認して、画面を読み込み直してください。' : '読み込んでいます…'}</p></section>`;
       const wait = turns(), own = [...mine().map(item => ({ at: item.sentAt, open: Boolean(core.stepNow(item)) || item.status === 'returned', markup: () => paperMarkup(item) })), ...store.sent().map(item => ({ at: item.at, open: !['done', 'declined'].includes(item.state.status), markup: () => sentMarkup(item) }))].sort((a, b) => Number(b.open) - Number(a.open) || b.at - a.at);
       if (!tab) tab = wait.length ? 'turn' : 'mine';
       const seen = store.papers().filter(item => item.uid !== store.uid() && !store.isTurn(item));
@@ -152,7 +159,7 @@ ${turn || item.status === 'returned' ? contentMarkup(item) : `<details data-keep
       if (name === 'apply-open') { tab = turns().length ? 'turn' : 'mine'; writing = editing = noting = null; error = ''; return openView('apply'); }
       if (name === 'apply-tab') { tab = value; writing = editing = noting = null; replacing = error = ''; refresh(); if (tab === 'all') { everything = null; await loadAll(); } return; }
       if (name === 'apply-new' || name === 'apply-cancel') { const again = name === 'apply-cancel' && writing?.item; tab = again ? 'mine' : 'new'; writing = null; error = ''; return refresh(); }
-      if (name === 'apply-write') { writing = kind === 'desk' ? { desk: store.desks().find(desk => desk.id === id), title: '', body: '', due: '' } : { form, title: form.title, values: {} }; error = ''; refresh(); return focus('#applyTitle'); }
+      if (name === 'apply-write') { writing = kind === 'desk' ? { desk: store.desks().find(desk => desk.id === id), title: '', body: '', due: '' } : { form, title: form.title, values: {} }; error = ''; refresh(); focus('#applyTitle'); if (kind === 'desk') void root.WorkBoardRoutine.receptionOf(id).then(guide => { if (writing?.desk?.id === id) { writing.guide = guide; refresh(); focus('#applyTitle'); } }); return; }
       if (name === 'apply-again') {
         const answers = contentOf(item);
         writing = { item, form: { title: item.title, fields: JSON.stringify(answers), steps: item.steps }, title: item.title, values: Object.fromEntries(answers.map(answer => [answer.id, answer.value])) };

@@ -10,6 +10,8 @@
     done: ['対応が終わりました', ''], declined: ['今回は対応を見送りました', '詳しくは担当者へお問い合わせください。']
   };
   const token = new URLSearchParams(location.search).get('f') || '';
+  // 機器に貼ったラベルから開いたときは、機器の名前を件名に入れておく。
+  const subject = (new URLSearchParams(location.search).get('t') || '').slice(0, 60);
   const base = new URL(window.firebaseConfig?.databaseURL || 'about:blank');
 
   const wait = time => new Promise(resolve => setTimeout(resolve, time));
@@ -96,13 +98,20 @@
     return extra.length > EXTRA_MAX ? { problem: { input: null, message: '入力した内容が長すぎます。短くして送信してください。' } } : { extra };
   }
 
-  function showForm(form) {
+  // 返事の目安と、よくある質問。公開している受付だけが返ってくる。
+  function readGuide(value) {
+    const parse = text => { try { return JSON.parse(text || 'null'); } catch { return null; } };
+    const promise = parse(value?.promise), faq = parse(value?.faq);
+    return { days: promise?.days || {}, faq: Array.isArray(faq) ? faq.filter(item => item?.q && item?.a).slice(0, 20) : [] };
+  }
+  const daysText = days => days === 0 ? 'その日のうち' : `${days}営業日以内`;
+  function showForm(form, guide) {
     const field = (name, label, note, node) => el('label', {}, el('span', {}, label, note ? el('small', {}, ` ${note}`) : null), Object.assign(node, { name }));
     const error = el('p', { class: 'error', role: 'alert' }), button = el('button', { type: 'submit' }, '送信する');
     const asks = readAsks(form.asks), kinds = String(form.kinds || '').split('\n').filter(Boolean), today = new Date(), pad = value => String(value).padStart(2, '0');
     const box = el('form', { novalidate: true },
       kinds.length ? field('kind', '種類', '', el('select', { required: true }, el('option', { value: '' }, '選んでください'), ...kinds.map(kind => el('option', { value: kind }, kind)))) : null,
-      field('title', '件名', '80文字まで', el('input', { required: true, maxlength: '80' })),
+      field('title', '件名', '80文字まで', el('input', { required: true, maxlength: '80', value: subject })),
       field('body', '内容', '3,000文字まで', el('textarea', { required: true, maxlength: '3000' })),
       form.askDept ? field('dept', '所属・部署', '', el('input', { required: true, maxlength: '40', autocomplete: 'organization' })) : null,
       field('name', form.askDept ? 'お名前' : 'お名前（部署名など）', '', el('input', { required: true, maxlength: '40', autocomplete: 'name' })),
@@ -129,7 +138,10 @@
         : result.error === 'network' ? '通信できませんでした。入力した内容は残っています。接続を確認して、もう一度送信してください。'
           : '送信できませんでした。入力した内容は残っています。少し待ってから、もう一度送信してください。';
     });
-    show(form.title, form.description ? el('p', { class: 'description' }, form.description) : null,
+    const reply = el('p', { class: 'hint', 'aria-live': 'polite' }), tellReply = () => { const days = guide.days[box.elements.kind?.value] ?? guide.days['']; reply.textContent = Number.isInteger(days) ? `返事の目安：${daysText(days)}（土日・祝日を除く）` : ''; };
+    box.elements.kind?.addEventListener('change', tellReply); tellReply();
+    show(form.title, form.description ? el('p', { class: 'description' }, form.description) : null, reply,
+      guide.faq.length ? el('section', { class: 'faq' }, el('h2', {}, 'よくある質問'), ...guide.faq.map(item => el('details', {}, el('summary', {}, String(item.q)), el('p', {}, String(item.a))))) : null,
       el('p', { class: 'notice' }, '患者さんの氏名・ID・病状や、パスワードなどの大切な情報は書かないでください。'), box);
   }
 
@@ -157,7 +169,7 @@
       const form = await read(`intakeForms/${token}`);
       if (!form) return show('このリンクは使えません', el('p', {}, '受付が終わったか、リンクが新しくなりました。案内元へご確認ください。'));
       if (!form.enabled) return show('現在は受け付けていません', el('p', {}, '再開までお待ちいただくか、担当者へ直接ご連絡ください。'));
-      showForm(form);
+      showForm(form, readGuide(await read(`roomsV2/${form.board}/reception`).catch(() => null)));
     } catch (error) {
       console.warn(error);
       show('フォームを開けませんでした', el('p', {}, '通信の状態を確認してください。'), retry());

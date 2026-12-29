@@ -1173,11 +1173,11 @@ function render(){
  nav();renderSideProjects();
  originInboxUpdateBadge();
  if($('#originInboxDialog')?.open)renderOriginInbox();
- const m={today:()=>originDepartments.banner()+originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render,departments:originDepartments.render,people:originStaff.render,bulletin:originBulletin.render,checks:originChecks.render,apply:originApply.render};
+ const m={today:()=>originDepartments.banner()+originStart.banner()+originDuty.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,bookings:originBookings.render,duty:originDuty.render,meetings:originMeetings.render,ledger:originLedger.render,start:originStart.render,departments:originDepartments.render,people:originStaff.render,bulletin:originBulletin.render,checks:originChecks.render,apply:originApply.render};
  $('#workspace').innerHTML=m[view]();
  originGuide.mark();
  for(const kind of ['intake','bulletin','apply'])window.WorkBoardReminderCenter?.hold(kind,view===kind);
- if(['project','start','departments','people','bulletin','checks','apply'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
+ if(['project','start','departments','people','bulletin','checks','apply','bookings','duty','meetings','ledger'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
  if(view==='project'||originTaskGanttOpen())originProjects.afterRender();
  if(view==='tools')originWorkTools.afterRender();
  if(view==='calendar')originCalendar.afterRender();
@@ -2296,7 +2296,7 @@ function originInboxDisplay(row){
 }
 function originInboxData(){
  const inbox=window.WorkBoardWorkflowV152?.inboxFor?.()||{};
- const priority=new Set(['mention','reply','comment','reaction','assign','watch']);
+ const priority=new Set(['mention','reply','comment','reaction','assign','watch','rule']);
  // Task references in the canonical inbox are ID-only. Resolve accessible
  // names from the current shared snapshot without persisting derived fields.
  const taskNames=new Map((snapshot?.tasks||[]).filter(t=>t?.id)
@@ -2310,7 +2310,7 @@ function originInboxData(){
   important.push({id:'messaging:unread-summary',type:'message',createdAt:0,readAt:0,notification:true,
    title:parts.join(' / '),body:'',actor:'',label:'メッセージ',targetTitle:'',category:'message',kind:'messaging',targetId:'',messageCount});
  }
- const labels={mention:'メンション',reply:'返信',comment:'コメント',reaction:'リアクション',assign:'担当依頼',watch:'見守り',status:'状態変更',update:'通知',create:'新規作成'};
+ const labels={mention:'メンション',reply:'返信',comment:'コメント',reaction:'リアクション',assign:'担当依頼',watch:'見守り',rule:'自動のきまり',status:'状態変更',update:'通知',create:'新規作成'};
  for(const [id,x] of Object.entries(inbox)){
   if(!x||typeof x!=='object')continue;
   const type=String(x.type||'update'),isImportant=priority.has(type);
@@ -2371,7 +2371,7 @@ function renderOriginInbox(){
  if(!dialog?.open)return;
  if(originInboxUser!==snapshot.currentUser){closeOriginInbox(false);return}
  const all=originInboxData(),important=originInboxSection==='important',rows=important?all.important:all.activity;
- const options=important?[['all','すべて'],['mention','メンション'],['reply','返信'],['assign','担当依頼'],['conversation','コメント・反応']]
+ const options=important?[['all','すべて'],['mention','メンション'],['reply','返信'],['assign','担当依頼'],['conversation','コメント・反応'],['rule','自動のきまり']]
   :[['all','すべて'],['task','タスク'],['schedule','予定'],['status','状態変更'],['notice','その他']];
  if(important&&(all.messageCount||originInboxGenre==='message'))options.push(['message','メッセージ']);
  const matches=window.WorkBoardSearchText.matcher(originInboxQuery);
@@ -2564,7 +2564,7 @@ async function dispatchFromTool(command){
  finally{busy=false;syncSnapshot()}
 }
 // 左メニューの6つとは別の画面。同じ画面を選び直したときは、内容だけを描き直す。
-const SIDE_VIEWS=['project','intake','start','departments','people','bulletin','checks','apply'];
+const SIDE_VIEWS=['project','intake','start','departments','people','bulletin','checks','apply','bookings','duty','meetings','ledger'];
 function openSideView(route){
  closeSideNav();
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
@@ -2595,7 +2595,7 @@ const originProjects=window.WorkBoardOriginProjects.create({
  newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)},
  // 検索の画面に、後から届いた文書の題名を加える。
  onDocuments:()=>{if(view==='search')render()},
- sideChanged:()=>renderSideProjects(),placesMarkup:active=>originDepartments.sideMarkup(active),inboxLink:active=>originStart.sideLink(active)+originBulletin.sideLink(active)+originApply.sideLink(active)+originChecks.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
+ sideChanged:()=>renderSideProjects(),placesMarkup:active=>originDepartments.sideMarkup(active),inboxLink:active=>originStart.sideLink(active)+originBulletin.sideLink(active)+originApply.sideLink(active)+originChecks.sideLink(active)+originBookings.sideLink(active)+originDuty.sideLink(active)+originMeetings.sideLink(active)+originLedger.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
 });
 const originConditions=window.WorkBoardOriginTaskConditions.create({
  mount,esc,icon,dateControl:originDateControl,today:()=>base,getData:()=>data,getSnapshot:()=>snapshot,
@@ -2700,13 +2700,20 @@ const originDepartments=window.WorkBoardOriginDepartments.create({
 });
 const originIntake=window.WorkBoardOriginIntake.create({
  mount,esc,icon,notify,dateLabel,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,
- openView:openSideView,refresh:()=>{if(view==='intake')render()},isActive:()=>view==='intake'
+ openView:openSideView,refresh:()=>{if(view==='intake')render()},isActive:()=>view==='intake',
+ holidayName:date=>bridge.holidayName?.(date)||'',assigneeFor:kind=>originAutomation.assigneeFor(kind)
 });
 const originOffice={mount,esc,icon,notify,dateLabel,dateControl:originDateControl,openView:openSideView,holidayName:date=>bridge.holidayName?.(date)||'',
  sideChanged(){renderSideProjects();syncOriginOfficeReminders()}};
 const originBulletin=window.WorkBoardOriginBulletin.create({...originOffice,refresh:()=>{if(view==='bulletin')render()},isActive:()=>view==='bulletin'});
 const originChecks=window.WorkBoardOriginChecks.create({...originOffice,refresh:()=>{if(view==='checks')render()},isActive:()=>view==='checks'});
 const originApply=window.WorkBoardOriginApply.create({...originOffice,fields:originProjects.fields,refresh:()=>{if(view==='apply')render()},isActive:()=>view==='apply'});
+const originRoutine={...originOffice,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)}};
+const originBookings=window.WorkBoardOriginBookings.create({...originRoutine,refresh:()=>{if(view==='bookings')render()},isActive:()=>view==='bookings'});
+const originDuty=window.WorkBoardOriginDuty.create({...originRoutine,refresh:()=>{if(['duty','today'].includes(view))render()},isActive:()=>['duty','today'].includes(view)});
+const originMeetings=window.WorkBoardOriginMeetings.create({...originRoutine,refresh:()=>{if(view==='meetings')render()},isActive:()=>view==='meetings'});
+const originLedger=window.WorkBoardOriginLedger.create({...originRoutine,refresh:()=>{if(view==='ledger')render()},isActive:()=>view==='ledger'});
+const originAutomation=window.WorkBoardOriginAutomation.create({...originRoutine,today:()=>base,refresh:()=>{if(view==='tools'&&originTool==='settings')render()},isActive:()=>view==='tools'&&originTool==='settings'});
 // 確認を待っている申請と、「読みました」を求めるお知らせは、確認するまで画面の隅に残す。
 function syncOriginOfficeReminders(){
  const center=window.WorkBoardReminderCenter;
@@ -2719,7 +2726,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeople.css+window.WorkBoardOriginBulletin.css+window.WorkBoardOriginChecks.css+window.WorkBoardOriginApply.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTrouble.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+window.WorkBoardOriginTodoDays.css+window.WorkBoardOriginDayFocus.css+window.WorkBoardOriginRecent.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeople.css+window.WorkBoardOriginBulletin.css+window.WorkBoardOriginChecks.css+window.WorkBoardOriginRoutineParts.css+window.WorkBoardOriginBookings.css+window.WorkBoardOriginDuty.css+window.WorkBoardOriginMeetings.css+window.WorkBoardOriginLedger.css+window.WorkBoardOriginAutomation.css+window.WorkBoardOriginApply.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTrouble.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+window.WorkBoardOriginTodoDays.css+window.WorkBoardOriginDayFocus.css+window.WorkBoardOriginRecent.css+`
 small{font-size:max(11px,.85em)}
 .section-head h2{white-space:nowrap}
 .searchbox input{min-height:28px}
@@ -2811,10 +2818,11 @@ function renderOriginTools(){
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
  if(originTool==='trash')body=originTrash.markup(match,originToolLimit);
- if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originBackup.section()+originAuditLog.section();
+ if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originAutomation.rulesSection()+originAutomation.featuresSection()+originBackup.section()+originAuditLog.section();
  if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
- return `${head('その他','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
+ const links=[['bookings',originBookings,'予約','会議室や備品の空きを見る'],['duty',originDuty,'当番表','電話当番などの割り当てと交代'],['meetings',originMeetings,'会議の記録','決まったことと宿題'],['ledger',originLedger,'台帳','機器の貸し出しと契約の期限']].filter(([,part])=>part.available());
+ return `${head('その他','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}${links.map(([id,,label,hint])=>`<button type="button" data-action="${id}-open">${window['WorkBoardOrigin'+id[0].toUpperCase()+id.slice(1)].ICON}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
 }
 function originManagementMarkup(){
  const management=snapshot.management||{};
@@ -4759,6 +4767,11 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a.startsWith('staff-'))return void originStaff.action(el);
  if(a.startsWith('bulletin-'))return void originBulletin.action(el);
  if(a.startsWith('checks-'))return void originChecks.action(el);
+ if(a.startsWith('bookings-'))return void originBookings.action(el);
+ if(a.startsWith('duty-'))return void originDuty.action(el);
+ if(a.startsWith('meetings-'))return void originMeetings.action(el);
+ if(a.startsWith('ledger-'))return void originLedger.action(el);
+ if(a.startsWith('auto-'))return void originAutomation.action(el);
  if(a.startsWith('apply-'))return void originApply.action(el);
  if(a.startsWith('start-'))return void originStart.action(el);
  if(a==='side-toggle')return openSideNav();

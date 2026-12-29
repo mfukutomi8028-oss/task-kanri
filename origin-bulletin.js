@@ -24,11 +24,11 @@
     // form は書いている途中の内容。item が無ければ新しいお知らせ。
     let form = null, error = '', busy = false, people = {}, shownUnread = new Set();
     const when = time => new Date(time).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const waiting = () => store.enabled() ? store.unread() : [];
+    const waiting = () => store.uses('bulletin') ? store.unread() : [];
     store.subscribe(() => { sideChanged(); if (isActive()) refresh(); });
 
     function sideLink(activeView) {
-      if (!store.enabled()) return '';
+      if (!store.uses('bulletin')) return '';
       const count = waiting().length;
       return `<button type="button" class="side-link" data-action="bulletin-open" ${activeView === 'bulletin' ? 'aria-current="page"' : ''}>${BOARD}<span>掲示板</span>${count ? `<small class="is-new" aria-label="未読${count}件">${count}</small>` : ''}</button>`;
     }
@@ -62,7 +62,7 @@ ${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<div cl
     }
     function render() {
       const head = `<div class="page-heading"><div><h1>掲示板</h1><p class="page-desc">全社と部署のお知らせを載せます。会話と違い、流れずに残ります。</p></div>${store.enabled() && placesToWrite().length && !form ? `<button type="button" class="primary-button" data-action="bulletin-new">${icon('plus', 16)} お知らせを載せる</button>` : ''}</div>`;
-      if (!store.enabled() || !store.loaded('bulletins')) return `${head}<section class="project-panel"><p class="project-note" role="status">${!store.enabled() ? '掲示板は、共同データに接続しているときに使えます。' : store.failed() ? '掲示板を読めませんでした。通信を確認して、画面を読み込み直してください。' : '読み込んでいます…'}</p></section>`;
+      if (!store.uses('bulletin') || !store.loaded('bulletins')) return `${head}<section class="project-panel"><p class="project-note" role="status">${!store.enabled() ? '掲示板は、共同データに接続しているときに使えます。' : !store.uses('bulletin') ? 'この企業では使わない設定です。' : store.failed() ? '掲示板を読めませんでした。通信を確認して、画面を読み込み直してください。' : '読み込んでいます…'}</p></section>`;
       const all = store.bulletins(), now = all.filter(item => core.posted(item, store.today())), past = all.filter(item => !core.posted(item, store.today()));
       if (isActive()) readShown(now);
       return `${head}<div class="office-stack">${form ? formMarkup() : ''}${now.map(itemMarkup).join('') || '<section class="project-panel"><p class="project-note">いま載っているお知らせはありません。</p></section>'}

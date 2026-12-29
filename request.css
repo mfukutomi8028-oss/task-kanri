@@ -33,3 +33,11 @@ button:disabled { opacity: .6; cursor: progress; }
 .reply h2 { margin: 0 0 6px; font-size: 15px; }
 .reply p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+/* 返事の目安と、よくある質問 */
+.hint:empty { display: none; }
+.hint { color: var(--soft); font-size: 14px; }
+.faq { margin: 20px 0; padding: 4px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.faq h2 { margin: 14px 0 4px; font-size: 16px; }
+.faq details { border-top: 1px solid var(--line); }
+.faq summary { min-height: 48px; padding: 11px 0; font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
+.faq p { margin: 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
