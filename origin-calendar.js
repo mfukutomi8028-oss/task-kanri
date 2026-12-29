@@ -52,7 +52,7 @@
 .cal-day>.cal-item{position:absolute;padding:2px 6px;overflow:hidden;touch-action:manipulation}
 .cal-day>.cal-item time{white-space:nowrap}
 .cal-day>.cal-item b{display:block;overflow:hidden;overflow-wrap:anywhere}
-.cal-day>.cal-item.is-short b,.cal-day>.cal-item.is-short time{display:inline;white-space:nowrap}
+.cal-day>.cal-item.is-short{white-space:nowrap;text-overflow:ellipsis}.cal-day>.cal-item.is-short b{display:inline}
 .cal-day>.cal-item small{display:block;overflow:hidden;font-size:11px;color:var(--ink-soft);text-overflow:ellipsis;white-space:nowrap}
 .cal-resize{position:absolute;inset:auto 0 0;height:8px;cursor:ns-resize}
 .cal-now{position:absolute;left:0;right:0;z-index:4;height:0;border-top:2px solid var(--red);pointer-events:none}

@@ -12,8 +12,11 @@
     { id: 'watch', label: '見守っているタスク', note: '', types: ['watch'], pc: false },
     { id: 'rule', label: '自動のきまり', note: '管理者が決めたきまりによるお知らせ', types: ['rule'], pc: false },
     { id: 'intake', label: '受付に届いた依頼', note: '確認するまで画面に残ります。', types: [], place: 'screen', pc: true },
-    { id: 'schedule', label: '予定・確認リマインダー', note: '確認するまで画面に残ります。', types: [], place: 'screen', pc: true }
+    { id: 'schedule', label: '予定・確認リマインダー', note: '確認するまで画面に残ります。', types: [], place: 'screen', pc: true },
+    { id: 'due', label: 'タスクの期限', note: '担当しているタスクを、前の日と当日に1回ずつ、まとめて知らせます。', types: [], place: 'screen', pc: true }
   ]);
+  // 期限のお知らせを出す時刻。
+  const DUE = Object.freeze({ evening: '17:00', morning: '08:30' });
   const QUIET = Object.freeze({ on: false, from: '22:00', to: '07:00', holidays: false });
   const kindOfType = type => KINDS.find(kind => kind.types.includes(type)) || null;
   const time = (value, fallback) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : fallback;
@@ -25,7 +28,7 @@
       kinds[kind.id] = { on: kind.fixed || item.on !== false, pc: typeof item.pc === 'boolean' ? item.pc : kind.pc };
     }
     const quiet = saved.quiet || {};
-    return { kinds, quiet: { on: quiet.on === true, from: time(quiet.from, QUIET.from), to: time(quiet.to, QUIET.to), holidays: quiet.holidays === true } };
+    return { kinds, due: { evening: time(saved.due?.evening, DUE.evening), morning: time(saved.due?.morning, DUE.morning) }, quiet: { on: quiet.on === true, from: time(quiet.from, QUIET.from), to: time(quiet.to, QUIET.to), holidays: quiet.holidays === true } };
   }
 
   // 夜をまたぐ時間帯（22:00〜07:00）も扱う。始まりと終わりが同じなら、1日中とはみなさない。

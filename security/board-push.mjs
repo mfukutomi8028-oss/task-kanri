@@ -2,7 +2,7 @@
 // 通知はブラウザ会社の配信サービスを通るため、件名・名前・本文は送らない。送るのは種類と、開くための番号だけ。
 import '../notice-core.js';
 import {getJapaneseHolidayName} from '../japanese-holidays.js';
-import {board,createBoardGate,exact,fail,isBoardMember,key,readBoardAction,readBoardActor,record,sha,token} from './board-access.mjs';
+import {answerTick,board,createBoardGate,exact,fail,isBoardMember,key,readBoardAction,readBoardActor,record,sha,token} from './board-access.mjs';
 import {isPushEndpoint,isPushKeys} from './web-push.mjs';
 
 const {isQuiet,kindOfType,normalize}=globalThis.WorkBoardNoticeCore;
@@ -110,10 +110,8 @@ export function createBoardPushHandler({allowedOrigins,service}={}){
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});
   return async function handle(request){
     // 1分ごとの呼び出しは画面からではないので、出所もログインの印も無い。時刻の来たものを送るだけで、何も返さない。
-    if(request.method==='POST'&&!request.headers.has('Origin')){
-      try{if((await request.text()).trim()==='{"action":"tick"}')await service.tick();}catch(_){/* 次の1分でやり直す。 */}
-      return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
-    }
+    const ticked=await answerTick(request,service.tick);
+    if(ticked)return ticked;
     const {response,bearer,json,reply}=gate(request);
     if(response)return response;
     try{

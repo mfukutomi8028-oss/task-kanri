@@ -35,7 +35,7 @@
         command: { ...owner, type: 'schedule.update', id: event.id, clashShown: true, values: { title: event.title, startAt: event.startAt, endAt: event.endAt, assignee: event.assignee, category: event.category, relatedTaskId: event.relatedTaskId, location: event.location, memo: event.memo } } };
       if (todo && command.type === 'todo.delete') return { command: { ...owner, type: 'todo.restore', id: todo.id } };
       if (todo) return { find: () => getSnapshot().todos.find(item => item.id === todo.id), revision: Number(todo.revision) + 1,
-        command: { ...owner, type: 'todo.update', id: todo.id, text: todo.text, memo: todo.memo, completed: todo.completed } };
+        command: { ...owner, type: 'todo.update', id: todo.id, text: todo.text, memo: todo.memo, completed: todo.completed, dueDate: todo.dueDate, hiddenUntil: todo.hiddenUntil } };
       return null;
     }
     function offer(message, plan) {

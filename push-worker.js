@@ -1,4 +1,4 @@
-// ボードを閉じている間に届いたお知らせを出す。受け持つのは表示と、押されたときにボードを開くことだけ。
+// ボードを閉じている間に届いたお知らせの表示と、スマートフォンの「共有」から届いた内容の受け取りだけを受け持つ。
 // 画面の部品を端末へ控える処理は、古い画面が残るため置かない。
 'use strict';
 
@@ -45,4 +45,19 @@ async function openBoard({ board, kind, id, key }) {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil(openBoard(event.notification.data || {}));
+});
+
+// 「共有」から届いた内容は、サーバーへ送らずに端末の中へ置き、ボードを開く。読むのは origin-app-entry.js。
+// ログインが必要なときも、ログインした後に読まれるまで残る。
+async function receiveShare(request) {
+  const home = new URL('./', self.registration.scope);
+  try {
+    const form = await request.formData(), field = name => String(form.get(name) || '').slice(0, 4000);
+    const cache = await caches.open('matomia-share');
+    await cache.put('shared', new Response(JSON.stringify({ title: field('title'), text: field('text'), url: field('url'), at: Date.now() })));
+  } catch (error) { console.warn('共有された内容を受け取れませんでした', error); }
+  return Response.redirect(home.href, 303);
+}
+self.addEventListener('fetch', event => {
+  if (event.request.method === 'POST' && event.request.url === new URL('./share', self.registration.scope).href) event.respondWith(receiveShare(event.request));
 });
