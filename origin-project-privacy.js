@@ -1,4 +1,4 @@
-// 限定プロジェクトの画面。左メニューの一覧、作るときと設定での「見られる人」、元のボードへ戻る入口を受け持つ。
+// 限定プロジェクトの画面。左メニューの一覧、作るときと設定での「見られる人」、元の場所へ戻る入口、全社と部署の間の移動を受け持つ。
 // 保存は project-privacy.js、何を移すかは project-privacy-core.js が決める。
 (function installOriginProjectPrivacy(root) {
   'use strict';
@@ -9,9 +9,9 @@
   const LOCK = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
   const ERRORS = {
     conflict: 'ほかの端末の更新と重なったため、何も変えませんでした。画面を読み込み直して、もう一度お試しください。',
-    network: '通信を確認できませんでした。プロジェクトがどちらに見えるかを確かめてから、もう一度お試しください。', 'permission-denied': 'この操作は管理者だけが行えます。',
+    network: '通信を確認できませんでした。プロジェクトがどちらの場所に見えるかを確かめてから、もう一度お試しください。', 'permission-denied': 'この操作は管理者だけが行えます。',
     'has-files': '添付ファイルがあるため、変えられません。ファイルを別の場所へ保存して添付を消すと、変えられるようになります。', 'has-form': '受付フォームの「追加の項目」で使っているため、変えられません。受付フォームの設定から外してください。',
-    'parent-admin': '元のボードの管理者だけが、全員に見えるようにできます。', 'one-project': '限定の中にプロジェクトが2つ以上あるため、変えられません。1つにまとめてください。',
+    'parent-admin': '元の場所の管理者だけが、全員に見えるようにできます。', 'one-project': '限定の中にプロジェクトが2つ以上あるため、変えられません。1つにまとめてください。',
     'stray-tasks': 'どのプロジェクトにも入っていないタスクがあるため、変えられません。このプロジェクトに入れるか、消してください。',
     'not-found': 'プロジェクトが見つかりません。ほかの端末で変わった可能性があります。', 'already-moved': '同じものがすでに移した先にあるため、変えられませんでした。'
   };
@@ -30,6 +30,10 @@
 .privacy-people small{color:var(--muted);font-weight:400}`;
 
   function create({ mount, esc, notify, getSnapshot, refresh, isShown }) {
+    // 場所の呼び名。部署を使っていない企業では、これまでどおり「ボード」と呼ぶ。
+    const company = root.WorkBoardCompany, placeName = id => company.departments().find(item => item.id === id)?.name || (company.departments().length ? '全社' : '元のボード');
+    const everyone = () => company.kind() === 'department' ? 'この部署の全員' : company.departments().length ? '企業の全員' : 'このボードの全員';
+    company.subscribe(() => refresh());
     let people = null, busy = false, chosen = new Set(), scope = 'all', loading = false;
     store.subscribe(() => refresh());
     const go = (id, project = false) => { try { if (project) root.sessionStorage.setItem(OPEN_KEY, '1'); } catch { /* 今日の画面から始まるだけ */ } root.location.assign(store.link(id)); };
@@ -54,20 +58,27 @@
     // ---- 左メニュー ----------------------------------------------------------
     function sideMarkup() {
       if (!available()) return '';
-      if (store.inside()) return `<div class="side-private"><strong>${LOCK}限定プロジェクト</strong><p>選んだ人だけが見られます。</p>${store.parent() ? '<button type="button" data-action="privacy-parent">元のボードへ戻る</button>' : ''}</div>`;
+      if (store.inside()) return `<div class="side-private"><strong>${LOCK}限定プロジェクト</strong><p>選んだ人だけが見られます。</p>${store.parent() ? '<button type="button" data-action="privacy-parent">${esc(placeName(store.parent()))}へ戻る</button>' : ''}</div>`;
       const rows = store.list().filter(item => !item.archived);
       return rows.map(item => `<button type="button" class="side-link" data-action="privacy-open" data-id="${esc(item.id)}" title="${esc(`${item.name}（${item.count}人だけが見られます）`)}"><i class="side-lock">${LOCK}</i><span>${esc(item.name)}</span>${item.due ? `<small class="is-due" aria-label="自分の今日までのタスク${item.due}件">${item.due}</small>` : ''}</button>`).join('');
     }
     // ---- 作るとき ------------------------------------------------------------
     function newMarkup() {
       if (!available() || store.inside() || !store.canManage()) return '';
-      return `<fieldset class="privacy-scope"><legend>見られる人</legend><label><input type="radio" name="scope" value="all"${scope === 'all' ? ' checked' : ''}>このボードの全員</label><label><input type="radio" name="scope" value="some"${scope === 'some' ? ' checked' : ''}>選んだ人だけ（限定プロジェクト）</label></fieldset>${scope === 'some' ? `${peopleMarkup()}<p class="project-note">限定プロジェクトは、開くと画面が切り替わります。中のタスクは、元のボードの「今日」や検索には出ません。</p>` : ''}`;
+      return `<fieldset class="privacy-scope"><legend>見られる人</legend><label><input type="radio" name="scope" value="all"${scope === 'all' ? ' checked' : ''}>${everyone()}</label><label><input type="radio" name="scope" value="some"${scope === 'some' ? ' checked' : ''}>選んだ人だけ（限定プロジェクト）</label></fieldset>${scope === 'some' ? `${peopleMarkup()}<p class="project-note">限定プロジェクトは、開くと画面が切り替わります。中のタスクは、元の場所の「今日」や検索には出ません。</p>` : ''}`;
     }
     // ---- 設定 ----------------------------------------------------------------
     function settingsMarkup(project) {
       if (!available() || !store.canManage()) return '';
       if (store.inside()) return `<section class="project-panel"><h2>${LOCK} 見られる人</h2>${peopleMarkup()}<div class="project-actions" style="margin-top:12px"><button type="button" class="primary-button" data-action="privacy-save"${busy ? ' disabled' : ''}>見られる人を保存</button><button type="button" class="secondary-button" data-action="privacy-release"${busy ? ' disabled' : ''}>全員に見えるようにする</button></div></section>`;
-      return `<section class="project-panel"><h2>見られる人</h2><p class="project-note" style="margin:6px 0 12px">いまは、このボードの全員が見られます。選んだ人だけに限ると、タスク・予定・文書・作業時間の記録をまとめて別の場所へ移します。</p>${scope === 'some' ? `${peopleMarkup()}<p class="project-note">すでに届いたお知らせや、書き出したファイルに残る件名は消えません。このプロジェクトの外にあるタスクとの「前提」と「関連」は外れます。</p><div class="project-actions" style="margin-top:12px"><button type="button" class="primary-button" data-action="privacy-restrict" data-id="${esc(project.id)}"${busy ? ' disabled' : ''}>選んだ人だけに限る</button><button type="button" class="secondary-button" data-action="privacy-scope" data-value="all">やめる</button></div>` : '<button type="button" class="secondary-button" data-action="privacy-scope" data-value="some">見られる人を限る</button>'}</section>`;
+      return `<section class="project-panel"><h2>見られる人</h2><p class="project-note" style="margin:6px 0 12px">いまは、${everyone()}が見られます。選んだ人だけに限ると、タスク・予定・文書・作業時間の記録をまとめて別の場所へ移します。</p>${scope === 'some' ? `${peopleMarkup()}<p class="project-note">すでに届いたお知らせや、書き出したファイルに残る件名は消えません。このプロジェクトの外にあるタスクとの「前提」と「関連」は外れます。</p><div class="project-actions" style="margin-top:12px"><button type="button" class="primary-button" data-action="privacy-restrict" data-id="${esc(project.id)}"${busy ? ' disabled' : ''}>選んだ人だけに限る</button><button type="button" class="secondary-button" data-action="privacy-scope" data-value="all">やめる</button></div>` : '<button type="button" class="secondary-button" data-action="privacy-scope" data-value="some">見られる人を限る</button>'}</section>${relocateMarkup(project)}`;
+    }
+    // 全社と部署の間の移動。両方の管理者にだけ出す。
+    const destinations = () => [...(company.isCompanyAdmin() ? [{ id: company.companyId(), name: '全社' }] : []), ...company.departments().filter(item => item.role === 'admin')].filter(item => item.id !== company.roomId());
+    function relocateMarkup(project) {
+      const places = destinations();
+      if (!places.length) return '';
+      return `<section class="project-panel"><h2>置き場所</h2><p class="project-note" style="margin:6px 0 12px">いまは「${esc(company.kind() === 'department' ? placeName(company.roomId()) : '全社')}」にあります。タスク・予定・文書・作業時間の記録をまとめて移します。移した先に入っていない人には、見えなくなります。</p><div class="project-actions"><select id="privacyPlace" class="select-small" style="min-height:44px" aria-label="移す先">${places.map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')}</select><button type="button" class="secondary-button" data-action="privacy-relocate" data-id="${esc(project.id)}"${busy ? ' disabled' : ''}>移す</button></div></section>`;
     }
 
     async function run(work, done) {
@@ -94,8 +105,14 @@
         if (result) go(result.id, true);
       }
       if (name === 'privacy-release') {
-        if (!root.confirm('元のボードの全員が見られるようにしますか？\nタスク、予定、文書、作業時間の記録を、元のボードへ戻します。')) return;
-        const result = await run(() => store.release(), value => `タスク${value.count.tasks}件を元のボードへ戻しました。開いています…`);
+        if (!root.confirm(`「${placeName(store.parent())}」の全員が見られるようにしますか？\nタスク、予定、文書、作業時間の記録を戻します。`)) return;
+        const result = await run(() => store.release(), value => `タスク${value.count.tasks}件を「${placeName(store.parent())}」へ戻しました。開いています…`);
+        if (result) go(result.id);
+      }
+      if (name === 'privacy-relocate') {
+        const to = mount.querySelector('#privacyPlace').value, place = destinations().find(item => item.id === to)?.name;
+        if (!root.confirm(`このプロジェクトを「${place}」へ移しますか？\nこのプロジェクトの外にあるタスクとの「前提」と「関連」は外れます。`)) return;
+        const result = await run(() => store.relocate({ projectId: id, to }), value => `タスク${value.count.tasks}件を「${place}」へ移しました。開いています…`);
         if (result) go(result.id);
       }
       if (name === 'privacy-save') { if (await run(() => store.savePeople([...chosen]), value => value.changed ? '見られる人を保存しました。' : '変更はありません。')) { people = null; refresh(); } }

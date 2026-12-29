@@ -35,7 +35,7 @@ test('application emulator hook rejects unsafe hosts and non-test rooms', () => 
   assert.match(app, /host === '127\.0\.0\.1' \|\| host === 'localhost'/);
   assert.match(app, /value >= 1 && value <= 65535/);
   assert.match(app, /productionUrl/);
-  assert.match(app, /requestedRoom\(\) === '' \|\| \/\^\(\?:test\|b\|p\)-\/\.test\(requestedRoom\(\)\)/);
+  assert.match(app, /requestedRoom\(\) === '' \|\| \/\^\(\?:test\|b\|d\|p\)-\/\.test\(requestedRoom\(\)\)/);
   assert.match(app, /test-emulator-configuration-rejected/);
 });
 

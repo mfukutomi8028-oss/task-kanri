@@ -26,8 +26,8 @@ window.WORK_BOARD_PUSH = Object.freeze({ enabled: true, endpoint: 'https://aocor
 // version表示はrelease manifestを唯一の値ソースとして、通常起動・復帰時ともこのloaderが同期する。
 // desktop起動後に860px以下へ遷移した場合も、conditional mobile scriptを既存loaderから一度だけ補完する。
 (function loadStableWorkBoard() {
-  // 受付フォーム（request.html）は接続先の設定だけを使い、ボード本体は読み込まない。
-  if (document.documentElement.dataset.page === 'request') return;
+  // 受付フォーム（request.html）と管理者ボード（admin.html）は接続先の設定だけを使い、ボード本体は読み込まない。
+  if (document.documentElement.dataset.page) return;
   const VERSION = window.WORK_BOARD_RELEASE?.version;
   const INVENTORY = window.WORK_BOARD_RELEASE;
   if (!/^(?:0|[1-9]\d*)$/.test(String(VERSION || ''))) {

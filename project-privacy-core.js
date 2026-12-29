@@ -103,19 +103,5 @@
     }).filter(([, value]) => value && (!Array.isArray(value) || value.length)));
   }
 
-  // 元のボードで人の権限が変わったとき、限定プロジェクトの側へ同じ更新で反映する分。
-  // boards は、限定プロジェクトの番号と、そこを見られる人の一覧。管理者は、すべての限定プロジェクトを見られる。
-  function followMembers(boards, uid, member) {
-    const changes = {};
-    for (const [id, members] of Object.entries(boards)) {
-      const included = Boolean(members?.[uid]);
-      if (!member && !included) continue;
-      if (member && !included && member.role !== 'admin') continue;
-      changes[`roomsV2/${id}/access/members/${uid}`] = member ? { role: member.role, name: member.name } : null;
-      changes[`userBoards/${uid}/${id}`] = member ? true : null;
-    }
-    return changes;
-  }
-
-  root.WorkBoardProjectPrivacyCore = Object.freeze({ isPrivateBoard, belongings, blockOf, planMove, firstMeta, followMembers });
+  root.WorkBoardProjectPrivacyCore = Object.freeze({ isPrivateBoard, belongings, blockOf, planMove, firstMeta });
 })(globalThis);
