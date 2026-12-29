@@ -34,8 +34,9 @@
     try {
       const home = session.companyId, [boards, role] = await Promise.all([read(`userBoards/${session.uid}`), read(access(home, `members/${session.uid}/role`))]);
       company = { ...company, role: String(role || '') };
-      const [plan, directory, here] = await Promise.all([isCompanyAdmin() ? tried(read(`companies/${home}/plan`)) : null, isCompanyAdmin() ? tried(read(access(home, 'departments'))) : null, summary(home)]);
-      company = { ...company, name: here.name, due: here.due, registered: Boolean(plan), plan };
+      const own = child => isCompanyAdmin() ? tried(read(`companies/${home}/${child}`)) : null;
+      const [plan, request, answer, trialEnd, directory, here] = await Promise.all([own('plan'), own('request'), own('answer'), tried(read(`companies/${home}/trialEnd`)), isCompanyAdmin() ? tried(read(access(home, 'departments'))) : null, summary(home)]);
+      company = { ...company, name: here.name, due: here.due, registered: Boolean(plan), plan, request, answer, trialEnd };
       const found = await Promise.all(Object.keys(clean(boards)).filter(id => core.kindOf(id) === 'department').map(async id => {
         try {
           const origin = await read(access(id, 'origin'));
@@ -84,6 +85,17 @@
     if (!plan) return {};
     const invites = clean(await read(access(session.companyId, 'invites')));
     return core.release(seats, ids, seatBase(), id => access(session.companyId, `${invites[id] ? 'invites' : 'members'}/${id}/seat`));
+  }
+
+  // 人数や部署数を増やす申し込み。承認するまで上限は変わらない。wanted が空なら取り下げる。
+  async function requestPlan(wanted) {
+    const { serverTimestamp } = session.sdk.database, at = `companies/${session.companyId}/request`;
+    try {
+      await write({ [at]: wanted ? { seats: wanted.seats, departments: wanted.departments, by: session.user, at: serverTimestamp(), ...(wanted.note ? { note: wanted.note } : {}) } : null,
+        ...await audited(wanted ? 'company.request' : 'company.withdraw', wanted ? `${wanted.seats}人・${wanted.departments}部署` : '取り下げ') });
+      await load();
+      return { ok: true };
+    } catch (error) { return failure(error); }
   }
 
   // ---- 部署 ----
@@ -195,7 +207,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, capacity, takeSeat, freeSeats, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
+    peopleChanged, requestPlan, capacity, takeSeat, freeSeats, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

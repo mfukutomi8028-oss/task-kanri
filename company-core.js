@@ -3,7 +3,7 @@
 (function installCompanyCore(root) {
   'use strict';
   if (root.WorkBoardCompanyCore) return;
-  const OPERATOR = 'Matomia', DAY = 86400000, WARN_DAYS = 30;
+  const OPERATOR = 'Matomia', DAY = 86400000, WARN_DAYS = 30, QUIET_DAYS = 30, LIMITS = Object.freeze({ seats: 100, departments: 60 });
   const clean = value => value && typeof value === 'object' ? value : {};
   const random = length => Array.from(root.crypto.getRandomValues(new Uint8Array(length)), value => (value % 36).toString(36)).join('');
   const companyId = () => `b-${random(24)}`, departmentId = () => `d-${random(24)}`, inviteToken = () => random(32);
@@ -69,7 +69,12 @@
     const days = Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${dateOf(now)}T00:00:00Z`)) / DAY);
     return { days, state: days < 0 ? 'over' : days <= WARN_DAYS ? 'near' : 'open' };
   }
+  // お試し期間は、終了日の終わりまで使える。過ぎると、許可の設定が読むことだけに変える。
+  const trialEndOf = until => Date.parse(`${until}T23:59:59`);
+  const trialOver = (end, now = Date.now()) => Number.isFinite(end) && end < now;
+  // しばらく使われていない企業か。一度も使われていなければ、作った日から数える。
+  const quiet = (item, now = Date.now()) => now - (Number(item.lastUsed) || Number(item.createdAt) || now) >= QUIET_DAYS * DAY;
   const noticeOpen = (notice, now = Date.now()) => Boolean(notice?.text) && Number(notice.until) > now;
 
-  root.WorkBoardCompanyCore = Object.freeze({ OPERATOR, WARN_DAYS, companyId, departmentId, inviteToken, kindOf, holders, used, nextSeat, release, follow, assign, dateOf, term, noticeOpen });
+  root.WorkBoardCompanyCore = Object.freeze({ OPERATOR, WARN_DAYS, QUIET_DAYS, LIMITS, companyId, departmentId, inviteToken, kindOf, holders, used, nextSeat, release, follow, assign, dateOf, term, trialEndOf, trialOver, quiet, noticeOpen });
 })(globalThis);

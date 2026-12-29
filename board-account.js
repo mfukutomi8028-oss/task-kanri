@@ -23,7 +23,7 @@
   const list = el('ul', { class: 'account-members' });
   const waiting = el('ul', { class: 'account-members' });
   const waitingSection = el('section', { hidden: true }, el('h3', {}, '利用の申請'), waiting);
-  const usage = el('p', { class: 'account-note', hidden: true });
+  const usage = el('p', { class: 'account-note', hidden: true }), growth = el('div', { class: 'account-growth', hidden: true });
   const invited = el('ul', { class: 'account-members account-invites' });
   const message = el('p', { class: 'account-status', role: 'status' });
   const dialog = el('dialog', { id: 'accountDialog', class: 'dialog small-dialog account-dialog', 'aria-labelledby': 'accountTitle' },
@@ -36,15 +36,33 @@
     isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人は、プロジェクトの「設定」で選びます。')
       : isDepartment ? el('p', { class: 'account-note' }, isAdmin ? 'この部署の人と権限は、左メニューの「部署と権限」で決めます。新しい人の招待は、企業の管理者が全社の画面で行います。' : '部署での権限を変えたいときは、部署か企業の管理者へ相談してください。')
         : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
-          el('section', {}, el('h3', {}, 'メンバー'), usage, list, roleTable(),
+          el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
           inviteSection(), message) : null,
+    idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
+      el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
       session.siteAdmin ? el('a', { class: 'ghost-button', href: 'admin.html' }, '管理者ボード') : null,
       session.boardCount > 1
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
   document.body.append(dialog);
+
+  // 共用のパソコンの自動ログアウト。この端末だけの設定（board-idle.js）。
+  function idleSection() {
+    const idle = root.WorkBoardIdle, note = el('p', { class: 'account-note', role: 'status' });
+    if (!idle) return null;
+    const select = el('select', { id: 'accountIdle' }, el('option', { value: '0' }, '使わない'), ...idle.CHOICES.map(value => el('option', { value: String(value) }, `${value}分`)));
+    select.value = String(idle.minutes());
+    select.addEventListener('change', () => {
+      const value = Number(select.value), saved = idle.choose(value);
+      if (!saved) select.value = String(idle.minutes());
+      note.textContent = !saved ? 'この端末では設定を残せません。ブラウザーの保存の設定を確認してください。' : value ? `${value}分操作がないと、1分前に知らせてからログアウトします。` : '自動ログアウトを使わない設定にしました。';
+    });
+    return el('details', { class: 'account-roles' }, el('summary', {}, '共用のパソコンの設定'),
+      el('p', { class: 'account-note' }, '受付や事務所などで1台を何人かで使うとき、操作がないまま時間がたつと自動でログアウトします。このパソコンを使う全員に効きます。書きかけのタスク・コメント・文書は7日間この端末に残り、同じ人がログインし直すと続けられます。'),
+      el('div', { class: 'account-board' }, el('label', { for: 'accountIdle' }, '自動ログアウトまでの時間'), select), note);
+  }
 
   // 権限の違い。どれを選べばよいかを、その場で確かめられるようにする。
   function roleTable() {
@@ -86,7 +104,7 @@
       return el('label', {}, input, item.name);
     }));
   }
-  const fullText = limit => `人数の上限（${limit}人）に達しています。使わない招待を取り消すか、上限の変更をMatomiaの運営者へ依頼してください。`;
+  const fullText = limit => `人数の上限（${limit}人）に達しています。使わない招待を取り消すか、「上限を増やす申し込み」から申し込んでください。`;
   // 部署は一覧から外れた後でも取り消せるよう、招待に書いてあるものを使う。
   const inviteChanges = (token, item) => Object.fromEntries([session.roomId, ...Object.keys(item.departments || {})].map(id => [`${board.accessPath(id, 'invites')}/${token}`, null]));
   const openInvites = () => Object.entries(invites).filter(([, item]) => !item.usedBy);
@@ -257,6 +275,39 @@
     const waitingCount = openInvites().length;
     usage.hidden = !capacity?.plan;
     if (capacity?.plan) usage.textContent = `使える人数：${capacity.plan.seats}人のうち${capacity.used}人${waitingCount ? `（招待中の${waitingCount}人を含む）` : ''}`;
+    if (!growth.contains(root.document.activeElement)) showGrowth(capacity);
+  }
+  // 人数と部署数の上限を増やす申し込み。運営者が承認すると、その場で上限が変わる。
+  function showGrowth(capacity) {
+    const { plan, request, answer } = company.company();
+    growth.hidden = !capacity?.plan || !plan;
+    if (growth.hidden) return;
+    const send = async wanted => {
+      if (busy) return;
+      report('保存しています…');
+      const result = await company.requestPlan(wanted);
+      report(result.ok ? wanted ? '申し込みました。承認されると、上限が変わります。' : '申し込みを取り下げました。' : '保存できませんでした。もう一度お試しください。', !result.ok);
+      showGrowth(capacity);
+    };
+    if (request) {
+      return growth.replaceChildren(el('p', { class: 'account-note' }, `上限を増やす申し込みの返事を待っています（${request.seats}人・${request.departments}部署）。`),
+        el('button', { type: 'button', class: 'ghost-button', onclick: () => void send(null) }, '申し込みを取り下げる'));
+    }
+    const field = (id, label, value, min, max) => { const input = el('input', { id, type: 'number', min, max, step: 1, inputmode: 'numeric' }); input.value = String(value); return [el('label', { for: id }, label), input]; };
+    const seats = field('growthSeats', `人数の上限（いま${plan.seats}人）`, plan.seats, 1, core.LIMITS.seats), rooms = field('growthDepartments', `部署数の上限（いま${plan.departments}）`, plan.departments, 0, core.LIMITS.departments);
+    const note = el('input', { id: 'growthNote', type: 'text', maxlength: '200', autocomplete: 'off' });
+    const form = el('form', { class: 'account-board', novalidate: true }, ...seats, ...rooms, el('label', { for: 'growthNote' }, '理由（任意）'), note, el('div', {}, el('button', { type: 'submit', class: 'ghost-button' }, '申し込む')));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const wanted = { seats: Number(seats[1].value), departments: Number(rooms[1].value), note: note.value.trim() };
+      const fits = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+      if (!fits(wanted.seats, 1, core.LIMITS.seats) || !fits(wanted.departments, 0, core.LIMITS.departments)) return report(`人数は${core.LIMITS.seats}人まで、部署は${core.LIMITS.departments}までで入力してください。`, true);
+      if (wanted.seats < plan.seats || wanted.departments < plan.departments) return report('いまの上限より少なくする申し込みはできません。減らしたいときは「問い合わせ」から連絡してください。', true);
+      if (wanted.seats === plan.seats && wanted.departments === plan.departments) return report('いまの上限と同じです。増やしたい数を入力してください。', true);
+      void send(wanted);
+    });
+    growth.replaceChildren(...(answer ? [el('p', { class: 'account-note' }, `前回の申し込み：${answer.ok ? '承認されました' : '見送りになりました'}。${answer.text || ''}`)] : []),
+      el('details', { class: 'account-roles' }, el('summary', {}, '上限を増やす申し込み'), form));
   }
   // 申請とメンバーの一覧は、管理者が画面を開いている間だけ取得する。
   function watch() {

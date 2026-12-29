@@ -163,3 +163,12 @@
 .account-roles th, .account-roles td { padding: 7px 4px; border-top: 1px solid rgba(128, 144, 160, .35); text-align: center; font-weight: 400; }
 .account-roles thead th { border-top: 0; font-size: 12px; font-weight: 700; }
 .account-roles th:first-child { text-align: left; }
+.account-dialog .account-board > input, .account-dialog .account-board > select, .account-dialog .account-board > textarea { width: 100%; min-height: 44px; }
+.account-growth { margin: 0 0 8px; }
+.dialog.account-dialog .inquiry-form { gap: 8px; padding: 0; }
+.dialog.account-dialog[data-theme] textarea { border: 1px solid var(--account-line); background: var(--account-field); color: var(--account-ink); font-weight: 400; line-height: 1.7; }
+#inquiryDialog h3 { margin: 18px 0 4px; font-size: 15px; }
+#inquiryDialog details { border-top: 1px solid var(--account-line); font-size: 14px; }
+#inquiryDialog summary { min-height: 44px; padding: 10px 0; overflow-wrap: anywhere; cursor: pointer; }
+.inquiry-text { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.inquiry-reply { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--account-line); }

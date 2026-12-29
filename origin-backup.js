@@ -86,7 +86,7 @@
         fail(''); lock(true); progress.hidden = false; progress.textContent = '新しい部署を作っています…';
         const result = await store.restore(chosen, name, (at, all) => { progress.textContent = `書き戻しています… ${at + 1}／${all}`; });
         lock(false);
-        if (!result.ok) { progress.hidden = true; return fail(result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更をMatomiaの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network); }
+        if (!result.ok) { progress.hidden = true; return fail(result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、「アカウント」の「上限を増やす申し込み」から申し込んでください。` : ERRORS[result.error] || ERRORS.network); }
         progress.hidden = true;
         form.innerHTML = `<h2 id="originBackupTitle">「${esc(name)}」を作りました</h2><p>書き戻した件数と中身が、控えと一致しました。</p>${countsMarkup(result.counts)}<p>一緒に使う人は、左メニューの「部署と権限」で選んでください。</p><footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><a class="primary-button" href="${esc(store.link(result.id))}">新しい部署を開く</a></footer>`;
         form.querySelector('a').focus();

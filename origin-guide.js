@@ -29,6 +29,9 @@
     intake: { title: '受付', lead: '受付フォームから届いた依頼を確かめ、タスクにする画面です。',
       points: ['新着・対応中などの段階を切り替えます。', '届いた内容を開き、タスクにするか、返信します。', 'フォームのリンクや案内の紙は、ここから用意します。'],
       boxes: [[14, 14, 180, 24, 1], [14, 48, 180, 108, 2], [204, 14, 102, 142, 3]] },
+    departments: { title: '部署と権限', lead: '企業の中を部署に分け、だれがどの部署を見られるかを決める画面です。',
+      points: ['部署を作る、名前を変える、しまう操作は、企業の管理者が行います。', '人と部署の交わるところで、権限を選びます。「なし」の人には、部署の名前も中身も見えません。'],
+      boxes: [[14, 14, 292, 52, 1], [14, 78, 292, 78, 2]] },
     start: { title: 'はじめかた', lead: '使い始めの準備と、仕事の種類に合わせたテンプレートを選ぶ画面です。',
       points: ['上から順に進めると、ひととおりの準備が終わります。', 'テンプレートを選ぶと、日付の入ったタスクがまとめて作られます。作る前に中身を確かめられます。'],
       boxes: [[14, 14, 292, 62, 1], [14, 86, 92, 70, 2], [114, 86, 92, 70], [214, 86, 92, 70]] },
@@ -70,6 +73,8 @@
   function create({ mount, notify, getView }) {
     // 見出しの読み上げを変えないよう、印は見出しの中ではなく隣に置く。
     function mark() {
+      // 問い合わせに付ける画面の名前。見出しにはプロジェクト名などの中身が入ることがあるため、使わない。
+      mount.host.dataset.screen = GUIDES[getView()]?.title || '';
       const heading = mount.querySelector('#workspace .page-heading h1');
       if (!heading || !GUIDES[getView()] || heading.parentElement.querySelector('.page-help')) return;
       const button = document.createElement('button');
@@ -85,9 +90,10 @@
       dialog.className = 'status-ask guide-dialog'; dialog.id = 'originGuideDialog'; dialog.setAttribute('aria-labelledby', 'originGuideTitle');
       dialog.innerHTML = `<form method="dialog"><h2 id="originGuideTitle">${guide ? `「${guide.title}」の使い方` : '使い方'}</h2>${guide ? `<p>${guide.lead}</p><div class="guide-screen">${figure(guide)}<ol>${guide.points.map(text => `<li>${text}</li>`).join('')}</ol></div>` : ''}
 <h3>キーだけの操作</h3><div data-guide-keys>${list()}</div><label class="guide-switch"><input type="checkbox" class="todo-check" name="keys"${keys.isOn() ? ' checked' : ''}/>1文字のキー操作を使う（自分だけの設定）</label><p>文字の入力中と、日本語の変換中は動きません。読み上げソフトを使うなど、ほかのキー操作と重なるときは切ってください。</p>
-<footer><button type="submit" class="primary-button">閉じる</button></footer></form>`;
+<footer>${root.WorkBoardInquiry?.available() ? '<button type="button" class="secondary-button" data-guide-ask>問い合わせる</button>' : ''}<button type="submit" class="primary-button">閉じる</button></footer></form>`;
       mount.appendChild(dialog);
       for (const type of ['input', 'click', 'keydown']) dialog.addEventListener(type, event => event.stopPropagation());
+      dialog.querySelector('[data-guide-ask]')?.addEventListener('click', () => { dialog.close(); root.WorkBoardInquiry.open(); });
       dialog.addEventListener('close', () => { dialog.remove(); (back?.getClientRects().length ? back : mount.querySelector('#workspace .page-help'))?.focus({ preventScroll: true }); });
       dialog.addEventListener('change', async event => {
         event.stopPropagation();

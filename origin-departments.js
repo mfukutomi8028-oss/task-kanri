@@ -13,7 +13,8 @@
     conflict: 'ほかの端末の更新と重なったか、権限がないため、変えられませんでした。画面を読み込み直して、もう一度お試しください。', network: '保存できませんでした。通信を確認して、もう一度お試しください。',
     'permission-denied': 'この操作は、企業の管理者だけが行えます。', unregistered: '部署を使うには、Matomiaの運営者による企業の登録が必要です。'
   });
-  const errorText = result => result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更をMatomiaの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network;
+  const FULL = '使わない部署をしまうか、「アカウント」の「上限を増やす申し込み」から申し込んでください。';
+  const errorText = result => result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。${FULL}` : ERRORS[result.error] || ERRORS.network;
 
   const css = `
 .side-projects:has(.side-places){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -54,6 +55,9 @@
     const shown = () => store.state() === 'ready' && (store.departments().length > 0 || store.canManage());
     const here = () => store.roomId();
     const go = id => root.location.assign(store.link(id));
+    // 問い合わせへの返信が届いているか。読むのは、画面を開いたときの1回だけ。
+    let replies = 0;
+    void store.ready.then(() => root.WorkBoardInquiry.unread()).then(count => { replies = count; if (count && isActive()) refresh(); }, cause => console.warn('問い合わせの返信を確かめられませんでした', cause));
     store.subscribe(() => { sideChanged(); if (isActive()) refresh(); });
 
     // ---- 左メニュー ----------------------------------------------------------
@@ -170,11 +174,14 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       let hidden = '';
       try { hidden = root.localStorage.getItem(HIDDEN + store.companyId()) || ''; } catch { /* 出すだけ */ }
       const items = store.notices().map(item => ({ key: `n${item.at}`, text: item.text }));
-      const term = core.term(store.company().plan?.until);
-      if (term.state === 'near' || term.state === 'over') items.push({ key: `t${store.company().plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matomiaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matomiaの運営者へ連絡してください。` });
+      const { trialEnd, plan } = store.company(), over = core.trialOver(trialEnd), term = core.term(plan?.until);
+      if (replies) items.push({ key: `r${replies}`, text: '問い合わせに返信が届いています。「アカウント」の「問い合わせ」で読めます。' });
+      if (trialEnd && !over && term.state === 'near') items.push({ key: `t${trialEnd}`, text: `お試し期間は、あと${term.days}日です。終わると、読むことだけできるようになります。` });
+      if (!trialEnd && (term.state === 'near' || term.state === 'over')) items.push({ key: `t${plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matomiaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matomiaの運営者へ連絡してください。` });
       const key = items.map(item => item.key).join('|');
-      if (!items.length || hidden === key) return '';
-      return `<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
+      const closed = over ? '<div class="company-notice is-closed" role="status"><p>お試し期間が終わりました。いまは読むことだけできます。タスクや文書は残っています。続けて使うときは、企業の管理者からMatomiaの運営者へ連絡してください。</p></div>' : '';
+      if (!items.length || hidden === key) return closed;
+      return `${closed}<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
     }
     return Object.freeze({ render, sideMarkup, action, banner });
   }
