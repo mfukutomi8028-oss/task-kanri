@@ -27,7 +27,9 @@ const keptIn = `!root.child('roomsV2/' + ${company} + '/access/logins/' + auth.u
 // 企業が2段階認証を求めているときは、認証アプリのコードも使ったログインだけを通す。
 const usedSecond = 'auth.token.firebase.sign_in_second_factor != null';
 const isStrong = `(!root.child('roomsV2/' + ${company} + '/access/secondFactor').exists() || ${usedSecond})`;
-const isOpen = `${running} && ${keptIn} && ${isStrong} && (!${isSub} || root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists())`;
+// 部署での権限に終わり（until）を付けた人は、過ぎると読み書きできない。
+const inPeriod = `(!${member('auth.uid')}.hasChild('until') || ${member('auth.uid')}.child('until').val() > now)`;
+const isOpen = `${running} && ${keptIn} && ${isStrong} && (!${isSub} || (${inPeriod} && root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists()))`;
 const isListed = `${signedIn} && ${member('auth.uid')}.exists()`;
 const canRead = `${isListed} && ${isOpen}`;
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。
@@ -200,14 +202,18 @@ const approvalForms = {
 // 状態は step1〜step3（その順番の人の確認待ち）、returned、done、rejected、withdrawn。出した人自身の順番は飛ばす。
 const waits = (item, n) => `(${item}.child('steps/${n}/uid').isString() && ${item}.child('steps/${n}/uid').val() !== ${item}.child('uid').val())`;
 const nextStep = (item, from) => `(${STEPS.filter(n => n > from).map(n => `${waits(item, n)} ? 'step${n}' : `).join('')}'done')`;
+// 不在の間は、本人が決めた代理の人も確認できる。出した人自身が代理になることはできない。
+const away = uid => `root.child('roomsV2/' + $board + '/absences/' + ${uid})`;
+const standsIn = uid => `(${away(uid)}.child('deputy').val() === auth.uid && ${away(uid)}.child('from').val() <= now && ${away(uid)}.child('to').val() > now)`;
+const confirms = (item, n) => `(${item}.child('steps/${n}/uid').val() === auth.uid || (${item}.child('steps/${n}/uid').isString() && ${item}.child('uid').val() !== auth.uid && ${standsIn(`${item}.child('steps/${n}/uid').val()`)}))`;
 const itemNew = 'newData.parent()', itemOld = 'data.parent()', formAt = item => `root.child('roomsV2/' + ${item}.child('place').val() + '/approvalForms/' + ${item}.child('form').val())`;
 const decisionKey = n => `${itemOld}.child('round').val() + '-${n}'`;
-const decided = n => `(data.val() === 'step${n}' && ${itemOld}.child('steps/${n}/uid').val() === auth.uid && !${itemOld}.child('decisions/' + ${decisionKey(n)}).exists() && ${itemNew}.child('decisions/' + ${decisionKey(n)}).exists() && newData.val() === (${itemNew}.child('decisions/' + ${decisionKey(n)} + '/result').val() === 'ok' ? ${nextStep(itemOld, n)} : ${itemNew}.child('decisions/' + ${decisionKey(n)} + '/result').val() === 'return' ? 'returned' : 'rejected'))`;
+const decided = n => `(data.val() === 'step${n}' && ${confirms(itemOld, n)} && !${itemOld}.child('decisions/' + ${decisionKey(n)}).exists() && ${itemNew}.child('decisions/' + ${decisionKey(n)}).exists() && newData.val() === (${itemNew}.child('decisions/' + ${decisionKey(n)} + '/result').val() === 'ok' ? ${nextStep(itemOld, n)} : ${itemNew}.child('decisions/' + ${decisionKey(n)} + '/result').val() === 'return' ? 'returned' : 'rejected'))`;
 const owns = `${itemOld}.child('uid').val() === auth.uid`, inside = `${isListed} && ${isWritable} && !${isSub}`;
 const sendsAgain = `${itemOld}.child('status').val() === 'returned' && ${owns} && ${itemNew}.child('status').val() === ${nextStep(itemOld, 0)}`;
 // 新しい申請のときと、差し戻しから出し直すときだけ書ける欄。
 const resent = rule => ({ '.write': `${inside} && newData.exists() && ${sendsAgain}`, '.validate': rule });
-const stepOwner = STEPS.map(n => `data.child('steps/${n}/uid').val() === auth.uid`).join(' || ');
+const stepOwner = STEPS.map(n => confirms('data', n)).join(' || ');
 const approvals = {
   items: {
     '.read': isAdmin, '.indexOn': ['at'],
@@ -231,16 +237,17 @@ const approvals = {
       } },
       decisions: { $key: {
         '.write': `${inside} && !data.exists() && newData.exists()`,
-        '.validate': `newData.hasChildren(['result', 'by', 'uid', 'at']) && (${STEPS.map(n => `(data.parent().parent().child('status').val() === 'step${n}' && data.parent().parent().child('steps/${n}/uid').val() === auth.uid && $key === data.parent().parent().child('round').val() + '-${n}')`).join(' || ')}) && newData.parent().parent().child('status').val() !== data.parent().parent().child('status').val()`,
+        '.validate': `newData.hasChildren(['result', 'by', 'uid', 'at']) && (${STEPS.map(n => `(data.parent().parent().child('status').val() === 'step${n}' && ${confirms('data.parent().parent()', n)} && (data.parent().parent().child('steps/${n}/uid').val() === auth.uid ? !newData.hasChild('for') : newData.child('for').val() === data.parent().parent().child('steps/${n}/name').val()) && $key === data.parent().parent().child('round').val() + '-${n}')`).join(' || ')}) && newData.parent().parent().child('status').val() !== data.parent().parent().child('status').val()`,
         result: { '.validate': "newData.val() === 'ok' || (newData.val().matches(/^(return|reject)$/) && newData.parent().hasChild('comment'))" }, comment: text(1, 500),
-        by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' }, at: nowOnly, ...noOther
+        // for は、代理で確認したときの、本来の人の名前。
+        by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' }, at: nowOnly, for: { '.validate': 'newData.isString()' }, ...noOther
       } },
       ...noOther
     }
   },
   // 自分に関わる申請の番号。値は、申請を出した日時。
   index: { $uid: {
-    '.read': `${isSelf} && ${canRead}`, '.indexOn': ['.value'],
+    '.read': `(${isSelf} || (${signedIn} && ${standsIn('$uid')})) && ${canRead}`, '.indexOn': ['.value'],
     $id: {
       '.write': `(${inside} && !data.exists() && newData.exists()) || (${isAdmin} && !newData.exists())`,
       '.validate': `newData.val() === newData.parent().parent().parent().child('items/' + $id + '/at').val() && (${[`newData.parent().parent().parent().child('items/' + $id + '/uid').val() === $uid`, ...STEPS.map(n => `newData.parent().parent().parent().child('items/' + $id + '/steps/${n}/uid').val() === $uid`)].join(' || ')}) && (newData.parent().parent().parent().child('items/' + $id + '/uid').val() === auth.uid || ${role} === 'admin')`
@@ -261,6 +268,22 @@ const desks = {
 const sent = { $uid: {
   '.read': `${isSelf} && ${canRead}`, '.indexOn': ['at'],
   $id: { '.write': `${isSelf} && ${canRead}`, '.validate': `$id.matches(${token}) && newData.hasChildren(['place', 'name', 'title', 'at'])`, place: text(1, 60), name: text(1, 30), title: text(1, 80), at: nowOnly, ...noOther }
+} };
+
+// 名簿。企業の全員に見える項目は本人と管理者が、管理者だけのメモは管理者が書く。
+const inHouse = `!${isSub} && ${member('$uid')}.exists()`;
+const people = { '.read': canRead, $uid: {
+  '.write': `!${isSub} && ((${isOwner}) || (${isAdmin})) && ${inTerm}`, '.validate': `${inHouse} && newData.hasChildren(['at'])`,
+  title: text(1, 40), phone: text(1, 40), work: text(1, 200), at: nowOnly, ...noOther
+} };
+const peopleNotes = { '.read': isAdmin, $uid: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `${inHouse} && newData.hasChildren(['text', 'by', 'at'])`, text: text(1, 500), by: { '.validate': memberName }, at: nowOnly, ...noOther } };
+// 不在の期間と代理。理由は持たない。1人に1つで、次の不在は、前の分を書き換えて入れる。
+const absences = { '.read': canRead, $uid: {
+  '.write': `!${isSub} && ((${isOwner}) || (${isAdmin})) && ${inTerm}`, '.validate': `${inHouse} && newData.hasChildren(['name', 'from', 'to'])`,
+  name: { '.validate': `newData.val() === ${member('$uid')}.child('name').val()` }, from: { '.validate': 'newData.isNumber()' },
+  to: { '.validate': `newData.isNumber() && newData.val() > now && newData.val() > newData.parent().child('from').val() && newData.val() <= newData.parent().child('from').val() + ${366 * 24 * HOUR}` },
+  deputy: { '.validate': `newData.val() !== $uid && newData.parent().hasChild('deputyName') && ${member('newData.val()')}.exists()` },
+  deputyName: { '.validate': `newData.val() === ${member("newData.parent().child('deputy').val()")}.child('name').val()` }, ...noOther
 } };
 
 export const accountRules = {
@@ -372,10 +395,23 @@ export const accountRules = {
             name: text(1, 30), createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
             slot: { '.validate': "newData.isNumber() && newData.parent().parent().parent().child('departmentSlots/s' + newData.val()).val() === $id" },
             archivedAt: { '.validate': 'newData.val() === now || newData.val() === data.val()' },
+            // 並べ方だけの階層。上の部署の権限は、下の部署へ及ばない。入っている人にだけ見せる。
+            parent: { '.read': `${signedIn} && ${roomMember('$id', 'auth.uid')}.exists()`, '.validate': "newData.isString() && newData.val() !== $id && newData.parent().parent().child(newData.val()).exists()" },
             ...noOther
           }
         },
         departmentSlots: slots('departments', [['departments', 'slot']]),
+        // 異動の予約。当日の0時までに、サーバー（board-site.mjs）が権限を入れ替えて、予約を消す。
+        moves: {
+          '.read': isAdmin,
+          $id: {
+            '.write': `!${isSub} && ${isAdmin} && ${inTerm} && (!data.exists() || !newData.exists())`,
+            '.validate': `$id.matches(/^[A-Za-z0-9_-]{10,40}$/) && newData.hasChildren(['uid', 'name', 'date', 'roles', 'by', 'byUid', 'at']) && ${member("newData.child('uid').val()")}.exists() && ${member("newData.child('uid').val()")}.child('role').val() !== 'admin'`,
+            uid: { '.validate': 'newData.isString()' }, name: { '.validate': `newData.val() === ${member("newData.parent().child('uid').val()")}.child('name').val()` }, date: dateText,
+            roles: { $department: { '.validate': "newData.isString() && newData.val().matches(/^(none|admin|editor|contributor|viewer)$/) && newData.parent().parent().parent().parent().child('departments/' + $department).exists()" } },
+            by: { '.validate': memberName }, byUid: { '.validate': 'newData.val() === auth.uid' }, at: nowOnly, ...noOther
+          }
+        },
         moving: { $uid: { '.write': `${isAdmin} && auth.uid === $uid`, '.validate': 'newData.val() === now' } },
         members: {
           // 担当者名から通知の届け先を引くため、同じボードの利用者どうしは一覧を読める。
@@ -388,6 +424,8 @@ export const accountRules = {
             seat: { '.write': `${isAdmin} && newData.exists()`, '.validate': `!${isSub} && newData.isNumber() && ${inAccess}.parent().child('seats/s' + newData.val()).val() === $uid` },
             role: { '.validate': "newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'contributor' || newData.val() === 'viewer'" },
             name: { '.validate': name },
+            // 部署での権限の終わり。管理者には付けない。
+            until: { '.validate': `${isSub} && newData.isNumber() && newData.parent().child('role').val() !== 'admin'` },
             // どの招待で加わったか。管理者が権限を変えても残してよい。
             invite: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` },
             ...noOther
@@ -610,7 +648,7 @@ export const accountRules = {
         body: { $key: { '.write': `${canEdit} && (newData.exists() ? (newData.parent().parent().child('index/' + $key + '/at').val() === now || ${movedIn}) : !newData.parent().parent().child('index/' + $key).exists())`, ...text(2, 3000000) } },
         ...noOther
       },
-      bulletins, checks, approvalForms, approvals, desks, sent,
+      bulletins, checks, approvalForms, approvals, desks, sent, people, peopleNotes, absences,
       intake: {
         '.read': canRead,
         '.indexOn': ['createdAt'],

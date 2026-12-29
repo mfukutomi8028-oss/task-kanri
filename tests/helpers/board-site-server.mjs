@@ -33,5 +33,5 @@ export function createSiteServer({ clock = Date.now, metrics = {} } = {}) {
       await route.fulfill({ status: response.status, headers: { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: Buffer.from(await response.arrayBuffer()) });
     });
   }
-  return { ...store, accounts, connect, tick: () => handle(new Request(ENDPOINT, { method: 'POST', body: '{"action":"tick"}' })) };
+  return { ...store, accounts, connect, tick: () => handle(new Request(ENDPOINT, { method: 'POST', body: '{"action": "tick"}' })) };
 }

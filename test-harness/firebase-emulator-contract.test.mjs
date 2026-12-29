@@ -139,7 +139,7 @@ test('browser emulator suites use demo projects, test rooms, and block productio
   assert.equal((runner.match(/firebase-emulator-comment-notifications-v235\.spec\.mjs/g) || []).length, 1);
   assert.equal((runner.match(/firebase-emulator-schedule-copy-v225\.spec\.mjs/g) || []).length, 1);
   assert.equal((runner.match(/firebase-emulator-bulk-actions-v243\.spec\.mjs/g) || []).length, 4);
-  assert.equal((runner.match(/\{\s*spec:/g) || []).length, 62);
+  assert.equal((runner.match(/\{\s*spec:/g) || []).length, 63);
   assert.equal((runner.match(/firebase-emulator-work-features\.spec\.mjs/g) || []).length, 4);
   assert.doesNotMatch(runner, /firebase-emulator-modern-|Ver\.563|Ver\.564/);
   assert.match(runner, /stale business-memo revision is rejected/);

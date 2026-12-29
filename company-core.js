@@ -39,7 +39,7 @@
 
   // 部署と限定プロジェクトの人を、企業の権限に合わせて変える分。places は { id, kind, from, members } の一覧。
   // 企業の管理者は、すべての部署と限定プロジェクトの管理者でもある。member が null なら、企業を抜ける人。
-  const setMember = (id, uid, member) => ({ [`roomsV2/${id}/access/members/${uid}`]: member ? { role: member.role, name: member.name } : null, [`userBoards/${uid}/${id}`]: member ? true : null });
+  const setMember = (id, uid, member) => ({ [`roomsV2/${id}/access/members/${uid}`]: member ? { role: member.role, name: member.name, ...(member.until && member.role !== 'admin' ? { until: member.until } : {}) } : null, [`userBoards/${uid}/${id}`]: member ? true : null });
   function follow(places, uid, member, was) {
     const changes = {}, inside = new Set(places.filter(place => place.kind === 'department').map(place => place.id));
     for (const place of places) {
@@ -63,6 +63,23 @@
     return changes;
   }
 
+  // 部署の並び。上の部署のすぐ下に、下の部署を深さを付けて並べる。上が見えない・輪になっているときは、一番上に置く。
+  function tree(list) {
+    const known = new Map(list.map(item => [item.id, item])), done = new Set(), rows = [];
+    const add = (item, depth) => { if (done.has(item.id)) return; done.add(item.id); rows.push({ ...item, depth }); for (const child of list) if (child.parent === item.id) add(child, depth + 1); };
+    const rooted = item => { const seen = new Set(); for (let at = item; at; at = known.get(at.parent)) { if (seen.has(at.id)) return false; seen.add(at.id); } return true; };
+    for (const item of list) if (!known.has(item.parent) || !rooted(item)) add(item, 0);
+    return rows;
+  }
+  // その部署の上に置ける部署。自分と、自分の下にある部署は選べない。3段までにする。
+  const DEPTH = 3;
+  function parentsFor(list, id) {
+    const rows = tree(list), at = rows.findIndex(item => item.id === id), own = rows[at], under = new Set([id]);
+    let height = 1;
+    if (own) for (const item of rows.slice(at + 1)) { if (item.depth <= own.depth) break; under.add(item.id); height = Math.max(height, item.depth - own.depth + 1); }
+    return rows.filter(item => !under.has(item.id) && item.depth + 1 + height <= DEPTH);
+  }
+
   const dateOf = now => { const d = new Date(now); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   // 契約の終わりまでの日数と、目印の要否。自動では止めない。
   function term(until, now = Date.now()) {
@@ -83,5 +100,5 @@
   const quiet = (item, now = Date.now()) => now - (Number(item.lastUsed) || Number(item.createdAt) || now) >= QUIET_DAYS * DAY;
   const noticeOpen = (notice, now = Date.now()) => Boolean(notice?.text) && Number(notice.until) > now;
 
-  root.WorkBoardCompanyCore = Object.freeze({ OPERATOR, WARN_DAYS, QUIET_DAYS, LIMITS, companyId, departmentId, inviteToken, kindOf, holders, used, nextSeat, release, follow, assign, dateOf, term, trialEndOf, trialOver, closingStep, KEEP_DAYS, COOL_HOURS, quiet, noticeOpen });
+  root.WorkBoardCompanyCore = Object.freeze({ OPERATOR, WARN_DAYS, QUIET_DAYS, LIMITS, companyId, departmentId, inviteToken, kindOf, holders, used, nextSeat, release, follow, assign, tree, parentsFor, dateOf, term, trialEndOf, trialOver, closingStep, KEEP_DAYS, COOL_HOURS, quiet, noticeOpen });
 })(globalThis);
