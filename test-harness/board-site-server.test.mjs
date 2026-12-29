@@ -180,3 +180,23 @@ test('保存期間を過ぎたメッセージだけを、付いていた添付�
   assert.deepEqual([Object.keys(left.messages[G]),Object.keys(left.reactions[G]),left.confirmationReceipts,[...f.stored],f.tables.workboard_attachments_v1.map(row=>row.attachment_id)],[['m2'],['m2'],undefined,['f1','f2'],['f1','f2']]);
   assert.deepEqual(Object.keys(f.data.messagingV1[A].messages[G]),['m1','m2'],'期間を決めていない企業は変えない');
 });
+
+test('利用を停止した人だけの記録を消す。仕事の記録と、ほかの企業の分は残す',async()=>{
+  const f=fixture(),person='p_'+'a'.repeat(32),room=f.data.roomsV2[A];
+  delete f.data.companies[A].paused;delete f.data.companies[A].closing;
+  assert.equal((await f.call('boss','forgetPerson',{company:A,uid:'uidStaff'})).status,'conflict','使っている人');
+  delete room.access.members.uidStaff;
+  assert.equal((await f.call('boss','forgetPerson',{company:A,uid:'uidStaff'})).status,'missing','使った跡がない人');
+  Object.assign(room,{personal:{uidStaff:{todos:1},uidBoss:{todos:1}},people:{uidStaff:{title:'主任'}},absences:{uidStaff:{from:1}},audit:{x:{uid:'uidStaff',name:'社員'}}});room.shared.tasks.t1.assignee='社員';
+  room.access.logins={uidStaff:{s1:{seen:1}},uidBoss:{s1:{seen:1}}};f.data.roomsV2[D].personal={uidStaff:{inbox:1}};
+  f.data.messagingAccessV1[A]={uidStaff:{personId:person}};f.data.messagingV1[A]={personal:{[person]:{g:1}},messages:{g:{m:{senderId:person}}}};
+  f.tables.workboard_push_devices_v1.push({room_id:A,uid:'uidStaff'},{room_id:OTHER,uid:'uidStaff'},{room_id:A,uid:'uidBoss'});
+  for(const [token,uid] of [['staff','uidStaff'],['site','uidStaff'],['boss','uidBoss']])assert.equal((await f.call(token,'forgetPerson',{company:A,uid})).http,403,token);
+  const done=await f.call('boss','forgetPerson',{company:A,uid:'uidStaff'});
+  assert.deepEqual([done.status,done.account,f.deleted],['ok',false,[]],'ほかの企業でも使う人のアカウントは残す');
+  assert.deepEqual([room.personal,room.people,room.absences,room.access.logins,f.data.roomsV2[D].personal,f.data.messagingAccessV1[A]],[{uidBoss:{todos:1}},undefined,undefined,{uidBoss:{s1:{seen:1}}},undefined,undefined]);
+  assert.deepEqual([room.shared.tasks.t1.assignee,room.audit.x.name,f.data.messagingV1[A]],['社員','社員',{messages:{g:{m:{senderId:person}}}}]);
+  assert.deepEqual([f.data.userBoards.uidStaff,f.tables.workboard_push_devices_v1],[{[OTHER]:true},[{room_id:OTHER,uid:'uidStaff'},{room_id:A,uid:'uidBoss'}]]);
+  room.access.logins.uidGone={s1:{seen:1}};
+  assert.equal((await f.call('boss','forgetPerson',{company:A,uid:'uidGone'})).account,true);assert.deepEqual(f.deleted,['uidGone']);
+});

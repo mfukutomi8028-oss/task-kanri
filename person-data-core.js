@@ -1,0 +1,43 @@
+// 1人の人に関わる記録を、ボードの中身から集める計算。通信はしない。
+// 出すのは、その人が書いたもの、担当したもの、その人について書かれたものだけ。同じ場所にある、ほかの人の書き込みは入れない。
+(function installPersonDataCore(root) {
+  'use strict';
+  if (root.WorkBoardPersonDataCore) return;
+  const KINDS = Object.freeze({
+    'shared/tasks': 'タスク', 'shared/schedules': '予定', 'shared/businessMemos': '業務メモ', 'shared/knowledge': 'ナレッジ', 'shared/projects': 'プロジェクト',
+    documents: '文書', worklogs: '作業時間の記録', meetings: '会議の記録', ledger: '台帳', bulletins: '掲示板', approvals: '申請', checks: '点検表', bookings: '予約', duties: '当番表', desks: '部署間の依頼',
+    absences: '不在', people: '名簿', logins: 'ログインの記録', audit: '操作の記録'
+  });
+  const ROLES = Object.freeze({ assignee: '担当', by: '書いた人', author: '書いた人', actor: '操作した人', user: '操作した人', uid: '書いた人', createdBy: '作った人', creator: '作った人', updatedBy: '最後に直した人', completedBy: '完了した人', editor: '直した人', owner: '持ち主', holder: '借りた人', deputy: '代理', deputyName: '代理', name: '本人' });
+  const TITLES = ['title', 'name', 'text', 'body', 'comment', 'content', 'summary', 'detail', 'action'];
+  const TIMES = ['at', 'createdAt', 'updatedAt', 'date', 'day', 'seen', 'from', 'completedAt'];
+  const clean = value => value && typeof value === 'object' ? value : {};
+  const kindOf = path => { const parts = path.split('/'); if (parts.includes('comments')) return 'コメント'; if (parts.includes('history')) return '変更の履歴'; for (let size = parts.length; size; size -= 1) { const label = KINDS[parts.slice(0, size).join('/')]; if (label) return label; } return 'そのほか'; };
+  const pad = value => String(value).padStart(2, '0');
+  const when = value => { if (typeof value === 'string') return value.slice(0, 16).replace('T', ' '); const d = new Date(value); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+  /** contents は {場所の中の道: 中身}。person は {uid, name}。[{kind, role, at, text}] を新しい順に返す。 */
+  function collect(contents, person) {
+    const rows = [], isPerson = (key, value) => value === person.uid || (Object.hasOwn(ROLES, key) && key !== 'name' && value === person.name);
+    function walk(node, path, mine) {
+      if (!node || typeof node !== 'object') return;
+      const fields = Object.entries(node), roles = [...new Set(fields.filter(([key, value]) => isPerson(key, value)).map(([key]) => ROLES[key] || '関係する人'))];
+      if (mine || roles.length) {
+        const title = TITLES.map(key => node[key]).filter(value => typeof value === 'string' && value && value !== person.name).slice(0, 2).join('：'), at = TIMES.map(key => node[key]).find(value => typeof value === 'string' || value > 1e11);
+        rows.push({ kind: kindOf(path), role: roles.join('・') || '本人', at: at ? when(at) : '', text: title.replace(/\s+/g, ' ').slice(0, 1000) });
+      }
+      for (const [key, value] of fields) walk(value, `${path}/${key}`, key === person.uid);
+    }
+    for (const [path, value] of Object.entries(clean(contents))) walk(value, path, false);
+    return rows.sort((a, b) => b.at.localeCompare(a.at));
+  }
+  const HEADS = Object.freeze(['場所', '種類', '関わり方', '日時', '内容']);
+  const table = places => [HEADS, ...places.flatMap(place => place.rows.map(row => [place.name, row.kind, row.role, row.at, row.text]))];
+  // 退職した人は、名前をメンバー表から引けない。操作の記録に残る名前を使う。
+  function former(audit, logins, members) {
+    const names = new Map(Object.keys(clean(logins)).map(uid => [uid, '']));
+    for (const item of Object.values(clean(audit)).sort((a, b) => a.at - b.at)) if (item?.uid && item.name && (names.has(item.uid) || item.action !== 'member.release')) names.set(item.uid, item.name);
+    return [...names].filter(([uid]) => !Object.hasOwn(clean(members), uid)).map(([uid, name]) => ({ uid, name })).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  }
+  root.WorkBoardPersonDataCore = Object.freeze({ collect, table, former });
+})(typeof window === 'undefined' ? globalThis : window);

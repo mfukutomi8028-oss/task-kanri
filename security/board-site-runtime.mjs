@@ -4,7 +4,7 @@ import {createMessagingBudget} from './messaging-budget.mjs';
 import {createBoardSiteHandler,createBoardSiteService} from './board-site.mjs';
 import {record,sha} from './board-access.mjs';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const USAGE='workboard_site_usage_v1',BILLING='workboard_site_billing_v1',FILES='workboard_attachments_v1',BUCKET='workboard-attachments-v1';
+const USAGE='workboard_site_usage_v1',BILLING='workboard_site_billing_v1',FILES='workboard_attachments_v1',DEVICES='workboard_push_devices_v1',BUCKET='workboard-attachments-v1';
 const DAY=86400000,FILES_AT_ONCE=100,PATHS_AT_ONCE=200;
 // Googleの計測から読む値。connections は直近1日の最大、ほかは最後の値。
 const METRICS=Object.freeze({firebase_bytes:['storage/total_bytes','last'],firebase_sent:['network/monthly_sent','last'],firebase_connections:['network/active_connections','max']});
@@ -36,6 +36,13 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
   async function update(changes){
     const entries=Object.entries(changes);
     for(let at=0;at<entries.length;at+=PATHS_AT_ONCE)await database.ref().update(Object.fromEntries(entries.slice(at,at+PATHS_AT_ONCE)));
+  }
+  // ほかの企業でも使っている人と、全体の管理者のアカウントは残す。
+  async function removePeople(people){
+    const gone=[];
+    for(const uid of people)if(await read(`userBoards/${uid}`)===null&&await read(`siteAdmins/${uid}`)!==true)gone.push(uid);
+    for(let at=0;at<gone.length;at+=1000){const result=await auth.deleteUsers(gone.slice(at,at+1000));if(result.failureCount)throw new Error('Accounts were not removed');}
+    return gone.length;
   }
   return createBoardSiteService({
     clock,read,verifyToken,
@@ -90,12 +97,18 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     },
     // 企業のルームは最後。
     removeBoards:async places=>{for(const id of [...places].reverse())await database.ref(`roomsV2/${id}`).remove();},
-    // ほかの企業でも使っている人と、全体の管理者のアカウントは残す。
-    removePeople:async people=>{
-      const gone=[];
-      for(const uid of people)if(await read(`userBoards/${uid}`)===null&&await read(`siteAdmins/${uid}`)!==true)gone.push(uid);
-      for(let at=0;at<gone.length;at+=1000){const result=await auth.deleteUsers(gone.slice(at,at+1000));if(result.failureCount)throw new Error('Accounts were not removed');}
-      return gone.length;
+    removePeople,
+    // 1人の、その人だけの記録。使ったことの印になる記録は最後に消し、途中で止まってもやり直せるようにする。
+    forgetPerson:async(company,places,uid)=>{
+      must(await supabase.from(DEVICES).delete().eq('uid',uid).in('room_id',places));
+      await update(Object.fromEntries(places.map(id=>[`userBoards/${uid}/${id}`,null])));
+      const removed=await removePeople([uid]),person=(await read(`messagingAccessV1/${company}/${uid}`))?.personId;
+      await update({
+        ...Object.fromEntries(places.flatMap(id=>['people','peopleNotes','absences','sent','approvals/index','access/requests'].map(branch=>[`roomsV2/${id}/${branch}/${uid}`,null]))),
+        ...(typeof person==='string'&&/^p_[0-9a-f]{32}$/.test(person)?{[`messagingV1/${company}/personal/${person}`]:null}:{})
+      });
+      await update(Object.fromEntries([...places.flatMap(id=>['personal','access/logins'].map(branch=>`roomsV2/${id}/${branch}/${uid}`)),`messagingAccessV1/${company}/${uid}`].map(path=>[path,null])));
+      return removed===1;
     },
     // 認証アプリの6桁のコードを使えるようにする。Firebaseの画面には切り替えが無いため、ここで整える。電話の番号（SMS）は使わない。
     allowSecondFactor:async()=>{

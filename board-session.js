@@ -523,6 +523,7 @@
       });
       watchAccess(roomId, account.uid, member, remember);
       watchTrial(companyId, readOnly);
+      watchLoginDays(companyId, account);
       hide();
       resolveReady(current);
     } catch (error) {
@@ -532,7 +533,11 @@
           await connection.sdk.auth.signOut(connection.auth);
           return showLogin('この端末は、ログインしている端末の一覧から外されました。続けて使うときは、もう一度ログインしてください。');
         }
-        const paused = await read(`companies/${companyId}/paused`).catch(() => null);
+        const paused = await read(`companies/${companyId}/paused`).catch(() => null), days = paused ? null : await read(accessPath(companyId, 'loginDays')).catch(() => null);
+        if (days && Date.now() >= (Number(login) + days * 86400) * 1000) {
+          await connection.sdk.auth.signOut(connection.auth);
+          return showLogin(`この企業では、${days}日ごとにログインし直します。もう一度ログインしてください。`);
+        }
         if (!paused && await read(accessPath(companyId, 'secondFactor')).catch(() => null) && !await connection.second.used()) return showSecondFactor(account, () => openBoard(roomId, boards));
         return paused ? showPaused(account, paused) : isInside(roomId) ? showInside(account, roomId) : showRequest(roomId, false);
       }
@@ -561,6 +566,20 @@
       if (Number.isFinite(end) && !readOnly) timer = setTimeout(check, Math.min(end - Date.now() + 1000, LONGEST));
     };
     sdk.database.onValue(sdk.database.ref(db, `companies/${companyId}/trialEnd`), snapshot => { end = snapshot.val(); check(); }, () => {});
+  }
+  // 企業が決めた日数を過ぎたら読み込み直す。ログイン画面へ戻すのは、開き直したときの同じ処理（openBoard）が行う。
+  function watchLoginDays(companyId, account) {
+    const { db, sdk } = connection, LONGEST = 86400000;
+    let days = null, timer = 0, login = 0;
+    const check = () => {
+      clearTimeout(timer);
+      if (!days || !login) return;
+      const left = (login + days * 86400) * 1000 - Date.now();
+      if (left <= 0) return location.reload();
+      timer = setTimeout(check, Math.min(left + 1000, LONGEST));
+    };
+    void account.getIdTokenResult().then(({ claims }) => { login = Number(claims.auth_time); check(); });
+    sdk.database.onValue(sdk.database.ref(db, accessPath(companyId, 'loginDays')), snapshot => { days = snapshot.val(); check(); }, () => {});
   }
   // keepDrafts は自動ログアウトのとき。書きかけは、同じ人がログインし直すと続けられる。
   async function leave({ keepDrafts = false } = {}) {
