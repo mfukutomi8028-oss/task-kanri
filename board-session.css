@@ -125,7 +125,7 @@
 .account-members select { min-width: 0; width: 100%; min-height: 40px; }
 .account-members .account-request { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .account-request > div { grid-column: 1 / -1; overflow-wrap: anywhere; }
-.account-request small { display: block; }
+.account-request small, .account-invites small { display: block; }
 .account-request label { font-size: 12px; }
 .account-self { text-align: center; font-size: 13px; }
 .account-status { min-height: 1.6em; margin: 12px 0 0; font-size: 13px; }
@@ -142,3 +142,13 @@
 .account-board label { font-size: 13px; font-weight: 700; }
 .account-board > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-board input { flex: 1 1 200px; min-width: 0; min-height: 44px; }
+.account-board select { flex: none; width: auto; min-height: 44px; }
+.board-session .account-profile { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+/* 下の方を見ていても、操作の結果に気づけるようにする。 */
+.account-status:not(:empty) { position: sticky; bottom: 0; padding: 9px 12px; border-radius: 8px; background: #223244; color: #fff; }
+.account-status.is-error:not(:empty) { background: #93202f; color: #fff; }
+.account-roles summary { min-height: 44px; padding: 10px 0; font-size: 13px; cursor: pointer; }
+.account-roles table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.account-roles th, .account-roles td { padding: 7px 4px; border-top: 1px solid rgba(128, 144, 160, .35); text-align: center; font-weight: 400; }
+.account-roles thead th { border-top: 0; font-size: 12px; font-weight: 700; }
+.account-roles th:first-child { text-align: left; }

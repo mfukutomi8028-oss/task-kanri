@@ -156,7 +156,7 @@ test('stops at a failed chunk and resumes without duplicating saved rows', async
 
 test('viewers can export but not import', async ({ page }) => {
   const { root } = await launch(page, 390, 'viewer');
-  await page.evaluate(() => { window.WorkBoardSession = { current: () => ({ role: 'viewer' }) }; });
+  await page.evaluate(() => { window.WorkBoardSession = { current: () => ({ role: 'viewer', canEdit: false, canAdd: false }) }; });
   await openTool(root, 'transfer');
   await expect(root.locator('.work-tool')).toContainText('編集の権限がある人だけ');
   await expect(root.locator('#workImportFile')).toHaveCount(0);
@@ -174,4 +174,59 @@ test('copies the report text and builds a print document', async ({ page, contex
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('【業務報告】');
   await command(root, 'print').click();
   expect(await page.evaluate(() => window.__printedReport)).toMatch(/業務レポート[\s\S]*完了した業務/);
+});
+
+// ---- 引っ越し ----
+const MOVE = `ID,プロジェクト名,キー,種別,カテゴリー名,マイルストーン,件名,詳細,状態,優先度,登録者,登録日,担当者,期限日,開始日,予定時間,実績時間,親課題キー,お客さま
+1,引っ越し,MOVE-1,タスク,機器,1期,全体の計画,"1行目
+2行目, ""引用""",処理中,中,外部,2026/11/01,外部,,2026/11/05,10,2.5,,A社
+2,引っ越し,MOVE-2,タスク,機器,1期,設計の仕事,,未対応,高,外部,2026/11/01,外部,,,,,MOVE-1,A社
+3,引っ越し,MOVE-3,課題,機器,2期,画面の仕事,,検収待ち,中,外部,2026/11/01,外部,,,,,MOVE-2,B社
+4,引っ越し,MOVE-4,課題,機器,,細部の仕事,,完了,中,外部,2026/11/01,外部,,,,,MOVE-3,B社`;
+const snapshotOf = page => page.evaluate(() => { const now = window.WorkBoardPaletteBridge.readSnapshot(); return { tasks: now.tasks, projects: now.projects }; });
+for (const [width, theme] of [[390, 'dark'], [1366, 'light']]) test(`moves a Backlog-style file into a new project at ${width}px (${theme})`, async ({ page }) => {
+  test.setTimeout(90000);
+  const { root, errors } = await launch(page, width, 'move', theme), shot = async name => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-${width}.png`, fullPage: true }); };
+  await openTool(root, 'transfer');
+  await pick(root, 'backlog.csv', MOVE);
+  await expect(root.locator('.work-tool')).toContainText('取り込む先のプロジェクトを選んでください');
+  await root.locator('#workImportProject').selectOption('new');
+  await expect(root.locator('#workImportName')).toHaveValue('引っ越し');
+  await expect(root.locator('.work-tool')).toContainText('親子のつながり 3件、マイルストーン 2個（新しく作る 2個）、状態 処理中・検収待ち、足す項目 2個');
+  await root.locator('#workColumn-3').uncheck();
+  await expect(root.locator('.work-tool')).toContainText('足す項目 1個');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await shot('move-plan');
+  await command(root, 'import').click();
+  await expect(root.locator('#workImportResult')).toContainText('4件を取り込みました');
+  const { tasks, projects } = await snapshotOf(page), by = Object.fromEntries(tasks.map(task => [task.title, task])), project = projects.find(item => item.name === '引っ越し');
+  expect(project.statuses.map(item => item.name)).toEqual(['処理中', '検収待ち']);
+  expect(Object.values(project.milestones).map(item => item.name).sort()).toEqual(['1期', '2期']);
+  const field = Object.entries(project.fields).find(([, item]) => item.name === 'お客さま');
+  expect(Object.keys(project.fields)).toHaveLength(1);
+  expect([by.設計の仕事.parentId, by.画面の仕事.parentId, by.細部の仕事.parentId]).toEqual([by.全体の計画.id, by.設計の仕事.id, by.設計の仕事.id]);
+  expect([by.全体の計画.status, by.設計の仕事.status, by.画面の仕事.status, by.細部の仕事.completed]).toEqual(['処理中', '未着手', '検収待ち', true]);
+  expect([project.milestones[by.画面の仕事.milestoneId].name, by.画面の仕事.fields[field[0]], by.全体の計画.estimate, by.全体の計画.actual, by.全体の計画.description.split('\n\n―')[0]]).toEqual(['2期', 'B社', 10, 2.5, '1行目\n2行目, "引用"']);
+  expect(await page.evaluate(id => window.WorkBoardOriginStartBridge.readSnapshot()[id]?.date, by.全体の計画.id)).toBe('2026-11-05');
+
+  // 読み込み直した後でも、前回の対応付けが使われ、まとめて取り消せる。
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && window.WorkBoardPaletteBridge?.readSnapshot().tasks.length >= 4);
+  if (!await root.isVisible()) await page.locator('[data-wb-display-choice="modern"]').evaluate(element => element.click());
+  await openTool(root, 'transfer');
+  await pick(root, 'backlog.csv', MOVE);
+  await expect(root.locator('.work-tool')).toContainText('前回の対応付けを使っています');
+  await command(root, 'reset').click();
+  await root.locator('[data-work-panel="import-batches"] summary').click();
+  await expect(root.locator('.work-batches li')).toHaveCount(1);
+  await expect(root.locator('.work-batches')).toContainText('4件・引っ越し');
+  await shot('move-batches');
+  const edited = await page.evaluate(id => { const bridge = window.WorkBoardPaletteBridge, now = bridge.readSnapshot(), task = now.tasks.find(item => item.id === id);
+    return bridge.dispatch({ type: 'task.status', id, status: '処理中', revision: task.revision, ownerRoom: now.roomId, ownerUser: now.currentUser }); }, by.画面の仕事.id);
+  expect(edited.ok).toBe(true);
+  page.once('dialog', dialog => dialog.accept());
+  await command(root, 'undo-batch').click();
+  await expect(root.locator('.work-message')).toContainText('1件の取り込みを取り消しました。その後に変更された3件は残しました。');
+  expect((await snapshotOf(page)).tasks.map(task => task.title).sort()).toEqual(['全体の計画', '画面の仕事', '設計の仕事'].sort());
+  expect(errors).toEqual([]);
 });

@@ -16,6 +16,8 @@ const role = `${member('auth.uid')}.child('role').val()`;
 const isSelf = `${signedIn} && auth.uid === $uid`;
 const canRead = `${signedIn} && ${member('auth.uid')}.exists()`;
 const canEdit = `${signedIn} && (${role} === 'editor' || ${role} === 'admin')`;
+// 登録だけできる人。新しいタスクの作成と、コメントの追加のほかは、共有データを書けない。
+const isContributor = `${signedIn} && ${role} === 'contributor'`, canPost = `${signedIn} && (${role} === 'editor' || ${role} === 'admin' || ${role} === 'contributor')`;
 const isAdmin = `${signedIn} && ${role} === 'admin'`;
 const isOwner = `${isSelf} && ${member('$uid')}.exists()`;
 const name = 'newData.isString() && newData.val().length >= 1 && newData.val().length <= 12';
@@ -27,10 +29,13 @@ const unchanged = target => {
   const current = `root.child(${target})`, revision = `${current}.child('revision')`;
   return `newData.isNumber() && newData.val() === (${current}.exists() ? (${revision}.isNumber() ? ${revision}.val() : 0) : -1)`;
 };
+// この更新で、その番号のコメントが新しく足されること。
+const addsComment = key => `newData.parent().child('comments/' + ${key}).exists() && !data.parent().child('comments/' + ${key}).exists()`;
 // 新しいボードは、いまのボードの管理者だけが、まだ何も無い場所にだけ作れる。
 // 作る人・元のボード・最初の管理者・使用ボードの4か所を、1回の更新でまとめて書く。
 const boardIsNew = "!root.child('roomsV2/' + $board).exists()";
-const boardId = '/^b-[a-z0-9]{20,40}$/';
+// b- は別の組織のボード、p- は選んだ人だけが見られる限定プロジェクト。
+const boardId = '/^[bp]-[a-z0-9]{20,40}$/';
 const creates = access => `${signedIn} && ${boardIsNew} && ${access}.child('origin/by').val() === auth.uid`;
 
 // 受付フォーム。リンクを知っている人は、ログインせずに1件ずつ送れる。送った内容は外からは読めない。
@@ -44,12 +49,22 @@ const HOUR = 3600000, INTAKE_GAP = 3000, INTAKE_PER_DAY = 100;
 const gateOpen = `(data.parent().child('from').isNumber() && now < data.parent().child('from').val() + ${24 * HOUR})`;
 const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child}`;
 
+// プロジェクトを限定の場所へ移す・戻す間だけ、管理者が、ほかの人の作った記録を日時や名前ごと写せるようにする。
+// 印は2分で切れ、移す更新と同時に消す。印があっても、すでにある記録は書き換えられない。
+const moving = `(${isAdmin} && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).isNumber() && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).val() > now - 120000)`;
+const movedIn = `(!data.exists() && ${moving})`;
+// ごみ箱から文書を戻すときも、作った人・日時・版をそのまま書けるようにする。写しは、文書があったときにしか作れない。
+const documentBack = `(!data.exists() && (${moving} || (${canEdit} && root.child('roomsV2/' + $board + '/trash/index/document-' + $id).exists())))`;
+const placeNow = value => `root.child('roomsV2/' + $board + '/' + ${value}.child('place').val()).exists()`;
+const kindIs = kind => `newData.parent().child('kind').val() === '${kind}'`;
+const trashPlaces = `(${kindIs('task')} ? 'shared/tasks/' : ${kindIs('schedule')} ? 'shared/schedules/' : ${kindIs('memo')} ? 'shared/businessMemos/' : ${kindIs('knowledge')} ? 'shared/knowledge/' : ${kindIs('project')} ? 'shared/projects/' : 'documents/index/')`;
+
 // 作業時間の記録と、タスクごとの合計（分）。2つは同じ更新で書き、合計の増減が記録の増減と同じときだけ認める。
 const logTask = "(newData.exists() ? newData : data).child('task').val()";
 const minutesIn = snapshot => `(${snapshot}.child('minutes').isNumber() ? ${snapshot}.child('minutes').val() : 0)`;
 const totalIn = base => `${base}.child('workTotals/' + ${logTask})`;
 const oldTotal = totalIn("root.child('roomsV2/' + $board)"), newTotal = totalIn('newData.parent().parent()');
-const totalMatches = `${newTotal}.val() === (${oldTotal}.isNumber() ? ${oldTotal}.val() : 0) + ${minutesIn('newData')} - ${minutesIn('data')}`;
+const totalMatches = `(${moving} || ${newTotal}.val() === (${oldTotal}.isNumber() ? ${oldTotal}.val() : 0) + ${minutesIn('newData')} - ${minutesIn('data')})`;
 
 // プロジェクトの文書。本文・一覧・版を1回の更新で書き、版の番号が1つずつ続くときだけ認める。
 const docBody = "newData.parent().parent().child('body/' + $id)", pastBody = "newData.parent().parent().parent().child('body/' + $id)";
@@ -57,26 +72,55 @@ const memberName = `newData.val() === ${member('auth.uid')}.child('name').val()`
 const addOrRemove = `${canEdit} && (!data.exists() || !newData.exists())`, removeOnly = `${canEdit} && !newData.exists()`;
 const isLatest = `$revision === '' + ${pastBody}.child('revision').val()`;
 
+// 招待リンク。1つで1人だけ、期限まで使える。名前と権限は管理者が決め、参加する人は変えられない。
+// 参加する人は「招待を使用済みにする」「メンバーに加わる」「使用ボードに足す」の3か所を、1回の更新でまとめて書く。
+const inviteToken = '/^[A-Za-z0-9]{32}$/', INVITE_DAYS = 7;
+const invited = "root.child('roomsV2/' + $board + '/access/invites/' + newData.child('invite').val())";
+const joins = `${isSelf} && !data.exists() && newData.child('invite').isString() && ${invited}.exists() && !${invited}.hasChild('usedBy') && ${invited}.child('expiresAt').val() > now && ${invited}.child('role').val() === newData.child('role').val() && ${invited}.child('name').val() === newData.child('name').val() && newData.parent().parent().child('invites/' + newData.child('invite').val() + '/usedBy').val() === auth.uid`;
+const fixed = '(!data.exists() || newData.val() === data.val())';
+
 export const accountRules = {
   roomsV2: {
     $board: {
       access: {
         origin: {
+          // 限定プロジェクトがどのボードのものかを、中の人が知るため。
+          '.read': canRead,
           '.write': `${signedIn} && ${boardIsNew} && $board.matches(${boardId}) && newData.child('by').val() === auth.uid && ${adminOf("newData.child('from').val()")}`,
           '.validate': "newData.hasChildren(['from', 'by'])",
           from: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,60}$/)' },
           by: { '.validate': 'newData.isString()' },
           ...noOther
         },
+        moving: { $uid: { '.write': `${isAdmin} && auth.uid === $uid`, '.validate': 'newData.val() === now' } },
         members: {
           // 担当者名から通知の届け先を引くため、同じボードの利用者どうしは一覧を読める。
           '.read': canRead,
           $uid: {
             // 管理者が誤って自分を外し、管理できる人がいなくなることを防ぐ。
-            '.write': `(${isAdmin} && auth.uid !== $uid) || (${creates('newData.parent().parent()')} && auth.uid === $uid && newData.child('role').val() === 'admin')`,
+            '.write': `(${isAdmin} && auth.uid !== $uid) || (${creates('newData.parent().parent()')} && auth.uid === $uid && newData.child('role').val() === 'admin') || (${joins})`,
             '.validate': "newData.hasChildren(['role', 'name'])",
-            role: { '.validate': "newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'viewer'" },
+            role: { '.validate': "newData.val() === 'admin' || newData.val() === 'editor' || newData.val() === 'contributor' || newData.val() === 'viewer'" },
             name: { '.validate': name },
+            // どの招待で加わったか。管理者が権限を変えても残してよい。
+            invite: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` },
+            ...noOther
+          }
+        },
+        invites: {
+          '.read': isAdmin,
+          $token: {
+            // リンクの文字列を知っている人だけが、その1件を開ける。一覧は管理者だけが読める。
+            '.read': true,
+            '.write': `(${isAdmin} && (!newData.exists() || (!data.exists() && !newData.hasChild('usedBy')))) || (${signedIn} && data.exists() && !data.hasChild('usedBy') && data.child('expiresAt').val() > now && newData.child('usedBy').val() === auth.uid && newData.parent().parent().child('members/' + auth.uid + '/invite').val() === $token)`,
+            '.validate': `$token.matches(${inviteToken}) && newData.hasChildren(['board', 'role', 'name', 'by', 'createdAt', 'expiresAt'])`,
+            board: { '.validate': `newData.isString() && newData.val().length <= 40 && ${fixed}` },
+            role: { '.validate': `(newData.val() === 'editor' || newData.val() === 'contributor' || newData.val() === 'viewer') && ${fixed}` },
+            name: { '.validate': `${name} && ${fixed}` },
+            by: { '.validate': `data.exists() ? newData.val() === data.val() : newData.val() === ${member('auth.uid')}.child('name').val()` },
+            createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
+            expiresAt: { '.validate': `newData.isNumber() && (data.exists() ? newData.val() === data.val() : newData.val() > now && newData.val() <= now + ${INVITE_DAYS * 24} * 3600000)` },
+            usedBy: { '.validate': 'newData.val() === auth.uid' }, usedAt: { '.validate': 'newData.val() === now' },
             ...noOther
           }
         },
@@ -84,7 +128,7 @@ export const accountRules = {
           '.read': isAdmin,
           $uid: {
             '.read': isSelf,
-            '.write': `(${isSelf} && !data.exists() && newData.exists()) || (${isAdmin} && !newData.exists())`,
+            '.write': `(${isSelf} && !data.exists() && newData.exists() && root.child('roomsV2/' + $board + '/access/members').exists()) || ((${isSelf} || ${isAdmin}) && !newData.exists())`,
             '.validate': "newData.hasChildren(['email', 'name', 'requestedAt'])",
             email: { '.validate': 'newData.val() === auth.token.email' },
             name: { '.validate': name },
@@ -96,7 +140,18 @@ export const accountRules = {
       shared: {
         '.read': canRead,
         '.write': canEdit,
-        tasks: { '.indexOn': ['status', 'assignee', 'priority', 'dueDate', 'updatedAt'] }
+        tasks: {
+          '.indexOn': ['status', 'assignee', 'priority', 'dueDate', 'updatedAt'],
+          $id: {
+            '.write': `${isContributor} && !data.exists() && newData.child('title').isString() && newData.child('createdBy').val() === ${member('auth.uid')}.child('name').val() && newData.child('revision').val() === 1`,
+            // コメントは最後に1件ずつ足す。版は、コメントを足す更新でだけ、1つ進められる。
+            comments: { $n: { '.write': `${isContributor} && $n.matches(/^[0-9]{1,6}$/) && !data.exists() && data.parent().parent().exists() && newData.parent().parent().child('lastComment').val() === $n && newData.parent().parent().child('revision').val() !== data.parent().parent().child('revision').val() && newData.child('author').val() === ${member('auth.uid')}.child('name').val() && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 6000 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 600000 && !newData.hasChild('changes') && !newData.hasChild('reactions') && !newData.hasChild('deletedAt')` } },
+            lastComment: { '.write': `${isContributor} && newData.isString() && ${addsComment('newData.val()')}` },
+            revision: { '.write': `${isContributor} && newData.val() === (data.isNumber() ? data.val() : 0) + 1 && ${addsComment("newData.parent().child('lastComment').val()")}` }
+          }
+        },
+        // 登録と一緒に決めた開始日。自分が登録したタスクに、1回だけ付けられる。
+        taskStarts: { $id: { '.write': `${isContributor} && !data.exists() && newData.exists() && root.child('roomsV2/' + $board + '/shared/tasks/' + $id + '/createdBy').val() === ${member('auth.uid')}.child('name').val()` } }
       },
       // みんなで使う検索条件。作れるのは編集者以上、直す・消すのは作った人と管理者。
       views: {
@@ -115,7 +170,7 @@ export const accountRules = {
         '.read': canRead,
         $task: {
           $uid: {
-            '.write': isOwner,
+            '.write': `(${isOwner}) || ${moving}`,
             '.validate': `newData.val() === ${member('$uid')}.child('name').val()`
           }
         }
@@ -125,16 +180,30 @@ export const accountRules = {
         '.read': canRead,
         '.indexOn': ['task', 'date'],
         $id: {
-          '.write': `${canEdit} && (data.exists() ? (data.child('uid').val() === auth.uid || ${role} === 'admin') : newData.child('uid').val() === auth.uid) && ${totalMatches}`,
+          '.write': `${canEdit} && (data.exists() ? (data.child('uid').val() === auth.uid || ${role} === 'admin') : (newData.child('uid').val() === auth.uid || ${moving})) && ${totalMatches}`,
           '.validate': "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['task', 'uid', 'by', 'date', 'minutes', 'createdAt', 'updatedAt'])",
           task: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,80}$/) && (!data.exists() || newData.val() === data.val())' },
           uid: { '.validate': '!data.exists() || newData.val() === data.val()' },
-          by: { '.validate': `newData.val() === (data.exists() ? data.val() : ${member('auth.uid')}.child('name').val())` },
+          by: { '.validate': `newData.val() === (data.exists() ? data.val() : ${member('auth.uid')}.child('name').val()) || ${movedIn}` },
           date: { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' },
           minutes: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 1440 && newData.val() % 1 === 0' },
           note: text(1, 100),
-          createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
-          updatedAt: { '.validate': 'newData.val() === now' },
+          createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now) || ${movedIn}` },
+          updatedAt: { '.validate': `newData.val() === now || ${movedIn}` },
+          ...noOther
+        }
+      },
+      // 操作の記録。使っている人が本人の名前と今の時刻で1件ずつ足すだけで、直せない。消せるのは、1年より古い記録を管理者が整理するときだけ。
+      audit: {
+        '.read': isAdmin, '.indexOn': ['at'],
+        $id: {
+          '.write': `(${canRead} && !data.exists() && newData.exists()) || (${isAdmin} && data.exists() && !newData.exists() && data.child('at').val() < now - ${365 * 24 * HOUR})`,
+          '.validate': "newData.hasChildren(['at', 'uid', 'name', 'action', 'target'])",
+          at: { '.validate': 'newData.val() === now' },
+          uid: { '.validate': 'newData.val() === auth.uid' },
+          name: { '.validate': memberName },
+          action: { '.validate': 'newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/)' },
+          target: text(1, 120), detail: text(1, 80),
           ...noOther
         }
       },
@@ -169,9 +238,9 @@ export const accountRules = {
             project: text(1, 80), title: text(1, 100), parent: text(1, 80), tasks: text(1, 1400),
             order: { '.validate': 'newData.isNumber()' }, size: { '.validate': 'newData.isNumber()' },
             revision: { '.validate': "newData.val() === newData.parent().parent().parent().child('body/' + $id + '/revision').val()" },
-            by: { '.validate': `${kept} || ${memberName}` },
-            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now)` },
-            updatedAt: { '.validate': `${kept} || newData.val() === now` },
+            by: { '.validate': `${kept} || ${memberName} || ${documentBack}` },
+            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now) || ${documentBack}` },
+            updatedAt: { '.validate': `${kept} || newData.val() === now || ${documentBack}` },
             ...noOther
           }
         },
@@ -180,9 +249,9 @@ export const accountRules = {
             '.write': canEdit,
             '.validate': "newData.hasChildren(['text', 'revision', 'by', 'uid', 'at', 'since']) && newData.parent().parent().child('index/' + $id + '/revision').val() === newData.child('revision').val()",
             text: text(0, 100000),
-            revision: { '.validate': 'newData.val() === (data.exists() ? data.val() + 1 : 1)' },
-            by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' },
-            at: { '.validate': 'newData.val() === now' }, since: { '.validate': `newData.val() === now || ${kept}` },
+            revision: { '.validate': `newData.val() === (data.exists() ? data.val() + 1 : 1) || (newData.isNumber() && ${documentBack})` },
+            by: { '.validate': `${memberName} || ${documentBack}` }, uid: { '.validate': `newData.val() === auth.uid || ${documentBack}` },
+            at: { '.validate': `newData.val() === now || ${documentBack}` }, since: { '.validate': `newData.val() === now || ${kept} || ${documentBack}` },
             ...noOther
           }
         },
@@ -192,14 +261,14 @@ export const accountRules = {
             '.write': removeOnly,
             $revision: {
               '.write': addOrRemove,
-              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && ${isLatest}`,
-              by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' }, at: { '.validate': 'newData.val() === now' },
+              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && (${isLatest} || ${moving} || ${documentBack})`,
+              by: { '.validate': `${memberName} || ${documentBack}` }, uid: { '.validate': `newData.val() === auth.uid || ${documentBack}` }, at: { '.validate': `newData.val() === now || ${documentBack}` },
               size: { '.validate': 'newData.isNumber()' }, from: { '.validate': 'newData.isNumber()' },
               ...noOther
             }
           }
         },
-        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `${isLatest} && newData.val() === ${pastBody}.child('text').val()` } } },
+        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `(${isLatest} && newData.val() === ${pastBody}.child('text').val()) || (newData.isString() && ${documentBack})` } } },
         // 編集中の印。付ける・外すのは本人だけ。文書を消すときは一緒に消す。
         editing: {
           $id: {
@@ -211,6 +280,25 @@ export const accountRules = {
             }
           }
         },
+        ...noOther
+      },
+      // ごみ箱。消す前の写しを置く。元がまだある間だけ置け、元へ戻す更新と、管理者が完全に消すときだけ外せる。
+      trash: {
+        '.read': canRead,
+        index: {
+          '.indexOn': ['at'],
+          $key: {
+            '.write': `${canEdit} && (newData.exists() ? (!data.exists() || ${placeNow('data')}) : (!data.exists() || ${isAdmin} || newData.parent().parent().parent().child(data.child('place').val()).exists()))`,
+            '.validate': `$key === newData.child('kind').val() + '-' + newData.child('ref').val() && newData.hasChildren(['at', 'by', 'uid', 'kind', 'ref', 'place', 'title', 'group']) && newData.parent().parent().child('body/' + $key).exists() && (${placeNow('newData')} || ${movedIn})`,
+            at: { '.validate': `newData.val() === now || ${movedIn}` }, by: { '.validate': `${memberName} || ${movedIn}` }, uid: { '.validate': `newData.val() === auth.uid || ${movedIn}` },
+            kind: { '.validate': 'newData.isString() && newData.val().matches(/^(task|schedule|memo|knowledge|document|project)$/)' }, ref: text(1, 120),
+            place: { '.validate': `newData.val() === ${trashPlaces} + newData.parent().child('ref').val()` },
+            title: text(1, 120), group: text(1, 60), project: text(1, 80), number: { '.validate': 'newData.isNumber()' },
+            ...noOther
+          }
+        },
+        // 中身だけを、後から書き換えることはできない。
+        body: { $key: { '.write': `${canEdit} && (newData.exists() ? (newData.parent().parent().child('index/' + $key + '/at').val() === now || ${movedIn}) : !newData.parent().parent().child('index/' + $key).exists())`, ...text(2, 3000000) } },
         ...noOther
       },
       intake: {
@@ -243,7 +331,7 @@ export const accountRules = {
           inbox: {
             $event: {
               // 同じボードの編集者は、相手の受信箱へ新しい通知を1件ずつ追加できる。読取と変更はできない。
-              '.write': `${canEdit} && !data.exists() && newData.child('from').val() === auth.uid && ${member('$uid')}.exists()`
+              '.write': `${canPost} && !data.exists() && newData.child('from').val() === auth.uid && ${member('$uid')}.exists()`
             }
           }
         }
@@ -254,7 +342,7 @@ export const accountRules = {
     $uid: {
       '.read': isSelf,
       $board: {
-        '.write': `(${isAdmin}) || (${creates("newData.parent().parent().parent().child('roomsV2/' + $board + '/access')")} && auth.uid === $uid && newData.exists())`,
+        '.write': `(${isAdmin}) || (${creates("newData.parent().parent().parent().child('roomsV2/' + $board + '/access')")} && auth.uid === $uid && newData.exists()) || (${isSelf} && newData.exists() && newData.parent().parent().parent().child('roomsV2/' + $board + '/access/members/' + auth.uid).exists())`,
         '.validate': 'newData.val() === true'
       }
     }

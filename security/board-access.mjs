@@ -8,7 +8,7 @@ export const board=v=>key(v,60)&&v===v.trim();
 export const exact=(v,fields)=>record(v)&&Object.keys(v).length===fields.length&&fields.every(field=>Object.hasOwn(v,field));
 export const token=v=>typeof v==='string'&&v.length>0&&v.length<=16384;
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-export const isBoardMember=member=>record(member)&&['admin','editor','viewer'].includes(member.role);
+export const isBoardMember=member=>record(member)&&['admin','editor','contributor','viewer'].includes(member.role);
 
 // メッセージの本人登録があれば同じ番号を使い、1日の上限をメッセージと合算する。
 export async function readBoardActor({verifyToken,read},value,room){
@@ -18,7 +18,7 @@ export async function readBoardActor({verifyToken,read},value,room){
   const [member,binding]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`)]);
   if(!isBoardMember(member))return null;
   const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
-  return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
+  return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:member.role==='admin'||member.role==='editor',canAdd:member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
 }
 
 const CODES=Object.freeze({ok:200,invalid:400,forbidden:403,missing:404,conflict:409,expired:409,'storage-limit':429,'daily-limit':429,limit:429,unavailable:503});

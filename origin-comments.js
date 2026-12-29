@@ -58,21 +58,21 @@
       .map(value => `<option value="${esc(value)}" ${value === current ? 'selected' : ''}>${esc(value)}</option>`).join('');
     function formMarkup(task) {
       const snapshot = getSnapshot(), base = baseOf(task);
-      if (!snapshot.canEdit) return '';
+      if (!snapshot.canEdit && !snapshot.canAdd) return '';
       return `<form id="originCommentForm" class="comment-form" data-id="${esc(task.id)}" data-owner-room="${esc(snapshot.roomId)}" data-owner-user="${esc(snapshot.currentUser)}" data-base="${esc(JSON.stringify(base))}">
 <input type="hidden" name="replyTo"/><p id="originReplyContext" class="quiet-small" hidden></p>
 <div class="form-field comment-body"><label for="originCommentText">コメント</label><textarea id="originCommentText" name="text" maxlength="6000" placeholder="対応状況や申し送りを入力"></textarea></div>
-<fieldset class="comment-changes"><legend>コメントと一緒に変える <small>変えない項目は、そのままで構いません</small></legend>
+<fieldset class="comment-changes"><legend>${snapshot.canEdit ? 'コメントと一緒に変える <small>変えない項目は、そのままで構いません</small>' : 'コメントの種類'}</legend>
 <label class="form-field">種類<select name="commentType">${TYPES.map(type => `<option>${type}</option>`).join('')}</select></label>
-<label class="form-field">状態<select name="status">${options(root.WorkBoardProjectCore.taskStatuses(snapshot, task.projectId), base.status)}</select></label>
+${snapshot.canEdit ? `<label class="form-field">状態<select name="status">${options(root.WorkBoardProjectCore.taskStatuses(snapshot, task.projectId), base.status)}</select></label>
 <label class="form-field">担当<select name="assignee">${options(snapshot.assignees, base.assignee)}</select></label>
 <label class="form-field">期限日${dateControl('dueDate', base.dueDate)}</label>
-<label class="form-field">期限時刻<input type="time" name="dueTime" value="${esc(base.dueTime)}"/></label></fieldset>
+<label class="form-field">期限時刻<input type="time" name="dueTime" value="${esc(base.dueTime)}"/></label>` : ''}</fieldset>
 ${people.markup()}
 <p class="comment-summary" role="status" hidden></p><p class="origin-schedule-error" role="alert" hidden></p>
 <div class="comment-send"><button class="primary-button" type="submit">コメントを送信</button></div></form>`;
     }
-    const values = target => Object.fromEntries(Object.keys(FIELDS).map(name => [name, target.elements[name].value]));
+    const values = target => Object.fromEntries(Object.keys(FIELDS).map(name => [name, target.elements[name]?.value ?? JSON.parse(target.dataset.base)[name]]));
     const labelOf = (name, value) => value || (name === 'dueDate' ? '期限なし' : 'なし');
     function changes(target) {
       const base = JSON.parse(target.dataset.base), now = values(target);
@@ -128,7 +128,7 @@ ${people.markup()}
       const own = snapshot.canEdit && isMine(comment), notified = Object.values(comment.notify || {});
       return `<li data-comment-id="${id}">${head}${quote}${changed}<div class="record-description rich-text">${body(comment)}</div>
 ${notified.length ? `<p class="comment-notified">お知らせした人：${esc(notified.join('、'))}</p>` : ''}
-<div class="origin-comment-actions">${snapshot.canEdit ? `<button type="button" class="secondary-button" data-action="comment-reply" data-value="${id}">返信</button>` : ''}${reactions}${own ? `<button type="button" class="secondary-button" data-action="comment-edit" data-value="${id}">編集</button>` : ''}${own || snapshot.canAdmin ? `<button type="button" class="secondary-button" data-action="comment-delete" data-value="${id}">削除</button>` : ''}</div></li>`;
+<div class="origin-comment-actions">${snapshot.canEdit || snapshot.canAdd ? `<button type="button" class="secondary-button" data-action="comment-reply" data-value="${id}">返信</button>` : ''}${reactions}${own ? `<button type="button" class="secondary-button" data-action="comment-edit" data-value="${id}">編集</button>` : ''}${own || snapshot.canAdmin ? `<button type="button" class="secondary-button" data-action="comment-delete" data-value="${id}">削除</button>` : ''}</div></li>`;
     }
     function historyMarkup(taskId) {
       const all = read(taskId), rows = list => list.map(comment => item(comment, all)).join('');

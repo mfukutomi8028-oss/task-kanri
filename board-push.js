@@ -128,7 +128,7 @@
 
   // ボード本体と同じ場所を同じ接続で受け取るため、通信は増えない。
   function watchSchedules() {
-    if (session.role === 'viewer') return;
+    if (session.canEdit === false) return;
     const { ref, onValue } = session.sdk.database;
     onValue(ref(session.db, root.WorkBoardSession.sharedPath(session.roomId, 'schedules')), snapshot => syncSchedules(snapshot.val() || {}),
       error => console.warn('予定の時刻を預けられませんでした', error));

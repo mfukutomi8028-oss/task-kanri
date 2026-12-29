@@ -28,7 +28,7 @@
     return allowed.test(value.endpoint) ? value.endpoint + (/^[a-z]{2}-[a-z]+-\d$/.test(value.region || '') ? `?forceFunctionRegion=${value.region}` : '') : null;
   }
   const available = () => Boolean(session?.account && endpoint());
-  const canEdit = () => available() && session.role !== 'viewer';
+  const canEdit = () => available() && session.canEdit !== false;
   const extension = name => /\.([a-z0-9]{1,5})$/i.exec(String(name || ''))?.[1].toLowerCase() || '';
 
   function list(key, value) {
@@ -116,9 +116,17 @@
     return result;
   }
   async function remove(item) {
-    const result = await ask('remove', { kind: item.kind, target: item.target, id: item.id });
+    const result = await root.WorkBoardAudit.around('delete.file', item.id, () => ask('remove', { kind: item.kind, target: item.target, id: item.id }), { refused: { status: 'unavailable' } });
     if (result.status === 'ok') { forget(item.id); usageAt = 0; }
     return result;
+  }
+
+  // 完全に消すタスク・文書に付いているものを、全部消す。1つでも残ったら false。
+  async function clear(kind, target) {
+    await ready;
+    const { ref, get } = session.sdk.database, key = KINDS[kind] + target;
+    for (const id of Object.keys(clean((await get(ref(session.db, path(key)))).val()))) if ((await remove({ kind, target, id })).status !== 'ok') return false;
+    return true;
   }
 
   // ---- 開く ----------------------------------------------------------------
@@ -153,5 +161,5 @@
   }
 
   void ready.then(emit);
-  root.WorkBoardFiles = Object.freeze({ LIMITS, TYPES, available, canEdit, of, all, closeAll, prepare, add, remove, open, usage, usageNow: () => usageValue, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } });
+  root.WorkBoardFiles = Object.freeze({ LIMITS, TYPES, available, canEdit, of, all, closeAll, prepare, add, remove, clear, open, usage, usageNow: () => usageValue, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } });
 })(typeof window === 'undefined' ? globalThis : window);

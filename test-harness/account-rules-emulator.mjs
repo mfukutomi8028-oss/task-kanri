@@ -336,6 +336,151 @@ try {
   await allow('古い版の整理', () => editor.update({ [`${D}/history/doc-0001/1`]: null, [`${D}/text/doc-0001/1`]: null }));
   await deny('閲覧者の文書の削除', () => viewer.update(Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${D}/${kind}/doc-0001`, null]))));
   await allow('文書の削除', () => admin.update(Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${D}/${kind}/doc-0001`, null]))));
+
+  // 招待リンク：1つで1人だけ。名前・権限・期限・ボードは、参加する人が変えられない。
+  const I = `${B1}/access/invites`, code = letter => letter.repeat(32), HOURS = 3600000;
+  const invitation = (change = {}) => ({ board: '合成', role: 'editor', name: '新人', by: '管理', createdAt: stamp, expiresAt: Date.now() + 24 * HOURS, ...change });
+  const joining = (user, token, change = {}, room = B1) => ({ [`${room}/access/members/${user.uid}`]: { role: 'editor', name: '新人', invite: token, ...change },
+    [`${room}/access/invites/${token}/usedBy`]: user.uid, [`${room}/access/invites/${token}/usedAt`]: stamp, [`userBoards/${user.uid}/${room.split('/')[1]}`]: true });
+  await database(PROJECT, I, 'DELETE');
+  await database(PROJECT, `${B1}/access/members/${fresh.uid}`, 'DELETE'); await database(PROJECT, `userBoards/${fresh.uid}`, 'DELETE');
+  await deny('編集者の招待', () => editor.set(`${I}/${code('a')}`, invitation({ by: '編集' })));
+  for (const [label, change] of [['管理者の権限の招待', { role: 'admin' }], ['7日を超える招待', { expiresAt: Date.now() + 8 * 24 * HOURS }], ['過ぎた期限の招待', { expiresAt: Date.now() - 1000 }], ['使用済みの印を付けた招待', { usedBy: fresh.uid }], ['別の人の名前での招待', { by: '編集' }], ['知らない項目の招待', { other: 1 }]])
+    await deny(label, () => admin.set(`${I}/${code('a')}`, invitation(change)));
+  await deny('短い番号の招待', () => admin.set(`${I}/abc`, invitation()));
+  for (const letter of ['a', 'b']) await allow('管理者の招待', () => admin.set(`${I}/${code(letter)}`, invitation(letter === 'b' ? { name: '別の人', role: 'viewer' } : {})));
+  await deny('招待の後からの変更', () => admin.set(`${I}/${code('a')}/role`, 'viewer'));
+  await allow('リンクを知っている人の確認', () => nobody.get(`${I}/${code('a')}`));
+  for (const user of [editor, fresh, nobody]) await deny('管理者以外の招待の一覧', () => user.get(I));
+  for (const [label, change] of [['権限を変えた参加', { role: 'admin' }], ['名前を変えた参加', { name: '編集' }], ['無い番号での参加', { invite: code('z') }], ['番号の無い参加', { invite: null }]])
+    await deny(label, () => fresh.update(joining(fresh, code('a'), change)));
+  await deny('招待を使用済みにしない参加', () => fresh.set(`${B1}/access/members/${fresh.uid}`, { role: 'editor', name: '新人', invite: code('a') }));
+  await deny('参加せずに使用済みにする', () => fresh.update({ [`${I}/${code('a')}/usedBy`]: fresh.uid, [`${I}/${code('a')}/usedAt`]: stamp }));
+  await deny('別のボードの番号での参加', () => fresh.update(joining(fresh, code('a'), {}, B2)));
+  await deny('ログインしていない人の参加', () => nobody.update(joining(nobody, code('a'))));
+  await deny('匿名の参加', () => anonymous.update(joining(anonymous, code('a'))));
+  await deny('別の人を参加させる', () => fresh.update({ ...joining(fresh, code('a')), [`${B1}/access/members/${other.uid}`]: { role: 'editor', name: '新人', invite: code('a') } }));
+  await allow('招待からの参加', () => fresh.update(joining(fresh, code('a'))));
+  await allow('参加した人の共有の読み書き', () => fresh.set(`${B1}/shared/meta/roomName`, '参加'));
+  await deny('使用済みの番号での参加', () => other.update(joining(other, code('a'))));
+  await deny('招待での自分の権限変更', () => fresh.update(joining(fresh, code('b'), { role: 'viewer', name: '別の人' })));
+  await allow('参加した人の権限の変更', () => admin.set(`${B1}/access/members/${fresh.uid}/role`, 'viewer'));
+  await allow('参加した人の利用の停止', () => admin.update({ [`${B1}/access/members/${fresh.uid}`]: null, [`userBoards/${fresh.uid}/test-rules-1`]: null }));
+  await deny('停止された人が、使った番号で戻る', () => fresh.update(joining(fresh, code('a'))));
+  await allow('招待の取り消し', () => admin.set(`${I}/${code('b')}`, null));
+  await deny('取り消した番号での参加', () => fresh.update(joining(fresh, code('b'), { role: 'viewer', name: '別の人' })));
+  await database(PROJECT, `${I}/${code('c')}`, 'PUT', { ...invitation(), createdAt: 1, expiresAt: Date.now() - 1000 });
+  await deny('期限の過ぎた番号での参加', () => fresh.update(joining(fresh, code('c'))));
+  await deny('無いボードへの申請', () => fresh.set(`roomsV2/test-none/access/requests/${fresh.uid}`, { email: emailOf('新人'), name: '新人', requestedAt: stamp }));
+  // 登録だけできる人。画面を通さない書き込みでも、作成とコメントのほかは断る。
+  await createAccount(PROJECT, '他部署');
+  const helper = await connect('他部署'), JOBS = `${B1}/shared/tasks`;
+  await allow('登録のみの追加', () => admin.update({ [`${B1}/access/members/${helper.uid}`]: { role: 'contributor', name: '他部署' }, [`userBoards/${helper.uid}/test-rules-1`]: true }));
+  await database(PROJECT, `${JOBS}/base`, 'PUT', { title: '元', status: '確認中', revision: 4, createdBy: '編集', comments: [{ id: 'c0', author: '編集', text: '前から' }] });
+  await database(PROJECT, `${JOBS}/plain`, 'PUT', { title: '元', status: '確認中', createdBy: '編集' });
+  const made = { title: '依頼', status: '未着手', createdBy: '他部署', revision: 1 }, note = { id: 'c1', author: '他部署', type: '作業メモ', text: '確認しました', createdAt: Date.now() };
+  const say = (id, n, revision, change = {}) => ({ [`${JOBS}/${id}/comments/${n}`]: { ...note, ...change }, [`${JOBS}/${id}/lastComment`]: String(n), [`${JOBS}/${id}/revision`]: revision });
+  await allow('登録のみの読取', () => helper.get(`${B1}/shared`));
+  await allow('登録のみのタスクの登録', () => helper.set(`${JOBS}/helper1`, made));
+  await deny('ほかの人の名前での登録', () => helper.set(`${JOBS}/helper2`, { ...made, createdBy: '編集' }));
+  await allow('登録した自分のタスクの開始日', () => helper.set(`${B1}/shared/taskStarts/helper1`, { date: '2027-01-05', revision: 1 }));
+  await deny('ほかの人のタスクの開始日', () => helper.set(`${B1}/shared/taskStarts/base`, { date: '2027-01-05', revision: 1 }));
+  for (const [label, child, value] of [['件名', 'title', 'x'], ['状態', 'status', '完了'], ['担当', 'assignee', '他部署'], ['版', 'revision', 5], ['既存のコメント', 'comments/0', { ...note }], ['既存のコメントの本文', 'comments/0/text', 'x'], ['コメントの印', 'lastComment', '0'], ['履歴', 'history/0', { text: 'x' }]])
+    await deny(`登録のみの変更: ${label}`, () => helper.set(`${JOBS}/base/${child}`, value));
+  for (const id of ['base', 'helper1']) { await deny('登録のみの削除', () => helper.set(`${JOBS}/${id}`, null)); await deny('登録のみの上書き', () => helper.set(`${JOBS}/${id}`, { ...made, title: 'y' })); }
+  await deny('版を進めないコメント', () => helper.set(`${JOBS}/base/comments/1`, note));
+  await deny('ほかの人の名前のコメント', () => helper.update(say('base', 1, 5, { author: '編集' })));
+  await deny('内容の変更を伴うコメント', () => helper.update(say('base', 1, 5, { changes: [{ label: '状態' }] })));
+  await deny('版を2つ進めるコメント', () => helper.update(say('base', 1, 6)));
+  await deny('既存のコメントを置き換えるコメント', () => helper.update(say('base', 0, 5)));
+  await deny('コメントと一緒の件名の変更', () => helper.update({ ...say('base', 1, 5), [`${JOBS}/base/title`]: 'x' }));
+  await deny('無いタスクへのコメント', () => helper.update(say('none', 0, 1)));
+  await allow('コメントの追加', () => helper.update(say('base', 1, 5)));
+  await allow('続けてのコメント', () => helper.update(say('base', 2, 6)));
+  await allow('版の無い古いタスクへのコメント', () => helper.update(say('plain', 0, 1)));
+  await deny('コメントの後の、版だけの変更', () => helper.set(`${JOBS}/base/revision`, 7));
+  for (const child of ['shared/meta/roomName', 'shared/schedules/x', 'shared/projects/x', 'shared/knowledge/x', 'shared/businessMemos/x', 'shared/workflowV148/dependencies/base', 'shared/numbering/next', 'workTotals/base', 'views/shared-view-1'])
+    await deny(`登録のみの書込 ${child}`, () => helper.set(`${B1}/${child}`, { title: 'x' }));
+  await allow('登録のみからのお知らせ', () => helper.set(`${B1}/personal/${editor.uid}/inbox/from-helper`, { from: helper.uid, title: 'x' }));
+  await allow('登録のみの付箋', () => helper.set(`${B1}/personal/${helper.uid}/stickyNotes/x`, { text: 'x' }));
+  await deny('登録のみの権限の変更', () => helper.set(`${B1}/access/members/${helper.uid}/role`, 'editor'));
+  await allow('閲覧者は、今までどおり何も書けない', () => assert.rejects(() => viewer.set(`${JOBS}/viewer1`, { ...made, createdBy: '閲覧' }), /permission/i));
+  await admin.update({ [`${B1}/access/members/${helper.uid}`]: null, [`userBoards/${helper.uid}/test-rules-1`]: null });
+
+  // 操作の記録。追加だけができ、管理者だけが読める。
+  const LOG = `${B1}/audit`, noted = (user, name, change = {}) => ({ at: serverTimestamp(), uid: user.uid, name, action: 'delete.task', target: '#12', ...change });
+  await allow('編集者の記録', () => editor.set(`${LOG}/a1`, noted(editor, '編集')));
+  await allow('閲覧者の書き出しの記録', () => viewer.set(`${LOG}/a2`, noted(viewer, '閲覧', { action: 'export.file', detail: 'CSV' })));
+  for (const [label, user] of [['別ボードの人', other], ['未承認の人', fresh], ['匿名', anonymous], ['未ログイン', nobody]]) await deny(`${label}の記録`, () => user.set(`${LOG}/x`, noted(user, '編集')));
+  for (const [label, change] of [['ほかの人の番号', { uid: admin.uid }], ['ほかの人の名前', { name: '管理' }], ['過去の時刻', { at: Date.now() - 86400000 }], ['決まりにない操作', { action: '消した' }], ['長すぎる対象', { target: 'x'.repeat(121) }], ['知らない項目', { title: '件名' }]])
+    await deny(`記録: ${label}`, () => editor.set(`${LOG}/x`, noted(editor, '編集', change)));
+  for (const user of [editor, admin]) { await deny('記録の書き換え', () => user.set(`${LOG}/a1/target`, '#13')); await deny('記録の上書き', () => user.set(`${LOG}/a1`, noted(user, user === admin ? '管理' : '編集'))); await deny('新しい記録の削除', () => user.set(`${LOG}/a1`, null)); await deny('記録をまとめて削除', () => user.set(LOG, null)); }
+  await allow('管理者の記録の読取', () => admin.get(LOG));
+  for (const user of [editor, viewer, other]) await deny('管理者以外の記録の読取', () => user.get(LOG));
+  await database(PROJECT, `${LOG}/old1`, 'PUT', { at: Date.now() - 366 * 86400000, uid: editor.uid, name: '編集', action: 'delete.task', target: '#1' });
+  await deny('編集者による古い記録の削除', () => editor.set(`${LOG}/old1`, null));
+  await deny('古い記録の書き換え', () => admin.set(`${LOG}/old1/target`, '#2'));
+  await allow('管理者による1年より古い記録の整理', () => admin.set(`${LOG}/old1`, null));
+  await deny('消した印を付けた、権限の変更と合わない記録', () => admin.update({ [`${B1}/access/members/${viewer.uid}/role`]: 'editor', [`${LOG}/x`]: noted(admin, '編集') }));
+  assert.equal(await database(PROJECT, `${B1}/access/members/${viewer.uid}/role`), 'viewer');
+
+  // ごみ箱。元がある間だけ写しを置け、戻すか、管理者が完全に消すときだけ外せる。
+  const BIN = `${B1}/trash`, copyOf = (user, name, kind, id, place, change = {}) => ({ [`${BIN}/index/${kind}-${id}`]: { at: serverTimestamp(), by: name, uid: user.uid, kind, ref: id, place, title: '合成', group: 'g', ...change }, [`${BIN}/body/${kind}-${id}`]: '{"record":{}}' });
+  const without = key => ({ [`${BIN}/index/${key}`]: null, [`${BIN}/body/${key}`]: null });
+  await database(PROJECT, `${B1}/shared/tasks/bin1`, 'PUT', task(1)); await database(PROJECT, `${B1}/shared/tasks/bin2`, 'PUT', task(1));
+  for (const [label, user, name] of [['閲覧者', viewer, '閲覧'], ['別ボードの人', other, '別部署'], ['未承認の人', fresh, '新人']]) await deny(`${label}の写し`, () => user.update(copyOf(user, name, 'task', 'bin1', 'shared/tasks/bin1')));
+  for (const [label, id, place, change] of [['無いタスクの写し', 'none', 'shared/tasks/none', {}], ['場所と番号が違う写し', 'bin1', 'shared/tasks/bin2', {}], ['ほかの場所', 'bin1', 'access/members', {}], ['ほかの人の名前', 'bin1', 'shared/tasks/bin1', { by: '管理' }], ['過去の日時', 'bin1', 'shared/tasks/bin1', { at: 1 }]])
+    await deny(label, () => editor.update(copyOf(editor, '編集', 'task', id, place, change)));
+  await deny('中身の無い写し', () => editor.update({ [`${BIN}/index/task-bin1`]: copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')[`${BIN}/index/task-bin1`] }));
+  await allow('消す前の写し', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await allow('写しの取り直し（元がまだある）', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await allow('消せなかったときの片付け', () => editor.update(without('task-bin1')));
+  await allow('もう一度の写し', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await editor.set(`${B1}/shared/tasks/bin1`, null);
+  await allow('ごみ箱の読取', () => viewer.get(BIN)); await deny('ほかのボードの人の読取', () => other.get(BIN));
+  await deny('編集者が完全に消す', () => editor.update(without('task-bin1')));
+  await deny('中身だけの書き換え', () => editor.set(`${BIN}/body/task-bin1`, '{"record":{"title":"x"}}')); await deny('中身だけの削除', () => editor.set(`${BIN}/body/task-bin1`, null));
+  await deny('元の無い写しの上書き', () => editor.update(copyOf(editor, '編集', 'task', 'bin1', 'shared/tasks/bin1')));
+  await deny('見出しの書き換え', () => admin.set(`${BIN}/index/task-bin1/title`, 'x'));
+  await allow('元へ戻す', () => editor.update({ [`${B1}/shared/tasks/bin1`]: task(2), ...without('task-bin1') }));
+  await allow('管理者が完全に消す写し', () => editor.update(copyOf(editor, '編集', 'task', 'bin2', 'shared/tasks/bin2')));
+  await editor.set(`${B1}/shared/tasks/bin2`, null);
+  await allow('管理者が完全に消す', () => admin.update(without('task-bin2')));
+  // 文書は、ごみ箱に写しがあるときだけ、元の人・日時・版のまま戻せる。
+  const paperId = 'binned-doc-1', paper = { [`${B1}/documents/index/${paperId}`]: { project: 'p', title: '合成', order: 1, revision: 3, size: 1, by: '別の人', createdAt: 1000, updatedAt: 2000 }, [`${B1}/documents/body/${paperId}`]: { text: 'x', revision: 3, by: '別の人', uid: 'gone', at: 2000, since: 2000 },
+    [`${B1}/documents/history/${paperId}/2`]: { by: '別の人', uid: 'gone', at: 1500, size: 1 }, [`${B1}/documents/text/${paperId}/2`]: 'w' };
+  await deny('写しの無い文書を、ほかの人の名前で作る', () => editor.update(paper));
+  await database(PROJECT, `${B1}/documents/index/${paperId}`, 'PUT', { title: '合成' });
+  await allow('文書の写し', () => editor.update(copyOf(editor, '編集', 'document', paperId, `documents/index/${paperId}`)));
+  await database(PROJECT, `${B1}/documents/index/${paperId}`, 'DELETE');
+  await allow('文書を元の版ごと戻す', () => editor.update({ ...paper, ...without(`document-${paperId}`) }));
+  await deny('戻した後に、古い版を足す', () => editor.update({ [`${B1}/documents/history/${paperId}/1`]: { by: '別の人', uid: 'gone', at: 1200, size: 1 }, [`${B1}/documents/text/${paperId}/1`]: 'v' }));
+  await admin.update(Object.fromEntries([...['index', 'body', 'history', 'text'].map(part => [`${B1}/documents/${part}/${paperId}`, null]), [`${B1}/shared/tasks/bin1`, null]]));
+
+  // 限定プロジェクト。移すときの印がある間だけ、管理者が、ほかの人の記録を日時ごと写せる。
+  const PRIVATE = `p-${'a'.repeat(12)}${Date.now().toString(36)}`.padEnd(26, 'b'), PB = `roomsV2/${PRIVATE}`;
+  const making = user => ({ [`${PB}/access/origin`]: { from: 'test-rules-1', by: user.uid }, [`${PB}/access/members/${user.uid}`]: { role: 'admin', name: '管理' }, [`userBoards/${user.uid}/${PRIVATE}`]: true });
+  await deny('編集者の限定プロジェクトの作成', () => editor.update(making(editor)));
+  await allow('管理者の限定プロジェクトの作成', () => admin.update(making(admin)));
+  await allow('中の人の、元のボードの確認', () => admin.get(`${PB}/access/origin/from`));
+  for (const user of [editor, viewer, other, nobody]) for (const child of ['access/origin', 'shared/projects', 'access/members']) await deny(`選ばれていない人の ${child}`, () => user.get(`${PB}/${child}`));
+  await allow('選んだ人の追加', () => admin.update({ [`${PB}/access/members/${editor.uid}`]: { role: 'editor', name: '編集' }, [`userBoards/${editor.uid}/${PRIVATE}`]: true }));
+  await allow('選ばれた人の読取', () => editor.get(`${PB}/shared`));
+  const oldLog = { task: 't1', uid: editor.uid, by: '編集', date: '2027-01-05', minutes: 30, createdAt: 1000, updatedAt: 2000 };
+  const carry = { [`${PB}/worklogs/log-carried1`]: oldLog, [`${PB}/worklogs/log-carried2`]: { ...oldLog, minutes: 15 }, [`${PB}/workTotals/t1`]: 45 };
+  await deny('印の無い、ほかの人の記録の写し', () => admin.update(carry));
+  await deny('編集者の印', () => editor.set(`${PB}/access/moving/${editor.uid}`, stamp));
+  await deny('ほかの人の印', () => admin.set(`${PB}/access/moving/${editor.uid}`, stamp));
+  await deny('先の時刻の印', () => admin.set(`${PB}/access/moving/${admin.uid}`, Date.now() + HOURS));
+  await allow('管理者の印', () => admin.set(`${PB}/access/moving/${admin.uid}`, stamp));
+  await deny('印があっても、編集者の写し', () => editor.update({ [`${PB}/worklogs/log-carried3`]: { ...oldLog, uid: admin.uid, by: '管理' } }));
+  await allow('印のある間の写し', () => admin.update(carry));
+  await deny('写した記録の、日時の書き換え', () => admin.update({ [`${PB}/worklogs/log-carried1/createdAt`]: 5 }));
+  await allow('印を消す', () => admin.set(`${PB}/access/moving/${admin.uid}`, null));
+  await deny('印を消した後の写し', () => admin.update({ [`${PB}/worklogs/log-carried4`]: oldLog, [`${PB}/workTotals/t1`]: 75 }));
+  await database(PROJECT, `${PB}/access/moving/${admin.uid}`, 'PUT', Date.now() - 180000);
+  await deny('古い印での写し', () => admin.update({ [`${PB}/worklogs/log-carried4`]: oldLog, [`${PB}/workTotals/t1`]: 75 }));
+  await database(PROJECT, `userBoards/${admin.uid}/${PRIVATE}`, 'DELETE'); await database(PROJECT, `userBoards/${editor.uid}/${PRIVATE}`, 'DELETE');
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

@@ -10,6 +10,10 @@ import {
   captureRecurringDelete, recurringDeleteTargets, planRecurringDelete,
   isRecurringDeleteCandidate
 } from './recurrence-series-v354.js';
+import './import-links-core.js';
+import './audit-log.js';
+import './trash-core.js';
+import './trash-store.js';
 import { createWorkspaceWriteCoordinator } from "./workspace-write-v538.js";
 import { createReminderCenter } from './reminder-center.js';
 import { getJapaneseHolidayName } from './japanese-holidays.js';
@@ -129,6 +133,7 @@ const state = {
   categories: loadCategories(),
   categoryStyles: loadCategoryStyles(),
   weekHours: loadWeekHours(),
+  peopleGroups: loadPeopleGroups(),
   taskTemplates: loadTaskTemplates(),
   // 本人が決めた状態の一覧。未設定なら、ボード共通の初期値（sharedStatuses）を使う。
   statusSettings: { list: null, revision: 0 },
@@ -451,6 +456,7 @@ function setupFirebase() {
     if (Array.isArray(meta.categories)) setCategories(meta.categories, { persist: false, silent: true });
     setCategoryStyles(meta.categoryStyles);
     setWeekHours(meta.weekHours);
+    setPeopleGroups(meta.peopleGroups);
     if (Array.isArray(meta.taskTemplates)) setTaskTemplates(meta.taskTemplates, { persist: false, silent: true });
     state.sharedStatuses = Array.isArray(meta.statuses) ? uniqueStatuses(meta.statuses) : null;
     syncCurrentUserStatuses();
@@ -1485,8 +1491,19 @@ const sharedWriteCoordinator = createWorkspaceWriteCoordinator({
   onSettled: kind => { if (String(kind).startsWith('todo-')) render(); }
 });
 
-async function executeWrite(kind, id, writer) {
-  return sharedWriteCoordinator.execute(kind, id, writer);
+// 消す操作は、先に「操作の記録」へ残し、ごみ箱へ写しを置いてから行う。どちらかに失敗したら消さない。
+const TRASHED_WRITES = Object.freeze({
+  'task-delete': ['delete.task', 'task'], 'schedule-delete': ['delete.schedule', 'schedule'], 'project-delete': ['delete.project', 'project'],
+  'recurring-delete': ['delete.series', ''], 'knowledge-delete': ['delete.knowledge', 'knowledge'], 'knowledge-unlink': ['delete.knowledge', 'knowledge']
+});
+// 記録に書く対象。件名は書かず、番号（まだ無ければ内部の番号）だけにする。
+const auditTaskTarget = id => projectStore.numberOf(id) ? `#${projectStore.numberOf(id)}` : id;
+
+// targets は、消すものの番号が id と違うとき（繰り返しのまとめて削除など）にだけ渡す。
+async function executeWrite(kind, id, writer, targets = null) {
+  if (!TRASHED_WRITES[kind]) return sharedWriteCoordinator.execute(kind, id, writer);
+  const [action, type] = TRASHED_WRITES[kind], items = targets || [{ kind: type, id }];
+  return sharedWriteCoordinator.execute(kind, id, key => window.WorkBoardTrash.around(action, auditTaskTarget(items[0].id), items, () => writer(key)));
 }
 
 function setOperationDisabled(key, disabled) {
@@ -1649,7 +1666,7 @@ async function commitGuardedUpdate(changes, guard) {
   } catch (error) {
     // 保存権限のある人が拒否されるのは、版が変わっていた場合だけ。
     const denied = /permission/i.test(`${error?.code || ''} ${error?.message || ''}`);
-    if (denied && session.role !== 'viewer') throw new Error('revision-or-relation-mismatch');
+    if (denied && session.canEdit !== false) throw new Error('revision-or-relation-mismatch');
     throw error;
   }
 }
@@ -1700,7 +1717,7 @@ async function createKnowledgeFromTask(id, values = null) {
 async function unlinkKnowledgeFromTask(id) {
   const task = state.tasks.find(t => t.id === id);
   if (!task || !task.knowledgeId) return;
-  if (!confirm("このタスクのナレッジ化を解除しますか？\n作成済みのナレッジも一覧から削除されます。")) return;
+  if (!confirm("このタスクのナレッジ化を解除しますか？\n作成済みのナレッジも一覧から削除されます。\n" + window.WorkBoardTrash.advice())) return;
 
   const knowledgeId = task.knowledgeId;
   const expectedKnowledge = state.knowledge.find(item => item.id === knowledgeId);
@@ -1713,7 +1730,7 @@ async function unlinkKnowledgeFromTask(id) {
     delete root.knowledge[knowledgeId];
     root.tasks[task.id] = { ...currentTask, knowledgeId: '', history: appendHistory(currentTask.history, 'ナレッジ化を解除しました。'), updatedAt: Date.now(), updatedBy: getCurrentUser(), revision: normalizeRevision(currentTask.revision) + 1 };
     return root;
-  }, [`${SHARED_PATH}/knowledge/${knowledgeId}`, `${SHARED_PATH}/tasks/${task.id}`]));
+  }, [`${SHARED_PATH}/knowledge/${knowledgeId}`, `${SHARED_PATH}/tasks/${task.id}`]), [{ kind: 'knowledge', id: knowledgeId }]);
   if (!result.ok) return showWriteFailure(result, 'ナレッジ化を解除できませんでした。');
   toast("ナレッジ化を解除しました");
   return {ok:true};
@@ -5223,21 +5240,21 @@ function updateRecurringDeleteDialog() {
   const noun = selection.kind === "schedule" ? "予定" : "タスク";
   $("recurringDeleteImpact").textContent =
     `選択範囲：${targets.length}件の${noun}を削除します。`;
-  const note = $("recurringDeleteNote");
+  const note = $("recurringDeleteNote"), advice = window.WorkBoardTrash.advice();
   if (selection.kind === "schedule") {
     note.textContent = "このコピー操作で作成された予定のみが対象です。関連タスクは削除されません。" +
-      " 元のコピー元や別のコピー操作で作成した予定は削除しません。削除は元に戻せません。";
+      " 元のコピー元や別のコピー操作で作成した予定は削除しません。" + advice;
   } else if (scope === "one") {
     const selected = state.tasks.find(task => task.id === selection.selectedId);
     const next = selected && !isCompletedStatus(selected.status) && !selected.nextRecurringTaskId
       ? nextRecurringChild(selected) : null;
     note.textContent = next
-      ? `選択した1件を飛ばし、次の繰り返し日（${next.repeatDate}）のタスクを作成して継続します。関連予定は残し、参照を解除します。削除は元に戻せません。`
-      : "ほかのタスクは残ります。すでに後続タスクがある場合、重複作成しません。関連予定は残し、参照を解除します。削除は元に戻せません。";
+      ? `選択した1件を飛ばし、次の繰り返し日（${next.repeatDate}）のタスクを作成して継続します。関連予定は残し、参照を解除します。${advice}`
+      : "ほかのタスクは残ります。すでに後続タスクがある場合、重複作成しません。関連予定は残し、参照を解除します。" + advice;
   } else {
     note.textContent = "選択した範囲のタスクと紐付く業務ナレッジを削除します。" +
       " 関連する予定は残し、タスクへの参照だけ解除します。" +
-      " 対象より前のタスクがある場合、その履歴を残します。未作成の後続タスクも生成しません。削除は元に戻せません。";
+      " 対象より前のタスクがある場合、その履歴を残します。未作成の後続タスクも生成しません。" + advice;
   }
   const button = $("confirmRecurringDelete");
   button.textContent = `${targets.length}件を削除する`;
@@ -5256,12 +5273,12 @@ async function requestDeleteWithSeries(kind, id, options = {}) {
     return { ok: false, error: "series-unavailable" };
   }
   if (kind === "schedule") {
-    if (!confirm("この予定を削除しますか？")) return { ok: false, error: "cancelled" };
+    if (!confirm("この予定を削除しますか？\n" + window.WorkBoardTrash.advice())) return { ok: false, error: "cancelled" };
     return deleteSchedule(id, options.expectedRevision ?? null);
   }
   const children = state.tasks.filter(task => task.parentId === id).map(task => task.id);
   const about = !children.length ? "" : item.parentId ? `\n下の${children.length}件は残り、1つ上のタスクの下へ移ります。` : `\n子タスク${children.length}件は削除されず、独立したタスクになります。`;
-  if (!confirm(`「${item.title || id}」を削除しますか？関連予定の参照も解除されます。${about}`)) {
+  if (!confirm(`「${item.title || id}」を削除しますか？関連予定の参照も解除されます。${about}\n${window.WorkBoardTrash.advice()}`)) {
     return { ok: false, error: "cancelled" };
   }
   const result = await requestTaskDelete(id, options.base);
@@ -5355,7 +5372,7 @@ async function commitRecurringDelete(selection, scope) {
       throw new Error("transaction-aborted-or-invariant-failure");
     }
     return applyCommit(snapshot, committedPlan);
-  });
+  }, recurringDeleteTargets(selection, scope).map(id => ({ kind, id })));
 }
 
 async function confirmRecurringDelete() {
@@ -7428,9 +7445,22 @@ async function addComment(id, text, type = "作業メモ", options = {}) {
     draft.updatedBy = getCurrentUser();
   }
   // 状態が変わるときは、定期タスクの次回分も同じ保存で作る。
-  const result = draft.status !== task.status ? await commitTaskDraft('task-comment', task, draft) : await persistTask(draft);
+  const result = session.canEdit === false ? await appendCommentOnly(task, comment) : draft.status !== task.status ? await commitTaskDraft('task-comment', task, draft) : await persistTask(draft);
   if (!result.ok) showWriteFailure(result, `${type}を保存できませんでした。`);
   return result.ok ? { ...result, commentId: comment.id } : result;
+}
+
+// 登録だけできる人は、タスクのほかの内容に触れず、コメントを1件足すことだけができる。
+// 版も1つ進めるので、同時に編集していた人の保存が、このコメントを消すことはない。
+async function appendCommentOnly(task, comment) {
+  const path = `${SHARED_PATH}/tasks/${task.id}`, revision = normalizeRevision(task.revision);
+  return executeWrite('task', task.id, async () => {
+    const keys = Object.keys((await state.dbApi.get(ref(state.db, `${path}/comments`))).val() || {}).filter(key => /^\d+$/.test(key)).map(Number);
+    const position = String(Math.max(-1, ...keys) + 1);
+    try { await update(ref(state.db), { [`${path}/comments/${position}`]: comment, [`${path}/lastComment`]: position, [`${path}/revision`]: revision + 1 }); }
+    catch (error) { throw /permission/i.test(`${error?.code || ''} ${error?.message || ''}`) ? new Error('revision-or-relation-mismatch') : error; }
+    return { committed: true, affectedPaths: [path] };
+  });
 }
 
 // 直すのは本人だけ。消すのは本人と管理者。返信が付いていても、返信は残す。
@@ -7439,7 +7469,7 @@ async function changeComment(command) {
   const comment = task?.comments.find(item => item.id && item.id === String(command.commentId || ''));
   if (!comment || comment.deletedAt) return { ok: false, error: 'not-found' };
   const removing = command.type === 'comment.delete', mine = comment.author === getCurrentUser();
-  if (session.role === 'viewer' || !(mine || (removing && session.role === 'admin'))) return { ok: false, error: 'permission-denied' };
+  if (session.canEdit === false || !(mine || (removing && session.role === 'admin'))) return { ok: false, error: 'permission-denied' };
   const text = String(command.text || '').trim();
   if (!removing && (!text || text.length > 6000)) return { ok: false, error: 'invalid-input' };
   // 開いてから別の人や別の端末で直されていたら、黙って上書きしない。
@@ -7456,7 +7486,7 @@ async function changeComment(command) {
     Object.assign(target, { text, editedAt: Date.now(), ...(format ? { format } : {}) });
   }
   draft.history = appendHistory(draft.history, removing ? 'コメントを削除しました。' : 'コメントを編集しました。');
-  const result = await persistTask(draft);
+  const result = removing ? await window.WorkBoardAudit.around('delete.comment', auditTaskTarget(task.id), () => persistTask(draft), { refused: { ok: false, error: 'audit-failed' } }) : await persistTask(draft);
   if (!result.ok) showWriteFailure(result, `コメントを${removing ? '削除' : '編集'}できませんでした。`);
   return result;
 }
@@ -8049,6 +8079,18 @@ function loadWeekHours() {
 function setWeekHours(values) {
   state.weekHours = window.WorkBoardProjectCore.normalizeWeekHours(values);
   localStorage.setItem(weekHoursKey(), JSON.stringify(state.weekHours));
+}
+// お知らせの相手をまとめたグループ。
+function peopleGroupsKey() {
+  return `system-task-people-groups:${ROOM_ID}`;
+}
+function loadPeopleGroups() {
+  try { return window.WorkBoardProjectCore.normalizePeopleGroups(JSON.parse(localStorage.getItem(peopleGroupsKey()) || '[]')); }
+  catch { return []; }
+}
+function setPeopleGroups(values) {
+  state.peopleGroups = window.WorkBoardProjectCore.normalizePeopleGroups(values);
+  localStorage.setItem(peopleGroupsKey(), JSON.stringify(state.peopleGroups));
 }
 // 分類の名前を変える・消すとき、色とひな形も同じ保存で合わせる。無いときは書き込みの対象に含めない。
 function categoryStyleFields(name, next = '') {
@@ -9290,7 +9332,7 @@ function paletteNextSnapshot() {
     roomName: state.roomName || '',
     currentUser,
     connectionMode: state.connectionMode,
-    canEdit: session.role !== 'viewer',
+    canEdit: session.canEdit !== false, canAdd: session.canAdd !== false,
     canAdmin: session.role === 'admin',
     today: todayISO(),
     users: state.users.map(user => String(user)),
@@ -9302,6 +9344,8 @@ function paletteNextSnapshot() {
     categoryStyleRevision: normalizeRevision(state.metaRevisions.categoryStyles),
     weekHours: state.weekHours.map(item => ({ ...item })),
     weekHoursRevision: normalizeRevision(state.metaRevisions.weekHours),
+    peopleGroups: state.peopleGroups.map(item => ({ ...item, members: [...item.members] })),
+    peopleGroupsRevision: normalizeRevision(state.metaRevisions.peopleGroups),
     templates: state.taskTemplates.map(item=>({...item})),
     templateRevision: normalizeRevision(state.metaRevisions.taskTemplates),
     management:{users:[...state.users],categories:[...state.categories],statuses:getStatusList({includeTaskOnly:false}),protectedStatuses:getStatusList({includeTaskOnly:false}).filter(isProtectedDeleteStatus),colors:{...state.userColors}},
@@ -9317,6 +9361,7 @@ function paletteNextSnapshot() {
       favorite: isTaskStarred(task.id), completed: isCompletedStatus(task.status), completedAt: task.completedAt || 0,
       revision: task.revision, updatedAt: task.updatedAt || 0, createdAt: task.createdAt || 0,
       projectId: task.projectId, milestoneId: task.milestoneId, parentId: task.parentId, estimate: task.estimate, actual: task.actual, fields: { ...task.fields },
+      ...(task.importedAs === task.id ? { importBatch: task.importBatch || '', importKey: task.importKey || '' } : {}),
       number: projectStore.numberOf(task.id), createdBy: task.createdBy, updatedBy: task.updatedBy, changeSummary: task.lastChange?.summary || '', changeLabel: task.lastChange?.label || ''
     })),
     projects: projectStore.snapshot(),
@@ -9613,7 +9658,7 @@ async function importTasks(command) {
   const stored = ids.map(id => state.tasks.find(task => task.id === id));
   if (stored.every(task => task && task.importedAs === task.id)) return { ok: true, ids, existed: true };
   if (stored.some(Boolean)) return { ok: false, error: 'revision-or-relation-mismatch' };
-  const now = Date.now(), user = getCurrentUser(), tasks = {};
+  const now = Date.now(), user = getCurrentUser(), tasks = {}, starts = {};
   for (const item of items) {
     const checklist = normalizeChecklist(item.checklist);
     const value = {
@@ -9623,10 +9668,15 @@ async function importTasks(command) {
       assignee: String(item.assignee || ''), status: String(item.status || ''), priority: String(item.priority || ''),
       category: String(item.category || ''), dueDate: String(item.dueDate || ''), dueTime: String(item.dueTime || ''), projectId: String(item.projectId || '')
     };
+    const parentId = String(item.parentId || ''), milestoneId = String(item.milestoneId || ''), startDate = String(item.startDate || '');
+    const parent = items.find(entry => entry.id === parentId) || state.tasks.find(task => task.id === parentId);
     const project = value.projectId ? projectStore.find(value.projectId) : null;
     // 取り込みでは、元のファイルに無い必須の項目があっても止めない。次に編集するときに確かめる。
     const extra = window.WorkBoardProjectCore.readFields(project, item.fields || {}, {}, { checkRequired: false });
-    if ((value.projectId && !project) || extra.errors.length) return { ok: false, error: 'invalid-input' };
+    if ((value.projectId && !project) || extra.errors.length || (parentId && (parentId === item.id || (parent?.projectId || '') !== value.projectId || !parent))
+      || (milestoneId && !project?.milestones[milestoneId]) || (startDate && (!window.WorkBoardProjectCore.isDate(startDate) || (value.dueDate && startDate > value.dueDate)))
+      || (item.importBatch && !window.WorkBoardImportLinks.batchTime(item.importBatch))) return { ok: false, error: 'invalid-input' };
+    if (startDate) starts[item.id] = { date: startDate, updatedAt: now, updatedBy: user, revision: 1 };
     const createdAt = Number(item.createdAt), completedAt = Number(item.completedAt);
     if (!isValidTaskInput(value) || !(createdAt > 0 && createdAt <= now) || !(completedAt >= 0 && completedAt <= now))
       return { ok: false, error: 'invalid-input' };
@@ -9637,13 +9687,18 @@ async function importTasks(command) {
       // 完了日が分からない完了タスクは空のままにし、取り込んだ日の実績として数えない。
       completedAt: isCompletedStatus(value.status) ? completedAt : 0,
       // 自分のIDと同じ間だけ「取り込んだもの」を表す。複製すると一致しなくなり、通常の新規タスクとして扱われる。
-      importedAs: item.id
+      importedAs: item.id,
+      parentId, milestoneId, estimate: item.estimate, actual: item.actual,
+      // まとめて取り消すための印と、続きのファイルから親を探すための元の番号。
+      ...(item.importBatch ? { importBatch: item.importBatch } : {}),
+      ...(item.importKey ? { importKey: String(item.importKey).slice(0, window.WorkBoardImportLinks.KEY_LENGTH) } : {})
     });
     task.lastChange = makeTaskChangeInfo(null, task);
     task.history = appendHistory([], command.source === 'grid' ? '表からまとめて登録しました。' : 'ファイルから取り込みました。');
     tasks[item.id] = { ...task, revision: 1 };
   }
-  const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])));
+  const result = await commitTaskSet('task-import', tasks, Object.fromEntries(ids.map(id => [id, -1])), Object.fromEntries(Object.entries(starts).map(([id, value]) => [`${SHARED_PATH}/taskStarts/${id}`, value])));
+  if (result.ok && Object.keys(starts).length) window.WorkBoardOriginStartBridge?.storeLocal?.(starts);
   return result.ok ? { ok: true, ids } : result;
 }
 
@@ -9654,14 +9709,19 @@ async function undoTaskImport(command) {
   if (!ids.length || ids.length > TASK_IMPORT_CHUNK) return { ok: false, error: 'invalid-input' };
   const linked = new Set(state.schedules.map(item => item.relatedTaskId).filter(Boolean));
   const present = ids.filter(id => state.tasks.some(task => task.id === id));
-  const removable = present.filter(id => {
+  let removable = present.filter(id => {
     const task = state.tasks.find(item => item.id === id);
     return task.importedAs === id && normalizeRevision(task.revision) === 1 && !linked.has(id);
   });
+  // 残すタスクの親は、一緒に残す。
+  for (let before = -1; before !== removable.length;) {
+    before = removable.length;
+    removable = removable.filter(id => !state.tasks.some(task => task.parentId === id && !removable.includes(task.id)));
+  }
   const kept = present.length - removable.length;
   if (!removable.length) return { ok: true, removed: 0, kept };
   const result = await commitTaskSet('task-import-undo', Object.fromEntries(removable.map(id => [id, null])),
-    Object.fromEntries(removable.map(id => [id, 1])));
+    Object.fromEntries(removable.map(id => [id, 1])), Object.fromEntries(removable.map(id => [`${SHARED_PATH}/taskStarts/${id}`, null])));
   return result.ok ? { ok: true, removed: removable.length, kept } : result;
 }
 
@@ -9773,7 +9833,7 @@ async function savePaletteNextTaskV370(command) {
 const projectStore = createProjectStore({
   sharedPath: SHARED_PATH, localKey: `system-task-projects:${ROOM_ID}`,
   api: { db: session.db, ref, onValue, runTransaction },
-  canEdit: () => session.role !== 'viewer', mode: () => state.connectionMode, tasks: () => state.tasks,
+  canEdit: () => session.canEdit !== false, mode: () => state.connectionMode, tasks: () => state.tasks,
   currentUser: getCurrentUser, revisionOf: normalizeRevision, newId: generateId, isCompleted: isCompletedStatus,
   choices: projectId => ({ status: taskStatusList(projectId), assignee: getAssigneeOptions(), priority: ['緊急', '高', '中', '低'], category: state.categories, completedReason: COMPLETION_REASONS }),
   executeWrite, commitTaskSet, normalizeTask, makeTaskChangeInfo, appendHistory, makeActivityChange, isValidTaskInput,
@@ -9782,6 +9842,7 @@ const projectStore = createProjectStore({
 });
 
 const intakeStore = createIntakeStore({
+  audited: window.WorkBoardAudit.around,
   api: { db: session.db, ref, onValue, update, serverTimestamp, query: session.sdk?.database.query,
     orderByChild: session.sdk?.database.orderByChild, limitToLast: session.sdk?.database.limitToLast }, account: Boolean(session.account),
   roomId: ROOM_ID, sharedPath: SHARED_PATH, role: session.role, tasks: () => state.tasks.map(task => ({ id: task.id, completed: isCompletedStatus(task.status) })),
@@ -9950,7 +10011,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         const record=state.knowledge.find(x=>x.id===id),task=state.tasks.find(x=>x.knowledgeId===id);
         if(!record||record.revision!==command.revision)return {ok:false,error:'revision-or-relation-mismatch'};
         if(task)result=await unlinkKnowledgeFromTask(task.id);
-        else {if(!confirm('このナレッジを削除しますか？'))return {ok:false,error:'cancelled'};result=await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));}
+        else {if(!confirm('このナレッジを削除しますか？\n'+window.WorkBoardTrash.advice()))return {ok:false,error:'cancelled'};result=await executeWrite('knowledge-delete',id,()=>transactionRecord('knowledge',id,command.revision,()=>null));}
         break;
       }
       case 'category.style': {
@@ -9970,6 +10031,18 @@ window.WorkBoardPaletteBridge = Object.freeze({
         const values = window.WorkBoardProjectCore.normalizeWeekHours(command.values);
         result = await persistMetaFields({ weekHours: values });
         if (result?.ok) { setWeekHours(values); render(); }
+        break;
+      }
+      case 'groups.save': {
+        if (!paletteScheduleOwnerV372(command)) return { ok: false, error: 'owner-mismatch' };
+        if (command.revision !== normalizeRevision(state.metaRevisions.peopleGroups)) return { ok: false, error: 'revision-or-relation-mismatch' };
+        const values = window.WorkBoardProjectCore.normalizePeopleGroups(command.values);
+        // 担当者の名前や、全員を指す名前と混ざらないようにする。
+        const reserved = new Set([...getAssigneeOptions(), ...state.tasks.map(task => task.assignee).filter(Boolean), 'システム', '全員', '共通'].map(normalizeUser));
+        const before = new Map(state.peopleGroups.map(item => [item.id, item.name]));
+        if (values.some(item => before.get(item.id) !== item.name && reserved.has(normalizeUser(item.name)))) return { ok: false, error: 'name-taken' };
+        result = await persistMetaFields({ peopleGroups: values });
+        if (result?.ok) { setPeopleGroups(values); render(); }
         break;
       }
       case 'management.write': {
@@ -10014,7 +10087,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         // semantic fingerprints. Never silently delete one member here.
         if (isRecurringDeleteCandidate('schedule',existing))
           return {ok:false,error:'series-requires-classic'};
-        if (!confirm('「'+existing.title+'」を削除しますか？'))
+        if (!confirm('「'+existing.title+'」を削除しますか？\n'+window.WorkBoardTrash.advice()))
           return {ok:false,error:'cancelled'};
         result = await deleteSchedule(id,revision);
         break;
@@ -10105,6 +10178,9 @@ window.WorkBoardPaletteBridge = Object.freeze({
 });
 
 window.dispatchEvent(new Event('workboard:canonical-bridge-ready'));
+
+// 起動の通信と重ならないよう、少し待ってから、期限を過ぎたごみ箱を片付ける。
+setTimeout(() => void window.WorkBoardTrash.sweep(), 15000);
 
 // v31: すべての定義が完了してから初期化する
 init();

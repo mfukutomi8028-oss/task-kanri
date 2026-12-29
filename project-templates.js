@@ -99,8 +99,10 @@
     } catch (error) { console.warn('ひな形を保存できませんでした', error); return { ok: false, error: 'write-failed' }; }
   }
   async function remove(id) {
-    try { await write(id, null, null); return { ok: true }; }
-    catch (error) { console.warn('ひな形を消せませんでした', error); return { ok: false, error: 'write-failed' }; }
+    return root.WorkBoardAudit.around('delete.template', id, async () => {
+      try { await write(id, null, null); return { ok: true }; }
+      catch (error) { console.warn('ひな形を消せませんでした', error); return { ok: false, error: 'write-failed' }; }
+    }, { refused: { ok: false, error: 'audit-failed' } });
   }
 
   root.WorkBoardProjectTemplates = Object.freeze({ LIMITS, capture, place, list, load, save, remove });

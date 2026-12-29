@@ -82,7 +82,7 @@
         return { ok: true, id: key };
       } catch (error) { console.warn('条件を保存できませんでした', error); return { ok: false, error: 'network' }; }
     }
-    const canManage = item => !item.shared || !session?.account || (session.role !== 'viewer' && item.by === session.uid) || session.role === 'admin';
+    const canManage = item => !item.shared || !session?.account || (session.canEdit !== false && item.by === session.uid) || session.role === 'admin';
     return { list, write, canManage, isReady: part => ready[part], find: id => [...list('mine'), ...list('shared')].find(item => item.id === id) || null };
   }
 

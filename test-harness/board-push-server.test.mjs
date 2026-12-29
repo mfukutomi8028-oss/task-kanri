@@ -20,8 +20,8 @@ async function phone(name){
   }};
 }
 async function fixture(now='2026-12-28T10:00:00+09:00'){
-  const state={now:Date.parse(now),status:201},users={admin:'uidAdmin',viewer:'uidViewer',other:'uidOther',anon:'uidAnon'},pushes=[];
-  const data={roomsV2:{alpha:{access:{members:{uidAdmin:{role:'admin',name:'合成管理'},uidViewer:{role:'viewer',name:'合成閲覧'},uidEdit:{role:'editor',name:'合成編集'},uidAnon:{role:'editor',name:'匿名'}}},
+  const state={now:Date.parse(now),status:201},users={admin:'uidAdmin',viewer:'uidViewer',helper:'uidHelper',other:'uidOther',anon:'uidAnon'},pushes=[];
+  const data={roomsV2:{alpha:{access:{members:{uidAdmin:{role:'admin',name:'合成管理'},uidViewer:{role:'viewer',name:'合成閲覧'},uidEdit:{role:'editor',name:'合成編集'},uidHelper:{role:'contributor',name:'合成登録'},uidAnon:{role:'editor',name:'匿名'}}},
     personal:{uidEdit:{inbox:{}},uidViewer:{inbox:{}}},shared:{meta:{roomName:'システム課'},schedules:{s1:{title:'合成の予定',startAt:'2026-12-28T11:00',assignee:''},s2:{title:'編集だけ',startAt:'2026-12-28T11:00',assignee:'合成編集'}}}},
     beta:{access:{members:{uidOther:{role:'admin',name:'別の人'}}}}}};
   const at=path=>path.split('/').reduce((node,key)=>node?.[key],data),store=createFakePushStore({clock:()=>state.now});
@@ -64,6 +64,10 @@ test('受信箱に本人が書いた新しいものだけを送り、他人の�
   for(const [token,change,http] of [['viewer',{},403],['other',{},403],['anon',{},403],['wrong',{},403],['admin',{uid:'a/b'},400],['admin',{board:'../x'},400]])
     assert.equal((await f.call(token,'event',{uid:'uidEdit',eventId:'old',...change})).http,http);
   assert.equal(f.pushes.length,0);
+  // 登録のみの人は、自分が書いたお知らせを送れるが、予定は預けられない。
+  await f.join('edit',f.phones.edit);f.inbox('uidEdit','helped',{from:'uidHelper',type:'mention'});
+  assert.equal((await f.call('helper','event',{uid:'uidEdit',eventId:'helped'})).status,'ok');assert.equal(f.pushes.length,1);
+  assert.equal((await f.call('helper','schedules',{items:[]})).http,403);
 });
 
 test('予定は、送る直前の内容で相手を決める。消えた・動いた予定は送らない',async()=>{

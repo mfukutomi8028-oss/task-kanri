@@ -39,9 +39,9 @@ export function followTask(item, tasks) {
   return next === item.status ? '' : next;
 }
 
-export function createIntakeStore({ api, account, roomId, sharedPath, role, tasks, currentUser, isOnline, onChange }) {
+export function createIntakeStore({ audited = (action, target, operation) => operation(), api, account, roomId, sharedPath, role, tasks, currentUser, isOnline, onChange }) {
   const { db, ref, onValue, update, serverTimestamp, query, orderByChild, limitToLast } = api;
-  const canEdit = role !== 'viewer', isAdmin = role === 'admin';
+  const canEdit = role !== 'viewer' && role !== 'contributor', isAdmin = role === 'admin';
   // local: 端末内だけの利用 / loading / ready / unavailable: まだ許可が反映されていない、または読めない
   let state = account ? 'loading' : 'local', items = [], token = '', form = null, stopForm = null, timer = 0;
 
@@ -104,7 +104,7 @@ export function createIntakeStore({ api, account, roomId, sharedPath, role, task
       return write(mark(item, command.status, command.taskId ? { taskId: command.taskId } : command.status === 'new' ? { taskId: null } : {}));
     }
     // 削除すると、送った人の画面には最後の状況だけが残る。返信も消す。
-    if (command.type === 'intake.delete') return write({ [`roomsV2/${roomId}/intake/${command.id}`]: null, ...(item ? { [`intakeStatus/${roomId}/${item.id}`]: publicStatus(item.status) } : {}) });
+    if (command.type === 'intake.delete') return audited('delete.intake', command.id, () => write({ [`roomsV2/${roomId}/intake/${command.id}`]: null, ...(item ? { [`intakeStatus/${roomId}/${item.id}`]: publicStatus(item.status) } : {}) }), { refused: { ok: false, error: 'audit-failed' } });
     if (!isAdmin) return { ok: false, error: 'permission-denied' };
     const title = String(command.title ?? form?.title ?? '').trim(), description = String(command.description ?? form?.description ?? '').trim();
     const kinds = parseKinds(command.kinds ?? form?.kinds), askDept = Boolean(command.askDept ?? form?.askDept), askDue = Boolean(command.askDue ?? form?.askDue);
