@@ -4,7 +4,7 @@
   'use strict';
   if (root.WorkBoardOriginBulkEdit) return;
 
-  const LIMIT = 200, SHIFT_LIMIT = 365, NOTICE_TIME = 12000, DONE = '完了';
+  const LIMIT = 200, NO_PROJECT = '-', SHIFT_LIMIT = 365, NOTICE_TIME = 12000, DONE = '完了';
   const REASONS = Object.freeze(['対応済み', '対応しない', '重複', '再現しない', 'その他']);
   const FIELDS = Object.freeze({ status: '状態', assignee: '担当', priority: '優先度', category: '分類' });
 
@@ -35,14 +35,25 @@
     const [year, month, day] = value.split('-').map(Number), date = new Date(year, month - 1, day + days);
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
+  const idOf = value => value === NO_PROJECT ? '' : value;
+  const nameOf = (projects, id) => projects.find(project => project.id === id)?.name || 'なし';
   const dueText = task => [task.dueDate, task.dueTime].filter(Boolean).join(' ') || 'なし';
 
   // 1件ずつの変更内容を決める。画面の一覧と保存で、同じ結果を使う。
-  function planFor(task, choice, startDate = '') {
+  // プロジェクトを移すと元のマイルストーンは使えないため、選んでいなければ外す。
+  function planFor(task, choice, startDate = '', projects = []) {
     const patch = {}, lines = [];
     for (const [key, label] of Object.entries(FIELDS)) if (choice[key] && choice[key] !== task[key]) {
       patch[key] = choice[key];
       lines.push(`${label}：${task[key] || 'なし'} → ${choice[key]}`);
+    }
+    const from = task.projectId || '', to = choice.projectId ? idOf(choice.projectId) : from;
+    if (to !== from) { patch.projectId = to; lines.push(`プロジェクト：${nameOf(projects, from)} → ${nameOf(projects, to)}`); }
+    const step = choice.milestoneId ? idOf(choice.milestoneId) : to !== from ? '' : task.milestoneId || '';
+    if (step !== (task.milestoneId || '')) {
+      const milestone = (project, id) => projects.find(item => item.id === project)?.milestones?.[id]?.name || 'なし';
+      patch.milestoneId = step;
+      lines.push(`マイルストーン：${milestone(from, task.milestoneId)} → ${milestone(to, step)}`);
     }
     let dueDate = task.dueDate || '', error = '';
     if (choice.dueMode === 'set' && choice.dueDate) dueDate = choice.dueDate;
@@ -79,19 +90,32 @@
       const snapshot = getSnapshot();
       const select = (name, label, values) => `<label class="form-field">${label}<select name="${name}"><option value="">変えない</option>${values.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></label>`;
       return `${select('status', '状態', root.WorkBoardProjectCore.sharedStatuses(snapshot, review.items.map(item => taskById(item.id))).filter(value => value !== DONE))}${select('assignee', '担当', snapshot.assignees)}${select('priority', '優先度', ['緊急', '高', '中', '低'])}${select('category', '分類', snapshot.categories)}
+${planMarkup()}
 <label class="form-field">期限<select name="dueMode"><option value="">変えない</option><option value="set">この日にする</option><option value="shift">日数でずらす</option><option value="clear">期限をなくす</option></select></label>
 <label class="form-field" data-due="set" hidden>新しい期限日${dateControl('dueDate', '')}</label>
 <label class="form-field" data-due="shift" hidden>ずらす日数（前にずらすときは −）<span class="bulk-shift"><input type="number" name="days" step="1" min="-${SHIFT_LIMIT}" max="${SHIFT_LIMIT}" value="1"/>日</span></label>`;
     }
+    // マイルストーンは、移す先（選んでいなければ、全部に共通するいまの所属）のものを選べる。
+    const allProjects = () => getSnapshot().projects || [];
+    function planMarkup(chosen = '') {
+      const list = allProjects().filter(project => !project.archived);
+      if (!list.length) return '';
+      const owners = new Set(review.items.map(item => taskById(item.id)?.projectId || '')), target = allProjects().find(project => project.id === (chosen || (owners.size === 1 ? [...owners][0] : '')));
+      const options = items => items.map(item => `<option value="${esc(item.id)}" ${item.id === chosen ? 'selected' : ''}>${esc(item.name)}</option>`).join('');
+      return `<label class="form-field" data-plan>プロジェクト<select name="projectId"><option value="">変えない</option>${options(list)}<option value="${NO_PROJECT}" ${chosen === NO_PROJECT ? 'selected' : ''}>プロジェクトから外す</option></select></label>
+<label class="form-field" data-plan ${target ? '' : 'hidden'}>マイルストーン<select name="milestoneId"><option value="">変えない</option>${target ? options(root.WorkBoardProjectCore.milestoneList(target).filter(item => !item.done)) : ''}<option value="${NO_PROJECT}">マイルストーンから外す</option></select></label>`;
+    }
     function choice() {
       if (review.action !== 'edit') return review.preset;
       const form = part('#originBulkFields'), value = name => form.elements[name].value, days = Number(value('days'));
-      return { status: value('status'), assignee: value('assignee'), priority: value('priority'), category: value('category'), dueMode: value('dueMode'), dueDate: value('dueDate'),
+      return { status: value('status'), assignee: value('assignee'), priority: value('priority'), category: value('category'), projectId: form.elements.projectId?.value || '', milestoneId: form.elements.milestoneId?.value || '', dueMode: value('dueMode'), dueDate: value('dueDate'),
         days: Number.isInteger(days) && Math.abs(days) <= SHIFT_LIMIT ? days : 0 };
     }
     function operationText(chosen) {
       if (review.action === 'complete') return 'タスクを完了にする';
       const names = Object.entries(FIELDS).filter(([key]) => chosen[key]).map(([key, label]) => `${label}を「${chosen[key]}」へ変更`);
+      if (chosen.projectId) names.push(chosen.projectId === NO_PROJECT ? 'プロジェクトから外す' : `プロジェクトを「${nameOf(allProjects(), chosen.projectId)}」へ変更`);
+      if (chosen.milestoneId) names.push(chosen.milestoneId === NO_PROJECT ? 'マイルストーンから外す' : 'マイルストーンを変更');
       if (chosen.dueMode === 'set' && chosen.dueDate) names.push(`期限を${chosen.dueDate}に変更`);
       if (chosen.dueMode === 'shift' && chosen.days) names.push(`期限を${Math.abs(chosen.days)}日${chosen.days > 0 ? '後' : '前'}へずらす`);
       if (chosen.dueMode === 'clear') names.push('期限をなくす');
@@ -100,7 +124,7 @@
     function drawPreview() {
       const chosen = choice(), complete = review.action === 'complete';
       for (const box of dialog.querySelectorAll('[data-due]')) box.hidden = box.dataset.due !== chosen.dueMode;
-      review.plans = review.items.map(item => ({ ...item, ...(complete ? { patch: {}, lines: [], error: '' } : planFor(taskById(item.id), chosen, getStart(item.id))) }));
+      review.plans = review.items.map(item => ({ ...item, ...(complete ? { patch: {}, lines: [], error: '' } : planFor(taskById(item.id), chosen, getStart(item.id), allProjects())) }));
       const changed = review.plans.filter(plan => plan.lines.length), errors = review.plans.filter(plan => plan.error);
       part('#originBulkReviewCount').textContent = `${review.items.length}件${complete || changed.length === review.items.length || !changed.length ? '' : `（変わるのは${changed.length}件）`}`;
       part('#originBulkReviewTarget').textContent = operationText(chosen);
@@ -164,7 +188,15 @@
     }
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
     dialog.addEventListener('submit', event => event.preventDefault());
-    for (const type of ['input', 'change']) dialog.addEventListener(type, event => { event.stopPropagation(); if (review) drawPreview(); });
+    for (const type of ['input', 'change']) dialog.addEventListener(type, event => { event.stopPropagation();
+      if (!review) return;
+      if (type === 'change' && event.target.name === 'projectId') {
+        const chosen = event.target.value, labels = [...dialog.querySelectorAll('[data-plan]')];
+        labels[1].remove(); labels[0].outerHTML = planMarkup(chosen);
+        part('[name="projectId"]').focus({ preventScroll: true });
+      }
+      drawPreview();
+    });
     dialog.addEventListener('click', event => {
       event.stopPropagation();
       if (event.target === dialog || event.target.closest('#originBulkReviewCancel')) close();

@@ -64,7 +64,7 @@ export function openOriginTaskPicker({mount,title,tasks,roomId,currentUser,selec
     const select=options=>{const node=el('select');fill(node,options);node.addEventListener('change',()=>render());return node;};
     function fill(node,options){const previous=node.value;node.replaceChildren(...options.map(([value,label])=>new Option(label,value)));node.value=options.some(([value])=>value===previous)?previous:options[0][0];}
     const people=[...new Set(rows.map(row=>row.assignee).filter(Boolean))].filter(name=>name!==currentUser).sort((a,b)=>a.localeCompare(b,'ja'));
-    const owner=select([['all','全員'],['self','自分'],['others','自分以外'],['unassigned','担当者なし'],...people.map(name=>['person:'+name,name])]);
+    const owner=select([['all','全員'],['self','自分'],['others','自分以外'],['unassigned','担当未設定'],...people.map(name=>['person:'+name,name])]);
     const status=select([['all','全状態']]);
     const period=select([['all','すべての期間'],['today','今日'],['week','今週'],['month','今月'],['custom','期間指定']]);
     const order=select([['updated-desc','更新が新しい順'],['updated-asc','更新が古い順'],['date-asc','期限が近い順'],['date-desc','期限が遠い順'],['priority','優先度が高い順'],['title','件名順']]);

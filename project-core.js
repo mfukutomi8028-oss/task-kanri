@@ -321,7 +321,7 @@
     const milestones = milestoneList(project);
     const labelOf = key => {
       if (group === 'none') return '';
-      if (group === 'assignee') return key || '担当者なし';
+      if (group === 'assignee') return key || '担当未設定';
       if (group === 'status') return key || '状態なし';
       if (group === 'project') return projects.find(item => item.id === key)?.name || 'プロジェクトなし';
       return milestones.find(item => item.id === key)?.name || 'マイルストーンなし';
@@ -368,9 +368,9 @@
     }
     return { startDate: range.guessed ? '' : addDays(range.start, days), dueDate: addDays(range.end, days) };
   }
-  // ガントチャートの注意。late＝期限切れ、start＝始める日を過ぎても未着手、wait＝前提が終わらず始められない。
+  // ガントチャートの注意。late＝期限超過、start＝始める日を過ぎても未着手、wait＝前提が終わらず始められない。
   // 始める日が休みのときは、次に来る仕事の日を過ぎてから未着手とみなす。
-  const MARKS = Object.freeze({ late: '期限切れ', start: '開始遅れ', wait: '前提が未完了' });
+  const MARKS = Object.freeze({ late: '期限超過', start: '開始遅れ', wait: '前提が未完了' });
   function ganttMarks(task, { today, firstStatus = FIRST_STATUS, before = [], isRest = () => false }) {
     if (task.completed) return [];
     const marks = [], range = barRange(task), waiting = before.filter(item => !item.completed);

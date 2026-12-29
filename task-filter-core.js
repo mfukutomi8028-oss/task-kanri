@@ -24,7 +24,7 @@
   // key: 条件の名前、code: 画面のURLで使う短い名前、of: タスクから比べる値を取り出す方法
   const LISTS = Object.freeze([
     { key: 'status', code: 'st', label: '状態', of: task => task.status },
-    { key: 'assignee', code: 'as', label: '担当', of: task => task.assignee === '自分' ? ME : task.assignee, empty: '担当なし' },
+    { key: 'assignee', code: 'as', label: '担当', of: task => task.assignee === '自分' ? ME : task.assignee, empty: '担当未設定' },
     { key: 'category', code: 'ca', label: '分類', of: task => task.category, empty: '分類なし' },
     { key: 'priority', code: 'pr', label: '優先度', of: task => task.priority },
     { key: 'project', code: 'pj', label: 'プロジェクト', of: task => task.projectId, empty: 'プロジェクトなし' },

@@ -8115,7 +8115,7 @@ function setPeopleGroups(values) {
   state.peopleGroups = window.WorkBoardProjectCore.normalizePeopleGroups(values);
   localStorage.setItem(peopleGroupsKey(), JSON.stringify(state.peopleGroups));
 }
-// 分類の名前を変える・消すとき、色とひな形も同じ保存で合わせる。無いときは書き込みの対象に含めない。
+// 分類の名前を変える・消すとき、色とテンプレートも同じ保存で合わせる。無いときは書き込みの対象に含めない。
 function categoryStyleFields(name, next = '') {
   if (!state.categoryStyles.some(item => item.name === name)) return {};
   const others = state.categoryStyles.filter(item => item.name !== next || next === name);
@@ -8199,7 +8199,7 @@ async function addCategoryFromForm(rawName = elements.newCategoryName.value) {
   render();
   return result;
 }
-// ひな形が使う分類のうち、まだ無いものだけをまとめて足す。
+// テンプレートが使う分類のうち、まだ無いものだけをまとめて足す。
 async function addCategories(names) {
   const missing = uniqueCategories(names).filter(name => !state.categories.some(item => normalizeText(item) === normalizeText(name)));
   if (!missing.length) return { ok: true };

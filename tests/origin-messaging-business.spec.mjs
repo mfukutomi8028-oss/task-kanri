@@ -105,7 +105,7 @@ test('Origin creates a canonical task and shares its reference from the detail',
   await expect(schedule.locator('[name=title]')).toHaveValue('Synthetic task from a message');
   await expect(schedule.locator('[name=memo]')).toHaveValue(/Review summary/);
   await page.evaluate(()=>window.__businessTest.setConnected(false));
-  await root.locator('#sheet').getByRole('button',{name:'キャンセル',exact:true}).click();
+  await root.locator('#sheet').getByRole('button',{name:'やめる',exact:true}).click();
   await expect(dialog).toBeVisible();
   await expect(msg).toHaveCount(0);
   await page.evaluate(()=>window.__businessTest.setConnected(true));

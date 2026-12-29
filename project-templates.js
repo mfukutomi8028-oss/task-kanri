@@ -1,6 +1,6 @@
-// プロジェクトの複製と、ボードで共有する自作のひな形。
+// プロジェクトの複製と、ボードで共有する自作のテンプレート。
 // 元のプロジェクトから「写し」を作り、新しい開始日に合わせて並べ直す。保存は workspace-projects.js の project.start が1回で行う。
-// ひな形は、一覧に出す情報（projectTemplates/index）と中身（projectTemplates/body）を分け、中身は選んだときだけ読む。
+// テンプレートは、一覧に出す情報（projectTemplates/index）と中身（projectTemplates/body）を分け、中身は選んだときだけ読む。
 // 共有データ全体を読み書きする処理（削除など）を重くしないよう、shared の外に置く。
 (function installProjectTemplates(root) {
   'use strict';
@@ -11,7 +11,7 @@
   const COPIED = ['title', 'description', 'descriptionFormat', 'priority', 'category', 'requester', 'dueTime'];
 
   // tasks には、開始日 startDate を足したタスクを渡す。needs(id) は前提タスクの一覧。
-  // 担当は写しに含めるが、ひな形として残すときは含めない。コメント、実績、履歴、繰り返しの設定、完了の記録は写さない。
+  // 担当は写しに含めるが、テンプレートとして残すときは含めない。コメント、実績、履歴、繰り返しの設定、完了の記録は写さない。
   // 日付の早い順に、親のすぐ下へ子を並べる。
   function inOrder(tasks, tree) {
     const at = task => task.startDate || task.dueDate || '9999', sort = list => [...list].sort((a, b) => at(a).localeCompare(at(b)) || (a.createdAt || 0) - (b.createdAt || 0));
@@ -50,7 +50,7 @@
     return { values: { ...copy.project, name, milestones }, tasks, categories: [...new Set(tasks.map(task => task.category).filter(Boolean))] };
   }
 
-  // ---- ひな形の保存 ----------------------------------------------------------
+  // ---- テンプレートの保存 ----------------------------------------------------------
   let session = null, local = { index: {}, body: {} };
   const board = () => session?.roomId || new URLSearchParams(root.location.search).get('room') || root.localStorage.getItem('systemTaskRoomId') || 'default';
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => {
@@ -84,7 +84,7 @@
     const value = JSON.parse(body);
     return Array.isArray(value?.tasks) && value.project ? value : null;
   }
-  // 同じ名前のひな形は、中身を入れ替える。
+  // 同じ名前のテンプレートは、中身を入れ替える。
   async function save(copy, { name, by }) {
     const words = String(name || '').trim(), body = JSON.stringify(copy);
     if (!words || words.length > core.LIMITS.name) return { ok: false, error: 'invalid-input' };
@@ -96,12 +96,12 @@
       const id = same?.id || root.crypto.randomUUID();
       await write(id, { name: words, count: copy.tasks.length, color: copy.project.color, by, savedAt: Date.now() }, body);
       return { ok: true, id, replaced: Boolean(same) };
-    } catch (error) { console.warn('ひな形を保存できませんでした', error); return { ok: false, error: 'write-failed' }; }
+    } catch (error) { console.warn('テンプレートを保存できませんでした', error); return { ok: false, error: 'write-failed' }; }
   }
   async function remove(id) {
     return root.WorkBoardAudit.around('delete.template', id, async () => {
       try { await write(id, null, null); return { ok: true }; }
-      catch (error) { console.warn('ひな形を消せませんでした', error); return { ok: false, error: 'write-failed' }; }
+      catch (error) { console.warn('テンプレートを消せませんでした', error); return { ok: false, error: 'write-failed' }; }
     }, { refused: { ok: false, error: 'audit-failed' } });
   }
 

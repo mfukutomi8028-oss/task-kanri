@@ -181,7 +181,7 @@ test('管理者が別の組織のボードを作ると、元のメンバーは�
   await context.close();
 });
 
-test('番号は重ならずに付き、ひな形とガントの変更が共同データへ保存される', async ({ page, browser }) => {
+test('番号は重ならずに付き、テンプレートとガントの変更が共同データへ保存される', async ({ page, browser }) => {
   await openBoard(page, '管理');
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } }), second = await context.newPage();
   await openBoard(second, '編集');

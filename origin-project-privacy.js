@@ -47,7 +47,7 @@
     }
     function peopleMarkup() {
       loadPeople();
-      if (!people) return '<p class="project-note" role="status">利用者を確かめています…</p>';
+      if (!people) return '<p class="project-note" role="status">メンバーを確かめています…</p>';
       return `<fieldset class="privacy-people"><legend>見られる人</legend>${people.map(item => `<label><input type="checkbox" data-privacy-person="${esc(item.uid)}"${item.fixed || chosen.has(item.uid) ? ' checked' : ''}${item.fixed ? ' disabled' : ''}>${esc(item.name)}${item.role === 'admin' ? '<small>管理者</small>' : ''}</label>`).join('')}</fieldset>
 <p class="project-note">管理者は、いつも見られます。ここで選ばない人には、プロジェクトの名前も、中のタスクや文書も見えません。</p>`;
     }

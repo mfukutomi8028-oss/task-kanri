@@ -55,7 +55,7 @@ test('origin fully suppresses the former Modern view only when ready', () => {
 
 test('origin shows the release manifest version instead of a separately maintained constant', () => {
   assert.match(source,/window\.WORK_BOARD_RELEASE_VERSION \|\| window\.WORK_BOARD_RELEASE\?\.version/);
-  assert.match(source,/label\.textContent='WORKSPACE · Ver\.'\+release/);
+  assert.match(source,/label\.textContent='Ver\.'\+release/);
   assert.match(source,/host\.dataset\.releaseVersion=release/);
 });
 

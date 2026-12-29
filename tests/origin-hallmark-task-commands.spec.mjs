@@ -55,8 +55,8 @@ for(const width of [320,390]){
   expect.soft(card.y+card.height,'the first work item title is fully above the bottom navigation').toBeLessThanOrEqual(bottomNav.y);
   const lanes=await root.getByRole('navigation',{name:'ボードの状態列へ移動'}).getByRole('button').evaluateAll(
    buttons=>buttons.map(button=>{const r=button.getBoundingClientRect();return {y:r.y,height:r.height};}));
-  expect.soft(new Set(lanes.map(lane=>lane.y)).size,'the four default status shortcuts fit one row').toBe(1);
-  expect(lanes).toHaveLength(4);
+  expect.soft(new Set(lanes.map(lane=>lane.y)).size,'the default status shortcuts and the done lane fit one row').toBe(1);
+  expect(lanes).toHaveLength(5);
   for(const lane of lanes)expect(lane.height).toBeGreaterThanOrEqual(44);
   for(const rect of [b,f,q,j])expect(rect.height).toBeGreaterThanOrEqual(44);
   expect(f.x).toBeGreaterThanOrEqual(b.x+b.width);
