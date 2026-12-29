@@ -20,7 +20,7 @@ import { getJapaneseHolidayName } from './japanese-holidays.js';
 import { createProjectStore } from './workspace-projects.js';
 import { createIntakeStore } from './workspace-intake.js';
 import { createBoardPersonalStickyStore } from './personal-sticky-store-v659.js';
-import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature } from './todo-sync-v136.js';
+import { TODO_MAX_LENGTH, TODO_MEMO_MAX_LENGTH, canonicalTodoRecord, isCanonicalTodoId, normalizeTodo, reduceTodoSync, sortTodos, todoSegment, canPromoteTodo, todoDataSignature, withTodoDays } from './todo-sync-v136.js';
 
 const session = await window.WorkBoardSession.ready;
 const { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction } = session.sdk?.database || {};
@@ -1127,6 +1127,7 @@ async function createTodo(input, memoInput = '', options = {}) {
   const setCompleted = Object.prototype.hasOwnProperty.call(options, 'completed');
   if (setCompleted && typeof options.completed !== 'boolean')
     return { ok: false, error: 'invalid-input', field: 'completed', reason: 'invalid-value' };
+  if (!withTodoDays({}, options)) return { ok: false, error: 'invalid-input', field: 'dueDate', reason: 'invalid-value' };
   const completed = options.completed === true;
   const owner = normalizeUser(getCurrentUser()); const id = newTodoId(); const now = Date.now();
   if (!isCanonicalTodoId(id)) return { ok: false, error: 'invalid-todo-id', affectedPaths: [] };
@@ -1134,13 +1135,13 @@ async function createTodo(input, memoInput = '', options = {}) {
     let record;
     if (state.connectionMode === 'local-only') {
       const orders = sortTodos(state.todoRaw, owner).map(todo => todo.order);
-      record = { id, text, memo, completed, completedAt: completed ? now : 0, order: (orders.length ? Math.min(...orders) - 1024 : 0), owner, createdAt: now, updatedAt: now, revision: 1 };
+      record = withTodoDays({ id, text, memo, completed, completedAt: completed ? now : 0, order: (orders.length ? Math.min(...orders) - 1024 : 0), owner, createdAt: now, updatedAt: now, revision: 1 }, options);
     } else {
       const tx = await runTransaction(state.todosRef, current => {
         const records = current && typeof current === 'object' ? current : {};
         if (records[id]) return;
         const orders = sortTodos(records, owner).map(todo => todo.order);
-        record = { id, text, memo, completed, completedAt: completed ? now : 0, order: (orders.length ? Math.min(...orders) - 1024 : 0), owner, createdAt: now, updatedAt: now, revision: 1 };
+        record = withTodoDays({ id, text, memo, completed, completedAt: completed ? now : 0, order: (orders.length ? Math.min(...orders) - 1024 : 0), owner, createdAt: now, updatedAt: now, revision: 1 }, options);
         return { ...records, [id]: record };
       });
       if (!tx.committed) throw new Error('transaction-aborted-or-invariant-failure');
@@ -1164,6 +1165,7 @@ async function updateTodoDetails(id, textInput, memoInput, options = {}) {
   const setCompleted = Object.prototype.hasOwnProperty.call(options, 'completed');
   if (setCompleted && typeof options.completed !== 'boolean')
     return { ok: false, error: 'invalid-input', field: 'completed', reason: 'invalid-value' };
+  if (!withTodoDays({}, options)) return { ok: false, error: 'invalid-input', field: 'dueDate', reason: 'invalid-value' };
   // Origin passes the revision/owner captured when editing began; other views
   // can continue using this function without optional arguments.
   if ((options.ownerRoom !== undefined && String(options.ownerRoom) !== ROOM_ID)
@@ -1181,7 +1183,7 @@ async function updateTodoDetails(id, textInput, memoInput, options = {}) {
   const result = await commitTodoRecord('todo-update', id, expectedRevision, current => {
     if (!current || current.owner !== todo.owner) throw new Error('revision-or-relation-mismatch');
     const now = Date.now();
-    const next = { ...current, text, memo, updatedAt: now };
+    const next = withTodoDays({ ...current, text, memo, updatedAt: now }, options);
     if (setCompleted && options.completed !== Boolean(current.completed)) {
       next.completed = options.completed;
       next.completedAt = options.completed ? now : 0;
@@ -1244,17 +1246,18 @@ async function restoreTodo(id, options = {}) {
   return result;
 }
 
-async function reorderTodo(id, direction, segment) {
+// targetId は、画面で隣に見えているToDo。間に隠れているものがあるときに渡す。
+async function reorderTodo(id, direction, segment, targetId = '') {
   const owner = normalizeUser(getCurrentUser());
   const sorted = todoSegment(state.todoRaw, owner, segment, todayISO());
-  const index = sorted.findIndex(item => item.id === id); const target = sorted[index + direction]; const todo = sorted[index];
+  const index = sorted.findIndex(item => item.id === id); const todo = sorted[index], target = targetId ? sorted.find(item => item.id === targetId) : sorted[index + direction];
   if (!todo || !target) return;
   const result = await executeWrite('todo-reorder', id, async () => {
     const updateBoth = records => {
       const a = records?.[todo.id], b = records?.[target.id];
       const currentSegment = todoSegment(records, owner, segment, todayISO());
       const currentIndex = currentSegment.findIndex(item => item.id === todo.id);
-      if (!a || !b || a.id !== todo.id || b.id !== target.id || a.owner !== owner || b.owner !== owner || currentSegment[currentIndex + direction]?.id !== target.id || normalizeRevision(a.revision) !== todo.revision || normalizeRevision(b.revision) !== target.revision) throw new Error('revision-or-relation-mismatch');
+      if (!a || !b || a.id !== todo.id || b.id !== target.id || a.owner !== owner || b.owner !== owner || (targetId ? !currentSegment.some(item => item.id === target.id) : currentSegment[currentIndex + direction]?.id !== target.id) || normalizeRevision(a.revision) !== todo.revision || normalizeRevision(b.revision) !== target.revision) throw new Error('revision-or-relation-mismatch');
       return { ...records, [todo.id]: { ...a, id: todo.id, order: b.order, revision: normalizeRevision(a.revision) + 1, updatedAt: Date.now() }, [target.id]: { ...b, id: target.id, order: a.order, revision: normalizeRevision(b.revision) + 1, updatedAt: Date.now() } };
     };
     let next;
@@ -9402,7 +9405,7 @@ function paletteNextSnapshot() {
     todos: todos.map(todo => ({
       id: todo.id, text: todo.text, memo: todo.memo || '',
       completed: Boolean(todo.completed), completedAt: todo.completedAt || 0,
-      order: todo.order, revision: todo.revision
+      order: todo.order, revision: todo.revision, dueDate: todo.dueDate || '', hiddenUntil: todo.hiddenUntil || ''
     })),
     schedules: state.schedules.map(item => ({
       id: item.id, title: item.title, startAt: item.startAt,
@@ -9941,7 +9944,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         break;
       case 'todo.move':
         result = await reorderTodo(id, command.direction === 'up' ? -1 : 1,
-          command.segment === 'completed' ? 'completed' : 'open');
+          command.segment === 'completed' ? 'completed' : 'open', command.targetId);
         break;
       case 'task.create':
       case 'task.update':

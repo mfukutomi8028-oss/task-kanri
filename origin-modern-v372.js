@@ -500,7 +500,9 @@ function icon(name,size=18){return `<svg width="${size}" height="${size}" viewBo
 function setIconPlaceholders(root){root.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon)})}
 const $=s=>mount.querySelector(s);const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const dayMillis=86400000;function dayStart(d){const a=new Date(d);a.setHours(0,0,0,0);return a}function addDay(d,n){const a=dayStart(d);a.setDate(a.getDate()+n);return a}function key(d){const a=dayStart(d);return `${a.getFullYear()}-${String(a.getMonth()+1).padStart(2,'0')}-${String(a.getDate()).padStart(2,'0')}`}
-function parseDay(s){const [y,m,d]=String(s||'').split('-').map(Number);return new Date(y||2026,(m||1)-1,d||1)}function shift(s,n){return key(addDay(parseDay(s),n))}const base=key(new Date());
+function parseDay(s){const [y,m,d]=String(s||'').split('-').map(Number);return new Date(y||2026,(m||1)-1,d||1)}function shift(s,n){return key(addDay(parseDay(s),n))}
+// 今日の日付。開いたまま日付が変わったときは rollOriginDay が進める。
+let base=key(new Date());
 const days=['日','月','火','水','木','金','土'];function dateLabel(k){if(!k)return '未設定';const d=parseDay(k);return `${d.getMonth()+1}月${d.getDate()}日（${days[d.getDay()]}）`}function rangeLabel(d){const a=monday(parseDay(d)),b=addDay(a,6);return `${a.getMonth()+1}月${a.getDate()}日 〜 ${b.getMonth()+1}月${b.getDate()}日`}
 function monday(d){const x=dayStart(d);x.setDate(x.getDate()-((x.getDay()+6)%7));return x}
 function originDisplayedWeekLabel(start){
@@ -530,7 +532,7 @@ function syncSnapshot(){
    completedAt:Number(t.completedAt||0),updatedBy:t.updatedBy||'',changeSummary:t.changeSummary||'',changeLabel:t.changeLabel||'',
    category:t.category,desc:t.description||'',descFormat:t.descriptionFormat||null,completedReason:t.completedReason||'',completedMemo:t.completedMemo||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),createdByMe:t.createdBy===user,watching:Boolean(window.WorkBoardTaskWatch?.isWatching(t.id)),
    pinned:t.pinned,favorite:Boolean(t.favorite),recurrence:t.recurrence||'none',recurrenceRule:t.recurrenceRule||{},hasSeries:t.hasSeries,knowledgeId:t.knowledgeId||'',requester:t.requester||'',tags:t.tags||[],checklist:t.checklist||[],history:t.history||[]}));
- data.todos=snapshot.todos.map(t=>({id:t.id,title:t.text,due:'',done:t.completed,
+ data.todos=snapshot.todos.map(t=>({id:t.id,title:t.text,due:t.dueDate,later:t.hiddenUntil,done:t.completed,
    memo:t.memo||'',revision:t.revision,completedAt:Number(t.completedAt||0),updatedAt:Number(t.updatedAt||0)}));
  data.events=snapshot.schedules.map(t=>({id:t.id,title:t.title,date:key(new Date(t.startAt)),endDate:window.WorkBoardCalendarLayout.period(t)?.last||key(new Date(t.startAt)),
    time:clock(t.startAt),end:clock(t.endAt),startAt:t.startAt,endAt:t.endAt,
@@ -1255,7 +1257,7 @@ function originTasksMatching(filter){
 function originTodayGroups(){return TODAY_GROUPS.map(item=>({...item,tasks:originTasksMatching(item.filter).sort(taskSort)})).filter(item=>item.tasks.length)}
 function originTodayItem(t,index,grouped){
  const reason=originTodayReason(t),named=!grouped||reason.tone!=='active';
- return `<div class="focus-item"><div class="focus-order">${String(index+1).padStart(2,'0')}</div><div class="focus-main"><button type="button" class="focus-name" data-action="open" data-kind="tasks" data-id="${esc(t.id)}" title="${esc(t.title)}"><span>${esc(t.title)}</span></button><div class="focus-meta">${named?`<span class="origin-today-reason" data-tone="${reason.tone}">${reason.label}</span>`:''}<span>${esc(t.status)}</span><span>${esc(t.assignee||'担当未設定')}</span><span>${esc(t.category||'分類なし')}</span>${t.due?`<span class="origin-today-due ${t.due<base?'urgent':''}">${esc(humanDue(t.due))}${t.dueTime?' '+esc(t.dueTime):''}</span>`:''} </div></div><div class="focus-actions"><button type="button" class="row-action" data-action="task-done" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする">完了</button></div></div>`;
+ return `<div class="focus-item"><div class="focus-order">${String(index+1).padStart(2,'0')}</div><div class="focus-main"><button type="button" class="focus-name" data-action="open" data-kind="tasks" data-id="${esc(t.id)}" title="${esc(t.title)}"><span>${esc(t.title)}</span></button><div class="focus-meta">${named?`<span class="origin-today-reason" data-tone="${reason.tone}">${reason.label}</span>`:''}<span>${esc(t.status)}</span><span>${esc(t.assignee||'担当未設定')}</span><span>${esc(t.category||'分類なし')}</span>${t.due?`<span class="origin-today-due ${t.due<base?'urgent':''}">${esc(humanDue(t.due))}${t.dueTime?' '+esc(t.dueTime):''}</span>`:''} </div></div><div class="focus-actions">${originDayFocus.toggle('tasks',t)}<button type="button" class="row-action" data-action="task-done" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする">完了</button></div></div>`;
 }
 function renderToday(){
  const d=parseDay(selectedDay), start=monday(d);const weekdays=[0,1,2,3,4,5,6].map(i=>{const x=addDay(start,i),k=key(x),evt=data.events.filter(e=>e.date<=k&&e.endDate>=k).length;
@@ -1268,13 +1270,13 @@ function renderToday(){
  const groupTabs=groups.length?`<div class="tab-pills origin-today-groups" role="group" aria-label="表示するタスク" data-origin-scroll-key="today-groups">${[{id:'',label:'優先'},...groups].map(item=>`<button type="button" data-action="today-group" data-value="${item.id}" aria-pressed="${(group?.id||'')===item.id}">${item.label}${item.tasks?` <small>${item.tasks.length}</small>`:''}</button>`).join('')}</div>`:'';
  const summaryCounts=Object.fromEntries([['active',{scope:'active'}],['late',{scope:'late'}],['waiting',{scope:'active',status:['確認待ち']}]].map(([id,filter])=>[id,originTasksMatching(filter).length]));
  const todayEvents=data.events.filter(e=>e.date<=selectedDay&&e.endDate>=selectedDay).sort((a,b)=>a.time.localeCompare(b.time));
- const pendingTodos=data.todos.filter(t=>!t.done);
+ const pendingTodos=originPendingTodos();
  const todos=pendingTodos.slice(0,4);
  const chosenToday=selectedDay===base;
- return `${head(`${dateLabel(selectedDay)}の仕事`,'予定と次の行動を、ひとつの視線で確認できます。',chosenToday?'':`<button class="secondary-button" data-action="pick-today">${icon('clock')} 今日に戻る</button>`)}
+ return `${head(`${dateLabel(selectedDay)}の仕事`,'予定と次の行動を、ひとつの視線で確認できます。',originDayFocus.summaryButton(selectedDay)+(chosenToday?'':`<button class="secondary-button" data-action="pick-today">${icon('clock')} 今日に戻る</button>`))}
  ${originBackup.banner()}<div class="strip"><span class="strip-title">${originDisplayedWeekLabel(start)}</span>${weekdays}</div>
  <div class="origin-today-shortcuts" role="group" aria-label="新しい業務を追加"><span>すぐ追加</span><button type="button" data-action="new" data-kind="tasks">${icon('plus',15)} タスク</button><button type="button" data-action="new" data-kind="todos">${icon('plus',15)} ToDo</button><button type="button" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',15)} この日の予定</button></div>
- <div class="day-grid">
+ ${chosenToday?originDayFocus.markup():''}<div class="day-grid">
  <section class="surface"><div class="surface-section"><div class="section-head"><h2>${icon('spark',18)} 先に進めたいこと <span class="count">${pool.length}</span></h2><button type="button" class="text-button" data-action="today-task-filter" data-value="all" aria-label="タスクをすべて見る"><span><span class="origin-wide-only">タスクを</span>すべて見る</span> ${icon('right',13)}</button></div>
  <div class="status-summary" role="group" aria-label="タスクの状態別一覧へ移動">
 <button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="active" aria-label="進行中 ${summaryCounts.active}件のタスクを表示"><i class="bullet" aria-hidden="true"></i>進行中 <strong>${summaryCounts.active}</strong>件</button>
@@ -1291,7 +1293,7 @@ function renderToday(){
  <button class="text-button" data-action="new" data-kind="events" data-date="${selectedDay}">${icon('plus',14)} 予定を追加</button></div></section>
  <section class="surface"><div class="surface-section"><div class="section-head"><h2>ToDo <span class="count">${pendingTodos.length}</span></h2><button class="text-button" data-route="todos">一覧へ ${icon('right',13)}</button></div>
  <form class="small-add origin-today-todo-add" data-form="quick-todo"><input name="title" placeholder="やることを入力してEnter" aria-label="ToDoの追加" required maxlength="${snapshot.todoTitleMaxLength}" autocomplete="off"/><button type="submit" aria-label="ToDoを登録">${icon('plus',16)}</button></form>${originListEntry.slot('todo')}
- ${todos.length?todos.map(t=>`<div class="mini-todo"><label class="origin-today-todo-hit"><input class="todo-check" type="checkbox" data-action="todo-check" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする"/></label><button type="button" class="todo-title" data-action="open" data-kind="todos" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button></div>`).join(''):empty('未完了のToDoはありません','上の欄から追加できます。')}
+ ${todos.length?todos.map(t=>`<div class="mini-todo"><label class="origin-today-todo-hit"><input class="todo-check" type="checkbox" data-action="todo-check" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了にする"/></label><button type="button" class="todo-title" data-action="open" data-kind="todos" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button>${originTodoDays.dueTag(t)}</div>`).join(''):empty('未完了のToDoはありません','上の欄から追加できます。')}
  ${pendingTodos.length>todos.length?`<button class="origin-today-more" data-route="todos">残り${pendingTodos.length-todos.length}件をToDo一覧で確認 ${icon('right',13)}</button>`:''}</div></section></div></div>`;
 }
 const TASK_SCOPES={active:'進行中',all:'すべて',mine:'自分の担当',late:'期限超過',done:'完了',starred:'お気に入り',watching:'見守り中',reserved:'予約',delegated:'依頼したタスク',review:'自分の確認待ち'};
@@ -1680,10 +1682,14 @@ function taskRow(t,{board=false,select=true,drag=false}={}){
 }
 // Pending and completed ToDos use bounded initial rendering, like tasks and notes.
 const TODO_RENDER_BATCH=24;
-let todoPendingLimit=TODO_RENDER_BATCH,todoCompletedLimit=TODO_RENDER_BATCH;
+let todoPendingLimit=TODO_RENDER_BATCH,todoCompletedLimit=TODO_RENDER_BATCH,todoLaterOpen=false;
+// 「あとで」に送ったものは、その日になるまで未完了の一覧と件数に入れない。
+function originLaterTodos(){return data.todos.filter(t=>window.WorkBoardDayFocus.isLater(t,base)).sort((a,b)=>a.later.localeCompare(b.later))}
+function originPendingTodos(){return window.WorkBoardDayFocus.orderTodos(data.todos.filter(t=>!t.done&&!window.WorkBoardDayFocus.isLater(t,base)),base)}
+// 検索しているときは、「あとで」に送ったものからも探す。
 function originVisiblePendingTodos(){
  const matches=window.WorkBoardSearchText.matcher(todoQuery);
- return data.todos.filter(t=>!t.done&&matches(t.title,t.memo));
+ return [...originPendingTodos(),...(todoQuery.trim()?originLaterTodos():[])].filter(t=>matches(t.title,t.memo));
 }
 function originVisibleCompletedTodos(){
  const matches=window.WorkBoardSearchText.matcher(todoSearchHistory?todoQuery:'');
@@ -1705,12 +1711,12 @@ function originTodoEmpty(query,completedCount){
  return `<section class="origin-todo-empty" aria-label="ToDoの検索・登録案内"><span class="origin-todo-empty-icon" aria-hidden="true">${icon('todo',24)}</span><strong>${title}</strong><p>${esc(guidance)}</p><div class="origin-todo-empty-actions">${action}</div></section>`;
 }
 function renderTodos(){
- const done=originVisibleCompletedTodos(),pending=data.todos.filter(t=>!t.done);
- const totalDone=data.todos.length-pending.length;
+ const done=originVisibleCompletedTodos(),pending=originPendingTodos(),later=originLaterTodos();
+ const totalDone=data.todos.filter(t=>t.done).length;
  const q=todoQuery.trim();
  const shown=originVisiblePendingTodos();
  const mountedPending=shown.slice(0,todoPendingLimit),mountedDone=done.slice(0,todoCompletedLimit);
- const pct=data.todos.length?Math.round(totalDone/data.todos.length*100):0;
+ const pct=totalDone+pending.length?Math.round(totalDone/(totalDone+pending.length)*100):0;
  return `${head('ToDo','今すぐ取りかかることを、すばやく追加・確認できます。',`<span>未完了 ${pending.length}件</span>`)}
  <div class="origin-todo-summary" aria-label="ToDoの進捗">
    <div class="origin-todo-metrics"><span>未完了 <strong>${pending.length}</strong>件</span><span>完了 <strong>${totalDone}</strong>件</span><span>進捗 <strong>${pct}%</strong></span></div>
@@ -1723,11 +1729,18 @@ function renderTodos(){
   <div class="origin-todo-search-history-wrap" ${todoSearchOpen?'':'hidden'}><button type="button" class="origin-todo-search-history" data-action="todo-search-history" aria-pressed="${todoSearchHistory}" aria-controls="originCompletedTodos">${icon('check',14)} 完了履歴も検索</button>${q&&shown.length?'<button type="button" class="origin-todo-search-history" data-action="todo-clear-query">検索語を解除</button>':''}</div>
  ${q?'<div class="origin-todo-search-result" role="status">表示 '+shown.length+'件 ／ 未完了 '+pending.length+'件'+(todoSearchHistory?' ・ 完了履歴 '+done.length+'件':'')+'</div>':''}
  <div class="origin-todo-list">${shown.length?mountedPending.map(todoRow).join('')+originTodoMore('pending',mountedPending.length,shown.length):originTodoEmpty(q,done.length)}</div>
+ ${q?'':originTodoDays.laterList(later,todoLaterOpen,todoRow)}
    <div class="origin-todo-archive">
      <button type="button" class="origin-todo-archive-toggle" data-action="todo-completed-toggle" aria-expanded="${todoCompletedOpen}" aria-controls="originCompletedTodos"><span>${icon('check',16)} 完了したToDo <strong>${totalDone}件</strong></span><span>${todoCompletedOpen?'閉じる':'履歴を見る'} ${icon('chevron',15)}</span></button>
      <div id="originCompletedTodos" ${todoCompletedOpen?'':'hidden'}>${todoCompletedOpen?(done.length?mountedDone.map(todoRow).join('')+originTodoMore('completed',mountedDone.length,done.length):(todoSearchHistory&&q?'<p class="quiet-small">一致する完了ToDoはありません。</p>':'<p class="quiet-small">まだ完了履歴はありません。</p>')):''}</div>
    </div>
  </div></section>`;
+}
+// 並べ替えの相手になる、1つ上と1つ下のToDo。期限で上に出ているものと「あとで」のものは、順番を変えられない。
+function originTodoNeighbors(item){
+ const fixed=t=>!t.done&&(window.WorkBoardDayFocus.isLater(t,base)||Boolean(t.due&&t.due<=base));
+ const rows=data.todos.filter(t=>t.done===item.done&&!fixed(t)),index=rows.findIndex(t=>t.id===item.id);
+ return index<0?[]:[rows[index-1],rows[index+1]];
 }
 function todoRow(t){
  const memoText=String(t.memo||'').replace(/\s+/g,' ').trim();
@@ -1737,7 +1750,7 @@ function todoRow(t){
   const completedDateHtml=t.done?(completedStamp>0&&Number.isFinite(completedStamp)
     ?`<time class="origin-todo-completed-date" datetime="${new Date(completedStamp).toISOString()}">完了：${esc(new Date(completedStamp).toLocaleString('ja-JP',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time>`
     :'<span class="origin-todo-completed-date">完了日時未記録</span>'):'';
- return `<div class="todo-entry ${t.done?'is-complete':''}"><label class="origin-todo-check-hit"><input type="checkbox" class="todo-check" data-action="todo-check" data-id="${esc(t.id)}" ${t.done?'checked':''} aria-label="${esc(t.title)}を${t.done?'未完了へ戻す':'完了にする'}"/></label><div class="origin-todo-row-content"><button type="button" class="todo-text ${t.done?'done':''}" data-action="open" data-kind="todos" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button>${preview?`<p class="origin-todo-preview">${esc(preview)}</p>`:''}${completedDateHtml}</div><button type="button" class="origin-list-quick-edit" data-action="list-quick-edit" data-kind="todos" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を編集" title="ToDoを編集">${icon('edit',15)}</button><button type="button" class="todo-edit" data-action="open" data-kind="todos" data-id="${esc(t.id)}" aria-label="${esc(t.title)}の詳細を開く">${icon('right',15)}</button></div>`;
+ return `<div class="todo-entry ${t.done?'is-complete':''}"><label class="origin-todo-check-hit"><input type="checkbox" class="todo-check" data-action="todo-check" data-id="${esc(t.id)}" ${t.done?'checked':''} aria-label="${esc(t.title)}を${t.done?'未完了へ戻す':'完了にする'}"/></label><div class="origin-todo-row-content"><button type="button" class="todo-text ${t.done?'done':''}" data-action="open" data-kind="todos" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button>${originTodoDays.tag(t)}${preview?`<p class="origin-todo-preview">${esc(preview)}</p>`:''}${completedDateHtml}</div>${window.WorkBoardDayFocus.isLater(t,base)?'':originDayFocus.toggle('todos',t)}${originTodoDays.rowAction(t)}<button type="button" class="origin-list-quick-edit" data-action="list-quick-edit" data-kind="todos" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を編集" title="ToDoを編集">${icon('edit',15)}</button><button type="button" class="todo-edit" data-action="open" data-kind="todos" data-id="${esc(t.id)}" aria-label="${esc(t.title)}の詳細を開く">${icon('right',15)}</button></div>`;
 }
 // A canonical write may remove a ToDo from its list. Keep the next available
 // action at the same reading position, including when the next row was paged out.
@@ -2649,7 +2662,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+window.WorkBoardOriginTodoDays.css+window.WorkBoardOriginDayFocus.css+window.WorkBoardOriginRecent.css+`
 small{font-size:max(11px,.85em)}
 .section-head h2{white-space:nowrap}
 .searchbox input{min-height:28px}
@@ -2674,7 +2687,7 @@ const originUndo=window.WorkBoardOriginUndo.create({mount,notify,getSnapshot:()=
 const originTrash=window.WorkBoardOriginTrash.create({mount,esc,notify,showUndo:originUndo.show,refresh:()=>{if(view==='tools'&&originTool==='trash')render()}});
 const originGuide=window.WorkBoardOriginGuide.create({mount,notify,getView:()=>view==='project'&&originProjects.isOverview()?'projects':view});
 window.WorkBoardOriginKeys.create({mount,notify,getView:()=>view,canAdd:()=>snapshot.canAdd!==false,canEdit:()=>snapshot.canEdit!==false,complete:id=>toggleTaskDone(id),openHelp:()=>originGuide.open(),
- focusSearch(){const input=$('#originSearchInput');input.focus();input.select();if(input.value.trim())renderSearch(input.value)},
+ focusSearch(){const input=$('#originSearchInput');input.focus();input.select();renderSearch(input.value)},
  isBusy:()=>panelOpen||Boolean(mount.querySelector('dialog[open]')||document.querySelector('dialog[open]'))||!$('#createMenu').hidden||!$('#originSettingsPanel').hidden||!$('#searchResults').hidden});
 const originBackup=window.WorkBoardOriginBackup.create({mount,esc,notify,getSnapshot:()=>snapshot,download:(...args)=>originWorkTools.download(...args),render:()=>{if(view==='today'||view==='tools'&&originTool==='settings')render()}});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
@@ -2926,6 +2939,24 @@ const originQuickEdit=window.WorkBoardOriginQuickEdit.create({
  send:(command,label)=>send(command,label),showDone:(label,before,items)=>originBulkEdit.show(label,before,items),
  refresh:id=>refreshDetailAfterStatusWrite('tasks',id,'')
 });
+const originTodoDays=window.WorkBoardOriginTodoDays.create({
+ mount,esc,icon,notify,today:()=>base,getTodo:id=>findItem('todos',id),dateControl:originDateControl,attachDates:attachOriginDateControls,
+ save:(todo,hiddenUntil,label)=>send({type:'todo.update',id:todo.id,text:todo.title,memo:todo.memo,completed:todo.done,hiddenUntil,revision:Number(todo.revision),ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser},label),
+ // 一覧から外れたあとも続けて操作できるよう、近くの押せる場所へ戻す。
+ saved(id){
+  if(panelOpen)return refreshDetailAfterStatusWrite('todos',id,'todo-toggle');
+  $('#workspace .todo-later-toggle, #workspace .origin-todo-add [name="title"]')?.focus({preventScroll:true});
+ },
+ toggleList(){todoLaterOpen=!todoLaterOpen;render();$('#workspace .todo-later-toggle')?.focus({preventScroll:true})}
+});
+const originDayFocus=window.WorkBoardOriginDayFocus.create({
+ mount,esc,icon,notify,today:()=>base,getSnapshot:()=>snapshot,getEvents:()=>data.events,
+ find(kind,id){const item=findItem(kind,id);return item&&!item.completed&&!item.done&&!(kind==='todos'&&window.WorkBoardDayFocus.isLater(item,base))?item:null},
+ dueText:(kind,item)=>({text:item.due?'期限 '+humanDue(item.due)+(item.dueTime?' '+item.dueTime:''):'',late:Boolean(item.due&&item.due<base)}),
+ eventTime:(item,day)=>originCalendar.dayTime(item,day),
+ refresh:()=>{if(['today','todos'].includes(view)&&document.documentElement.dataset.wbDisplay==='modern'&&!todoComposing)render()}
+});
+const originRecent=window.WorkBoardOriginRecent.create({esc,getSnapshot:()=>snapshot,find:findItem,detail:originSearchDetails});
 const originQuickEntry=window.WorkBoardOriginQuickEntry.create({mount,esc,getSnapshot:()=>snapshot,today:()=>base});
 const originListEntry=window.WorkBoardOriginListEntry.create({
  mount,esc,notify,checkRow:taskCheckRow,todoLimit:()=>snapshot.todoTitleMaxLength,
@@ -3467,11 +3498,11 @@ function originPanelFooter(kind,id,editing,item){
    :`<button type="button" class="primary-button" data-action="edit" data-kind="${kind}" data-id="${safeId}">${icon('edit',16)} 編集する</button><button type="button" class="secondary-button" data-action="close">閉じる</button>`;
  let secondary='';
  if(!editing){
-   if(kind==='tasks')secondary=`<button type="button" class="secondary-button" data-action="task-star" data-id="${safeId}" aria-pressed="${Boolean(item.favorite)}">${item.favorite?'★ お気に入り解除':'☆ お気に入り'}</button><button type="button" class="secondary-button" data-action="task-copy" data-id="${safeId}">複製して作成</button>`;
+   if(kind==='tasks')secondary=`${originDayFocus.toggle('tasks',item,{className:'secondary-button'})}<button type="button" class="secondary-button" data-action="task-star" data-id="${safeId}" aria-pressed="${Boolean(item.favorite)}">${item.favorite?'★ お気に入り解除':'☆ お気に入り'}</button><button type="button" class="secondary-button" data-action="task-copy" data-id="${safeId}">複製して作成</button>`;
    if(kind==='tasks')secondary+=`<button type="button" class="secondary-button" data-action="task-knowledge" data-id="${safeId}">ナレッジ${item.knowledgeId?'を開く':'として残す'}</button>${item.completed?`<button type="button" class="secondary-button" data-action="task-archive" data-id="${safeId}" data-base="${esc(JSON.stringify(window.WorkBoardWorkflowV152?.archiveInfo(id)||null))}">アーカイブ</button>`:''}<button type="button" class="secondary-button" data-action="close">閉じる</button>`;
    if(kind==='todos'){
-     const rows=data.todos.filter(t=>t.done===item.done),index=rows.findIndex(t=>t.id===id);
-     secondary=`<button type="button" class="secondary-button" data-action="todo-toggle" data-id="${safeId}">${item.done?'未完了に戻す':'完了にする'}</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="up" ${index<=0?'disabled':''}>上へ移動</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="down" ${index>=rows.length-1?'disabled':''}>下へ移動</button>`;
+     const [previous,next]=originTodoNeighbors(item);
+     secondary=`${window.WorkBoardDayFocus.isLater(item,base)?'':originDayFocus.toggle('todos',item,{className:'secondary-button'})}${originTodoDays.rowAction(item,'secondary-button')}<button type="button" class="secondary-button" data-action="todo-toggle" data-id="${safeId}">${item.done?'未完了に戻す':'完了にする'}</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="up" ${previous?'':'disabled'}>上へ移動</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="down" ${next?'':'disabled'}>下へ移動</button>`;
    }
    if(kind==='memos')secondary=`<button type="button" class="secondary-button" data-action="memo-task" data-id="${safeId}">タスクにする</button>${snapshot.canEdit&&snapshot.projects?.some(p=>!p.archived)?`<select class="secondary-button" data-memo-document="${safeId}" aria-label="このメモを文書にするプロジェクト"><option value="">文書にする…</option>${snapshot.projects.filter(p=>!p.archived).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`:''}`;
    if(originMessagingEntry&&['tasks','events','memos'].includes(kind)){
@@ -3509,7 +3540,7 @@ function panelShow(kind,id,edit=false,seed={}){
  if(edit){
  const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}${v.documentId?`<input type="hidden" name="documentId" value="${esc(v.documentId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><h3>タスクの内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><div class="form-field full"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label>${id?'':originQuickEntry.markup}</div><div class="form-field full"><label for="originTaskDescription">説明</label><textarea id="originTaskDescription" name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項"></textarea>${originCategoryStyle.slot}</div></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status" required>${originStatusChoices({...v,status:v.status||'未着手'}).map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><div class="date-pick-field"><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label>${window.WorkBoardOriginDatePicks.markup('due',base)}</div><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div>${originListEntry.slot('check')}<button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}${originPeople.markup()}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
  kind==='templates'?originTemplateEditor(v):kind==='knowledge'?originKnowledgeEditor(v):
- kind==='todos'?`<div class="origin-todo-edit-fields"><label class="form-field">やること <span class="help">必須</span><input name="title" value="${esc(v.title||'')}" maxlength="${snapshot.todoTitleMaxLength}" required placeholder="何をしますか？"/></label><label class="form-field origin-todo-status-field"><span>状態</span><select name="done"><option value="false" ${!v.done?'selected':''}>未完了</option><option value="true" ${v.done?'selected':''}>完了</option></select></label><label class="form-field">補足メモ<textarea name="memo" maxlength="${snapshot.todoMemoMaxLength}" placeholder="必要な情報を記録（任意）">${esc(v.memo||'')}</textarea></label></div>`:
+ kind==='todos'?`<div class="origin-todo-edit-fields"><label class="form-field">やること <span class="help">必須</span><input name="title" value="${esc(v.title||'')}" maxlength="${snapshot.todoTitleMaxLength}" required placeholder="何をしますか？"/></label><label class="form-field origin-todo-status-field"><span>状態</span><select name="done"><option value="false" ${!v.done?'selected':''}>未完了</option><option value="true" ${v.done?'selected':''}>完了</option></select></label><div class="date-pick-field"><label class="form-field">期限（任意）${originDateControl('dueDate',v.due)}</label>${window.WorkBoardOriginDatePicks.markup('dueDate',base)}</div><label class="form-field">補足メモ<textarea name="memo" maxlength="${snapshot.todoMemoMaxLength}" placeholder="必要な情報を記録（任意）">${esc(v.memo||'')}</textarea></label></div>`:
  kind==='events'?originScheduleEditor(v,id):
   `<div class="origin-memo-edit-fields"><label class="form-field">タイトル <span class="help">必須</span><input name="title" value="${esc(v.title||'')}" maxlength="80" required placeholder="メモのタイトル"/></label><fieldset class="form-field full"><legend>カードの色</legend><div class="origin-memo-palette">${memoColors.map(([k,label])=>`<label data-paper-color="${k}"><input type="radio" name="paperColor" value="${k}" ${memoColor(v.paperColor)===k?'checked':''}/><span class="origin-memo-swatch" aria-hidden="true"></span>${label}</label>`).join('')}</div></fieldset><label class="form-field">分類<select name="category">${Array.from(memoBridge?.categories||['その他']).map(s=>`<option value="${esc(s)}" ${s===(v.category||'その他')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}" placeholder="カンマ区切りで入力"/></label><div class="form-field"><label for="originBusinessMemoBody">内容</label><textarea id="originBusinessMemoBody" name="body" maxlength="6000" required class="origin-memo-body-input" placeholder="ここに内容を記入"></textarea></div><label class="form-field" style="flex-direction:row;align-items:center"><input style="width:auto;min-height:auto" type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定メモとして表示する</label></div>`;
  const f=`<form id="editForm" data-kind="${kind}" data-id="${esc(id||'')}"><p id="originEditorError" class="origin-editor-error" role="alert" hidden></p><div id="originSaveRecovery" class="origin-save-recovery" role="group" aria-label="保存失敗への対応" hidden><p id="originSaveRecoveryText"></p><div class="origin-save-recovery-actions"><button type="button" class="secondary-button" data-action="origin-copy-draft">入力内容をコピー</button><button type="button" class="secondary-button" data-action="origin-save-again" hidden>もう一度保存</button></div><textarea id="originDraftCopyFallback" readonly hidden aria-label="手動コピー用の入力内容"></textarea></div>${kind==='tasks'&&!id?window.WorkBoardOriginRoleView.newTaskNote(snapshot):''}${fields}</form>`;
@@ -3543,10 +3574,11 @@ function panelShow(kind,id,edit=false,seed={}){
  if(kind==='tasks'){offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId||seed.documentId));originCategoryStyle.offer($('#editForm'));}
  updateOriginDraftState();
  }else{
- const t=obj;let body='';
+ const t=obj;let body='';originRecent.remember(kind,id);
  if(kind==='tasks'){body=taskPanel(t);}
  if(kind==='todos'){
   body=`<section class="origin-detail-summary origin-todo-overview" aria-label="ToDoの状態"><div class="record-meta">${t.done?'<span class="tag done">完了</span>':'<span class="tag">未完了</span>'}<span class="tag">ToDo</span></div></section>
+  ${originTodoDays.detail(t)}
   <section class="origin-detail-section"><h3 class="detail-subheading">補足メモ</h3>${t.memo?`<p class="record-description">${esc(t.memo)}</p>`:'<p class="origin-detail-empty">補足メモはありません。</p>'}</section>`;
  }
  if(kind==='events'){
@@ -4178,6 +4210,13 @@ function originSearchTarget(item){
  return ' data-kind="'+(item.kind==='comments'?'tasks':item.kind)+'" data-id="'+esc(item.kind==='comments'?item.taskId:item.id)+'"'
   +(item.kind==='comments'?' data-comment="'+esc(item.id)+'"':'');
 }
+// 検索結果と「最近開いたもの」で、題名の下に出す1行。
+function originSearchDetails(kind,item){
+ if(kind==='tasks')return [item.number?'#'+item.number:'',item.status,item.due?humanDue(item.due):''].filter(Boolean).join(' · ');
+ if(kind==='todos')return item.done?'完了':'未完了';
+ if(kind==='events')return [item.date,originCalendar.dayTime(item,item.date),originIsFinished(kind,item)?'終了':''].filter(Boolean).join(' ');
+ return kind==='memos'?item.category||'':'';
+}
 function originSearchMatches(query){
  const fold=window.WorkBoardSearchText.fold,term=fold(query).trim(),tokens=window.WorkBoardSearchText.words(term),matches=window.WorkBoardSearchText.matcher(tokens);
  // 「#12」は番号だけで探す。「12」は、番号の一致を先頭に置いて、ほかの一致も出す。
@@ -4193,12 +4232,7 @@ function originSearchMatches(query){
      if(!byNumber&&(numberOnly||!matches(fields)))continue;
      const score=byNumber?-1:lower.startsWith(term)?0:lower.includes(term)?1
        :tokens.every(token=>lower.includes(token))?2:3;
-     let details='';
-     if(kind==='tasks')details=[item.number?'#'+item.number:'',item.status,item.due?humanDue(item.due):''].filter(Boolean).join(' · ');
-     if(kind==='todos')details=item.done?'完了':'未完了';
-     const finished=originIsFinished(kind,item);
-     if(kind==='events')details=[item.date,originCalendar.dayTime(item,item.date),finished?'終了':''].filter(Boolean).join(' ');
-     if(kind==='memos')details=item.category||'';
+     const finished=originIsFinished(kind,item),details=originSearchDetails(kind,item);
      const snippet=score>2?originSearchSnippet(item.desc||item.body||item.memo,tokens)||originSearchSnippet((item.tags||[]).map(tag=>'#'+tag).join(' '),tokens):'';
      found.push({kind,id:item.id,label,title,details,snippet,score,order,finished});
    }
@@ -4298,7 +4332,12 @@ function renderSearch(q){
  const oldRailScroll=sr.querySelector('.origin-search-filters')?.scrollLeft||0;
  const oldResultScroll=sr.scrollTop;
  const term=String(q||'').trim();searchQuery=term;
- if(!term){closeSearch();return}
+ if(!term){
+  // 空のままなら、最近開いたものを出す。
+  const recent=mount.activeElement===input?originRecent.markup():'';
+  if(recent){sr.innerHTML=recent;sr.hidden=false;sr.scrollTop=0}else closeSearch();
+  return;
+ }
  const {types,counts,matches,completion}=originSearchMatches(term);
  const total=matches.length;
  const filtered=searchKind==='all'?matches:matches.filter(item=>item.kind===searchKind);
@@ -4506,10 +4545,10 @@ async function saveForm(f){
     }
     // Commit details and completion in one canonical CAS transaction.
     return send({type:'todo.update',id,text:title,memo:String(fd.get('memo')||''),
-      completed,revision,ownerRoom:f.dataset.ownerRoom,ownerUser:f.dataset.ownerUser},
+      completed,dueDate:String(fd.get('dueDate')||''),revision,ownerRoom:f.dataset.ownerRoom,ownerUser:f.dataset.ownerUser},
       'ToDoを更新しました',{close:true});
   }
-  return send({type:'todo.create',text:title,memo:String(fd.get('memo')||''),completed},
+  return send({type:'todo.create',text:title,memo:String(fd.get('memo')||''),completed,dueDate:String(fd.get('dueDate')||'')},
     'ToDoを追加しました',{close:true});
  }
  if(kind==='memos'){
@@ -4729,8 +4768,8 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    });
  }
  if(a==='todo-move'){
-   const item=findItem('todos',id);if(!item||busy)return;
-   return send({type:'todo.move',id,direction:value,segment:item.done?'completed':'open'},'ToDoの並び順を変更しました').then(ok=>{if(ok&&panelOpen&&panelId===id)panelShow('todos',id)});
+   const item=findItem('todos',id),other=item&&originTodoNeighbors(item)[value==='up'?0:1];if(!other||busy)return;
+   return send({type:'todo.move',id,targetId:other.id,direction:value,segment:item.done?'completed':'open'},'ToDoの並び順を変更しました').then(ok=>{if(ok&&panelOpen&&panelId===id)panelShow('todos',id)});
  }
  if(a==='origin-copy-draft'){
    const form=$('#editForm');if(form&&!busy)void copyOriginDraft(form);
@@ -5306,6 +5345,16 @@ function refreshFromCanonical(){
    if(selectedHit||selectedKind||selectedAll)(target||$('#originSearchInput')).focus({preventScroll:true});
  }
 }
+// 画面を開いたまま日付が変わったら、今日の日付を進めて描き直す。
+function rollOriginDay(){
+ const today=key(new Date());if(today===base)return;
+ if(selectedDay===base)selectedDay=today;
+ base=today;
+ // 詳細や編集を開いている間は、閉じたあとの描き直しに任せる。
+ if(!panelOpen)refreshFromCanonical();
+}
+setInterval(rollOriginDay,60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rollOriginDay()});
 bridge.subscribe(s=>{snapshot=s;refreshFromCanonical()});
 bridge.subscribe(()=>originProjects.documents.onData());
 memoBridge?.subscribe?.(items=>{memoItems=items;refreshFromCanonical()});
@@ -5558,7 +5607,7 @@ $('#originSearchInput').addEventListener('input',e=>{
  if(!searchComposing&&!e.isComposing)renderSearch(e.target.value);
 });
 $('#originSearchInput').addEventListener('focus',e=>{
- if(!panelOpen&&e.target.value.trim())renderSearch(e.target.value);
+ if(!panelOpen)renderSearch(e.target.value);
 });
 $('#originSearchInput').addEventListener('compositionstart',()=>{searchComposing=true});
 $('#originSearchInput').addEventListener('compositionend',e=>{
@@ -5641,7 +5690,7 @@ mount.addEventListener('keydown',e=>{
  if(!panelOpen&&(e.target===input||inResults)){
    if(e.key==='Escape'){
      if(!e.isComposing)dismissOriginMemoNav();
-     e.preventDefault();closeSearch(true);input.focus({preventScroll:true});return;
+     e.preventDefault();input.focus({preventScroll:true});closeSearch(true);return;
    }
    if(!results.hidden){
      const hits=Array.from(results.querySelectorAll('.search-hit'));
@@ -5653,14 +5702,14 @@ mount.addEventListener('keydown',e=>{
        e.preventDefault();const previous=hit?hits[hits.indexOf(hit)-1]:null;
        if(previous)focusSearchResult(previous);else input.focus({preventScroll:true});return;
      }
-     if(e.key==='Enter'&&e.target===input&&hits.length){
+     if(e.key==='Enter'&&e.target===input&&input.value.trim()&&hits.length){
        e.preventDefault();hits[0].click();return;
      }
    }
  }
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
    e.preventDefault();input.focus();input.select();
-   if(input.value.trim())renderSearch(input.value);
+   renderSearch(input.value);
    return;
  }
  if(e.key==='Escape'){

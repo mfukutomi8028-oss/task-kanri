@@ -16,14 +16,14 @@
   const OWNER_KEY = 'work-board-session-owner-v1';
   const ROLES = Object.freeze({ admin: '管理者', editor: '編集者', contributor: '登録のみ', viewer: '閲覧者' });
   const canEditAs = role => role === 'admin' || role === 'editor';
-  // サーバーに正本があり、次のログイン時に取り直せる控えだけを消す。
+  // サーバーに正本があり、次のログイン時に取り直せる控えと、最近開いたものの記録だけを消す。
   // スターや表示設定など、この端末にしか無いものは含めない。
   const CACHE_PREFIXES = Object.freeze([
     'system-task-tasks:', 'system-task-schedules:', 'system-task-knowledge:', 'system-task-todos:',
     'system-task-start-dates:', 'system-business-memos:', 'system-task-users:',
     'system-task-user-colors:', 'system-task-week-hours:', 'system-task-people-groups:', 'system-task-statuses:', 'system-task-statuses-by-user:',
     'system-task-categories:', 'system-task-templates:', 'system-task-room-name:',
-    'work-board-workflow-v148:', 'work-board-workflow-v152:'
+    'work-board-workflow-v148:', 'work-board-workflow-v152:', 'work-board-recent:'
   ]);
 
   const sanitizeRoomId = value => String(value || '').replace(/[.#$/\[\]]/g, '-').slice(0, 60);

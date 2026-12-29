@@ -133,7 +133,7 @@ test('origin ToDo forms follow canonical limits and reject validation without sa
 test('origin ToDo editor saves content and completion in one revision-checked operation',()=>{
  assert.match(source,/kind==='memos'\?memoItems\.find\(x=>x\.id===id\):snapshot\.todos\.find\(x=>x\.id===id\)/);
  assert.match(source,/type:'todo\.update',id,text:title,memo:String\(fd\.get\('memo'\)\|\|''\)/);
- assert.match(source,/completed,revision,ownerRoom:f\.dataset\.ownerRoom,ownerUser:f\.dataset\.ownerUser/);
+ assert.match(source,/completed,dueDate:String\(fd\.get\('dueDate'\)\|\|''\),revision,ownerRoom:f\.dataset\.ownerRoom,ownerUser:f\.dataset\.ownerUser/);
  assert.doesNotMatch(source,/if\(ok&&String\(fd\.get\('done'\)\)/);
  assert.match(app,/async function updateTodoDetails\(id, textInput, memoInput, options = \{\}\)/);
  assert.match(app,/commitTodoRecord\('todo-update', id, expectedRevision, current =>/);
@@ -144,7 +144,7 @@ test('origin ToDo editor saves content and completion in one revision-checked op
 test('origin ToDo create saves requested initial status without a second write',()=>{
  assert.match(source,/type:'todo\.create',text:title,memo:String\(fd\.get\('memo'\)\|\|''\),completed/);
  assert.match(app,/async function createTodo\(input, memoInput = '', options = \{\}\)/);
- assert.match(app,/record = \{ id, text, memo, completed, completedAt: completed \? now : 0, order:/);
+ assert.match(app,/record = withTodoDays\(\{ id, text, memo, completed, completedAt: completed \? now : 0, order:/);
  assert.match(app,/result = await createTodo\(command\.text, command\.memo \|\| '', command\)/);
 });
 
@@ -152,8 +152,8 @@ test('origin ToDo create saves requested initial status without a second write',
 test('origin history search uses filtered results without changing completion metrics',()=>{
  assert.match(source,/function originVisibleCompletedTodos\(\)/);
  assert.match(source,/WorkBoardSearchText\.matcher\(todoSearchHistory\?todoQuery:''\)/);
- assert.match(source,/const totalDone=data\.todos\.length-pending\.length/);
- assert.match(source,/Math\.round\(totalDone\/data\.todos\.length\*100\)/);
+ assert.match(source,/const totalDone=data\.todos\.filter\(t=>t\.done\)\.length/);
+ assert.match(source,/Math\.round\(totalDone\/\(totalDone\+pending\.length\)\*100\)/);
  assert.match(source,/data-action="todo-search-history" aria-pressed="\$\{todoSearchHistory\}"/);
  assert.match(source,/todoSearchHistory\?' ・ 完了履歴 '\+done\.length\+'件':''/);
  assert.match(source,/if\(todoSearchHistory\)todoCompletedOpen=true/);
