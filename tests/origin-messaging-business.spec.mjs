@@ -79,7 +79,7 @@ test('Origin creates a canonical task and shares its reference from the detail',
       return realFetch.call(window,url,options);
     };
   });
-  origin.release();
+  await origin.release();
   await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot'),trigger=root.locator('.origin-message-trigger'),dialog=root.locator('dialog.origin-message-host');
   await expect(trigger).toBeVisible();
