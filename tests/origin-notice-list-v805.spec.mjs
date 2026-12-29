@@ -125,11 +125,12 @@ test('期限のお知らせは時刻を変えられ、受け取らない設定�
   await addTask(page, '点検', '2027-01-16');
   const settings = async () => { await root.locator('#originSettingsToggle').click(); await root.locator('#originNoticeSettingsButton').click(); return root.locator('#noticeSettingsDialog'); };
   let dialog = await settings();
-  await dialog.locator('[name="evening"]').fill('16:30');
+  await dialog.locator('[name="evening"]').fill('16:55');
   if (process.env.SHOT) { await dialog.locator('[name="evening"]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOT}/due-settings.png` }); }
   expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await dialog.getByRole('button', { name: '保存' }).click();
   const cards = page.locator('#workBoardReminderCenter article');
+  await page.clock.fastForward('06:00');
   await expect(cards).toHaveCount(1);
   // 狭い画面ではお知らせが上端に重なるため、残したまま設定を開く操作は広い画面で行う。
   await page.setViewportSize({ width: 1366, height: 900 });

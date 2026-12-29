@@ -38,6 +38,11 @@ test('期限は、朝に当日分、夕方に翌日分を、担当分だけま�
   assert.equal(list('23:00')[1].key, evening[1].key, '同じ日は同じ目印なので、2回鳴らない');
   assert.equal(evening[1].until, at('2026-12-29T00:00:00'));
 });
+test('知らせる時刻より後に作ったタスクでは、作った直後に鳴らない', () => {
+  const list = createdAt => dueNotices({ tasks: [task('A', '2026-12-28', { createdAt: at(createdAt) })], me: '田中', now: at('2026-12-28T14:00:00'), times });
+  assert.deepEqual(list('2026-12-28T13:59:00'), []);
+  assert.equal(list('2026-12-28T08:00:00').length, 1);
+});
 test('4件目からは件数だけを出す', () => {
   const [notice] = dueNotices({ tasks: ['A', 'B', 'C', 'D', 'E'].map(title => task(title, '2026-12-28')), me: '田中', now: at('2026-12-28T09:00:00'), times });
   assert.equal(notice.note, 'A、B、C、ほか2件');

@@ -47,7 +47,8 @@
     return [['morning', times.morning, today, '今日'], ['evening', times.evening, tomorrow, '明日']].flatMap(([slot, time, day, word]) => {
       const start = at(now, 0, time).getTime();
       if (now < start) return [];
-      const due = tasks.filter(task => !task.completed && task.assignee === me && task.dueDate === day)
+      // 知らせる時刻より後に作ったタスクは、作った直後に鳴らないように除く。
+      const due = tasks.filter(task => !task.completed && task.assignee === me && task.dueDate === day && !(Number(task.createdAt) > start))
         .sort((a, b) => String(a.dueTime || '99').localeCompare(String(b.dueTime || '99')));
       if (!due.length) return [];
       const names = due.slice(0, 3).map(task => `${task.dueTime ? `${task.dueTime} ` : ''}${task.title}`).join('、');
