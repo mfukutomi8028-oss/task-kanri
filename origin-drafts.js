@@ -17,13 +17,13 @@
   function create({ esc, getSnapshot, now = Date.now }) {
     const owner = () => `${PREFIX}${encodeURIComponent(getSnapshot().roomId)}:${encodeURIComponent(getSnapshot().currentUser)}:`;
     const keyOf = (kind, id) => `${owner()}${kind}:${id || 'new'}`;
-    // 端末を共用しているとき、前の人の書きかけを残さない。
+    // 端末を共用しているとき、前の人の書きかけを残さない。自動ログアウトを使う端末では、戻ってきた本人が続けられるよう、期限まで残す。
     function purge() {
-      const user = `:${encodeURIComponent(getSnapshot().currentUser)}:`;
+      const user = `:${encodeURIComponent(getSnapshot().currentUser)}:`, shared = Boolean(root.WorkBoardIdle?.minutes());
       try {
         for (const key of keys()) {
           const at = Number(parse(key)?.at) || 0;
-          if (!key.includes(user) || now() - at > KEEP) localStorage.removeItem(key);
+          if (!shared && !key.includes(user) || now() - at > KEEP) localStorage.removeItem(key);
         }
       } catch { /* 端末に保存できない設定では、下書きを使わない */ }
     }

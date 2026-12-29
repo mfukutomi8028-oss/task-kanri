@@ -1,6 +1,6 @@
 // Server runtime wiring. Configuration stays in secret storage; a disabled or
 // incomplete deployment cannot initialize an Admin client or read any records.
-import {createChannelGate,createCompanyBindingReader,readApprovedMessagingActor} from './messaging-authorization.mjs';
+import {createChannelGate,createCompanyBindingReader,createWriteGate,readApprovedMessagingActor} from './messaging-authorization.mjs';
 import {createMessagingBudget} from './messaging-budget.mjs';
 import {isConversationId,isMessageId,isMessagingRoomId,isMessagingTimestamp,isPersonId} from '../workspace-messaging-core.js';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -83,10 +83,10 @@ export function createMessagingRuntime({getEnv,cert,initializeApp,getAuth,getDat
       if(typeof url!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url)||typeof key!=='string'||!key.trim()||typeof createSupabase!=='function')throw new TypeError('Trusted budget configuration required');
       const supabase=createSupabase(url,key);
       const {reserveRequest,reserveSend}=createMessagingBudget(supabase);
-      const readBinding=createCompanyBindingReader(database),mayEnter=createChannelGate(database);
-      const authorizeRequest=async({token,roomId,conversationId})=>{
+      const readBinding=createCompanyBindingReader(database),mayEnter=createChannelGate(database),mayWrite=createWriteGate(database);
+      const authorizeRequest=async({token,action,roomId,conversationId})=>{
         const actor=await readApprovedMessagingActor({token,roomId,verifyToken:value=>auth.verifyIdToken(value,true),readBinding});
-        return actor&&await mayEnter({roomId,uid:actor.uid,conversationId})?actor:null;
+        return actor&&(await Promise.all([mayEnter({roomId,uid:actor.uid,conversationId}),mayWrite({roomId,action})])).every(Boolean)?actor:null;
       };
       let accessToken=null,refreshingToken=null;
       async function getControlToken(){

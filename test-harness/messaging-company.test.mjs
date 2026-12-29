@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createMessagingCompanySync,nextRoster} from '../security/messaging-company.mjs';
-import {createChannelGate,createCompanyBindingReader} from '../security/messaging-authorization.mjs';
+import {createChannelGate,createCompanyBindingReader,createWriteGate} from '../security/messaging-authorization.mjs';
 
 const roomId='company-a',dept='d-'+'a'.repeat(20),empty='d-'+'b'.repeat(20);
 const personOf=uid=>'p_'+createHash('sha256').update(uid).digest('hex').slice(0,32);
@@ -116,4 +116,11 @@ test('名簿は、変わらなければ書き直さない',()=>{
   const current={revision:4,people:{[A]:{displayName:'管理者'}}};
   assert.equal(nextRoster(current,[[A,'管理者']]),null);
   assert.equal(nextRoster(current,[[A,'新しい名前']]).revision,5);
+});
+
+test('お試し期間が終わった企業では、部署でも限定プロジェクトでも、読むことだけができる',async()=>{
+  const now=Date.now(),values={'companies/b-open/trialEnd':now+60000,'companies/b-over/trialEnd':now-1,'roomsV2/d-aaaaaaaaaaaaaaaaaaaaaaaa/access/origin':{company:'b-over'}};
+  const mayWrite=createWriteGate({ref:path=>({get:async()=>({val:()=>values[path]??null})})});
+  const asks=[['b-none','message'],['b-open','message'],['b-over','message'],['b-over','conversation'],['b-over','attachmentUpload'],['b-over','recordReserve'],['d-aaaaaaaaaaaaaaaaaaaaaaaa','message'],['b-over','sync'],['b-over','history']];
+  assert.deepEqual(await Promise.all(asks.map(([roomId,action])=>mayWrite({roomId,action}))),[true,true,false,false,false,false,false,true,true]);
 });

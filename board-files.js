@@ -20,14 +20,8 @@
   const emit = () => { for (const listener of listeners) listener(); };
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || { account: false }; });
   const path = child => `roomsV2/${session.roomId}/files${child ? `/${child}` : ''}`;
-  // 自動テストでは、本番のサーバーへ決してつながない。
-  function endpoint() {
-    const value = root.WORK_BOARD_FILES;
-    if (value?.enabled !== true || typeof value.endpoint !== 'string') return null;
-    const allowed = root.WORK_BOARD_TEST?.emulator === true ? /^https:\/\/files\.example\.test\/$/ : /^https:\/\/[a-z0-9]{20}\.supabase\.co\/functions\/v1\/workboard-files$/;
-    return allowed.test(value.endpoint) ? value.endpoint + (/^[a-z]{2}-[a-z]+-\d$/.test(value.region || '') ? `?forceFunctionRegion=${value.region}` : '') : null;
-  }
-  const available = () => Boolean(session?.account && endpoint());
+  const server = root.WorkBoardSession.service('WORK_BOARD_FILES', 'files');
+  const available = () => Boolean(session?.account && server.endpoint());
   const canEdit = () => available() && session.canEdit !== false;
   const extension = name => /\.([a-z0-9]{1,5})$/i.exec(String(name || ''))?.[1].toLowerCase() || '';
 
@@ -64,19 +58,12 @@
   }
   function closeAll() { if (everything) close(everything); everything = null; }
 
-  async function call(headers, body, time) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), time);
-    try {
-      const token = await session.auth.currentUser?.getIdToken();
-      if (!token) return { status: 'forbidden' };
-      const response = await fetch(endpoint(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...headers }, body, mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal });
-      if (response.ok && response.headers.get('Content-Type') === 'application/octet-stream') {
-        return { status: 'ok', name: decodeURIComponent(response.headers.get('X-Workboard-Filename') || ''), mime: response.headers.get('X-Workboard-Mime') || '', bytes: new Uint8Array(await response.arrayBuffer()) };
-      }
-      const value = await response.json();
-      return typeof value?.status === 'string' ? value : { status: 'unavailable' };
-    } catch (error) { console.warn('ファイルのサーバーに届きませんでした', error); return { status: 'unavailable' }; } finally { clearTimeout(timer); }
+  // ファイルの中身は、JSONではなくそのまま届く。
+  async function contentOf(response) {
+    if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream') return null;
+    return { status: 'ok', name: decodeURIComponent(response.headers.get('X-Workboard-Filename') || ''), mime: response.headers.get('X-Workboard-Mime') || '', bytes: new Uint8Array(await response.arrayBuffer()) };
   }
+  const call = (headers, body, time) => server.call(headers, body, time, contentOf);
   const ask = (action, payload) => call({ 'Content-Type': 'application/json' }, JSON.stringify({ action, payload: { board: session.roomId, ...payload } }), CALL_TIME);
 
   // ---- 付ける --------------------------------------------------------------

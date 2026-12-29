@@ -2,7 +2,7 @@
 // 何を知らせるかは呼び出し側（app.js・reminders-v152.js）が決め、ここは表示・再通知・Windows通知だけを受け持つ。
 // 保存するのは項目のキーと操作時刻だけで、件名や内容は保存しない。
 
-const KIND_NAMES = Object.freeze({ schedule: '予定', intake: '新しい依頼', due: 'タスクの期限' });
+const KIND_NAMES = Object.freeze({ schedule: '予定', intake: '新しい依頼', due: 'タスクの期限', apply: '確認してほしい申請', bulletin: '掲示板のお知らせ' });
 const kindName = item => KIND_NAMES[item.kind] || '確認リマインダー';
 export const REMINDER_SNOOZE_MS = 5 * 60 * 1000;
 const RECORD_LIMIT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -18,7 +18,8 @@ export function reminderTiming(item, now = Date.now()) {
     return { label: '始まっています', tone: 'now' };
   }
   if (item.kind === 'due') return { label: item.id === 'today' ? '今日まで' : '明日まで', tone: 'soon' };
-  return item.kind === 'intake' ? { label: '対応を待っています', tone: 'soon' } : { label: '確認の時間です', tone: 'now' };
+  const waiting = { intake: '対応を待っています', apply: 'あなたの確認を待っています', bulletin: 'まだ読んでいません' }[item.kind];
+  return waiting ? { label: waiting, tone: 'soon' } : { label: '確認の時間です', tone: 'now' };
 }
 
 // 確認済み・あとで・期限切れを除いた、いま表示する項目と次に表示が変わる時刻。

@@ -17,15 +17,21 @@ export async function mayUseCompany(read,room,uid){
   return paused===null&&(member===true||isBoardMember(member));
 }
 
+// お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。許可の設定（account-rules.mjs の inTerm）と同じ判定。
+export async function isCompanyWritable(read,room,now=Date.now()){
+  const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,end=await read(`companies/${origin?.company||origin?.from||room}/trialEnd`);
+  return !(Number.isFinite(end)&&end<now);
+}
+
 // メッセージの本人登録があれば同じ番号を使い、1日の上限をメッセージと合算する。
 export async function readBoardActor({verifyToken,read},value,room){
   let identity;try{identity=await verifyToken(value);}catch(_){return null;}
   const uid=identity?.uid;
   if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password')return null;
-  const [member,binding,allowed]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid)]);
+  const [member,binding,allowed,writable]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid),isCompanyWritable(read,room)]);
   if(!isBoardMember(member)||!allowed)return null;
   const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
-  return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:member.role==='admin'||member.role==='editor',canAdd:member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
+  return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:writable&&(member.role==='admin'||member.role==='editor'),canAdd:writable&&member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
 }
 
 const CODES=Object.freeze({ok:200,invalid:400,forbidden:403,missing:404,conflict:409,expired:409,'storage-limit':429,'daily-limit':429,limit:429,unavailable:503});
