@@ -2,7 +2,7 @@
 // 使えるのは全体の管理者（siteAdmins）だけ。企業の中のタスクや会話は、ここからも返さない。
 // 例外は releaseMember で、企業の管理者が、スマートフォンをなくしたメンバーの2段階認証を外すときに使う。
 import '../company-core.js';
-import {board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
+import {answerTick,board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
 const DAY=86400000,HOUR=3600000,JST=9*HOUR;
 export const KEEP_DAYS=30,COOL_HOURS=24,MEASURE_GAP=6*HOUR,SHOWN_DAYS=31;
 export const dayOf=now=>new Date(now+JST).toISOString().slice(0,10);
@@ -155,10 +155,8 @@ export function createBoardSiteHandler({allowedOrigins,service}={}){
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});
   return async function handle(request){
     // 1日1回の呼び出しは画面からではない。測って残すだけで何も返さず、続けて呼ばれても測り直さない。
-    if(request.method==='POST'&&!request.headers.has('Origin')){
-      try{if((await request.text()).trim()==='{"action":"tick"}')await service.tick();}catch(_){/* 次の日にやり直す。 */}
-      return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
-    }
+    const ticked=await answerTick(request,service.tick);
+    if(ticked)return ticked;
     const {response,bearer,json,reply}=gate(request);
     if(response)return response;
     try{

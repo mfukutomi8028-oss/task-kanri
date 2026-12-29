@@ -61,6 +61,13 @@ export function createBoardGate({allowedOrigins,requestHeaders}){
     return bearer?{bearer,headers,json,reply}:{response:json(401,{status:'forbidden'})};
   };
 }
+// 決まった時刻の呼び出し。画面からではないので出所が無い。中身は返さず、画面からの要求なら null を返す。
+// データベースは本文を {"action": "tick"} のように空白入りで送るため、文字の並びではなく中身で見分ける。
+export async function answerTick(request,tick){
+  if(request.method!=='POST'||request.headers.has('Origin'))return null;
+  try{const body=JSON.parse((await request.text()).slice(0,200));if(exact(body,['action'])&&body.action==='tick')await tick();}catch(_){/* 次の回にやり直す。 */}
+  return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
+}
 /** {action,payload} の形の要求を読む。形が違えば null。 */
 export async function readBoardAction(request,actions,max){
   const text=Number(request.headers.get('Content-Length')||0)>max?'':await request.text();

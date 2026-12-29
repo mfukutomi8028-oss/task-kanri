@@ -37,7 +37,7 @@ function fixture(change={}){
     database:{ref},supabase:store.supabase,projectId:'demo',databaseURL:'https://demo.firebaseio.com',getAccessToken:async()=>({access_token:'server-token'}),fetchImpl,clock:()=>state.now});
   const handle=createBoardSiteHandler({allowedOrigins:[origin],service});
   const call=async(token,action,payload={})=>{const response=await handle(new Request('https://site.example.test/',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,payload})}));return {http:response.status,...await response.json()};};
-  const tick=()=>handle(new Request('https://site.example.test/',{method:'POST',body:'{"action":"tick"}'}));
+  const tick=()=>handle(new Request('https://site.example.test/',{method:'POST',body:'{"action": "tick"}'}));
   return {...store,store,state,data,call,tick,handle,removed,deleted,cleared};
 }
 const ended={company:A,name:'合成株式会社'};
