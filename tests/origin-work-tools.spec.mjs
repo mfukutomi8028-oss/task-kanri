@@ -173,7 +173,7 @@ test('copies the report text and builds a print document', async ({ page, contex
   await expect(root.locator('#originToast')).toContainText('報告文をコピーしました');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('【業務報告】');
   await command(root, 'print').click();
-  expect(await page.evaluate(() => window.__printedReport)).toMatch(/業務レポート[\s\S]*完了した業務/);
+  expect(await page.evaluate(() => window.__printedReport)).toMatch(/月次報告[\s\S]*完了した業務/);
 });
 
 // ---- 引っ越し ----

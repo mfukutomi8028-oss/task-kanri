@@ -48,8 +48,12 @@ const isOwner = `${isSelf} && ${member('$uid')}.exists() && ${isOpen}`;
 const isSiteAdmin = `${signedIn} && root.child('siteAdmins/' + auth.uid).val() === true`;
 // 企業が「使わない」と決めた機能は、画面から隠すだけでなく、新しい書き込みも断る。それまでの内容は読める。
 export const FEATURES = ['bulletin', 'apply', 'checks', 'intake', 'bookings', 'duty', 'meetings', 'ledger', 'worklogs'];
-const inUse = key => `!root.child('roomsV2/' + ${company} + '/access/off/${key}').exists()`;
+// 契約したプランで使えない機能（companies/…/plan/off）も、同じように断る。
+const inUse = key => `!root.child('roomsV2/' + ${company} + '/access/off/${key}').exists() && !root.child('companies/' + ${company} + '/plan/off/${key}').exists()`;
+const featureName = `$feature.matches(/^(${FEATURES.join('|')})$/)`;
 const name = 'newData.isString() && newData.val().length >= 1 && newData.val().length <= 12';
+// 企業のロゴの上限。画面（company-brand-core.js）は、これより小さくしてから保存する。
+const LOGO_MAX = 30000;
 const noOther = { $other: { '.validate': false } };
 
 // 個人データと共有データを1回の更新で変えるとき、変更前の版をここへ添える。
@@ -352,6 +356,12 @@ const meetings = { '.read': canRead, '.indexOn': ['day'], $id: {
   '.validate': `${itemId} && newData.hasChildren(['title', 'day', 'by', 'uid', 'at', 'updatedAt', 'revision'])`,
   title: text(1, 80), day: isDay, people: text(1, 500), agenda: text(1, 5000), decisions: text(1, 5000), homework: text(2, 12000), project: text(1, 80), revision: nextRevision, ...madeOrMoved, ...noOther
 } };
+// 週報。番号はその週の月曜日。書くのはその場所の管理者で、入っている人は読める。
+const weeklies = { '.read': canRead, $week: {
+  '.write': `${isAdmin} && ${inTerm}`,
+  '.validate': "$week.matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/) && newData.hasChildren(['text', 'by', 'uid', 'at', 'updatedAt', 'revision'])",
+  text: text(1, 6000), revision: nextRevision, ...madeOrMoved, ...noOther
+} };
 // 機器・備品と、契約の台帳。alert は、期限を知らせ始める日。
 const ledger = { '.read': canRead, '.indexOn': ['alert'], $id: {
   '.write': `${canEdit} && ${inUse('ledger')}`,
@@ -388,6 +398,15 @@ export const accountRules = {
       ...noOther
     }
   },
+  // 人数・部署数・使える機能の組に付けた名前。企業には、選んだときの値そのものを写す。
+  sitePlans: {
+    '.read': isSiteAdmin,
+    $id: {
+      '.write': isSiteAdmin, '.validate': `${itemId} && newData.hasChildren(['name', 'seats', 'departments'])`, name: text(1, 20),
+      seats: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= ' + LIMITS.seats + ' && newData.val() % 1 === 0' }, departments: { '.validate': 'newData.isNumber() && newData.val() >= 0 && newData.val() <= ' + LIMITS.departments + ' && newData.val() % 1 === 0' },
+      off: { $feature: { '.validate': `newData.val() === true && ${featureName}` } }, ...noOther
+    }
+  },
   // 控えから戻せるかを確かめた、最後の訓練。それまでの分は siteAudit に残る。
   siteDrill: {
     '.read': isSiteAdmin, '.write': `${isSiteAdmin} && newData.exists()`, '.validate': "newData.hasChildren(['at', 'ok', 'minutes'])",
@@ -421,6 +440,8 @@ export const accountRules = {
         '.write': `${isSiteAdmin} && newData.exists()`,
         '.validate': `!${isSub} && newData.hasChildren(['name', 'seats', 'departments']) && newData.parent().parent().parent().child('roomsV2/' + $board + '/access').exists()`,
         name: text(1, 40), seats: limitOf('seats', 'seats', 1), departments: limitOf('departments', 'departmentSlots', 0), start: dateText, until: dateText,
+        // 写したプランの名前と、使えない機能。プランを後で変えても、写した企業は変わらない。
+        label: text(1, 20), off: { '.read': canRead, $feature: { '.validate': `newData.val() === true && ${featureName}` } },
         ...noOther
       },
       contact: { '.write': isSiteAdmin, person: text(1, 40), address: text(1, 120), memo: text(1, 1000), ...noOther },
@@ -555,7 +576,9 @@ export const accountRules = {
         messageKeep: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm} && (!newData.exists() || newData.child('at').val() === now)`, '.validate': "newData.hasChildren(['months', 'at'])",
           months: { '.validate': 'newData.val() === 12 || newData.val() === 36 || newData.val() === 60' }, at: { '.validate': 'newData.isNumber()' }, ...noOther },
         // 企業が使わないと決めた機能。企業の全員が、画面から隠すために読む。
-        off: { '.read': canRead, $feature: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `newData.val() === true && $feature.matches(/^(${FEATURES.join('|')})$/)` } },
+        off: { '.read': canRead, $feature: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `newData.val() === true && ${featureName}` } },
+        // 左上に出す企業のロゴと色。ロゴは画面で小さくした画像を、文字にして置く。
+        brand: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, logo: { '.validate': `newData.isString() && newData.val().length <= ${LOGO_MAX} && newData.val().matches(/^data:image\\/(png|webp);base64,[A-Za-z0-9+\\/]+=*$/)` }, color: { '.validate': 'newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)' }, ...noOther },
         // だれが、いつ、どの端末でログインしているか。s とログインした時刻（秒）を番号にする。本人と企業の管理者だけが読む。
         // 書けるのは、いまの端末の分だけ。ほかの端末には out（外した時刻）だけを付けられ、取り消せない。
         // 一覧は管理者だけ（利用を停止した人の記録も探せるように）。1人分は本人も読める。
@@ -752,7 +775,7 @@ export const accountRules = {
         body: { $key: { '.write': `${canEdit} && (newData.exists() ? (newData.parent().parent().child('index/' + $key + '/at').val() === now || ${movedIn}) : !newData.parent().parent().child('index/' + $key).exists())`, ...text(2, 3000000) } },
         ...noOther
       },
-      bulletins, checks, approvalForms, approvals, desks, sent, people, peopleNotes, absences, bookings, duties, meetings, ledger, reception, automation,
+      bulletins, checks, approvalForms, approvals, desks, sent, people, peopleNotes, absences, bookings, duties, meetings, weeklies, ledger, reception, automation,
       intake: {
         '.read': canRead,
         '.indexOn': ['createdAt'],

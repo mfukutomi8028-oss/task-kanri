@@ -6,7 +6,7 @@
   if (root.WorkBoardPersonData || !session?.account || session.site) return;
   const el = board.element, { ref, get } = session.sdk.database, server = board.service('WORK_BOARD_SITE', 'site');
   // 集める場所。ごみ箱の写しと、受付に届いた外の人の内容は対象にしない。
-  const PARTS = Object.freeze(['shared', 'documents/index', 'worklogs', 'meetings', 'ledger', 'bulletins/items', 'checks', 'approvals', 'desks', 'bookings', 'duties', 'people', 'absences', 'audit']);
+  const PARTS = Object.freeze(['shared', 'documents/index', 'worklogs', 'meetings', 'weeklies', 'ledger', 'bulletins/items', 'checks', 'approvals', 'desks', 'bookings', 'duties', 'people', 'absences', 'audit']);
   const read = async path => (await get(ref(session.db, path))).val();
   // 使っていない部署の読めない部分は飛ばし、読めなかったことを画面に出す。
   async function gather(person, onProgress) {

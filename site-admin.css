@@ -35,6 +35,16 @@ form { display: grid; gap: 14px; }
 label.check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; }
 label.check input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 3px 0 0; accent-color: var(--accent); }
 label.check small { display: block; }
+.features { min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 14px; }
+.features legend { padding: 0 6px; font-size: 14px; font-weight: 650; }
+.features .note { grid-column: 1 / -1; }
+.features .check { align-items: center; }
+.features .check input { margin: 0; }
+.plans { margin: 0; padding: 0; list-style: none; }
+.plans li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.plans li:last-child { border-bottom: 0; }
+.plans li > div:first-child { flex: 1 1 260px; min-width: 0; }
+.plans li > form { flex: 1 1 100%; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .tabs button { border: 0; border-radius: 0; background: transparent; }
 .tabs button[aria-current] { box-shadow: inset 0 -3px var(--accent); color: var(--accent); }

@@ -100,7 +100,7 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     const day=dayOf(now),month=day.slice(0,7),companies=await read('companies')||{};
     const rows=await Promise.all(Object.entries(companies).filter(([id,item])=>isCompanyId(id)&&record(item)&&record(item.plan)).map(async([id,item])=>{
       const [seats,slots]=await Promise.all([read(`roomsV2/${id}/access/seats`),read(`roomsV2/${id}/access/departmentSlots`)]);
-      return {month,company_id:id,measured_on:day,name:String(item.plan.name||'').slice(0,40),people:count(seats),seat_limit:Number(item.plan.seats)||0,departments:count(slots),department_limit:Number(item.plan.departments)||0,
+      return {month,company_id:id,measured_on:day,name:String(item.plan.name||'').slice(0,40),plan:String(item.plan.label||'').slice(0,20),people:count(seats),seat_limit:Number(item.plan.seats)||0,departments:count(slots),department_limit:Number(item.plan.departments)||0,
         state:item.paused?'paused':item.closing?'closing':item.trialEnd?'trial':'active'};
     }));
     if(rows.length)await saveBilling(rows);

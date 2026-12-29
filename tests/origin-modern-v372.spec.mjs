@@ -1151,29 +1151,25 @@ test('Origin task and memo lists keep readable typography with compact touch tar
  await host.locator('#desktopNav [data-route="tasks"]').click();
  const taskTitle=host.locator('.origin-task-collection .item-name');
  await expect(taskTitle).toHaveCount(1);
- const desktopFont=await taskTitle.evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
- expect(desktopFont).toBeGreaterThanOrEqual(14);
+ // 画面を切り替えた直後は一覧がもう一度描き直される。消えた要素を測らないよう、描き直しが済むまで測り直す。
+ const fontSize=locator=>expect.poll(()=>locator.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)));
+ await fontSize(taskTitle).toBeGreaterThanOrEqual(14);
  const groups=host.locator('.origin-task-group-toggle');
- expect(await groups.first().evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+ await expect.poll(()=>groups.first().evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
  await host.locator('#desktopNav [data-route="notes"]').click();
  const card=host.locator('.origin-memo-shell .memo-card');
  await expect(card).toHaveCount(1);
- const cardVisual=await card.evaluate(el=>{
-   const h=el.getBoundingClientRect().height;
-   return {height:h,titleSize:parseFloat(getComputedStyle(el.querySelector('h3')).fontSize),
-     bodySize:parseFloat(getComputedStyle(el.querySelector('p')).fontSize)};
- });
- expect(cardVisual.height).toBeLessThanOrEqual(205);
- expect(cardVisual.titleSize).toBeGreaterThanOrEqual(15);
- expect(cardVisual.bodySize).toBeGreaterThanOrEqual(13);
+ await fontSize(card.locator('h3')).toBeGreaterThanOrEqual(15);
+ await fontSize(card.locator('p').first()).toBeGreaterThanOrEqual(13);
+ const cardHeight=()=>card.evaluate(el=>el.isConnected?el.getBoundingClientRect().height:Infinity);
+ await expect.poll(cardHeight).toBeLessThanOrEqual(205);
  const dots=host.locator('.origin-memo-shell .origin-color-dot');
  await expect(dots).toHaveCount(6);
- expect(await dots.evaluateAll(els=>els.every(el=>el.getBoundingClientRect().height>=44))).toBe(true);
+ await expect.poll(()=>dots.evaluateAll(els=>els.length===6&&els.every(el=>el.getBoundingClientRect().height>=44))).toBe(true);
  await host.locator('[data-action="memo-layout"][data-value="list"]').click();
  await expect(host.locator('.memo-grid')).toHaveClass(/origin-memo-list/);
  await page.setViewportSize({width:390,height:800});
- const mobileSize=await card.locator('h3').evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
- expect(mobileSize).toBeGreaterThanOrEqual(15);
+ await fontSize(card.locator('h3')).toBeGreaterThanOrEqual(15);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
 });
 

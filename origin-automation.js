@@ -49,7 +49,7 @@ ${form && !form.id ? formMarkup() : can && !form ? '<button type="button" class=
     // 企業の管理者が、使わない機能を隠す。
     function featuresSection() {
       if (!office.enabled() || !office.canManage(office.home())) return '';
-      return `<section class="origin-management" data-group="features"><h2>使う機能</h2><p class="quiet-small">外した機能は、企業の全員の画面から消え、新しく書き込めなくなります。それまでの内容は残り、戻すとまた使えます。</p><div class="routine-pick">${Object.entries(core.FEATURES).map(([key, label]) => `<label class="routine-row" style="min-height:44px"><input type="checkbox" data-feature="${key}"${office.uses(key) ? ' checked' : ''}${work.busy ? ' disabled' : ''}>${label}</label>`).join('')}</div></section>`;
+      return `<section class="origin-management" data-group="features"><h2>使う機能</h2><p class="quiet-small">外した機能は、企業の全員の画面から消え、新しく書き込めなくなります。それまでの内容は残り、戻すとまた使えます。</p><div class="routine-pick">${Object.entries(core.FEATURES).map(([key, label]) => `<label class="routine-row" style="min-height:44px"><input type="checkbox" data-feature="${key}"${office.uses(key) ? ' checked' : ''}${work.busy || !office.inPlan(key) ? ' disabled' : ''}><span>${label}${office.inPlan(key) ? '' : '<small class="quiet-small" style="display:block">いまのプランでは使えません</small>'}</span></label>`).join('')}</div></section>`;
     }
 
     // 期限を過ぎたことは、知らせを受ける人の画面が、開いたときに自分の受信箱へ入れる。同じタスクと期限では1回だけ。

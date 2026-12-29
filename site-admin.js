@@ -5,13 +5,13 @@
   const session = await root.WorkBoardSession.ready, core = root.WorkBoardCompanyCore, { sanitizeName, inviteLink, accessPath } = root.WorkBoardSession;
   const { ref, get, update, push, query, orderByChild, limitToLast, serverTimestamp } = session.sdk.database;
   const mount = document.getElementById('siteAdmin'), DAY = 86400000, INVITE_DAYS = 7, DRILL_DAYS = 182, SHOWN = 200, { LIMITS } = core;
-  const KINDS = root.WorkBoardInquiry.KINDS, usage = root.WorkBoardSiteUsage, server = root.WorkBoardSession.service('WORK_BOARD_SITE', 'site');
+  const KINDS = root.WorkBoardInquiry.KINDS, usage = root.WorkBoardSiteUsage, presets = root.WorkBoardSitePlans, server = root.WorkBoardSession.service('WORK_BOARD_SITE', 'site');
   const CALL_TIME = 30000, REMOVE_TIME = 150000;
   const ACTIONS = Object.freeze({
     'company.create': '企業を作成', 'company.register': '企業として登録', 'company.plan': '上限と契約を変更', 'company.contact': '連絡先とメモを変更', 'company.pause': '利用を停止', 'company.resume': '利用を再開',
     'company.notice': '企業へのお知らせ', 'company.invite': '管理者を招待', 'company.uninvite': '管理者の招待を取り消し', 'site.notice': '全企業へのお知らせ',
     'company.closing': '解約の手続きを開始', 'company.unclose': '解約の手続きを中止', 'company.arm': '企業の削除を予約', 'company.disarm': '削除の予約を取り消し', 'company.remove': '企業を削除',
-    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.release': '2段階認証を外す'
+    'company.accept': '申し込みを承認', 'company.decline': '申し込みを見送り', 'site.reply': '問い合わせへの返信', 'site.close': '問い合わせを対応済みに変更', 'site.reopen': '問い合わせを未対応に戻す', 'site.drill': '復旧の訓練', 'site.preset': 'プランを変更', 'site.release': '2段階認証を外す'
   });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const clean = value => value && typeof value === 'object' ? value : {};
@@ -19,6 +19,7 @@
   const day = at => at ? core.dateOf(at).replaceAll('-', '/') : '';
   const clock = at => { const d = new Date(at); return `${day(at)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   let companies = [], unregistered = [], notice = null, log = [], inquiries = [], closedShown = false, tab = 'companies', opened = '', creating = false, busy = false, problem = '', made = null, state = 'loading';
+  let plans = [], editing = ''; // プランの一覧と、直しているプラン（'new' は新しいプラン）
   let drill = null; // 最後の復旧の訓練
   let measured = null, month = ''; // 無料枠と月末の人数。タブを開いたときにサーバーから読む。
 
@@ -27,7 +28,7 @@
   // ---- 読み書き --------------------------------------------------------------
   async function load() {
     try {
-      const [all, own, site, trained, records, asked] = await Promise.all([read('companies'), read(`userBoards/${session.uid}`), read('siteNotice'), read('siteDrill'), get(query(ref(session.db, 'siteAudit'), orderByChild('at'), limitToLast(SHOWN))), get(query(ref(session.db, 'siteInquiries'), orderByChild('at'), limitToLast(SHOWN)))]);
+      const [all, saved, own, site, trained, records, asked] = await Promise.all([read('companies'), read('sitePlans'), read(`userBoards/${session.uid}`), read('siteNotice'), read('siteDrill'), get(query(ref(session.db, 'siteAudit'), orderByChild('at'), limitToLast(SHOWN))), get(query(ref(session.db, 'siteInquiries'), orderByChild('at'), limitToLast(SHOWN)))]);
       companies = (await Promise.all(Object.entries(clean(all)).filter(([, item]) => item.plan).map(async ([id, item]) => {
         const [seats, slots, invite] = await Promise.all([read(accessPath(id, 'seats')), read(accessPath(id, 'departmentSlots')), item.invite ? read(accessPath(id, `invites/${item.invite.token}`)) : null]);
         return { id, ...item, seats: clean(seats), used: core.used(seats), departments: core.used(slots), pending: invite && !invite.usedBy ? { ...item.invite, expiresAt: invite.expiresAt } : null };
@@ -36,7 +37,7 @@
         try { return await read(accessPath(id, `members/${session.uid}/role`)) === 'admin' ? { id, name: String(await read(`roomsV2/${id}/shared/meta/roomName`) || id), members: clean(await read(accessPath(id, 'members'))), invites: clean(await read(accessPath(id, 'invites'))) } : null; }
         catch { return null; }
       }))).filter(Boolean);
-      notice = site; drill = trained; log = Object.entries(clean(records.val())).map(([id, item]) => ({ id, ...item })).sort((a, b) => b.at - a.at);
+      plans = presets.list(saved); notice = site; drill = trained; log = Object.entries(clean(records.val())).map(([id, item]) => ({ id, ...item })).sort((a, b) => b.at - a.at);
       inquiries = Object.entries(clean(asked.val())).map(([id, item]) => ({ id, ...item })).sort((a, b) => b.at - a.at);
       state = 'ready';
     } catch (error) { console.warn('管理者ボードを読めませんでした', error); state = 'error'; }
@@ -75,7 +76,9 @@
   }
   const tag = item => { const [kind, text] = status(item); return `<span class="tag ${kind}">${text}</span>`; };
   const planFields = (plan, trialEnd = null) => `<label>企業の名前<input name="name" maxlength="40" required value="${esc(plan.name || '')}"></label>
+${presets.companyFields(plans, plan)}
 <div class="pair"><label>人数の上限<input name="seats" type="number" min="1" max="${LIMITS.seats}" step="1" required value="${esc(plan.seats ?? 10)}"><small>招待中の人も数えます。</small></label><label>部署数の上限<input name="departments" type="number" min="0" max="${LIMITS.departments}" step="1" required value="${esc(plan.departments ?? 5)}"><small>しまった部署は数えません。</small></label></div>
+${presets.featureFields(plan.off)}
 <div class="pair"><label>契約の開始日（任意）<input name="start" type="date" value="${esc(plan.start || '')}"></label><label>契約の終了日（任意）<input name="until" type="date" value="${esc(plan.until || '')}"></label></div>
 <label class="check"><input type="checkbox" name="trial" value="1"${trialEnd ? ' checked' : ''}><span>お試しとして使ってもらう<small>終了日を過ぎると、読むことだけできるようになります。タスクや文書は残り、外して保存すると続きから使えます。</small></span></label>`;
   const errorBox = () => `<p class="error" role="alert">${esc(problem)}</p>`;
@@ -97,7 +100,7 @@ ${unregistered.map(item => `<section class="panel"><h2>「${esc(item.name)}」�
     return `<div><button type="button" class="plain" data-action="list" style="padding-left:0">← 企業の一覧</button></div><div class="head"><div><h1 tabindex="-1">${esc(item.plan.name)}</h1></div>${tag(item)}</div>${errorBox()}${requestMarkup(item)}
 <div class="columns"><div><section class="panel"><h2>上限と契約</h2>${item.closing ? '<p class="note">解約の手続き中は変えられません。</p>' : `<form data-form="plan" data-id="${esc(item.id)}">${planFields(item.plan, item.trialEnd)}<p class="note">終了日の${core.WARN_DAYS}日前から、ここと企業の管理者の画面に目印を出します。お試しでないときは、過ぎても自動では止まりません。</p><div class="actions"><button class="primary">保存</button></div></form>`}</section>
 <section class="panel"><h2>連絡先とメモ</h2><p class="note">企業の人には見えません。</p><form data-form="contact" data-id="${esc(item.id)}"><label>担当者<input name="person" maxlength="40" value="${esc(contact.person || '')}"></label><label>連絡先<input name="address" maxlength="120" value="${esc(contact.address || '')}"></label><label>メモ<textarea name="memo" maxlength="1000">${esc(contact.memo || '')}</textarea></label><div class="actions"><button class="primary">保存</button></div></form></section></div>
-<div><section class="panel"><h2>利用状況</h2><dl class="facts"><dt>人数</dt><dd>${item.used}人（上限${item.plan.seats}人）</dd><dt>部署</dt><dd>${item.departments}（上限${item.plan.departments}）</dd><dt>最後の利用</dt><dd>${day(item.lastUsed) || 'まだありません'}</dd><dt>作成日</dt><dd>${day(item.createdAt)}</dd></dl></section>
+<div><section class="panel"><h2>利用状況</h2><dl class="facts"><dt>プラン</dt><dd>${esc(item.plan.label || '名前なし')}（${esc(presets.featureText(item.plan.off))}）</dd><dt>人数</dt><dd>${item.used}人（上限${item.plan.seats}人）</dd><dt>部署</dt><dd>${item.departments}（上限${item.plan.departments}）</dd><dt>最後の利用</dt><dd>${day(item.lastUsed) || 'まだありません'}</dd><dt>作成日</dt><dd>${day(item.createdAt)}</dd></dl></section>
 <section class="panel"><h2>企業の管理者の招待</h2>${item.pending ? `<p>${esc(item.pending.name)}さんを招待中です（${item.pending.expiresAt > Date.now() ? `${day(item.pending.expiresAt)}まで` : '期限切れ'}）。</p>${item.pending.expiresAt > Date.now() ? linkBox(item.id, item.pending.token) : ''}<div class="actions"><button type="button" data-action="uninvite" data-id="${esc(item.id)}">招待を取り消す</button></div>`
       : `<p class="note">管理者がいなくなった企業へ、新しい管理者を招くときに使います。人数の上限のうち1人分を使います。</p><form data-form="invite" data-id="${esc(item.id)}"><label>管理者にする人の名前<input name="name" maxlength="12" autocomplete="off" required></label><div class="actions"><button>招待リンクを作る</button></div></form>`}</section>
 <section class="panel"><h2>この企業へのお知らせ</h2><p class="note">この企業の全員の「今日」に出ます。</p>${noticeForm(item.notice, item.id)}</section>
@@ -164,14 +167,15 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   function render(focus = false) {
     const item = companyOf(opened), scroll = root.scrollY;
     const body = state === 'loading' ? '<p class="note" role="status">読み込んでいます…</p>' : state === 'error' ? '<section class="panel"><p>読み込めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="reload">もう一度読み込む</button></div></section>'
-      : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
-    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
+      : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'plans' ? presets.markup(plans, companies, editing, problem) : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
+    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
     if (focus) { root.scrollTo(0, 0); mount.querySelector('h1')?.focus({ preventScroll: true }); } else root.scrollTo(0, scroll);
   }
 
   // ---- 操作 ------------------------------------------------------------------
   function planOf(values, used = 0, departments = 0) {
-    const plan = { name: values.name.normalize('NFKC').trim(), seats: Number(values.seats), departments: Number(values.departments), ...(values.start ? { start: values.start } : {}), ...(values.until ? { until: values.until } : {}) };
+    const label = values.label.normalize('NFKC').trim(), off = presets.offOf(values);
+    const plan = { name: values.name.normalize('NFKC').trim(), seats: Number(values.seats), departments: Number(values.departments), ...(label ? { label } : {}), ...(Object.keys(off).length ? { off } : {}), ...(values.start ? { start: values.start } : {}), ...(values.until ? { until: values.until } : {}) };
     const whole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
     problem = !plan.name ? '企業の名前を入力してください。' : !whole(plan.seats, 1, LIMITS.seats) ? `人数の上限は、1〜${LIMITS.seats}で入力してください。` : !whole(plan.departments, 0, LIMITS.departments) ? `部署数の上限は、0〜${LIMITS.departments}で入力してください。`
       : plan.seats < used ? `いま${used}人が使っているため、上限を${plan.seats}人にはできません。` : plan.departments < departments ? `いま${departments}つの部署があるため、上限を${plan.departments}にはできません。`
@@ -179,7 +183,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     return problem ? null : plan;
   }
   const fail = form => { let box = form.querySelector('.error'); if (!box) { box = document.createElement('p'); box.className = 'error'; box.setAttribute('role', 'alert'); form.querySelector('.actions').before(box); } box.textContent = problem; };
-  const planText = (plan, trial) => `${plan.seats}人・${plan.departments}部署${plan.until ? `・${plan.until}まで` : ''}${trial ? '（お試し）' : ''}`;
+  const planText = (plan, trial) => `${presets.text(plan)}${plan.until ? `・${plan.until}まで` : ''}${trial ? '（お試し）' : ''}`;
   // お試しなら、終了日の終わりの時刻を許可の設定が読める形でも残す。
   const trialChange = (id, values) => ({ [`companies/${id}/trialEnd`]: values.trial ? core.trialEndOf(values.until) : null });
   function sameName(form, values, id) {
@@ -209,6 +213,15 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       const item = companyOf(id), plan = planOf(values, item.used, item.departments);
       if (!plan) return fail(form);
       await save({ [`companies/${id}/plan`]: plan, ...trialChange(id, values), ...entry('company.plan', id, `${planText(item.plan, item.trialEnd)} → ${planText(plan, values.trial)}`) }, '保存しました');
+    },
+    async preset(form, values, id) {
+      const { problem: wrong, plan } = presets.read(values, plans, id);
+      problem = wrong;
+      if (problem) return fail(form);
+      const { name, ...rest } = plan, now = editing;
+      editing = '';
+      const ok = await save({ [`sitePlans/${id || push(ref(session.db, 'sitePlans')).key}`]: plan, ...entry('site.preset', 'site', presets.text({ label: name, ...rest })) }, `プラン「${name}」を保存しました`);
+      if (!ok) { editing = now; render(); }
     },
     async contact(form, values, id) {
       const contact = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
@@ -291,6 +304,9 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     const form = event.target;
     if (!busy) void submits[form.dataset.form](form, Object.fromEntries(new FormData(form)), form.dataset.id);
   });
+  mount.addEventListener('change', event => {
+    if (event.target.name === 'preset') presets.apply(event.target.form, plans, event.target.value);
+  });
   mount.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
     if (!button || busy) return;
@@ -307,6 +323,12 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
       return void save({ [`companies/${id}/closing`]: null, [`companies/${id}/trialEnd`]: item.closing.trialEnd || null, ...entry('company.unclose', id) }, '解約の手続きをやめました');
     }
     if (action === 'disarm') return void save({ [`companies/${id}/closing/armedAt`]: null, ...entry('company.disarm', id) }, '削除の予約を取り消しました');
+    if (action === 'preset-remove') {
+      const plan = plans.find(entry => entry.id === id);
+      if (!root.confirm(`プラン「${plan.name}」を消しますか？\nこのプランを選んだ企業の人数や機能は、そのまま変わりません。`)) return;
+      editing = '';
+      return void save({ [`sitePlans/${id}`]: null, ...entry('site.preset', 'site', `「${plan.name}」を消した`) }, `プラン「${plan.name}」を消しました`);
+    }
     if (action === 'usage-reload') return void loadUsage();
     if (action === 'notice-clear') return void save({ [id ? `companies/${id}/notice` : 'siteNotice']: null, ...entry(id ? 'company.notice' : 'site.notice', id || 'site', '取り下げ') }, 'お知らせを取り下げました');
     if (action === 'uninvite') {
@@ -326,7 +348,11 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     problem = '';
     if (action === 'inquiry-tab') { closedShown = id === 'done'; return render(); }
     if (action === 'reload') { state = 'loading'; render(); await load(); return render(); }
-    if (action === 'tab') { tab = id; opened = ''; creating = false; made = null; if (id === 'usage' && measured?.status !== 'ok' && server.endpoint()) void loadUsage(); }
+    if (action === 'tab') { tab = id; opened = ''; editing = ''; creating = false; made = null; if (id === 'usage' && measured?.status !== 'ok' && server.endpoint()) void loadUsage(); }
+    if (action.startsWith('preset-')) {
+      editing = action === 'preset-new' ? 'new' : action === 'preset-edit' ? id : ''; render();
+      return void mount.querySelector(editing ? 'form[data-form="preset"] input' : 'h1')?.focus();
+    }
     if (action === 'new') { creating = true; made = null; }
     if (action === 'open') opened = id;
     if (action === 'list') { opened = ''; creating = false; made = null; }

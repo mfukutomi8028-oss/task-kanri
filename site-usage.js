@@ -32,8 +32,8 @@
 <section class="panel"><h2>日ごとの記録</h2><div class="scroll" tabindex="0" role="region" aria-label="日ごとの記録の表"><table><thead><tr><th scope="col">日付</th>${LIMITS.map(item => `<th scope="col">${item.label}</th>`).join('')}</tr></thead><tbody>${days.map(day => `<tr><td class="number">${date(day.day)}</td>${LIMITS.map(item => `<td class="number">${known(day[item.key]) ? text(item, day[item.key]) : '－'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
   }
 
-  const HEADINGS = ['月', '企業', '企業の番号', '人数', '人数の上限', '部署', '部署数の上限', '状態', '測った日'];
-  const cells = (month, row) => [month, row.name, row.company_id, row.people, row.seat_limit, row.departments, row.department_limit, STATES[row.state] || row.state, row.measured_on];
+  const HEADINGS = ['月', '企業', '企業の番号', 'プラン', '人数', '人数の上限', '部署', '部署数の上限', '状態', '測った日'];
+  const cells = (month, row) => [month, row.name, row.company_id, row.plan || '', row.people, row.seat_limit, row.departments, row.department_limit, STATES[row.state] || row.state, row.measured_on];
   // Excelで開いたときに式として動かないよう、記号で始まる文字には印を付ける。
   const cell = value => { const safe = /^[=+\-@\t\r]/.test(String(value)) ? `'${value}` : String(value); return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe; };
   const csv = (month, rows) => `\ufeff${[HEADINGS, ...rows.map(row => cells(month, row))].map(row => row.map(cell).join(',')).join('\r\n')}\r\n`;

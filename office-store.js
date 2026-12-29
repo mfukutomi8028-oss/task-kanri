@@ -15,8 +15,10 @@
   const newId = () => sdk().push(at('id')).key;
   const rights = () => root.WorkBoardSession.current();
   // 企業が使うと決めている機能か。使わない機能は画面に出さず、許可の設定でも新しい書き込みを断る。
+  // 契約したプランで使えない機能（barred）は、企業の設定にかかわらず使えない。
+  const inPlan = key => barred[key] !== true;
   // 限定プロジェクトや、ログインを使わない端末だけの利用でも確かめられるよう、画面を出せるかとは分けて判定する。
-  const stopped = key => off[key] === true;
+  const stopped = key => off[key] === true || !inPlan(key);
   const uses = key => enabled() && !stopped(key);
   const setFeature = (key, use) => write({ [room(home(), `access/off/${key}`)]: use ? null : true });
   // 全社に書けるか。部署を開いているときも、企業のルームでの自分の権限で決まる。
@@ -39,11 +41,12 @@
   // ---- 読み込み ------------------------------------------------------------
   const boards = {}, forms = {}, records = {}, stops = new Map(), papers = new Map(), sentStatus = new Map();
   const lent = new Map();
-  let sheets = null, index = null, desks = null, sent = null, period = '', off = {};
+  let sheets = null, index = null, desks = null, sent = null, period = '', off = {}, barred = {};
   const today = () => core.textOf(new Date());
   function start() {
     if (!session.account || session.site) return;
     watch(at(room(home(), 'access/off')), value => { off = clean(value); });
+    watch(at(`companies/${home()}/plan/off`), value => { barred = clean(value); });
     if (!enabled()) return;
     const { query, orderByKey, orderByValue, orderByChild, limitToLast } = sdk();
     for (const place of places()) {
@@ -165,7 +168,7 @@
   const ready = Promise.all([Promise.resolve(root.WorkBoardSession?.ready), company.ready, staff.ready]).then(([value]) => { session = value || { account: false }; start(); });
   root.WorkBoardOffice = Object.freeze({
     ready, enabled, failed: () => failed, loaded: name => ({ bulletins: boards[here()]?.items !== undefined, checks: sheets !== null, papers: index !== null && desks !== null })[name],
-    uses, stopped, setFeature, io: { room, at, read, write, watch, follow, newId, author, sdk },
+    uses, stopped, inPlan, setFeature, io: { room, at, read, write, watch, follow, newId, author, sdk },
     here, home, uid: () => session.uid, user: () => session.user, today, places, placeName, canWrite, canManage, canCheck: () => may(here(), 'contributor', 'editor', 'admin'), canSend: () => !rights().readOnly, people,
     bulletins, unread, readers, canChange, saveBulletin, removeBulletin, markRead,
     sheets: () => sheets || [], activeSheets, recordsOf, checksLeft, showRange, saveSheet, stopSheet, removeSheet, mark,

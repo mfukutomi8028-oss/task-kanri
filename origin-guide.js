@@ -70,7 +70,7 @@
     return `<svg viewBox="0 0 320 170" aria-hidden="true">${parts.join('')}</svg>`;
   }
 
-  function create({ mount, notify, getView }) {
+  function create({ mount, notify, getView, openNews }) {
     // 見出しの読み上げを変えないよう、印は見出しの中ではなく隣に置く。
     function mark() {
       // 問い合わせに付ける画面の名前。見出しにはプロジェクト名などの中身が入ることがあるため、使わない。
@@ -90,10 +90,11 @@
       dialog.className = 'status-ask guide-dialog'; dialog.id = 'originGuideDialog'; dialog.setAttribute('aria-labelledby', 'originGuideTitle');
       dialog.innerHTML = `<form method="dialog"><h2 id="originGuideTitle">${guide ? `「${guide.title}」の使い方` : '使い方'}</h2>${guide ? `<p>${guide.lead}</p><div class="guide-screen">${figure(guide)}<ol>${guide.points.map(text => `<li>${text}</li>`).join('')}</ol></div>` : ''}
 <h3>キーだけの操作</h3><div data-guide-keys>${list()}</div><label class="guide-switch"><input type="checkbox" class="todo-check" name="keys"${keys.isOn() ? ' checked' : ''}/>1文字のキー操作を使う（自分だけの設定）</label><p>文字の入力中と、日本語の変換中は動きません。読み上げソフトを使うなど、ほかのキー操作と重なるときは切ってください。</p>
-<footer>${root.WorkBoardInquiry?.available() ? '<button type="button" class="secondary-button" data-guide-ask>問い合わせる</button>' : ''}<button type="submit" class="primary-button">閉じる</button></footer></form>`;
+<footer><button type="button" class="secondary-button" data-guide-news>変わったこと</button>${root.WorkBoardInquiry?.available() ? '<button type="button" class="secondary-button" data-guide-ask>問い合わせる</button>' : ''}<button type="submit" class="primary-button">閉じる</button></footer></form>`;
       mount.appendChild(dialog);
       for (const type of ['input', 'click', 'keydown']) dialog.addEventListener(type, event => event.stopPropagation());
       dialog.querySelector('[data-guide-ask]')?.addEventListener('click', () => { dialog.close(); root.WorkBoardInquiry.open(); });
+      dialog.querySelector('[data-guide-news]').addEventListener('click', () => { dialog.close(); openNews(); });
       dialog.addEventListener('close', () => { dialog.remove(); (back?.getClientRects().length ? back : mount.querySelector('#workspace .page-help'))?.focus({ preventScroll: true }); });
       dialog.addEventListener('change', async event => {
         event.stopPropagation();

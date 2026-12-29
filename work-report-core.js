@@ -109,7 +109,19 @@
   }
   const reasonText = report => report.byReason.map(row => `${row.name} ${row.count}件`).join('、');
 
-  function build(allTasks, { unit = 'month', offset = 0, assignee = '', now = Date.now() } = {}) {
+  // 受付に届いてから、はじめて返事をするまでの時間（時間単位の中央値）。まだ返事をしていないものは数だけ出す。
+  function replies(items, range) {
+    const received = items.filter(item => within(item.createdAt, range)), answered = received.filter(item => item.repliedAt >= item.createdAt);
+    return { received: received.length, waiting: received.length - answered.length, hours: median(answered.map(item => (item.repliedAt - item.createdAt) / 3600000)) };
+  }
+
+  const PREVIOUS = Object.freeze({ week: '前の週', month: '前の月', quarter: '前の四半期' });
+  const NOW_PREVIOUS = Object.freeze({ week: '先週', month: '先月', quarter: '前の四半期' });
+  // 比べる相手の呼び方。途中の期間は、同じ経過時点までと比べることも書く。
+  const comparedName = period => period.current ? `${NOW_PREVIOUS[period.unit]}の同じ時点` : PREVIOUS[period.unit];
+
+  // items は受付に届いた依頼。受付を使っていなければ null。
+  function build(allTasks, { unit = 'month', offset = 0, assignee = '', now = Date.now(), items = null, itemLimit = Infinity } = {}) {
     const tasks = assignee ? allTasks.filter(task => task.assignee === assignee) : allTasks;
     const period = periodRange(unit, offset, now);
     const comparison = comparisonRange(unit, offset, now);
@@ -118,9 +130,11 @@
     const open = tasks.filter(task => !task.completed);
     const overdue = open.filter(task => deadlineOf(task) > 0 && deadlineOf(task) < now)
       .sort((a, b) => deadlineOf(a) - deadlineOf(b));
+    // 新しい依頼だけを読んでいるため、比べる期間の始めまで届いていなければ出さない。
+    const whole = items && (items.length < itemLimit || items.some(item => item.createdAt < comparison.from)) ? items : null;
     const groups = { created: current.created, completed: current.completed, open, overdue };
     return {
-      period, comparison, assignee, ...current, previous, open, overdue,
+      period, comparison, comparedName: comparedName(period), assignee, intake: whole && { ...replies(whole, period), previous: replies(whole, comparison) }, ...current, previous, open, overdue,
       completed: [...current.completed].sort((a, b) => b.completedAt - a.completedAt),
       buckets: buildBuckets(period, current.created, current.completed),
       byCategory: breakdown('category', groups),
@@ -139,9 +153,20 @@
     return `${value < 10 ? Math.round(value * 10) / 10 : Math.round(value)}日`;
   }
 
+  const hourText = value => value === null ? '—' : value < 1 ? '1時間未満' : value < 48 ? `${Math.round(value * 10) / 10}時間` : dayText(value / 24);
+
+  /** 週報の下書き。week はその週の月曜日の0時。終わったこと、遅れていること、次の週の予定を並べる。 */
+  function weeklyDraft(tasks, week, now, limit = 15) {
+    const range = { from: week, to: addDays(week, 7).getTime() }, next = { from: range.to, to: addDays(week, 14).getTime() }, open = tasks.filter(task => !task.completed && !(task.createdAt >= range.to));
+    const done = tasks.filter(task => task.completed && task.completedAt > 0 && within(task.completedAt, range)).sort((a, b) => a.completedAt - b.completedAt);
+    const byDue = (a, b) => deadlineOf(a) - deadlineOf(b), late = open.filter(task => deadlineOf(task) > 0 && deadlineOf(task) < Math.min(now, range.to)).sort(byDue);
+    const ahead = open.filter(task => deadlineOf(task) > 0 && within(deadlineOf(task), next)).sort(byDue), due = task => `期限 ${shortDate(`${task.dueDate}T00:00`)}`;
+    const part = (title, list, detail) => [`■ ${title}（${list.length}件）`, ...(list.length ? list.slice(0, limit).map(task => { const note = detail(task).filter(Boolean).join('、'); return `・${task.title}${note ? `（${note}）` : ''}`; }) : ['・なし']), ...(list.length > limit ? [`・ほか${list.length - limit}件`] : [])];
+    return [...part('終わったこと', done, task => [task.assignee]), '', ...part('遅れていること', late, task => [due(task), task.assignee]), '', ...part('次の週の予定', ahead, task => [due(task), task.assignee]), '', '■ 困っていること・相談したいこと', '・'].join('\n');
+  }
+
   function toText(report, { limit = 10 } = {}) {
-    const { period, previous } = report;
-    const compared = period.current ? '前の期間の同時点' : '前の期間';
+    const { period, previous, comparedName: compared, intake } = report;
     const lastDay = shortDate(addDays(period.to, -1));
     const range = period.unit === 'week' ? '' : `（${shortDate(period.from)}〜${lastDay}）`;
     const lines = [`【業務報告】${period.label}${range}`];
@@ -151,7 +176,8 @@
       ...(report.byReason.length ? [`　うち ${reasonText(report)}`] : []),
       `・新規：${report.created.length}件（${compared} ${previous.created.length}件）`,
       `・期限内完了率：${percent(report.onTimeRate)}${report.withDeadline ? `（${report.onTime}/${report.withDeadline}件）` : ''}`,
-      `・完了までの日数：${dayText(report.medianDays)}${report.medianDays === null ? '' : '（中央値）'}`);
+      `・完了までの日数：${dayText(report.medianDays)}${report.medianDays === null ? '' : '（中央値）'}`,
+      ...(intake?.received ? [`・受付に届いた依頼：${intake.received}件（返事までの時間 ${hourText(intake.hours)}${intake.waiting ? `、まだ返事をしていない ${intake.waiting}件` : ''}）`] : []));
     const categories = report.byCategory.filter(row => row.completed);
     if (categories.length) lines.push('', '■ 分類別の完了件数', ...categories.map(row => `・${row.name}：${row.completed}件`));
     if (report.completed.length) {
@@ -165,5 +191,5 @@
     return lines.join('\n');
   }
 
-  root.WorkBoardReportCore = Object.freeze({ UNITS, periodRange, comparisonRange, deadlineOf, build, reasonText, toText, percent, dayText });
+  root.WorkBoardReportCore = Object.freeze({ UNITS, periodRange, comparisonRange, mondayOf, deadlineOf, build, reasonText, toText, weeklyDraft, percent, dayText, hourText });
 })(globalThis);
