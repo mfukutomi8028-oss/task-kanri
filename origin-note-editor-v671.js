@@ -377,7 +377,12 @@
       if(ev.inputType==='insertText'&&typeof ev.data==='string'){ev.preventDefault();edit=null;replaceSelection(ev.data,r);return;}
       if(ev.inputType.startsWith('format'))ev.preventDefault();
     });
-    listen(surface,'paste',ev=>{if(composing||!ev.clipboardData)return;ev.preventDefault();replaceSelection(ev.clipboardData.getData('text/plain'));});
+    listen(surface,'paste',ev=>{if(composing||!ev.clipboardData)return;ev.preventDefault();
+      const pasted=ev.clipboardData.getData('text/plain'),r=remember();
+      // リンクを表示できる欄（説明とコメント）では、選んだ文字にURLを貼るとリンクにする。
+      const link=lineTools&&r.start!==r.end?root.WorkBoardRichText?.linkFor(text.slice(r.start,r.end),pasted):'';
+      replaceSelection(link&&text.length-(r.end-r.start)+link.length<=limit?link:pasted,r);
+    });
     for(const name of ['copy','cut'])listen(surface,name,ev=>{
       const r=remember();if(composing||!ev.clipboardData||r.start===r.end)return;
       ev.preventDefault();ev.clipboardData.setData('text/plain',text.slice(r.start,r.end));
@@ -412,7 +417,7 @@
       if(command){ev.preventDefault();formatSelection(toggler(command[0]));}
     });
     render();
-    return {surface,getText:()=>text,getFormat:()=>value,getSelection:()=>({...remember()}),focusSelection,
+    return {surface,getText:()=>text,getFormat:()=>value,getSelection:()=>({...remember()}),focusSelection,insert:value=>{if(!composing)replaceSelection(value);},
       destroy(){controller.abort();holder.remove();surface.remove();textarea.hidden=false;delete textarea.dataset.originNoteBacking;if(originalId)textarea.id=originalId;if(stickyId)textarea.dataset.stickyText=stickyId;}};
   }
   root.WorkBoardOriginNoteEditorV671=Object.freeze({attach,renderInto,markup,installStyles,linePrefix});

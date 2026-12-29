@@ -22,6 +22,14 @@
 .rich-text em{font-style:italic;font-synthesis:weight style}`;
 
   const URL_PATTERN = /https?:\/\/[^\s<>"'`「」『』（）、。，．【】\u3000]+/g;
+  // 選んだ文字にURLを貼ると「[文字](URL)」になる。文書と同じ書き方で、表示では文字だけを出す。
+  const NAMED = /\[([^[\]\n]{1,200})\]\((https?:\/\/[^\s()<>"']+)\)/g;
+  const LINKS = new RegExp(`${NAMED.source}|${URL_PATTERN.source}`, 'g');
+  function linkFor(label, pasted) {
+    const url = String(pasted || '').trim();
+    if (!/^https?:\/\/\S+$/.test(url) || !label.trim() || /[[\]\n]/.test(label) || label.length > 200 || /^https?:\/\/\S+$/.test(label.trim())) return '';
+    try { return `[${label}](${new URL(url).href.replace(/[()'"<>]/g, ch => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)})`; } catch { return ''; }
+  }
   const escape = value => value.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
   const lineKind = line => { const prefix = editor.linePrefix(line); return { ...prefix, kind: prefix.kind || 'p' }; };
@@ -35,13 +43,14 @@
   }
   function inline(text, runs, start, end) {
     let markup = '', cursor = start;
-    for (const match of text.slice(start, end).matchAll(URL_PATTERN)) {
-      const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
+    for (const match of text.slice(start, end).matchAll(LINKS)) {
+      const named = match[2], url = named || match[0].replace(/[.,;:!?)\]}]+$/, '');
       let safe = '';
       try { safe = new URL(url).href; } catch { continue; }
-      const from = start + match.index, to = from + url.length;
-      markup += slice(text, runs, cursor, from) + `<a href="${escape(safe)}" target="_blank" rel="noopener noreferrer">${slice(text, runs, from, to)}</a>`;
-      cursor = to;
+      const from = start + match.index, end = from + (named ? match[0] : url).length;
+      const shown = named ? [from + 1, from + 1 + match[1].length] : [from, end];
+      markup += slice(text, runs, cursor, from) + `<a href="${escape(safe)}" target="_blank" rel="noopener noreferrer"${named ? ` title="${escape(safe)}"` : ''}>${slice(text, runs, ...shown)}</a>`;
+      cursor = end;
     }
     return markup + slice(text, runs, cursor, end);
   }
@@ -65,7 +74,7 @@
   }
 
   // 一覧や通知など、1行で見せる場所のための文章。
-  const plain = value => String(value ?? '').split('\n').map(line => line.slice(lineKind(line).length)).join(' ').replace(/\s+/g, ' ').trim();
+  const plain = value => String(value ?? '').replace(NAMED, '$1').split('\n').map(line => line.slice(lineKind(line).length)).join(' ').replace(/\s+/g, ' ').trim();
 
-  root.WorkBoardRichText = Object.freeze({ css, markup, plain });
+  root.WorkBoardRichText = Object.freeze({ css, markup, plain, linkFor });
 })(window);

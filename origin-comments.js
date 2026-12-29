@@ -30,7 +30,7 @@
 .comment-send .primary-button{min-width:150px}
 .comment-notified{margin:9px 0 0;font-size:12px;color:var(--muted)}`;
 
-  function create({ mount, esc, notify, getSnapshot, findTask, send, isBusy, confirm, people, drafts, dateControl, attachDates }) {
+  function create({ mount, esc, icon, notify, getSnapshot, findTask, send, isBusy, confirm, people, drafts, dateControl, attachDates }) {
     const $ = selector => mount.querySelector(selector);
     const bridge = () => root.WorkBoardOriginCommentBridge;
     const editors = new WeakMap(), openThreads = new Set();
@@ -54,6 +54,7 @@
       textarea.value = value;
       editors.set(target, root.WorkBoardOriginNoteEditorV671.attach(textarea, { format, onChange, showInstruction: false, choicesBar: false, lineTools: true }));
     }
+    const phrases = root.WorkBoardOriginCommentPhrases.create({ mount, esc, icon, notify, getSnapshot, insert: (target, text) => editors.get(target)?.insert(text) });
     const options = (values, current) => [...new Set([current, ...values])].filter(Boolean)
       .map(value => `<option value="${esc(value)}" ${value === current ? 'selected' : ''}>${esc(value)}</option>`).join('');
     function formMarkup(task) {
@@ -70,7 +71,7 @@ ${snapshot.canEdit ? `<label class="form-field">状態<select name="status">${op
 <label class="form-field">期限時刻<input type="time" name="dueTime" value="${esc(base.dueTime)}"/></label>` : ''}</fieldset>
 ${people.markup()}
 <p class="comment-summary" role="status" hidden></p><p class="origin-schedule-error" role="alert" hidden></p>
-<div class="comment-send"><button class="primary-button" type="submit">コメントを送信</button></div></form>`;
+${phrases.markup()}<div class="comment-send"><button class="primary-button" type="submit">コメントを送信</button></div></form>`;
     }
     const values = target => Object.fromEntries(Object.keys(FIELDS).map(name => [name, target.elements[name]?.value ?? JSON.parse(target.dataset.base)[name]]));
     const labelOf = (name, value) => value || (name === 'dueDate' ? '期限なし' : 'なし');

@@ -561,7 +561,7 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
     mount.addEventListener('keydown', event => {
       if (event.key === 'Escape' && $('.doc-menu[open]')) { event.stopPropagation(); const menu = $('.doc-menu[open]'); menu.removeAttribute('open'); menu.querySelector('summary').focus(); return; }
       if (!mine(event) || mode !== 'edit') return;
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') { event.preventDefault(); event.stopPropagation(); return void save(); }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.isComposing && (event.key.toLowerCase() === 's' || event.key === 'Enter')) { event.preventDefault(); event.stopPropagation(); return void save(); }
       if (event.target.id !== 'documentText' || event.isComposing) return;
       if (picks) {
         const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -579,10 +579,13 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
     }, true);
     mount.addEventListener('paste', event => {
       if (event.target.id !== 'documentText') return;
-      const table = words.fromTsv(event.clipboardData?.getData('text/plain') || '');
+      const pasted = event.clipboardData?.getData('text/plain') || '', area = event.target;
+      const link = root.WorkBoardRichText.linkFor(area.value.slice(area.selectionStart, area.selectionEnd), pasted);
+      if (link) { event.preventDefault(); return replace(area.selectionStart, area.selectionEnd, link); }
+      const table = words.fromTsv(pasted);
       if (!table) return;
       event.preventDefault();
-      const box = event.target, { selectionStart: a, selectionEnd: b, value } = box, lead = a && value[a - 1] !== '\n' ? '\n' : '';
+      const box = area, { selectionStart: a, selectionEnd: b, value } = box, lead = a && value[a - 1] !== '\n' ? '\n' : '';
       replace(a, b, `${lead}${table}\n`);
       notify('表として貼り付けました。');
     });

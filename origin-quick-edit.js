@@ -12,6 +12,7 @@ button.fact-control{display:flex;align-items:center;justify-content:space-betwee
 button.fact-control svg{flex:none;color:var(--muted)}
 .fact-due{display:grid;gap:9px;margin-top:4px;font-size:14px;font-weight:500}
 .fact-due-fields{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.fact-due-fields .date-segment-control-v127{flex:0 1 260px;width:auto;min-width:0}
 .fact-due-fields input[type=time]{min-height:44px;padding:5px 9px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font:inherit}
 .fact-due-actions{display:flex;flex-wrap:wrap;gap:8px}
 .fact-due .date-picks{margin:0}
