@@ -11,9 +11,9 @@
   const PEOPLE = svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6M16 5.2a3 3 0 0 1 0 5.6M18 14.6c1.9.8 3 2.7 3 5.4"/>');
   const ERRORS = Object.freeze({
     conflict: 'ほかの端末の更新と重なったか、権限がないため、変えられませんでした。画面を読み込み直して、もう一度お試しください。', network: '保存できませんでした。通信を確認して、もう一度お試しください。',
-    'permission-denied': 'この操作は、企業の管理者だけが行えます。', unregistered: '部署を使うには、業務管理ボードの運営者による企業の登録が必要です。'
+    'permission-denied': 'この操作は、企業の管理者だけが行えます。', unregistered: '部署を使うには、Matomiaの運営者による企業の登録が必要です。'
   });
-  const errorText = result => result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更を業務管理ボードの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network;
+  const errorText = result => result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更をMatomiaの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network;
 
   const css = `
 .side-projects:has(.side-places){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -171,7 +171,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       try { hidden = root.localStorage.getItem(HIDDEN + store.companyId()) || ''; } catch { /* 出すだけ */ }
       const items = store.notices().map(item => ({ key: `n${item.at}`, text: item.text }));
       const term = core.term(store.company().plan?.until);
-      if (term.state === 'near' || term.state === 'over') items.push({ key: `t${store.company().plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、業務管理ボードの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、業務管理ボードの運営者へ連絡してください。` });
+      if (term.state === 'near' || term.state === 'over') items.push({ key: `t${store.company().plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matomiaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matomiaの運営者へ連絡してください。` });
       const key = items.map(item => item.key).join('|');
       if (!items.length || hidden === key) return '';
       return `<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;

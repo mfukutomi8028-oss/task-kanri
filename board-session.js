@@ -359,7 +359,7 @@
   let siteAdmin = false;
   const siteLink = () => siteAdmin ? el('p', {}, el('a', { class: 'board-session-link', href: 'admin.html' }, '管理者ボードを開く')) : null;
   async function enterSite(account) {
-    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、業務管理ボード全体の管理者だけが使えます。'),
+    if (!siteAdmin) return show('この画面は開けません', el('p', {}, '管理者ボードは、Matomia全体の管理者だけが使えます。'),
       button('自分のボードへ戻る', () => location.assign('./'), 'board-session-primary'), signedInNote(account.email));
     const { app, auth, db, sdk } = connection;
     current = Object.freeze({ account: true, site: true, uid: account.uid, email: account.email, app, auth, db, sdk });

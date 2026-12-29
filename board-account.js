@@ -86,7 +86,7 @@
       return el('label', {}, input, item.name);
     }));
   }
-  const fullText = limit => `人数の上限（${limit}人）に達しています。使わない招待を取り消すか、上限の変更を業務管理ボードの運営者へ依頼してください。`;
+  const fullText = limit => `人数の上限（${limit}人）に達しています。使わない招待を取り消すか、上限の変更をMatomiaの運営者へ依頼してください。`;
   // 部署は一覧から外れた後でも取り消せるよう、招待に書いてあるものを使う。
   const inviteChanges = (token, item) => Object.fromEntries([session.roomId, ...Object.keys(item.departments || {})].map(id => [`${board.accessPath(id, 'invites')}/${token}`, null]));
   const openInvites = () => Object.entries(invites).filter(([, item]) => !item.usedBy);

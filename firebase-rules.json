@@ -260,7 +260,7 @@
                 ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12 && (!data.exists() || newData.val() === data.val())"
               },
               "by": {
-                ".validate": "data.exists() ? newData.val() === data.val() : (newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val() || (newData.val() === '業務管理ボード' && newData.parent().child('role').val() === 'admin'))"
+                ".validate": "data.exists() ? newData.val() === data.val() : (newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val() || (newData.val() === 'Matomia' && newData.parent().child('role').val() === 'admin'))"
               },
               "createdAt": {
                 ".validate": "newData.val() === (data.exists() ? data.val() : now)"

@@ -29,7 +29,7 @@ const canEdit = `${signedIn} && (${role} === 'editor' || ${role} === 'admin') &&
 const isContributor = `${signedIn} && ${role} === 'contributor' && ${isOpen}`, canPost = `${signedIn} && (${role} === 'editor' || ${role} === 'admin' || ${role} === 'contributor') && ${isOpen}`;
 const isAdmin = `${signedIn} && ${role} === 'admin' && ${isOpen}`;
 const isOwner = `${isSelf} && ${member('$uid')}.exists() && ${isOpen}`;
-// 業務管理ボード全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
+// Matomia全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
 const isSiteAdmin = `${signedIn} && root.child('siteAdmins/' + auth.uid).val() === true`;
 const name = 'newData.isString() && newData.val().length >= 1 && newData.val().length <= 12';
 const noOther = { $other: { '.validate': false } };
@@ -115,7 +115,7 @@ const fixed = '(!data.exists() || newData.val() === data.val())';
 const inCompany = `newData.parent().parent().parent().parent().child(${companyFrom("newData.parent().parent().child('origin')")} + '/access/members/' + $uid)`;
 const keepsAdmin = `(!${isSub} || ${inCompany}.child('role').val() !== 'admin' || newData.child('role').val() === 'admin')`;
 const keepsSeat = "(!newData.exists() || !data.hasChild('seat') || newData.hasChild('seat'))";
-const OPERATOR = '業務管理ボード';
+const OPERATOR = 'Matomia';
 const dateText = { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' };
 const limitOf = (kind, slot, min) => ({ '.validate': `newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= ${min} && newData.val() <= ${LIMITS[kind]} && !newData.parent().parent().parent().parent().child('roomsV2/' + $board + '/access/${slot}/s' + (newData.val() + 1)).exists()` });
 const notice = { '.validate': "newData.hasChildren(['text', 'until', 'at'])", text: text(1, 200), until: { '.validate': 'newData.isNumber()' }, at: { '.validate': 'newData.val() === now' }, ...noOther };

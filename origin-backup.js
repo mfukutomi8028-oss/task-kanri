@@ -15,7 +15,7 @@
   const ERRORS = {
     'not-json': 'ファイルを読み取れませんでした。「控えを保存」で作ったファイルを選んでください。', 'not-backup': 'このシステムの控えではありません。「控えを保存」で作ったファイルを選んでください。',
     newer: '新しい形式の控えです。画面を読み込み直してから、もう一度お試しください。', broken: 'ファイルの中身が、保存したときと変わっています。手を加えていない控えを選んでください。', 'too-large': 'ファイルが大きすぎます。',
-    mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しい部署を作れませんでした。企業の管理者としてログインし直してください。', unregistered: '戻すには、業務管理ボードの運営者による企業の登録が必要です。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
+    mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しい部署を作れませんでした。企業の管理者としてログインし直してください。', unregistered: '戻すには、Matomiaの運営者による企業の登録が必要です。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
   };
   const date = at => { const d = new Date(at); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
 
@@ -86,7 +86,7 @@
         fail(''); lock(true); progress.hidden = false; progress.textContent = '新しい部署を作っています…';
         const result = await store.restore(chosen, name, (at, all) => { progress.textContent = `書き戻しています… ${at + 1}／${all}`; });
         lock(false);
-        if (!result.ok) { progress.hidden = true; return fail(result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更を業務管理ボードの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network); }
+        if (!result.ok) { progress.hidden = true; return fail(result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。使わない部署をしまうか、上限の変更をMatomiaの運営者へ依頼してください。` : ERRORS[result.error] || ERRORS.network); }
         progress.hidden = true;
         form.innerHTML = `<h2 id="originBackupTitle">「${esc(name)}」を作りました</h2><p>書き戻した件数と中身が、控えと一致しました。</p>${countsMarkup(result.counts)}<p>一緒に使う人は、左メニューの「部署と権限」で選んでください。</p><footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><a class="primary-button" href="${esc(store.link(result.id))}">新しい部署を開く</a></footer>`;
         form.querySelector('a').focus();

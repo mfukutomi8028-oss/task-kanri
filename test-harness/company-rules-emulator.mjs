@@ -27,14 +27,14 @@ try {
   for (const name of ['運営', '社長', '社員', '課員', '新入', '余分']) await createAccount(PROJECT, name);
   await put('siteAdmins', { [uidOf('運営')]: true });
   const [site, boss, staff, clerk, rookie, extra, other, nobody] = await Promise.all(['運営', '社長', '社員', '課員', '新入', '余分', '他社', '未ログイン'].map(connect));
-  const C = fresh('b'), R = `roomsV2/${C}`, A = `${R}/access`, OP = '業務管理ボード';
+  const C = fresh('b'), R = `roomsV2/${C}`, A = `${R}/access`, OP = 'Matomia';
   const plan = change => ({ name: '合成株式会社', seats: 3, departments: 2, ...change });
   const invitation = change => ({ board: '合成株式会社', role: 'admin', name: '社長', by: OP, createdAt: stamp, expiresAt: Date.now() + DAY, seat: 1, ...change });
   const found = (user, change = {}, room = C) => ({
     [`companies/${room}/plan`]: plan(), [`companies/${room}/createdAt`]: stamp, [`roomsV2/${room}/access/origin`]: { from: 'site', by: user.uid }, [`roomsV2/${room}/shared/meta`]: { roomName: '合成株式会社', users: ['社長'] },
     [`roomsV2/${room}/access/invites/${token('a')}`]: invitation(), [`roomsV2/${room}/access/seats/s1`]: token('a'), ...change });
 
-  // 企業を作れるのは、業務管理ボード全体の管理者だけ。
+  // 企業を作れるのは、Matomia全体の管理者だけ。
   for (const [label, user] of [['ほかの企業の管理者', other], ['一般の人', staff], ['未ログイン', nobody]]) {
     await deny(`${label}の企業の作成`, () => user.update(found(user)));
     await deny(`${label}のルームだけの作成`, () => user.update({ [`${A}/origin`]: { from: 'test-company-other', by: user.uid }, [`${A}/members/${user.uid}`]: { role: 'admin', name: '他社' }, [`userBoards/${user.uid}/${C}`]: true }));

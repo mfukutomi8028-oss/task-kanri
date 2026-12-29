@@ -3,7 +3,7 @@
 (function installCompanyCore(root) {
   'use strict';
   if (root.WorkBoardCompanyCore) return;
-  const OPERATOR = '業務管理ボード', DAY = 86400000, WARN_DAYS = 30;
+  const OPERATOR = 'Matomia', DAY = 86400000, WARN_DAYS = 30;
   const clean = value => value && typeof value === 'object' ? value : {};
   const random = length => Array.from(root.crypto.getRandomValues(new Uint8Array(length)), value => (value % 36).toString(36)).join('');
   const companyId = () => `b-${random(24)}`, departmentId = () => `d-${random(24)}`, inviteToken = () => random(32);
