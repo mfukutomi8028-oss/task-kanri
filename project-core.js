@@ -4,7 +4,7 @@
   'use strict';
   if (root.WorkBoardProjectCore) return;
 
-  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999,
+  const LIMITS = Object.freeze({ name: 40, description: 2000, milestoneName: 40, milestones: 50, links: 50, linkTitle: 60, linkUrl: 1000, hours: 9999, weekHours: 100,
     statuses: 10, statusName: 20, fields: 20, fieldName: 30, fieldOptions: 30, optionName: 40, fieldText: 200, fieldLong: 2000, fieldRestoreDays: 30, categoryTemplate: 1000 });
   // 先頭と最後の状態は、どのプロジェクトでも同じ。間だけをプロジェクトごとに決める。
   const FIRST_STATUS = '未着手', DONE_STATUS = '完了';
@@ -33,12 +33,25 @@
     const number = Number(value);
     return Number.isFinite(number) && number > 0 ? Math.min(LIMITS.hours, Math.round(number * 4) / 4) : 0;
   };
+  // 作業時間の記録を含む実績は、分の端数があるため丸めない。
+  const spent = value => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
+  const cents = value => Math.round(value * 100) / 100;
+  // 1週間に使える時間。値を決めていない人は載せない（初期値は決めない）。
+  function normalizeWeekHours(value) {
+    const rows = new Map();
+    for (const item of Array.isArray(value) ? value : Object.values(value || {})) {
+      const name = String(item?.name || '').trim().slice(0, 40), amount = Math.min(LIMITS.weekHours, hours(item?.hours));
+      if (name && amount) rows.set(name, { name, hours: amount });
+    }
+    return [...rows.values()];
+  }
   const isLink = value => /^https?:\/\/[^\s]+$/i.test(String(value || ''));
 
   function normalizeMilestone(id, value) {
     const startDate = dateOr(value?.startDate), dueDate = dateOr(value?.dueDate);
     return { id: String(id), name: text(value?.name, LIMITS.milestoneName) || '名称未設定',
-      startDate: startDate && dueDate && startDate > dueDate ? '' : startDate, dueDate, done: Boolean(value?.done) };
+      startDate: startDate && dueDate && startDate > dueDate ? '' : startDate, dueDate, done: Boolean(value?.done),
+      ...(value?.done && normalizeResult(value.result) ? { result: normalizeResult(value.result) } : {}) };
   }
   const same = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
   function normalizeStatuses(list) {
@@ -223,36 +236,60 @@
     const total = tasks.length, done = tasks.filter(task => task.completed).length;
     const open = tasks.filter(task => !task.completed);
     const estimate = tasks.reduce((sum, task) => sum + hours(task.estimate), 0);
-    const actual = tasks.reduce((sum, task) => sum + hours(task.actual), 0);
+    const actual = cents(tasks.reduce((sum, task) => sum + spent(task.actual), 0));
     return { total, done, open: open.length, percent: total ? Math.floor(done / total * 100) : 0,
       overdue: open.filter(task => task.due && task.due < today).length,
       dueSoon: open.filter(task => task.due && task.due >= today && task.due <= addDays(today, 7)).length,
       unscheduled: open.filter(task => !task.due).length, estimate, actual };
   }
 
+  // 残り作業のグラフのもと。日ごとの、期限を迎える量（plan）と終わった量（done）。
+  // 終えたマイルストーンにはこれを残しておき、タスクを次へ移しても過去の線が変わらないようにする。
   // 全件に予定時間があるときだけ時間で数える。混ざっていると、残量を正しく比べられない。
+  function workLog(milestone, tasks) {
+    const unit = tasks.length && tasks.every(task => hours(task.estimate) > 0) ? 'hours' : 'count', plan = new Map(), done = new Map();
+    const add = (map, date, value) => map.set(date, Math.round(((map.get(date) || 0) + value) * 100) / 100);
+    let total = 0;
+    for (const task of tasks) {
+      const value = unit === 'hours' ? hours(task.estimate) : 1;
+      total += value;
+      if (isDate(task.due)) add(plan, task.due, value);
+      // 完了日の分からない完了は、最初から終わっていたものとして数える。
+      if (task.completed) add(done, dayOf(task.completedAt) || milestone.startDate || task.due || '2000-01-01', value);
+    }
+    const rows = map => [...map].sort(([x], [y]) => x.localeCompare(y));
+    return { unit, total: Math.round(total * 100) / 100, plan: rows(plan), done: rows(done) };
+  }
+  function normalizeLog(value) {
+    const rows = list => (Array.isArray(list) ? list : Object.values(list || {})).map(row => [dateOr(row?.[0]), Number(row?.[1]) || 0]).filter(([date, amount]) => date && amount > 0);
+    return { unit: value?.unit === 'hours' ? 'hours' : 'count', total: Math.max(0, Number(value?.total) || 0), plan: rows(value?.plan), done: rows(value?.done) };
+  }
+  // マイルストーンを終えたときに残す結果。tasks は、残りを移す前の全件。
+  function milestoneResult(milestone, tasks, { endedAt, movedTo = '', by = '' }) {
+    const done = tasks.filter(task => task.completed).length, sum = (key, read) => cents(tasks.reduce((value, task) => value + read(task[key]), 0));
+    return { endedAt, total: tasks.length, done, moved: tasks.length - done, movedTo, estimate: sum('estimate', hours), actual: sum('actual', spent), by, log: workLog(milestone, tasks) };
+  }
+  function normalizeResult(value) {
+    if (!value || typeof value !== 'object' || !isDate(value.endedAt)) return null;
+    const count = key => Number.isSafeInteger(value[key]) && value[key] >= 0 ? value[key] : 0, amount = key => Math.max(0, Number(value[key]) || 0);
+    return { endedAt: value.endedAt, total: count('total'), done: count('done'), moved: count('moved'), movedTo: text(value.movedTo, LIMITS.milestoneName),
+      estimate: amount('estimate'), actual: amount('actual'), by: text(value.by, 80), log: normalizeLog(value.log) };
+  }
+
   function burndown(milestone, tasks, today) {
-    if (!isDate(milestone?.startDate) || !isDate(milestone?.dueDate) || !tasks.length) return null;
-    const { startDate, dueDate } = milestone;
-    const span = daysBetween(startDate, dueDate);
+    const { unit, total, plan, done } = milestone?.result?.log || workLog(milestone || {}, tasks);
+    if (!isDate(milestone?.startDate) || !isDate(milestone?.dueDate) || !total) return null;
+    const { startDate, dueDate, result } = milestone, span = daysBetween(startDate, dueDate);
     if (span < 1 || span > 730) return null;
-    const unit = tasks.every(task => hours(task.estimate) > 0) ? 'hours' : 'count';
-    const weight = task => unit === 'hours' ? hours(task.estimate) : 1;
-    const total = tasks.reduce((sum, task) => sum + weight(task), 0);
-    const remaining = (day, finished) => total - tasks.reduce((sum, task) => {
-      const at = finished(task);
-      return sum + (at && at <= day ? weight(task) : 0);
-    }, 0);
-    // 完了日の分からない完了は、最初から終わっていたものとして数える。
-    const doneOn = task => task.completed ? dayOf(task.completedAt) || startDate : '';
+    const until = result && result.endedAt < today ? result.endedAt : today;
+    const remaining = (day, rows) => total - rows.reduce((sum, [date, value]) => sum + (date <= day ? value : 0), 0);
     const points = [];
     for (let index = 0; index <= span; index += 1) {
       const date = addDays(startDate, index);
-      points.push({ date, ideal: total * (1 - index / span), plan: remaining(date, task => task.due),
-        actual: date <= today ? remaining(date, doneOn) : null });
+      points.push({ date, ideal: total * (1 - index / span), plan: remaining(date, plan), actual: date <= until ? remaining(date, done) : null });
     }
-    return { unit, total, points, late: Math.max(0, remaining(today < startDate ? startDate : today > dueDate ? dueDate : today, doneOn)
-      - (points.find(point => point.date === today)?.plan ?? (today > dueDate ? 0 : total))) };
+    return { unit, total, points, late: Math.max(0, remaining(until < startDate ? startDate : until > dueDate ? dueDate : until, done)
+      - (points.find(point => point.date === until)?.plan ?? (until > dueDate ? 0 : total))) };
   }
 
   // 棒の範囲。開始日が無ければ期限の日だけを1日の棒で表し、期限が無ければ棒を出さない。
@@ -324,8 +361,39 @@
     }
     return { startDate: range.guessed ? '' : addDays(range.start, days), dueDate: addDays(range.end, days) };
   }
+  // ガントチャートの注意。late＝期限切れ、start＝始める日を過ぎても未着手、wait＝前提が終わらず始められない。
+  // 始める日が休みのときは、次に来る仕事の日を過ぎてから未着手とみなす。
+  const MARKS = Object.freeze({ late: '期限切れ', start: '開始遅れ', wait: '前提が未完了' });
+  function ganttMarks(task, { today, firstStatus = FIRST_STATUS, before = [], isRest = () => false }) {
+    if (task.completed) return [];
+    const marks = [], range = barRange(task), waiting = before.filter(item => !item.completed);
+    if (isDate(task.due) && task.due < today) marks.push('late');
+    if (isDate(task.startDate) && task.startDate < today && task.status === firstStatus) {
+      let day = task.startDate;
+      while (day < today && isRest(day)) day = addDays(day, 1);
+      if (day < today) marks.push('start');
+    }
+    // 先の予定まで印だらけにしないよう、始める日が来たか、前提の期限と日程が重なるときだけ知らせる。
+    if (range && waiting.some(item => range.start <= today || (isDate(item.due) && (item.due >= range.start || item.due < today)))) marks.push('wait');
+    return marks;
+  }
+  // 前のタスクが延びたとき、後ろでずらすタスク。depIds は前提のIDを返す関数、delays は延びた日数（ID → 日数）。
+  // 延びた前提が複数あるときは、長いほうに合わせる。完了したタスクと、期限の無いタスクの先へは広げない。
+  function shiftFollowers(tasks, depIds, delays) {
+    const byId = new Map(tasks.map(task => [task.id, task])), after = new Map(), found = new Map(), queue = [...delays];
+    for (const task of tasks) for (const id of depIds(task.id)) after.set(id, [...(after.get(id) || []), task.id]);
+    while (queue.length) {
+      const [id, days] = queue.shift();
+      for (const next of after.get(id) || []) {
+        const task = byId.get(next);
+        if (delays.has(next) || task.completed || !barRange(task) || (found.get(next) || 0) >= days) continue;
+        found.set(next, days); queue.push([next, days]);
+      }
+    }
+    return [...found].map(([id, days]) => ({ task: byId.get(id), days })).sort((a, b) => barRange(a.task).start.localeCompare(barRange(b.task).start) || a.task.title.localeCompare(b.task.title, 'ja'));
+  }
 
   root.WorkBoardProjectCore = Object.freeze({ LIMITS, COLORS, COLOR_NAMES, FIRST_STATUS, DONE_STATUS, FIELD_TYPES, MAX_DEPTH, same, normalizeStatuses, statusNames, statusColor, taskStatuses, sharedStatuses,
-    normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
-    planFields, buildTree, canBeParent, progress, burndown, barRange, ganttRows, ganttRange, moveBar });
+    normalizeWeekHours, normalizeCategoryStyles, categoryStyle, normalizeField, allFields, fieldList, removedFields, canRestoreField, fieldValue, fieldText, fieldWords, fieldTags, isChoice, readFields, carryFields, isDate, toDay, fromDay, addDays, daysBetween, dayOf, hours, isLink, normalizeProject, milestoneList,
+    planFields, buildTree, canBeParent, progress, burndown, milestoneResult, barRange, ganttRows, ganttRange, moveBar, shiftFollowers, MARKS, ganttMarks });
 })(globalThis);

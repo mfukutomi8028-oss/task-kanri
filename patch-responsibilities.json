@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "694",
+  "baselineRelease": "697",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -248,6 +248,14 @@
         "origin-personal-sticky-v659.js",
         "origin-work-tools.js",
         "origin-category-style.js",
+        "origin-gantt-print.js",
+        "origin-task-links.js",
+        "origin-work-logs.js",
+        "origin-workload.js",
+        "project-templates.js",
+        "document-text.js",
+        "project-documents.js",
+        "origin-documents.js",
         "origin-project-setup.js",
         "origin-projects.js",
         "origin-intake.js",
@@ -284,7 +292,8 @@
         "origin-task-conditions.js",
         "origin-saved-filters.js",
         "origin-task-columns.js",
-        "task-watch-store.js"
+        "task-watch-store.js",
+        "task-work-logs.js"
       ]
     },
     {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../project-core.js';
+import '../project-templates.js';
 import '../origin-start-guide.js';
 import '../qr-code.js';
 import { createIntakeStore, followTask, normalizeIntake, parseKinds } from '../workspace-intake.js';

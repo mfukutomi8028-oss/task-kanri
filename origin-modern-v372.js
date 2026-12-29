@@ -466,6 +466,8 @@ const SVG={
  folder:'<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
  board:'<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>',
  gantt:'<path d="M4 6h8M8 12h9M12 18h8"/><path d="M3 3v18"/>',
+ alert:'<path d="M12 3.5 2.5 20h19L12 3.5zM12 10v4.5M12 17.3v.2"/>',
+ printer:'<path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
  flag:'<path d="M5 21V4h12l-2 4 2 4H5"/>',
  link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
  tray:'<path d="M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>',
@@ -522,7 +524,7 @@ function syncSnapshot(){
  const projectCore=window.WorkBoardProjectCore,projectById=new Map((snapshot.projects||[]).map(project=>[project.id,project]));
  data.tasks=snapshot.tasks.map(t=>({id:t.id,title:t.title,status:t.status,priority:t.priority,
    due:t.dueDate||'',dueTime:t.dueTime||'',startDate:starts[t.id]?.date||'',startRevision:starts[t.id]?.revision||0,completed:Boolean(t.completed),assignee:t.assignee===user?'自分':t.assignee,
-   projectId:t.projectId||'',milestoneId:t.milestoneId||'',parentId:t.parentId||'',estimate:t.estimate||0,actual:t.actual||0,number:t.number||0,fields:t.fields||{},fieldWords:projectCore.fieldWords(projectById.get(t.projectId),t.fields),fieldTags:projectCore.fieldTags(projectById.get(t.projectId),t.fields),
+   projectId:t.projectId||'',milestoneId:t.milestoneId||'',parentId:t.parentId||'',estimate:t.estimate||0,actual:window.WorkBoardTaskWorkLogs.hoursOf(t),actualBase:t.actual||0,number:t.number||0,fields:t.fields||{},fieldWords:projectCore.fieldWords(projectById.get(t.projectId),t.fields),fieldTags:projectCore.fieldTags(projectById.get(t.projectId),t.fields),
    completedAt:Number(t.completedAt||0),updatedBy:t.updatedBy||'',changeSummary:t.changeSummary||'',changeLabel:t.changeLabel||'',
    category:t.category,desc:t.description||'',descFormat:t.descriptionFormat||null,completedReason:t.completedReason||'',completedMemo:t.completedMemo||'',revision:t.revision,updatedAt:Number(t.updatedAt||0),createdAt:Number(t.createdAt||0),createdByMe:t.createdBy===user,watching:Boolean(window.WorkBoardTaskWatch?.isWatching(t.id)),
    pinned:t.pinned,favorite:Boolean(t.favorite),recurrence:t.recurrence||'none',recurrenceRule:t.recurrenceRule||{},hasSeries:t.hasSeries,knowledgeId:t.knowledgeId||'',requester:t.requester||'',tags:t.tags||[],checklist:t.checklist||[],history:t.history||[]}));
@@ -720,6 +722,8 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      notify('未完了の前提タスク、または前提情報の通信状態を確認してください。');return false;
    }
  }
+ // 期限を延ばしたら、このタスクを待つタスクもずらすかを保存のあとに尋ねる。
+ const beforeDue=command.type==='task.update'||(command.type==='task.plan'&&command.source!=='undo')?(command.items?.map(item=>item.id)||[command.id]).map(id=>findItem('tasks',id)).filter(Boolean).map(({id,due})=>({id,due})):[];
  const taskListWrite=view==='tasks'&&!panelOpen
   &&['task.status','task.complete','task.reopen','task.plan','task.bulk.complete'].includes(command.type);
  busy=true;
@@ -752,6 +756,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      ? await memoBridge?.dispatch?.(command) : await dispatchWithStatusChoice(dispatched);
    if(result?.ok){
      let linkNotice='';
+     if(command.documentId)originProjects.documents.taskCreated(command.documentId,result.id);
      if(createFromMessage)originMessagingEntry?.finishRecordDraft?.();
      if(linkType){
        if(result.linkStatus!=='linked')linkNotice=label+'。元メッセージへのリンクは付けずに保存しました。';
@@ -805,6 +810,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
      if(returnToMessaging)void originMessagingEntry?.resume();
      notify(linkNotice||label);
      if(beforeDone.length)originBulkEdit.completed(beforeDone);
+     if(beforeDue.length)setTimeout(()=>void originProjects.offerShift(beforeDue));
      return true;
    }
    if(result?.error==='cancelled'||result?.pending){
@@ -1124,7 +1130,7 @@ function renderOriginTaskViewKeepingAnchor(change,{filterChange=false}={}){
 function render(){
  // 棒やカードを動かしている間は描き直さない。終わった時点で最新の内容にする。
  if((view==='project'||originTaskGanttOpen())&&originProjects.isHeld())return;
- if(view==='tools'&&originTool==='transfer'&&originWorkTools.isHeld())return;
+ if(view==='tools'&&((originTool==='transfer'&&originWorkTools.isHeld())||(originTool==='report'&&originWorkload.isHeld())))return;
  // The personal sticky editor owns its own selected-user snapshots. Do not
  // recreate its live input when tasks, schedules or shared memos synchronize.
  if(view==='notes'&&originStickyMemoModeV659==='personal'&&originStickyControllerV659&&$('#originStickyMountV659')){
@@ -2436,7 +2442,20 @@ const originWorkTools=window.WorkBoardOriginWorkTools.create({
  // 取り込み中に別の画面へ移っても、そちらの入力を描き直さない。
  refresh:()=>{if(view==='tools'&&['report','transfer'].includes(originTool))render();}
 });
-mount.addEventListener('change',event=>{originWorkTools.change(event.target)});
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkload.css));
+const originWorkload=window.WorkBoardOriginWorkload.create({
+ mount,esc,icon,notify,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,today:()=>base,
+ holidayName:date=>bridge.holidayName?.(date)||'',canEdit:()=>snapshot.canEdit,
+ refresh:()=>{if(view==='tools'&&originTool==='report')render();}
+});
+mount.addEventListener('change',event=>{
+ const memoId=event.target.dataset?.memoDocument,projectId=event.target.value;
+ if(memoId===undefined||!projectId)return;
+ const memo=findItem('memos',memoId);
+ event.target.value='';
+ if(memo&&closePanel(false,false))originProjects.documents.fromMemo(projectId,{title:memo.title,body:memo.body||'',runs:window.WorkBoardNoteTextFormatV671.read(memo.body||'',memo.bodyFormat)});
+});
+mount.addEventListener('change',event=>{if(!originWorkTools.change(event.target))void originWorkload.change(event.target)});
 // 保存の順番を守るため、ほかの保存が終わるまで受け付けない。
 async function dispatchFromTool(command){
  if(busy)return {ok:false,error:'busy'};
@@ -2452,7 +2471,7 @@ function openSideView(route){
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
  handleRoute(route);
 }
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginCategoryStyle.css+window.WorkBoardOriginTaskLinks.css+window.WorkBoardOriginProjectSetup.css+window.WorkBoardOriginDocuments.css+window.WorkBoardOriginProjects.css+window.WorkBoardOriginIntake.css+window.WorkBoardOriginStartGuide.css));
 const originCategoryStyle=window.WorkBoardOriginCategoryStyle.create({
  mount,esc,getSnapshot:()=>snapshot,send,refresh:()=>render(),
  attach:attachOriginDescription,formatOf:form=>originMemoEditors.get(form)?.getFormat()||null,onApplied:()=>updateOriginDraftState()
@@ -2460,7 +2479,12 @@ const originCategoryStyle=window.WorkBoardOriginCategoryStyle.create({
 const originProjects=window.WorkBoardOriginProjects.create({
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,attachDates:attachOriginDateControls,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,setStatus:setOriginTaskStatus,
- openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,
+ openView:openSideView,refresh:()=>{if(view==='project'||originTaskGanttOpen())render()},isActive:()=>view==='project',isTaskGantt:originTaskGanttOpen,holidayName:date=>bridge.holidayName?.(date)||'',
+ copySection:project=>originStart.projectSection(project),
+ deviceDrafts:{read:(...args)=>originDrafts.read(...args),write:(...args)=>originDrafts.write(...args),clear:(...args)=>originDrafts.clear(...args)},
+ newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)},
+ // 検索の画面に、後から届いた文書の題名を加える。
+ onDocuments:()=>{if(view==='search')render()},
  inboxLink:active=>originStart.sideLink(active)+originIntake.sideLink(active)+originSavedFilters.sideMarkup()
 });
 const originConditions=window.WorkBoardOriginTaskConditions.create({
@@ -2513,7 +2537,8 @@ const originIntake=window.WorkBoardOriginIntake.create({
 const originStart=window.WorkBoardOriginStartGuide.create({
  mount,esc,icon,notify,dateLabel,dateControl:originDateControl,today:()=>base,
  getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,showProject:originProjects.show,
- openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start'
+ openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
+ holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
 mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginTaskColumns.css+`
 .origin-search-snippet{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:12px;line-height:1.6}
@@ -2530,6 +2555,19 @@ mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoar
 const originPeople=window.WorkBoardOriginPeoplePicker.create({esc,getSnapshot:()=>snapshot});
 const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
+const originWorkLogs=window.WorkBoardOriginWorkLogs.create({
+ mount,esc,icon,notify,dateLabel,confirm:message=>window.confirm(message),dateControl:originDateControl,attachDates:attachOriginDateControls,
+ today:()=>base,findTask:id=>findItem('tasks',id),getTasks:()=>data.tasks,
+ isOpen:id=>panelOpen&&panelMode==='detail'&&panelKind==='tasks'&&panelId===id,
+ openTask(id){if(!panelOpen||closePanel(false,false))panelShow('tasks',id);},
+ // 実績時間が変わる一覧だけを直す。開いている詳細は、作業時間の部分だけを直す。
+ onTotals(){
+  const actual=new Map(snapshot.tasks.map(task=>[task.id,window.WorkBoardTaskWorkLogs.hoursOf(task)]));
+  data.tasks=data.tasks.map(task=>({...task,actual:actual.get(task.id)??task.actual}));
+  if((view==='tasks'||(view==='project'&&!originProjects.isHeld())||(view==='tools'&&originTool==='report'))&&document.documentElement.dataset.wbDisplay==='modern')render();
+ }
+});
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkLogs.css));
 const originComments=window.WorkBoardOriginComments.create({
  mount,esc,notify,getSnapshot:()=>snapshot,findTask:id=>findItem('tasks',id),
  send:(command,label)=>send(command,label),isBusy:()=>busy,confirm:message=>window.confirm(message),
@@ -2560,7 +2598,7 @@ const originManagementDrafts=Object.create(null);
 function renderOriginTools(){
  const workflow=window.WorkBoardWorkflowV152,q=originToolQuery.trim().toLocaleLowerCase();
  const match=values=>!q||values.join(' ').toLocaleLowerCase().includes(q);
- const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','期間ごとの実績と報告文','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
+ const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','実績・作業時間・仕事量','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・利用者','filter']];
  let body='';
  if(originTool==='templates')body=`<div class="section-head"><h2>タスクテンプレート</h2><button type="button" class="primary-button" data-action="template-new">テンプレートを追加</button></div><div class="origin-tool-list">${data.templates.filter(t=>match([t.name,t.title,t.description])).map(t=>`<button type="button" class="origin-tool-row" data-action="template-edit" data-id="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${esc(t.title)} · ${esc(t.category)}</small></span>${icon('edit',16)}</button>`).join('')}</div>`;
  if(originTool==='knowledge'){
@@ -2572,7 +2610,7 @@ function renderOriginTools(){
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
  if(originTool==='settings')body=originManagementMarkup();
- if(originTool==='report')body=originWorkTools.reportMarkup();
+ if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
  return `${head('その他の機能','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
 }
@@ -2677,7 +2715,7 @@ function originWorkflowCandidates(taskId,kind,ids){
 function originWorkflowPanel(t){
  const workflow=window.WorkBoardWorkflowV152;
  if(!workflow)return '';
- const deps=workflow.depIds(t.id),relations=workflow.relationIds(t.id),reminder=workflow.reminderFor(t.id);
+ const waiting=originProjects.waiting(t.id),deps=workflow.depIds(t.id),relations=workflow.relationIds(t.id),reminder=workflow.reminderFor(t.id);
  const group=(kind,label,ids)=>{
    return `<section data-origin-workflow-kind="${kind}" data-expected="${esc(JSON.stringify(ids))}"><h4>${label}</h4>
    <ul class="origin-workflow-list">${ids.map(id=>{const item=findItem('tasks',id);return `<li>${item?`<button type="button" class="text-button" data-action="related-open" data-kind="tasks" data-id="${esc(id)}">${esc(item.title)} · ${esc(item.status)}</button>`:'<span>削除済みのタスク</span>'}<button type="button" class="secondary-button" data-action="workflow-remove" data-value="${esc(id)}">解除</button></li>`}).join('')}</ul>
@@ -2685,7 +2723,7 @@ function originWorkflowPanel(t){
    <p class="quiet-small">${kind==='dependencies'?'未完了の前提タスクがある間は、このタスクを完了できません。':'一緒に確認するタスクを関連付けます。'}</p></section>`;
  };
  return `<details class="origin-task-section origin-workflow" id="originWorkflow" data-id="${esc(t.id)}" data-owner-room="${esc(snapshot.roomId)}" data-owner-user="${esc(snapshot.currentUser)}"><summary>前提・関連タスク・確認リマインダー<small>前提 ${deps.length}件 · 関連 ${relations.length}件${reminder?' · リマインダー設定中':''}</small></summary>
- ${group('dependencies','前提タスク',deps)}${group('relations','関連タスク',relations)}
+ ${group('dependencies','前提タスク',deps)}${waiting.length?`<section><h4>このタスクを待っているタスク</h4><ul class="origin-workflow-list">${waiting.map(item=>`<li><button type="button" class="text-button" data-action="related-open" data-kind="tasks" data-id="${esc(item.id)}">${esc(item.title)} · ${esc(item.status)}</button>${item.due?`<time>${esc(originDueText(item))}</time>`:''}</li>`).join('')}</ul></section>`:''}${group('relations','関連タスク',relations)}
  <section data-origin-workflow-kind="reminder" data-expected="${esc(JSON.stringify(reminder))}"><h4>自分の確認リマインダー</h4>
  ${t.completed?'<p class="quiet-small">完了済みタスクにはリマインダーを設定しません。</p>':`<div class="origin-workflow-add"><label class="form-field">再確認日時<input type="datetime-local" name="reminderAt" value="${reminder?scheduleLocalInput(reminder.at):''}"/></label><label class="form-field">メモ<input name="reminderNote" maxlength="120" value="${esc(reminder?.note||'')}"/></label></div><div class="origin-sheet-secondary"><button type="button" class="secondary-button" data-action="workflow-reminder">保存</button>${reminder?'<button type="button" class="secondary-button" data-action="workflow-reminder-clear">解除</button>':''}</div>`}</section>
  <section class="origin-duplicate"><h4>重複タスクの統合</h4><p class="quiet-small">説明・コメント・チェックリストを統合先へ引き継ぎ、元タスクを完了・アーカイブします。共同編集接続時に利用できます。</p>${originTaskPickField('duplicateTarget','','duplicate-pick','duplicate-clear')}<div class="origin-sheet-secondary"><button type="button" class="secondary-button" data-action="duplicate-merge" data-id="${esc(t.id)}" ${snapshot.connectionMode!=='remote-online'?'disabled':''}>統合する</button></div></section>
@@ -2787,7 +2825,8 @@ function taskPanel(t){
  ${t.desc?`<section class="origin-task-section origin-detail-section" id="originTaskWork"><h3>説明</h3><div class="record-description rich-text">${window.WorkBoardRichText.markup(t.desc,t.descFormat)}</div></section>`:''}
  ${items.length?`<section class="origin-task-section" ${!t.desc?'id="originTaskWork"':''}><h3>作業項目 <small>${done}/${items.length}</small></h3>${items.map((x,i)=>`<label class="origin-task-check"><input data-action="task-check" data-id="${esc(t.id)}" data-index="${i}" data-revision="${t.revision}" type="checkbox" ${x.done?'checked':''}/><span class="${x.done?'is-done':''}">${esc(x.text)}</span></label>`).join('')}</section>`:''}
  ${t.tags?.length?`<section class="origin-task-section"><h3>タグ</h3><div class="record-meta">${t.tags.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></section>`:''}
- ${originProjects.detailFields(t)}${originProjects.detailChildren(t)}
+ ${originProjects.detailFields(t)}${originProjects.detailChildren(t)}${originProjects.documents.citing(t)}
+ ${originWorkLogs.markup(t)}
  ${originComments.markup(t)}
  <section class="origin-task-section origin-task-related-section" id="originTaskLinks">
  <div class="origin-task-related-head"><h3>関連する予定 <small>${related.length}件</small></h3>
@@ -3282,7 +3321,7 @@ function originPanelFooter(kind,id,editing,item){
      const rows=data.todos.filter(t=>t.done===item.done),index=rows.findIndex(t=>t.id===id);
      secondary=`<button type="button" class="secondary-button" data-action="todo-toggle" data-id="${safeId}">${item.done?'未完了に戻す':'完了にする'}</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="up" ${index<=0?'disabled':''}>上へ移動</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="down" ${index>=rows.length-1?'disabled':''}>下へ移動</button>`;
    }
-   if(kind==='memos')secondary=`<button type="button" class="secondary-button" data-action="memo-task" data-id="${safeId}">タスクにする</button>`;
+   if(kind==='memos')secondary=`<button type="button" class="secondary-button" data-action="memo-task" data-id="${safeId}">タスクにする</button>${snapshot.canEdit&&snapshot.projects?.some(p=>!p.archived)?`<select class="secondary-button" data-memo-document="${safeId}" aria-label="このメモを文書にするプロジェクト"><option value="">文書にする…</option>${snapshot.projects.filter(p=>!p.archived).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`:''}`;
    if(originMessagingEntry&&['tasks','events','memos'].includes(kind)){
      secondary+='<button type="button" class="secondary-button" data-action="message-share" data-kind="'+kind+'" data-id="'+safeId+'">メッセージに共有</button>';
    }
@@ -3314,7 +3353,7 @@ function panelShow(kind,id,edit=false,seed={}){
  panelOpen=true;panelMode=edit?'edit':'detail';panelKind=kind;panelId=id||'';
  const freshObj=obj||{},v={...freshObj,...seed};
  if(edit){
- const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><span>01 / CONTENT</span><h3>仕事の内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label><div class="form-field full"><label for="originTaskDescription">説明</label><textarea id="originTaskDescription" name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項"></textarea>${originCategoryStyle.slot}</div></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><span>02 / PLAN</span><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status" required>${originStatusChoices({...v,status:v.status||'未着手'}).map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><span>03 / PROJECT</span><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><span>04 / OPTIONS</span><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div><button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}${originPeople.markup()}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
+ const fields=kind==='tasks'?`<div class="origin-task-editor">${v.intakeId?`<input type="hidden" name="intakeId" value="${esc(v.intakeId)}"/>`:''}${v.documentId?`<input type="hidden" name="documentId" value="${esc(v.documentId)}"/>`:''}<section class="origin-editor-block origin-editor-primary"><div class="origin-editor-block-head"><span>01 / CONTENT</span><h3>仕事の内容</h3><p>まず、取り組む内容を明確にします。</p></div><div class="form-grid"><label class="form-field full">件名<input name="title" maxlength="80" required value="${esc(v.title||'')}"/></label><div class="form-field full"><label for="originTaskDescription">説明</label><textarea id="originTaskDescription" name="desc" class="origin-task-description-input" maxlength="6000" placeholder="対応内容や補足事項"></textarea>${originCategoryStyle.slot}</div></div></section><section class="origin-editor-block origin-editor-planning"><div class="origin-editor-block-head"><span>02 / PLAN</span><h3>担当・状態と期限</h3></div><div class="form-grid"><label class="form-field">状態<select name="status" required>${originStatusChoices({...v,status:v.status||'未着手'}).map(s=>`<option value="${esc(s)}" ${s===(v.status||'未着手')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">優先度<select name="priority">${['緊急','高','中','低'].map(s=>`<option value="${s}" ${s===(v.priority||'中')?'selected':''}>${s}</option>`).join('')}</select></label><label class="form-field">開始日・予約（任意）${originDateControl('startDate',v.startDate||'')}</label><label class="form-field">期限日（任意）${originDateControl('due',v.due||'')}</label><label class="form-field">期限時刻（任意）<input name="dueTime" type="time" value="${esc(v.dueTime||'')}"/></label><label class="form-field">担当者<select name="assignee">${[...new Set(['自分',...snapshot.assignees.filter(x=>x!==snapshot.currentUser),v.assignee])].filter(Boolean).map(s=>`<option value="${esc(s)}" ${s===(v.assignee||'自分')?'selected':''}>${esc(s)}</option>`).join('')}</select></label><label class="form-field">分類<select name="category">${snapshot.categories.map(s=>`<option value="${esc(s)}" ${s===(v.category||snapshot.categories[0])?'selected':''}>${esc(s)}</option>`).join('')}</select></label></div></section><section class="origin-editor-block"><div class="origin-editor-block-head"><span>03 / PROJECT</span><h3>プロジェクトと時間</h3></div>${originProjects.editorFields(v)}</section><section class="origin-editor-block origin-editor-extras"><div class="origin-editor-block-head"><span>04 / OPTIONS</span><h3>必要な情報だけを追加</h3></div>${originTemplatePicker()}<details class="origin-task-optional" ${v.requester||(v.tags||[]).length||(v.checklist||[]).length||v.pinned?'open':''}><summary>追加情報 <small>依頼者・タグ・チェックリスト・固定</small><span class="origin-task-expand-cue" aria-hidden="true">${icon('chevron',14)}</span></summary><div class="origin-task-extra-grid"><label class="form-field">依頼者<input name="requester" maxlength="40" value="${esc(v.requester||'')}"/></label><label class="form-field">タグ<input name="tags" maxlength="80" value="${esc((v.tags||[]).join(', '))}"/></label><div class="form-field full"><strong>チェックリスト</strong><div id="originTaskChecks">${taskCheckboxRows(v)}</div><button type="button" class="secondary-button" data-action="task-check-add">＋ 項目を追加</button></div><label class="form-field full"><span><input type="checkbox" name="pinned" ${v.pinned?'checked':''}/>固定する</span></label></div></details>${originRecurrenceEditor(v)}${originPeople.markup()}<p id="originTaskError" class="origin-task-error" role="alert" hidden></p></section></div>`:
  kind==='templates'?originTemplateEditor(v):kind==='knowledge'?originKnowledgeEditor(v):
  kind==='todos'?`<div class="origin-todo-edit-fields"><label class="form-field">やること <span class="help">必須</span><input name="title" value="${esc(v.title||'')}" maxlength="${snapshot.todoTitleMaxLength}" required placeholder="何をしますか？"/></label><label class="form-field origin-todo-status-field"><span>状態</span><select name="done"><option value="false" ${!v.done?'selected':''}>未完了</option><option value="true" ${v.done?'selected':''}>完了</option></select></label><label class="form-field">補足メモ<textarea name="memo" maxlength="${snapshot.todoMemoMaxLength}" placeholder="必要な情報を記録（任意）">${esc(v.memo||'')}</textarea></label></div>`:
  kind==='events'?originScheduleEditor(v,id):
@@ -3346,7 +3385,7 @@ function panelShow(kind,id,edit=false,seed={}){
  if(kind==='events')$('#editForm').dataset.startAt=$('#editForm').elements.namedItem('startAt').value;
  attachOriginDateControls($('#editForm'));
  initialFormSnapshot=formSnapshot($('#editForm'));
- if(kind==='tasks'){offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId));originCategoryStyle.offer($('#editForm'));}
+ if(kind==='tasks'){offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId||seed.documentId));originCategoryStyle.offer($('#editForm'));}
  updateOriginDraftState();
  }else{
  const t=obj;let body='';
@@ -3388,7 +3427,7 @@ function panelShow(kind,id,edit=false,seed={}){
  }
  $('#sheet').dataset.readerKind=edit?'':kind;
  if(!edit)attachOriginDateControls($('#sheet'));
- if(!edit&&kind==='tasks')originComments.mounted();
+ if(!edit&&kind==='tasks'){originComments.mounted();originWorkLogs.mounted(id);originProjects.documents.fillCiting();}else originWorkLogs.closed();
  if(!edit&&id&&(kind==='tasks'||kind==='events'))showOriginMessageLink(kind,id);
  $('#overlay').hidden=false;document.body.style.overflow='hidden';syncOriginEditorViewport();if(edit&&window.innerWidth>770)$('#editForm [name="title"]')?.focus();else $('#sheet .sheet-close')?.focus();
 }
@@ -3426,7 +3465,7 @@ let originTaskDraftBase=null,originTaskDraftPending=null,originTaskDraftTimer=0;
 function originTaskDraftFields(form){
  const fields={};
  for(const field of form.elements){
-  if(!field.name||['checkText','checkDone','desc','intakeId'].includes(field.name))continue;
+  if(!field.name||['checkText','checkDone','desc','intakeId','documentId'].includes(field.name))continue;
   const toggle=['checkbox','radio'].includes(field.type);
   fields[field.name]=[...(fields[field.name]||[]),...(toggle&&!field.checked?[]:[field.value])];
  }
@@ -3698,7 +3737,7 @@ function handleOriginModalKeys(e){
  return false;
 }
 function originDetailHasDraft(){
- return Boolean(originComments.hasDraft()
+ return Boolean(originComments.hasDraft()||originWorkLogs.hasDraft()
    ||Array.from($('#originWorkflow')?.querySelectorAll('input[name]')||[]).some(input=>input.value!==input.defaultValue));
 }
 function closePanel(force=false,restoreFocus=true){
@@ -3717,6 +3756,7 @@ function closePanel(force=false,restoreFocus=true){
    if(!window.confirm('入力中の変更を破棄して閉じますか？'))return false;
  }
  const kind=panelKind,id=panelId;
+ originWorkLogs.closed();
  // 保存できたとき、または破棄を選んだときに、書きかけも消す。まだ選んでいない前回の書きかけは残す。
  if(kind==='tasks'&&panelMode==='edit'){
   window.clearTimeout(originTaskDraftTimer);
@@ -4018,7 +4058,11 @@ function originSearchMatches(term){
    for(const project of snapshot.projects||[])for(const [index,link] of (project.links||[]).entries()){
      const title=String(link.title||link.url),lower=title.toLocaleLowerCase();
      if(!tokens.every(token=>(lower+' '+String(link.url).toLocaleLowerCase()).includes(token)))continue;
-     found.push({kind:'links',id:project.id+'/'+index,label:'資料',title,details:project.name,snippet:'',score:lower.startsWith(term)?0:lower.includes(term)?1:3,order:5,finished:Boolean(project.archived)});
+     found.push({kind:'links',action:'search-link',id:project.id+'/'+index,label:'資料',title,details:project.name,snippet:'',score:lower.startsWith(term)?0:lower.includes(term)?1:3,order:5,finished:Boolean(project.archived)});
+   }
+   for(const paper of originProjects.documents.titles()){
+     const lower=paper.title.toLocaleLowerCase(),project=(snapshot.projects||[]).find(item=>item.id===paper.project);
+     if(project&&tokens.every(token=>lower.includes(token)))found.push({kind:'links',action:'document-show',id:paper.id,label:'文書',title:paper.title,details:project.name,snippet:'',score:lower.startsWith(term)?0:1,order:5,finished:Boolean(project.archived)});
    }
  }
  const completion=originCompletionCounts(found.filter(item=>searchKind==='all'||item.kind===searchKind).map(item=>item.finished));
@@ -4039,7 +4083,7 @@ function renderOriginFullSearch(){
  const total=matches.length,visible=filtered.slice(0,originFullSearchLimit);
  const facets=[['all','すべて'],...types].map(([id,label])=>
   `<button type="button" data-action="full-search-kind" data-value="${id}" aria-pressed="${searchKind===id}">${esc(label)} <small>${id==='all'?total:counts[id]}</small></button>`).join('');
- const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.kind==='links'?'search-link':'open'}"${originSearchTarget(item)}>
+ const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.kind==='links'?item.action:'open'}"${originSearchTarget(item)}>
   <span class="origin-full-search-kind">${esc(item.label)}</span>
   <span class="origin-full-search-hit-body"><strong>${originSearchMark(item.title,originFullSearchQuery.trim())}</strong><small>${esc(item.details||'詳細を開いて確認')}</small>${item.snippet?`<span class="origin-search-snippet">${originSearchMark(item.snippet,originFullSearchQuery.trim())}</span>`:''}</span>
   <span class="origin-full-search-chevron">${icon('right',16)}</span>
@@ -4110,7 +4154,7 @@ function renderSearch(q){
    +'<span class="origin-search-count">'+(kind==='all'?total:counts[kind])+'</span></button>'
  ).join('');
  const results=visible.map(item=>'<button type="button" class="search-hit"'
-   +' data-action="'+(item.kind==='links'?'search-link':'search-open')+'"'+originSearchTarget(item)+'>'
+   +' data-action="'+(item.kind==='links'?item.action:'search-open')+'"'+originSearchTarget(item)+'>'
    +'<strong>'+originSearchMark(item.title,term)+'</strong><span>'+esc(item.label)
    +(item.details?' · '+esc(item.details):'')+'</span>'
    +(item.snippet?'<span class="origin-search-snippet">'+originSearchMark(item.snippet,term)+'</span>':'')+'</button>').join('');
@@ -4287,7 +4331,7 @@ async function saveForm(f){
    status:String(fd.get('status')),priority:String(fd.get('priority')),category:String(fd.get('category')),
    dueDate:String(fd.get('due')||''),dueTime:fd.get('due')?String(fd.get('dueTime')||''):'',description:String(fd.get('desc')||''),descriptionFormat:originMemoEditors.get(f)?.getFormat()||null,notify:originPeople.read(f),
    requester:String(fd.get('requester')||''),tags:String(fd.get('tags')||''),checklist:rows.map(x=>x.text).join('\n'),
-   checklistDone:rows.map(x=>x.done),pinned:fd.has('pinned'),startDate:String(fd.get('startDate')||''),startRevision:Number(f.dataset.startRevision),...originRecurrenceValues(f),...originProjects.editorValues(fd),...(fd.get('intakeId')?{intakeId:String(fd.get('intakeId'))}:{})};
+   checklistDone:rows.map(x=>x.done),pinned:fd.has('pinned'),startDate:String(fd.get('startDate')||''),startRevision:Number(f.dataset.startRevision),...originRecurrenceValues(f),...originProjects.editorValues(fd),...(fd.get('intakeId')?{intakeId:String(fd.get('intakeId'))}:{}),...(fd.get('documentId')?{documentId:String(fd.get('documentId'))}:{})};
   const saved=await send(command,id?'タスクを更新しました':'タスクを登録しました',{close:true});
   if(saved)originPeople.remember(command.notify);
   return saved;
@@ -4445,14 +4489,16 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='account'){window.WorkBoardAccount?.open();return;}
  if(a==='tool-tab'){if(!['templates','archive','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
+ if(a.startsWith('load-'))return originWorkload.action(el);
  if(a==='tasks-grid'){closeCreateMenu();originTool='transfer';originWorkTools.openGrid();handleRoute('tools');const cell=$('#grid-0-title');cell?.focus({preventScroll:true});cell?.scrollIntoView({block:'center'});return;}
  if(a.startsWith('condition-'))return originConditions.action(el,render);
  if(a.startsWith('columns-'))return originColumns.action(el,render);
  if(a.startsWith('saved-filter-'))return originSavedFilters.action(el);
- if(/^(project|milestone|link|gantt|setup)-/.test(a))return originProjects.action(el);
+ if(/^(project|milestone|link|gantt|setup|doc)-/.test(a))return originProjects.action(el);
+ if(a==='document-show'){const paper=originProjects.documents.find(id);if(!paper||(panelOpen&&!closePanel(false,false)))return;closeSearch();originProjects.documents.open(paper.project,id);return originProjects.show(paper.project,'links');}
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
- if(a.startsWith('start-'))return originStart.action(el);
+ if(a.startsWith('start-'))return void originStart.action(el);
  if(a==='side-toggle')return openSideNav();
  if(a==='side-close')return void closeSideNav(true);
  if(a==='tool-more'){originToolLimit+=60;return render();}
@@ -4468,6 +4514,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    const form=$('#editForm');if(!form?.dataset.deleteToken)return;
    return send({type:'series.delete',token:form.dataset.deleteToken,scope:form.querySelector('[name="deleteScope"]:checked')?.value,ownerRoom:form.dataset.ownerRoom,ownerUser:form.dataset.ownerUser},'指定範囲を削除しました',{close:true});
  }
+ if(a.startsWith('worklog-'))return void originWorkLogs.action(el);
  if(a.startsWith('comment-'))return originComments.action(el);
  if(a==='people-last')return originPeople.useLast(el);
  if(a==='draft-restore')return kind==='comment'?originComments.restoreDraft():restoreOriginTaskDraft();
@@ -5087,9 +5134,11 @@ function refreshFromCanonical(){
  }
 }
 bridge.subscribe(s=>{snapshot=s;refreshFromCanonical()});
+bridge.subscribe(()=>originProjects.documents.onData());
 memoBridge?.subscribe?.(items=>{memoItems=items;refreshFromCanonical()});
 window.addEventListener('workboard:task-starts-changed',refreshFromCanonical);
 window.WorkBoardTaskWatch.subscribe(refreshTaskWatch);
+originWorkLogs.paintTimer();
 let originWorkflowRenderPending=false;
 for(const event of ['workflow-v150-update','workflow-v152-update'])window.addEventListener(event,()=>{
  if(originWorkflowRenderPending)return;
@@ -5098,7 +5147,7 @@ for(const event of ['workflow-v150-update','workflow-v152-update'])window.addEve
   // Own saved-view notifications do not change task records; avoid replacing
   // the DOM after the anchored layout/sort operation has already rendered.
   if(originTaskViewSaving&&event==='workflow-v150-update')return;
-  if(['today','tools','tasks'].includes(view)&&document.documentElement.dataset.wbDisplay==='modern')render();});
+  if((['today','tools','tasks'].includes(view)||(view==='project'&&!originProjects.isHeld()))&&document.documentElement.dataset.wbDisplay==='modern')render();});
 });
 $('#originInboxDialog').addEventListener('cancel',e=>{e.preventDefault();closeOriginInbox()});
 $('#originInboxDialog').addEventListener('click',e=>{if(e.target===$('#originInboxDialog'))closeOriginInbox()});
@@ -5286,6 +5335,7 @@ mount.addEventListener('focusin',e=>{
  markOriginInvalidField(form,e.target.name,message);
 },true);
 mount.addEventListener('input',e=>{
+ if(originWorkLogs.input(e.target)||originWorkload.input(e.target))return;
  if(e.target.dataset.managementDraft){originManagementDrafts[e.target.dataset.managementDraft]=e.target.value;return;}
  if(e.target.id==='originToolQuery'&&!e.isComposing){originToolQuery=e.target.value;originToolLimit=60;render();return;}
 
@@ -5327,6 +5377,8 @@ mount.addEventListener('input',e=>{
 mount.addEventListener('submit',e=>{const form=e.target;
  if(form.matches('.comment-form')){e.preventDefault();void submitOriginComment(form);return}
  if(form.matches('[data-form="quick-todo"]')){e.preventDefault();const inp=form.querySelector('[name="title"]');const title=inp.value;quickTodo(title);return}
+ if(form.id==='loadHoursForm'){e.preventDefault();void originWorkload.submit(form);return}
+ if(form.id==='workLogForm'){e.preventDefault();void originWorkLogs.submit(form);return}
  if(form.id==='editForm'){e.preventDefault();saveForm(form);return}
 });
 $('#originColorSelect').addEventListener('change',e=>{

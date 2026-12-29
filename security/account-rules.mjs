@@ -44,6 +44,19 @@ const HOUR = 3600000, INTAKE_GAP = 3000, INTAKE_PER_DAY = 100;
 const gateOpen = `(data.parent().child('from').isNumber() && now < data.parent().child('from').val() + ${24 * HOUR})`;
 const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child}`;
 
+// 作業時間の記録と、タスクごとの合計（分）。2つは同じ更新で書き、合計の増減が記録の増減と同じときだけ認める。
+const logTask = "(newData.exists() ? newData : data).child('task').val()";
+const minutesIn = snapshot => `(${snapshot}.child('minutes').isNumber() ? ${snapshot}.child('minutes').val() : 0)`;
+const totalIn = base => `${base}.child('workTotals/' + ${logTask})`;
+const oldTotal = totalIn("root.child('roomsV2/' + $board)"), newTotal = totalIn('newData.parent().parent()');
+const totalMatches = `${newTotal}.val() === (${oldTotal}.isNumber() ? ${oldTotal}.val() : 0) + ${minutesIn('newData')} - ${minutesIn('data')}`;
+
+// プロジェクトの文書。本文・一覧・版を1回の更新で書き、版の番号が1つずつ続くときだけ認める。
+const docBody = "newData.parent().parent().child('body/' + $id)", pastBody = "newData.parent().parent().parent().child('body/' + $id)";
+const memberName = `newData.val() === ${member('auth.uid')}.child('name').val()`, kept = 'newData.val() === data.val()';
+const addOrRemove = `${canEdit} && (!data.exists() || !newData.exists())`, removeOnly = `${canEdit} && !newData.exists()`;
+const isLatest = `$revision === '' + ${pastBody}.child('revision').val()`;
+
 export const accountRules = {
   roomsV2: {
     $board: {
@@ -106,6 +119,97 @@ export const accountRules = {
             '.validate': `newData.val() === ${member('$uid')}.child('name').val()`
           }
         }
+      },
+      // 記録できるのは編集者以上。直す・消すのは記録した本人と管理者。
+      worklogs: {
+        '.read': canRead,
+        '.indexOn': ['task', 'date'],
+        $id: {
+          '.write': `${canEdit} && (data.exists() ? (data.child('uid').val() === auth.uid || ${role} === 'admin') : newData.child('uid').val() === auth.uid) && ${totalMatches}`,
+          '.validate': "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['task', 'uid', 'by', 'date', 'minutes', 'createdAt', 'updatedAt'])",
+          task: { '.validate': 'newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,80}$/) && (!data.exists() || newData.val() === data.val())' },
+          uid: { '.validate': '!data.exists() || newData.val() === data.val()' },
+          by: { '.validate': `newData.val() === (data.exists() ? data.val() : ${member('auth.uid')}.child('name').val())` },
+          date: { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' },
+          minutes: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 1440 && newData.val() % 1 === 0' },
+          note: text(1, 100),
+          createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
+          updatedAt: { '.validate': 'newData.val() === now' },
+          ...noOther
+        }
+      },
+      workTotals: {
+        '.read': canRead,
+        $task: { '.write': canEdit, '.validate': 'newData.isNumber() && newData.val() >= 0' }
+      },
+      // プロジェクトのひな形。共有データ全体を読み書きする処理（削除など）に中身を含めないよう、shared の外に置く。
+      projectTemplates: {
+        '.read': canRead,
+        index: {
+          $id: {
+            '.write': canEdit,
+            '.validate': "newData.hasChildren(['name', 'count', 'by', 'savedAt']) && newData.parent().parent().child('body/' + $id).exists()",
+            name: text(1, 40), color: text(1, 20), by: text(1, 12),
+            count: { '.validate': 'newData.isNumber() && newData.val() >= 1 && newData.val() <= 200' },
+            savedAt: { '.validate': 'newData.val() === now' },
+            ...noOther
+          }
+        },
+        body: { $id: { '.write': canEdit, ...text(2, 400000) } },
+        ...noOther
+      },
+      documents: {
+        '.read': canRead,
+        index: {
+          $id: {
+            '.write': canEdit,
+            '.validate': `$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['project', 'title', 'order', 'revision', 'size', 'by', 'createdAt', 'updatedAt']) && ${docBody}.exists()`,
+            project: text(1, 80), title: text(1, 100), parent: text(1, 80), tasks: text(1, 1400),
+            order: { '.validate': 'newData.isNumber()' }, size: { '.validate': 'newData.isNumber()' },
+            revision: { '.validate': "newData.val() === newData.parent().parent().parent().child('body/' + $id + '/revision').val()" },
+            by: { '.validate': `${kept} || ${memberName}` },
+            createdAt: { '.validate': `newData.val() === (data.exists() ? data.val() : now)` },
+            updatedAt: { '.validate': `${kept} || newData.val() === now` },
+            ...noOther
+          }
+        },
+        body: {
+          $id: {
+            '.write': canEdit,
+            '.validate': "newData.hasChildren(['text', 'revision', 'by', 'uid', 'at', 'since']) && newData.parent().parent().child('index/' + $id + '/revision').val() === newData.child('revision').val()",
+            text: text(0, 100000),
+            revision: { '.validate': 'newData.val() === (data.exists() ? data.val() + 1 : 1)' },
+            by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' },
+            at: { '.validate': 'newData.val() === now' }, since: { '.validate': `newData.val() === now || ${kept}` },
+            ...noOther
+          }
+        },
+        // 残した版は、後から書き換えられない。古い版の整理と、文書ごと消すときだけ消せる。
+        history: {
+          $id: {
+            '.write': removeOnly,
+            $revision: {
+              '.write': addOrRemove,
+              '.validate': `newData.hasChildren(['by', 'uid', 'at', 'size']) && ${isLatest}`,
+              by: { '.validate': memberName }, uid: { '.validate': 'newData.val() === auth.uid' }, at: { '.validate': 'newData.val() === now' },
+              size: { '.validate': 'newData.isNumber()' }, from: { '.validate': 'newData.isNumber()' },
+              ...noOther
+            }
+          }
+        },
+        text: { $id: { '.write': removeOnly, $revision: { '.write': addOrRemove, '.validate': `${isLatest} && newData.val() === ${pastBody}.child('text').val()` } } },
+        // 編集中の印。付ける・外すのは本人だけ。文書を消すときは一緒に消す。
+        editing: {
+          $id: {
+            '.write': removeOnly,
+            $uid: {
+              '.write': `${isOwner} && ${canEdit}`, '.validate': "newData.hasChildren(['name', 'at'])",
+              name: { '.validate': memberName }, at: { '.validate': 'newData.val() === now' },
+              ...noOther
+            }
+          }
+        },
+        ...noOther
       },
       intake: {
         '.read': canRead,

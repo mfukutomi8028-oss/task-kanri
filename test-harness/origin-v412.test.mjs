@@ -213,7 +213,7 @@ test('Origin global search uses ranked view-only results with accessible mobile 
  assert.match(origin,/matches\.sort\(\(a,b\)=>a\.score-b\.score/);
  assert.match(origin,/const filtered=searchKind==='all'\?matches:matches\.filter/);
  assert.match(origin,/data-action="search-kind"/);
- assert.match(origin,/'search-link':'search-open'/);
+ assert.match(origin,/item\.action:'search-open'/);
  assert.match(origin,/if\(e\.key==='ArrowDown'/);
  assert.match(origin,/if\(e\.key==='ArrowUp'/);
  assert.match(origin,/if\(e\.key==='Enter'&&e\.target===input&&hits\.length\)/);

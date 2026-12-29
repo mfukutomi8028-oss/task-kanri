@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
 import {
-  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp
+  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp, increment
 } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
 
@@ -255,6 +255,78 @@ try {
   await deny('見守りをまとめて書き換える', () => admin.set(`${B1}/watchers/t1`, null));
   await allow('見守る人の読取', () => editor.get(`${B1}/watchers`));
   await allow('自分で見守りをやめる', () => viewer.set(`${B1}/watchers/t1/${viewer.uid}`, null));
+
+  // 作業時間の記録と合計
+  const L = id => `${B1}/worklogs/log-0000000${id}`, total = `${B1}/workTotals/t1`;
+  const log = (user, by, minutes, extra = {}) => ({ task: 't1', uid: user.uid, by, date: '2027-01-15', minutes, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...extra });
+  const put = (id, value, delta, extra = {}) => ({ [L(id)]: value, [total]: increment(delta), ...extra });
+  await deny('未ログインの記録', () => nobody.update(put(1, { ...log(editor, '編集', 30) }, 30)));
+  await deny('別ボードの人の記録', () => other.update(put(1, log(other, '別部署', 30), 30)));
+  await deny('別ボードの人の合計の読取', () => other.get(`${B1}/workTotals`));
+  await deny('閲覧者の記録', () => viewer.update(put(1, log(viewer, '閲覧', 30), 30)));
+  await deny('他の人としての記録', () => editor.update(put(1, log(admin, '管理', 30), 30)));
+  await deny('名前を偽った記録', () => editor.update(put(1, log(editor, '管理', 30), 30)));
+  await deny('合計と合わない記録', () => editor.update(put(1, log(editor, '編集', 30), 60)));
+  await deny('合計を書かない記録', () => editor.set(L(1), log(editor, '編集', 30)));
+  await deny('1日を超える記録', () => editor.update(put(1, log(editor, '編集', 1441), 1441)));
+  await deny('端数の分', () => editor.update(put(1, log(editor, '編集', 1.5), 1.5)));
+  await deny('知らない項目の記録', () => editor.update(put(1, log(editor, '編集', 30, { other: 1 }), 30)));
+  await allow('編集者の記録', () => editor.update(put(1, log(editor, '編集', 30), 30)));
+  await allow('管理者の記録', () => admin.update(put(2, log(admin, '管理', 60, { note: '現地調査' }), 60)));
+  await allow('閲覧者の記録の読取', () => viewer.get(`${B1}/worklogs`));
+  const created = (await editor.get(`${L(1)}/createdAt`)).val(), byOther = (await editor.get(`${L(2)}/createdAt`)).val();
+  await deny('古い内容からの変更', () => editor.update(put(1, log(editor, '編集', 45, { createdAt: created }), 5)));
+  await allow('本人の変更', () => editor.update(put(1, log(editor, '編集', 45, { createdAt: created }), 15)));
+  await deny('他の人の記録の変更', () => editor.update(put(2, log(admin, '管理', 10, { createdAt: byOther }), -50)));
+  await deny('他の人の記録の削除', () => editor.update(put(2, null, -60)));
+  await deny('別のタスクへの付け替え', () => editor.update(put(1, log(editor, '編集', 45, { createdAt: created, task: 't2' }), 0)));
+  await deny('合計を減らさない削除', () => editor.set(L(1), null));
+  await allow('管理者による削除', () => admin.update(put(1, null, -45)));
+  await allow('合計の読取', async () => { if ((await viewer.get(total)).val() !== 60) throw new Error('合計が違います'); });
+
+  // プロジェクトのひな形
+  const P = `${B1}/projectTemplates`, template = (body, extra = {}) => ({ [`${P}/index/x1`]: { name: '型', count: 3, color: 'teal', by: '編集', savedAt: serverTimestamp(), ...extra }, [`${P}/body/x1`]: body });
+  for (const [label, user] of [['未ログイン', nobody], ['別ボードの人', other]]) await deny(`${label}のひな形の読取`, () => user.get(`${P}/index`));
+  await deny('閲覧者のひな形の保存', () => viewer.update(template('{}')));
+  await deny('中身の無いひな形', () => editor.update(template(null)));
+  await deny('大きすぎるひな形', () => editor.update(template('あ'.repeat(400001))));
+  await deny('知らない項目のひな形', () => editor.update(template('{}', { other: 1 })));
+  await allow('編集者のひな形の保存', () => editor.update(template('{}')));
+  await allow('閲覧者のひな形の読取', () => viewer.get(`${P}/body/x1`));
+  await allow('ひな形の削除', () => admin.update({ [`${P}/index/x1`]: null, [`${P}/body/x1`]: null }));
+
+  // プロジェクトの文書
+  const D = `${B1}/documents`, stamp = serverTimestamp();
+  const row = (by, revision, extra = {}) => ({ project: 'p1', title: '手順書', order: 1, revision, size: 2, by, createdAt: stamp, updatedAt: stamp, ...extra });
+  const doc = (user, by, revision, text, extra = {}) => ({ [`${D}/body/doc-0001`]: { text, revision, by, uid: user.uid, at: stamp, since: stamp }, [`${D}/history/doc-0001/${revision}`]: { by, uid: user.uid, at: stamp, size: text.length }, [`${D}/text/doc-0001/${revision}`]: text, ...extra });
+  const born = (user, by) => doc(user, by, 1, '本文', { [`${D}/index/doc-0001`]: row(by, 1) });
+  const next = (user, by, revision, text, extra = {}) => doc(user, by, revision, text, { [`${D}/index/doc-0001/revision`]: revision, [`${D}/index/doc-0001/by`]: by, [`${D}/index/doc-0001/updatedAt`]: stamp, ...extra });
+  await deny('未ログインの文書の作成', () => nobody.update(born(editor, '編集')));
+  await deny('閲覧者の文書の作成', () => viewer.update(born(viewer, '閲覧')));
+  await deny('名前を偽った文書', () => editor.update(born(editor, '管理')));
+  await deny('一覧の無い文書', () => editor.update(doc(editor, '編集', 1, '本文')));
+  await deny('本文の無い文書', () => editor.set(`${D}/index/doc-0001`, row('編集', 1)));
+  await allow('編集者の文書の作成', () => editor.update(born(editor, '編集')));
+  await deny('別ボードの人の文書の読取', () => other.get(`${D}/body/doc-0001`));
+  await allow('閲覧者の文書の読取', () => viewer.get(`${D}/body/doc-0001`));
+  await deny('閲覧者の文書の変更', () => viewer.update(next(viewer, '閲覧', 2, 'x')));
+  await deny('古い版からの上書き', () => admin.update(next(admin, '管理', 1, 'x')));
+  await deny('版を飛ばした上書き', () => admin.update(next(admin, '管理', 3, 'x')));
+  await deny('一覧を直さない本文の変更', () => admin.update(doc(admin, '管理', 2, 'x')));
+  await deny('本文と違う版の記録', () => admin.update(next(admin, '管理', 2, 'x', { [`${D}/text/doc-0001/2`]: 'y' })));
+  await deny('長すぎる文書', () => admin.update(next(admin, '管理', 2, 'あ'.repeat(100001))));
+  await allow('ほかの編集者の変更', () => admin.update(next(admin, '管理', 2, '本文2')));
+  await deny('残した版の書き換え', () => editor.set(`${D}/text/doc-0001/1`, '改ざん'));
+  await deny('残した版の人の書き換え', () => editor.set(`${D}/history/doc-0001/1`, { by: '編集', uid: editor.uid, at: stamp, size: 2 }));
+  await allow('題名と置き場所の変更', () => editor.update({ [`${D}/index/doc-0001/title`]: '手順', [`${D}/index/doc-0001/order`]: 2 }));
+  await deny('無い文書の題名の変更', () => editor.update({ [`${D}/index/doc-0009/title`]: '手順' }));
+  await deny('知らない項目の文書', () => editor.set(`${D}/index/doc-0001/other`, 1));
+  await allow('編集中の印', () => editor.set(`${D}/editing/doc-0001/${editor.uid}`, { name: '編集', at: stamp }));
+  await deny('他の人の編集中の印', () => editor.set(`${D}/editing/doc-0001/${admin.uid}`, { name: '管理', at: stamp }));
+  await deny('閲覧者の編集中の印', () => viewer.set(`${D}/editing/doc-0001/${viewer.uid}`, { name: '閲覧', at: stamp }));
+  await allow('古い版の整理', () => editor.update({ [`${D}/history/doc-0001/1`]: null, [`${D}/text/doc-0001/1`]: null }));
+  await deny('閲覧者の文書の削除', () => viewer.update(Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${D}/${kind}/doc-0001`, null]))));
+  await allow('文書の削除', () => admin.update(Object.fromEntries(['index', 'body', 'history', 'text', 'editing'].map(kind => [`${D}/${kind}/doc-0001`, null]))));
   console.log(`ログイン方式の許可と拒否: ${checks}項目すべて想定どおり`);
   // 購読中の接続が残り、自然には終了しない。
   process.exit(0);

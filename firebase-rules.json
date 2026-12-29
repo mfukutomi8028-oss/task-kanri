@@ -105,6 +105,210 @@
             }
           }
         },
+        "worklogs": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          ".indexOn": [
+            "task",
+            "date"
+          ],
+          "$id": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && (data.exists() ? (data.child('uid').val() === auth.uid || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') : newData.child('uid').val() === auth.uid) && newData.parent().parent().child('workTotals/' + (newData.exists() ? newData : data).child('task').val()).val() === (root.child('roomsV2/' + $board).child('workTotals/' + (newData.exists() ? newData : data).child('task').val()).isNumber() ? root.child('roomsV2/' + $board).child('workTotals/' + (newData.exists() ? newData : data).child('task').val()).val() : 0) + (newData.child('minutes').isNumber() ? newData.child('minutes').val() : 0) - (data.child('minutes').isNumber() ? data.child('minutes').val() : 0)",
+            ".validate": "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['task', 'uid', 'by', 'date', 'minutes', 'createdAt', 'updatedAt'])",
+            "task": {
+              ".validate": "newData.isString() && newData.val().matches(/^[^\\/.#$\\[\\]]{1,80}$/) && (!data.exists() || newData.val() === data.val())"
+            },
+            "uid": {
+              ".validate": "!data.exists() || newData.val() === data.val()"
+            },
+            "by": {
+              ".validate": "newData.val() === (data.exists() ? data.val() : root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val())"
+            },
+            "date": {
+              ".validate": "newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)"
+            },
+            "minutes": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1440 && newData.val() % 1 === 0"
+            },
+            "note": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100"
+            },
+            "createdAt": {
+              ".validate": "newData.val() === (data.exists() ? data.val() : now)"
+            },
+            "updatedAt": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "workTotals": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          "$task": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          }
+        },
+        "projectTemplates": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          "index": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+              ".validate": "newData.hasChildren(['name', 'count', 'by', 'savedAt']) && newData.parent().parent().child('body/' + $id).exists()",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+              },
+              "color": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+              },
+              "count": {
+                ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 200"
+              },
+              "savedAt": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "body": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+              ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 400000"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "documents": {
+          ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
+          "index": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+              ".validate": "$id.matches(/^[A-Za-z0-9-]{8,60}$/) && newData.hasChildren(['project', 'title', 'order', 'revision', 'size', 'by', 'createdAt', 'updatedAt']) && newData.parent().parent().child('body/' + $id).exists()",
+              "project": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+              },
+              "title": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100"
+              },
+              "parent": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+              },
+              "order": {
+                ".validate": "newData.isNumber()"
+              },
+              "size": {
+                ".validate": "newData.isNumber()"
+              },
+              "revision": {
+                ".validate": "newData.val() === newData.parent().parent().parent().child('body/' + $id + '/revision').val()"
+              },
+              "by": {
+                ".validate": "newData.val() === data.val() || newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val()"
+              },
+              "createdAt": {
+                ".validate": "newData.val() === (data.exists() ? data.val() : now)"
+              },
+              "updatedAt": {
+                ".validate": "newData.val() === data.val() || newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "body": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+              ".validate": "newData.hasChildren(['text', 'revision', 'by', 'uid', 'at', 'since']) && newData.parent().parent().child('index/' + $id + '/revision').val() === newData.child('revision').val()",
+              "text": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 100000"
+              },
+              "revision": {
+                ".validate": "newData.val() === (data.exists() ? data.val() + 1 : 1)"
+              },
+              "by": {
+                ".validate": "newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val()"
+              },
+              "uid": {
+                ".validate": "newData.val() === auth.uid"
+              },
+              "at": {
+                ".validate": "newData.val() === now"
+              },
+              "since": {
+                ".validate": "newData.val() === now || newData.val() === data.val()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "history": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && !newData.exists()",
+              "$revision": {
+                ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && (!data.exists() || !newData.exists())",
+                ".validate": "newData.hasChildren(['by', 'uid', 'at', 'size']) && $revision === '' + newData.parent().parent().parent().child('body/' + $id).child('revision').val()",
+                "by": {
+                  ".validate": "newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val()"
+                },
+                "uid": {
+                  ".validate": "newData.val() === auth.uid"
+                },
+                "at": {
+                  ".validate": "newData.val() === now"
+                },
+                "size": {
+                  ".validate": "newData.isNumber()"
+                },
+                "from": {
+                  ".validate": "newData.isNumber()"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
+          },
+          "text": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && !newData.exists()",
+              "$revision": {
+                ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && (!data.exists() || !newData.exists())",
+                ".validate": "$revision === '' + newData.parent().parent().parent().child('body/' + $id).child('revision').val() && newData.val() === newData.parent().parent().parent().child('body/' + $id).child('text').val()"
+              }
+            }
+          },
+          "editing": {
+            "$id": {
+              ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin') && !newData.exists()",
+              "$uid": {
+                ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && auth.uid === $uid && root.child('roomsV2/' + $board + '/access/members/' + $uid).exists() && auth != null && auth.token.firebase.sign_in_provider === 'password' && (root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'editor' || root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('role').val() === 'admin')",
+                ".validate": "newData.hasChildren(['name', 'at'])",
+                "name": {
+                  ".validate": "newData.val() === root.child('roomsV2/' + $board + '/access/members/' + auth.uid).child('name').val()"
+                },
+                "at": {
+                  ".validate": "newData.val() === now"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "intake": {
           ".read": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('roomsV2/' + $board + '/access/members/' + auth.uid).exists()",
           ".indexOn": [

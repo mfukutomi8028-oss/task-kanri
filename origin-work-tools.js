@@ -2,7 +2,7 @@
 // 計算は work-report-core.js と task-csv-core.js、保存は app.js の task.import が受け持つ。
 (function installOriginWorkTools(root) {
   'use strict';
-  const report = root.WorkBoardReportCore, csv = root.WorkBoardTaskCsv, core = root.WorkBoardProjectCore;
+  const report = root.WorkBoardReportCore, workLogs = root.WorkBoardTaskWorkLogs, csv = root.WorkBoardTaskCsv, core = root.WorkBoardProjectCore;
   if (!report || !csv || root.WorkBoardOriginWorkTools) return;
 
   const CHUNK = 100, LIST_LIMIT = 10, PREVIEW_ROWS = 5;
@@ -74,12 +74,12 @@
 .work-table .number{text-align:right;font-variant-numeric:tabular-nums}
 .work-table .number.late{color:var(--red);font-weight:700}
 .work-lists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 34px}
-.work-lists ol{padding:0;list-style:none}
-.work-lists li{border-bottom:1px solid var(--line)}
-.work-lists li button{display:grid;gap:3px;width:100%;min-height:52px;padding:10px 0;border:0;background:transparent;color:var(--ink);text-align:left;font-size:13px;overflow-wrap:anywhere}
-.work-lists li button:hover strong{text-decoration:underline;text-underline-offset:3px}
-.work-lists li strong{font-weight:640}
-.work-lists li small,.work-note{font-size:12px;line-height:1.7;color:var(--muted)}
+:is(.work-lists,.work-hours) ol{padding:0;list-style:none}
+:is(.work-lists,.work-hours) li{border-bottom:1px solid var(--line)}
+:is(.work-lists,.work-hours) li button{display:grid;gap:3px;width:100%;min-height:52px;padding:10px 0;border:0;background:transparent;color:var(--ink);text-align:left;font-size:13px;overflow-wrap:anywhere}
+:is(.work-lists,.work-hours) li button:hover strong{text-decoration:underline;text-underline-offset:3px}
+:is(.work-lists,.work-hours) li strong{font-weight:640}
+:is(.work-lists,.work-hours) li small,.work-note{font-size:12px;line-height:1.7;color:var(--muted)}
 .work-lists h3{margin-bottom:6px}
 .work-steps{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .work-steps+.work-steps{margin-top:14px;padding-top:26px;border-top:1px solid var(--line)}
@@ -99,16 +99,19 @@
 .work-value span{overflow-wrap:anywhere}
 .work-value em{margin-left:6px;font-style:normal;font-size:12px;color:var(--warn)}
 .work-value select{width:100%}
+.work-hours{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px 28px;align-items:start}
+.work-tool h4{margin:0 0 6px;font-size:13px}
+.work-table .is-total>*{border-top:2px solid var(--line);font-weight:700}
 .work-check{display:flex;align-items:center;gap:9px;min-height:44px;font-size:13px}
 .work-check input{width:19px;height:19px;accent-color:var(--accent)}
 .work-tool progress{width:100%;height:10px;accent-color:var(--accent)}
 .work-exports>div{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
-@container(max-width:720px){.work-figures{grid-template-columns:repeat(2,minmax(0,1fr))}.work-figures>div{padding:14px 12px}.work-figures>div:nth-child(3){border-left:0}.work-figures>div:nth-child(n+3){border-top:1px solid var(--line)}.work-figures dd{font-size:23px}.work-lists{grid-template-columns:minmax(0,1fr)}.work-bar>.work-actions{margin-left:0}}
+@container(max-width:720px){.work-figures{grid-template-columns:repeat(2,minmax(0,1fr))}.work-figures>div{padding:14px 12px}.work-figures>div:nth-child(3){border-left:0}.work-figures>div:nth-child(n+3){border-top:1px solid var(--line)}.work-figures dd{font-size:23px}.work-lists,.work-hours{grid-template-columns:minmax(0,1fr)}.work-bar>.work-actions{margin-left:0}}
 @container(max-width:460px){.work-axis span:nth-child(even):not(:only-child){visibility:hidden}.work-period{width:100%;justify-content:space-between}.work-actions,.work-actions>*{flex:1 1 auto}.work-actions .primary-button,.work-actions .secondary-button{justify-content:center}.work-file span{width:100%}}
 `;
 
   function create({ mount, esc, icon, notify, refresh, dispatch, getSnapshot, getMemos, newId }) {
-    const view = { unit: 'month', offset: 0, assignee: '', dimension: 'byCategory', allRows: false, allCompleted: false, allOverdue: false };
+    const view = { unit: 'month', offset: 0, assignee: '', dimension: 'byCategory', allRows: false, allCompleted: false, allOverdue: false, allHours: false };
     const panels = {};
     let source = null, job = null, message = null, byGrid = false, refreshing = false;
     const redraw = refresh;
@@ -179,10 +182,52 @@ ${figure('新規', `${data.created.length}<small>件</small>`, comparison(0, pre
 ${figure('期限内完了率', report.percent(data.onTimeRate), data.withDeadline ? `${data.onTime}/${data.withDeadline}件・${comparison(0, previous.onTimeRate, report.percent, period.current)}` : '期限のある完了なし')}
 ${figure('完了までの日数（中央値）', report.dayText(data.medianDays), data.medianDays === null ? '計算できる完了なし' : comparison(0, previous.medianDays, report.dayText, period.current))}
 </dl>
-${chart(data)}${breakdownTable(data)}
+${chart(data)}${breakdownTable(data)}${hoursMarkup(period)}
 <div class="work-lists">${taskList('現在の期限超過', data.overdue, 'allOverdue', task => `期限 ${day(`${task.dueDate}T00:00`)}・${task.assignee || '担当未設定'}・${task.status}`, '期限を過ぎた未完了タスクはありません。')}
 ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${day(task.completedAt)} 完了・${task.assignee || '担当未設定'}・${task.category}`, 'この期間に完了したタスクはありません。')}</div>
 <p class="work-note">予約・アーカイブを含む登録済みタスクを集計しています。削除したタスクは含みません。${data.undatedCompleted ? `完了日の記録がない${data.undatedCompleted}件は、期間の実績に含めていません。` : ''}</p></div>`;
+    }
+
+    // ---- 作業時間 ----
+    // 記録は、表示する期間の分だけを読む。記録が増減したら読み直す。
+    let hours = { key: '', logs: null, failed: false }, hoursChanged = 0;
+    workLogs.subscribe(() => { hoursChanged += 1; });
+    const dateKey = value => { const d = new Date(value), pad = part => String(part).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+    function loadHours(period) {
+      const key = `${period.from}:${period.to}:${hoursChanged}`;
+      if (hours.key === key) return;
+      const current = hours = { key, logs: hours.key.startsWith(`${period.from}:${period.to}:`) ? hours.logs : null, failed: false };
+      workLogs.between(dateKey(period.from), dateKey(period.to - 1)).then(logs => { current.logs = logs; }, error => { current.failed = true; console.warn('作業時間を読み込めませんでした', error); })
+        .finally(() => { if (hours === current) refresh(); });
+    }
+    const hoursLogs = () => (hours.logs || []).filter(log => !view.assignee || log.by === view.assignee);
+    const hoursOf = period => workLogs.summarize(hoursLogs(), { step: period.unit === 'quarter' ? 'week' : 'day' });
+    const rowDay = (key, period) => period.unit === 'quarter' ? `${day(`${key}T00:00`)}の週` : `${day(`${key}T00:00`)}（${'日月火水木金土'[new Date(`${key}T00:00`).getDay()]}）`;
+    const taskOf = id => getSnapshot().tasks.find(task => task.id === id);
+    function hoursTable(data, period) {
+      return { headers: ['日', ...(data.people.length > 1 ? data.people.map(([name]) => name) : []), data.people.length > 1 ? '合計' : data.people[0]?.[0] || '合計'],
+        rows: [...data.rows.map(row => [rowDay(row.key, period), ...(data.people.length > 1 ? data.people.map(([name]) => row.by.has(name) ? workLogs.text(row.by.get(name)) : '') : []), workLogs.text(row.total)]),
+          ['合計', ...(data.people.length > 1 ? data.people.map(([, minutes]) => workLogs.text(minutes)) : []), workLogs.text(data.total)]] };
+    }
+    function hoursMarkup(period) {
+      loadHours(period);
+      const data = hoursOf(period), wrap = body => `<section aria-labelledby="workHoursTitle"><div class="work-chart-head"><h3 id="workHoursTitle">作業時間${hours.logs ? ` <small class="work-note">合計 ${workLogs.text(data.total)}</small>` : ''}</h3>${data.total ? button('hours-csv', '作業時間をCSVで保存') : ''}</div>${body}</section>`;
+      if (hours.failed) return wrap(notice('作業時間を読み込めませんでした。通信を確認して、期間を選び直してください。', 'is-error'));
+      if (!hours.logs) return wrap('<p class="work-note" role="status">作業時間を読み込んでいます…</p>');
+      if (!data.total) return wrap('<p class="work-note">この期間の記録はありません。タスクの詳細にある「作業時間」から、日ごとに記録できます。</p>');
+      const table = hoursTable(data, period), tasks = view.allHours ? data.tasks : data.tasks.slice(0, LIST_LIMIT), last = table.rows.length - 1;
+      return wrap(`<div class="work-hours"><div class="work-scroll" tabindex="0" role="region" aria-label="日ごと・人ごとの作業時間"><table class="work-table"><thead><tr>${table.headers.map((name, index) => `<th scope="col"${index ? ' class="number"' : ''}>${esc(name)}</th>`).join('')}</tr></thead><tbody>${table.rows.map((row, line) => `<tr${line === last ? ' class="is-total"' : ''}>${row.map((cell, index) => index ? `<td class="number">${cell}</td>` : `<th scope="row">${cell}</th>`).join('')}</tr>`).join('')}</tbody></table></div>
+<div><h4>時間の多いタスク</h4><ol>${tasks.map(([id, minutes]) => { const task = taskOf(id); return `<li>${task ? `<button type="button" data-action="open" data-kind="tasks" data-id="${esc(id)}"><strong>${esc(task.title)}</strong><small>${workLogs.text(minutes)}</small></button>` : `<p class="work-note">削除したタスク ${workLogs.text(minutes)}</p>`}</li>`; }).join('')}</ol>${data.tasks.length > LIST_LIMIT ? button('more', view.allHours ? '一部だけ表示' : `残り${data.tasks.length - LIST_LIMIT}件を表示`, { value: 'allHours' }) : ''}</div></div>
+<p class="work-note">日ごとに記録した時間だけを集計しています。編集画面で入力した「記録とは別の実績時間」は、日付が無いため含みません。</p>`);
+    }
+    function hoursText(period) {
+      const data = hoursOf(period);
+      return data.total ? `\n\n■ 作業時間\n・合計：${workLogs.text(data.total)}${data.people.length > 1 ? `\n${data.people.map(([name, minutes]) => `・${name}：${workLogs.text(minutes)}`).join('\n')}` : ''}` : '';
+    }
+    function hoursCsv() {
+      const projects = new Map((getSnapshot().projects || []).map(project => [project.id, project.name]));
+      return csv.stringify([['日付', '記録した人', '時間（分）', '時間', 'タスク番号', 'タスク', 'プロジェクト', '内容'],
+        ...hoursLogs().slice().reverse().map(log => { const task = taskOf(log.task); return [log.date, log.by, log.minutes, Math.round(log.minutes / 60 * 100) / 100, task?.number || '', task?.title || '（削除したタスク）', projects.get(task?.projectId) || '', log.note]; })]);
     }
 
     async function copyText(text) {
@@ -196,14 +241,15 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
     }
 
     function printReport() {
-      const data = currentReport(), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
+      const data = currentReport(), worked = hoursOf(data.period), sheet = hoursTable(worked, data.period), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
       root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `業務レポート ${esc(data.period.label)}`, style: `h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}`, body: `<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || '業務管理ボード')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
 <h2>実績</h2>${table(['', '今回', data.period.current ? '前の期間の同時点' : '前の期間'], [
         ['完了', `${data.completed.length}件`, `${data.previous.completed.length}件`], ['新規', `${data.created.length}件`, `${data.previous.created.length}件`],
         ['期限内完了率', report.percent(data.onTimeRate), report.percent(data.previous.onTimeRate)], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(data.previous.medianDays)]])}
 <h2>${DIMENSIONS[view.dimension]}別</h2>${table([DIMENSIONS[view.dimension], '新規', '完了', '現在の未完了', 'うち期限超過'], data[view.dimension].map(row => [row.name, row.created, row.completed, row.open, row.overdue]))}
 <h2>完了した業務（${data.completed.length}件）</h2>${table(['完了日', '件名', '分類', '担当者'], data.completed.map(task => [day(task.completedAt), task.title, task.category, task.assignee]))}
-<h2>現在の期限超過（${data.overdue.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]))}` });
+<h2>現在の期限超過（${data.overdue.length}件）</h2>${table(['期限', '件名', '状態', '担当者'], data.overdue.map(task => [day(`${task.dueDate}T00:00`), task.title, task.status, task.assignee]))}
+${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h2>${table(sheet.headers.map(esc), sheet.rows)}` : ''}` });
     }
 
     // ---- 書き出し ----
@@ -360,8 +406,9 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       else if (id === 'shift') view.offset = Math.min(0, view.offset + Number(value));
       else if (id === 'dimension') Object.assign(view, { dimension: value, allRows: false });
       else if (id === 'more') view[value] = !view[value];
-      else if (id === 'copy') { notify(await copyText(report.toText(currentReport())) ? '報告文をコピーしました。貼り付けて編集できます。' : 'コピーできませんでした。ブラウザの設定を確認してください。'); return; }
+      else if (id === 'copy') { notify(await copyText(report.toText(currentReport()) + hoursText(currentReport().period)) ? '報告文をコピーしました。貼り付けて編集できます。' : 'コピーできませんでした。ブラウザの設定を確認してください。'); return; }
       else if (id === 'print') { printReport(); return; }
+      else if (id === 'hours-csv') { download(`作業時間_${currentReport().period.label}`.replace(/[\\/:*?"<>|]/g, '-'), hoursCsv()); return; }
       else if (id === 'report-csv') {
         const data = currentReport();
         const tasks = [...new Set([...data.created, ...data.completed])];
