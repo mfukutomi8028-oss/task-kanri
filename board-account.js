@@ -92,7 +92,7 @@
     name.addEventListener('focus', () => names.replaceChildren(...assignees().filter(value => !taken().has(value)).map(value => el('option', { value }))));
     form.addEventListener('submit', event => { event.preventDefault(); void invite(name, role); });
     return el('section', {}, el('h3', {}, '招待'),
-      el('p', { class: 'account-note' }, `リンクを本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。1つのリンクで1人、${INVITE_DAYS}日間使えます。リンクを知った人は誰でも参加できるため、本人だけに届く方法で送ってください。`), form, invited);
+      el('p', { class: 'account-note' }, `リンクを本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。リンクは、作ってから${INVITE_DAYS}日以内に1人だけが登録に使えます。登録した後は、期限なくボードを使えます。リンクを知った人は誰でも登録できるため、本人だけに届く方法で送ってください。`), form, invited);
   }
   const openInvites = () => Object.entries(invites).filter(([, item]) => !item.usedBy);
   const taken = () => new Set([...Object.values(members), ...openInvites().map(([, item]) => item)].map(item => sanitizeName(item.name)));
@@ -113,7 +113,7 @@
   const boardTitle = () => String(root.WorkBoardPaletteBridge?.readSnapshot().roomName || '業務管理ボード').slice(0, 40);
   function inviteRow([token, item]) {
     const until = new Date(item.expiresAt), expired = item.expiresAt <= Date.now();
-    return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? '期限切れ' : `${until.getMonth() + 1}月${until.getDate()}日まで`}`)),
+    return el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${ROLES[item.role]}・${expired ? 'リンクの期限切れ' : `登録は${until.getMonth() + 1}月${until.getDate()}日まで`}`)),
       expired ? el('span') : el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待リンクをコピー`, onclick: () => void copy(board.inviteLink(session.roomId, token)) }, 'コピー'),
       el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}への招待を取り消す`, onclick: () => {
         if (expired || root.confirm(`${item.name}への招待を取り消しますか？\n送ったリンクは使えなくなります。`)) void save({ [`${path('invites')}/${token}`]: null }, '招待を取り消しました。', ['member.uninvite', item.name]);
@@ -250,6 +250,8 @@
     report('');
     watch();
     if (isAdmin && !isPrivate) void root.WorkBoardProjectPrivacy?.load();
+    // Originの明るい・暗い表示に合わせる。予備の画面には明るい表示しかない。
+    dialog.dataset.theme = document.getElementById('modernOriginRoot')?.dataset.theme || 'light';
     dialog.showModal();
   }
 

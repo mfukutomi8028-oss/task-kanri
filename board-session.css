@@ -111,7 +111,13 @@
 .board-session :is(input, button):focus-visible { outline: 3px solid #7db3dc; outline-offset: 2px; }
 .board-session :disabled { opacity: .6; cursor: default; }
 
-/* ログイン後のアカウント画面。色はボード側のテーマに従う。 */
+/* ログイン後のアカウント画面。色はOriginの明るい・暗い表示にそろえる（開くときに data-theme を付ける）。 */
+.account-dialog[data-theme="light"] { --account-paper: #fff; --account-field: #fff; --account-ink: #252b37; --account-muted: #526071; --account-line: #d5dbe3; }
+.account-dialog[data-theme="dark"] { color-scheme: dark; --account-paper: #1d222b; --account-field: #151920; --account-ink: #ebedf4; --account-muted: #bdc4d2; --account-line: #414b5b; }
+.dialog.account-dialog[data-theme] { background: var(--account-paper); color: var(--account-ink); }
+.dialog.account-dialog[data-theme] :is(h2, h3, dt, dd, strong, th, td, summary) { color: var(--account-ink); }
+.dialog.account-dialog[data-theme] :is(label, .account-note, .account-self, small) { color: var(--account-muted); }
+.dialog.account-dialog[data-theme] :is(input, select, .ghost-button, .icon-button) { border: 1px solid var(--account-line); background: var(--account-field); color: var(--account-ink); }
 .account-panel { display: grid; gap: 8px; }
 .account-panel[hidden] { display: none; }
 .account-role { margin: 0; font-size: 12px; }
