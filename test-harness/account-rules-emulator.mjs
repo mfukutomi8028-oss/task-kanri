@@ -6,6 +6,7 @@ import {
   getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp, increment
 } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
+import { withLog } from './logged-writes.mjs';
 
 const PROJECT = 'demo-task-kanri';
 if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
@@ -17,10 +18,11 @@ async function connect(name) {
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
   if (name === '匿名') await signInAnonymously(auth);
   else if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
+  const write = changes => { const all = withLog(changes, { uid: auth.currentUser?.uid || 'nobody', name, at: serverTimestamp() }); return Object.keys(all).length === 1 ? set(ref(db, Object.keys(all)[0]), Object.values(all)[0]) : update(ref(db), all); };
   return {
     uid: auth.currentUser?.uid || 'nobody',
-    get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value),
-    update: changes => update(ref(db), changes),
+    get: child => get(ref(db, child)), set: (child, value) => write({ [child]: value }),
+    update: write,
     transact: (child, change) => new Promise(resolve => onValue(ref(db, child), resolve, { onlyOnce: true }))
       .then(() => runTransaction(ref(db, child), change)).then(result => assert.ok(result.committed))
   };

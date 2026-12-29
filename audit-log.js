@@ -1,7 +1,8 @@
 // 操作の記録。だれが、いつ、何を消した・書き出した・権限を変えたかを、追加だけができる場所（roomsV2/{board}/audit）へ残す。
 // 書くのは対象の番号と操作だけで、件名や本文は書かない。直す・消すことは Rules が拒み、1年より古い記録だけ管理者が整理できる。
 // 限定プロジェクトの中での操作も、元のボードに残す。管理者が1か所で確かめられ、限定をやめても記録が残るようにするため。
-// 各自の画面から書くため、改造した画面からの操作までは証明できない。
+// 権限・部署・公開範囲・社外の人・安全の設定は、同じ更新で記録を足さないと Rules が変更を断るため、改造した画面からでも記録が残る。
+// 記録の番号を auditLast に書いて、Rules に確かめてもらう。それ以外（削除や書き出しなど）は画面が記録する。
 (function installAuditLog(root) {
   'use strict';
   if (root.WorkBoardAudit) return;
@@ -18,6 +19,7 @@
     'support.allow': '運営者に見せる', 'support.end': '運営者に見せるのをやめる', 'support.open': '運営者が開いた',
     'audit.purge': '1年より古い記録を整理'
   });
+  const LOGGED = /^(member|department|privacy|guest|support)\./;
   let session = null;
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || {}; });
   const active = () => Boolean(session?.account);
@@ -37,8 +39,8 @@
   async function entry(action, target, detail = '', room = '') {
     await ready;
     if (!active()) return {};
-    const { ref, push, serverTimestamp } = session.sdk.database, path = `roomsV2/${room || await board()}/audit`;
-    return { [`${path}/${push(ref(session.db, path)).key}`]: { at: serverTimestamp(), uid: session.uid, name: session.user, action, target: short(target, 120), ...(detail ? { detail: short(detail, 80) } : {}) } };
+    const { ref, push, serverTimestamp } = session.sdk.database, home = `roomsV2/${room || await board()}`, id = push(ref(session.db, `${home}/audit`)).key;
+    return { ...(LOGGED.test(action) ? { [`${home}/auditLast`]: id } : {}), [`${home}/audit/${id}`]: { at: serverTimestamp(), uid: session.uid, name: session.user, action, target: short(target, 120), ...(detail ? { detail: short(detail, 80) } : {}) } };
   }
   async function record(action, target, detail) {
     const changes = await entry(action, target, detail);

@@ -4,6 +4,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import { getDatabase, connectDatabaseEmulator, ref, get, set, update, query, orderByChild, equalTo, serverTimestamp } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
+import { withLog } from './logged-writes.mjs';
 
 const PROJECT = 'demo-task-kanri';
 if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
@@ -14,7 +15,8 @@ async function connect(name, place = '') {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
   if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
-  return { db, auth, uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
+  const write = changes => { const all = withLog(changes, { uid: auth.currentUser?.uid || 'nobody', name, at: serverTimestamp() }); return Object.keys(all).length === 1 ? set(ref(db, Object.keys(all)[0]), Object.values(all)[0]) : update(ref(db), all); };
+  return { db, auth, name, uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => write({ [child]: value }), update: write };
 }
 const allow = async (label, work) => { checks += 1; await assert.doesNotReject(work, `許可されるはず: ${label}`); };
 const deny = async (label, work) => { checks += 1; await assert.rejects(work, /permission/i, `拒否されるはず: ${label}`); };
@@ -239,7 +241,7 @@ try {
     const [head, body] = (await user.auth.currentUser.getIdToken()).split('.'), claims = JSON.parse(Buffer.from(body, 'base64url')), again = value => Buffer.from(JSON.stringify(value)).toString('base64url');
     const pass = `${head}.${again({ ...claims, firebase: { ...claims.firebase, sign_in_second_factor: 'totp' } })}.`;
     const ask = async (child, options) => { const response = await fetch(`http://127.0.0.1:9000/${child.split('/').map(encodeURIComponent).join('/')}.json?ns=${PROJECT}&auth=${pass}`, options), value = await response.json(); if (!response.ok) throw new Error(value.error); return value; };
-    return { get: child => ask(child), set: (child, value) => ask(child, { method: 'PUT', body: JSON.stringify(value === stamp ? { '.sv': 'timestamp' } : value) }) };
+    return { get: child => ask(child), set: (child, value) => ask('', { method: 'PATCH', body: JSON.stringify(withLog({ [child]: value }, { uid: user.uid, name: user.name, at: stamp })) }) };
   };
   const strongBoss = await strongly(boss), strongClerk = await strongly(clerk), needed = `${A}/secondFactor`;
   await deny('使っていない管理者が、全員に2段階認証を求める', () => boss.set(needed, true));
