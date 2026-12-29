@@ -137,6 +137,13 @@
         told.add(recipient);
         jobs.push(deliver(recipient,eventId('notice',id,notice.id,recipient),{taskId:id,type:'mention',title:before?'タスクの更新のお知らせです':'タスクの登録のお知らせです',body:next.title||'',actor,createdAt}));
       }
+      // 管理者が決めた自動のきまり。状態の変更と新しい登録を、決めた人へ知らせる。
+      for(const rule of window.WorkBoardRoutineCore?.triggered(window.WorkBoardRoutine?.rules()||[],before,next)||[])for(const uid of rule.tell){
+        const recipient=window.WorkBoardSession.current().nameOf?.(uid);
+        if(!recipient||told.has(recipient)||recipient===actor)continue;
+        told.add(recipient);
+        jobs.push(deliver(recipient,eventId('rule',rule.id,id,next.revision,recipient),{taskId:id,type:'rule',title:before?`「${next.status}」になりました`:'新しいタスクが登録されました',body:next.title||'',actor,createdAt}));
+      }
       // 見守っている人には、ほかの理由で知らせていないときだけ、1回の保存につき1通を届ける。
       if(before)watchJobs(jobs,id,before,next,new Set([...told,...reached,...(newAssignee?[assignee]:[])]),actor,createdAt);
       if(before)queueReactionAdditions(jobs,id,before,next,Number(next.revision||0));

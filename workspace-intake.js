@@ -29,7 +29,7 @@ export function normalizeIntake(id, value) {
   return { id, inside: value?.form === 'internal', form: text('form', 40), title: text('title', 80) || '件名なし', body: text('body', 3000), name: text('name', 40), contact: text('contact', 100),
     dept: text('dept', 40), kind: text('kind', 40), due: /^\d{4}-\d{2}-\d{2}$/.test(value?.due) ? value.due : '', reply: text('reply', 500), extra: parseExtra(value?.extra),
     status: INTAKE_STATUSES.includes(value?.status) ? value.status : 'new', taskId: text('taskId', 80), handledBy: text('handledBy', 12),
-    createdAt: time('createdAt'), updatedAt: time('updatedAt') };
+    createdAt: time('createdAt'), updatedAt: time('updatedAt'), repliedAt: time('repliedAt') };
 }
 // 受付から作ったタスクが終わったら、送った人が見る状況も「終わり」にする。やり直したときは戻す。
 export function followTask(item, tasks) {
@@ -72,8 +72,10 @@ export function createIntakeStore({ audited = (action, target, operation) => ope
   }
   // 送った人が見る状況。返信があれば必ず添え、状況だけを変えたときに消えないようにする。
   const publicStatus = (status, reply) => ({ status, updatedAt: serverTimestamp(), ...(reply ? { reply } : {}) });
-  const mark = ({ id, reply }, status, extra = {}) => ({
+  // repliedAt は、はじめて返事をしたか、未対応でなくした時刻。
+  const mark = ({ id, reply, repliedAt }, status, extra = {}) => ({
     [`roomsV2/${roomId}/intake/${id}/status`]: status,
+    ...(!repliedAt && (extra.reply || status !== 'new') ? { [`roomsV2/${roomId}/intake/${id}/repliedAt`]: serverTimestamp() } : {}),
     [`roomsV2/${roomId}/intake/${id}/handledBy`]: currentUser().slice(0, 12),
     [`roomsV2/${roomId}/intake/${id}/updatedAt`]: serverTimestamp(),
     ...Object.fromEntries(Object.entries(extra).map(([key, value]) => [`roomsV2/${roomId}/intake/${id}/${key}`, value])),

@@ -40,7 +40,7 @@
     const time = at => new Date(at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
     function sideLink(activeView) {
-      if (!store.enabled() || (!store.activeSheets().length && !store.canWrite(store.here()))) return '';
+      if (!store.uses('checks') || (!store.activeSheets().length && !store.canWrite(store.here()))) return '';
       const count = store.checksLeft(isHoliday);
       return `<button type="button" class="side-link" data-action="checks-open" ${activeView === 'checks' ? 'aria-current="page"' : ''}>${LIST}<span>点検表</span>${count ? `<small class="is-new" aria-label="終わっていない点検表${count}件">${count}</small>` : ''}</button>`;
     }
@@ -104,7 +104,7 @@ ${manage && !form ? `<div class="project-actions"><button type="button" class="s
       const sheet = opened && find(opened), manage = store.enabled() && store.canWrite(store.here());
       const heading = sheet ? `<div class="page-heading"><div><button type="button" class="text-button" data-action="checks-back">${icon('left', 16)} 点検表の一覧</button><h1>${esc(sheet.title)}</h1><p class="page-desc">${core.CYCLES[sheet.cycle]}　記録は、付けた人が24時間以内に取り消せます。その後は変えられません。</p></div></div>`
         : `<div class="page-heading"><div><h1>点検表</h1><p class="page-desc">毎日や毎月の点検を、だれがいつ確かめたかまで残します。</p></div>${manage && !form ? `<button type="button" class="primary-button" data-action="checks-new">${icon('plus', 16)} 点検表を作る</button>` : ''}</div>`;
-      if (!store.enabled() || !store.loaded('checks')) return `${heading}<section class="project-panel"><p class="project-note" role="status">${!store.enabled() ? '点検表は、共同データに接続しているときに使えます。' : store.failed() ? '点検表を読めませんでした。通信を確認して、画面を読み込み直してください。' : '読み込んでいます…'}</p></section>`;
+      if (!store.uses('checks') || !store.loaded('checks')) return `${heading}<section class="project-panel"><p class="project-note" role="status">${!store.enabled() || !store.uses('checks') ? store.enabled() ? 'この企業では使わない設定です。' : '点検表は、共同データに接続しているときに使えます。' : store.failed() ? '点検表を読めませんでした。通信を確認して、画面を読み込み直してください。' : '読み込んでいます…'}</p></section>`;
       return heading + (sheet ? sheetMarkup(sheet) : listMarkup());
     }
 
