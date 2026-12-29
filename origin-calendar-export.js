@@ -19,7 +19,7 @@
 
   function create({ mount, esc, dateControl, attachDates, today, getSnapshot, download }) {
     function open({ project = null } = {}) {
-      const dialog = document.createElement('dialog'), before = mount.activeElement, room = getSnapshot().roomName || '業務管理ボード';
+      const dialog = document.createElement('dialog'), before = mount.activeElement, room = getSnapshot().roomName || 'Matomia';
       const check = (name, label, checked, type = 'checkbox', value = '') => `<label class="calendar-check"><input type="${type}" name="${name}" ${value ? `value="${value}"` : ''} ${checked ? 'checked' : ''}/>${label}</label>`;
       dialog.className = 'status-ask calendar-export'; dialog.id = 'originCalendarExport'; dialog.setAttribute('aria-labelledby', 'originCalendarExportTitle');
       dialog.innerHTML = `<form method="dialog"><h2 id="originCalendarExportTitle">予定表へ書き出す</h2><p>${project ? `「${esc(project.name)}」の期限を、` : ''}OutlookやGoogleカレンダーに取り込めるファイルを保存します。書き出した後の変更は、自動では反映されません。</p>

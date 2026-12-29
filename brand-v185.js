@@ -1,13 +1,13 @@
-// Ver.185: force the refreshed work-board brand into browser tabs, sidebar branding and system notifications.
+// 製品のアイコン（Matomia）を、正しい版にそろえる。Ver.185: force the current brand into browser tabs, sidebar branding and system notifications.
 (function installBrandV185() {
   'use strict';
 
   const VERSION = '185';
-  const SVG_ICON = `assets/brand-v184.svg?v=${VERSION}`;
-  const PNG_ICON = `assets/brand-v184.png?v=${VERSION}`;
-  const APP_ICON = 'assets/app-180.png?v=700'; // 背景を塗った版。透明のままだと、iPhoneでは黒い角が付く。
+  const SVG_ICON = `assets/matomia-icon.svg?v=${VERSION}`;
+  const PNG_ICON = `assets/matomia-icon.png?v=${VERSION}`;
+  const APP_ICON = 'assets/matomia-app-180.png'; // 背景を塗った版。透明のままだと、iPhoneでは黒い角が付く。
   // Ver.319: notifications need a generous transparent safe area because Windows/Chromium crops app icons more aggressively than tabs/sidebar branding.
-  const NOTIFICATION_ICON = 'assets/notification-brand-v319.svg?v=319';
+  const NOTIFICATION_ICON = 'assets/matomia-notification.svg';
   const ICON_SELECTOR = 'link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]';
   const EXPECTED_ICONS = [
     { rel: 'icon', href: SVG_ICON, type: 'image/svg+xml', sizes: '' },

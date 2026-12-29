@@ -71,7 +71,7 @@ test('Ver.319 notification wrapper uses the safe-area notification icon', async 
   await boot(page);
   await page.evaluate(() => new Notification('テスト通知', { body: 'body', icon: 'legacy.png' }));
   const capture = await page.evaluate(() => window.__v319NotificationCapture);
-  expect(capture?.options?.icon).toContain('assets/notification-brand-v319.svg?v=319');
+  expect(capture?.options?.icon).toContain('assets/matomia-notification.svg');
   expect(await page.evaluate(() => window.Notification.__workBoardBrandVersion)).toBe('185');
 });
 

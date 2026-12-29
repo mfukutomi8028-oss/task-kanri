@@ -281,7 +281,7 @@ const elements = {
 };
 
 function init() {
-  document.title = "業務管理ボード";
+  document.title = "Matomia";
   installDialogFallback();
   setupEvents();
   state.favoriteTaskIds = loadFavoriteTaskIds();
@@ -3754,13 +3754,16 @@ function todayEmpty(title, desc, buttonText = "", action = "task") {
   </div>`;
 }
 
+// 描き直しで作り直された検索欄へ、すぐに戻す。次の文字を打つまでに戻らないと、入力が抜ける。
 function restoreScheduleSearchFocus(selection) {
-  requestAnimationFrame(() => {
+  const restore = () => {
     const input = elements.scheduleView?.querySelector('.schedule-search-v176 input');
-    if (!input) return;
+    if (!input || document.activeElement === input) return;
     input.focus({ preventScroll: true });
     try { input.setSelectionRange(selection.start, selection.end); } catch (_) {}
-  });
+  };
+  restore();
+  requestAnimationFrame(restore);
 }
 
 function bindScheduleSearchProxy() {
@@ -4261,7 +4264,7 @@ function flashReminderTitle(message) {
   document.title = `🔔 ${message}`;
   reminderTitleRestoreTimer = setTimeout(() => {
     reminderTitleRestoreTimer = 0;
-    document.title = reminderTitleBeforeFlash || "業務管理ボード";
+    document.title = reminderTitleBeforeFlash || "Matomia";
   }, 15000);
 }
 

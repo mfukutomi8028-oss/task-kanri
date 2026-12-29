@@ -108,7 +108,7 @@ test('Origin schedule creates and edits in the Modern drawer, using the canonica
   const root=page.locator('#modernOriginRoot');
   await expect(root).toBeVisible();
   await root.locator('#desktopNav [data-route="calendar"]').click();
-  await root.locator('.weekday-add').first().click();
+  await root.locator('.cal-day').first().click();
   const form=root.locator('#editForm[data-kind="events"]');
   await expect(form).toBeVisible();
   await expect(page.locator('#scheduleDialog')).toBeHidden();
@@ -527,7 +527,7 @@ test('Origin day schedule focuses selected date and preserves canonical event',a
  await host.locator('[data-action="calendar-view"][data-value="day"]').click();
  await host.locator('#originDateJump').fill(day);
  await expect(host.locator('.cal-day .cal-item',{hasText:'日別で確認する予定'})).toHaveCount(1);
- await expect(host.locator('.cal-day .cal-item')).toContainText('09:30–10:00');
+ await expect(host.locator('.cal-day .cal-item')).toHaveAttribute('title',/09:30.10:00/);
  await host.locator('[data-action="day-next"]').click();
  await expect(host.locator('.cal-day .cal-item')).toHaveCount(0);
  await host.locator('[data-action="day-prev"]').click();

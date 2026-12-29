@@ -132,10 +132,10 @@ async function snapshot(page) {
 function expectCurrentIcons(icons) {
   expect(icons).toHaveLength(4);
   expect(icons).toEqual(expect.arrayContaining([
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.svg\?v=185$/), type: 'image/svg+xml' }),
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
-    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png' }),
-    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/app-180\.png\?v=700$/) })
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.svg\?v=185$/), type: 'image/svg+xml' }),
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
+    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png' }),
+    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/matomia-app-180\.png$/) })
   ]));
 }
 
@@ -150,7 +150,7 @@ test('Ver.273+ product: normal startup performs one apply-owned favicon reconstr
   expect(state.iconAdds.every(item => item.viaApply === true)).toBe(true);
   expect(state.iconRemoves.length).toBeGreaterThan(0);
   expectCurrentIcons(state.iconState);
-  expect(state.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(state.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(state.notificationBrand).toBe('185');
 });
 
@@ -222,7 +222,7 @@ test('Ver.273 product: pageshow repairs synthetic brand, favicon and Notificatio
   expect(result.iconAdds).toBe(4);
   expect(result.iconRemoves).toBe(4);
   expect(result.brandMarkWrites).toBe(1);
-  expect(result.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(result.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expectCurrentIcons(result.icons);
   expect(result.notificationBrand).toBe('185');
   expect(result.notificationRewrapped).toBe(true);
@@ -245,6 +245,6 @@ test('Ver.273 product: normal navigation keeps brand ownership stable without re
   expect(state.brandMarkWrites).toHaveLength(0);
   expect(state.pageshowCallbacks).toBe(0);
   expectCurrentIcons(state.iconState);
-  expect(state.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(state.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(state.notificationBrand).toBe('185');
 });
