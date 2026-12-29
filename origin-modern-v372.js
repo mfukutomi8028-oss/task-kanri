@@ -1991,9 +1991,10 @@ function renderCalendar(){
    <select class="select-small" id="originScheduleAssignee" aria-label="予定担当者で絞り込む"><option value="all">担当者：全員</option>${[...new Set(data.events.map(e=>e.assignee).filter(Boolean))].map(a=>`<option value="${esc(a)}" ${scheduleAssignee===a?'selected':''}>${esc(a)}</option>`).join('')}</select>
   </div>
   ${filterCount?'<button type="button" class="origin-schedule-filter-reset" data-action="schedule-filter-reset" aria-label="予定の検索語・担当者・分類・期間などの条件を解除">条件を解除</button>':''}
+  ${scheduleView==='agenda'||calendarRenderedMobile&&scheduleView==='week'?'':originCalendar.options()}
 
  </div><div class="spacer"></div><button class="secondary-button" data-action="pick-today">今日に戻る</button></div>
- ${activeCriteria}${movedNotice}${scheduleView==='agenda'||calendarRenderedMobile&&scheduleView==='week'?'':originCalendar.options()}<section class="surface">${calendarBody}<div class="calendar-footer"><span>${scheduleView==='agenda'||calendarRenderedMobile?'予定を押すと詳細を確認できます':'予定を押すと詳細、つまんで動かすと日時を変えられます。空いた所を押すと登録できます'}</span><span>表示 ${shown.length}件 ／ ${periodName} ${weekAll.length}件</span></div></section>${globalPanel}`;
+ ${activeCriteria}${movedNotice}<section class="surface">${calendarBody}<div class="calendar-footer"><span>${scheduleView==='agenda'||calendarRenderedMobile?'予定を押すと詳細を確認できます':'予定を押すと詳細、つまんで動かすと日時を変えられます。空いた所を押すと登録できます'}</span><span>表示 ${shown.length}件 ／ ${periodName} ${weekAll.length}件</span></div></section>${globalPanel}`;
 }
 const MEMO_RENDER_BATCH=24;
 const memoColors=[['ivory','白'],['lemon','レモン'],['peach','ピーチ'],['mint','ミント'],['sky','スカイ'],['lavender','ラベンダー']];function memoColor(v){return memoColors.some(x=>x[0]===v)?v:'ivory'}

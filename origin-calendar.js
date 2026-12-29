@@ -60,8 +60,8 @@
 .cal-item.is-dragging{z-index:6;opacity:.85;box-shadow:0 6px 18px rgb(0 0 0/.24);cursor:grabbing}
 .cal-target{box-shadow:inset 0 0 0 2px var(--accent)}
 .cal-drag-note{position:fixed;z-index:80;padding:6px 11px;border-radius:8px;background:var(--ink);color:var(--paper);font-size:13px;font-weight:650;pointer-events:none}
-.surface>:is(.cal-month,.cal-grid){border:0;border-radius:0}
-.cal-options{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 10px;font-size:13px}
+.surface>:is(.cal-month,.cal-grid){border:0;border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0}
+.cal-options{order:9;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0;font-size:13px}
 .cal-options label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 .cal-options input{width:19px;height:19px;accent-color:var(--accent)}
 .cal-selected{padding:14px 12px 12px;border-top:1px solid var(--line)}.cal-selected h2{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;font-size:16px}.cal-selected h2 span{font-size:12px;color:var(--muted)}
@@ -80,7 +80,7 @@
 .origin-schedule-clash[hidden]{display:none}.origin-schedule-clash strong{display:block;color:var(--warn,var(--ink))}
 .form-field.schedule-all-day{display:flex!important;flex-direction:row;justify-content:flex-start;align-items:center;gap:9px;min-height:44px;cursor:pointer}
 .schedule-all-day input{width:20px!important;height:20px;min-height:0!important;margin:0;accent-color:var(--accent)}
-.schedule-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0;padding:0;border:0;min-width:0}
+.schedule-days{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0;padding:0;border:0;min-width:0}
 .schedule-days[hidden]{display:none}
 #originFreeTime form{display:grid;gap:14px}
 #originFreeTime fieldset{margin:0;padding:0;border:0;min-width:0}#originFreeTime legend{padding:0;font-size:13px;font-weight:650}

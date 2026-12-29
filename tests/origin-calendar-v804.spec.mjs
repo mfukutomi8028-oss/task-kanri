@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const ROOM = 'calendar-v723', USER = '福冨';
+const ROOM = 'calendar-v804', USER = '福冨';
 
 async function open(page, { width = 1366, height = 900 } = {}) {
   await page.setViewportSize({ width, height });
