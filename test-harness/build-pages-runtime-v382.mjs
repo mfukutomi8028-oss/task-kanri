@@ -23,6 +23,13 @@ export const LEGACY_RUNTIME_ALIASES = Object.freeze({
   'ui-v156.css': 'ui-comment-mentions-v191.css',
   'assets/summary-today.png': 'assets/nav-today-v87.png',
   'assets/brand-v184.png': 'assets/brand.png',
+  // 名称がMatomiaになる前のURL。控えられた古い画面や、端末に残る通知の処理から参照される。
+  'assets/brand-v184.svg': 'assets/matomia-icon.svg',
+  'assets/notification-brand-v319.svg': 'assets/matomia-notification.svg',
+  'assets/app-180.png': 'assets/matomia-app-180.png',
+  'assets/app-192.png': 'assets/matomia-app-192.png',
+  'assets/app-512.png': 'assets/matomia-app-512.png',
+  'assets/app-maskable-512.png': 'assets/matomia-app-maskable-512.png',
 });
 
 export const FROZEN_MOBILE_SCRIPT_BLOBS = Object.freeze({

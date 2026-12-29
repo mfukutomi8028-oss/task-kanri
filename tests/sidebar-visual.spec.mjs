@@ -228,12 +228,12 @@ test('browser tab icon is refreshed to the current brand asset', async ({ page }
   expect(icons.some(icon =>
     icon.rel.split(/\s+/).includes('icon') &&
     icon.type === 'image/svg+xml' &&
-    /assets\/brand-v184\.svg\?v=185$/.test(icon.href)
+    /assets\/matomia-icon\.svg\?v=185$/.test(icon.href)
   )).toBeTruthy();
 
   expect(icons.some(icon =>
     icon.rel.split(/\s+/).includes('icon') &&
     icon.type === 'image/png' &&
-    /assets\/brand-v184\.png\?v=185$/.test(icon.href)
+    /assets\/matomia-icon\.png\?v=185$/.test(icon.href)
   )).toBeTruthy();
 });

@@ -5,10 +5,10 @@ const ROOM = 'test-brand-bootstrap-v281';
 function expectedCanonicalIcons(icons) {
   expect(icons).toHaveLength(4);
   expect(icons).toEqual(expect.arrayContaining([
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.svg\?v=185$/), type: 'image/svg+xml' }),
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
-    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png' }),
-    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/app-180\.png\?v=700$/) })
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.svg\?v=185$/), type: 'image/svg+xml' }),
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
+    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png' }),
+    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/matomia-app-180\.png$/) })
   ]));
 }
 
@@ -65,12 +65,12 @@ async function boot(page) {
 
 function expectCanonicalFinal(state) {
   expect(Number(state.final.release)).toBeGreaterThanOrEqual(263);
-  expect(state.final.guardActive).toBe(false); expect(state.final.assetsReady).toBe(true); expect(state.final.firstPaintVersion).toBe(state.final.release); expect(state.final.brandVersion).toBe('185'); expect(state.final.brandMark).toContain('assets/brand-v184.svg?v=185'); expect(state.final.notificationBrand).toBe('185'); expectedCanonicalIcons(state.final.icons);
+  expect(state.final.guardActive).toBe(false); expect(state.final.assetsReady).toBe(true); expect(state.final.firstPaintVersion).toBe(state.final.release); expect(state.final.brandVersion).toBe('185'); expect(state.final.brandMark).toContain('assets/matomia-icon.svg?v=185'); expect(state.final.notificationBrand).toBe('185'); expectedCanonicalIcons(state.final.icons);
 }
 
 test('Ver.281+ product: config bootstrap is absent and canonical brand converges through the brand apply lifecycle before reveal', async ({ page }) => {
   const state = await boot(page); console.log('V281_BRAND_BOOTSTRAP_PRODUCT', JSON.stringify(state));
-  expect(state.brandBeforeApply.guardActive).toBe(true); expect(state.brandBeforeApply.assetsReady).toBe(false); expect(state.brandBeforeApply.brandMark).toMatch(/assets\/brand-v184\.svg\?v=\d+$/); expect(state.brandBeforeApply.icons.some(icon => icon.href === 'assets/brand.png?v=' + state.final.release)).toBe(true); expect(state.brandAfterApply.guardActive).toBe(true); expectedCanonicalIcons(state.brandAfterApply.icons); expectCanonicalFinal(state);
+  expect(state.brandBeforeApply.guardActive).toBe(true); expect(state.brandBeforeApply.assetsReady).toBe(false); expect(state.brandBeforeApply.brandMark).toMatch(/assets\/matomia-icon\.svg\?v=\d+$/); expect(state.brandBeforeApply.icons.some(icon => icon.href === 'assets/matomia-icon.png?v=' + state.final.release)).toBe(true); expect(state.brandAfterApply.guardActive).toBe(true); expectedCanonicalIcons(state.brandAfterApply.icons); expectCanonicalFinal(state);
 });
 
 test('Ver.281 product: pageshow still repairs synthetic brand, favicon and Notification drift', async ({ page }) => {
@@ -81,5 +81,5 @@ test('Ver.281 product: pageshow still repairs synthetic brand, favicon and Notif
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); await new Promise(resolve => setTimeout(resolve, 80));
     return { brandMark: brand?.getAttribute('src') || '', notificationBrand: window.Notification?.__workBoardBrandVersion || '', icons: [...document.head.querySelectorAll('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]')].map(link => ({ rel: link.getAttribute('rel') || '', href: link.getAttribute('href') || '', type: link.getAttribute('type') || '', sizes: link.getAttribute('sizes') || '' })) };
   });
-  console.log('V281_BRAND_BOOTSTRAP_RECOVERY', JSON.stringify(result)); expect(result.brandMark).toContain('assets/brand-v184.svg?v=185'); expect(result.notificationBrand).toBe('185'); expectedCanonicalIcons(result.icons);
+  console.log('V281_BRAND_BOOTSTRAP_RECOVERY', JSON.stringify(result)); expect(result.brandMark).toContain('assets/matomia-icon.svg?v=185'); expect(result.notificationBrand).toBe('185'); expectedCanonicalIcons(result.icons);
 });
