@@ -43,7 +43,8 @@
 `;
 
   function create({ mount, esc, icon, notify, dateLabel, getSnapshot, getData, dispatch, openView, refresh, isActive }) {
-    let tab = 'new', limit = STEP, draft = null, error = '', replying = null, editingForm = false;
+    const office = root.WorkBoardOffice;
+    let tab = 'new', limit = STEP, draft = null, error = '', replying = null, editingForm = false, deskNote = null;
     const intake = () => getSnapshot().intake || { state: 'local', items: [], form: null };
     const inTab = item => tab === 'closed' ? ['done', 'declined'].includes(item.status) : item.status === tab;
     const link = token => new URL(`request.html?f=${token}`, root.location.href.split(/[?#]/)[0]).href;
@@ -57,7 +58,7 @@
     }
     function sideLink(activeView) {
       const { state, items, form } = intake();
-      if (state === 'local' || (!form && !items.length && !intake().isAdmin)) return '';
+      if (state === 'local' || (!form && !items.length && !intake().isAdmin && !office?.myDesk())) return '';
       const count = items.filter(item => item.status === 'new').length;
       return `<button type="button" class="side-link" data-action="intake-open" ${activeView === 'intake' ? 'aria-current="page"' : ''}>${icon('tray', 19)}<span>受付</span>${count ? `<small class="is-new" aria-label="未対応${count}件">${count}</small>` : ''}</button>`;
     }
@@ -69,9 +70,9 @@
 ${task ? `<button type="button" class="secondary-button" data-action="open" data-kind="tasks" data-id="${esc(task.id)}">${icon('tasks', 16)} タスクを開く</button>` : ''}${item.status !== 'new' ? `<button type="button" class="text-button" data-action="intake-status" data-id="${esc(item.id)}" data-value="new">未対応に戻す</button>` : ''}<button type="button" class="text-button" data-action="intake-reply" data-id="${esc(item.id)}">${item.reply ? '返信を直す' : '返信を書く'}</button>${['done', 'declined'].includes(item.status) ? `<button type="button" class="text-button project-danger" data-action="intake-delete" data-id="${esc(item.id)}">削除</button>` : ''}</div>`;
       const body = `<p class="intake-body">${esc(item.body)}</p>${item.extra?.length ? `<dl class="intake-extra">${item.extra.map(answer => `<div><dt>${esc(answer.name)}</dt><dd>${esc(answerText(answer))}</dd></div>`).join('')}</dl>` : ''}`;
       const reply = replying?.id === item.id && canEdit
-        ? `<form class="intake-reply" data-intake-reply><label for="intakeReply"><strong>${esc(item.name)}さんへの返信</strong></label><textarea id="intakeReply" name="reply" maxlength="500" placeholder="対応の予定や、確認の結果など">${esc(replying.text)}</textarea><p class="project-note">送った人が、控えのリンクで読めます。患者さんの情報は書かないでください。${item.reply ? '空にして保存すると、返信を取り消します。' : ''}</p><div class="project-actions"><button class="primary-button">返信を保存</button><button type="button" class="secondary-button" data-action="intake-reply-cancel">やめる</button></div></form>`
+        ? `<form class="intake-reply" data-intake-reply><label for="intakeReply"><strong>${esc(item.name)}さんへの返信</strong></label><textarea id="intakeReply" name="reply" maxlength="500" placeholder="対応の予定や、確認の結果など">${esc(replying.text)}</textarea><p class="project-note">${item.inside ? '依頼した人が、「申請・依頼」の画面で読めます。' : '送った人が、控えのリンクで読めます。'}患者さんの情報は書かないでください。${item.reply ? '空にして保存すると、返信を取り消します。' : ''}</p><div class="project-actions"><button class="primary-button">返信を保存</button><button type="button" class="secondary-button" data-action="intake-reply-cancel">やめる</button></div></form>`
         : item.reply ? `<div class="intake-reply"><strong>返信</strong><p class="intake-body">${esc(item.reply)}</p></div>` : '';
-      return `<article class="intake-item"><h3>${esc(item.title)}${tab === 'closed' ? ` <span class="tag ${item.status === 'done' ? 'done' : ''}">${LABELS[item.status]}</span>` : ''}</h3><div class="intake-meta">${item.kind ? `<span>種類：${esc(item.kind)}</span>` : ''}<span>${item.dept ? `${esc(item.dept)}　` : ''}${esc(item.name)}</span>${item.contact ? `<span>連絡先：${esc(item.contact)}</span>` : ''}${item.due ? `<span>希望日：${dateLabel(item.due)}</span>` : ''}<span>${when(item.createdAt)}</span>${item.handledBy ? `<span>対応：${esc(item.handledBy)}</span>` : ''}</div>${item.status === 'new' ? body : `<details><summary>内容を見る</summary>${body}</details>`}${reply}${replying?.id === item.id ? '' : actions}</article>`;
+      return `<article class="intake-item"><h3>${esc(item.title)}${tab === 'closed' ? ` <span class="tag ${item.status === 'done' ? 'done' : ''}">${LABELS[item.status]}</span>` : ''}</h3><div class="intake-meta">${item.inside ? '<span class="tag">社内</span>' : ''}${item.kind ? `<span>種類：${esc(item.kind)}</span>` : ''}<span>${item.dept ? `${esc(item.dept)}　` : ''}${esc(item.name)}</span>${item.contact ? `<span>連絡先：${esc(item.contact)}</span>` : ''}${item.due ? `<span>希望日：${dateLabel(item.due)}</span>` : ''}<span>${when(item.createdAt)}</span>${item.handledBy ? `<span>対応：${esc(item.handledBy)}</span>` : ''}</div>${item.status === 'new' ? body : `<details><summary>内容を見る</summary>${body}</details>`}${reply}${replying?.id === item.id ? '' : actions}</article>`;
     }
     // プロジェクトに足した項目を、フォームでも尋ねる。答えはタスクの同じ項目へ入る。
     const askedProject = form => (getSnapshot().projects || []).find(project => project.id === (draft?.project ?? form?.project ?? ''));
@@ -96,15 +97,23 @@ ${chosen ? `<div class="intake-questions">${core.fieldList(chosen).map(field => 
       return `<section class="project-panel intake-side"><div class="project-panel-head" style="margin:0"><h2>受付フォーム</h2><span class="tag ${form.enabled ? 'done' : ''}">${form.enabled ? '受付中' : '停止中'}</span></div><div class="intake-link"><input id="intakeLink" readonly value="${esc(link(form.token))}" aria-label="受付フォームのリンク"><button type="button" class="secondary-button" data-action="intake-copy">コピー</button></div><p class="project-note">このリンクを、案内ページやメールなどで知らせます。1日100件まで受け付けます（直近24時間：${form.today}件）。</p><div class="project-actions" style="margin-top:12px"><button type="button" class="secondary-button" data-action="intake-poster">QRコード付きの案内を印刷</button></div>
 ${isAdmin ? `<div class="project-actions" style="margin-top:12px"><button type="button" class="secondary-button" data-action="intake-toggle">${form.enabled ? '受付を止める' : '受付を再開する'}</button><button type="button" class="text-button" data-action="intake-renew">リンクを作り直す</button><button type="button" class="text-button" data-action="intake-settings" aria-expanded="${editingForm}">${editingForm ? '変更をやめる' : 'フォームの内容を変更'}</button></div>${editingForm ? formMarkup(form) : ''}` : ''}</section>`;
     }
+    // ほかの部署からの依頼を受け付けるか。受け付けている間だけ、部署の名前と案内が、企業の全員の「申請・依頼」に出る。
+    function deskMarkup(isAdmin) {
+      if (!office?.enabled() || office.here() === office.home()) return '';
+      const desk = office.myDesk();
+      if (!isAdmin) return desk ? '<section class="project-panel"><h2>ほかの部署からの依頼</h2><p class="project-note" style="margin-top:6px">受け付けています。</p></section>' : '';
+      return `<section class="project-panel intake-side"><div class="project-panel-head" style="margin:0"><h2>ほかの部署からの依頼</h2><span class="tag ${desk ? 'done' : ''}">${desk ? '受付中' : '停止中'}</span></div><p class="project-note" style="margin-top:6px">受け付けると、部署の名前と次の案内が、企業の全員の「申請・依頼」に出ます。部署の中身は見えません。</p>
+<form class="project-form" data-intake-desk><label>依頼する人への案内（任意）<textarea id="intakeDesk" name="note" maxlength="500" style="min-height:76px" placeholder="受け付ける内容、返事の目安など">${esc(deskNote ?? desk?.note ?? '')}</textarea></label><div class="project-actions"><button class="${desk ? 'secondary-button' : 'primary-button'}">${desk ? '案内を保存' : '受け付ける'}</button>${desk ? '<button type="button" class="text-button" data-action="intake-desk-stop">受け付けをやめる</button>' : ''}</div></form></section>`;
+    }
     function render() {
       const data = intake();
-      const head = `<div class="page-heading"><div><h1>受付</h1><p class="page-desc">外から届いた依頼や問い合わせを確認し、タスクにします。</p></div></div>`;
+      const head = `<div class="page-heading"><div><h1>受付</h1><p class="page-desc">外やほかの部署から届いた依頼を確認し、タスクにします。</p></div></div>`;
       if (data.state === 'loading') return `${head}<section class="project-panel"><p class="project-note" role="status">読み込んでいます…</p></section>`;
       if (data.state !== 'ready') return `${head}<section class="project-panel"><p class="project-note">${data.state === 'local' ? '受付は、共同データに接続しているときに使えます。' : '受付を開けませんでした。通信を確認して、画面を読み込み直してください。続くときは、保存先の許可がまだ反映されていない可能性があります。'}</p></section>`;
       const list = data.items.filter(inTab), counts = Object.fromEntries(TABS.map(([id]) => [id, data.items.filter(item => id === 'closed' ? ['done', 'declined'].includes(item.status) : item.status === id).length]));
       const empty = { new: '未対応の受付はありません。', task: '対応中の受付はありません。', closed: '終わった受付はありません。' };
       return `${head}<div class="intake-layout"><div class="project-stack"><nav class="project-tabs" aria-label="受付の状況">${TABS.map(([id, label]) => `<button type="button" data-action="intake-tab" data-value="${id}" ${tab === id ? 'aria-current="page"' : ''}>${label} ${counts[id]}</button>`).join('')}</nav>
-<div class="intake-list">${list.slice(0, limit).map(item => itemMarkup(item, data.canEdit)).join('') || `<section class="project-panel"><p class="project-note">${empty[tab]}</p></section>`}</div>${list.length > limit ? `<button type="button" class="secondary-button" data-action="intake-more">さらに表示（残り${list.length - limit}件）</button>` : ''}${data.full ? `<p class="project-note">新しい${data.items.length}件を表示しています。古い受付は、終わったものを削除すると出てきます。</p>` : ''}</div>${sideMarkup(data)}</div>`;
+<div class="intake-list">${list.slice(0, limit).map(item => itemMarkup(item, data.canEdit)).join('') || `<section class="project-panel"><p class="project-note">${empty[tab]}</p></section>`}</div>${list.length > limit ? `<button type="button" class="secondary-button" data-action="intake-more">さらに表示（残り${list.length - limit}件）</button>` : ''}${data.full ? `<p class="project-note">新しい${data.items.length}件を表示しています。古い受付は、終わったものを削除すると出てきます。</p>` : ''}</div><div class="project-stack">${sideMarkup(data)}${deskMarkup(data.isAdmin)}</div></div>`;
     }
 
     // タスクの編集画面へ、届いた内容を写す。保存できると、app.js が受付とタスクを結び付ける。
@@ -137,6 +146,7 @@ ${isAdmin ? `<div class="project-actions" style="margin-top:12px"><button type="
       const { action: name, id, value } = element.dataset, form = intake().form;
       if (name === 'intake-open') { limit = STEP; return openView('intake'); }
       if (name === 'intake-tab') { tab = value; limit = STEP; return refresh(); }
+      if (name === 'intake-desk-stop') { if (root.confirm('ほかの部署からの依頼を受け付けるのをやめますか？\nすでに届いた依頼は残ります。')) await saveDesk(null, '受け付けをやめました'); return; }
       if (name === 'intake-more') { limit += STEP; return refresh(); }
       if (name === 'intake-status') return write({ type: 'intake.status', id, status: value }, `「${LABELS[value]}」にしました`);
       if (name === 'intake-reply') { replying = { id, text: intake().items.find(item => item.id === id)?.reply || '' }; refresh(); mount.querySelector('#intakeReply')?.focus(); return; }
@@ -152,6 +162,19 @@ ${isAdmin ? `<div class="project-actions" style="margin-top:12px"><button type="
         catch { input.select(); notify('リンクを選択しました。Ctrl＋Cでコピーしてください。'); }
       }
     }
+    async function saveDesk(note, done) {
+      const result = await office.saveDesk(note);
+      if (result.ok) deskNote = null;
+      notify(result.ok ? done : ERRORS[result.error === 'refused' ? 'permission-denied' : 'write-not-available'], !result.ok);
+      refresh();
+    }
+    office?.subscribe(() => { if (isActive()) refresh(); });
+    mount.addEventListener('submit', event => {
+      if (!event.target.closest?.('[data-intake-desk]')) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      void saveDesk((deskNote ?? office.myDesk()?.note ?? '').trim(), office.myDesk() ? '案内を保存しました' : 'ほかの部署からの依頼を受け付けます');
+    }, true);
+    mount.addEventListener('input', event => { if (event.target.id === 'intakeDesk') deskNote = event.target.value; });
     mount.addEventListener('submit', async event => {
       if (!event.target.closest?.('[data-intake-reply]')) return;
       event.preventDefault(); event.stopImmediatePropagation();

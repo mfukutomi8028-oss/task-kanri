@@ -204,11 +204,11 @@ ${fieldError ? `<p class="project-error" role="alert">${esc(fieldError)}</p>` : 
 
     // ---- タスクの編集と詳細 -------------------------------------------------
     const nameOf = field => `field:${field.id}`;
-    function inputs(project, values = {}) {
+    function inputs(project, values = {}, heading = '追加の項目') {
       const list = core.fieldList(project);
       if (!list.length) return '';
       const label = field => `${esc(field.name)}${field.required ? ' <span class="extra-required">必須</span>' : ''}`;
-      return `<div class="extra-fields" data-extra-fields><h4>追加の項目</h4>${list.map(field => {
+      return `<div class="extra-fields" data-extra-fields>${heading ? `<h4>${heading}</h4>` : ''}${list.map(field => {
         const value = values[field.id], name = esc(nameOf(field)), need = field.required ? 'required' : '';
         if (field.type === 'multi' || field.type === 'check') {
           const chosen = field.type === 'multi' ? value || [] : [], options = field.type === 'multi' ? [...new Set([...field.options, ...chosen])] : ['はい'];

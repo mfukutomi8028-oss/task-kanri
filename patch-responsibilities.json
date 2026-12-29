@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "802",
+  "baselineRelease": "810",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -138,6 +138,8 @@
         "company-core.js",
         "company-work-core.js",
         "company-store.js",
+        "office-core.js",
+        "office-store.js",
         "board-inquiry.js",
         "board-idle.js",
         "board-handover.js",
@@ -260,6 +262,9 @@
         "origin-work-logs.js",
         "origin-workload.js",
         "origin-company-overview.js",
+        "origin-bulletin.js",
+        "origin-checks.js",
+        "origin-apply.js",
         "project-templates.js",
         "document-text.js",
         "project-documents.js",

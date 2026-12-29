@@ -8,9 +8,9 @@
   <meta http-equiv="Expires" content="0" />
   <title>業務管理ボード</title>
 
-  <link rel="icon" type="image/png" href="assets/brand.png?v=802" />
-  <link rel="apple-touch-icon" href="assets/app-180.png?v=802" />
-  <link rel="manifest" href="app.webmanifest?v=802" />
+  <link rel="icon" type="image/png" href="assets/brand.png?v=810" />
+  <link rel="apple-touch-icon" href="assets/app-180.png?v=810" />
+  <link rel="manifest" href="app.webmanifest?v=810" />
   <script>
     // アプリとして追加できる合図は、画面の準備より先に届くことがある。受け取っておき、設定の画面から使う。
     window.addEventListener("beforeinstallprompt", event => {
@@ -21,14 +21,14 @@
   </script>
   <meta name="theme-color" content="#255f9f" />
   <meta name="description" content="チーム向けのリアルタイムタスク管理サイト" />
-<link rel="shortcut icon" href="assets/brand.png?v=802" />
-<link rel="stylesheet" href="style.css?v=802" />
-<link rel="stylesheet" href="todo-ui-v142.css?v=802" />
-<link rel="stylesheet" href="mine-icon-fix-v121.css?v=802" />
-  <script src="release-manifest.js?v=802"></script>
-  <script src="config.js?v=802"></script>
-  <link rel="stylesheet" href="board-session.css?v=802" />
-  <script src="board-session.js?v=802"></script>
+<link rel="shortcut icon" href="assets/brand.png?v=810" />
+<link rel="stylesheet" href="style.css?v=810" />
+<link rel="stylesheet" href="todo-ui-v142.css?v=810" />
+<link rel="stylesheet" href="mine-icon-fix-v121.css?v=810" />
+  <script src="release-manifest.js?v=810"></script>
+  <script src="config.js?v=810"></script>
+  <link rel="stylesheet" href="board-session.css?v=810" />
+  <script src="board-session.js?v=810"></script>
   <style>
     @media (max-width: 860px) {
       .hero {
@@ -74,8 +74,8 @@
       const NativeNotification = window.Notification;
       function BoardNotification(title, options) {
         const nextOptions = options && typeof options === "object"
-          ? { ...options, icon: "assets/brand.png?v=802" }
-          : { icon: "assets/brand.png?v=802" };
+          ? { ...options, icon: "assets/brand.png?v=810" }
+          : { icon: "assets/brand.png?v=810" };
         return new NativeNotification(title, nextOptions);
       }
       BoardNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
@@ -102,7 +102,7 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark"><img src="assets/brand.png?v=802" alt="" /></div>
+        <div class="brand-mark"><img src="assets/brand.png?v=810" alt="" /></div>
         <div>
           <p>WORK MANAGEMENT</p>
           <h1>業務管理ボード</h1>
@@ -815,7 +815,7 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
   <!-- Keep an updated Origin editor and its sticky writer on the same cached release. -->
-  <script type="importmap">{"imports":{"./import-links-core.js":"./import-links-core.js?v=802","./audit-log.js":"./audit-log.js?v=802","./trash-core.js":"./trash-core.js?v=802","./trash-store.js":"./trash-store.js?v=802","./workspace-intake.js":"./workspace-intake.js?v=802","./workspace-projects.js":"./workspace-projects.js?v=802","./project-core.js":"./project-core.js?v=802","./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=802","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=802","./reminder-center.js":"./reminder-center.js?v=802","./japanese-holidays.js":"./japanese-holidays.js?v=802","./origin-task-picker.js":"./origin-task-picker.js?v=802","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=802","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=802","./origin-messaging-live.js":"./origin-messaging-live.js?v=802","./origin-messaging.js":"./origin-messaging.js?v=802","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=802","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=802","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=802","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=802","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=802","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=802","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=802","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=802","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=802","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=802","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=802","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=802","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=802","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=802","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=802","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=802","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=802","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=802","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=802"}}</script>
-  <script type="module" src="app.js?v=802"></script>
+  <script type="importmap">{"imports":{"./import-links-core.js":"./import-links-core.js?v=810","./audit-log.js":"./audit-log.js?v=810","./trash-core.js":"./trash-core.js?v=810","./trash-store.js":"./trash-store.js?v=810","./workspace-intake.js":"./workspace-intake.js?v=810","./workspace-projects.js":"./workspace-projects.js?v=810","./project-core.js":"./project-core.js?v=810","./personal-sticky-store-v659.js":"./personal-sticky-store-v659.js?v=810","./personal-sticky-core-v659.js":"./personal-sticky-core-v659.js?v=810","./reminder-center.js":"./reminder-center.js?v=810","./japanese-holidays.js":"./japanese-holidays.js?v=810","./origin-task-picker.js":"./origin-task-picker.js?v=810","./origin-messaging-entry.js":"./origin-messaging-entry.js?v=810","./origin-messaging-launcher.js":"./origin-messaging-launcher.js?v=810","./origin-messaging-live.js":"./origin-messaging-live.js?v=810","./origin-messaging.js":"./origin-messaging.js?v=810","./workspace-messaging-activity.js":"./workspace-messaging-activity.js?v=810","./workspace-messaging-api.js":"./workspace-messaging-api.js?v=810","./workspace-messaging-confirmations.js":"./workspace-messaging-confirmations.js?v=810","./workspace-messaging-core.js":"./workspace-messaging-core.js?v=810","./workspace-messaging-directory-sync.js":"./workspace-messaging-directory-sync.js?v=810","./workspace-messaging-file-draft.js":"./workspace-messaging-file-draft.js?v=810","./workspace-messaging-live-commands.js":"./workspace-messaging-live-commands.js?v=810","./workspace-messaging-notifications.js":"./workspace-messaging-notifications.js?v=810","./workspace-messaging-personal.js":"./workspace-messaging-personal.js?v=810","./workspace-messaging-record-links.js":"./workspace-messaging-record-links.js?v=810","./workspace-messaging-refs.js":"./workspace-messaging-refs.js?v=810","./workspace-messaging-reference-picker.js":"./workspace-messaging-reference-picker.js?v=810","./workspace-messaging-inline-refs.js":"./workspace-messaging-inline-refs.js?v=810","./workspace-messaging-inline-editor.js":"./workspace-messaging-inline-editor.js?v=810","./workspace-messaging-business-draft.js":"./workspace-messaging-business-draft.js?v=810","./workspace-messaging-session.js":"./workspace-messaging-session.js?v=810","./workspace-messaging-shared.js":"./workspace-messaging-shared.js?v=810","./workspace-messaging-store.js":"./workspace-messaging-store.js?v=810","./workspace-messaging-unread-sync.js":"./workspace-messaging-unread-sync.js?v=810"}}</script>
+  <script type="module" src="app.js?v=810"></script>
 </body>
 </html>

@@ -25,7 +25,8 @@ const parseExtra = value => parseList(value).filter(item => typeof item.id === '
 
 export function normalizeIntake(id, value) {
   const text = (key, limit) => String(value?.[key] ?? '').slice(0, limit), time = key => Number(value?.[key]) || 0;
-  return { id, form: text('form', 40), title: text('title', 80) || '件名なし', body: text('body', 3000), name: text('name', 40), contact: text('contact', 100),
+  // inside は、社内のほかの部署からの依頼。
+  return { id, inside: value?.form === 'internal', form: text('form', 40), title: text('title', 80) || '件名なし', body: text('body', 3000), name: text('name', 40), contact: text('contact', 100),
     dept: text('dept', 40), kind: text('kind', 40), due: /^\d{4}-\d{2}-\d{2}$/.test(value?.due) ? value.due : '', reply: text('reply', 500), extra: parseExtra(value?.extra),
     status: INTAKE_STATUSES.includes(value?.status) ? value.status : 'new', taskId: text('taskId', 80), handledBy: text('handledBy', 12),
     createdAt: time('createdAt'), updatedAt: time('updatedAt') };
