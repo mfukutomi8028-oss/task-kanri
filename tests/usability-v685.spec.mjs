@@ -83,7 +83,7 @@ test('予定の日時は数字を続けて打て、開始を変えると終了�
   const form = root.locator('#editForm[data-kind="events"]'), start = form.locator('[name="startAt"]'), end = form.locator('[name="endAt"]');
   const length = async () => (Date.parse(await end.inputValue()) - Date.parse(await start.inputValue())) / 60000;
   const before = await length();
-  await form.locator('.date-segment-control-v127').first().locator('input:not([name])').first().click();
+  await form.locator('.date-segment-datetime-v127').first().locator('input:not([name])').first().click();
   await page.keyboard.type('202612310930');
   await expect(start).toHaveValue('2026-12-31T09:30');
   expect(await length()).toBe(before);
@@ -168,6 +168,17 @@ test('席を外して開始を過ぎた予定も、終了までは気づける',
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(notices(page).locator('article')).toContainText('始まっています');
   expect(await page.evaluate(() => window.__notifications.length)).toBe(0);
+});
+
+test('スマートフォンでは、お知らせが出ていても詳細を閉じられる', async ({ page }) => {
+  const root = await open(page, { width: 390, height: 844, clock: '2026-06-15T10:10:00+09:00' });
+  await addSchedule(page, '定例会議', '2026-06-15T10:00:00+09:00', '2026-06-15T10:45:00+09:00');
+  await expect(notices(page).locator('article')).toHaveCount(1);
+  await root.locator('#mobileNav [data-route="calendar"]').click();
+  await root.locator('.agenda-entry').first().evaluate(node => node.click());
+  await root.locator('#sheet .sheet-close').click();
+  await expect(root.locator('#sheet')).toBeHidden();
+  await expect(notices(page).locator('article')).toHaveCount(1);
 });
 
 test('確認リマインダーは「確認した」で保存先でも確認済みになる', async ({ page }) => {

@@ -47,42 +47,30 @@ async function seedWeek(page){
 }
 
 for(const width of [960,1366]){
-  test('Origin weekly planner offers a readable week grid and selected-day details at '+width+'px',async({page},testInfo)=>{
+  test('Origin weekly planner places every appointment on the time grid at '+width+'px',async({page},testInfo)=>{
     test.setTimeout(90000);
     const host=await launchOrigin(page,width);
     const {date,ids}=await seedWeek(page);
-    const layout=host.locator('.origin-week-layout');
-    await expect(layout).toBeVisible();
-    await expect(layout.locator('.weekday-col')).toHaveCount(7);
-    const day=layout.locator('.weekday-col[data-date="'+date+'"]');
-    await expect(day.locator('.schedule-event')).toHaveCount(2);
-    await expect(day.locator('.origin-weekday-focus')).toContainText('4件');
-    await day.locator('.origin-weekday-focus').click();
-    await expect(day.locator('.origin-weekday-focus')).toHaveAttribute('aria-pressed','true');
-    await expect(day.locator('.origin-weekday-focus')).toBeFocused();
-    const focus=layout.locator('.origin-week-focus');
-    await expect(focus).toContainText('4件');
-    await expect(focus.locator('.origin-week-focus-entry')).toHaveCount(4);
-    await expect(focus.locator('.origin-week-focus-entry').first()).toContainText('週間フォーカス確認 1');
-    const positions=await layout.evaluate(el=>{
-      const board=el.querySelector('.origin-week-board').getBoundingClientRect();
-      const panel=el.querySelector('.origin-week-focus').getBoundingClientRect();
-      return {boardRight:board.right,boardBottom:board.bottom,panelLeft:panel.left,panelTop:panel.top,overflow:document.documentElement.scrollWidth-innerWidth};
-    });
-    expect(positions.overflow).toBeLessThanOrEqual(3);
-    if(width>=1101)expect(positions.panelLeft).toBeGreaterThanOrEqual(positions.boardRight-2);
-    else expect(positions.panelTop).toBeGreaterThanOrEqual(positions.boardBottom-2);
-    await testInfo.attach('origin-week-focus-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
-    await focus.locator('.origin-week-focus-entry[data-id="'+ids[0]+'"]').click();
+    const grid=host.locator('.cal-grid');
+    await expect(grid.locator('.cal-day')).toHaveCount(7);
+    const day=grid.locator('.cal-day[data-cal-day="'+date+'"]');
+    // 件数にかかわらず、その日の予定をすべて時刻の位置に出す。
+    await expect(day.locator('.cal-item')).toHaveCount(4);
+    await expect(grid.locator('.cal-date[data-date="'+date+'"]')).toHaveAttribute('aria-label',/4件/);
+    const tops=await day.locator('.cal-item').evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
+    expect(tops[1]-tops[0]).toBeCloseTo(48,0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
+    await testInfo.attach('origin-week-grid-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+    await day.locator('.cal-item[data-id="'+ids[0]+'"]').click();
     await expect(host.locator('#sheet')).toContainText('週間フォーカス確認 1');
     const snapshot=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().schedules.map(e=>({id:e.id,revision:e.revision})));
     expect(snapshot.find(e=>e.id===ids[0]).revision).toBe(1);
   });
 }
 
-test('Origin mobile retains its existing 7-day jump without desktop detail rail',async({page})=>{
+test('Origin mobile retains its existing 7-day jump without the desktop time grid',async({page})=>{
   const host=await launchOrigin(page,390);
-  await expect(host.locator('.origin-week-layout')).toHaveCount(0);
+  await expect(host.locator('.cal-grid')).toHaveCount(0);
   await expect(host.locator('.origin-week-jump [data-action="schedule-week-focus"]')).toHaveCount(7);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
 });

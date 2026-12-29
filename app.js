@@ -2253,7 +2253,7 @@ function formatTaskActivityMeta(task) {
 
 function formatScheduleActivityMeta(schedule) {
   return [
-    formatActivityScheduleTime(schedule),
+    formatScheduleDateTimeRange(schedule),
     schedule.assignee ? `担当: ${schedule.assignee}` : "",
     schedule.location
   ].filter(Boolean).join(" / ");
@@ -2335,11 +2335,6 @@ function getActivityItems() {
   return items.sort((a, b) => b.at - a.at);
 }
 
-function formatActivityScheduleTime(schedule) {
-  const start = new Date(schedule.startAt);
-  if (Number.isNaN(start.getTime())) return "";
-  return `${toISODate(start)} ${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`;
-}
 
 function renderActivityPanel() {
   const items = getActivityItems();
@@ -4178,7 +4173,7 @@ function scheduleReminderItem(schedule, now) {
     id: schedule.id,
     title: schedule.title || "名称未設定の予定",
     note: [
-      `${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`,
+      isAllDaySchedule(schedule) ? "終日" : `${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`,
       schedule.location ? `場所：${schedule.location}` : "",
       schedule.assignee ? `担当：${schedule.assignee}` : ""
     ].filter(Boolean).join(" / "),
@@ -5158,7 +5153,14 @@ function formatScheduleDateTimeRange(schedule) {
   const start = new Date(schedule.startAt);
   const end = new Date(schedule.endAt);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return "";
-  return `${toISODate(start)} ${formatScheduleTime(schedule.startAt)}〜${formatScheduleTime(schedule.endAt)}`;
+  const lastDate = toISODate(end) === toISODate(start) ? "" : toISODate(end);
+  if (isAllDaySchedule(schedule)) return `${toISODate(start)}${lastDate ? `〜${lastDate}` : ""} 終日`;
+  return `${toISODate(start)} ${formatScheduleTime(schedule.startAt)}〜${lastDate ? `${lastDate} ` : ""}${formatScheduleTime(schedule.endAt)}`;
+}
+
+// 0時から23時59分までの予定は「終日」として扱う（判定は calendar-layout-core.js にそろえる）。
+function isAllDaySchedule(schedule) {
+  return Boolean(window.WorkBoardCalendarLayout?.period(schedule)?.allDay);
 }
 
 function getOneHourAfter(value) {
@@ -9611,7 +9613,8 @@ async function writePaletteScheduleV372(command) {
   if (built.error) return { ok:false, error:"invalid-input",detail:built.error };
   const schedule = built.schedule;
   const conflicts = getScheduleConflicts(schedule);
-  if (conflicts.length) {
+  // 重なりを先に画面へ出しているときは、もう一度は尋ねない。
+  if (conflicts.length && !command.clashShown) {
     const conflictsText = conflicts.slice(0,3)
       .map(item=>formatScheduleTime(item.startAt)+"〜"+formatScheduleTime(item.endAt)+" "+item.title)
       .join("\n");

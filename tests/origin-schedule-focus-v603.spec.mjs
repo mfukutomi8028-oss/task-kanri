@@ -108,13 +108,13 @@ for(const width of [320,390]){
 }
 
 for(const width of [1280,1366]){
- test('Origin '+width+'px shows weekly total but keeps the existing desktop day inspector',async({page})=>{
+ test('Origin '+width+'px shows weekly total but keeps the desktop time grid',async({page})=>{
    test.setTimeout(90000);
    const root=await launch(page,width,'desktop');
    await seed(page,[{title:'週間の予定状況',offset:0,hour:9}]);
    await root.locator('#desktopNav [data-route="calendar"]').click();
    await expect(root.locator('.page-heading .heading-meta')).toContainText('今週 1件');
-   await expect(root.locator('.origin-week-focus')).toBeVisible();
+   await expect(root.locator('.cal-grid .cal-day .cal-item')).toBeVisible();
    await expect(root.locator('.origin-schedule-day-overview')).toHaveCount(0);
    await expect(root.locator('.origin-schedule-view [data-value="week"]')).toHaveAttribute('aria-pressed','true');
    expect(await noOverflow(page)).toBeLessThanOrEqual(3);

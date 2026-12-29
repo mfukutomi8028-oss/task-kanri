@@ -239,8 +239,11 @@
       if (pointerNavActivation && document.activeElement === navItem) {
         navItem.blur();
       }
+      const pressedByPointer = pointerNavActivation;
       pointerNavActivation = false;
-      scheduleCollapse(160);
+      // 押している間は広げないので、離した後もメニューの上にいれば、ここで広げる。
+      if (pressedByPointer && !expanded && sidebar.matches(":hover")) scheduleExpand();
+      else scheduleCollapse(160);
     });
   }
 

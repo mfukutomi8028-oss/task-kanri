@@ -119,8 +119,8 @@ test('Origin desktop retains the seven-column week without redundant compact con
  const root=await startOrigin(page,1280,'desktop');
  await seedTwoDays(page,'PC');
  await root.locator('#desktopNav [data-route="calendar"]').click();
- await expect(root.locator('.origin-week-board .weekday-col')).toHaveCount(7);
- await expect(root.locator('.origin-week-focus')).toBeVisible();
+ await expect(root.locator('.cal-grid .cal-day')).toHaveCount(7);
+ await expect(root.locator('.cal-grid .cal-head')).toBeVisible();
  await expect(root.locator('[data-action="schedule-week-density"]')).toHaveCount(0);
  await expect(root.locator('.mobile-agenda')).toHaveCount(0);
  expect(await noHorizontalOverflow(page)).toBeLessThanOrEqual(3);

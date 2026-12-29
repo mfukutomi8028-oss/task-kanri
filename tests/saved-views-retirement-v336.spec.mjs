@@ -174,3 +174,13 @@ test('Ver.455 stale legacy saved-filter markup stays hidden while current sideba
     localStorage.getItem('work-board-base-sort:' + roomId), room)).toBe('updated');
   await expect(page.locator('#saveCurrentFilter, #savedFilterList')).toHaveCount(0);
 });
+
+test('予備の画面：左メニューの項目を長めに押しても、離した後はメニューが開いたままになる', async ({ page }) => {
+  await boot(page, 'slow-press', { baseSort: 'priority' });
+  await page.locator('.nav-item[data-layout="tasks"]').hover();
+  await page.mouse.down();
+  await page.waitForTimeout(200);
+  await page.mouse.up();
+  await expect(page.locator('body')).toHaveAttribute('data-desktop-sidebar-state', 'expanded');
+  await expect(page.locator('#assigneeFilter')).toBeVisible();
+});

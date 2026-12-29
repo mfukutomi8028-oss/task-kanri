@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "803",
+  "baselineRelease": "804",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -311,6 +311,8 @@
         "origin-quick-entry.js",
         "origin-list-entry.js",
         "origin-comment-phrases.js",
+        "calendar-layout-core.js",
+        "origin-calendar.js",
         "origin-trash.js",
         "origin-audit-log.js",
         "origin-role-view.js",

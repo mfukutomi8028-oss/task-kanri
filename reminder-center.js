@@ -63,7 +63,8 @@ button:disabled{opacity:.6;cursor:default}
 .live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 /* 詳細パネル（右側）の操作に重ならないよう、中間の幅では左上へ出す。 */
 @media(max-width:1100px){:host{inset:10px auto auto 12px;width:min(330px,calc(100vw - 24px))}}
-@media(max-width:770px){:host{inset:calc(10px + env(safe-area-inset-top,0px)) 12px auto;width:auto}section{max-height:60dvh}button{min-height:44px}}
+/* スマートフォンでは、画面上部の操作と詳細の「閉じる」をふさがない高さに出す。 */
+@media(max-width:770px){:host{inset:calc(96px + env(safe-area-inset-top,0px)) 12px auto;width:auto}section{max-height:60dvh}button{min-height:44px}}
 `;
 
 export function createReminderCenter({ window: win = globalThis.window, now = () => Date.now() } = {}) {

@@ -289,11 +289,8 @@ test('Origin shared task, ToDo and schedule controls use readable typography and
  ".calendar-tools button{width:44px;height:44px",
  ".origin-day-controls button{display:grid;place-items:center;width:44px;height:44px",
  ".origin-schedule-view button{min-height:44px",
- ".origin-day-entry strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px",
- ".origin-day-entry time{font-size:12px",
  ".origin-agenda-entry strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px",
  ".origin-agenda-entry time{font-size:12px",
- ".origin-day-entry{grid-template-columns:84px minmax(0,1fr) 16px",
  ".status-marker .label{font-size:11px",
  ".select-small{min-height:44px",
  ".section-head h2{font-size:16px",
@@ -317,7 +314,6 @@ test("Origin Today clips only visible lines and retains complete schedule labels
 test("Origin long metadata wraps without expanding mobile viewport",()=>{
  assert.ok(origin.includes(".agenda-location{display:block;min-width:0"));
  assert.ok(origin.includes(".origin-agenda-entry small{min-width:0"));
- assert.ok(origin.includes(".origin-day-entry small{display:block;min-width:0"));
  assert.ok(origin.includes(".origin-task-collection .origin-task-meta{min-width:0;overflow-wrap:anywhere}"));
  assert.ok(origin.includes(".focus-meta>span{min-width:0;overflow-wrap:anywhere}"));
 });
@@ -351,7 +347,9 @@ test('Origin appointment list skips empty days but preserves weekly calendar',()
  assert.match(origin,/この週に該当する予定はありません/);
  assert.match(origin,/query\|\|scheduleAssignee!=='all'/);
  assert.match(origin,/scheduleView==='day'\?dayView:scheduleView==='agenda'\?agenda/);
- assert.match(origin,/class="week-board"/);
+ // PCの週と日は、時間の目盛り付きの表示（origin-calendar.js）を使う。
+ assert.match(origin,/originCalendar\.grid\(shownEvents,daysInWeek\.map/);
+ assert.match(origin,/originCalendar\.grid\(shownEvents,\[selectedDay\]\)/);
 });
 
 test('Origin mobile searches are visible before secondary task and memo filters',()=>{
