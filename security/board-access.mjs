@@ -14,6 +14,8 @@ export const isBoardMember=member=>record(member)&&['admin','editor','contributo
 // ログインした時刻と、2段階認証を使ったか。外された端末（logins の out）と、企業が求める2段階認証を使っていないログインは断る。
 // 許可の設定（account-rules.mjs）の keptIn・isStrong と同じ判定。
 export const loginOf=identity=>({at:identity.auth_time,strong:typeof identity.firebase?.sign_in_second_factor==='string'});
+/** サーバーが本人の代わりに書き込むときの印。許可の設定は、ここでも本人のログインの時刻と2段階認証を確かめる。 */
+export const loginClaims=login=>({auth_time:login?.at??0,...(login?.strong?{firebase:{sign_in_second_factor:'verified'}}:{})});
 export async function mayUseCompany(read,room,uid,login){
   const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,company=origin?.company||origin?.from||room;
   const [paused,member,out,needed]=await Promise.all([read(`companies/${company}/paused`),company===room||read(`roomsV2/${company}/access/members/${uid}`),read(`roomsV2/${company}/access/logins/${uid}/s${login?.at}/out`),read(`roomsV2/${company}/access/secondFactor`)]);

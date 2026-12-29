@@ -10,7 +10,7 @@ function fixture(reserveSend){
   const calls=[];
   const service=createMessagingMutationService({
     digestKey:new Uint8Array(32).fill(7),clock:()=>now,reserveSend,
-    async verifyToken(token){if(token!=='synthetic-token'||revoked)throw Error('invalid');return {uid:'uidA'};},
+    async verifyToken(token){if(token!=='synthetic-token'||revoked)throw Error('invalid');return {uid:'uidA',auth_time:900,firebase:{sign_in_second_factor:'totp'}};},
     async readBinding(target){return target.roomId===roomId&&target.uid==='uidA'?binding:null;},
     async readControl(target){return target.roomId===roomId&&target.conversationId===conversationId?{status, members:{[p]:member}}:null;},
     async transactMessage(scope,decide){
@@ -25,7 +25,7 @@ function fixture(reserveSend){
 test('authenticated send chooses the sender and commits a scoped record',async()=>{
   const f=fixture();const r=await f.service.mutate(request);
   assert.deepEqual(r,{status:'sent',id:messageId});assert.equal(f.stored.body,'Report');assert.equal(f.stored.senderId,p);
-  assert.deepEqual(f.calls[0],{uid:'uidA',roomId,conversationId,personId:p,joinedAt:1000,messageId});
+  assert.deepEqual(f.calls[0],{uid:'uidA',login:{at:900,strong:true},roomId,conversationId,personId:p,joinedAt:1000,messageId});
 });
 test('unapproved, revoked and nonmember requests never enter the write adapter',async()=>{
   for(const change of [f=>f.setBinding({approved:false}),f=>f.setBinding({active:false}),f=>f.setMember({active:false}),f=>f.setStatus('archived'),f=>f.revoke()]){
