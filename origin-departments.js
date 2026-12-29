@@ -213,7 +213,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
     // 解約の手続き中の案内。企業の管理者だけに出し、控えを受け取ったことを記録してもらう。
     function closingMarkup({ lastDay, copiedAt }, over) {
       const last = dayText(Date.parse(`${lastDay}T00:00:00`));
-      return `<div class="company-notice is-closed" role="status"><p>${over ? `利用の最終日（${last}）を過ぎました。いまは、読むことと控えの保存だけできます。` : `解約の手続き中です。利用の最終日は${last}で、その後は読むことと控えの保存だけできます。`}\n${copiedAt ? `控えは${dayText(copiedAt)}に受け取り済みです。` : '「設定」の「控えと復元」で、全社と部署のそれぞれを開いて控えを保存してください。添付ファイルは控えに入らないため、必要なものを別に保存してください。'}</p>${copiedAt ? '' : `<button type="button" class="secondary-button" data-action="dept-copied"${busy ? ' disabled' : ''}>控えを受け取った</button>`}</div>`;
+      return `<div class="company-notice is-closed" role="status"><p>${over ? `利用の最終日（${last}）を過ぎました。いまは、読むことと控えの保存だけできます。` : `解約の手続き中です。利用の最終日は${last}で、その後は読むことと控えの保存だけできます。`}\n${copiedAt ? `控えは${dayText(copiedAt)}に受け取り済みです。` : '全社と部署のそれぞれを開いて、控えを保存してください。添付ファイルは控えに入らないため、必要なものを別に保存してください。'}</p><button type="button" class="secondary-button" data-action="backup-save">控えを保存</button>${copiedAt ? '' : `<button type="button" class="secondary-button" data-action="dept-copied"${busy ? ' disabled' : ''}>控えを受け取った</button>`}</div>`;
     }
     function banner() {
       let hidden = '';

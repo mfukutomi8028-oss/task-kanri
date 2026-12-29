@@ -42,7 +42,7 @@ test.beforeEach(async () => {
 });
 
 test('解約を始め、控えを受け取ってもらい、停止と予約を経て、その企業だけを消す', async ({ page, browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(75_000);
   const server = createSiteServer();
   await server.connect(page); await visit(page, '/admin.html'); await login(page, '運営');
   await page.getByRole('button', { name: '合成株式会社' }).click();
@@ -59,15 +59,13 @@ test('解約を始め、控えを受け取ってもらい、停止と予約を�
   await shot(boss, 'v811-boss');
   // 最終日を過ぎても、読むことと控えの保存はできる。
   await putDb(`companies/${ROOM}/closing/lastDay`, dateOf(Date.now() - DAY)); await putDb(`companies/${ROOM}/trialEnd`, Date.now() - HOUR);
-  await boss.reload(); await ready(boss);
-  await expect(boss.locator('.company-notice.is-closed')).toContainText('控えの保存だけできます');
+  await expect(boss.locator('.company-notice.is-closed')).toContainText('控えの保存だけできます', { timeout: 20_000 });
+  await ready(boss);
   await expect(staff.locator('.company-notice.is-closed')).toContainText('利用できる期間が終わりました');
-  await boss.evaluate(() => window.WorkBoardOriginNavigation?.open?.('settings'));
-  await boss.getByRole('button', { name: '設定', exact: true }).first().click();
   const waiting = boss.waitForEvent('download');
-  await boss.locator('[data-action="backup-save"]').click();
+  await boss.locator('.company-notice').getByRole('button', { name: '控えを保存' }).click();
   expect(JSON.parse(readFileSync(await (await waiting).path(), 'utf8')).board).toBe('合成株式会社');
-  await boss.locator('[data-route="today"]').first().click();
+  await expect(boss.locator('#modernOriginRoot')).toContainText('控えを保存しました');
   await boss.getByRole('button', { name: '控えを受け取った' }).click();
   await expect(boss.locator('.company-notice.is-closed')).toContainText('受け取り済み');
 

@@ -77,7 +77,8 @@ td.number { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status:empty { display: none; }
 @media (max-width: 700px) {
   .top strong { margin-right: auto; }
-  .top nav { order: 3; flex: 1 1 100%; margin: 0 -10px -8px; }
+  .top nav { order: 3; flex: 1 1 100%; margin: 0 -10px -8px; overflow-x: auto; }
+  .top nav button { flex: none; white-space: nowrap; }
   .panel { padding: 16px 14px; }
   .list thead { display: none; }
   .list tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }

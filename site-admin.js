@@ -111,7 +111,7 @@ ${unregistered.map(item => `<section class="panel"><h2>「${esc(item.name)}」�
     return `<section class="panel"><h2>解約の手続き</h2><ol class="steps">
 ${line(1, '控えを受け取ってもらう', closing.copiedAt ? `企業の管理者が、${day(closing.copiedAt)}に受け取ったと記録しました。` : '企業の管理者の「今日」に、控えの保存の案内が出ています。')}
 ${line(2, `利用の最終日（${day(Date.parse(`${closing.lastDay}T00:00:00`))}）を過ぎたら、停止する`, paused ? `${day(paused.at)}に停止しました。` : '上の「利用の停止」から止めます。')}
-${line(3, `停止から${core.KEEP_DAYS}日待つ`, paused ? `${day(step.keepUntil)}までは消せません。` : '')}
+${line(3, `停止から${core.KEEP_DAYS}日待つ`, paused ? Date.now() < step.keepUntil ? `${day(step.keepUntil)}までは消せません。` : `${core.KEEP_DAYS}日がたちました。` : '')}
 ${line(4, '削除を予約する', closing.armedAt ? `${clock(closing.armedAt)}に予約しました。` : '')}
 ${line(5, `予約から${core.COOL_HOURS}時間たったら、完全に削除する`, closing.armedAt ? `${clock(step.coolUntil)}から削除できます。` : '')}</ol>
 ${step.at === 4 ? typed('arm', '削除を予約する', '') : ''}${step.at === 5 ? `${step.ready ? `<p>タスク、予定、文書、メッセージ、添付、${item.used}人分の登録を消します。ほかの企業で使っていない人は、アカウントも消えます。<strong>元には戻せません。</strong></p>${typed('remove', '完全に削除する', '')}` : ''}<div class="actions"><button type="button" data-action="disarm" data-id="${id}">削除の予約を取り消す</button></div>` : ''}
