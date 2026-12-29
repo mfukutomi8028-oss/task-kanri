@@ -195,13 +195,15 @@
       pointerNavActivation = Boolean(
         navItem && (event.pointerType === "mouse" || event.pointerType === "pen")
       );
+      // 押してから離すまでの間に広げると、項目が動いて別の場所を押したことになる。離した後まで待つ。
+      if (pointerNavActivation) clearTimers();
     });
     sidebar.addEventListener("pointercancel", () => {
       pointerNavActivation = false;
     });
 
     sidebar.addEventListener("focusin", () => {
-      if (!pinned) {
+      if (!pinned && !pointerNavActivation) {
         clearTimers();
         setExpanded(true);
       }
