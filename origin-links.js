@@ -7,7 +7,12 @@
   // 文書は「プロジェクト.文書」、ほかは番号1つ。
   const PATTERN = /^(task|schedule|memo|document)\.([^.]{1,120}(?:\.[^.]{1,120})?)$/;
 
+  // 期限のお知らせから開くときは、項目ではなく、その日が期限のタスクの一覧を開く。
+  const DUE = /^due\.(\d{4}-\d{2}-\d{2})$/;
+
   function parse(value) {
+    const day = DUE.exec(value || '')?.[1];
+    if (day) return { kind: 'due', id: day };
     const [, kind, id] = PATTERN.exec(value || '') || [];
     return kind && (kind === 'document') === id.includes('.') ? { kind, id } : null;
   }
@@ -44,7 +49,7 @@
       const timer = setInterval(() => {
         const mode = getSnapshot()?.connectionMode, ready = document.documentElement.dataset.modernOriginReady === 'true' && (mode === 'remote-online' || mode === 'local-only');
         if (ready) readyAt ||= Date.now();
-        const found = ready && has(target.kind, target.id);
+        const found = ready && (target.kind === 'due' || has(target.kind, target.id));
         if (!found && Date.now() - (readyAt || started) < (readyAt ? 5000 : 60000)) return;
         clearInterval(timer);
         if (found) open(target.kind, target.id);

@@ -54,7 +54,7 @@ async function capture(side,url,width,height,theme){
   },room);
   await page.goto(url+'/?room='+room,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');await expect(root).toBeVisible();
   if(await root.getAttribute('data-theme')!==theme){
    await root.locator('#originSettingsToggle').click();await root.locator('#themeBtn').click();await root.locator('#originSettingsPanel [data-action="settings-close"]').click();

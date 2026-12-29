@@ -8,10 +8,7 @@
     writeReminder:(id,item)=>W.writeReminder?.(id,item),
     log:(...args)=>console.warn(...args)
   });
-  let scheduled=false;
-  const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-  function detailId(detail){const key=detail?.querySelector?.('[data-action="delete"]')?.dataset?.operationKey||'';return key.startsWith('task-delete:')?key.slice(12):''}
-  function dependencyUse(id){const map=W.taskMap(),own=(W.depIds?.(id)||[]).length,others=[...map.keys()].filter(other=>other!==id&&(W.depIds?.(other)||[]).includes(id));return{own,others}}
+      function dependencyUse(id){const map=W.taskMap(),own=(W.depIds?.(id)||[]).length,others=[...map.keys()].filter(other=>other!==id&&(W.depIds?.(other)||[]).includes(id));return{own,others}}
   function syncDuplicateCache(source,target,now,me){
     try{
       const side=W.v152;if(!side)return;
@@ -42,28 +39,10 @@
       const cleanup=await duplicatePostCommit.run(source,target);
       if(!cleanup.ok){
         W.notify('重複タスクの統合本体は保存されましたが、関連タスク設定またはリマインダーの整理が未完了です。設定を確認してください。統合操作を再実行しないでください。',true);
-        window.WorkBoardArchiveV182?.renderAll?.();
         return{ok:true,cleanupPending:true,pending:[...cleanup.pending]};
       }
-      W.notify('重複タスクを統合しました。');document.getElementById('closeDetail')?.click();window.WorkBoardArchiveV182?.renderAll?.();return{ok:true};
+      W.notify('重複タスクを統合しました。');return{ok:true};
     }catch(e){console.warn('Ver.182 duplicate merge failed',e);W.notify(String(e?.message||'重複統合に失敗しました。'),true);return{ok:false,error:String(e?.message||e)}}
   }
-  function patchDetail(){
-    const detail=document.getElementById('detailBody');if(!detail||detail.classList.contains('empty'))return;
-    const id=detailId(detail),task=W.taskMap().get(id);if(!task)return;
-    if(W.duplicateOf?.(id)||W.isArchived?.(id)){detail.querySelector('.workflow-duplicate-form-v152')?.remove();return}
-    const section=detail.querySelector('.workflow-organize-v153');if(!section){window.WorkBoardArchiveV182?.renderAll?.();return}
-    const map=W.taskMap(),latest=Math.max(0,...[...map.values()].map(t=>Number(t.updatedAt||0))),sig=`${id}|${task.status||''}|${task.revision||0}|${latest}|${map.size}`;let form=section.querySelector('.workflow-duplicate-form-v152');if(form?.dataset.signature===sig)return;form?.remove();
-    const candidates=[...map.values()].filter(t=>t&&String(t.id)!==id&&!W.isArchived?.(t.id)&&!W.duplicateOf?.(t.id)).sort((a,b)=>Number(b.updatedAt||0)-Number(a.updatedAt||0));
-    form=document.createElement('div');form.className='workflow-duplicate-form-v152';form.dataset.signature=sig;
-    form.innerHTML=`<label><span>重複として統合</span><select data-duplicate-target-v153><option value="">統合先タスクを選択</option>${candidates.map(t=>`<option value="${esc(t.id)}">${esc(t.title||'名称未設定')}［${esc(t.status||'')}］</option>`).join('')}</select></label><button type="button" class="ghost-button" data-merge-duplicate-v153>重複として統合</button>`;
-    const note=section.querySelector('.workflow-organize-note-v152');note?note.insertAdjacentElement('beforebegin',form):section.appendChild(form);
-    form.querySelector('[data-merge-duplicate-v153]')?.addEventListener('click',()=>{const target=form.querySelector('[data-duplicate-target-v153]')?.value||'';if(!target)return W.notify('統合先タスクを選択してください。',true);mergeDuplicate(id,target)});
-  }
-  function schedule(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;patchDetail()})}
-  window.WorkBoardDuplicateV182=Object.freeze({mergeDuplicate,schedule});
-  window.addEventListener('workflow-v152-update',schedule);
-  window.addEventListener('workboard:archive-v182-detail-rendered',schedule);
-  const detailRoot=document.getElementById('detailBody');if(detailRoot)new MutationObserver(m=>{if(m.some(x=>x.addedNodes.length||x.removedNodes.length||x.type==='attributes'))schedule()}).observe(detailRoot,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden']});
-  patchDetail();
+  window.WorkBoardDuplicateV182=Object.freeze({mergeDuplicate});
 })();

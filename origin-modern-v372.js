@@ -444,8 +444,6 @@
     }
     // Both the display observer and the Origin workspace own one entry handle.
     let originMessagingEntry=null;
-    const controller=window.WorkBoardDisplayController;
-    new MutationObserver(()=>{if(document.documentElement.dataset.wbDisplay!=='modern')document.body.style.overflow='';originMessagingEntry?.sync();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-wb-display']});
     
 'use strict';
 (function(){
@@ -938,7 +936,7 @@ function dismissOriginMemoNav(){
  if(moveFocus)group.querySelector('[data-route="notes"]')?.focus({preventScroll:true});
  return true;
 }
-// Origin uses Classic's saved per-room and per-user colors without replacing Origin UI.
+// 選んだ画面の色（color-themes-v329.css）を、Originの色へ反映する。
 function syncOriginColorTheme(){
  const root=document.documentElement;
  const selected=root.dataset.wbColorTheme||'default';
@@ -961,8 +959,8 @@ function syncOriginColorTheme(){
    .map(value=>value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4);
  const luminance=.2126*channels[0]+.7152*channels[1]+.0722*channels[2];
  host.style.setProperty('--on-accent',luminance>=.179?'#000000':'#ffffff');
- for(const [local,classic] of surfaceVars){
-  const value=css.getPropertyValue(classic).trim();
+ for(const [local,shared] of surfaceVars){
+  const value=css.getPropertyValue(shared).trim();
   if(mode===theme&&/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(value))host.style.setProperty(local,value);
   else host.style.removeProperty(local);
  }
@@ -976,7 +974,7 @@ function selectOriginColorMode(){
 function initTheme(){host.dataset.theme=theme;const toggle=$('#themeBtn');toggle.innerHTML=icon(theme==='dark'?'sun':'moon',17)+'<span>'+(theme==='dark'?'ライトに切り替え':'ダークに切り替え')+'</span>';toggle.title=theme==='dark'?'ライトテーマへ':'ダークテーマへ';toggle.setAttribute('aria-pressed',String(theme==='dark'))}
 function empty(text,desc='新規作成から登録できます。'){return `<div class="empty">${icon('layers',28)}<strong>${esc(text)}</strong><p>${esc(desc)}</p></div>`}
 const activeTasks=()=>data.tasks.filter(x=>!x.completed&&(!x.startDate||x.startDate<=base));function dueState(d){return !d?'':d<base?'overdue':d===base?'today':''}
-// Match Classic's seven full days without updates. Presentation only; never writes task data.
+// Seven full days without updates. Presentation only; never writes task data.
 function originTaskStaleDays(task){
  if(task.completed)return 0;
  const updated=Number(task.updatedAt||task.createdAt||0);
@@ -1691,6 +1689,7 @@ function originVisiblePendingTodos(){
  const matches=window.WorkBoardSearchText.matcher(todoQuery);
  return [...originPendingTodos(),...(todoQuery.trim()?originLaterTodos():[])].filter(t=>matches(t.title,t.memo));
 }
+const originDoneToday=t=>t.done&&key(new Date(t.completedAt))===base;
 function originVisibleCompletedTodos(){
  const matches=window.WorkBoardSearchText.matcher(todoSearchHistory?todoQuery:'');
  return data.todos.filter(t=>t.done&&matches(t.title,t.memo))
@@ -1712,18 +1711,19 @@ function originTodoEmpty(query,completedCount){
 }
 function renderTodos(){
  const done=originVisibleCompletedTodos(),pending=originPendingTodos(),later=originLaterTodos();
- const totalDone=data.todos.filter(t=>t.done).length;
+ // 進み具合は今日の分で数える。履歴には、前の日までに終えたものも並べる。
+ const allDone=data.todos.filter(t=>t.done).length,totalDone=data.todos.filter(originDoneToday).length;
  const q=todoQuery.trim();
  const shown=originVisiblePendingTodos();
  const mountedPending=shown.slice(0,todoPendingLimit),mountedDone=done.slice(0,todoCompletedLimit);
  const pct=totalDone+pending.length?Math.round(totalDone/(totalDone+pending.length)*100):0;
  return `${head('ToDo','今すぐ取りかかることを、すばやく追加・確認できます。',`<span>未完了 ${pending.length}件</span>`)}
  <div class="origin-todo-summary" aria-label="ToDoの進捗">
-   <div class="origin-todo-metrics"><span>未完了 <strong>${pending.length}</strong>件</span><span>完了 <strong>${totalDone}</strong>件</span><span>進捗 <strong>${pct}%</strong></span></div>
-   <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="ToDoの完了率"><div class="progress-fill" style="--origin-progress:${pct/100}"></div></div>
+   <div class="origin-todo-metrics"><span>未完了 <strong>${pending.length}</strong>件</span><span>今日の完了 <strong>${totalDone}</strong>件</span><span>進捗 <strong>${pct}%</strong></span></div>
+   <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="今日のToDoの完了率"><div class="progress-fill" style="--origin-progress:${pct/100}"></div></div>
  </div>
  <section class="surface origin-todo-main"><div class="surface-section">
-   <div class="section-head"><h2>${icon('todo',18)} やること <span class="count">${pending.length}</span></h2><div class="origin-todo-section-actions"><button type="button" class="origin-todo-search-toggle" data-action="todo-history-jump" aria-label="完了履歴 ${totalDone}件を確認" aria-controls="originCompletedTodos" aria-expanded="${todoCompletedOpen}" title="完了履歴へ移動">${icon('check',15)} 履歴 ${totalDone}件</button><button type="button" class="origin-todo-search-toggle" data-action="todo-search-toggle" aria-label="${todoSearchOpen?'ToDo検索を閉じる':'ToDoを検索'}" aria-expanded="${todoSearchOpen}" aria-controls="originTodoSearchPanel">${icon('search',15)} ${todoSearchOpen?'検索を閉じる':'検索'}</button><button type="button" class="text-button" data-action="new" data-kind="todos">詳しく追加 ${icon('plus',13)}</button></div></div>
+   <div class="section-head"><h2>${icon('todo',18)} やること <span class="count">${pending.length}</span></h2><div class="origin-todo-section-actions"><button type="button" class="origin-todo-search-toggle" data-action="todo-history-jump" aria-label="完了履歴 ${allDone}件を確認" aria-controls="originCompletedTodos" aria-expanded="${todoCompletedOpen}" title="完了履歴へ移動">${icon('check',15)} 履歴 ${totalDone}件</button><button type="button" class="origin-todo-search-toggle" data-action="todo-search-toggle" aria-label="${todoSearchOpen?'ToDo検索を閉じる':'ToDoを検索'}" aria-expanded="${todoSearchOpen}" aria-controls="originTodoSearchPanel">${icon('search',15)} ${todoSearchOpen?'検索を閉じる':'検索'}</button><button type="button" class="text-button" data-action="new" data-kind="todos">詳しく追加 ${icon('plus',13)}</button></div></div>
    <form class="small-add origin-todo-add" data-form="quick-todo"><input name="title" placeholder="やることを入力してEnter" maxlength="${snapshot.todoTitleMaxLength}" required autocomplete="off" aria-label="新しいToDo"/><button type="submit" aria-label="ToDoを追加">${icon('plus',16)}</button></form>${originListEntry.slot('todo')}
    <div class="origin-todo-search-row" id="originTodoSearchPanel" ${todoSearchOpen?'':'hidden'}><input id="originTodoQuery" type="search" aria-label="ToDoの件名・補足メモを検索" placeholder="ToDoの件名・メモを検索" autocomplete="off" value="${esc(todoQuery)}"/><button type="button" class="origin-jump-result" data-action="jump-result" data-kind="todos" aria-label="表示中のToDoの先頭へ移動" ${shown.length||(todoSearchHistory&&done.length)?'':'disabled'}>${icon('arrow',16)} <span>結果へ</span></button></div>
   <div class="origin-todo-search-history-wrap" ${todoSearchOpen?'':'hidden'}><button type="button" class="origin-todo-search-history" data-action="todo-search-history" aria-pressed="${todoSearchHistory}" aria-controls="originCompletedTodos">${icon('check',14)} 完了履歴も検索</button>${q&&shown.length?'<button type="button" class="origin-todo-search-history" data-action="todo-clear-query">検索語を解除</button>':''}</div>
@@ -1731,7 +1731,7 @@ function renderTodos(){
  <div class="origin-todo-list">${shown.length?mountedPending.map(todoRow).join('')+originTodoMore('pending',mountedPending.length,shown.length):originTodoEmpty(q,done.length)}</div>
  ${q?'':originTodoDays.laterList(later,todoLaterOpen,todoRow)}
    <div class="origin-todo-archive">
-     <button type="button" class="origin-todo-archive-toggle" data-action="todo-completed-toggle" aria-expanded="${todoCompletedOpen}" aria-controls="originCompletedTodos"><span>${icon('check',16)} 完了したToDo <strong>${totalDone}件</strong></span><span>${todoCompletedOpen?'閉じる':'履歴を見る'} ${icon('chevron',15)}</span></button>
+     <button type="button" class="origin-todo-archive-toggle" data-action="todo-completed-toggle" aria-expanded="${todoCompletedOpen}" aria-controls="originCompletedTodos"><span>${icon('check',16)} 完了したToDo <strong>${allDone}件</strong></span><span>${todoCompletedOpen?'閉じる':'履歴を見る'} ${icon('chevron',15)}</span></button>
      <div id="originCompletedTodos" ${todoCompletedOpen?'':'hidden'}>${todoCompletedOpen?(done.length?mountedDone.map(todoRow).join('')+originTodoMore('completed',mountedDone.length,done.length):(todoSearchHistory&&q?'<p class="quiet-small">一致する完了ToDoはありません。</p>':'<p class="quiet-small">まだ完了履歴はありません。</p>')):''}</div>
    </div>
  </div></section>`;
@@ -1739,7 +1739,7 @@ function renderTodos(){
 // 並べ替えの相手になる、1つ上と1つ下のToDo。期限で上に出ているものと「あとで」のものは、順番を変えられない。
 function originTodoNeighbors(item){
  const fixed=t=>!t.done&&(window.WorkBoardDayFocus.isLater(t,base)||Boolean(t.due&&t.due<=base));
- const rows=data.todos.filter(t=>t.done===item.done&&!fixed(t)),index=rows.findIndex(t=>t.id===item.id);
+ const rows=data.todos.filter(t=>t.done===item.done&&(!t.done||originDoneToday(t))&&!fixed(t)),index=rows.findIndex(t=>t.id===item.id);
  return index<0?[]:[rows[index-1],rows[index+1]];
 }
 function todoRow(t){
@@ -2213,7 +2213,7 @@ let originInboxReturn=null;
 let originMessagingUnreadSummary=null;
 function currentOriginMessagingUnread(){
  const current=bridge.readSnapshot(),saved=originMessagingUnreadSummary;
- if(!saved||window.WORK_BOARD_MESSAGING?.enabled!==true||document.documentElement.dataset.wbDisplay!=='modern'
+ if(!saved||window.WORK_BOARD_MESSAGING?.enabled!==true
   ||current?.connectionMode!=='remote-online'||saved.roomId!==current.roomId||saved.user!==current.currentUser
   ||saved.roomId!==snapshot?.roomId||saved.user!==snapshot?.currentUser)return null;
  return saved.value;
@@ -2633,10 +2633,13 @@ const originNoticeSettings=window.WorkBoardOriginNoticeSettings.create({mount,es
 const originTrouble=window.WorkBoardOriginTrouble.create({mount,esc,notify,copyText:window.WorkBoardOriginLinks.copyText,returnFocus(){$('#originSettingsToggle').focus({preventScroll:true})}});
 const originAppInstall=window.WorkBoardOriginAppInstall.create({mount,notify});
 window.WorkBoardOriginConnection.create({mount});
+// 期限のお知らせから、その日が期限の自分の担当を開く。
+function openOriginDueTasks(day){openOriginTaskSearch({scope:'mine',due:{from:day,to:day}})}
 const originLinks=window.WorkBoardOriginLinks.create({notify,getSnapshot:()=>snapshot,
  has:(kind,id)=>kind==='document'?originProjects.documents.find(id.split('.')[1])?.project===id.split('.')[0]:Boolean(findItem(ORIGIN_LINK_PANELS[kind],id)),
  open(kind,id){
   if(!closePanel(false,false))return;
+  if(kind==='due')return openOriginDueTasks(id);
   if(kind==='document'){const [project,document]=id.split('.');originProjects.openPlace(JSON.stringify([project,'links',document]))}
   else panelShow(ORIGIN_LINK_PANELS[kind],id);
  }
@@ -2663,7 +2666,7 @@ const originPlace=()=>({view,sub:view==='project'?originProjects.place():view===
 // 不具合の記録に残す画面の名前。何を開いていたかまでで、件名は入れない。
 window.WorkBoardTroubleLog.setScreen(()=>(viewDefs.find(([id])=>id===view)?.[1]||{intake:'受付',project:'プロジェクト'}[view]||view)+(panelOpen?'の詳細':''));
 const originHistory=window.WorkBoardOriginHistory.create({
- mount,isActive:()=>document.documentElement.dataset.wbDisplay==='modern',unknown:openOriginTaskUrl,read:originPlace,
+ mount,unknown:openOriginTaskUrl,read:originPlace,
  go(place){
   // 重なっている窓は、その窓の「閉じる」と同じ確認を通して閉じる。
   for(const dialog of originOpenDialogs().reverse())if(dialog.dispatchEvent(new Event('cancel',{cancelable:true}))&&dialog.open)dialog.close();
@@ -2765,7 +2768,7 @@ const originWorkLogs=window.WorkBoardOriginWorkLogs.create({
  onTotals(){
   const actual=new Map(snapshot.tasks.map(task=>[task.id,window.WorkBoardTaskWorkLogs.hoursOf(task)]));
   data.tasks=data.tasks.map(task=>({...task,actual:actual.get(task.id)??task.actual}));
-  if((view==='tasks'||(view==='project'&&!originProjects.isHeld())||(view==='tools'&&originTool==='report'))&&document.documentElement.dataset.wbDisplay==='modern')render();
+  if(view==='tasks'||(view==='project'&&!originProjects.isHeld())||(view==='tools'&&originTool==='report'))render();
  }
 });
 mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardOriginWorkLogs.css));
@@ -3019,7 +3022,7 @@ const originDayFocus=window.WorkBoardOriginDayFocus.create({
  find(kind,id){const item=findItem(kind,id);return item&&!item.completed&&!item.done&&!(kind==='todos'&&window.WorkBoardDayFocus.isLater(item,base))?item:null},
  dueText:(kind,item)=>({text:item.due?'期限 '+humanDue(item.due)+(item.dueTime?' '+item.dueTime:''):'',late:Boolean(item.due&&item.due<base)}),
  eventTime:(item,day)=>originCalendar.dayTime(item,day),
- refresh:()=>{if(['today','todos'].includes(view)&&document.documentElement.dataset.wbDisplay==='modern'&&!todoComposing)render()}
+ refresh:()=>{if(['today','todos'].includes(view)&&!todoComposing)render()}
 });
 const originRecent=window.WorkBoardOriginRecent.create({esc,getSnapshot:()=>snapshot,find:findItem,detail:originSearchDetails});
 const originQuickEntry=window.WorkBoardOriginQuickEntry.create({mount,esc,getSnapshot:()=>snapshot,today:()=>base});
@@ -4683,7 +4686,8 @@ async function deleteItem(kind,id){
      ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser},
      '予定を削除しました',{close:true});
  }
- if(!window.confirm('この'+singular[kind]+'を削除しますか？'+(kind==='tasks'||kind==='memos'?'\n'+window.WorkBoardTrash.advice():'')))return;
+ // タスクの確認（子タスクや関連予定の扱いも伝える）は、保存側が1回だけ行う。
+ if(kind==='memos'&&!window.confirm('この業務メモを削除しますか？\n'+window.WorkBoardTrash.advice()))return;
  const item=findItem(kind,id),type=kind==='tasks'?'task.delete':'memo.delete';
  return send({type,id,revision:item.revision,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser},
  singular[kind]+'を削除しました',{close:true});
@@ -5367,7 +5371,6 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
   window.addEventListener('workboard-people-changed',()=>void originMessagingEntry?.refreshPeople());
   originMessagingEntry=entry.installOriginMessagingEntry({
    root:mount,anchor:$('#originInboxButton'),readConfig:()=>window.WORK_BOARD_MESSAGING,
-   isActive:()=>document.documentElement.dataset.wbDisplay==='modern',
    cssUrl:new URL('origin-messaging.css?v='+window.WORK_BOARD_RELEASE_VERSION,document.baseURI).href,
    connect:()=>bridge.getMessagingConnection(),mountCloud:cloud.mountCloudOriginMessaging,
    warmOnStart:true,onUnreadSummary:setOriginMessagingUnreadSummary,
@@ -5395,7 +5398,7 @@ if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnec
     openRecord(ref,scope){if(!canReadRecord(ref,scope))return false;closeOriginSettings();closeCreateMenu();closeSearch();panelShow(recordKind[ref.type],ref.recordId,false);return panelOpen&&panelKind===recordKind[ref.type]&&panelId===ref.recordId;}
    }
   });
- }).catch(()=>{if(document.documentElement.dataset.wbDisplay==='modern')notify('\u30e1\u30c3\u30bb\u30fc\u30b8\u6a5f\u80fd\u3092\u8d77\u52d5\u3067\u304d\u307e\u305b\u3093\u3067\u3057\u305f\u3002');});
+ }).catch(()=>notify('\u30e1\u30c3\u30bb\u30fc\u30b8\u6a5f\u80fd\u3092\u8d77\u52d5\u3067\u304d\u307e\u305b\u3093\u3067\u3057\u305f\u3002'));
 }
 // Subscriptions can arrive during Japanese IME composition. Defer only the
 // presentation refresh until compositionend (which already renders the final
@@ -5426,6 +5429,18 @@ function refreshFromCanonical(){
    if(selectedHit||selectedKind||selectedAll)(target||$('#originSearchInput')).focus({preventScroll:true});
  }
 }
+// 小窓を開いている間に一覧が描き直されると、開いたボタンが作り直されて戻り先を失う。
+// 小窓が閉じても操作位置がどこにもないときだけ、同じ役割のボタンへ戻す。
+let originOpenerKey='';
+const originControlKey=node=>node?.dataset?.action?JSON.stringify(Object.entries(node.dataset).sort()):'';
+$('#workspace').addEventListener('focusin',event=>{originOpenerKey=originControlKey(event.target.closest('[data-action]'))});
+mount.addEventListener('close',()=>{
+ const wanted=originOpenerKey;if(!wanted)return;
+ setTimeout(()=>{
+  if(mount.activeElement||mount.querySelector('dialog[open]'))return;
+  [...$('#workspace').querySelectorAll('[data-action]')].find(node=>originControlKey(node)===wanted)?.focus({preventScroll:true});
+ });
+},true);
 // 画面を開いたまま日付が変わったら、今日の日付を進めて描き直す。
 function rollOriginDay(){
  const today=key(new Date());if(today===base)return;
@@ -5450,7 +5465,7 @@ for(const event of ['workflow-v150-update','workflow-v152-update'])window.addEve
   // Own saved-view notifications do not change task records; avoid replacing
   // the DOM after the anchored layout/sort operation has already rendered.
   if(originTaskViewSaving&&event==='workflow-v150-update')return;
-  if((['today','tools','tasks'].includes(view)||(view==='project'&&!originProjects.isHeld()))&&document.documentElement.dataset.wbDisplay==='modern')render();});
+  if(['today','tools','tasks'].includes(view)||(view==='project'&&!originProjects.isHeld()))render();});
 });
 $('#originInboxDialog').addEventListener('cancel',e=>{e.preventDefault();closeOriginInbox()});
 $('#originInboxDialog').addEventListener('click',e=>{if(e.target===$('#originInboxDialog'))closeOriginInbox()});
@@ -5678,9 +5693,7 @@ mount.addEventListener('submit',e=>{const form=e.target;
  if(form.id==='editForm'){e.preventDefault();saveForm(form);return}
 });
 $('#originColorSelect').addEventListener('change',e=>{
- const id=e.target.value;
- const option=document.querySelector('#wbColorThemeDialog [data-theme="'+CSS.escape(id)+'"]');
- if(option){option.click();selectOriginColorMode()}
+ if(window.WorkBoardColorThemes?.select(e.target.value))selectOriginColorMode();
  else{notify('カラー設定を読み込めませんでした。画面を再読み込みしてください。');syncOriginColorTheme()}
 });
 new MutationObserver(selectOriginColorMode).observe(document.documentElement,{attributes:true,attributeFilter:['data-wb-color-theme']});
@@ -5800,15 +5813,13 @@ mount.addEventListener('keydown',e=>{
 });
 // お知らせの「開く」は、Origin表示中はこの画面の詳細で開く。
 window.addEventListener('workboard:open-reminder',e=>{
- if(document.documentElement.dataset.wbDisplay!=='modern')return;
  e.preventDefault();
  const kind=e.detail.kind==='schedule'?'events':'tasks',id=String(e.detail.id);
  closeOriginSettings();closeCreateMenu();closeSearch();
  const place={intake:originIntake,bulletin:originBulletin,apply:originApply}[e.detail.kind];
  if(place){place.show();e.detail.opened=view===e.detail.kind;return}
  if(e.detail.kind==='due'){
-  const day=key(addDay(new Date(),id==='tomorrow'?1:0));
-  openOriginTaskSearch({scope:'mine',due:{from:day,to:day}});e.detail.opened=view==='tasks';return;
+  openOriginDueTasks(id);e.detail.opened=view==='tasks';return;
  }
  panelShow(kind,id,false);
  e.detail.opened=panelOpen&&panelKind===kind&&panelId===id;
@@ -5817,8 +5828,7 @@ window.addEventListener('workboard:open-reminder',e=>{
 // Hover can open the desktop chooser when focus is on the page rather than
 // in Origin. Dismiss it without intercepting keys used by other displays.
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!panelOpen
-   &&document.documentElement.dataset.wbDisplay==='modern'&&!e.composedPath().includes(host))
+ if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!panelOpen&&!e.composedPath().includes(host))
    dismissOriginMemoNav();
 });
 })();

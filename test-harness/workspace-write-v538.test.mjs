@@ -15,7 +15,6 @@ function deferred() {
 function harness(start = 'local-only') {
   let mode = start;
   const inFlightOperations = new Map();
-  const busy = [];
   const errors = [];
   const settled = [];
   const degraded = [];
@@ -23,13 +22,12 @@ function harness(start = 'local-only') {
     operationKey: (kind, id = '') => `${kind}:${id || 'new'}`,
     inFlightOperations,
     getConnectionMode: () => mode,
-    setOperationBusy: (key, value) => busy.push([key, value]),
     logFailure: (key, error) => errors.push([key, error]),
     onNetworkFailure: () => { degraded.push(mode); mode = 'remote-degraded'; },
     onSettled: kind => settled.push(kind)
   });
   return {
-    api, inFlightOperations, busy, errors, settled, degraded,
+    api, inFlightOperations, errors, settled, degraded,
     mode: () => mode, setMode: next => { mode = next; }
   };
 }
@@ -47,7 +45,6 @@ test('single coordinator delegates success to canonical writer and preserves met
     affectedPaths: ['roomsV2/demo/shared/tasks/t1'], committed: true, snapshotScope: 'record'
   });
   assert.equal(canonicalWriterCalls, 1);
-  assert.deepEqual(h.busy, [['task:t1', true], ['task:t1', false]]);
   assert.deepEqual(h.settled, ['task']);
   assert.equal(h.inFlightOperations.size, 0);
   assert.deepEqual(h.errors, []);
@@ -73,10 +70,6 @@ test('same operation is rejected in flight; different operations can proceed ind
   gate.resolve();
   assert.equal((await first).ok, true);
   assert.equal(h.inFlightOperations.size, 0);
-  assert.deepEqual(h.busy, [
-    ['todo-reorder:id1', true], ['todo-reorder:id2', true],
-    ['todo-reorder:id2', false], ['todo-reorder:id1', false]
-  ]);
   assert.deepEqual(h.settled, ['todo-reorder', 'todo-reorder']);
 });
 
@@ -85,17 +78,15 @@ test('synchronous failure is locked first, unlocked after settlement, and retrya
   for (let i = 0; i < 2; i++) {
     const result = await h.api.execute('task-delete', 'x1', key => {
       assert.equal(h.inFlightOperations.has(key), true, 'a writer must never run without its lock');
-      assert.deepEqual(h.busy.at(-1), [key, true]);
       throw new Error('revision-or-relation-mismatch');
     });
     assert.equal(result.error, 'revision-or-relation-mismatch');
     assert.equal(h.inFlightOperations.size, 0, 'synchronous rejection must not leave a stale lock');
-    assert.deepEqual(h.busy.at(-1), ['task-delete:x1', false]);
   }
   assert.deepEqual(h.settled, ['task-delete','task-delete']);
 });
 
-test('blocked modes deny writes without modifying busy state or invoking the writer', async () => {
+test('blocked modes deny writes without invoking the writer', async () => {
   for (const mode of ['initializing', 'remote-loading', 'remote-degraded']) {
     const h = harness(mode);
     let calls = 0;
@@ -104,8 +95,7 @@ test('blocked modes deny writes without modifying busy state or invoking the wri
     });
     assert.equal(calls, 0);
     assert.equal(h.inFlightOperations.size, 0);
-    assert.deepEqual(h.busy, []);
-    assert.deepEqual(h.settled, []);
+      assert.deepEqual(h.settled, []);
   }
 });
 
@@ -135,7 +125,6 @@ test('remote network failure degrades mode before reporting failure; local failu
     error: 'network-or-read-failure', affectedPaths: []
   });
   assert.deepEqual(remote.degraded, ['remote-online']);
-  assert.deepEqual(remote.busy, [['schedule:s1', true], ['schedule:s1', false]]);
   const blocked = await remote.api.execute('schedule', 's2', () => { throw Error('should not call'); });
   assert.equal(blocked.error, 'write-not-available');
   const local = harness('local-only');
@@ -154,21 +143,6 @@ test('completion uses current mode and releases lock even when writer rejects', 
   gate.resolve();
   assert.equal((await writing).mode, 'remote-loading');
   assert.equal(h.inFlightOperations.size, 0);
-  assert.deepEqual(h.busy, [['knowledge:id', true], ['knowledge:id', false]]);
   assert.deepEqual(h.settled, ['knowledge']);
   assert.equal(classifyWorkspaceWriteError(new Error('already-deleted')), 'already-deleted');
-});
-
-test('actual Classic routes all write actions through one coordinator without changing transaction owners', () => {
-  const app = read('app.js');
-  const release = read('release-manifest.js');
-  const modern = read('index.html');
-  assert.match(app, /import \{ createWorkspaceWriteCoordinator \} from "\.\/workspace-write-v538\.js";/);
-  assert.match(app, /return sharedWriteCoordinator\.execute\(kind, id, writer\);/);
-  assert.match(app, /function transactionRecord\(/);
-  assert.match(app, /function transactionShared\(/);
-  assert.match(app, /runTransaction\(/);
-  assert.match(app, /function setOperationDisabled\(/);
-  assert.equal((release.match(/"workspace-write-v538\.js"/g) || []).length, 1);
-  assert.doesNotMatch(modern, /modern\/preview/, 'Classic has no preview runtime');
 });

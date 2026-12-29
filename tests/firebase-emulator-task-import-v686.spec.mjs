@@ -13,7 +13,6 @@ async function boot(page, user) {
   const productionRequests = [];
   await page.addInitScript(({ project, room, host, port, name }) => {
     localStorage.clear();
-    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', name);
     localStorage.setItem('systemTaskRoomId', room);
     window.WORK_BOARD_TEST = Object.freeze({ emulator: true, host, port });
@@ -25,7 +24,7 @@ async function boot(page, user) {
   await page.route(PRODUCTION, route => { productionRequests.push(route.request().url()); return route.abort('blockedbyclient'); });
   await openBoard(page, ROOM);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true
-    && document.getElementById('connectionPill')?.classList.contains('remote-online')
+    && window.WorkBoardPaletteBridge?.isOnline()===true
     && window.WorkBoardPaletteBridge?.readSnapshot?.(), undefined, { timeout: 30_000 });
   return productionRequests;
 }

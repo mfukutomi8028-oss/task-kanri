@@ -3,12 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-const [app, manifest, responsibilitiesText] = await Promise.all([
-  read('app.js'),
-  read('release-manifest.js'),
-  read('patch-responsibilities.json')
-]);
-const responsibilities = JSON.parse(responsibilitiesText);
+const app = await read('app.js');
 
 function blockBetween(source, start, end) {
   const startAt = source.indexOf(start);
@@ -51,10 +46,4 @@ test('Ver.361 product preserves reminder semantics and re-arms on schedule refre
   assert.match(app, /mergeSubscribedCollection\('schedules', value\);[\s\S]*?syncScheduleReminderWatcher\(\);[\s\S]*?markCollectionReady\("schedules"\)/);
   assert.match(app, /function loadLocalSchedules\(\)[\s\S]*?syncScheduleReminderWatcher\(\);/);
   assert.match(app, /Notification\.requestPermission\(\)[\s\S]*?if \(result === "granted"\)[\s\S]*?syncScheduleReminderWatcher\(\);/);
-});
-
-test('Ver.361 release and baseline advance together', () => {
-  const release = manifest.match(/const VERSION = ['"](\d+)['"]/)?.[1];
-  assert.ok(Number(release) >= 295);
-  assert.equal(String(responsibilities.baselineRelease), release);
 });

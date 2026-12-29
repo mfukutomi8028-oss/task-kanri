@@ -9,7 +9,6 @@ async function open(page, { width = 1366, height = 900, links = { 設定: ['納�
     localStorage.setItem('systemTaskRoomId', 'test-links');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-links', JSON.stringify(['田中']));
-    localStorage.removeItem('workBoardFallbackDisplay');
   });
   await page.goto('/?room=test-links');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');
@@ -42,7 +41,8 @@ const all = async page => Object.fromEntries(await Promise.all(['納品', '設�
 async function drag(page, from, to) {
   await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up();
 }
-const middle = async locator => { const box = await locator.boundingBox(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
+// 描き直しの直後は端のつまみが一瞬消えるので、見えてから位置を測る。
+const middle = async locator => { await expect(locator).toBeVisible(); const box = await locator.boundingBox(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
 
 for (const width of [1366, 390]) test(`${width}px：線は棒の端から次の棒へ引かれ、選んだタスクの前後だけ濃くなる`, async ({ page }) => {
   const root = await open(page, { width }), tasks = await all(page), lines = root.locator('.gantt-links path');

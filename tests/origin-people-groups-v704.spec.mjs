@@ -9,7 +9,6 @@ async function open(page, { width = 1366, height = 900 } = {}) {
     localStorage.setItem('systemTaskUser', '田中');
     if (!localStorage.getItem('system-task-users:test-groups')) localStorage.setItem('system-task-users:test-groups', JSON.stringify(['田中', '佐藤', '鈴木', '高橋']));
     localStorage.setItem('system-task-room-name:test-groups', 'システム課');
-    localStorage.removeItem('workBoardFallbackDisplay');
   });
   await page.goto('/?room=test-groups');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');

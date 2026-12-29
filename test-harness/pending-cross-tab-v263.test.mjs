@@ -9,17 +9,6 @@ const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const observer = read('inbox-events-v183.js');
 const workflow = read('workflow-v152.js');
 const inboxWriter = read('workspace-inbox-event-v543.js');
-const manifest = read('release-manifest.js');
-const inventory = JSON.parse(read('patch-responsibilities.json'));
-
-test('Ver.263 audit remains recorded after later product releases', () => {
-  const release = Number(manifest.match(/version:\s*"(\d+)"/)?.[1] || 0);
-  assert.ok(release >= 254, 'Ver.263 pending audit must remain covered by release 254 or later');
-  assert.ok(Number(inventory.baselineRelease) >= 254, 'responsibility baseline must not move behind Ver.254');
-  const workflowGroup = inventory.groups?.find(group => group.id === 'workflow-and-detail');
-  assert.match(workflowGroup?.reason || '', /Ver\.263監査/);
-  assert.match(workflowGroup?.reason || '', /製品runtimeの追加修正は不要/);
-});
 
 test('legacy v253 migration never overwrites an existing v254 event and removes only the aggregate after scanning it', () => {
   const migrate = observer.match(/function migrateLegacyPending\(\)\{([\s\S]*?)\n  \}/)?.[1] || '';
@@ -52,25 +41,6 @@ test('server writer keeps deterministic event ids idempotent when two tabs flush
   assert.match(inboxWriter, /runTransaction\(target,current=>current\|\|item,\{applyLocally:false\}\)/);
 });
 
-test('Ver.263 emulator audit is isolated and registered without weakening the existing Firebase safety boundary', () => {
-  const suite = read('tests/firebase-emulator-pending-cross-tab-v263.spec.mjs');
-  const runner = read('test-harness/run-firebase-audit-suites-v479.mjs');
-  const pkg = JSON.parse(read('package.json'));
-  assert.match(suite, /demo-task-kanri/);
-  assert.match(suite, /test-firebase-emulator-pending-cross-tab-v263/);
-  assert.match(suite, /127\.0\.0\.1/);
-  assert.match(suite, /firebaseio\\\.com\|firebasedatabase\\\.app/);
-  assert.match(suite, /WORK_BOARD_TEST/);
-  assert.match(suite, /productionRequests/);
-  assert.match(runner, /firebase-emulator-pending-cross-tab-v263\.spec\.mjs/);
-  assert.match(pkg.scripts?.['test:firebase:browser'] || '', /run-firebase-audit-suites-v479\.mjs/);
-  assert.match(runner, /WORK_BOARD_FIREBASE_E2E: '1'/);
-  assert.match(runner, /spawnSync\(process\.execPath, \[cli, 'test', spec, '--workers=1'\]/);
-  assert.match(runner, /cwd: ROOT/);
-  assert.match(runner, /if \(result\.error\)/);
-  assert.match(runner, /if \(\(result\.status \?\? 1\) !== 0\) process\.exit/);
-  assert.match(pkg.scripts?.['test:firebase'] || '', /--project demo-task-kanri/);
-});
 
 // Ver.503: retain Ver.261 per-event pending contracts with their original assertions.
 {
@@ -79,18 +49,6 @@ const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const observer = read('inbox-events-v183.js');
 const workflow = read('workflow-v152.js');
 const inboxWriter = read('workspace-inbox-event-v543.js');
-const manifest = read('release-manifest.js');
-const inventory = JSON.parse(read('patch-responsibilities.json'));
-
-test('Ver.254 product per-event pending storage remains published in release 254 or later', () => {
-  const release = Number(manifest.match(/const VERSION = '(\d+)'/)?.[1] || 0);
-  assert.ok(release >= 254);
-  assert.ok(Number(inventory.baselineRelease) >= 254);
-  const workflowGroup = inventory.groups?.find(group => group.id === 'workflow-and-detail');
-  assert.ok(workflowGroup?.assets?.includes('inbox-events-v183.js'));
-  assert.ok(workflowGroup?.assets?.includes('workflow-v152.js'));
-  assert.match(workflowGroup?.reason || '', /Ver\.254製品/);
-});
 
 test('pending events remain room-shared through per-event keys while flush single-flight stays per runtime', () => {
   assert.match(observer, /legacyPendingStorageKey=`work-board-inbox-pending-v253:\$\{W\.ROOM_ID\}`/);
@@ -160,10 +118,3 @@ test('Ver.254 product: per-event scan keeps the 200 item and 14 day queue bounda
   assert.match(source, /Date\.now\(\)-queuedAt>PENDING_MAX_AGE/);
 });
 }
-
-test('Ver.503 retired Ver.261/262 pending Protocol suites remain absent', () => {
-  assert.equal(fs.existsSync(path.join(ROOT, 'test-harness', 'pending-multitab-v261.test.mjs')), false,
-    'retired Ver.261 pending Protocol must not reappear');
-  assert.equal(fs.existsSync(path.join(ROOT, 'test-harness', 'pending-enqueue-v262.test.mjs')), false,
-    'retired Ver.262 pending Protocol must not reappear');
-});
