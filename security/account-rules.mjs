@@ -21,7 +21,10 @@ const companyFrom = origin => `(${isSub} ? (${origin}.child('company').isString(
 const company = companyFrom("root.child('roomsV2/' + $board + '/access/origin')");
 const running = `!root.child('companies/' + ${company} + '/paused').exists()`;
 // 停止中の企業では、誰も読み書きできない。企業を抜けた人は、部署と限定プロジェクトの登録が残っていても入れない。
-const isOpen = `${running} && (!${isSub} || root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists())`;
+// 外された端末（ログイン1回ごとの記録 logins に out が付いたもの）からは、読み書きできない。
+const loginHere = "'s' + auth.token.auth_time";
+const keptIn = `!root.child('roomsV2/' + ${company} + '/access/logins/' + auth.uid + '/' + ${loginHere} + '/out').exists()`;
+const isOpen = `${running} && ${keptIn} && (!${isSub} || root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists())`;
 const isListed = `${signedIn} && ${member('auth.uid')}.exists()`;
 const canRead = `${isListed} && ${isOpen}`;
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。
@@ -47,6 +50,7 @@ const unchanged = target => {
 const addsComment = key => `newData.parent().child('comments/' + ${key}).exists() && !data.parent().child('comments/' + ${key}).exists()`;
 // 新しい場所は、まだ何も無いところにだけ作れる。企業のルーム b- は全体の管理者だけが作り、自分は中に入らない。
 // 部署 d- と限定プロジェクト p- は、元の場所の管理者が作り、作った人が最初の管理者になる。
+const LOGIN_DAYS = 90, isLoginHere = `$uid === auth.uid && $login === ${loginHere}`;
 const boardIsNew = "!root.child('roomsV2/' + $board).exists()";
 const creates = access => `${signedIn} && ${isSub} && ${boardIsNew} && ${access}.child('origin/by').val() === auth.uid`;
 const originOf = "newData.child('from').val()";
@@ -400,6 +404,20 @@ export const accountRules = {
             ...noOther
           }
         },
+        // だれが、いつ、どの端末でログインしているか。s とログインした時刻（秒）を番号にする。本人と企業の管理者だけが読む。
+        // 書けるのは、いまの端末の分だけ。ほかの端末には out（外した時刻）だけを付けられ、取り消せない。
+        logins: { $uid: {
+          '.read': `(${isSelf}) || (${isAdmin})`,
+          $login: {
+            '.write': `!${isSub} && ((${isOwner}) || (${isAdmin})) && (newData.exists() ? newData.child('out').val() === data.child('out').val() || !data.hasChild('out') : !data.hasChild('out') && data.child('seen').val() < now - ${LOGIN_DAYS * 24 * HOUR})`,
+            '.validate': "$login.matches(/^s[0-9]{10}$/) && newData.hasChildren(['seen', 'device'])",
+            seen: { '.validate': `${kept} || (${isLoginHere} && newData.val() === now)` },
+            device: { '.validate': `${kept} || (${isLoginHere} && newData.isString() && newData.val().length >= 1 && newData.val().length <= 40)` },
+            left: { '.validate': `${kept} || (${isLoginHere} && newData.val() === now)` },
+            out: { '.validate': `${kept} || newData.val() === now` },
+            ...noOther
+          }
+        } },
         requests: {
           '.read': isAdmin,
           $uid: {

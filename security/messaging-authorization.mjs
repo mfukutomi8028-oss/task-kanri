@@ -7,7 +7,7 @@ export async function readApprovedMessagingActor({token,roomId,verifyToken,readB
   try{identity=await verifyToken(token);}catch(_){return null;}
   const uid=identity?.uid;
   if(!validUid(uid))return null;
-  const binding=await readBinding({roomId,uid});
+  const binding=await readBinding({roomId,uid,login:identity.auth_time});
   if(!binding||typeof binding!=='object'||Array.isArray(binding)||binding.uid!==uid||binding.roomId!==roomId
     ||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
   return {uid,personId:binding.personId};
@@ -16,8 +16,8 @@ export async function readApprovedMessagingActor({token,roomId,verifyToken,readB
 /** 本人の対応。企業のメンバーでなくなった人と、利用を停止した企業には、対応が残っていても無いものとして返す。 */
 export function createCompanyBindingReader(database){
   const read=async path=>(await database.ref(path).get()).val();
-  return async({roomId,uid})=>{
-    const [binding,member,allowed]=await Promise.all([read(`messagingAccessV1/${roomId}/${uid}`),read(`roomsV2/${roomId}/access/members/${uid}`),mayUseCompany(read,roomId,uid)]);
+  return async({roomId,uid,login})=>{
+    const [binding,member,allowed]=await Promise.all([read(`messagingAccessV1/${roomId}/${uid}`),read(`roomsV2/${roomId}/access/members/${uid}`),mayUseCompany(read,roomId,uid,login)]);
     return isBoardMember(member)&&allowed?binding:null;
   };
 }

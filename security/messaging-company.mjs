@@ -50,7 +50,7 @@ export function createMessagingCompanySync({verifyToken,read,update,transact,rec
     let identity;try{identity=await verifyToken(token);}catch(_){return null;}
     const uid=identity?.uid;
     if(!validUid(uid)||identity.firebase?.sign_in_provider!=='password')return null;
-    const [member,allowed,binding]=await Promise.all([read(`${membersOf(roomId)}/${uid}`),mayUseCompany(read,roomId,uid),read(`messagingAccessV1/${roomId}/${uid}`)]);
+    const [member,allowed,binding]=await Promise.all([read(`${membersOf(roomId)}/${uid}`),mayUseCompany(read,roomId,uid,identity.auth_time),read(`messagingAccessV1/${roomId}/${uid}`)]);
     return isBoardMember(member)&&allowed?{uid,personId:isPersonId(binding?.personId)?binding.personId:personOf(uid)}:null;
   }
   async function sync({roomId}){
