@@ -1171,11 +1171,11 @@ function render(){
  nav();renderSideProjects();
  originInboxUpdateBadge();
  if($('#originInboxDialog')?.open)renderOriginInbox();
- const m={today:()=>originDepartments.banner()+originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render,departments:originDepartments.render,bulletin:originBulletin.render,checks:originChecks.render,apply:originApply.render};
+ const m={today:()=>originDepartments.banner()+originStart.banner()+renderToday(),tasks:renderTasks,todos:renderTodos,calendar:renderCalendar,notes:renderNotes,tools:renderOriginTools,search:renderOriginFullSearch,project:originProjects.render,intake:originIntake.render,start:originStart.render,departments:originDepartments.render,people:originStaff.render,bulletin:originBulletin.render,checks:originChecks.render,apply:originApply.render};
  $('#workspace').innerHTML=m[view]();
  originGuide.mark();
  for(const kind of ['intake','bulletin','apply'])window.WorkBoardReminderCenter?.hold(kind,view===kind);
- if(['project','start','bulletin','checks','apply'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
+ if(['project','start','departments','people','bulletin','checks','apply'].includes(view)||view==='tasks'&&originConditions.isOpen())attachOriginDateControls($('#workspace'));
  if(view==='project'||originTaskGanttOpen())originProjects.afterRender();
  if(view==='tools')originWorkTools.afterRender();
  if(view==='calendar')originCalendar.afterRender();
@@ -2516,7 +2516,7 @@ async function dispatchFromTool(command){
  finally{busy=false;syncSnapshot()}
 }
 // 左メニューの6つとは別の画面。同じ画面を選び直したときは、内容だけを描き直す。
-const SIDE_VIEWS=['project','intake','start','departments','bulletin','checks','apply'];
+const SIDE_VIEWS=['project','intake','start','departments','people','bulletin','checks','apply'];
 function openSideView(route){
  closeSideNav();
  if(view===route){if(panelOpen&&!closePanel(false,false))return;window.scrollTo({top:0,behavior:'instant'});render();return}
@@ -2636,8 +2636,12 @@ const originHistory=window.WorkBoardOriginHistory.create({
   return true;
  }
 });
+const originStaff=window.WorkBoardOriginPeople.create({
+ mount,esc,notify,dateControl:originDateControl,openView:openSideView,sideChanged:()=>renderSideProjects(),
+ refresh:()=>{if(view==='people')render()},isActive:()=>view==='people'
+});
 const originDepartments=window.WorkBoardOriginDepartments.create({
- mount,esc,icon,notify,openView:openSideView,sideChanged:()=>renderSideProjects(),
+ mount,esc,icon,notify,dateControl:originDateControl,peopleLink:originStaff.sideLink,openView:openSideView,sideChanged:()=>renderSideProjects(),
  refresh:()=>{if(view==='departments'||view==='today')render()},isActive:()=>view==='departments'||view==='today'
 });
 const originIntake=window.WorkBoardOriginIntake.create({
@@ -2661,7 +2665,7 @@ const originStart=window.WorkBoardOriginStartGuide.create({
  openView:openSideView,refresh:()=>{if(view==='start'){render();renderSideProjects()}},isActive:()=>view==='start',
  holidayName:date=>bridge.holidayName?.(date)||'',needsOf:id=>window.WorkBoardWorkflowV152?.depIds(id)||[]
 });
-mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginBulletin.css+window.WorkBoardOriginChecks.css+window.WorkBoardOriginApply.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+`
+mount.querySelector('style').appendChild(document.createTextNode(window.WorkBoardRichText.css+window.WorkBoardOriginRoleView.css+window.WorkBoardOriginProjectPrivacy.css+window.WorkBoardOriginDepartments.css+window.WorkBoardOriginPeople.css+window.WorkBoardOriginBulletin.css+window.WorkBoardOriginChecks.css+window.WorkBoardOriginApply.css+window.WorkBoardOriginPeopleGroups.css+window.WorkBoardOriginAuditLog.css+window.WorkBoardOriginTrash.css+window.WorkBoardOriginUndo.css+window.WorkBoardOriginConnection.css+window.WorkBoardOriginTextSize.css+window.WorkBoardOriginBackup.css+window.WorkBoardOriginGuide.css+window.WorkBoardOriginCalendarExport.css+window.WorkBoardOriginPeoplePicker.css+window.WorkBoardOriginDrafts.css+window.WorkBoardOriginComments.css+window.WorkBoardOriginBulkEdit.css+window.WorkBoardOriginTaskConditions.css+window.WorkBoardOriginSavedFilters.css+window.WorkBoardOriginNoticeSettings.css+window.WorkBoardOriginAppInstall.css+window.WorkBoardOriginTaskColumns.css+window.WorkBoardOriginDatePicks.css+window.WorkBoardOriginQuickEdit.css+window.WorkBoardOriginQuickEntry.css+window.WorkBoardOriginListEntry.css+window.WorkBoardOriginCommentPhrases.css+window.WorkBoardOriginCalendar.css+`
 small{font-size:max(11px,.85em)}
 .section-head h2{white-space:nowrap}
 .searchbox input{min-height:28px}
@@ -4671,6 +4675,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
  if(a.startsWith('dept-'))return void originDepartments.action(el);
+ if(a.startsWith('staff-'))return void originStaff.action(el);
  if(a.startsWith('bulletin-'))return void originBulletin.action(el);
  if(a.startsWith('checks-'))return void originChecks.action(el);
  if(a.startsWith('apply-'))return void originApply.action(el);

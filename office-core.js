@@ -87,7 +87,8 @@
   // 出した人自身の順番は飛ばす。許可の設定の nextStep と同じ決まり。
   const waits = (steps, uid) => STEPS.filter(n => clean(steps)[n]?.uid && steps[n].uid !== uid);
   const nextStatus = (steps, uid, from = 0) => { const n = waits(steps, uid).find(step => step > from); return n ? `step${n}` : 'done'; };
-  const isTurn = (item, uid) => Boolean(stepNow(item)) && item.steps?.[stepNow(item)]?.uid === uid;
+  // standing は、いま代理をしている人の番号。自分が出した申請は、代理でも確認できない。
+  const isTurn = (item, uid, standing = []) => { const owner = item.steps?.[stepNow(item)]?.uid; return Boolean(stepNow(item)) && (owner === uid || (item.uid !== uid && standing.includes(owner))); };
   const afterDecision = (item, result) => result === 'ok' ? nextStatus(item.steps, item.uid, stepNow(item)) : result === 'return' ? 'returned' : 'rejected';
   const decisions = item => Object.entries(clean(item?.decisions)).map(([key, value]) => ({ ...value, round: Number(key.split('-')[0]), step: Number(key.split('-')[1]) })).sort((a, b) => a.at - b.at);
   // いまの回での、確認する人それぞれの状態。

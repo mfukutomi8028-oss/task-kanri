@@ -14,6 +14,7 @@
 .people-list label:has(input:checked){border-color:var(--accent);background:var(--accent-bg);color:var(--accent-dark)}
 .people-list label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 .people-list input{width:17px;height:17px;min-height:0;margin:0;accent-color:var(--accent)}
+.people-away-mark{color:var(--red);font-size:11px;font-weight:600}
 .people-groups{display:flex;flex-wrap:wrap;gap:7px;margin-top:7px}
 .people-groups button{min-height:44px;padding:6px 13px;border:1px dashed var(--accent);border-radius:9px;background:none;color:var(--accent-dark);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .people-groups button:hover{background:var(--accent-bg)}
@@ -36,9 +37,10 @@
       if (!users.length) return '';
       return `<fieldset class="people-picker"><legend>お知らせする人 <small>任意。担当者とコメントの返信先には、選ばなくても届きます</small></legend>
 ${groups().length ? `<div class="people-groups" role="group" aria-label="グループでまとめて選ぶ">${groups().map(group => `<button type="button" data-action="people-group" data-id="${esc(group.id)}" title="${esc(group.members.join('、'))}">${esc(group.name)}（${group.members.length}人）</button>`).join('')}</div>` : ''}
-<div class="people-list">${users.map(name => `<label><input type="checkbox" name="notify" value="${esc(name)}">${esc(name)}</label>`).join('')}</div>
+<div class="people-list">${users.map(name => `<label><input type="checkbox" name="notify" value="${esc(name)}">${esc(name)}${awayMark(name)}</label>`).join('')}</div>
 ${previous.length ? `<button type="button" class="people-last" data-action="people-last">前回と同じ人を選ぶ（${esc(previous.join('、'))}）</button>` : ''}</fieldset>`;
     }
+    const awayMark = name => { const away = root.WorkBoardPeople?.absenceOf(name); return away ? `<small class="people-away-mark">不在 ${root.WorkBoardPeopleCore.periodText(away)}</small>` : ''; };
     const read = form => [...form.querySelectorAll('[name="notify"]:checked')].map(box => box.value);
     function write(form, names) { for (const box of form.querySelectorAll('[name="notify"]')) box.checked = (names || []).includes(box.value); }
     const changed = form => form.querySelector('[name="notify"]')?.dispatchEvent(new Event('change', { bubbles: true }));

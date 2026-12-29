@@ -8,7 +8,8 @@ export const board=v=>key(v,60)&&v===v.trim();
 export const exact=(v,fields)=>record(v)&&Object.keys(v).length===fields.length&&fields.every(field=>Object.hasOwn(v,field));
 export const token=v=>typeof v==='string'&&v.length>0&&v.length<=16384;
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-export const isBoardMember=member=>record(member)&&['admin','editor','contributor','viewer'].includes(member.role);
+// 部署での権限に終わり（until）を付けた人は、過ぎると使えない。
+export const isBoardMember=member=>record(member)&&['admin','editor','contributor','viewer'].includes(member.role)&&!(member.until<=Date.now());
 
 // 停止中の企業は、だれも使えない。部署と限定プロジェクトは、それを持つ企業を抜けた人も使えない。
 // ログインした時刻と、2段階認証を使ったか。外された端末（logins の out）と、企業が求める2段階認証を使っていないログインは断る。

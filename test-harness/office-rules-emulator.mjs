@@ -154,6 +154,70 @@ try {
   await allow('受け付けをやめる', () => chief.set(`${R}/desks/${D}`, null));
   await deny('やめたあとの依頼', () => ask(staff, token('c')));
 
+  // ---- 名簿・不在・代理 ----
+  const card = { title: '主任', phone: '210', work: 'パソコン', at: stamp }, off = (owner, change = {}) => ({ name: owner.name, from: Date.now() - 1000, to: Date.now() + DAY, ...change });
+  await allow('自分の名簿', () => staff.set(`${R}/people/${staff.uid}`, card));
+  await allow('企業の管理者がほかの人の名簿を直す', () => boss.set(`${R}/people/${chief.uid}`, card));
+  await deny('ほかの人の名簿を直す', () => chief.set(`${R}/people/${staff.uid}`, card));
+  await deny('いない人の名簿', () => boss.set(`${R}/people/${other.uid}`, card));
+  await deny('企業の外の人が名簿を読む', () => other.get(`${R}/people`));
+  await allow('管理者のメモ', () => boss.set(`${R}/peopleNotes/${staff.uid}`, { text: '4月に異動', by: '社長', at: stamp }));
+  await deny('本人が管理者のメモを読む', () => staff.get(`${R}/peopleNotes/${staff.uid}`));
+  await allow('部署の人が企業の不在を読む', () => clerk.get(`${R}/absences`));
+  await deny('ほかの人の不在を入れる', () => staff.set(`${R}/absences/${chief.uid}`, off(chief)));
+  await deny('自分を代理にする', () => chief.set(`${R}/absences/${chief.uid}`, off(chief, { deputy: chief.uid, deputyName: '課長' })));
+  await deny('企業の外の人を代理にする', () => chief.set(`${R}/absences/${chief.uid}`, off(chief, { deputy: other.uid, deputyName: '他社' })));
+  await deny('終わりが過ぎた不在', () => chief.set(`${R}/absences/${chief.uid}`, off(chief, { to: Date.now() - 500 })));
+  await deny('長すぎる不在', () => chief.set(`${R}/absences/${chief.uid}`, off(chief, { to: Date.now() + 400 * DAY })));
+  const P1 = id('paper'), P2 = id('paper');
+  await allow('代理を確かめる申請', () => send(staff, P1));
+  await allow('代理の人が出す申請', () => send(clerk, P2));
+  const proxy = (user, key, change = {}) => decide(user, key, 1, 1, 'ok', 'step2', { for: '課長', ...change });
+  await deny('代理でない人が申請を読む', () => clerk.get(`${items}/${P1}`));
+  await allow('まだ始まっていない不在', () => chief.set(`${R}/absences/${chief.uid}`, off(chief, { from: Date.now() + DAY / 2, deputy: clerk.uid, deputyName: '課員' })));
+  await deny('始まる前の代理の承認', () => proxy(clerk, P1));
+  await allow('代理を決めた不在', () => chief.set(`${R}/absences/${chief.uid}`, off(chief, { deputy: clerk.uid, deputyName: '課員' })));
+  await allow('代理の人が一覧を読む', () => clerk.get(`${R}/approvals/index/${chief.uid}`));
+  await allow('代理の人が申請を読む', () => clerk.get(`${items}/${P1}`));
+  await deny('本来の人の名前が無い代理の承認', () => proxy(clerk, P1, { for: null }));
+  await deny('違う人の代理と偽る承認', () => proxy(clerk, P1, { for: '部長' }));
+  await deny('自分が出した申請を代理で承認', () => proxy(clerk, P2));
+  await allow('代理の承認', () => proxy(clerk, P1));
+  await deny('本人の承認に代理の名前を付ける', () => proxy(chief, P2));
+  await allow('不在の間も本人は承認できる', () => decide(chief, P2, 1, 1, 'ok', 'step2'));
+  await allow('企業の管理者が不在を取り消す', () => boss.set(`${R}/absences/${chief.uid}`, null));
+  await deny('取り消したあとの一覧の読取', () => clerk.get(`${R}/approvals/index/${chief.uid}`));
+
+  // ---- 期間を決めた権限・部署の階層・異動の予約 ----
+  const seat = `${E}/access/members/${clerk.uid}`, until = value => boss.update({ [seat]: { role: 'contributor', name: '課員', until: value } });
+  await allow('終わりのある権限', () => until(Date.now() + DAY));
+  await allow('期間の中の読取', () => clerk.get(`${E}/shared`));
+  await deny('本人が期間を延ばす', () => clerk.set(`${seat}/until`, Date.now() + 9 * DAY));
+  await allow('期間を過ぎた値', () => until(Date.now() - 1000));
+  for (const child of ['shared', 'access/members', 'bulletins']) await deny(`期間を過ぎた人の ${child} の読取`, () => clerk.get(`${E}/${child}`));
+  await deny('期間を過ぎた人の書込', () => clerk.set(box('q'), mark(clerk)));
+  await allow('期間を過ぎても全社は読める', () => clerk.get(`${R}/shared`));
+  await deny('管理者に終わりを付ける', () => boss.set(`${E}/access/members/${chief.uid}/until`, Date.now() + DAY));
+  await deny('全社の人に終わりを付ける', () => boss.set(`${R}/access/members/${staff.uid}/until`, Date.now() + DAY));
+  const U = `d-${Date.now().toString(36)}${'u'.repeat(24)}`.slice(0, 26), directory = `${R}/access/departments`;
+  await put(`${directory}/${D}`, { name: 'システム課', slot: 1, createdAt: 1 }); await put(`${directory}/${U}`, { name: '事務部', slot: 2, createdAt: 1 }); await put(`${R}/access/departmentSlots`, { s1: D, s2: U });
+  await allow('部署の上を決める', () => boss.set(`${directory}/${D}/parent`, U));
+  await deny('自分を自分の上にする', () => boss.set(`${directory}/${D}/parent`, D));
+  await deny('無い部署を上にする', () => boss.set(`${directory}/${D}/parent`, 'd-none'));
+  await deny('一般の人が上を変える', () => chief.set(`${directory}/${D}/parent`, null));
+  await allow('入っている人が上を知る', () => chief.get(`${directory}/${D}/parent`));
+  await deny('入っていない人が上を知る', () => staff.get(`${directory}/${D}/parent`));
+  await deny('入っている人が部署の一覧を読む', () => chief.get(directory));
+  const moves = `${R}/access/moves`, V = id('move'), move = (change = {}) => ({ uid: staff.uid, name: '社員', date: '2027-04-01', roles: { [D]: 'editor' }, by: '社長', byUid: boss.uid, at: stamp, ...change });
+  await allow('異動の予約', () => boss.set(`${moves}/${V}`, move()));
+  await deny('一般の人の予約', () => chief.set(`${moves}/${id('move')}`, move({ by: '課長', byUid: chief.uid })));
+  await deny('管理者の異動', () => boss.set(`${moves}/${id('move')}`, move({ uid: boss.uid, name: '社長' })));
+  await deny('無い部署への異動', () => boss.set(`${moves}/${id('move')}`, move({ roles: { 'd-none': 'editor' } })));
+  await deny('決まりにない権限', () => boss.set(`${moves}/${id('move')}`, move({ roles: { [D]: 'owner' } })));
+  await deny('本人が予約を読む', () => staff.get(moves));
+  await deny('予約を書き換える', () => boss.set(`${moves}/${V}/date`, '2027-05-01'));
+  await allow('予約の取り消し', () => boss.set(`${moves}/${V}`, null));
+
   // ---- お試し期間が終わった企業 ----
   await put(`companies/${C}/trialEnd`, Date.now() - 1000);
   await deny('期間が終わったあとの掲示', () => chief.set(`${R}/bulletins/items/${id('news')}`, news(chief)));

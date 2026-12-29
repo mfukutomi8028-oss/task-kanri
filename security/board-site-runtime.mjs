@@ -83,6 +83,7 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     findPerson:async email=>{try{return (await auth.getUserByEmail(email)).uid;}catch(error){if(error?.code==='auth/user-not-found')return '';throw error;}},
     clearSecondFactor:uid=>auth.updateUser(uid,{multiFactor:{enrolledFactors:null}}),
     recordRelease:(by,uid)=>database.ref().update({[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid:by,action:'site.release',target:uid.slice(0,60)}}),
+    changePeople:(company,changes,logs)=>{const audit=`roomsV2/${company}/audit`;return database.ref().update({...changes,...Object.fromEntries(logs.map(log=>[`${audit}/${database.ref(audit).push().key}`,log]))});},
     finish:(company,uid,detail)=>database.ref().update({[`companies/${company}`]:null,[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid,action:'company.remove',target:company,detail}})
   });
 }

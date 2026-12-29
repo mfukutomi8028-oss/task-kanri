@@ -94,6 +94,7 @@ const cases = [
   { spec: 'tests/firebase-emulator-closing-v811.spec.mjs' },
   { spec: 'tests/firebase-emulator-logins-v812.spec.mjs' },
   { spec: 'tests/firebase-emulator-second-factor-v812.spec.mjs' },
+  { spec: 'tests/firebase-emulator-people-v808.spec.mjs' },
 ];
 
 for (const testCase of cases) {

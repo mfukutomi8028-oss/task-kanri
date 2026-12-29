@@ -135,3 +135,22 @@ test('設定がないときは動かない',async()=>{
     assert.deepEqual([response.status,await response.json()],[503,{status:'unavailable'}]);
   }
 });
+
+test('予約した異動を前の日の夜に入れ替え、期間が終わった権限を外す。企業の管理者と、まだ先の予約は変えない',async()=>{
+  const f=fixture(),room=f.data.roomsV2[A],now=f.state.now;
+  room.access.departments={[D]:{name:'総務課',slot:1},'d-new':{name:'経理課',slot:2},'d-old':{name:'旧部署',archivedAt:1}};
+  room.access.members.uidLate={role:'viewer',name:'監査'};
+  for(const id of ['d-new','d-old'])f.data.roomsV2[id]={access:{origin:{from:A,company:A},members:{uidBoss:member('admin','社長')}},shared:{meta:{users:['社長']}}};
+  Object.assign(f.data.roomsV2[D].access.members,{uidStaff:member('editor','社員'),uidLate:{role:'viewer',name:'監査',until:now-1},uidOpen:{role:'viewer',name:'他',until:now+DAY}});
+  Object.assign(f.data.roomsV2[P].access.members,{uidStaff:member('editor','社員')});
+  const move=change=>({uid:'uidStaff',name:'社員',date:'2027-04-01',roles:{[D]:'none','d-new':'editor','d-old':'editor'},by:'社長',byUid:'uidBoss',at:1,...change});
+  room.access.moves={m1:move(),m2:move({date:'2027-04-02',roles:{[D]:'viewer'}}),m3:move({uid:'uidBoss',name:'社長',roles:{[D]:'none'}}),m4:move({uid:'uidGone',name:'退職'})};
+  await f.tick();
+  assert.deepEqual(Object.keys(f.data.roomsV2[D].access.members),['uidBoss','uidOpen']);
+  assert.deepEqual(f.data.roomsV2[P].access.members,{uidBoss:member('admin','社長')},'部署の中の限定プロジェクトからも外れる');
+  assert.deepEqual([f.data.roomsV2['d-new'].access.members.uidStaff,f.data.roomsV2['d-new'].shared.meta.users],[member('editor','社員'),['社長','社員']]);
+  assert.equal(f.data.roomsV2['d-old'].access.members.uidStaff,undefined);
+  assert.deepEqual([Object.keys(room.access.moves),f.data.userBoards.uidStaff],[['m2'],{[A]:true,[OTHER]:true,'d-new':true}]);
+  assert.deepEqual(Object.values(room.audit).map(item=>[item.action,item.name,item.target,item.detail]),[['member.expire','監査','監査','総務課'],['member.move','社長','社員','総務課：なし'],['member.move','社長','社員','経理課：編集者']]);
+  assert.equal(f.tables.workboard_site_usage_v1.length,1);
+});
