@@ -57,6 +57,22 @@ td.number { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .link { display: flex; gap: 8px; }
 .link input { font-size: 14px; }
 .link button { flex: none; }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 12px; }
+.steps li { position: relative; padding-left: 38px; color: var(--soft); counter-increment: step; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; font-size: 13px; line-height: 24px; text-align: center; }
+.steps li strong { display: block; font-size: 14px; }
+.steps li p { font-size: 13px; }
+.steps .is-now { color: var(--ink); }
+.steps .is-now::before { border-color: var(--accent); background: var(--accent); color: var(--on); }
+.steps .is-done::before { content: "✓"; border-color: var(--ok); color: var(--ok); }
+.meter { display: grid; gap: 5px; }
+.meter-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; font-variant-numeric: tabular-nums; }
+.meter-bar { height: 8px; border-radius: 8px; background: var(--accent-bg); overflow: hidden; }
+.meter-bar i { display: block; height: 100%; border-radius: 8px; background: var(--accent); }
+.meter-bar.warn i { background: var(--warn); }
+.meter-bar.stop i { background: var(--red); }
+.scroll { overflow-x: auto; }
+.scroll th, .scroll td { white-space: nowrap; }
 .status { position: fixed; left: 50%; bottom: 24px; z-index: 5; max-width: calc(100vw - 28px); transform: translateX(-50%); padding: 11px 18px; border-radius: 10px; background: #223244; color: #fff; }
 .status:empty { display: none; }
 @media (max-width: 700px) {

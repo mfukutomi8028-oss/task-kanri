@@ -203,6 +203,29 @@ try {
   await allow('正式な契約にする', () => site.set(`companies/${C}/trialEnd`, null));
   await allow('正式な契約の後の書込', () => boss.set(`${R}/shared/meta/roomName`, '合成株式会社'));
 
+  // 解約の手続き。始める・やめる・予約するのは全体の管理者、控えを受け取った記録は企業の管理者だけ。
+  const leaving = `companies/${C}/closing`, begin = change => ({ at: stamp, lastDay: '2027-01-31', ...change });
+  await deny('企業の管理者による解約の開始', () => boss.set(leaving, begin()));
+  await deny('手続きの前の、控えを受け取った記録', () => boss.set(`${leaving}/copiedAt`, stamp));
+  await deny('最終日のない手続き', () => site.set(leaving, { at: stamp }));
+  await allow('解約の開始', () => site.set(leaving, begin()));
+  await allow('企業の管理者による確認', () => boss.get(leaving));
+  await deny('一般の人による確認', () => clerk.get(leaving));
+  await deny('一般の人による、控えを受け取った記録', () => clerk.set(`${leaving}/copiedAt`, stamp));
+  await deny('うその日時の記録', () => boss.set(`${leaving}/copiedAt`, 1));
+  await allow('控えを受け取った記録', () => boss.set(`${leaving}/copiedAt`, stamp));
+  await deny('企業の管理者による最終日の変更', () => boss.set(`${leaving}/lastDay`, '2028-01-31'));
+  await deny('停止していない企業の削除の予約', () => site.set(`${leaving}/armedAt`, stamp));
+  await put(`companies/${C}/paused`, { at: Date.now() - 29 * DAY });
+  await deny('停止から29日での削除の予約', () => site.set(`${leaving}/armedAt`, stamp));
+  await put(`companies/${C}/paused`, { at: Date.now() - 31 * DAY });
+  await deny('企業の管理者による削除の予約', () => boss.set(`${leaving}/armedAt`, stamp));
+  await deny('日時をさかのぼった予約', () => site.set(`${leaving}/armedAt`, Date.now() - 2 * DAY));
+  await allow('停止から31日での削除の予約', () => site.set(`${leaving}/armedAt`, stamp));
+  await deny('画面からの企業の削除', () => site.set(`companies/${C}`, null));
+  await deny('画面からの中身の削除', () => site.set(R, null));
+  await allow('手続きの中止と再開', () => site.update({ [leaving]: null, [`companies/${C}/paused`]: null }));
+
   await deny('企業の管理者による停止', () => boss.set(`companies/${C}/paused`, { at: stamp }));
   await allow('停止', () => site.set(`companies/${C}/paused`, { at: stamp, reason: '契約の終了' }));
   for (const [label, user, child] of [['管理者の全社', boss, `${R}/shared`], ['管理者の部署', boss, `${dept(D)}/shared`], ['人の一覧', clerk, `${A}/members`], ['自分の付箋', clerk, `${R}/personal/${clerk.uid}`], ['文書', rookie, `${dept(D)}/documents`]]) await deny(`停止中の読取：${label}`, () => user.get(child));

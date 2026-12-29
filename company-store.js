@@ -38,9 +38,9 @@
       const home = session.companyId, [boards, role] = await Promise.all([read(`userBoards/${session.uid}`), read(access(home, `members/${session.uid}/role`))]);
       company = { ...company, role: String(role || '') };
       const own = child => isCompanyAdmin() ? tried(read(`companies/${home}/${child}`)) : null;
-      const [plan, request, answer, trialEnd, directory, here, reviewed] = await Promise.all([own('plan'), own('request'), own('answer'), tried(read(`companies/${home}/trialEnd`)), isCompanyAdmin() ? tried(read(access(home, 'departments'))) : null, summary(home), own('review')]);
+      const [plan, request, answer, trialEnd, directory, here, reviewed, closing] = await Promise.all([own('plan'), own('request'), own('answer'), tried(read(`companies/${home}/trialEnd`)), isCompanyAdmin() ? tried(read(access(home, 'departments'))) : null, summary(home), own('review'), own('closing')]);
       const started = Object.values(clean(directory)).map(item => Number(item.createdAt)).filter(Boolean);
-      company = { ...company, name: here.name, due: here.due, tasks: here.tasks, registered: Boolean(plan), plan, request, answer, trialEnd, reviewed, review: work.review(reviewed, started.length ? Math.min(...started) : 0) };
+      company = { ...company, name: here.name, due: here.due, tasks: here.tasks, registered: Boolean(plan), plan, request, answer, trialEnd, closing, reviewed, review: work.review(reviewed, started.length ? Math.min(...started) : 0) };
       const found = await Promise.all(Object.keys(clean(boards)).filter(id => core.kindOf(id) === 'department').map(async id => {
         try {
           const origin = await read(access(id, 'origin'));
@@ -116,6 +116,11 @@
       await load();
       return { ok: true };
     } catch (error) { return failure(error); }
+  }
+
+  // 解約の手続き中に、企業の管理者が控えを受け取ったことを残す。
+  async function copied() {
+    try { await write({ [`companies/${session.companyId}/closing/copiedAt`]: session.sdk.database.serverTimestamp() }); await load(); return { ok: true }; } catch (error) { return failure(error); }
   }
 
   // ---- 引き継ぎ ----
@@ -269,7 +274,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, openWork, handOver, overview, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
+    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, openWork, handOver, overview, follow, open, discard, withAdmins, create, board, setRole, rename, archive,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

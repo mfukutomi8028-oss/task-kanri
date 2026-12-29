@@ -270,7 +270,7 @@ export const accountRules = {
   },
   // 使う人から全体の管理者への問い合わせ。送った本人と全体の管理者だけが読める。企業のほかの人には見えない。
   siteInquiries: {
-    '.read': `${isSiteAdmin} || (${signedIn} && query.orderByChild === 'uid' && query.equalTo === auth.uid)`, '.indexOn': ['uid', 'at'],
+    '.read': `${isSiteAdmin} || (${signedIn} && query.orderByChild === 'uid' && query.equalTo === auth.uid)`, '.indexOn': ['uid', 'at', 'company'],
     $id: {
       '.write': `(${signedIn} && !data.exists() && newData.exists() && root.child('roomsV2/' + newData.child('company').val() + '/access/members/' + auth.uid).exists()) || (${isSiteAdmin} && data.exists())`,
       '.validate': "$id.matches(/^[A-Za-z0-9_-]{10,40}$/) && newData.hasChildren(['company', 'uid', 'name', 'kind', 'text', 'screen', 'version', 'at'])",
@@ -318,6 +318,16 @@ export const accountRules = {
       review: {
         '.read': `${signedIn} && ${adminOf('$board')}`, '.write': `${isAdmin} && !${isSub} && newData.exists()`, '.validate': "newData.hasChildren(['at', 'by'])",
         at: { '.validate': 'newData.val() === now' }, by: { '.validate': memberName }, ...noOther
+      },
+      // 解約の手続き。利用の最終日を過ぎると読むだけになり（trialEnd）、控えを受け取ってもらってから停止する。
+      // armedAt は削除の予約。停止から30日たつまで付けられない。実際に消すのはサーバー（board-site.mjs）だけ。
+      closing: {
+        '.read': `${signedIn} && ${adminOf('$board')}`, '.write': isSiteAdmin, '.validate': "newData.hasChildren(['at', 'lastDay'])",
+        at: { '.validate': `newData.val() === (data.exists() ? data.val() : now)` }, lastDay: dateText,
+        trialEnd: { '.validate': `newData.isNumber() && ${fixed}` },
+        copiedAt: { '.write': `${isAdmin} && !${isSub} && data.parent().exists() && newData.exists()`, '.validate': `newData.val() === now || ${kept}` },
+        armedAt: { '.validate': `${kept} || (newData.val() === now && root.child('companies/' + $board + '/paused/at').val() < now - ${30 * 24 * HOUR})` },
+        ...noOther
       },
       invite: { '.write': isSiteAdmin, '.validate': "newData.hasChildren(['token', 'name'])", token: { '.validate': `newData.isString() && newData.val().matches(${inviteToken})` }, name: { '.validate': name }, ...noOther },
       createdAt: { '.write': `${isSiteAdmin} && !data.exists()`, '.validate': 'newData.val() === now' },

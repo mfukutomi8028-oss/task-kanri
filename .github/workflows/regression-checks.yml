@@ -315,7 +315,7 @@ jobs:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-2.9.6-${{ hashFiles('security/supabase/*/index.ts') }}
       - name: Type-check the Edge entry
-        run: deno check --no-lock --node-modules-dir=none security/supabase/workboard-messaging/index.ts security/supabase/workboard-files/index.ts security/supabase/workboard-push/index.ts
+        run: deno check --no-lock --node-modules-dir=none security/supabase/workboard-messaging/index.ts security/supabase/workboard-files/index.ts security/supabase/workboard-push/index.ts security/supabase/workboard-site/index.ts
       - name: Boot the Edge entry and confirm it fails closed
         run: node test-harness/edge-boot-smoke.mjs deno
       - name: Install Chromium and WebKit

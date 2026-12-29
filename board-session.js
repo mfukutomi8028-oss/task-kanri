@@ -561,8 +561,31 @@
     else await enter();
   }
 
+  // ボードの機能を受け持つサーバー（添付・お知らせ・管理者ボード）を呼ぶ。設定は config.js の WORK_BOARD_○○。
+  // 自動テストでは、本番のサーバーへ決してつながない。
+  function service(setting, name) {
+    function endpoint() {
+      const value = root[setting];
+      if (value?.enabled !== true || typeof value.endpoint !== 'string') return null;
+      const allowed = root.WORK_BOARD_TEST?.emulator === true ? `https://${name}.example.test/` : /^https:\/\/[a-z0-9]{20}\.supabase\.co\/functions\/v1\//.exec(value.endpoint)?.[0] + `workboard-${name}`;
+      return value.endpoint === allowed ? value.endpoint + (/^[a-z]{2}-[a-z]+-\d$/.test(value.region || '') ? `?forceFunctionRegion=${value.region}` : '') : null;
+    }
+    // take は、JSON以外の答え（ファイルの中身）を受け取るときに使う。
+    async function call(headers, body, time, take = async () => null) {
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), time);
+      try {
+        const token = await current?.auth?.currentUser?.getIdToken();
+        if (!token) return { status: 'forbidden' };
+        const response = await root.fetch(endpoint(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...headers }, body, mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal });
+        const value = await take(response) || await response.json();
+        return typeof value?.status === 'string' ? value : { status: 'unavailable' };
+      } catch (error) { console.warn(`サーバー（${name}）に届きませんでした`, error); return { status: 'unavailable' }; } finally { clearTimeout(timer); }
+    }
+    return Object.freeze({ endpoint, call, ask: (action, payload, time) => call({ 'Content-Type': 'application/json' }, JSON.stringify({ action, payload }), time) });
+  }
+
   root.WorkBoardSession = Object.freeze({
-    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, IDLE_KEY, ACTIVE_KEY, chooseBoard, isPrivateBoard, isDepartment
+    ready, service, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, IDLE_KEY, ACTIVE_KEY, chooseBoard, isPrivateBoard, isDepartment
   });
   void start();
 })(window);

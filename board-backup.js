@@ -23,7 +23,8 @@
     const file = await core.make(await contents(session.roomId), { name, by: session.user, now: Date.now() });
     return { file, text: JSON.stringify(file) };
   }
-  const markSaved = file => write({ [`roomsV2/${session.roomId}/shared/backup`]: { at: session.sdk.database.serverTimestamp(), by: session.user, tasks: file.counts.tasks } });
+  // 利用できる期間が終わった後は書き込めないため、控えだけを渡し、保存した日は残さない。
+  const markSaved = async file => session.readOnly ? undefined : write({ [`roomsV2/${session.roomId}/shared/backup`]: { at: session.sdk.database.serverTimestamp(), by: session.user, tasks: file.counts.tasks } });
 
   async function restore(file, name, onProgress = () => {}) {
     if (!canRestore()) return { ok: false, error: 'permission-denied' };

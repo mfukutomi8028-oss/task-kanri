@@ -52,7 +52,8 @@
 .dept-task .is-late{color:var(--red);font-weight:700}
 .company-notice{display:flex;align-items:flex-start;gap:10px;margin:0 0 14px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;background:var(--paper);font-size:14px;line-height:1.7}
 .company-notice p{flex:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.company-notice button{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:-6px -8px -6px 0;border:0;border-radius:8px;background:transparent;color:var(--muted)}
+.company-notice.is-closed{flex-wrap:wrap}.company-notice.is-closed p{flex:1 1 260px}
+.company-notice button:not(.secondary-button){flex:none;display:grid;place-items:center;width:44px;height:44px;margin:-6px -8px -6px 0;border:0;border-radius:8px;background:transparent;color:var(--muted)}
 @media(min-width:771px) and (max-width:1199px){.side-places{display:none}}
 @media(max-width:600px){.dept-table th:first-child{max-width:112px}.dept-table th,.dept-table td{padding:7px 8px}}`;
 
@@ -171,6 +172,10 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       if (name === 'dept-manage') { table = null; error = ''; renaming = ''; return openView('departments'); }
       if (name === 'dept-mine') { mineOpen = !mineOpen; refresh(); return mount.querySelector('[data-action="dept-mine"]')?.focus({ preventScroll: true }); }
       if (name === 'dept-review') return void await run(() => store.reviewed(`${table.people.length}人・${table.departments.filter(item => !item.archived).length}部署`), '権限の見直しを記録しました');
+      if (name === 'dept-copied') {
+        if (root.confirm('必要な控えをすべて保存しましたか？\n記録すると、Matomiaの運営者が停止へ進めるようになります。')) await run(() => store.copied(), '控えを受け取ったことを記録しました');
+        return;
+      }
       if (name === 'dept-reload') { failed = false; return refresh(); }
       if (name === 'dept-notice-close') { const text = element.dataset.value; try { root.localStorage.setItem(HIDDEN + store.companyId(), text); } catch { /* 覚えられない端末では、また出る */ } return refresh(); }
       if (name === 'dept-rename') { const before = renaming; renaming = id; refresh(); (id ? mount.querySelector('#deptRename') : mount.querySelector(`[data-action="dept-rename"][data-id="${before}"]`))?.focus(); return; }
@@ -205,19 +210,25 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
     }, true);
 
     // ---- お知らせと契約の終わり ------------------------------------------------
+    // 解約の手続き中の案内。企業の管理者だけに出し、控えを受け取ったことを記録してもらう。
+    function closingMarkup({ lastDay, copiedAt }, over) {
+      const last = dayText(Date.parse(`${lastDay}T00:00:00`));
+      return `<div class="company-notice is-closed" role="status"><p>${over ? `利用の最終日（${last}）を過ぎました。いまは、読むことと控えの保存だけできます。` : `解約の手続き中です。利用の最終日は${last}で、その後は読むことと控えの保存だけできます。`}\n${copiedAt ? `控えは${dayText(copiedAt)}に受け取り済みです。` : '「設定」の「控えと復元」で、全社と部署のそれぞれを開いて控えを保存してください。添付ファイルは控えに入らないため、必要なものを別に保存してください。'}</p>${copiedAt ? '' : `<button type="button" class="secondary-button" data-action="dept-copied"${busy ? ' disabled' : ''}>控えを受け取った</button>`}</div>`;
+    }
     function banner() {
       let hidden = '';
       try { hidden = root.localStorage.getItem(HIDDEN + store.companyId()) || ''; } catch { /* 出すだけ */ }
       const items = store.notices().map(item => ({ key: `n${item.at}`, text: item.text }));
-      const { trialEnd, plan } = store.company(), over = core.trialOver(trialEnd), term = core.term(plan?.until);
+      const { trialEnd, plan, closing } = store.company(), over = core.trialOver(trialEnd), term = core.term(plan?.until);
       if (replies) items.push({ key: `r${replies}`, text: '問い合わせに返信が届いています。「アカウント」の「問い合わせ」で読めます。' });
-      if (trialEnd && !over && term.state === 'near') items.push({ key: `t${trialEnd}`, text: `お試し期間は、あと${term.days}日です。終わると、読むことだけできるようになります。` });
+      if (trialEnd && !closing && !over && term.state === 'near') items.push({ key: `t${trialEnd}`, text: `お試し期間は、あと${term.days}日です。終わると、読むことだけできるようになります。` });
       if (!trialEnd && (term.state === 'near' || term.state === 'over')) items.push({ key: `t${plan.until}-${term.state}`, text: term.state === 'over' ? '契約の期間が終わっています。続けて使うときは、Matomiaの運営者へ連絡してください。' : `契約の期間は、あと${term.days}日で終わります。続けて使うときは、Matomiaの運営者へ連絡してください。` });
       if (store.isCompanyAdmin() && store.company().review?.due) items.push({ key: `v${store.company().review.next}`, text: '人と権限を見直す時期です。左メニューの「部署と権限」で確かめて、記録してください。' });
       const key = items.map(item => item.key).join('|');
-      const closed = over ? '<div class="company-notice is-closed" role="status"><p>お試し期間が終わりました。いまは読むことだけできます。タスクや文書は残っています。続けて使うときは、企業の管理者からMatomiaの運営者へ連絡してください。</p></div>' : '';
-      if (!items.length || hidden === key) return closed;
-      return `${closed}<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
+      const closed = over ? '<div class="company-notice is-closed" role="status"><p>利用できる期間が終わりました。いまは読むことだけできます。タスクや文書は残っています。続けて使うときは、企業の管理者からMatomiaの運営者へ連絡してください。</p></div>' : '';
+      const leaving = closing ? closingMarkup(closing, over) : over ? closed : '';
+      if (!items.length || hidden === key) return leaving;
+      return `${leaving}<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
     }
     return Object.freeze({ render, sideMarkup, todayMarkup, action, banner });
   }

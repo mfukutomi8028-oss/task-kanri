@@ -14,25 +14,9 @@
   const emit = () => { for (const listener of listeners) listener(); };
   const tzOffset = () => -new Date().getTimezoneOffset();
 
-  // 自動テストでは、本番のサーバーへ決してつながない。
-  function endpoint() {
-    const value = root.WORK_BOARD_PUSH;
-    if (value?.enabled !== true || typeof value.endpoint !== 'string') return null;
-    const allowed = root.WORK_BOARD_TEST?.emulator === true ? /^https:\/\/push\.example\.test\/$/ : /^https:\/\/[a-z0-9]{20}\.supabase\.co\/functions\/v1\/workboard-push$/;
-    return allowed.test(value.endpoint) ? value.endpoint + (/^[a-z]{2}-[a-z]+-\d$/.test(value.region || '') ? `?forceFunctionRegion=${value.region}` : '') : null;
-  }
-  const available = () => Boolean(session?.account && endpoint());
-  async function ask(action, payload, time = CALL_TIME) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), time);
-    try {
-      const token = await session.auth.currentUser?.getIdToken();
-      if (!token) return { status: 'forbidden' };
-      const response = await root.fetch(endpoint(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action, payload: { board: session.roomId, ...payload } }),
-        mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal });
-      const value = await response.json();
-      return typeof value?.status === 'string' ? value : { status: 'unavailable' };
-    } catch (error) { console.warn('お知らせのサーバーに届きませんでした', error); return { status: 'unavailable' }; } finally { clearTimeout(timer); }
-  }
+  const server = root.WorkBoardSession.service('WORK_BOARD_PUSH', 'push');
+  const available = () => Boolean(session?.account && server.endpoint());
+  const ask = (action, payload, time = CALL_TIME) => server.ask(action, { board: session.roomId, ...payload }, time);
 
   // ---- この端末で受け取れるか ----------------------------------------------
   const isApple = () => /iPhone|iPad|iPod/.test(nav.userAgent) || nav.platform === 'MacIntel' && nav.maxTouchPoints > 1;
