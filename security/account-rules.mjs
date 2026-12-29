@@ -568,8 +568,8 @@ export const accountRules = {
         departments: {
           '.read': isAdmin,
           $id: {
-            // 中身が何も無い、作りかけの部署だけは消せる。
-            '.write': `${isAdmin} && !${isSub} && ${loggedBelow} && (newData.exists() || !newData.parent().parent().parent().parent().child($id + '/shared').exists())`,
+            // 中身が何も無い、作りかけの部署だけは消せる。作るときの記録は、管理者をそろえるときに残す。
+            '.write': `${isAdmin} && !${isSub} && (!data.exists() || !newData.exists() || ${loggedBelow}) && (newData.exists() || !newData.parent().parent().parent().parent().child($id + '/shared').exists())`,
             '.validate': "$id.matches(/^d-[a-z0-9]{20,40}$/) && newData.hasChildren(['name', 'createdAt']) && newData.hasChild('slot') !== newData.hasChild('archivedAt')",
             name: text(1, 30), createdAt: { '.validate': 'newData.val() === (data.exists() ? data.val() : now)' },
             slot: { '.validate': "newData.isNumber() && newData.parent().parent().parent().child('departmentSlots/s' + newData.val()).val() === $id" },
