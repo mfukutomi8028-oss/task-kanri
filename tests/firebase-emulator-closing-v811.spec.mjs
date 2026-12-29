@@ -125,7 +125,7 @@ test('無料枠の残りと、月末の人数のCSVを確かめる', async ({ pa
   await page.getByRole('button', { name: 'CSVで保存' }).click();
   const text = readFileSync(await (await waiting).path(), 'utf8');
   expect(text.startsWith('\ufeff月,企業,')).toBe(true);
-  expect(text).toContain(`合成株式会社,${ROOM},2,5,1,2,利用中`); expect(text).toContain("'=別の会社");
+  expect(text).toContain(`合成株式会社,${ROOM},,2,5,1,2,0,利用中`); expect(text).toContain("'=別の会社");
   await page.setViewportSize({ width: 390, height: 844 });
   await shot(page, 'v811-usage-390');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
