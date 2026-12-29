@@ -331,6 +331,8 @@
         "board-push.js",
         "origin-app-install.js",
         "notice-settings.js",
+        "notice-list-core.js",
+        "notice-later.js",
         "origin-notice-settings.js",
         "origin-task-columns.js",
         "task-watch-store.js",

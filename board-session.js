@@ -23,7 +23,7 @@
     'system-task-start-dates:', 'system-business-memos:', 'system-task-users:',
     'system-task-user-colors:', 'system-task-week-hours:', 'system-task-people-groups:', 'system-task-statuses:', 'system-task-statuses-by-user:',
     'system-task-categories:', 'system-task-templates:', 'system-task-room-name:',
-    'work-board-workflow-v148:', 'work-board-workflow-v152:', 'work-board-recent:'
+    'work-board-workflow-v148:', 'work-board-workflow-v152:', 'work-board-recent:', 'work-board-notice-later:'
   ]);
 
   const sanitizeRoomId = value => String(value || '').replace(/[.#$/\[\]]/g, '-').slice(0, 60);

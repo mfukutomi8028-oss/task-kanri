@@ -18,10 +18,10 @@ function load(saved) {
 const at = value => new Date(value).getTime();
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test('設定が無ければ、すべて受け取り、PCの通知は今までどおり予定と受付だけ', () => {
+test('設定が無ければ、すべて受け取り、PCの通知は今までどおり予定・受付・タスクの期限だけ', () => {
   const settings = load();
   for (const type of ['mention', 'reply', 'assign', 'comment', 'reaction', 'status', 'watch', 'update']) assert.equal(settings.receives(type), true);
-  assert.deepEqual(plain(settings.KINDS.filter(kind => settings.policy(kind.id).desktop).map(kind => kind.id)), ['intake', 'schedule']);
+  assert.deepEqual(plain(settings.KINDS.filter(kind => settings.policy(kind.id).desktop).map(kind => kind.id)), ['intake', 'schedule', 'due']);
   assert.deepEqual(plain(settings.policy('schedule')), { show: true, desktop: true, sound: true });
 });
 

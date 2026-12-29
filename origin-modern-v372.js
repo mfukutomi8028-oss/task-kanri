@@ -2219,6 +2219,32 @@ function currentOriginMessagingUnread(){
  return saved.value;
 }
 function originMessagingUnreadCount(){const value=currentOriginMessagingUnread();return value?value.unread+value.invites:0;}
+// まとめを開いているタスク、時刻を選んでいるお知らせ、「あとで確認」の一覧を開いているか。
+let originInboxOpenGroups=new Set(),originInboxLaterChoosing='',originInboxLaterOpen=false,originInboxShownGroups=[];
+const originNoticeList=window.WorkBoardNoticeListCore;
+// 1行にまとめた行なら、その中のお知らせすべてのID。
+function originInboxMemberIds(id){
+ if(!id.startsWith('group:'))return [id];
+ return originInboxShownGroups.find(row=>row.id===id)?.members.map(row=>row.id)||[];
+}
+function originInboxLaterChoices(id){
+ return `<div class="origin-inbox-later" role="group" aria-label="もう一度知らせる時刻">${originNoticeList.laterTimes(Date.now()).map(item=>`<button type="button" data-action="origin-inbox-later-set" data-id="${esc(id)}" data-value="${item.at}" title="${esc(originNoticeList.timeText(item.at))}">${item.label}</button>`).join('')}</div>`;
+}
+function originInboxLaterMarkup(){
+ const later=Object.entries(window.WorkBoardWorkflowV152?.laterInbox?.()||{}).map(([id,item])=>({id,at:window.WorkBoardNoticeLater.until(id),title:findItem('tasks',String(item.taskId||''))?.title||item.title||'お知らせ'})).sort((a,b)=>a.at-b.at);
+ if(!later.length)return '';
+ return `<div class="origin-inbox-muted">「あとで確認」にしたお知らせが${later.length}件あります。<button type="button" data-action="origin-inbox-later-list" aria-expanded="${originInboxLaterOpen}">${originInboxLaterOpen?'閉じる':'見る'}</button>
+ ${originInboxLaterOpen?`<ul class="origin-inbox-later-list">${later.map(item=>`<li><span><strong>${esc(item.title)}</strong><small>${esc(originNoticeList.timeText(item.at))}に戻ります</small></span><button type="button" data-action="origin-inbox-later-back" data-id="${esc(item.id)}">今すぐ戻す</button></li>`).join('')}</ul>`:''}</div>`;
+}
+async function originInboxLater(id,at){
+ if(originInboxBusy)return;
+ const cursor=at?originInboxReadCursor(id):null,ids=originInboxMemberIds(id);
+ originInboxBusy=true;originInboxLaterChoosing='';renderOriginInbox();
+ const saved=await window.WorkBoardNoticeLater.set(ids,at);
+ originInboxBusy=false;renderOriginInbox();
+ notify(!saved?'保存できませんでした。通信を確認して、もう一度お試しください。':at?originNoticeList.timeText(at)+'にもう一度出します。':'受信箱に戻しました。');
+ if(cursor)restoreOriginInboxReadCursor(cursor,saved);
+}
 function originInboxUnreadWeight(row){return row.notification&&!row.readAt?(row.messageCount??1):0;}
 function setOriginMessagingUnreadSummary(value){
  const current=bridge.readSnapshot();
@@ -2288,7 +2314,8 @@ function originInboxData(){
  for(const [id,x] of Object.entries(inbox)){
   if(!x||typeof x!=='object')continue;
   const type=String(x.type||'update'),isImportant=priority.has(type);
-  const row={id:String(id),type,createdAt:originInboxStamp(x.createdAt),readAt:Number(x.readAt)||0,notification:true,
+  // 「あとで確認」から戻ったものは、戻った時刻の新しさで並べる。
+  const row={id:String(id),type,createdAt:Math.max(originInboxStamp(x.createdAt),Number(x.readAt)?0:window.WorkBoardNoticeLater?.until(id)||0),readAt:Number(x.readAt)||0,notification:true,
    title:String(x.title||'お知らせ'),body:String(x.body||''),actor:String(x.actor||''),label:labels[type]||'通知',
    targetTitle:taskNames.get(String(x.taskId||''))||'',
    category:isImportant?(['reaction','comment','watch'].includes(type)?'conversation':type):(type==='status'?'status':'notice'),
@@ -2374,7 +2401,7 @@ function renderOriginInbox(){
  const unreadVisible=found.reduce((sum,row)=>sum+originInboxUnreadWeight(row),0);
  $('#originInboxSummary').textContent=found.length+'件の'+(important?'重要な通知':'アクティビティ')
   +(unreadVisible&&originInboxReadFilter==='all'?' · 未読'+unreadVisible+'件を先に表示':'')
-  +(found.length>originInboxLimit?'（先頭'+originInboxLimit+'件を表示）':'');
+  +(originNoticeList.groupRows(found).length>originInboxLimit?'（先頭'+originInboxLimit+'件を表示）':'');
  const quick=$('#originInboxUnreadQuick');
  quick.hidden=!important||originInboxReadFilter==='read'||(originInboxReadFilter==='all'&&!unreadVisible);
  quick.textContent=originInboxReadFilter==='unread'?'すべて表示':'未読'+unreadVisible+'件だけ表示';
@@ -2383,9 +2410,12 @@ function renderOriginInbox(){
  const bulk=dialog.querySelector('[data-action="origin-inbox-read-all"]');
  bulk.disabled=originInboxBusy||all.unread===0;
  bulk.textContent=originInboxBusy?'保存中…':all.unread?(all.messageCount?'業務通知':'通知')+'をすべて既読（'+all.unread+'件）':all.messageCount?'未読の業務通知はありません':'未読通知はありません';
- const html=found.slice(0,originInboxLimit).map(x=>{
+ const grouped=originNoticeList.groupRows(found);
+ originInboxShownGroups=grouped.filter(row=>row.members);
+ const html=grouped.slice(0,originInboxLimit).map(x=>{
   const target=x.targetId&&findItem(x.kind,x.targetId);
-  const display=originInboxDisplay(x);
+  const opened=Boolean(x.members)&&originInboxOpenGroups.has(x.id);
+  const display=x.members?{subject:x.targetTitle||'対象のタスクを確認できません',detail:originNoticeList.groupText(x.members)}:originInboxDisplay(x);
   const read=x.notification&&Boolean(x.readAt);
   const unread=x.notification&&!read;
   const date=x.kind==='messaging'?'現在の未読':x.createdAt?new Date(x.createdAt).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'日時不明';
@@ -2393,15 +2423,17 @@ function renderOriginInbox(){
   const glyph=x.category==='schedule'?'calendar':x.category==='message'||x.category==='mention'?'mail':x.category==='reply'?'notes':x.category==='status'?'check':x.category==='conversation'?'spark':'tasks';
   return `<article class="origin-inbox-item${read?' is-read':''}${unread?' is-unread':''}" data-inbox-id="${esc(x.id)}">
    <div class="origin-inbox-avatar">${icon(glyph,20)}</div><div class="origin-inbox-item-body">
-     <div class="origin-inbox-item-meta"><span class="origin-inbox-label">${esc(x.label)}</span>${x.notification&&!read?'<span class="origin-inbox-unread">未読</span>':''}<time>${esc(meta)}</time></div>
+     <div class="origin-inbox-item-meta"><span class="origin-inbox-label">${esc(x.members?x.members.length+'件':x.label)}</span>${x.notification&&!read?'<span class="origin-inbox-unread">未読</span>':''}<time>${esc(meta)}</time></div>
      <strong class="origin-inbox-subject">${esc(display.subject)}</strong>${display.detail?`<p class="origin-inbox-detail">${esc(display.detail)}</p>`:''}
+     ${opened?`<ul class="origin-inbox-members">${x.members.map(row=>`<li><small>${esc([row.label,row.actor,new Date(row.createdAt).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})].filter(Boolean).join(' · '))}</small>${row.body?esc(row.body):esc(row.title)}</li>`).join('')}</ul>`:''}
      <div class="origin-inbox-actions">${x.kind==='messaging'?`<button type="button" class="origin-inbox-open" data-action="origin-inbox-message-open">${icon('right',14)} メッセージを開く</button>`:''}${target?`<button type="button" class="origin-inbox-open" data-action="origin-inbox-open" data-kind="${x.kind}" data-id="${esc(x.targetId)}">${icon('right',14)} ${x.kind==='tasks'?'タスク':'予定'}を開く</button>`:''}
-     ${x.notification&&x.kind!=='messaging'?`<button type="button" data-action="origin-inbox-read" data-id="${esc(x.id)}" ${originInboxBusy?'disabled':''}>${read?'未読に戻す':'既読にする'}</button>`:''}</div>
+     ${x.notification&&x.kind!=='messaging'?`<button type="button" data-action="origin-inbox-read" data-id="${esc(x.id)}" ${originInboxBusy?'disabled':''}>${read?'未読に戻す':x.members?'まとめて既読にする':'既読にする'}</button>`:''}${x.members?`<button type="button" data-action="origin-inbox-group" data-id="${esc(x.id)}" aria-expanded="${opened}">${opened?'内訳を閉じる':'内訳を見る'}</button>`:''}${unread&&x.kind!=='messaging'?`<button type="button" data-action="origin-inbox-later" data-id="${esc(x.id)}" aria-expanded="${originInboxLaterChoosing===x.id}" ${originInboxBusy?'disabled':''}>あとで確認</button>`:''}</div>
+     ${originInboxLaterChoosing===x.id?originInboxLaterChoices(x.id):''}
     </div></article>`;
  }).join('');
- list.innerHTML=html?(html+(found.length>originInboxLimit?`<button type="button" class="origin-inbox-more" data-action="origin-inbox-more">さらに表示（${originInboxLimit} / ${found.length}件）</button>`:''))
+ list.innerHTML=html?(html+(grouped.length>originInboxLimit?`<button type="button" class="origin-inbox-more" data-action="origin-inbox-more">さらに表示（${originInboxLimit} / ${grouped.length}件）</button>`:''))
  :`<div class="origin-inbox-empty">${icon(important?'mail':'layers',28)}<strong>${important?'該当する重要通知はありません':'アクティビティがありません'}</strong><p>${originInboxQuery.trim()?'検索・分類を変更してください。':important?'メンションや返信、担当依頼をここで確認できます。':'保存済みの作成・更新がここに並びます。'}</p></div>`;
- list.insertAdjacentHTML('beforeend',originNoticeSettings.mutedMarkup());
+ list.insertAdjacentHTML('beforeend',originInboxLaterMarkup()+originNoticeSettings.mutedMarkup());
  list.scrollTop=scroll;originInboxUpdateBadge();
  if(fromList){
   // Different notices may send the reader to the same task or schedule.
@@ -2417,7 +2449,7 @@ function openOriginInbox(preserve=false){
  const dialog=$('#originInboxDialog');if(!dialog||dialog.open)return;
  closeOriginSettings();closeCreateMenu();closeSearch();
  if(!preserve){
-  originInboxReturn=null;
+  originInboxReturn=null;originInboxOpenGroups=new Set();originInboxLaterChoosing='';originInboxLaterOpen=false;
   originInboxSection='important';originInboxGenre='all';originInboxReadFilter='all';originInboxQuery='';originInboxLimit=40;
  }
  originInboxUser=snapshot.currentUser;
@@ -2472,14 +2504,15 @@ function restoreOriginInboxReadCursor(cursor,saved){
  fallback?.focus({preventScroll:true});
 }
 async function originInboxRead(id){
- const flow=window.WorkBoardWorkflowV152,record=flow?.inboxFor?.()?.[id];
- if(!record||originInboxBusy)return;
+ const flow=window.WorkBoardWorkflowV152,inbox=flow?.inboxFor?.()||{};
+ const targets=originInboxMemberIds(id).map(key=>({key,record:inbox[key]})).filter(item=>item.record);
+ if(!targets.length||originInboxBusy)return;
  const cursor=originInboxReadCursor(id);
  let saved=false;
  originInboxBusy=true;renderOriginInbox();
  try{
-  const result=await flow.markInboxRead(id,!Number(record.readAt),snapshot.currentUser,Number(record.readAt)||0);
-  saved=Boolean(result?.ok);
+  const results=await Promise.all(targets.map(({key,record})=>flow.markInboxRead(key,!Number(record.readAt),snapshot.currentUser,Number(record.readAt)||0)));
+  saved=results.every(result=>result?.ok);
   if(!saved)notify('既読の保存に失敗しました。最新の通知を確認してください。');
  }catch(e){notify('通知の操作に失敗しました。再度お試しください。')}
  finally{
@@ -4875,6 +4908,11 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='origin-inbox-more'){originInboxLimit+=40;return renderOriginInbox()}
  if(a==='origin-inbox-unread-quick'){originInboxReadFilter=originInboxReadFilter==='unread'?'all':'unread';originInboxLimit=40;return renderOriginInbox()}
  if(a==='origin-inbox-read')return originInboxRead(id);
+ if(a==='origin-inbox-group'){if(!originInboxOpenGroups.delete(id))originInboxOpenGroups.add(id);return renderOriginInbox()}
+ if(a==='origin-inbox-later'){originInboxLaterChoosing=originInboxLaterChoosing===id?'':id;return renderOriginInbox()}
+ if(a==='origin-inbox-later-set')return originInboxLater(id,Number(value));
+ if(a==='origin-inbox-later-list'){originInboxLaterOpen=!originInboxLaterOpen;return renderOriginInbox()}
+ if(a==='origin-inbox-later-back')return originInboxLater(id,0);
  if(a==='origin-inbox-read-all')return originInboxReadAll();
  if(a==='origin-inbox-message-open'){if(originMessagingEntry&&originMessagingUnreadCount()>0){closeOriginInbox(false);void originMessagingEntry.open();}return;}
  if(a==='origin-inbox-open'){
@@ -5724,6 +5762,10 @@ window.addEventListener('workboard:open-reminder',e=>{
  const kind=e.detail.kind==='schedule'?'events':'tasks',id=String(e.detail.id);
  closeOriginSettings();closeCreateMenu();closeSearch();
  if(e.detail.kind==='intake'){originIntake.show();e.detail.opened=view==='intake';return}
+ if(e.detail.kind==='due'){
+  const day=key(addDay(new Date(),id==='tomorrow'?1:0));
+  openOriginTaskSearch({scope:'mine',due:{from:day,to:day}});e.detail.opened=view==='tasks';return;
+ }
  panelShow(kind,id,false);
  e.detail.opened=panelOpen&&panelKind===kind&&panelId===id;
  if(!findItem(kind,id))notify('この項目は見つかりません。削除された可能性があります。');
