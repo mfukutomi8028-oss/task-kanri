@@ -8,7 +8,7 @@ import {isPushEndpoint,isPushKeys} from './web-push.mjs';
 
 const {isQuiet,kindOfType,normalize}=globalThis.WorkBoardNoticeCore,{dueNotices}=globalThis.WorkBoardNoticeListCore;
 const EVENT_KINDS=Object.freeze(['assign','mention']);
-const EVENT_AGE=10*60*1000,EVENT_TTL=24*3600,SCHEDULE_TTL=15*60,DUE_TTL=6*3600,DUE_EVERY=5,DUE_LATE=15*60000,MAX_ITEMS=200;
+const EVENT_AGE=10*60*1000,EVENT_TTL=24*3600,REMINDER_TTL=24*3600,SCHEDULE_TTL=15*60,LATE_JOB=15*60000,NEXT_TICK=5000,REMINDER='reminder:',DUE_TTL=6*3600,DUE_EVERY=5,DUE_LATE=15*60000,MAX_ITEMS=200;
 const everyone=new Set(['システム','全員','共通']);
 // 利用者名とボード名は、画面と同じく12文字までで比べる。
 const plain=value=>String(value||'').normalize('NFKC').replace(/\s+/g,'').slice(0,12).toLowerCase();
@@ -22,6 +22,13 @@ export function localTime(now,offsetMinutes){
 export function scheduleReceivers(schedule,members,roomName){
   const assignee=String(schedule.assignee||''),toAll=!assignee||everyone.has(assignee)||Boolean(plain(roomName))&&plain(assignee)===plain(roomName);
   return Object.entries(members).filter(([,member])=>isBoardMember(member)&&(toAll||plain(member.name)===plain(assignee))).map(([uid])=>uid);
+}
+
+// 確認リマインダーは本人だけのものなので、予定と同じ表に、だれの、どのタスクのものかを番号にして置く。
+export const reminderJob=(uid,taskId)=>`${REMINDER}${uid}:${taskId}`;
+export function readReminderJob(id){
+  const found=id.startsWith(REMINDER)?/^([^:]+):(.+)$/.exec(id.slice(REMINDER.length)):null;
+  return found&&{uid:found[1],taskId:found[2]};
 }
 
 // いま知らせる期限。中身の決まりは画面（notice-list-core.js）と同じで、知らせる時刻から15分を過ぎたものは送らない。
@@ -46,6 +53,12 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
       return await operation(actor);
     }catch(_){return fail('unavailable');}
   }
+  // 時刻を預かる。始まる直前に登録した予定のように、知らせる時刻が過ぎたばかりのものは、次の回で送る。
+  // 前に送ったものがもう一度届いても、送った印（mark）があるので2回は送らない。
+  async function keepJobs(room,items){
+    const now=clock();
+    return known((await syncJobs(room,items.map(item=>item.sendAt<=now&&item.sendAt>now-LATE_JOB?{...item,sendAt:now+NEXT_TICK}:item)))?.status);
+  }
   const known=status=>fail(['ok','limit','invalid'].includes(status)?status:'unavailable');
 
   // 1人へ送る。利用を停止された人の端末は、届け先ごと消す。設定と止める時間は、送る直前に本人の設定を読む。
@@ -55,10 +68,23 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
     const member=await read(`roomsV2/${room}/access/members/${uid}`);
     if(!isBoardMember(member)){await Promise.all(devices.map(device=>removeDevice(room,uid,device.id)));return;}
     const settings=normalize(await read(`roomsV2/${room}/personal/${uid}/noticeSettings`));
-    if(!settings.kinds[kind].on)return;
+    if(!settings.kinds[kind==='reminder'?'schedule':kind].on)return;
     const open=devices.filter(device=>{const at=localTime(clock(),device.tzOffset);return !isQuiet(settings.quiet,at.getTime(),Boolean(getJapaneseHolidayName(at)));});
     if(!open.length||(await mark(room,uid,eventKey))?.status!=='ok')return;
     await Promise.all(open.map(async device=>{if(await send(device,{kind,board:room,item,tag:eventKey},ttl)==='gone')await removeDevice(room,uid,device.id);}));
+  }
+
+  async function sendSchedule({room,id,startAt}){
+    const schedule=await read(`roomsV2/${room}/shared/schedules/${id}`);
+    if(!record(schedule)||schedule.startAt!==startAt)return; // 消された、または時刻が変わった予定
+    const [members,roomName]=await Promise.all([read(`roomsV2/${room}/access/members`),read(`roomsV2/${room}/shared/meta/roomName`)]);
+    for(const uid of scheduleReceivers(schedule,members||{},roomName))await deliver(room,uid,{kind:'schedule',item:id,eventKey:`${id}:${startAt}`,ttl:SCHEDULE_TTL});
+  }
+  // 設定では「予定・確認リマインダー」が1つの種類なので、受け取るかどうかは予定と同じ設定で決まる。
+  async function sendReminder({room,startAt},{uid,taskId}){
+    const [reminder,task]=await Promise.all([read(`roomsV2/${room}/personal/${uid}/reminders/${taskId}`),read(`roomsV2/${room}/shared/tasks/${taskId}`)]);
+    if(!record(reminder)||String(reminder.at)!==startAt||!record(task)||plain(task.status)==='完了')return; // 確認した、時刻を変えた、または終わったタスク
+    await deliver(room,uid,{kind:'reminder',item:taskId,eventKey:`task:${taskId}:${startAt}`,ttl:REMINDER_TTL});
   }
 
   // 期限のお知らせ。設定した時刻は人によって違うので、5分ごとに、時刻の来た人だけタスクを読む。
@@ -112,16 +138,23 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
     // これからの予定の時刻。だれかが画面を開くたび・予定を変えるたびに届き、送る直前にもう一度確かめる。
     schedules(request){
       if(!exact(request,['token','board','items'])||!Array.isArray(request.items)||request.items.length>MAX_ITEMS
-        ||request.items.some(item=>!exact(item,['id','startAt','sendAt'])||!key(item.id,120)||typeof item.startAt!=='string'||!item.startAt||item.startAt.length>40||!Number.isSafeInteger(item.sendAt)))return fail('invalid');
-      return guard(request,8,async()=>known((await syncJobs(request.board,request.items))?.status),'canEdit');
+        ||request.items.some(item=>!exact(item,['id','startAt','sendAt'])||!key(item.id,120)||item.id.startsWith(REMINDER)||typeof item.startAt!=='string'||!item.startAt||item.startAt.length>40||!Number.isSafeInteger(item.sendAt)))return fail('invalid');
+      return guard(request,8,()=>keepJobs(request.board,request.items),'canEdit');
+    },
+    // 本人の確認リマインダーの時刻。ログインした本人の分としてだけ預かる。
+    reminders(request){
+      if(!exact(request,['token','board','items'])||!Array.isArray(request.items)||request.items.length>MAX_ITEMS
+        ||request.items.some(item=>!exact(item,['id','at'])||!key(item.id,120)||!Number.isSafeInteger(item.at)||item.at<=0))return fail('invalid');
+      return guard(request,8,async actor=>{
+        const items=request.items.map(item=>({id:reminderJob(actor.uid,item.id),startAt:String(item.at),sendAt:item.at}));
+        return items.every(item=>key(item.id,120))?keepJobs(request.board,items):fail('invalid');
+      });
     },
     async tick(){
       for(const job of await claimJobs())try{
         if(!board(job.room)||!key(job.id,120))continue;
-        const schedule=await read(`roomsV2/${job.room}/shared/schedules/${job.id}`);
-        if(!record(schedule)||schedule.startAt!==job.startAt)continue; // 消された、または時刻が変わった予定
-        const [members,roomName]=await Promise.all([read(`roomsV2/${job.room}/access/members`),read(`roomsV2/${job.room}/shared/meta/roomName`)]);
-        for(const uid of scheduleReceivers(schedule,members||{},roomName))await deliver(job.room,uid,{kind:'schedule',item:job.id,eventKey:`${job.id}:${job.startAt}`,ttl:SCHEDULE_TTL});
+        const reminder=readReminderJob(job.id);
+        await (reminder?sendReminder(job,reminder):sendSchedule(job));
       }catch(_){/* 1件の失敗で、ほかの予定のお知らせを止めない。 */}
       await sendDue();
       return {status:'ok'};
@@ -129,7 +162,7 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
   });
 }
 
-const ACTIONS=Object.freeze(['key','subscribe','unsubscribe','test','event','schedules']),MAX_JSON=40000;
+const ACTIONS=Object.freeze(['key','subscribe','unsubscribe','test','event','schedules','reminders']),MAX_JSON=40000;
 export function createBoardPushHandler({allowedOrigins,service}={}){
   if([...ACTIONS,'tick'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board push service required');
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});

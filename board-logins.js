@@ -4,7 +4,7 @@
 (function installBoardLogins(root) {
   'use strict';
   const board = root.WorkBoardSession, session = board?.current();
-  if (root.WorkBoardLogins || !session?.account) return;
+  if (root.WorkBoardLogins || !session?.account || session.outside === 'support') return;
   const el = board.element, KEEP = 90 * 86400000, { ref, get, update, onValue, serverTimestamp } = session.sdk.database;
   const pathOf = (uid, login = '', room = session.companyId) => board.accessPath(room, `logins/${uid}${login ? `/${login}` : ''}`);
   const systems = [[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/CrOS/, 'Chromebook'], [/Windows/, 'Windows'], [/Mac OS X/, 'Mac'], [/Linux/, 'Linux']];

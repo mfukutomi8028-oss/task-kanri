@@ -34,6 +34,8 @@
   }
   async function load() {
     if (!session.account || session.site) { state = 'off'; return emit(); }
+    // 社外の人と代理確認は、企業のほかの場所や名簿を読めない。
+    if (session.outside) { company = { ...company, trialEnd: await tried(read(`companies/${session.companyId}/trialEnd`)) }; state = 'off'; return emit(); }
     try {
       const home = session.companyId, [boards, role] = await Promise.all([read(`userBoards/${session.uid}`), read(access(home, `members/${session.uid}/role`))]);
       company = { ...company, role: String(role || '') };
@@ -56,7 +58,7 @@
   }
   // 全企業へのお知らせと、この企業へのお知らせ。1日に1回だけ、使われたことを残す（だれが使ったかは残さない）。
   async function watch() {
-    if (!session.account || session.site) return;
+    if (!session.account || session.site || session.outside) return;
     const { ref, onValue, set, serverTimestamp } = session.sdk.database, latest = {};
     const receive = key => value => { latest[key] = value.val(); notices = ['site', 'company'].map(name => latest[name]).filter(item => core.noticeOpen(item)); emit(); };
     onValue(ref(session.db, 'siteNotice'), receive('site'), () => {});
@@ -127,7 +129,7 @@
   async function everywhere() {
     const names = new Map(departments.map(item => [item.id, item.name]));
     const all = [{ id: session.companyId, kind: 'company', members: clean(await read(access(session.companyId, 'members'))) }, ...await places()];
-    return Promise.all(all.map(async place => ({ ...place, name: String((place.kind === 'company' ? '全社' : names.get(place.id) || await tried(read(`${base(place.id)}/shared/meta/roomName`))) || (place.kind === 'project' ? '限定プロジェクト' : '部署')) })));
+    return Promise.all(all.map(async place => ({ ...place, archived: departments.some(item => item.id === place.id && item.archived), name: String((place.kind === 'company' ? '全社' : names.get(place.id) || await tried(read(`${base(place.id)}/shared/meta/roomName`))) || (place.kind === 'project' ? '限定プロジェクト' : '部署')) })));
   }
   // ---- 引き継ぎ ----
   // 企業のすべての場所から、その人が担当している、まだ終わっていない仕事を集める。
@@ -298,7 +300,7 @@
     const home = session.companyId, { serverTimestamp } = session.sdk.database, at = access(home, `departments/${department.id}`);
     try {
       const [plan, slots, members] = await Promise.all([read(`companies/${home}/plan`), read(access(home, 'departmentSlots')), read(access(home, 'members'))]);
-      const shown = Object.fromEntries(Object.keys(department.members).filter(uid => members[uid] && members[uid].role !== 'admin').map(uid => [`userBoards/${uid}/${department.id}`, away ? null : true]));
+      const shown = Object.fromEntries(Object.keys(department.members).filter(uid => members[uid]?.role !== 'admin').map(uid => [`userBoards/${uid}/${department.id}`, away ? null : true]));
       let changes = {};
       if (away) changes = { [`${at}/slot`]: null, [`${at}/archivedAt`]: serverTimestamp(), ...core.release(slots, [department.id], access(home, 'departmentSlots'), id => access(home, `departments/${id}/slot`)) };
       else {
@@ -312,13 +314,68 @@
     } catch (error) { return failure(error); }
   }
 
+  // ---- 社外の人 ----
+  // 企業のメンバーに加えずに、1つの部署か限定プロジェクトだけを、決めた日まで使ってもらう。人数は、企業の人とは別の席で数える。
+  const guestSeats = () => access(session.companyId, 'guestSeats');
+  async function guests() {
+    const home = session.companyId, [plan, seats, people, invites, members] = await Promise.all([read(`companies/${home}/plan`), ...['guestSeats', 'guests', 'guestInvites', 'members'].map(child => read(access(home, child)))]);
+    const rows = value => Object.entries(clean(value)).map(([id, item]) => ({ id, ...item })).sort(byName), waiting = rows(invites).filter(item => !item.usedBy);
+    return { limit: Number(plan?.guests) || 0, seats: clean(seats), used: core.used(seats), people: rows(people), invites: waiting, names: [...rows(members), ...rows(people), ...waiting].map(item => item.name) };
+  }
+  async function inviteGuest({ place, placeName, name, role, day }) {
+    const home = session.companyId, { serverTimestamp } = session.sdk.database, token = core.inviteToken();
+    try {
+      const { limit, seats, names } = await guests(), seat = core.nextSeat(seats, limit);
+      if (names.includes(name)) return { ok: false, error: 'guest-name' };
+      if (!seat) return { ok: false, error: 'guest-limit', limit };
+      const users = Object.values(clean(await read(`${base(place)}/shared/meta/users`)));
+      await write({
+        [access(home, `guestInvites/${token}`)]: { board: `${company.name || 'Matoria'}：${placeName}`.slice(0, 40), place, name, role, until: core.trialEndOf(day), seat, by: session.user, createdAt: serverTimestamp(), expiresAt: Date.now() + core.INVITE_DAYS * 86400000 - 3600000 },
+        [`${guestSeats()}/s${seat}`]: token, ...(users.includes(name) ? {} : { [`${base(place)}/shared/meta/users`]: [...users, name] }), ...await audited('guest.invite', name, `${placeName}：${label(role)}（${day}まで）`)
+      });
+      return { ok: true, link: root.WorkBoardSession.inviteLink(home, token, true) };
+    } catch (error) { return failure(error); }
+  }
+  // 席を空ける分。残った人と招待は、番号を続きにするため席を移す。
+  async function freeGuest(id) {
+    const { seats, people } = await guests(), joined = new Set(people.map(item => item.id));
+    return core.release(seats, [id], guestSeats(), other => access(session.companyId, `${joined.has(other) ? 'guests' : 'guestInvites'}/${other}/seat`));
+  }
+  async function cancelGuest(item) {
+    try { await write({ ...await freeGuest(item.id), [access(session.companyId, `guestInvites/${item.id}`)]: null, ...await audited('guest.uninvite', item.name) }); return { ok: true }; } catch (error) { return failure(error); }
+  }
+  async function endGuest(item) {
+    const home = session.companyId;
+    try {
+      await write({ ...await freeGuest(item.id), [access(home, `guests/${item.id}`)]: null, [access(home, `guestInvites/${item.invite}`)]: null, [access(item.place, `members/${item.id}`)]: null, [`userBoards/${item.id}/${item.place}`]: null, ...await audited('guest.end', item.name) });
+      return { ok: true };
+    } catch (error) { return failure(error); }
+  }
+  async function extendGuest(item, day) {
+    try { await write({ [access(session.companyId, `${item.invite ? 'guests' : 'guestInvites'}/${item.id}/until`)]: core.trialEndOf(day), ...await audited('guest.until', item.name, `${day}まで`) }); return { ok: true }; } catch (error) { return failure(error); }
+  }
+
+  // ---- 運営者に見てもらう（代理確認）----
+  // 企業の管理者が、場所と時間を決めて許す。運営者は読むことだけでき、開いたことはその場所の「操作の記録」に残る。
+  async function supports() {
+    const all = [{ id: session.companyId, name: '全社' }, ...departments.filter(item => !item.archived)];
+    return Promise.all(all.map(async ({ id, name }) => { const item = await read(`siteSupport/${id}`); return { id, name, support: item?.until > Date.now() ? item : null }; }));
+  }
+  async function setSupport(place, hours) {
+    const { serverTimestamp } = session.sdk.database;
+    try {
+      await write({ [`siteSupport/${place.id}`]: hours ? { company: session.companyId, name: place.name, until: Date.now() + hours * 3600000 - 60000, by: session.user, uid: session.uid, at: serverTimestamp() } : null, ...await audited(hours ? 'support.allow' : 'support.end', place.name, hours ? `${hours}時間` : '') });
+      return { ok: true };
+    } catch (error) { return failure(error); }
+  }
+
   root.WorkBoardCompany = Object.freeze({
     ready, load, state: () => state, kind, company: () => company, isCompanyAdmin, notices: () => notices,
     // 管理できる部署があるか。左メニューの「部署と権限」の入口を出す条件。
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, everywhere, openWork, handOver, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive,
+    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, everywhere, openWork, handOver, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive, guests, inviteGuest, cancelGuest, endGuest, extendGuest, supports, setSupport,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

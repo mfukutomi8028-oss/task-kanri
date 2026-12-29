@@ -11,22 +11,22 @@
   const watch = (child, receive) => onValue(ref(session.db, path(child)), value => receive(value.val()), error => console.warn('企業の決まりを読めませんでした', error));
 
   // ---- 書き出し ----
-  const canExport = () => !state.exportFrom || session.role === 'admin' || state.exportFrom === 'editor' && session.role === 'editor';
+  const supporting = session.outside === 'support';
+  const canExport = () => !supporting && (!state.exportFrom || session.role === 'admin' || state.exportFrom === 'editor' && session.role === 'editor');
   /** 書き出してはいけない人なら、理由を知らせて true を返す。CSV、印刷、控えの入口で呼ぶ。 */
   function refuseExport() {
     if (canExport()) return false;
-    root.alert(`この企業では、CSV・印刷・控えの書き出しは「${EXPORTERS[state.exportFrom]}」だけができます。必要なときは、管理者へ頼んでください。`);
+    root.alert(supporting ? '代理確認では、CSV・印刷・控えの書き出しはできません。' : `この企業では、CSV・印刷・控えの書き出しは「${EXPORTERS[state.exportFrom]}」だけができます。必要なときは、管理者へ頼んでください。`);
     return true;
   }
-  watch('exportFrom', value => {
-    state.exportFrom = Object.hasOwn(EXPORTERS, value || '') ? value || '' : 'admin';
-    // ブラウザーの印刷でも、画面の内容が紙に出ないようにする。
-    document.documentElement.toggleAttribute('data-no-print', !canExport());
-  });
+  // ブラウザーの印刷でも、画面の内容が紙に出ないようにする。
+  const showPrint = () => document.documentElement.toggleAttribute('data-no-print', !canExport());
+  if (supporting) showPrint();
+  else watch('exportFrom', value => { state.exportFrom = Object.hasOwn(EXPORTERS, value || '') ? value || '' : 'admin'; showPrint(); });
   document.head.append(el('style', {}, '@media print{html[data-no-print] body{display:none!important}}'));
 
   // ---- 番号の確認 ----
-  watch('guard', value => { state.guard = value && typeof value === 'object' ? value : null; });
+  if (!supporting) watch('guard', value => { state.guard = value && typeof value === 'object' ? value : null; });
   /** 番号らしいものがあれば確かめる。続けてよければ true。一度よいとしたものは、画面を閉じるまで聞かない。 */
   function mayWrite(...texts) {
     if (!state.guard) return true;

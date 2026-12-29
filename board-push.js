@@ -4,10 +4,10 @@
   'use strict';
   if (root.WorkBoardPush) return;
 
-  const SAVED = 'workBoardPush', SENT = 'workBoardPushSchedules';
-  const DAY = 86400000, BEFORE = 15 * 60000, WINDOW = 40 * DAY, MAX_ITEMS = 200, REFRESH = 7 * DAY, CALL_TIME = 20000, LEAVE_TIME = 3000, SYNC_WAIT = 4000;
+  const SAVED = 'workBoardPush', SENT = 'workBoardPushSchedules', SENT_REMINDERS = 'workBoardPushReminders';
+  const DAY = 86400000, BEFORE = 15 * 60000, WINDOW = 40 * DAY, MAX_ITEMS = 200, REFRESH = 7 * DAY, CALL_TIME = 20000, LEAVE_TIME = 3000, SCHEDULE_WAIT = 4000, REMINDER_WAIT = 500, JUST_NOW = 60000;
   const nav = root.navigator, listeners = new Set();
-  let session = null, on = false, registration = null, syncTimer = 0;
+  let session = null, on = false, registration = null;
 
   const read = key => { try { const value = JSON.parse(root.localStorage.getItem(key) || 'null'); return value && typeof value === 'object' ? value : null; } catch { return null; } };
   const write = (key, value) => { try { value ? root.localStorage.setItem(key, JSON.stringify(value)) : root.localStorage.removeItem(key); return true; } catch { return false; } };
@@ -54,6 +54,8 @@
     await subscription?.unsubscribe();
     write(SAVED, null);
   }
+  // 配信サービスにつながらないときは AbortError になる。Braveは初めの設定でこれを止めているため、直し方を分けて案内する。
+  const refusal = error => error?.name !== 'AbortError' ? 'browser' : nav.brave ? 'brave' : 'service';
   async function enable() {
     // 許可の確認は、ボタンを押した操作の中でしか出せない。
     if (await root.Notification.requestPermission() !== 'granted') { emit(); return { status: 'denied' }; }
@@ -67,7 +69,7 @@
       const status = await send(subscription);
       if (status === 'ok') on = true; else if (!Object.keys(read(SAVED)?.boards || {}).length) await forget();
       return { status };
-    } catch (error) { console.warn('この端末で受け取る準備ができませんでした', error); return { status: 'browser' }; } finally { emit(); }
+    } catch (error) { console.warn('この端末で受け取る準備ができませんでした', error); return { status: refusal(error) }; } finally { emit(); }
   }
   async function disable() {
     const saved = read(SAVED);
@@ -96,26 +98,37 @@
     if (!available() || uid === session.uid || !['assign', 'mention'].includes(root.WorkBoardNoticeCore.kindOfType(type)?.id)) return;
     void ask('event', { uid, eventId });
   }
-  // これからの予定の時刻を預ける。前に預けたものと同じなら送らない。消えた予定は、送る直前にサーバーが見分ける。
-  function pending(schedules, now) {
-    return Object.entries(schedules).map(([id, item]) => ({ id, startAt: String(item?.startAt || ''), sendAt: new Date(item?.startAt).getTime() - BEFORE }))
-      .filter(item => item.sendAt > now && item.sendAt < now + WINDOW).sort((a, b) => a.sendAt - b.sendAt).slice(0, MAX_ITEMS);
+  // 知らせる時刻をサーバーへ預ける。前に預けたものと同じなら送らない。消えたものは、送る直前にサーバーが見分ける。
+  // pick は [{ id, at, stamp, item }] を返す。at は知らせる時刻、stamp は変わったかを見分ける値、item は送る内容。
+  function createSync({ action, key, wait, pick }) {
+    let timer = 0, latest = null;
+    async function run() {
+      clearTimeout(timer); timer = 0;
+      const rows = pick(latest, Date.now()).filter(row => row.at < Date.now() + WINDOW).sort((a, b) => a.at - b.at).slice(0, MAX_ITEMS), before = read(key) || {};
+      if (rows.every(row => before[row.id] === row.stamp)) return;
+      if ((await ask(action, { items: rows.map(row => row.item) })).status === 'ok') write(key, Object.fromEntries(rows.map(row => [row.id, row.stamp])));
+    }
+    // 登録してすぐ閉じても預け損ねないよう、画面が隠れたら待たずに送る。
+    root.document.addEventListener('visibilitychange', () => { if (root.document.hidden && timer) void run(); });
+    return value => { latest = value; clearTimeout(timer); timer = setTimeout(run, wait); };
   }
-  function syncSchedules(schedules) {
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(async () => {
-      const items = pending(schedules, Date.now()), key = `${SENT}:${session.roomId}`, before = read(key) || {};
-      if (items.every(item => before[item.id] === item.startAt)) return;
-      if ((await ask('schedules', { items })).status === 'ok') write(key, Object.fromEntries(items.map(item => [item.id, item.startAt])));
-    }, SYNC_WAIT);
-  }
+  // 始まる前の予定。15分前を過ぎてから登録したものは、サーバーがすぐに送る。
+  const upcoming = (schedules, now) => Object.entries(schedules).map(([id, item]) => {
+    const startAt = String(item?.startAt || ''), start = new Date(item?.startAt).getTime();
+    return { id, start, at: start - BEFORE, stamp: startAt, item: { id, startAt, sendAt: start - BEFORE } };
+  }).filter(row => row.start > now);
+  const waiting = (reminders, now) => Object.entries(reminders).map(([id, item]) => ({ id, at: Number(item?.at), stamp: Number(item?.at), item: { id, at: Number(item?.at) } }))
+    .filter(row => row.at > now - JUST_NOW);
 
   // ボード本体と同じ場所を同じ接続で受け取るため、通信は増えない。
-  function watchSchedules() {
-    if (session.canEdit === false) return;
+  function watch(path, sync) {
     const { ref, onValue } = session.sdk.database;
-    onValue(ref(session.db, root.WorkBoardSession.sharedPath(session.roomId, 'schedules')), snapshot => syncSchedules(snapshot.val() || {}),
-      error => console.warn('予定の時刻を預けられませんでした', error));
+    onValue(ref(session.db, path), snapshot => sync(snapshot.val() || {}), error => console.warn('お知らせの時刻を預けられませんでした', error));
+  }
+  function watchTimes() {
+    const { roomId, uid } = session, { sharedPath, personalPath } = root.WorkBoardSession;
+    if (session.canEdit !== false) watch(sharedPath(roomId, 'schedules'), createSync({ action: 'schedules', key: `${SENT}:${roomId}`, wait: SCHEDULE_WAIT, pick: upcoming }));
+    watch(personalPath(roomId, uid, 'reminders'), createSync({ action: 'reminders', key: `${SENT_REMINDERS}:${roomId}:${uid}`, wait: REMINDER_WAIT, pick: waiting }));
   }
 
   // ---- 開いている画面との受け渡し ------------------------------------------
@@ -143,7 +156,7 @@
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(async value => {
     session = value || { account: false };
     if (!available()) return;
-    watchSchedules();
+    watchTimes();
     nav.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'workboard:open-notice') openNotice(event.data); });
     try { await resume(); } catch (error) { console.warn('閉じていても届くお知らせを確かめられませんでした', error); }
     emit();

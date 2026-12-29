@@ -4776,7 +4776,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='document-show'){const paper=originProjects.documents.find(id);if(!paper||(panelOpen&&!closePanel(false,false)))return;closeSearch();originProjects.documents.open(paper.project,id);return originProjects.show(paper.project,'links');}
  if(a==='intake-task'){if(!closePanel(false,false))return;return panelShow('tasks',null,true,originIntake.seed(id)||{});}
  if(a.startsWith('intake-'))return originIntake.action(el);
- if(a.startsWith('dept-'))return void originDepartments.action(el);
+ if(a.startsWith('dept-')||a.startsWith('guest-'))return void originDepartments.action(el);
  if(a.startsWith('staff-'))return void originStaff.action(el);
  if(a.startsWith('bulletin-'))return void originBulletin.action(el);
  if(a.startsWith('checks-'))return void originChecks.action(el);
@@ -5361,7 +5361,8 @@ if(a==='task-done'){toggleTaskDone(id,el);return}
 setIconPlaceholders(mount);initTheme();selectOriginColorMode();syncSnapshot();render();
 // Installed only in an explicitly enabled release. Existing inbox, navigation
 // and canonical board storage remain independent of the messaging workspace.
-if(window.WORK_BOARD_MESSAGING?.enabled===true&&typeof bridge.getMessagingConnection==='function'){
+// 企業のメンバーではない人（社外の人と代理確認）は、会話に入らない。
+if(window.WORK_BOARD_MESSAGING?.enabled===true&&!window.WorkBoardSession?.current()?.outside&&typeof bridge.getMessagingConnection==='function'){
  Promise.all([import('./origin-messaging-entry.js'),import('./origin-messaging-live.js'),window.WorkBoardCompany?.ready]).then(([entry,cloud])=>{
   const recordKind={task:'tasks',schedule:'events',memo:'memos'};
   // 会話は企業のルームに置く。部署や限定プロジェクトを開いていても、同じ会話を使う。

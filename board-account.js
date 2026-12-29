@@ -15,7 +15,7 @@
   // 人の招待と企業での権限は、企業のルーム（全社）だけで扱う。
   const managesPeople = isAdmin && !isPrivate && !isDepartment;
   const path = child => board.accessPath(session.roomId, child);
-  const INVITE_DAYS = 7;
+  const { INVITE_DAYS } = core;
   // 管理者にするのは、参加した後に改めて行う。リンクが別の人に渡ったときの影響を小さくするため。
   const INVITE_ROLES = Object.freeze(Object.keys(ROLES).filter(id => id !== 'admin'));
   let members = {}, requests = {}, invites = {}, stop = null, busy = false;
@@ -33,15 +33,16 @@
       el('dt', {}, '名前'), el('dd', {}, session.user),
       el('dt', {}, 'メールアドレス'), el('dd', {}, session.email),
       el('dt', {}, '権限'), el('dd', {}, session.roleLabel)),
-    isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人は、プロジェクトの「設定」で選びます。')
+    session.outside ? el('p', { class: 'account-note' }, session.outside === 'support' ? '代理確認で開いています。読むことだけできます。' : `社外の人として、この場所だけを${new Date(session.until).toLocaleDateString('ja-JP')}まで使えます。`)
+      : isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人は、プロジェクトの「設定」で選びます。')
       : isDepartment ? el('p', { class: 'account-note' }, isAdmin ? 'この部署の人と権限は、左メニューの「部署と権限」で決めます。新しい人の招待は、企業の管理者が全社の画面で行います。' : '部署での権限を変えたいときは、部署か企業の管理者へ相談してください。')
         : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
           el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
-          inviteSection(), requireSection(), root.WorkBoardPolicy.section((changes, done, audit) => saveWith(async () => changes, done, audit)), keepSection(), root.WorkBoardPersonData.section(() => members), message) : null,
-    secondSection(), root.WorkBoardLogins?.section(), idleSection(),
+          inviteSection(), requireSection(), root.WorkBoardPolicy.section((changes, done, audit) => saveWith(async () => changes, done, audit)), keepSection(), root.WorkBoardPersonData.section(() => members), supportSection(), message) : null,
+    session.outside === 'support' ? null : secondSection(), root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
-      el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
+      session.outside ? null : el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
       session.siteAdmin ? el('a', { class: 'ghost-button', href: 'admin.html' }, '管理者ボード') : null,
       session.boardCount > 1
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
@@ -110,6 +111,38 @@
       await saveWith(async () => ({ [path('messageKeep')]: months ? { months, at: session.sdk.database.serverTimestamp() } : null }), '会話の保存期間を変えました。', ['member.keep', '全員', label]);
       await load().catch(failed);
     });
+    return box;
+  }
+
+  // 困ったときに、運営者へ画面を見てもらう。ふだん、運営者は企業の中を見られない。
+  function supportSection() {
+    const HOURS = [1, 3, 24, 72], place = el('select', { id: 'accountSupportPlace' }), hours = el('select', { id: 'accountSupportHours' }, ...HOURS.map(value => el('option', { value: String(value) }, value < 24 ? `${value}時間` : `${value / 24}日間`)));
+    const allow = el('button', { type: 'submit', class: 'ghost-button' }, '見せる'), open = el('ul', { class: 'account-members' });
+    const form = el('form', { class: 'account-board', novalidate: true }, el('label', { for: 'accountSupportPlace' }, '見せる場所'), place, el('label', { for: 'accountSupportHours' }, '見せる時間'), el('div', {}, hours, allow));
+    const box = el('details', { class: 'account-roles' }, el('summary', {}, '運営者に見てもらう'),
+      el('p', { class: 'account-note' }, '困ったときに、Matoriaの運営者へ画面を見せられます。運営者は、選んだ場所のタスク・予定・メモ・文書などを、決めた時間だけ読めます。変えることや書き出すことはできません。会話、付箋、ToDo、限定プロジェクトは見えません。開いたことは「操作の記録」に残ります。'), form, open);
+    let places = [];
+    async function load() {
+      places = await company.supports();
+      place.replaceChildren(...places.filter(item => !item.support).map(item => el('option', { value: item.id }, item.name)));
+      form.hidden = !place.options.length;
+      open.replaceChildren(...places.filter(item => item.support).map(item => el('li', {}, el('div', {}, el('strong', {}, item.name), el('small', {}, `${new Date(item.support.until).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}まで・${item.support.openedAt ? '運営者が開きました' : 'まだ開いていません'}`)),
+        el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${item.name}を見せるのをやめる`, onclick: () => void change(item, 0, '見せるのをやめました。') }, 'やめる'))));
+    }
+    const failed = error => { console.warn('運営者に見せる設定を読めませんでした', error); report('運営者に見せる設定を読めませんでした。もう一度開いてください。', true); };
+    async function change(item, time, done) {
+      if (busy) return;
+      report('保存しています…');
+      const result = await company.setSupport(item, time);
+      report(result.ok ? done : '保存できませんでした。もう一度お試しください。', !result.ok);
+      await load().catch(failed);
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const item = places.find(entry => entry.id === place.value), time = hours.selectedOptions[0].textContent;
+      if (root.confirm(`「${item.name}」を、これから${time}、Matoriaの運営者に見せますか？\nこの場所の内容をすべて読めるようになります。`)) void change(item, Number(hours.value), `「${item.name}」を${time}見せるようにしました。「問い合わせ」で、困っていることを知らせてください。`);
+    });
+    box.addEventListener('toggle', () => { if (box.open) void load().catch(failed); });
     return box;
   }
 

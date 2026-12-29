@@ -66,7 +66,7 @@ const shown = page => page.evaluate(async () => (await (await navigator.serviceW
 
 test('この端末で受け取るようにすると、相手のしたことと予定が届き、止めると届かない', async ({ page, browser }) => {
   const root = await openBoard(page, '管理'), dialog = await settings(root), box = dialog.locator('.notice-push');
-  await expect(box).toContainText('開いている間だけ届きます');
+  await expect(box.locator('.notice-push-state')).toContainText('開いている間だけ届きます');
   await box.getByRole('button', { name: 'この端末で受け取る' }).click();
   await expect(box).toContainText('閉じていても届きます');
   await shot(page, 'push-on');
@@ -92,7 +92,7 @@ test('この端末で受け取るようにすると、相手のしたことと�
   expect(synced()).toBe(2);
   await settings(root);
   await box.getByRole('button', { name: 'この端末では止める' }).click();
-  await expect(box).toContainText('開いている間だけ届きます');
+  await expect(box.locator('.notice-push-state')).toContainText('開いている間だけ届きます');
   expect(server.devices).toHaveLength(0);
   await other.context().close();
 });
@@ -116,6 +116,27 @@ test('届いたお知らせは件名を出さず、開いている画面が先�
   await expect(root.locator('.sheet')).toContainText('台数を確認する');
 });
 
+test('確認リマインダーと、始まる直前に登録した予定は、画面を閉じていてもサーバーが送る', async ({ page }) => {
+  const root = await openBoard(page, '管理'), dialog = await settings(root);
+  await dialog.getByRole('button', { name: 'この端末で受け取る' }).click();
+  await expect.poll(() => server.devices.length).toBe(1);
+  await page.evaluate(() => window.WorkBoardWorkflowV152.writeReminder('t1', { at: Date.now() + 5000, note: '合成のメモ' }));
+  const startAt = local(Date.now() + 5 * 60000);
+  await putDb(`${sharedPath(ROOM)}/schedules/s2`, { id: 's2', title: '合成の急な予定', startAt, endAt: local(Date.now() + 3600000), assignee: '管理', createdAt: 1, updatedAt: 1 });
+  await expect.poll(() => [...server.jobs.values()].filter(job => job.sendAt < Date.now() + 60000).length, { timeout: 15_000 }).toBe(2);
+  expect(JSON.stringify(server.calls.filter(call => call.action === 'reminders'))).not.toMatch(/合成|管理/);
+  await page.close();
+  await expect.poll(async () => { await server.tick(); return server.delivered.length; }, { timeout: 20_000 }).toBe(2);
+});
+
+test('確認リマインダーのお知らせは、件名を出さず、そのタスクを開くための番号を持つ', async ({ page }) => {
+  const root = await openBoard(page, '管理'), dialog = await settings(root);
+  await dialog.getByRole('button', { name: 'この端末で受け取る' }).click();
+  await expect(dialog.locator('.notice-push')).toContainText('閉じていても届きます');
+  await expect.poll(async () => { await deliver(page, { kind: 'reminder', board: ROOM, item: 't1', tag: 'task:t1:5' }); return shown(page); })
+    .toEqual([{ title: 'Matoria', body: '確認リマインダーの時刻です。', tag: 'task:t1:5', data: { board: ROOM, kind: 'task', id: 't1', key: 'task:t1:5' } }]);
+});
+
 test('通知から開いたときは、ログインの後でその予定が開き、アドレスには残らない', async ({ page }) => {
   const root = await openBoard(page, '管理', { query: '&open=schedule.s1' });
   await expect(root.locator('.sheet')).toContainText('合成の打ち合わせ');
@@ -130,6 +151,22 @@ test('ログアウトすると、この端末の届け先はサーバーにも�
   await expect(page.locator('#boardSessionEmail')).toBeVisible();
   expect(server.devices).toHaveLength(0);
   expect(await page.evaluate(() => [localStorage.getItem('workBoardPush'), localStorage.getItem('synthetic-push')])).toEqual([null, null]);
+});
+
+test('配信サービスにつながらないときは、理由と、Braveでの直し方を示す', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const root = await openBoard(page, '管理'), dialog = await settings(root), error = dialog.locator('.notice-push-error'), start = dialog.getByRole('button', { name: 'この端末で受け取る' });
+  await page.evaluate(() => { PushManager.prototype.subscribe = async () => { throw new DOMException('Registration failed - push service error', 'AbortError'); }; });
+  await start.click();
+  await expect(error).toContainText('配信サービスにつながりませんでした');
+  await page.evaluate(() => Object.defineProperty(navigator, 'brave', { configurable: true, value: {} }));
+  await start.click();
+  await expect(error).toContainText('brave://settings/privacy');
+  await expect(error).toContainText('開き直してください');
+  await expect(start).toBeEnabled();
+  expect(server.devices).toHaveLength(0);
+  await error.scrollIntoViewIfNeeded(); await shot(page, 'push-brave-390');
+  expect(await dialog.locator('.origin-bulk-review-body').evaluate(body => body.scrollWidth - body.clientWidth)).toBe(0);
 });
 
 test('ブラウザを閉じるとログアウトする端末では、使えない理由を示す', async ({ page }) => {

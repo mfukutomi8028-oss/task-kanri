@@ -9,7 +9,7 @@
   // 続けて届いた変更は、1回の描き直しにまとめる。
   const emit = () => { if (!timer) timer = setTimeout(() => { timer = 0; for (const listener of listeners) listener(); }, 30); };
   const here = () => session.roomId, home = () => session.companyId, room = (id, child) => `roomsV2/${id}/${child}`;
-  const enabled = () => Boolean(session?.account && !session.site) && company.kind() !== 'project';
+  const enabled = () => Boolean(session?.account && !session.site && !session.outside) && company.kind() !== 'project';
   const sdk = () => session.sdk.database, at = path => sdk().ref(session.db, path);
   const read = async path => (await sdk().get(at(path))).val();
   const newId = () => sdk().push(at('id')).key;
@@ -44,7 +44,7 @@
   let sheets = null, index = null, desks = null, sent = null, period = '', off = {}, barred = {};
   const today = () => core.textOf(new Date());
   function start() {
-    if (!session.account || session.site) return;
+    if (!session.account || session.site || session.outside === 'support') return;
     watch(at(room(home(), 'access/off')), value => { off = clean(value); });
     watch(at(`companies/${home()}/plan/off`), value => { barred = clean(value); });
     if (!enabled()) return;

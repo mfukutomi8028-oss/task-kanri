@@ -22,7 +22,7 @@ async function open(browser, name, { width = 1366, path = `/?room=${ROOM}`, late
   }, PROJECT);
   await serveFirebaseSdk(page);
   await page.route(PRODUCTION, route => route.abort());
-  if (late) await page.route(/\/origin-news\.js/, async route => { const response = await route.fetch(); await route.fulfill({ response, body: (await response.text()).replace(/day: '[^']+'/, "day: '2099-01-01'") }); });
+  if (late) await page.route(/\/origin-news\.js/, async route => { const response = await route.fetch(); await route.fulfill({ response, body: (await response.text()).replace(/day: '[^']+'/g, "day: '2099-01-01'") }); });
   page.on('dialog', dialog => dialog.accept());
   page.on('console', message => { if (process.env.LOG && /warn|error/.test(message.type())) console.log(message.text().slice(0, 400)); });
   await page.goto(path, { waitUntil: 'domcontentloaded' });
@@ -52,7 +52,7 @@ for (const width of [1366, 390]) test(`${width}px：プランを作って企業�
   const site = await open(browser, '運営', { width, path: '/admin.html' });
   await site.getByRole('button', { name: 'プラン', exact: true }).click();
   await site.getByRole('button', { name: 'プランを作る' }).click();
-  await site.getByLabel('プランの名前').fill('標準'); await site.getByLabel('人数').fill('30'); await site.getByLabel('部署数').fill('10');
+  await site.getByLabel('プランの名前').fill('標準'); await site.getByLabel('人数', { exact: true }).fill('30'); await site.getByLabel('部署数').fill('10');
   await site.getByLabel('予約').uncheck(); await shot(site, `v813-plan-form-${width}`); await fits(site);
   await site.locator('form').getByRole('button', { name: 'プランを作る' }).click();
   await expect(site.locator('.plans')).toContainText('30人・10部署'); await shot(site, `v813-plan-list-${width}`);
@@ -99,12 +99,13 @@ for (const width of [1366, 390]) test(`${width}px：ロゴと色を決めると�
 
 for (const width of [1366, 390]) test(`${width}px：変わったことは一度だけ知らせ、あとから使い方の画面で読める`, async ({ browser }) => {
   test.setTimeout(75_000);
-  for (const name of ['社長', '社員']) await putDb(`roomsV2/${ROOM}/personal/${uidOf(name)}/newsSeen`, 812);
+  for (const name of ['社長', '社員']) await putDb(`roomsV2/${ROOM}/personal/${uidOf(name)}/newsSeen`, 800);
   // 登録した日までの版は知らせないため、今日作った合成アカウントより後の日付にして届ける。
   const staff = await open(browser, '社員', { width, late: true }), banner = staff.locator('.news-banner');
-  await expect(banner).toContainText('週報'); await expect(banner).not.toContainText('企業の管理者へ'); await shot(staff, `v813-news-banner-${width}`); await fits(staff);
+  const newest = await staff.evaluate(() => window.WorkBoardOriginNews.NEWS.find(item => item.all.length).all[0]);
+  await expect(banner).toContainText(newest); await expect(banner).not.toContainText('企業の管理者へ'); await shot(staff, `v813-news-banner-${width}`); await fits(staff);
   await banner.getByRole('button', { name: '確認しました' }).click();
-  await expect(banner).toHaveCount(0); await expect.poll(() => readDb(`roomsV2/${ROOM}/personal/${uidOf('社員')}/newsSeen`)).toBeGreaterThan(812);
+  await expect(banner).toHaveCount(0); await expect.poll(() => readDb(`roomsV2/${ROOM}/personal/${uidOf('社員')}/newsSeen`)).toBeGreaterThan(800);
   await staff.locator('#workspace .page-help').click();
   await staff.getByRole('button', { name: '変わったこと' }).click();
   const dialog = staff.locator('.news-dialog');

@@ -13,14 +13,15 @@ export const isBoardMember=member=>record(member)&&['admin','editor','contributo
 
 // 停止中の企業は、だれも使えない。部署と限定プロジェクトは、それを持つ企業を抜けた人も使えない。
 // ログインした時刻と、2段階認証を使ったか。外された端末（logins の out）と、企業が求める2段階認証を使っていないログイン、企業が決めた日数を過ぎたログインは断る。
-// 許可の設定（account-rules.mjs）の keptIn・isStrong・isFresh と同じ判定。
+// 社外の人（企業の guests）は、決めた1つの場所だけを、期限まで使える。
+// 許可の設定（account-rules.mjs）の keptIn・isStrong・isFresh・isGuestHere と同じ判定。
 export const loginOf=identity=>({at:identity.auth_time,strong:typeof identity.firebase?.sign_in_second_factor==='string'});
 /** サーバーが本人の代わりに書き込むときの印。許可の設定は、ここでも本人のログインの時刻と2段階認証を確かめる。 */
 export const loginClaims=login=>({auth_time:login?.at??0,...(login?.strong?{firebase:{sign_in_second_factor:'verified'}}:{})});
 export async function mayUseCompany(read,room,uid,login){
   const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,company=origin?.company||origin?.from||room;
-  const [paused,member,out,needed,days]=await Promise.all([read(`companies/${company}/paused`),company===room||read(`roomsV2/${company}/access/members/${uid}`),read(`roomsV2/${company}/access/logins/${uid}/s${login?.at}/out`),read(`roomsV2/${company}/access/secondFactor`),read(`roomsV2/${company}/access/loginDays`)]);
-  return paused===null&&out===null&&(needed===null||login?.strong===true)&&(days===null||Date.now()<(login?.at+days*86400)*1000)&&(member===true||isBoardMember(member));
+  const [paused,guest,member,out,needed,days]=await Promise.all([read(`companies/${company}/paused`),company===room?null:read(`roomsV2/${company}/access/guests/${uid}`),company===room||read(`roomsV2/${company}/access/members/${uid}`),read(`roomsV2/${company}/access/logins/${uid}/s${login?.at}/out`),read(`roomsV2/${company}/access/secondFactor`),read(`roomsV2/${company}/access/loginDays`)]);
+  return paused===null&&out===null&&(needed===null||login?.strong===true)&&(days===null||Date.now()<(login?.at+days*86400)*1000)&&(member===true||isBoardMember(member)||record(guest)&&guest.place===room&&guest.until>Date.now());
 }
 
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。許可の設定（account-rules.mjs の inTerm）と同じ判定。

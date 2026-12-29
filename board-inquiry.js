@@ -8,7 +8,7 @@
   const board = root.WorkBoardSession, el = board.element;
   let dialog = null;
 
-  const available = () => Boolean(board.current()?.account && !board.current().site);
+  const available = () => { const now = board.current(); return Boolean(now?.account && !now.site && !now.outside); };
   // どの画面で困っているかを、送る人が書かなくても伝わるようにする。
   const screenName = () => document.getElementById('modernOriginRoot')?.dataset.screen || '不明';
   const version = () => String(root.WORK_BOARD_RELEASE?.version || '不明').slice(0, 20);
