@@ -151,7 +151,7 @@ test('origin ToDo create saves requested initial status without a second write',
 
 test('origin history search uses filtered results without changing completion metrics',()=>{
  assert.match(source,/function originVisibleCompletedTodos\(\)/);
- assert.match(source,/const query=todoSearchHistory\?todoQuery\.trim\(\)\.toLocaleLowerCase\(\):''/);
+ assert.match(source,/WorkBoardSearchText\.matcher\(todoSearchHistory\?todoQuery:''\)/);
  assert.match(source,/const totalDone=data\.todos\.length-pending\.length/);
  assert.match(source,/Math\.round\(totalDone\/data\.todos\.length\*100\)/);
  assert.match(source,/data-action="todo-search-history" aria-pressed="\$\{todoSearchHistory\}"/);

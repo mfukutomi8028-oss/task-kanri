@@ -1,7 +1,7 @@
 // ごみ箱の画面と、消した直後の「元に戻す」。保存は trash-store.js、戻す計算は trash-core.js。
 (function installOriginTrash(root) {
   'use strict';
-  const store = root.WorkBoardTrash, core = root.WorkBoardTrashCore, NOTICE_TIME = 10000;
+  const store = root.WorkBoardTrash, core = root.WorkBoardTrashCore;
   if (!store || !core || root.WorkBoardOriginTrash) return;
   const css = `
 .trash-list{display:grid;margin:14px 0 0;padding:0;list-style:none}
@@ -10,7 +10,6 @@
 .trash-list small{display:block;margin-top:2px;color:var(--muted);font-size:13px;line-height:1.6}
 .trash-list small .is-soon{color:var(--red);font-weight:650}
 .trash-list .trash-kind{display:inline-block;margin-right:8px;color:var(--muted);font-size:12px}
-.done-notice#originTrashNotice{flex-wrap:nowrap}#originTrashNotice p{flex:1 1 auto}#originTrashNotice button{flex:none}
 .trash-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 @media(max-width:600px){.trash-list li{grid-template-columns:1fr}.trash-actions{justify-content:flex-start}}`;
   const ERRORS = {
@@ -19,8 +18,8 @@
     files: '添付を消せなかったため、途中で止めました。時間をおいて、もう一度お試しください。', 'permission-denied': 'この操作をする権限がありません。'
   };
 
-  function create({ mount, esc, notify, refresh }) {
-    let items = null, state = 'idle', busy = false, timer = 0, undoKeys = null;
+  function create({ mount, esc, notify, refresh, showUndo }) {
+    let items = null, state = 'idle', busy = false;
     const pad = value => String(value).padStart(2, '0'), day = at => { const d = new Date(at); return `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${pad(d.getMinutes())}`; };
     async function load() {
       if (state === 'loading') return;
@@ -61,31 +60,17 @@
     }
 
     // ---- 消した直後の「元に戻す」 ----
-    const box = document.createElement('div');
-    box.className = 'done-notice'; box.id = 'originTrashNotice'; box.hidden = true; box.setAttribute('role', 'status');
-    mount.appendChild(box);
-    const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); undoKeys = null; };
-    const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (box.matches(':hover') || box.contains(mount.activeElement)) wait(); else hide(); }, NOTICE_TIME); };
     // 消したことのお知らせなら、「元に戻す」を付けて代わりに出す。出したら true。
     function offer(message) {
       if (!/削除しました/.test(message)) return false;
       const keys = store.claim();
       if (!keys || !store.canRestore()) return false;
-      const done = mount.querySelector('#originDoneNotice'), toast = mount.querySelector('#originToast');
-      if (done) done.hidden = true; if (toast) toast.hidden = true;
       // 削除の処理が出す同じ内容のお知らせは重ねない。失敗のお知らせは残す。
       const plain = document.getElementById('toast');
       if (plain && !plain.classList.contains('is-error')) plain.hidden = true;
-      box.innerHTML = `<p>${esc(message)}</p><button type="button" data-trash-undo>元に戻す</button><button type="button" class="done-close" data-trash-close aria-label="閉じる">×</button>`;
-      undoKeys = keys; box.hidden = false; wait();
+      showUndo(message, () => restore(keys));
       return true;
     }
-    box.addEventListener('click', event => {
-      event.stopPropagation();
-      const keys = undoKeys;
-      if (event.target.closest('[data-trash-close]')) return hide();
-      if (event.target.closest('[data-trash-undo]') && keys && !busy) { hide(); void restore(keys); }
-    });
     store.subscribe(() => { if (state === 'ready') state = 'idle'; });
     return Object.freeze({ markup, action, offer });
   }

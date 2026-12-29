@@ -133,7 +133,7 @@ button.doc-task:hover{border-color:var(--accent);color:var(--accent-dark)}
 .doc-clash>div{grid-template-columns:1fr}.doc-clash>div>label+label{border-left:0;border-top:1px solid var(--line)}}`;
   const PRINT = 'h1{font-size:18pt;margin:0 0 2mm}h3{font-size:14pt;border-bottom:.3mm solid #999}h4{font-size:12pt}h5{font-size:11pt}p.meta{color:#555;font-size:9pt}table{border-collapse:collapse;width:100%}th,td{border:.2mm solid #888;padding:1.5mm 2.5mm;text-align:left;vertical-align:top}th{background:#eee}tr{break-inside:avoid}h3,h4,h5{break-after:avoid}pre{border:.2mm solid #aaa;padding:3mm;white-space:pre-wrap}blockquote{margin:0;padding-left:4mm;border-left:1mm solid #aaa}.doc-checks{list-style:none;padding-left:0}a{color:inherit}img{max-width:100%;max-height:200mm;vertical-align:top}';
 
-  function create({ mount, esc, icon, notify, confirm, drafts, today, dateLabel, getProject, getProjects, getTasks, files, canWork, refresh, isActive, openProject, newTask, onLoaded, linksMarkup, linkCount }) {
+  function create({ mount, esc, icon, notify, confirm, drafts, today, dateLabel, getProject, getProjects, getTasks, files, canWork, refresh, isActive, openProject, newTask, onLoaded, copyLink, linksMarkup, linkCount }) {
     const $ = selector => mount.querySelector(selector);
     const chosen = new Map();
     // edit は書いている文書、clash は重なった変更、log は変更履歴、wait は番号が付くのを待っているタスク。
@@ -173,8 +173,8 @@ button.doc-task:hover{border-color:var(--accent);color:var(--accent-dark)}
 
     // ---- 左の一覧 ----------------------------------------------------------
     function sideMarkup() {
-      const all = store.tree(project().id), needle = query.trim().toLocaleLowerCase(), open = mode === 'files' || (mode === 'edit' && !edit.id) ? null : docId();
-      const list = needle ? all.filter(item => item.title.toLocaleLowerCase().includes(needle)).map(item => ({ ...item, depth: 0 })) : all;
+      const all = store.tree(project().id), needle = query.trim(), matches = root.WorkBoardSearchText.matcher(needle), open = mode === 'files' || (mode === 'edit' && !edit.id) ? null : docId();
+      const list = needle ? all.filter(item => matches(item.title)).map(item => ({ ...item, depth: 0 })) : all;
       const rows = list.map(item => `<li><button type="button" data-action="doc-open" data-id="${esc(item.id)}" style="--depth:${item.depth}" ${item.id === open ? 'aria-current="page"' : ''}>${icon('notes', 16)}<span>${esc(item.title)}</span></button></li>`).join('');
       const empty = store.state() === 'error' ? '文書の一覧を読み込めませんでした。' : store.state() !== 'ready' ? '読み込んでいます…' : needle ? '題名に合う文書はありません。' : 'まだ文書はありません。';
       return `<aside class="doc-side" aria-label="文書の一覧"><div class="doc-side-head"><h2>文書</h2>${canWork() && store.state() === 'ready' ? `<button type="button" class="text-button" data-action="doc-new">${icon('plus', 15)}追加</button>` : ''}</div>
@@ -194,7 +194,7 @@ ${files.available() ? `<button type="button" class="doc-side-links" data-action=
       const act = (action, label, extra = '') => `<button type="button" data-action="${action}" ${extra}>${label}</button>`;
       return `${back()}<section class="project-panel"><div class="doc-head"><div><h2 id="documentTitle" tabindex="-1">${esc(item.title)}</h2><p class="doc-meta">${esc(item.by)}が${time(item.updatedAt)}に更新</p></div>
 <div class="doc-actions">${editable ? `<button type="button" class="primary-button" data-action="doc-edit">${icon('edit', 16)}編集</button>` : ''}<details class="doc-menu"><summary aria-label="この文書のほかの操作">${icon('more', 17)}ほかの操作</summary><div>
-${editable ? act('doc-new', '下に文書を追加', `data-id="${esc(item.id)}"`) + act('doc-move', '置き場所を変える') + (siblings.length > 1 ? act('doc-shift', '1つ上へ', `data-value="-1"${at ? '' : ' disabled'}`) + act('doc-shift', '1つ下へ', `data-value="1"${at < siblings.length - 1 ? '' : ' disabled'}`) : '') : ''}${act('doc-log', '変更履歴')}${act('doc-print', '印刷')}${editable ? act('doc-delete', '削除', 'class="project-danger"') : ''}</div></details></div></div>
+${editable ? act('doc-new', '下に文書を追加', `data-id="${esc(item.id)}"`) + act('doc-move', '置き場所を変える') + (siblings.length > 1 ? act('doc-shift', '1つ上へ', `data-value="-1"${at ? '' : ' disabled'}`) + act('doc-shift', '1つ下へ', `data-value="1"${at < siblings.length - 1 ? '' : ' disabled'}`) : '') : ''}${act('doc-link', 'リンクをコピー')}${act('doc-log', '変更履歴')}${act('doc-print', '印刷')}${editable ? act('doc-delete', '削除', 'class="project-danger"') : ''}</div></details></div></div>
 <p class="doc-peers" id="documentPeers" role="status">${peersText()}</p>
 ${heads.length > 2 ? `<details class="doc-toc"${tocOpen ? ' open' : ''}><summary>目次</summary><ol>${heads.map(head => `<li><button type="button" data-action="doc-jump" data-value="${head.id}" style="--depth:${head.level - 1}">${esc(head.text)}</button></li>`).join('')}</ol></details>` : ''}
 <div class="doc-body" id="documentBody">${now.text.trim() ? words.markup(now.text, { mention, canCheck: editable, picture: pictures(item.id) }) : `<p class="project-note">まだ本文がありません。${editable ? '「編集」から書き始めてください。' : ''}</p>`}</div></section>${files.section('document', item.id, 'project-panel')}`;
@@ -402,6 +402,7 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
           notify('前の版の内容に戻しました。');
           return void openLog();
         }
+        if (name === 'doc-link') { $('.doc-menu').open = false; return void copyLink(`${project().id}.${docId()}`); }
         if (name === 'doc-delete') {
           const item = store.find(docId()), under = store.all().filter(other => other.parent === item.id).length;
           if (!confirm(`「${item.title}」を削除しますか？\n${root.WorkBoardTrash.advice()}${under ? `\n下にある文書${under}件は、1段上に残ります。` : ''}`)) return;
@@ -460,8 +461,8 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
     function suggest(always = false) {
       const box = area(), before = box.value.slice(0, box.selectionStart), match = /(?:^|[^\w#＃&/])[#＃]([^\s#＃]{0,20})$/.exec(before);
       if (!match || box.selectionStart !== box.selectionEnd || (!always && !match[1] && /(?:^|\n)[#＃]$/.test(before))) return closePick();
-      const needle = match[1].toLocaleLowerCase(), own = project().id;
-      const found = getTasks().filter(task => task.number && (String(task.number).startsWith(needle) || task.title.toLocaleLowerCase().includes(needle)))
+      const needle = root.WorkBoardSearchText.fold(match[1]), matches = root.WorkBoardSearchText.matcher(needle), own = project().id;
+      const found = getTasks().filter(task => task.number && (String(task.number).startsWith(needle) || matches(task.title)))
         .sort((a, b) => (String(b.number) === needle) - (String(a.number) === needle) || (b.projectId === own) - (a.projectId === own) || a.completed - b.completed || b.number - a.number).slice(0, PICKS);
       if (!found.length) return closePick();
       closePick();
@@ -617,7 +618,7 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
       markup, action, leave, isHeld, redraw, taskCreated, open(projectId, id) { if (edit || mode !== 'read') leave(); chosen.set(projectId, id); },
       count: projectId => { store.open(); return store.state() === 'ready' ? store.all().filter(item => item.project === projectId).length : null; },
       onData() { void settleTasks(); fillCiting(); if (mode === 'files') files.refresh(); }, fillCiting,
-      citing, find: store.find,
+      citing, find: store.find, openId: docId,
       // 詳細検索で、題名を探すための一覧。
       titles() { store.open(); return store.all(); },
       // 業務メモの内容で、新しい文書を書き始める。保存するまでは文書にならず、元のメモは変えない。

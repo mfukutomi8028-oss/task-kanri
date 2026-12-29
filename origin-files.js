@@ -223,9 +223,9 @@ ${rows || waiting ? `<ul class="file-list">${rows}${waiting}</ul>` : ''}${state}
       return found && { title: found.title, project: found.projectId ?? found.project ?? '', label: item.kind === 'task' && found.number ? `#${found.number} ${found.title}` : found.title };
     }
     function chosen() {
-      const words = page.query.trim().toLocaleLowerCase(), name = new Intl.Collator('ja', { numeric: true }).compare;
+      const matches = root.WorkBoardSearchText.matcher(page.query), name = new Intl.Collator('ja', { numeric: true }).compare;
       const list = store.all().items.map(item => ({ ...item, source: sourceOf(item) }))
-        .filter(item => (page.wide || item.source?.project === page.project) && (!page.group || groupOf(item.name)[0] === page.group) && (!words || `${item.name}\n${item.source?.label || ''}\n${item.by}`.toLocaleLowerCase().includes(words)));
+        .filter(item => (page.wide || item.source?.project === page.project) && (!page.group || groupOf(item.name)[0] === page.group) && matches(item.name, item.source?.label, item.by));
       const by = { new: () => 0, name: (a, b) => name(a.name, b.name), kind: (a, b) => GROUPS.indexOf(groupOf(a.name)) - GROUPS.indexOf(groupOf(b.name)) || name(a.name, b.name), size: (a, b) => b.bytes - a.bytes, source: (a, b) => Number(!a.source) - Number(!b.source) || name(a.source?.label || '', b.source?.label || '') }[page.sort];
       return list.sort((a, b) => by(a, b) || b.at - a.at);
     }

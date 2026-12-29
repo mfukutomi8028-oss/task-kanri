@@ -194,8 +194,7 @@
       notice = { undo, ids: before.map(task => task.id), reason: REASONS[0] };
       box.innerHTML = `<p>${esc(label)}</p>${completed ? `<label>理由<select data-done-reason aria-label="完了の理由">${REASONS.map(reason => `<option>${reason}</option>`).join('')}</select></label>` : ''}${undo ? '<button type="button" data-done-undo>元に戻す</button>' : ''}<button type="button" class="done-close" data-done-close aria-label="お知らせを閉じる">×</button>`;
       box.hidden = false;
-      const toast = mount.querySelector('#originToast');
-      if (toast) toast.hidden = true;
+      for (const other of mount.querySelectorAll('#originUndoNotice,#originToast')) other.hidden = true;
       wait();
     }
     const ownership = () => ({ ownerRoom: getSnapshot().roomId, ownerUser: getSnapshot().currentUser });

@@ -111,15 +111,15 @@
     });
   }
 
-  const searchable = task => [task.title, task.status, task.priority, task.category, task.assignee, task.requester, task.desc, task.fieldWords, ...(task.tags || [])].join(' ').toLocaleLowerCase();
+  const searchable = task => [task.title, task.status, task.priority, task.category, task.assignee, task.requester, task.desc, task.fieldWords, ...(task.tags || [])];
   // 区分・検索の言葉・くわしい条件をすべて合わせた判定。件数を出す場所は、必ずこれを使う。
   // unstarted: 開始日より前のタスクも出す表示（ガントチャート）。くわしい条件で探すときは、どの表示でも出して件数をそろえる。
   function tester(filter, { today, me = '', unstarted = false }) {
     const value = normalize(filter), inScope = SCOPES[value.scope], detail = matcher(value, { today, me });
-    const words = (value.words || '').toLocaleLowerCase(), number = Number(/^[#＃](\d+)$/.exec(words)?.[1] || 0);
+    const words = value.words || '', matches = root.WorkBoardSearchText.matcher(words), number = Number(/^#(\d+)$/.exec(root.WorkBoardSearchText.fold(words))?.[1] || 0);
     const hideFuture = !unstarted && !count(value) && STARTED_ONLY.includes(value.scope);
     return task => inScope(task, today) && !(hideFuture && task.startDate > today) && detail(task)
-      && (!words || (number ? task.number === number : searchable(task).includes(words)));
+      && (!words || (number ? task.number === number : matches(searchable(task))));
   }
 
   // 画面のURLに残す短い文字列。並びを固定し、同じ条件は必ず同じ文字列になる。
