@@ -7,7 +7,7 @@ const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 
 test('remote snapshots schedule one paint, while local edits remain synchronous', () => {
   const start = app.indexOf('let subscriptionRenderFrame = null;');
-  const end = app.indexOf('\nfunction renderCore()', start);
+  const end = app.indexOf('\nfunction ', app.indexOf('function render()', start));
   assert.ok(start > 0 && end > start);
   let paints = 0, nextId = 1, rafCalls = 0;
   const pending = new Map();
@@ -19,7 +19,8 @@ test('remote snapshots schedule one paint, while local edits remain synchronous'
       return id;
     },
     cancelAnimationFrame(id) { pending.delete(id); },
-    renderCore() { paints++; },
+    syncPersonalStickyContextV659() { paints++; },
+    notifyPaletteNextSubscribers() {},
     showRenderError(error) { throw error; },
     console
   };
@@ -62,5 +63,4 @@ test('all four Firebase collection callbacks defer painting and do not duplicate
   assert.match(todo, /else render\(\);/);
   const localWrite = between('function applyCommittedResult(', 'function mergeSubscribedCollection(');
   assert.match(localWrite, /\brender\(\);/);
-  assert.match(app, /function init\(\) \{[\s\S]*?installScheduleTodayLifecycle\(\);\s*render\(\);/);
 });

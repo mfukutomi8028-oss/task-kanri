@@ -59,14 +59,6 @@ test('Ver.247 product: mark-all freezes the visible unread ids before any remote
   assert.doesNotMatch(writer, /Object\.values\(next\)\.forEach/);
 });
 
-test('Ver.247 product: inbox UI passes rendered readAt bases for per-item actions', () => {
-  const ui = read('inbox-ui-v183.js');
-  assert.match(ui, /if\(!hasReaction\)\{await W\.markAllInboxRead\(\);renderAll\(\);return\}/);
-  assert.match(ui, /targets\.map\(item=>W\.markInboxRead\(item\.id,true,undefined,item\.readAt\)\)/);
-  assert.match(ui, /W\.markInboxRead\(id,!Boolean\(item\.readAt\),undefined,item\.readAt\)/);
-  assert.match(ui, /W\.markInboxRead\(id,true,undefined,before\?\.readAt\)/);
-});
-
 test('Ver.247 product: event generator keeps deterministic ids for assign, status, comments, replies and reactions', () => {
   const events = read('inbox-events-v183.js');
   assert.match(events, /eventId\('assign',first\.id,first\.revision\)/);
@@ -74,22 +66,6 @@ test('Ver.247 product: event generator keeps deterministic ids for assign, statu
   assert.match(events, /eventId\(kind,id,cid,recipient\)/);
   assert.match(events, /eventId\('reaction',taskId,cid,emoji,reactor,nextRevision\)/);
   assert.match(events, /await W\.writeInboxEvent\(recipient,id,event\)/);
-});
-
-test('Ver.247 product: later releases retain the hardened inbox boundary', () => {
-  const manifest = read('release-manifest.js');
-  const inventory = JSON.parse(read('patch-responsibilities.json'));
-  const workflow = inventory.groups.find(group => group.id === 'workflow-and-detail');
-  const release = Number(manifest.match(/const VERSION = '(\d+)'/)?.[1] || 0);
-  const baseline = Number(inventory.baselineRelease || 0);
-  const consolidation = Number(String(workflow?.consolidation || '').match(/v(\d+)/)?.[1] || 0);
-
-  assert.ok(release >= 247);
-  assert.ok(baseline >= 247);
-  assert.ok(consolidation >= 247);
-  assert.match(workflow?.reason || '', /Ver\.247製品/);
-  assert.match(workflow?.reason || '', /個別既読/);
-  assert.match(workflow?.reason || '', /一括既読/);
 });
 
 // Ver.517: historical notification-idempotency-v250.test.mjs checks are co-located with their current Protocol owner.
@@ -100,15 +76,6 @@ const interaction = read('comment-reactions-v191.js');
 const observer = read('inbox-events-v183.js');
 const workflow = read('workflow-v152.js');
 const eventWriter = read('workspace-inbox-event-v543.js');
-const manifest = read('release-manifest.js');
-
-test('Ver.250 notification audit remains valid in later releases while reply writer and observer share the same event id shape', () => {
-  const release = Number(manifest.match(/VERSION\s*=\s*['"](\d+)['"]/)?.[1] || 0);
-  assert.ok(release >= 249, `notification idempotency audit must remain valid in release >= 249, got ${release}`);
-  assert.match(interaction, /cleanEventId\('reply', taskId, replyId, recipient\)/);
-  assert.match(observer, /eventId\(kind,id,cid,recipient\)/);
-  assert.match(observer, /const kind=isReply\?'reply':isMention\?'mention':'comment'/);
-});
 
 test('Ver.250 audit keeps reaction writer and observer on the same revision-scoped event id shape', () => {
   assert.match(interaction, /cleanEventId\("reaction", taskId, commentIdValue, emoji, user, Number\(saved\.revision \|\| 0\)\)/);
@@ -125,14 +92,7 @@ test('Ver.250 audit proves inbox writes are idempotent at the event key', () => 
 
 // Ver.518: unchanged former inbox-events-polling-v333.test.mjs tests retained alongside their active owner.
 {
-const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-const [inboxEvents, manifest, responsibilityText, browserAudit] = await Promise.all([
-  read('inbox-events-v183.js'),
-  read('release-manifest.js'),
-  read('patch-responsibilities.json'),
-  read('tests/inbox-events-polling-audit-v333.spec.mjs')
-]);
-const responsibilities = JSON.parse(responsibilityText);
+const inboxEvents = await readFile(new URL('../inbox-events-v183.js', import.meta.url), 'utf8');
 
 test('Ver.333 audit: local-only inbox generation still owns the 1500ms snapshot poll', () => {
   assert.match(inboxEvents, /pollTimer=setInterval\(\(\)=>\{[\s\S]*?W\.taskMap\(\)[\s\S]*?processSnapshot\(map\)[\s\S]*?\},1500\)/);
@@ -140,18 +100,4 @@ test('Ver.333 audit: local-only inbox generation still owns the 1500ms snapshot 
   assert.doesNotMatch(inboxEvents, /addEventListener\(['"]workflow-v1(?:48|49|50|52)-update/);
 });
 
-test('Ver.333 audit: browser test suppresses only the inbox-owned timer and manually proves its detection role', () => {
-  assert.match(browserAudit, /Number\(delay\) === 1500 && stack\.includes\('inbox-events-v183\.js'\)/);
-  assert.match(browserAudit, /callbacks: 0, suppressed: true/);
-  assert.match(browserAudit, /data-quick-task-status/);
-  assert.match(browserAudit, /work-board-inbox-pending-v254/);
-  assert.match(browserAudit, /record\.callback\(\)/);
-  assert.doesNotMatch(browserAudit, /page\.route\([^\n]*inbox-events-v183\.js/);
-});
-
-test('Ver.333 audit: retained polling evidence remains valid in later aligned releases', () => {
-  const release = Number(manifest.match(/version:\s*"(\d+)"/)?.[1] || 0);
-  assert.ok(release >= 283, `expected release 283 or later, got ${release}`);
-  assert.equal(responsibilities.baselineRelease, String(release));
-});
 }

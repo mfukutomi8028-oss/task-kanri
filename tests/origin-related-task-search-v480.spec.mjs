@@ -12,7 +12,7 @@ test('Origin related task search keeps selection, and unlink changes only the sc
   });
   await page.goto('/?room=origin-related-search-room',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el => el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const host=page.locator('#modernOriginRoot');
   const ids=await page.evaluate(async () => {
     const bridge=window.WorkBoardPaletteBridge;

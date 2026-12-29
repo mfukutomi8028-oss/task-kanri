@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const REQUIRED = Object.freeze(['index.html', 'release-manifest.js', 'ui-motion-v533.css']);
+const REQUIRED = Object.freeze(['index.html', 'release-manifest.js', 'color-themes-v329.css']);
 
 export function normalizePagesBase(value) {
   const url = new URL(value);

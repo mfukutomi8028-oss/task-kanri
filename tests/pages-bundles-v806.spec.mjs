@@ -24,7 +24,6 @@ async function open(page, { block = '', edit = null } = {}) {
     localStorage.setItem('systemTaskRoomId', 'test-bundles');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-bundles', JSON.stringify(['田中']));
-    localStorage.removeItem('workBoardFallbackDisplay');
   });
   await page.goto('/?room=test-bundles');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');

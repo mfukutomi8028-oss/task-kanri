@@ -9,7 +9,7 @@ async function boot(page, { width = 1366, height = 900, at = '' } = {}) {
   if (at) await page.clock.install({ time: new Date(at) });
   await page.addInitScript(room => {
     Object.defineProperty(window, 'firebaseConfig', { configurable: true, get() { return null; }, set() {} });
-    localStorage.setItem('systemTaskUser', '福冨'); localStorage.setItem('systemTaskRoomId', room); localStorage.removeItem('workBoardFallbackDisplay');
+    localStorage.setItem('systemTaskUser', '福冨'); localStorage.setItem('systemTaskRoomId', room); 
   }, ROOM);
   await page.goto(`/?room=${ROOM}`);
   await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');

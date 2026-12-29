@@ -12,5 +12,6 @@ test('作ったリンクは、同じ項目として読み戻せる', () => {
 });
 test('知らない種類、番号の足りない文書、余分な区切りは開かない', () => {
   assert.equal(build('https://example.test/', 'r', 'todo', 'x'), '');
-  for (const value of [null, '', 'todo.x', 'task.', 'task.a.b', 'document.a', 'document.a.b.c', 'task']) assert.equal(parse(value), null);
+  assert.deepEqual(parse('due.2026-12-29'), { kind: 'due', id: '2026-12-29' });
+  for (const value of [null, '', 'due.today', 'todo.x', 'task.', 'task.a.b', 'document.a', 'document.a.b.c', 'task']) assert.equal(parse(value), null);
 });

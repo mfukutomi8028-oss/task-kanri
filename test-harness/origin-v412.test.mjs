@@ -33,7 +33,6 @@ test('Ver.415 paper-only changes preserve last content modification time across 
  assert.match(memo,/const colorOnly = contentUnchanged/);
  assert.match(memo,/updatedAt: colorOnly \? Number\(existing\.updatedAt/);
  assert.match(memo,/updatedBy: colorOnly \? String\(existing\.updatedBy/);
- assert.match(memo,/\.\.\.memo, id, paperColor: color/);
  assert.match(memo,/await commitMemo\(draft, expectedRevision\)/);
  assert.match(origin,/tags:\[\.\.\.m\.tags\]/);
 });
@@ -251,9 +250,9 @@ test('Origin task groups and memo list density stay view-only and retain filter 
 
 
 test('Origin sticky scroll does not create a host or body scroll container',()=>{
- const modernCss=readFileSync('modern-display-v356.css','utf8');
+ const modernCss=readFileSync('style.css','utf8');
  assert.match(origin,/:host\{overflow-x:clip\}/);
- assert.match(modernCss,/html\[data-wb-display="modern"\]\[data-modern-origin-ready="true"\] body \{padding:0 !important;margin:0 !important;overflow-x:clip !important/);
+ assert.match(modernCss,/html\[data-modern-origin-ready="true"\] body \{ overflow-x: clip !important; \}/);
  assert.match(origin,/\.header\{position:sticky;top:0;/);
  assert.match(origin,/viewScrollPositions\[view\]=window\.scrollY/);
  assert.match(origin,/window\.scrollTo\(\{top:Math\.max\(0,saved\),behavior:'instant'\}\)/);

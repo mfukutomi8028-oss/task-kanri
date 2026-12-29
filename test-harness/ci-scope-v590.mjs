@@ -5,18 +5,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CORE_SMOKE = ['tests/ui-smoke.spec.mjs', 'tests/user-reported-stability-v319.spec.mjs'];
-const CLASSIC_MOBILE = ['tests/mobile-regression-v187.spec.mjs'];
-const TASK = ['tests/task-dialog-ui-v320.spec.mjs', 'tests/mobile-regression-v187.spec.mjs'];
-const TODO = ['tests/mobile-regression-v187.spec.mjs', 'tests/todo-history-boundary-audit-v266.spec.mjs'];
-const SCHEDULE = ['tests/mobile-schedule-label-v203.spec.mjs', 'tests/mobile-regression-v187.spec.mjs'];
-const THEME = ['tests/classic-dark-themes-v330.spec.mjs', 'tests/classic-color-theme-v329.spec.mjs'];
-const ORIGIN = ['tests/origin-modern-v372.spec.mjs'];
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// 画面はOriginひとつ。どの画面部品を直しても、起動と主要操作の検査は必ず通す。
+const CORE_SMOKE = ['tests/modern-display-v356.spec.mjs', 'tests/origin-modern-v372.spec.mjs', 'tests/startup-direct-mode-v415.spec.mjs'];
+const SCHEDULE = [...CORE_SMOKE, 'tests/recurrence-reservation-v657.spec.mjs'];
+const THEME = [...CORE_SMOKE, 'tests/origin-accessibility-v720.spec.mjs'];
 
 function isFullInfrastructure(file) {
   return file.startsWith('.github/workflows/')
     || /^(package(-lock)?\.json|playwright\.config\.mjs|firebase\.json)$/.test(file)
-    || /^(test-harness\/(run-protocol|static-server|run-firebase-browser|run-firebase-grep-audits-v480|run-firebase-audit-suites-v479)\.mjs)$/.test(file);
+    || /^(test-harness\/(run-protocol|static-server|run-firebase-browser)\.mjs)$/.test(file);
 }
 
 // Paths that can change messaging behavior or its Edge/Rules release surface.
@@ -39,6 +37,8 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
   // browser specs on Chromium and WebKit): only for messaging-related changes.
   let messaging = forceFull;
   const add = (...items) => items.forEach(item => targets.add(item));
+  // 名前を変えた・消した検査は、実行対象に入れると起動に失敗するため、主要検査で代える。
+  const addSpec = file => fs.existsSync(path.join(ROOT, file)) ? add(file) : add(...CORE_SMOKE);
   for (const file of files) {
     if (isMessagingPath(file)) messaging = true;
     if (isFullInfrastructure(file) || file === 'app.js' || file === 'config.js') {
@@ -57,55 +57,34 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
     if (file.startsWith('test-harness/')) {
       // Protocol discovers *.test.mjs automatically. Helpers are reviewed
       // through Protocol; unknown executable helpers fail closed.
-      if (!file.endsWith('.test.mjs') && !/^test-harness\/(ci-scope-v590|ci-failure-digest|pages-|build-pages-runtime|root-markdown-reference|asset-retirement-inventory|stage-e-archived-reference-guard|legacy-ownership|legacy-retirement-evidence|legacy-png-contract)/.test(file)) {
+      if (!file.endsWith('.test.mjs') && !/^test-harness\/(ci-scope-v590|ci-failure-digest|pages-|build-pages-runtime)/.test(file)) {
         fullBrowser = true; firebase = true; authorization = true;
       }
       continue;
     }
-    // Retired Palette test names must never be scheduled after deletion.
-    // Their removal triggers the supported displays' regression suites.
-    if (/^tests\/(?:palette-display-v358|palette-next-v369|startup-palette-lazy-v456)\.spec\.mjs$/.test(file)) {
-      add(...ORIGIN); continue;
-    }
     if (file.startsWith('tests/') && file.endsWith('.spec.mjs')) {
-      add(file); continue;
+      addSpec(file); continue;
     }
-    if (/^(origin-|modern-)/.test(file) || file.startsWith('ui-origin-')) {
-      add(...ORIGIN); continue;
+    if (/^origin-/.test(file)) {
+      add(...CORE_SMOKE); continue;
     }
-    if (/^palette-/.test(file) || file.startsWith('ui-palette-')) {
-      add(...ORIGIN); continue;
-    }
-    if (/^(ui-todo-|todo-ui-|todo-controls-|todo-tools-|todo-preview-|todo-history-)/.test(file)) {
-      add(...TODO);
-      if (file.endsWith('.js')) firebase = true;
-      continue;
-    }
-    if (/^(ui-task-|task-toolbar-|task-dialog-|task-ux-)/.test(file)) {
-      add(...TASK);
-      if (file.endsWith('.js')) firebase = true;
-      continue;
-    }
-    if (/^(ui-schedule-|schedule-|recurrence-)/.test(file)) {
+    if (/^(ui-date-segment-|date-segment-|recurrence-)/.test(file)) {
       add(...SCHEDULE);
       if (file.endsWith('.js')) firebase = true;
       continue;
     }
-    if (/^(color-themes-|ui-pure-solid-|ui-pastel-)/.test(file)) {
+    if (/^color-themes-/.test(file)) {
       add(...THEME); continue;
     }
-    if (/^(ui-mobile-|mobile-shell-)/.test(file)) {
-      add(...CLASSIC_MOBILE); continue;
-    }
-    if (/^(workspace-|todo-sync-|task-delete-|comment-|workflow-|dependencies-|reminders-|relationships-|inbox-|archive-|user-registration-)/.test(file) && file.endsWith('.js')) {
+    if (/^(workspace-|todo-sync-|task-delete-|comment-|workflow-|dependencies-|reminders-|inbox-|archive-|duplicate-merge-|user-registration-)/.test(file) && file.endsWith('.js')) {
       add(...CORE_SMOKE); firebase = true;
       if (/user-registration|auth|permission|rule/.test(file)) authorization = true;
       continue;
     }
-    if (/^(index\.html|ui-.*\.css|style\.css|.*\.css|assets\/)/.test(file)) {
+    if (/^(index\.html|.*\.css|assets\/)/.test(file)) {
       add(...CORE_SMOKE); continue;
     }
-    if (/^(tests\/.*-snapshots\/|release-|patch-responsibilities\.json|README\.md|docs\/|.*\.md$)/.test(file)) {
+    if (/^(release-|docs\/|.*\.md$)/.test(file)) {
       // Deployment and release contracts remain covered by Protocol and
       // the separate Pages preflight/verification workflow.
       continue;

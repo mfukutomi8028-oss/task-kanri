@@ -10,7 +10,7 @@ async function openOrigin(page,width=1366){
  });
  await page.goto('/?room=origin-feature-parity');
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  return page.locator('#modernOriginRoot');
 }
 async function createPanel(root,kind){
@@ -38,7 +38,6 @@ for(const width of [320,390,1366])test(`Origin batch previews, invalidates revie
  await expect(form).toHaveCount(0);
  const records=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().schedules.filter(x=>x.title==='確定した複数日登録'));
  expect(records.map(x=>x.startAt.slice(0,10)).sort()).toEqual(['2027-03-02','2027-03-04']);
- await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern');
 });
 
 test('Origin comments use canonical data, reject stale writes, and protect drafts',async({page})=>{

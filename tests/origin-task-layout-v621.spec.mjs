@@ -14,7 +14,7 @@ async function launch(page,width,slug){
  },room);
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await expect(root).toBeVisible();
  await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
@@ -166,7 +166,7 @@ test('Origin task gantt moves dates and keeps grouping, scale and scroll positio
  await expect(root.locator('#projectGroup')).toHaveValue('status');
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  await root.locator('#desktopNav [data-route="tasks"]').click();
  await expect(root.locator('#projectGroup')).toHaveValue('status');
  await expect(root.locator('[data-action="project-scale"][data-value="week"]')).toHaveAttribute('aria-pressed','true');
