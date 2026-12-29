@@ -42,3 +42,13 @@ test('企業の権限の変更と利用の停止を、部署と限定プロジ�
   assert.deepEqual(rooms(core.assign(places, 'd1', 'n', { role: 'admin', name: 'N' })), ['d1:admin', 'p2:admin']);
   assert.equal(core.follow(places, 'x', null)['userBoards/x/d1'], null);
 });
+test('お試しは終了日の終わりまで使え、日付が変わると終わる', () => {
+  const end = core.trialEndOf('2027-01-31');
+  assert.equal(core.trialOver(end, new Date(2027, 0, 31, 23, 59, 0).getTime()), false);
+  assert.equal(core.trialOver(end, new Date(2027, 1, 1, 0, 0, 1).getTime()), true);
+  assert.deepEqual([undefined, null, NaN].map(value => core.trialOver(value)), [false, false, false]);
+});
+test('30日使われていない企業を見分ける。未使用なら作った日から数える', () => {
+  const now = Date.UTC(2027, 1, 1), ago = days => now - days * 86400000;
+  assert.deepEqual([{ lastUsed: ago(29), createdAt: ago(90) }, { lastUsed: ago(30) }, { createdAt: ago(31) }, { createdAt: ago(3) }, {}].map(item => core.quiet(item, now)), [false, true, true, false, false]);
+});

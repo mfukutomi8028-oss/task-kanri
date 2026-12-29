@@ -889,7 +889,7 @@ ${privacy.settingsMarkup(project)}
     const detailFields = task => projectOf(task) ? setup.detail(projectOf(task), task) : '';
 
     return Object.freeze({
-      render, action, privacyAction: privacy.action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, show, taskGantt,
+      render, action, privacyAction: privacy.action, sideMarkup, editorFields, editorValues, syncEditor, editorProblem, seed, detailFacts, detailFields, detailChildren, parentOf, askStatus: setup.askStatus, fields: Object.freeze({ inputs: setup.inputs, read: setup.read }), show, taskGantt,
       // 「戻る」で同じ所を開くための、いま見ている場所。
       place: () => creating ? 'new' : JSON.stringify([selected, tab === 'tasks' ? layout : tab, tab === 'links' ? documents.openId() : '']),
       openPlace(value) {

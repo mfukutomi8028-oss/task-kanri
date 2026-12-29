@@ -1,0 +1,112 @@
+// 管理者ボードのサーバー側。記憶だけのFirebaseとSupabaseで、測定、だれが使えるか、解約した企業の削除を確かめる。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createBoardSiteAdapters,createBoardSiteRuntime} from '../security/board-site-runtime.mjs';
+import {createBoardSiteHandler} from '../security/board-site.mjs';
+import {createFakeSiteStore} from './fake-site-store.mjs';
+
+const origin='https://board.example.test',DAY=86400000,HOUR=3600000,A='b-ended',D='d-dept',P='p-secret',OTHER='b-other';
+const member=(role,name)=>({role,name});
+function fixture(change={}){
+  const state={now:Date.parse('2027-03-31T23:50:00+09:00'),metrics:true,shallow:true},paused=state.now-40*DAY;
+  const data={siteAdmins:{uidSite:true},siteAudit:{},
+    companies:{[A]:{plan:{name:'合成株式会社',seats:5,departments:2},paused:{at:paused},closing:{at:paused-DAY,lastDay:'2027-02-18',armedAt:state.now-25*HOUR},...change},[OTHER]:{plan:{name:'別の会社',seats:3,departments:0}}},
+    roomsV2:{[A]:{access:{seats:{s1:'uidBoss',s2:'uidStaff'},departmentSlots:{s1:D},members:{uidBoss:member('admin','社長'),uidStaff:member('viewer','社員')}},shared:{intakeForm:{token:'form1'},tasks:{t1:{title:'秘密'}}}},
+      [D]:{access:{origin:{from:A,company:A},members:{uidBoss:member('admin','社長')}}},[P]:{access:{origin:{from:D,company:A},members:{uidBoss:member('admin','社長')}}},
+      [OTHER]:{access:{seats:['uidStaff'],members:{uidStaff:member('admin','社員')}}},'p-other':{access:{origin:{from:OTHER,company:OTHER},members:{uidStaff:member('admin','社員')}}}},
+    userBoards:{uidBoss:{[A]:true,[D]:true,[P]:true},uidStaff:{[A]:true,[OTHER]:true}},intakeForms:{form1:{board:A},form2:{board:OTHER}},intakeStatus:{[A]:{x:1},[OTHER]:{y:1}},
+    siteInquiries:{q1:{company:A,text:'困った'},q2:{company:OTHER,text:'別'}},messagingAccessV1:{[A]:{uidBoss:1},[OTHER]:{uidStaff:1}},messagingRosterV1:{[A]:1},messagingV1:{[A]:{messages:1},[OTHER]:{messages:1}}};
+  const at=path=>path?path.split('/').reduce((node,key)=>node?.[key],data):data;
+  function put(path,value){const keys=path.split('/'),last=keys.pop();let node=data;for(const key of keys)node=node[key]??={};if(value===null)delete node[last];else node[last]=value;
+    for(let depth=keys.length;value===null&&depth;depth--){const parent=keys.slice(0,depth-1).reduce((n,key)=>n[key],data),key=keys[depth-1];if(!Object.keys(parent[key]).length)delete parent[key];else break;}}
+  let pushed=0;const removed=[],store=createFakeSiteStore(),deleted=[];
+  store.tables.workboard_attachments_v1.push({attachment_id:'f1',room_id:A},{attachment_id:'f2',room_id:P},{attachment_id:'f3',room_id:OTHER});['f1','f2','f3'].forEach(id=>store.stored.add(id));
+  const ref=(path='')=>({key:path.split('/').pop(),get:async()=>({val:()=>structuredClone(at(path))??null}),push:()=>({key:'log'+(++pushed)}),remove:async()=>{if(state.stopAt===path)throw new Error('stopped');removed.push(path);put(path,null);},
+    update:async changes=>{for(const [key,value] of Object.entries(changes))put(path?`${path}/${key}`:key,value);},
+    orderByChild:field=>({equalTo:value=>({get:async()=>({val:()=>Object.fromEntries(Object.entries(at(path)||{}).filter(([,item])=>item[field]===value))})})})});
+  const fetchImpl=async(url,options)=>{
+    assert.equal(options.headers.Authorization,'Bearer server-token');
+    if(url.startsWith('https://demo.firebaseio.com/roomsV2.json?shallow=true'))return state.shallow?Response.json(Object.fromEntries(Object.keys(data.roomsV2).map(key=>[key,true]))):new Response('',{status:500});
+    if(!state.metrics)return new Response('{}',{status:403});
+    const name=/firebaseio|total_bytes|monthly_sent|active_connections/.exec(decodeURIComponent(url))[0];
+    return Response.json({timeSeries:[{points:{total_bytes:[{value:{int64Value:'5000000'}}],monthly_sent:[{value:{int64Value:'900000000'}},{value:{int64Value:'1'}}],active_connections:[{value:{int64Value:'2'}},{value:{int64Value:'7'}}]}[name]}]});
+  };
+  const users={site:'uidSite',boss:'uidBoss'};
+  const service=createBoardSiteAdapters({auth:{deleteUsers:async ids=>{deleted.push(...ids);return {failureCount:0};}},verifyToken:async value=>{if(!users[value])throw Error('bad');return {uid:users[value],firebase:{sign_in_provider:'password'}};},
+    database:{ref},supabase:store.supabase,projectId:'demo',databaseURL:'https://demo.firebaseio.com',getAccessToken:async()=>({access_token:'server-token'}),fetchImpl,clock:()=>state.now});
+  const handle=createBoardSiteHandler({allowedOrigins:[origin],service});
+  const call=async(token,action,payload={})=>{const response=await handle(new Request('https://site.example.test/',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,payload})}));return {http:response.status,...await response.json()};};
+  const tick=()=>handle(new Request('https://site.example.test/',{method:'POST',body:'{"action":"tick"}'}));
+  return {...store,store,state,data,call,tick,handle,removed,deleted};
+}
+const ended={company:A,name:'合成株式会社'};
+
+test('1日1回だけ測り、月の最後の値が月末の人数になる',async()=>{
+  const f=fixture();
+  assert.equal((await f.tick()).status,204);
+  assert.deepEqual({...f.tables.workboard_site_usage_v1[0],measured_at:0},{day:'2027-03-31',firebase_bytes:5000000,firebase_sent:900000000,firebase_connections:7,database_bytes:21000000,file_bytes:3000000,measured_at:0});
+  const rows=()=>f.tables.workboard_site_billing_v1.map(row=>[row.month,row.company_id,row.people,row.departments,row.state]);
+  assert.deepEqual(rows(),[['2027-03',A,2,1,'paused'],['2027-03',OTHER,1,0,'active']]);
+  f.data.roomsV2[OTHER].access.seats=['uidStaff','more'];f.state.now+=HOUR;await f.tick();
+  assert.equal(f.tables.workboard_site_usage_v1.length,1,'続けて呼ばれても測り直さない');
+  f.state.now+=DAY-HOUR;await f.tick();
+  assert.deepEqual(rows().map(row=>row[0]+row[2]),['2027-032','2027-031','2027-042','2027-042']);
+  const seen=await f.call('site','usage');
+  assert.deepEqual([seen.http,seen.days.length,seen.days[0].day,seen.months],[200,2,'2027-04-01',['2027-04','2027-03']]);
+  assert.deepEqual((await f.call('site','billing',{month:'2027-03'})).rows.map(row=>[row.name,row.people]).sort((a,b)=>a[1]-b[1]),[['別の会社',1],['合成株式会社',2]]);
+  assert.equal((await f.call('site','billing',{month:'2027-13'})).http,400);
+});
+
+test('計測を読む許可が無いときは、0ではなく空にする',async()=>{
+  const f=fixture();f.state.metrics=false;await f.tick();
+  const [row]=f.tables.workboard_site_usage_v1;
+  assert.deepEqual([row.firebase_bytes,row.firebase_sent,row.firebase_connections,row.file_bytes],[null,null,null,3000000]);
+});
+
+test('全体の管理者だけが使える',async()=>{
+  const f=fixture();
+  for(const [token,action,payload] of [['boss','usage',{}],['boss','billing',{month:'2027-03'}],['boss','remove',ended],['nobody','remove',ended]])assert.equal((await f.call(token,action,payload)).http,403,`${token} ${action}`);
+  assert.deepEqual([f.removed,f.deleted],[[],[]]);
+  f.store.state.budget={status:'limit',retryAfter:10};assert.equal((await f.call('site','usage')).http,429);
+});
+
+test('停止から30日、予約から24時間、名前の一致がそろうまで消さない',async()=>{
+  const now=fixture().state.now,plan={name:'合成株式会社',seats:5,departments:2},cases=[
+    ['停止していない',{paused:undefined},409],['停止から日が浅い',{paused:{at:now-29*DAY}},409],['予約していない',{closing:{at:1,lastDay:'2027-02-18'}},409],['予約したばかり',{closing:{at:1,lastDay:'2027-02-18',armedAt:now-23*HOUR}},409],
+    ['停止より前の予約',{closing:{at:1,lastDay:'2027-02-18',armedAt:now-41*DAY}},409],['登録がない',{plan:undefined},404],['名前が違う',{plan:{...plan,name:'似た会社'}},400]];
+  for(const [label,change,http] of cases){const f=fixture(change);assert.equal((await f.call('site','remove',ended)).http,http,label);assert.deepEqual([f.removed,f.deleted,f.stored.size],[[],[],3],label);}
+  const f=fixture();
+  for(const payload of [{company:D,name:'x'},{company:P,name:'x'},{company:A},{...ended,extra:1},{company:'../x',name:'x'}])assert.equal((await f.call('site','remove',payload)).http,400);
+  f.data.roomsV2[A].access.members.uidSite=member('admin','運営');
+  assert.equal((await f.call('site','remove',ended)).http,403,'自分が入っている企業は消せない');
+});
+
+test('企業と、その部署と限定プロジェクトだけを消し、ほかの企業は変えない',async()=>{
+  const f=fixture(),other=structuredClone([f.data.roomsV2[OTHER],f.data.roomsV2['p-other'],f.data.companies[OTHER],f.data.messagingV1[OTHER]]);
+  const result=await f.call('site','remove',ended);
+  assert.deepEqual(result,{http:200,status:'ok',places:3,accounts:1,files:2});
+  assert.deepEqual(Object.keys(f.data.roomsV2),[OTHER,'p-other']);assert.deepEqual([f.data.roomsV2[OTHER],f.data.roomsV2['p-other'],f.data.companies[OTHER],f.data.messagingV1[OTHER]],other);
+  assert.deepEqual(f.data.userBoards,{uidStaff:{[OTHER]:true}});assert.deepEqual(f.deleted,['uidBoss'],'ほかの企業でも使っている人のアカウントは残す');
+  assert.deepEqual([Object.keys(f.data.intakeForms),Object.keys(f.data.intakeStatus),Object.keys(f.data.siteInquiries),Object.keys(f.data.messagingV1),Object.keys(f.data.messagingAccessV1),f.data.messagingRosterV1],[['form2'],[OTHER],['q2'],[OTHER],[OTHER],undefined]);
+  assert.deepEqual([[...f.stored],f.forgotten.sort(),f.data.companies[A]],[['f3'],[A,D,P].sort(),undefined]);
+  const [log]=Object.values(f.data.siteAudit);assert.deepEqual([log.action,log.uid,log.target],['company.remove','uidSite',A]);assert.match(log.detail,/合成株式会社：3か所・1人・添付2件/);
+  assert.equal((await f.call('site','remove',ended)).http,404,'消した後にもう一度は動かない');
+});
+
+test('途中で止まったときは、企業の登録を残し、続きから消せる',async()=>{
+  const f=fixture();f.state.stopAt=`roomsV2/${A}`;
+  assert.equal((await f.call('site','remove',ended)).http,503);
+  assert.ok(f.data.companies[A]&&f.data.roomsV2[A]);assert.equal(Object.keys(f.data.siteAudit).length,0);
+  f.state.stopAt='';f.deleted.length=0;
+  assert.equal((await f.call('site','remove',ended)).status,'ok');
+  assert.deepEqual([f.data.roomsV2[A],f.data.companies[A],f.deleted],[undefined,undefined,['uidBoss']]);
+  const g=fixture();g.state.shallow=false;assert.equal((await g.call('site','remove',ended)).http,503,'場所の一覧を読めないときは始めない');assert.deepEqual([g.removed,g.stored.size],[[],3]);
+});
+
+test('設定がないときは動かない',async()=>{
+  const never=()=>{throw new Error('must not run');};
+  for(const env of [{},{WORKBOARD_MESSAGING_ENABLED:'true'}]){
+    const response=await createBoardSiteRuntime({getEnv:name=>env[name],cert:never,initializeApp:never,getAuth:never,getDatabase:never,deleteApp:never,createSupabase:never,createVerifier:never})(new Request('https://site.example.test/'));
+    assert.deepEqual([response.status,await response.json()],[503,{status:'unavailable'}]);
+  }
+});

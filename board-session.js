@@ -14,6 +14,9 @@
   const USER_KEY = 'systemTaskUser';
   const ROOM_KEY = 'systemTaskRoomId';
   const OWNER_KEY = 'work-board-session-owner-v1';
+  // 共用のパソコンの自動ログアウト（board-idle.js）。何分で切るかと、最後に操作した時刻。
+  const IDLE_KEY = 'work-board-idle-minutes';
+  const ACTIVE_KEY = 'work-board-last-active';
   const ROLES = Object.freeze({ admin: '管理者', editor: '編集者', contributor: '登録のみ', viewer: '閲覧者' });
   const canEditAs = role => role === 'admin' || role === 'editor';
   // サーバーに正本があり、次のログイン時に取り直せる控えだけを消す。
@@ -59,6 +62,12 @@
     try { Object.keys(localStorage).filter(key => key.startsWith('work-board-draft:')).forEach(key => localStorage.removeItem(key)); }
     catch { /* 同上 */ }
   }
+  // 画面を閉じている間に、自動ログアウトの時間を過ぎていたか。
+  const idleTooLong = () => {
+    const minutes = Number(readStorage(IDLE_KEY)) || 0;
+    return minutes > 0 && Date.now() - (Number(readStorage(ACTIVE_KEY)) || 0) > minutes * 60000;
+  };
+  function markActive() { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch { /* 保存できない端末では、自動ログアウトも使えない */ } }
   function withTimeout(promise) {
     let timer = 0;
     const limit = new Promise((_, reject) => {
@@ -225,7 +234,7 @@
         }
         return true;
       }).then(ok => {
-        if (ok) return enter();
+        if (ok) { markActive(); return enter(); }
         password.value = '';
         password.focus();
       });
@@ -310,7 +319,7 @@
           await withTimeout(connection.sdk.auth.createUserWithEmailAndPassword(connection.auth, address, secret));
           return true;
         } catch (error) { setStatus(signUpMessage(error), true); return false; }
-      }).then(ok => ok ? enterWith(invite) : undefined);
+      }).then(ok => { if (ok) { markActive(); return enterWith(invite); } });
     });
     show('ボードに招待されています', inviteNote(invite), el('p', {}, 'ログインに使うメールアドレスと、パスワードを決めてください。'), form,
       button('すでに登録がある方は、ログインして参加する', () => showLogin()));
@@ -418,6 +427,10 @@
   // ---- 進行 ----------------------------------------------------------------
   async function enter() {
     try {
+      if (accountOf(connection.auth) && idleTooLong()) {
+        await connection.sdk.auth.signOut(connection.auth);
+        return showLogin('しばらく操作がなかったため、ログアウトしました。');
+      }
       const account = accountOf(connection.auth), invite = isSitePage ? null : await readInvite();
       if (invite && !invite.open) forgetInvite();
       const closed = invite && !invite.open ? 'この招待リンクは、期限が切れたか、使用済みです。初めての方は、招待した人に新しいリンクを頼んでください。' : '';
@@ -450,7 +463,7 @@
       // 部署と限定プロジェクトは、どの企業のものかを先に確かめる。
       const origin = isInside(roomId) ? await read(accessPath(roomId, 'origin')) : null;
       companyId = origin ? String(origin.company || origin.from) : roomId;
-      const members = await read(accessPath(roomId, 'members'));
+      const [members, trialEnd] = await Promise.all([read(accessPath(roomId, 'members')), read(`companies/${companyId}/trialEnd`)]);
       const member = members?.[account.uid];
       const user = sanitizeName(member?.name);
       if (!Object.hasOwn(ROLES, member?.role || '') || !user) throw new Error('membership-unavailable');
@@ -473,16 +486,19 @@
         Object.entries(value || {}).forEach(([uid, item]) => directory.set(sanitizeName(item?.name), uid));
       };
       remember(members);
+      // お試し期間が過ぎた企業は、読むことだけできる（許可の設定も同じ判定で断る）。
+      const readOnly = Number.isFinite(trialEnd) && trialEnd < Date.now();
       current = Object.freeze({
         account: true, uid: account.uid, email: account.email, user, role: member.role, roleLabel: ROLES[member.role],
         // canAdd は、タスクの登録とコメントだけができる人（登録のみ）を含む。
-        canEdit: canEditAs(member.role), canAdd: member.role !== 'viewer',
+        canEdit: canEditAs(member.role) && !readOnly, canAdd: member.role !== 'viewer' && !readOnly, readOnly,
         // 付箋とToDoは、部署を切り替えても同じものを出すため、企業のルームに置く。Ver.711までの限定プロジェクトだけは、その中に置いたまま。
         roomId, companyId, homeId: origin && !origin.company ? roomId : companyId, siteAdmin,
         boardCount: boards.length, app, auth, db, sdk,
         uidFor: name => directory.get(sanitizeName(name)) || ''
       });
       watchAccess(roomId, account.uid, member, remember);
+      watchTrial(companyId, readOnly);
       hide();
       resolveReady(current);
     } catch (error) {
@@ -505,12 +521,24 @@
     sdk.auth.onAuthStateChanged(auth, account => { if (account?.uid !== uid) location.reload(); });
   }
 
-  async function leave() {
+  // お試し期間が終わったとき、延びたとき、正式な契約になったときに、開いている画面へ反映する。
+  function watchTrial(companyId, readOnly) {
+    const { db, sdk } = connection, LONGEST = 86400000;
+    let end = null, timer = 0;
+    const check = () => {
+      clearTimeout(timer);
+      if ((Number.isFinite(end) && end < Date.now()) !== readOnly) return location.reload();
+      if (Number.isFinite(end) && !readOnly) timer = setTimeout(check, Math.min(end - Date.now() + 1000, LONGEST));
+    };
+    sdk.database.onValue(sdk.database.ref(db, `companies/${companyId}/trialEnd`), snapshot => { end = snapshot.val(); check(); }, () => {});
+  }
+  // keepDrafts は自動ログアウトのとき。書きかけは、同じ人がログインし直すと続けられる。
+  async function leave({ keepDrafts = false } = {}) {
     // この端末への届け先は、ログインの印があるうちに消す。
     await root.WorkBoardPush?.release().catch(error => console.warn('お知らせの届け先を消せませんでした', error));
     await connection.sdk.auth.signOut(connection.auth);
     clearCachedBoardData();
-    clearDrafts();
+    if (!keepDrafts) clearDrafts();
     try { [USER_KEY, OWNER_KEY].forEach(key => localStorage.removeItem(key)); } catch { /* 同上 */ }
     location.reload();
   }
@@ -533,8 +561,31 @@
     else await enter();
   }
 
+  // ボードの機能を受け持つサーバー（添付・お知らせ・管理者ボード）を呼ぶ。設定は config.js の WORK_BOARD_○○。
+  // 自動テストでは、本番のサーバーへ決してつながない。
+  function service(setting, name) {
+    function endpoint() {
+      const value = root[setting];
+      if (value?.enabled !== true || typeof value.endpoint !== 'string') return null;
+      const allowed = root.WORK_BOARD_TEST?.emulator === true ? `https://${name}.example.test/` : /^https:\/\/[a-z0-9]{20}\.supabase\.co\/functions\/v1\//.exec(value.endpoint)?.[0] + `workboard-${name}`;
+      return value.endpoint === allowed ? value.endpoint + (/^[a-z]{2}-[a-z]+-\d$/.test(value.region || '') ? `?forceFunctionRegion=${value.region}` : '') : null;
+    }
+    // take は、JSON以外の答え（ファイルの中身）を受け取るときに使う。
+    async function call(headers, body, time, take = async () => null) {
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), time);
+      try {
+        const token = await current?.auth?.currentUser?.getIdToken();
+        if (!token) return { status: 'forbidden' };
+        const response = await root.fetch(endpoint(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, ...headers }, body, mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal });
+        const value = await take(response) || await response.json();
+        return typeof value?.status === 'string' ? value : { status: 'unavailable' };
+      } catch (error) { console.warn(`サーバー（${name}）に届きませんでした`, error); return { status: 'unavailable' }; } finally { clearTimeout(timer); }
+    }
+    return Object.freeze({ endpoint, call, ask: (action, payload, time) => call({ 'Content-Type': 'application/json' }, JSON.stringify({ action, payload }), time) });
+  }
+
   root.WorkBoardSession = Object.freeze({
-    ready, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, chooseBoard, isPrivateBoard, isDepartment
+    ready, service, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, IDLE_KEY, ACTIVE_KEY, chooseBoard, isPrivateBoard, isDepartment
   });
   void start();
 })(window);

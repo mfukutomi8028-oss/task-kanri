@@ -86,7 +86,7 @@
 .load-hours button{justify-self:start}
 @container(max-width:560px){.load-list li{grid-template-columns:minmax(0,1fr) auto}.load-list select{grid-column:1/-1}.load-table tbody th{width:104px;min-width:104px}}`;
 
-  function create({ mount, esc, icon, notify, getData, getSnapshot, dispatch, refresh, today, holidayName, canEdit }) {
+  function create({ mount, esc, icon, notify, getData, getSnapshot, dispatch, refresh, today, holidayName, canEdit, overview }) {
     let page = 'report', offset = 0, chosen = null, editingHours = false, saving = false;
     const drafts = new Map(), amount = value => String(cents(value)), day = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
     const nameOf = task => task.assignee === '自分' ? getSnapshot().currentUser : task.assignee || '';
@@ -94,7 +94,7 @@
       const snapshot = getSnapshot();
       return build(getData().tasks.map(task => ({ ...task, assignee: nameOf(task) })), { today: today(), offset, weekHours: snapshot.weekHours || [], people: snapshot.users || [], isHoliday: date => Boolean(holidayName(date)) });
     };
-    const switcher = () => `<div class="work-segment load-switch" role="group" aria-label="レポートの種類">${[['report', '実績'], ['load', 'これからの仕事量']].map(([value, label]) => `<button type="button" data-action="load-page" data-value="${value}" aria-pressed="${page === value}">${label}</button>`).join('')}</div>`;
+    const switcher = () => `<div class="work-segment load-switch" role="group" aria-label="レポートの種類">${[['report', '実績'], ['load', 'これからの仕事量'], ...(overview.available() ? [['departments', '部署ごとの状況']] : [])].map(([value, label]) => `<button type="button" data-action="load-page" data-value="${value}" aria-pressed="${page === value}">${label}</button>`).join('')}</div>`;
 
     function cellMarkup(row, key, label, item) {
       if (!item.count) return '<span class="load-empty">—</span>';
@@ -171,7 +171,7 @@ ${listMarkup(data)}${hoursMarkup()}
     mount.addEventListener('toggle', event => { if (event.target.dataset?.loadHours !== undefined) editingHours = event.target.open; }, true);
     // 時間の入力中は、ほかの端末の更新で欄を作り直さない。
     const isHeld = () => page === 'load' && !saving && Boolean(mount.querySelector('#loadHoursForm')?.contains(mount.activeElement));
-    return Object.freeze({ switcher, isOpen: () => page === 'load', markup, action, change, input, submit, isHeld });
+    return Object.freeze({ switcher, isOpen: () => page === 'load', isOverview: () => page === 'departments' && overview.available(), markup, action, change, input, submit, isHeld });
   }
 
   root.WorkBoardOriginWorkload = Object.freeze({ css, build, create });

@@ -4065,7 +4065,7 @@ reminderCenter.configure({
     : document.documentElement.dataset.wbColorMode === "dark",
   requestPermission: requestScheduleNotificationPermission,
   // 確認リマインダーは、予定と同じ設定にまとめる。
-  policy: item => window.WorkBoardNoticeSettings?.policy(item.notice || (item.kind === "intake" ? "intake" : "schedule"),
+  policy: item => window.WorkBoardNoticeSettings?.policy(item.notice || (["intake", "apply"].includes(item.kind) ? "intake" : "schedule"),
     { holiday: Boolean(getJapaneseHolidayName(new Date())) }),
   desktop: (title, options, item) => window.WorkBoardPush?.show(title, options, item) === true,
   sound: title => {

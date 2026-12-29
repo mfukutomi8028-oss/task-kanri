@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
-import { getDatabase, connectDatabaseEmulator, ref, get, set, update, serverTimestamp } from 'firebase/database';
+import { getDatabase, connectDatabaseEmulator, ref, get, set, update, query, orderByChild, equalTo, serverTimestamp } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
 
 const PROJECT = 'demo-task-kanri';
@@ -14,7 +14,7 @@ async function connect(name) {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
   if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
-  return { uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
+  return { db, uid: auth.currentUser?.uid || 'nobody', get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
 }
 const allow = async (label, work) => { checks += 1; await assert.doesNotReject(work, `許可されるはず: ${label}`); };
 const deny = async (label, work) => { checks += 1; await assert.rejects(work, /permission/i, `拒否されるはず: ${label}`); };
@@ -150,6 +150,82 @@ try {
   await allow('最後に使われた日', () => clerk.set(`companies/${C}/lastUsed`, stamp));
   await deny('続けての記録', () => clerk.set(`companies/${C}/lastUsed`, stamp));
   await deny('企業の外の人の記録', () => other.set(`companies/${C}/lastUsed`, stamp));
+  // 上限を増やす申し込み。送れるのは企業の管理者、消せるのは企業の管理者と全体の管理者。
+  const wish = change => ({ seats: 20, departments: 5, by: '社長', at: stamp, note: '採用のため', ...change });
+  await allow('企業の管理者による申し込み', () => boss.set(`companies/${C}/request`, wish()));
+  await deny('企業の管理者以外の申し込み', () => clerk.set(`companies/${C}/request`, wish({ by: '課員' })));
+  await deny('上限を超える申し込み', () => boss.set(`companies/${C}/request`, wish({ seats: 101 })));
+  await deny('別の人の名前での申し込み', () => boss.set(`companies/${C}/request`, wish({ by: '社員' })));
+  await deny('ほかの企業の申し込みの読取', () => other.get(`companies/${C}/request`));
+  await deny('一般の人による申し込みの読取', () => clerk.get(`companies/${C}/request`));
+  await deny('企業の管理者による、上限の直接の変更', () => boss.set(`companies/${C}/plan/seats`, 20));
+  await deny('企業の管理者による、返事の書込', () => boss.set(`companies/${C}/answer`, { ok: true, at: stamp }));
+  await allow('申し込みの返事', () => site.update({ [`companies/${C}/request`]: null, [`companies/${C}/answer`]: { ok: false, at: stamp, text: '来月に承ります' } }));
+  await allow('返事の確認', () => boss.get(`companies/${C}/answer`));
+  await deny('全体の管理者が申し込みを作る', () => site.set(`companies/${C}/request`, wish({ by: '運営' })));
+
+  // 権限の見直しの記録。企業の管理者だけが残せて、消せない。
+  const checked = change => ({ at: stamp, by: '社長', ...change });
+  await allow('企業の管理者による見直しの記録', () => boss.set(`companies/${C}/review`, checked()));
+  await deny('一般の人による見直しの記録', () => clerk.set(`companies/${C}/review`, checked({ by: '課員' })));
+  await deny('ほかの人の名前での見直しの記録', () => boss.set(`companies/${C}/review`, checked({ by: '社員' })));
+  await deny('日付をさかのぼった見直しの記録', () => boss.set(`companies/${C}/review`, checked({ at: 1 })));
+  await deny('見直しの記録の取り消し', () => boss.set(`companies/${C}/review`, null));
+  await deny('ほかの企業からの見直しの記録の読取', () => other.get(`companies/${C}/review`));
+
+  // 問い合わせ。読めるのは、送った本人と全体の管理者だけ。
+  const ask = (user, name, change = {}) => ({ company: C, uid: user.uid, name, kind: 'trouble', text: '開けません', screen: '今日', version: '802', at: stamp, ...change });
+  await allow('問い合わせの送信', () => clerk.set(`siteInquiries/ask-clerk-${C.slice(2, 14)}`, ask(clerk, '課員')));
+  const asked = `siteInquiries/ask-clerk-${C.slice(2, 14)}`, mineOf = user => query(ref(user.db, 'siteInquiries'), orderByChild('uid'), equalTo(user.uid));
+  await deny('ほかの人の名前での問い合わせ', () => clerk.set('siteInquiries/ask-false-name', ask(clerk, '社長')));
+  await deny('入っていない企業としての問い合わせ', () => other.set('siteInquiries/ask-other-company', ask(other, '他社')));
+  await deny('自分で返信を付けた問い合わせ', () => clerk.set('siteInquiries/ask-with-reply', ask(clerk, '課員', { reply: '自分で' })));
+  await deny('送った後の書き直し', () => clerk.set(`${asked}/text`, '別の内容'));
+  await allow('自分の問い合わせの一覧', () => get(mineOf(clerk)));
+  await deny('ほかの人の分を求める一覧', () => get(query(ref(boss.db, 'siteInquiries'), orderByChild('uid'), equalTo(clerk.uid))));
+  await deny('企業の管理者による全件の読取', () => boss.get('siteInquiries'));
+  await allow('全体の管理者による全件の読取', () => site.get('siteInquiries'));
+  await allow('全体の管理者による返信', () => site.update({ [`${asked}/reply`]: '確認しました', [`${asked}/closedAt`]: stamp }));
+  await deny('全体の管理者による、内容の書き換え', () => site.set(`${asked}/text`, '別の内容'));
+
+  // お試し期間。過ぎた後は、読むことだけできる。
+  await deny('企業の管理者による、お試し期間の変更', () => boss.set(`companies/${C}/trialEnd`, Date.now() + DAY));
+  await allow('お試し中にする', () => site.set(`companies/${C}/trialEnd`, Date.now() + DAY));
+  await allow('お試し中の書込', () => boss.set(`${R}/shared/meta/roomName`, '合成株式会社'));
+  await allow('お試し期間の終わり', () => site.set(`companies/${C}/trialEnd`, Date.now() - 1000));
+  await allow('終わった後の読取', () => clerk.get(`${R}/shared`));
+  await deny('終わった後の書込', () => boss.set(`${R}/shared/meta/roomName`, '変えられない'));
+  await deny('終わった後のメモの追加', () => boss.set(`${R}/shared/businessMemos/late`, { title: 'x' }));
+  await allow('終わった後の、自分のToDo', () => boss.set(`${R}/personal/${boss.uid}/todos/late`, { id: 'late', text: 'x', revision: 1 }));
+  await allow('終わった後の申し込み', () => boss.set(`companies/${C}/request`, wish()));
+  await allow('終わりの日の確認', () => clerk.get(`companies/${C}/trialEnd`));
+  await deny('外の人による、終わりの日の確認', () => other.get(`companies/${C}/trialEnd`));
+  await allow('正式な契約にする', () => site.set(`companies/${C}/trialEnd`, null));
+  await allow('正式な契約の後の書込', () => boss.set(`${R}/shared/meta/roomName`, '合成株式会社'));
+
+  // 解約の手続き。始める・やめる・予約するのは全体の管理者、控えを受け取った記録は企業の管理者だけ。
+  const leaving = `companies/${C}/closing`, begin = change => ({ at: stamp, lastDay: '2027-01-31', ...change });
+  await deny('企業の管理者による解約の開始', () => boss.set(leaving, begin()));
+  await deny('手続きの前の、控えを受け取った記録', () => boss.set(`${leaving}/copiedAt`, stamp));
+  await deny('最終日のない手続き', () => site.set(leaving, { at: stamp }));
+  await allow('解約の開始', () => site.set(leaving, begin()));
+  await allow('企業の管理者による確認', () => boss.get(leaving));
+  await deny('一般の人による確認', () => clerk.get(leaving));
+  await deny('一般の人による、控えを受け取った記録', () => clerk.set(`${leaving}/copiedAt`, stamp));
+  await deny('うその日時の記録', () => boss.set(`${leaving}/copiedAt`, 1));
+  await allow('控えを受け取った記録', () => boss.set(`${leaving}/copiedAt`, stamp));
+  await deny('企業の管理者による最終日の変更', () => boss.set(`${leaving}/lastDay`, '2028-01-31'));
+  await deny('停止していない企業の削除の予約', () => site.set(`${leaving}/armedAt`, stamp));
+  await put(`companies/${C}/paused`, { at: Date.now() - 29 * DAY });
+  await deny('停止から29日での削除の予約', () => site.set(`${leaving}/armedAt`, stamp));
+  await put(`companies/${C}/paused`, { at: Date.now() - 31 * DAY });
+  await deny('企業の管理者による削除の予約', () => boss.set(`${leaving}/armedAt`, stamp));
+  await deny('日時をさかのぼった予約', () => site.set(`${leaving}/armedAt`, Date.now() - 2 * DAY));
+  await allow('停止から31日での削除の予約', () => site.set(`${leaving}/armedAt`, stamp));
+  await deny('画面からの企業の削除', () => site.set(`companies/${C}`, null));
+  await deny('画面からの中身の削除', () => site.set(R, null));
+  await allow('手続きの中止と再開', () => site.update({ [leaving]: null, [`companies/${C}/paused`]: null }));
+
   await deny('企業の管理者による停止', () => boss.set(`companies/${C}/paused`, { at: stamp }));
   await allow('停止', () => site.set(`companies/${C}/paused`, { at: stamp, reason: '契約の終了' }));
   for (const [label, user, child] of [['管理者の全社', boss, `${R}/shared`], ['管理者の部署', boss, `${dept(D)}/shared`], ['人の一覧', clerk, `${A}/members`], ['自分の付箋', clerk, `${R}/personal/${clerk.uid}`], ['文書', rookie, `${dept(D)}/documents`]]) await deny(`停止中の読取：${label}`, () => user.get(child));
