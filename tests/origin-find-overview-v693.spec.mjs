@@ -17,7 +17,6 @@ async function open(page, { width = 1366, height = 900 } = {}) {
     if (localStorage.getItem('systemTaskUser')) return;
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
-    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   await page.goto(`/?room=${ROOM}`, { waitUntil: 'domcontentloaded' });
   await load(page);

@@ -9,6 +9,7 @@ const RECORD_LIMIT_MS = 30 * 24 * 60 * 60 * 1000;
 const COLLAPSED_COUNT = 3;
 const COLLAPSED_COUNT_NARROW = 1; // 狭い画面では作業の場所をふさがない。
 const MINUTE_MS = 60 * 1000;
+const NOTICE_ICON = 'assets/matoria-notification.svg'; // Windowsは端を切り取るので、余白のある版を使う。
 
 // 残り時間は切り上げる。「0分後」を出さず、開始後は経過が分かる言葉にする。
 export function reminderTiming(item, now = Date.now()) {
@@ -17,7 +18,7 @@ export function reminderTiming(item, now = Date.now()) {
     if (minutes > 0) return { label: `あと${minutes}分で始まります`, tone: 'soon' };
     return { label: '始まっています', tone: 'now' };
   }
-  if (item.kind === 'due') return { label: item.id === 'today' ? '今日まで' : '明日まで', tone: 'soon' };
+  if (item.kind === 'due') return { label: item.key.startsWith('due:morning:') ? '今日まで' : '明日まで', tone: 'soon' };
   const waiting = { intake: '対応を待っています', apply: 'あなたの確認を待っています', bulletin: 'まだ読んでいません' }[item.kind];
   return waiting ? { label: waiting, tone: 'soon' } : { label: '確認の時間です', tone: 'now' };
 }
@@ -116,7 +117,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     try {
       // 閉じていても受け取る端末では、同じお知らせが二重に並ばないよう、そちらの窓口から出す。
       if (item && options.desktop?.(title, { body, tag, requireInteraction: true }, item)) return true;
-      const notification = new win.Notification(title, { body, tag, renotify: true, requireInteraction: true });
+      const notification = new win.Notification(title, { body, tag, icon: NOTICE_ICON, renotify: true, requireInteraction: true });
       notification.onclick = () => { win.focus(); onclick?.(); notification.close(); };
       return true;
     } catch { return false; }

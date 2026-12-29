@@ -12,7 +12,7 @@ async function launch(page,width,height=width===320?760:844){
   });
   await page.goto('/?room=origin-hallmark-polish',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');
   await expect(root).toBeVisible();
   return root;

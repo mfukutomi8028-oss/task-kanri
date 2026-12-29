@@ -13,7 +13,7 @@ test('Origin orders upcoming and past linked schedules and restores expanded his
  });
  await page.goto('/?room=origin-timeline-v484-room',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const host=page.locator('#modernOriginRoot'),sheet=host.locator('#sheet');
  const created=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();
@@ -113,7 +113,7 @@ test('Origin changes and unlinks task associations without deleting scheduled re
  });
  await page.goto('/?room=origin-related-actions-v489-room',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const host=page.locator('#modernOriginRoot'),sheet=host.locator('#sheet');
  const ids=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();

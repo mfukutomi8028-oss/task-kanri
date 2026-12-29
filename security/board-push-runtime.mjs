@@ -31,6 +31,9 @@ export function createBoardPushAdapters({auth,database,supabase,subject,fetchImp
     removeDevice:async(room,uid,id)=>{must(await supabase.from(DEVICES).delete().eq('room_id',room).eq('uid',uid).eq('device_id',id));},
     listDevices:async(room,uid)=>(must(await supabase.from(DEVICES).select('device_id,endpoint,p256dh,auth,tz_offset').eq('room_id',room).eq('uid',uid))||[])
       .map(row=>({id:row.device_id,endpoint:row.endpoint,p256dh:row.p256dh,auth:row.auth,tzOffset:row.tz_offset})),
+    // 受け取る端末のある人。端末が複数あれば、最後に登録した端末の時差を使う。
+    listReceivers:async()=>[...new Map((must(await supabase.from(DEVICES).select('room_id,uid,tz_offset').order('updated_at'))||[])
+      .map(row=>[`${row.room_id}/${row.uid}`,{room:row.room_id,uid:row.uid,tzOffset:row.tz_offset}])).values()],
     syncJobs:(room,items)=>rpc('workboard_push_sync_jobs_v1',{p_room_id:room,p_items:items}),
     claimJobs:async()=>(await rpc('workboard_push_claim_jobs_v1',{})||[]).map(row=>({room:row.room_id,id:row.item_id,startAt:row.start_at})),
     mark:(room,uid,eventKey)=>rpc('workboard_push_mark_v1',{p_room_id:room,p_uid:uid,p_event_key:eventKey}),

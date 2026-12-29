@@ -1,4 +1,4 @@
-// Ver.543: one notification-event writer for Classic and future Modern.
+// Ver.543: the one notification-event writer.
 // Only the workflow-v152 owner subscribes/caches/emits room events.
 // Observer queue ownership, Firebase initialization and GUI remain unchanged.
 (function installInboxEventPersistenceV543(root) {

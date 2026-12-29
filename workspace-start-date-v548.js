@@ -1,5 +1,5 @@
 // Ver.548: canonical task-start-date persistence shared by future presentations.
-// The Classic sidecar remains the only cache, subscription, UI and task-submit owner.
+// work-features-v167.js remains the only cache, subscription, and lifecycle owner.
 // This adapter does not initialize Firebase, subscribe or persist another state copy.
 (function installStartDatePersistenceV548(root) {
   'use strict';
@@ -56,7 +56,7 @@
 
     // Ver.549: keep the existing two authoritative task reads and child-revision
     // transaction. This is best-effort cleanup, not an atomic task+start delete.
-    // The Classic sidecar still owns the subscription and lifecycle.
+    // work-features-v167.js owns the subscription and lifecycle.
     async function cleanupOrphans() {
       const state = getFeatureState();
       if (!state.tasksLoaded || !state.startsLoaded) return;

@@ -45,7 +45,7 @@ async function visit(page, room = ROOM) {
 }
 async function ready(page) {
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true, undefined, { timeout: 30_000 });
-  await expect(page.locator('#connectionPill')).toContainText('共同編集ON', { timeout: 30_000 });
+  await page.waitForFunction(() => window.WorkBoardPaletteBridge?.isOnline() === true, undefined, { timeout: 30_000 });
 }
 const heading = (page, name) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 20_000 });
 const cachedBoardKeys = page => page.evaluate(() =>
@@ -55,7 +55,7 @@ const openAccount = page => page.evaluate(() => window.WorkBoardAccount.open());
 test('ログインするまで画面もデータも出ず、違うパスワードでは入れない', async ({ page }) => {
   const production = await visit(page);
   await heading(page, 'ログイン');
-  await expect(page.locator('.app-shell, .sidebar').first()).toBeHidden();
+  await expect(page.locator('#modernOriginRoot').first()).toBeHidden();
   expect(await page.evaluate(() => Boolean(window.WORK_BOARD_CORE_READY))).toBe(false);
   await page.locator('#boardSessionEmail').fill(emailOf('編集'));
   await page.locator('#boardSessionPassword').fill(`${PASSWORD}-違う`);
@@ -74,9 +74,9 @@ test('自分のToDoだけが見え、ログアウトすると端末の控えも�
   await visit(page);
   await login(page, '編集');
   await ready(page);
-  await page.evaluate(() => document.querySelector('.nav-item[data-layout="todos"]').click());
-  await expect(page.locator('#todoView')).toContainText('編集だけのToDo');
-  await expect(page.locator('#todoView')).not.toContainText('管理だけのToDo');
+  await page.locator('#modernOriginRoot #desktopNav [data-route="todos"]').click();
+  await expect(page.locator('#modernOriginRoot #workspace')).toContainText('編集だけのToDo');
+  await expect(page.locator('#modernOriginRoot #workspace')).not.toContainText('管理だけのToDo');
   expect(await page.evaluate(() => JSON.stringify(Object.entries(localStorage)))).not.toContain('管理だけのToDo');
 
   await openAccount(page);
@@ -88,9 +88,9 @@ test('自分のToDoだけが見え、ログアウトすると端末の控えも�
 
   await login(page, '管理');
   await ready(page);
-  await page.evaluate(() => document.querySelector('.nav-item[data-layout="todos"]').click());
-  await expect(page.locator('#todoView')).toContainText('管理だけのToDo');
-  await expect(page.locator('#todoView')).not.toContainText('編集だけのToDo');
+  await page.locator('#modernOriginRoot #desktopNav [data-route="todos"]').click();
+  await expect(page.locator('#modernOriginRoot #workspace')).toContainText('管理だけのToDo');
+  await expect(page.locator('#modernOriginRoot #workspace')).not.toContainText('編集だけのToDo');
 });
 
 test('通常はブラウザを閉じるとログアウトし、選んだときだけ保持する', async ({ page, context }) => {
@@ -154,7 +154,7 @@ test('権限の変更と利用停止は、開いている画面にもすぐ反�
 
   await admin.getByLabel('編集の権限').selectOption('viewer');
   await expect(admin.locator('.account-status')).toContainText('「閲覧者」に変更しました');
-  await expect(page.locator('#accountPanel')).toContainText('閲覧者', { timeout: 30_000 });
+  await expect(page.locator('#modernOriginRoot')).toHaveAttribute('data-rights', 'view', { timeout: 30_000 });
   await ready(page);
 
   await admin.locator('.account-members li', { hasText: '編集' }).filter({ has: admin.getByLabel('編集の権限') })
@@ -189,7 +189,9 @@ test('閲覧者は共有データを見られるが、変更は保存されな�
   await visit(page);
   await login(page, '閲覧');
   await ready(page);
-  await expect(page.locator('#accountPanel')).toContainText('変更はできません');
+  await expect(page.locator('#modernOriginRoot')).toHaveAttribute('data-rights', 'view');
+  await openAccount(page);
+  await expect(page.locator('#accountDialog')).toContainText('閲覧者');
   const result = await page.evaluate(async path => {
     const { db, sdk } = window.WorkBoardSession.current();
     return sdk.database.set(sdk.database.ref(db, path), '閲覧者の変更').then(() => 'saved', error => String(error.message));
@@ -236,11 +238,11 @@ test('変換した旧データは本人にだけ表示され、そのまま編�
   });
   await expect.poll(snapshot).toEqual({ tasks: ['旧データのタスク'], todos: ['旧データのToDo'], statuses: ['確認中', '完了'] });
 
-  await page.evaluate(() => document.querySelector('.nav-item[data-layout="todos"]').click());
-  const row = page.locator('#todoView [data-todo-id="old"]');
-  await row.locator('.todo-summary-button').click();
-  await row.locator('.todo-detail input').fill('書き直したToDo');
-  await row.locator('.todo-detail-save').click();
+  await page.locator('#modernOriginRoot #desktopNav [data-route="todos"]').click();
+  const root = page.locator('#modernOriginRoot');
+  await root.locator('#workspace [data-action="list-quick-edit"][data-kind="todos"][data-id="old"]').click();
+  await root.locator('#editForm [name="title"]').fill('書き直したToDo');
+  await root.getByRole('button', { name: '変更を保存' }).click();
   await expect.poll(async () => (await readDb(personalPath(ROOM, '編集') + '/todos/old'))?.text).toBe('書き直したToDo');
   const saved = await page.evaluate(async () => {
     const store = window.WorkBoardPersonalStickyStoreV659, { ownerUid, ownerRoom, notes } = store.readSnapshot();

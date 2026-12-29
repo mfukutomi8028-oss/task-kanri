@@ -14,7 +14,7 @@ async function launchOrigin(page,width){
   },room);
   await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const host=page.locator('#modernOriginRoot');
   await expect(host).toBeVisible();
   await host.locator((width<=390?'#mobileNav':'#desktopNav')+' [data-route="calendar"]').click();

@@ -26,7 +26,6 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
 
 // Ver.241: CSSは宣言順を保ったまま並列読込し、JSは依存順を守って逐次読込する。
 // version表示はrelease manifestを唯一の値ソースとして、通常起動・復帰時ともこのloaderが同期する。
-// desktop起動後に860px以下へ遷移した場合も、conditional mobile scriptを既存loaderから一度だけ補完する。
 (function loadStableWorkBoard() {
   // 受付フォーム（request.html）と管理者ボード（admin.html）は接続先の設定だけを使い、ボード本体は読み込まない。
   if (document.documentElement.dataset.page) return;
@@ -36,38 +35,15 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
     console.error('Work board release manifest is unavailable.');
     return;
   }
-  const MOBILE_QUERY = "(max-width: 860px)";
-  const mobileMedia = window.matchMedia(MOBILE_QUERY);
-  const isMobile = mobileMedia.matches;
   const assetUrl = name => `${name}?v=${VERSION}`;
-  const INITIAL_MODE = document.documentElement.dataset.wbDisplay || 'classic';
-  // Only large, self-contained display assets are deferred. Shared style and
-  // mode-switch controls stay in the first paint path on every display.
-  const VIEW_ASSETS = INVENTORY.deferredDisplayAssets || {};
-  const deferredStyleModes = new Map();
-  const deferredScriptModes = new Map();
-  for (const [mode, assets] of Object.entries(VIEW_ASSETS)) {
-    for (const name of assets.styles || []) deferredStyleModes.set(name, mode);
-    for (const name of assets.scripts || []) deferredScriptModes.set(name, mode);
-  }
-  const ALL_STYLES = (INVENTORY.dynamicStyles || []).map(name => [assetUrl(name), name]);
-  const ALL_SCRIPTS = (INVENTORY.dynamicScripts || []).map(name => [assetUrl(name), name]);
-  const STYLES = ALL_STYLES.filter(([, name]) =>
-    !deferredStyleModes.has(name) || deferredStyleModes.get(name) === INITIAL_MODE);
-  const MOBILE_SCRIPTS = (INVENTORY.mobileScripts || []).map(name => [assetUrl(name), name]);
-  const SCRIPTS = [
-    ...(isMobile ? MOBILE_SCRIPTS : []),
-    ...ALL_SCRIPTS.filter(([, name]) =>
-      !deferredScriptModes.has(name) || deferredScriptModes.get(name) === INITIAL_MODE)
-  ];
+  const STYLES = (INVENTORY.dynamicStyles || []).map(name => [assetUrl(name), name]);
+  const SCRIPTS = (INVENTORY.dynamicScripts || []).map(name => [assetUrl(name), name]);
   // 公開のとき、test-harness/pages-bundles.mjs がここへ「まとめたファイル」の一覧を入れる。
   // 手元では null のままで、これまでどおり1つずつ読む。release-manifest.js の bundleAssets を false にすると、公開側も1つずつに戻る。
   const BUNDLES = null;
-  const bundled = INITIAL_MODE === 'modern' ? BUNDLES : null;
+  const bundled = BUNDLES;
   const bundledDone = new Set();
   if (bundled) window.WORK_BOARD_BUNDLE_DONE = name => bundledDone.add(name);
-  let initialLoadComplete = false;
-  let mobileScriptsLoadPromise = null;
 
   function setVersion() {
     const expected = `Ver.${VERSION}`;
@@ -99,11 +75,10 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
       document.head.appendChild(link);
     }
   }
-  // Keep each CSS file's original cascade slot even if its mode loads later.
-  // Comment anchors do not trigger a network request for inactive displays.
+  // Keep each CSS file's declared cascade slot even when a retry reloads it later.
   const styleSlots = new Map();
   function preserveStyleOrder() {
-    for (const [, marker] of ALL_STYLES) {
+    for (const [, marker] of STYLES) {
       const slot = document.createComment('workboard-style:' + marker);
       styleSlots.set(marker, slot);
       document.head.appendChild(slot);
@@ -123,7 +98,7 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
       let link = document.querySelector(`link[data-workboard-style="${marker}"]`);
       if (link) {
         if (link.dataset.loaded === "true") { resolve(true); return; }
-        // A failed response must not permanently poison later mode switches.
+        // A failed response must not permanently poison a retry.
         // Recreate only failed nodes; already loaded or in-flight nodes are reused.
         if (link.dataset.failed) link.remove();
         else { waitForAsset(link, "style", href, resolve); return; }
@@ -187,7 +162,6 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
   // まとめたファイルの途中で1つが失敗しても、別々に読んだときと同じく、残りは続ける。
   async function loadBundledScripts() {
     const results = [];
-    if (isMobile) for (const [src, marker] of MOBILE_SCRIPTS) results.push(await loadScript(src, marker));
     for (const { file, names } of bundled.scripts) {
       const arrived = await loadScript(assetUrl(file), file);
       const stopped = names.findIndex(name => !bundledDone.has(name));
@@ -196,58 +170,6 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
       for (const name of names) results.push(await loadScript(assetUrl(name), name));
     }
     return results;
-  }
-
-  async function ensureMobileScripts() {
-    if (!mobileMedia.matches || !MOBILE_SCRIPTS.length) return [];
-    if (mobileScriptsLoadPromise) return mobileScriptsLoadPromise;
-    mobileScriptsLoadPromise = (async () => {
-      const results = [];
-      for (const [src, marker] of MOBILE_SCRIPTS) {
-        results.push(await loadScript(src, marker));
-      }
-      return results;
-    })();
-    return mobileScriptsLoadPromise;
-  }
-
-  // Mode changes after startup bring in only that display's optional assets.
-  // The same loadScript/loadStylesheet contracts prevent duplicate requests.
-  const displayLoads = new Map();
-  function ensureDisplayAssets(mode) {
-    if (!initialLoadComplete || !Object.hasOwn(VIEW_ASSETS, mode)) return Promise.resolve(true);
-    if (displayLoads.has(mode)) return displayLoads.get(mode);
-    const loading = (async () => {
-      const styles = ALL_STYLES.filter(([, marker]) => deferredStyleModes.get(marker) === mode);
-      const scripts = ALL_SCRIPTS.filter(([, marker]) => deferredScriptModes.get(marker) === mode);
-      const styleResults = await Promise.all(
-        styles.map(([href, marker]) => loadStylesheet(href, marker))
-      );
-      const scriptResults = [];
-      for (const [src, marker] of scripts) scriptResults.push(await loadScript(src, marker));
-      return styleResults.every(Boolean) && scriptResults.every(Boolean);
-    })().catch(error => {
-      console.error("Work board display asset load failed", mode, error);
-      return false;
-    });
-    displayLoads.set(mode, loading);
-    // Cache completed success only. A failed mode can be selected again to
-    // retry the missing resources without reexecuting successful scripts.
-    void loading.then(ok => {
-      if (!ok && displayLoads.get(mode) === loading) displayLoads.delete(mode);
-    });
-    return loading;
-  }
-  // One existing loader remains the asset owner for the mode-switch UI.
-  window.WorkBoardDisplayAssets = Object.freeze({ ensure: ensureDisplayAssets });
-
-  function handleDisplayChange() {
-    if (initialLoadComplete) void ensureDisplayAssets(document.documentElement.dataset.wbDisplay);
-  }
-
-  function handleMobileChange(event) {
-    if (!event.matches || !initialLoadComplete) return;
-    void ensureMobileScripts();
   }
 
   function notifyAssetsReady(styleResults, scriptResults) {
@@ -268,7 +190,6 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
     if (!bundled || preloadBundles.done) return;
     preloadBundles.done = true;
     preload('style', assetUrl(bundled.styles.file));
-    for (const [src] of isMobile ? MOBILE_SCRIPTS : []) preload('script', src);
     bundled.scripts.forEach(({ file }) => preload('script', assetUrl(file)));
   }
 
@@ -306,26 +227,12 @@ window.WORK_BOARD_SITE = Object.freeze({ enabled: true, endpoint: 'https://aocor
       // allowed to execute while styles were still downloading.
       styleResults.push(...await stylesReady);
 
-      // desktop cold boot中にmobileへ入った場合は初回表示を解放する前にshellを補完する。
-      if (!isMobile && mobileMedia.matches) {
-        await ensureMobileScripts();
-      }
     } catch (error) {
       console.error("Work board asset loader failed", error);
     } finally {
-      initialLoadComplete = true;
       notifyAssetsReady(styleResults, scriptResults);
-      // A display changed during boot must still obtain its selected assets.
-      if (document.documentElement.dataset.wbDisplay !== INITIAL_MODE) handleDisplayChange();
-      // ready直前のresize競合も現在幅から回収する。
-      if (!isMobile && mobileMedia.matches) void ensureMobileScripts();
     }
   }
-
-  mobileMedia.addEventListener("change", handleMobileChange);
-  new MutationObserver(handleDisplayChange).observe(document.documentElement, {
-    attributes: true, attributeFilter: ['data-wb-display']
-  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start, { once: true });

@@ -13,7 +13,6 @@ async function open(page, { width = 1366, height = 900, time = '2027-01-15T10:00
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['田中', '佐藤']));
-    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   await page.goto(`/?room=${ROOM}`);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');
@@ -137,4 +136,16 @@ test('期限のお知らせは時刻を変えられ、受け取らない設定�
   await expect(dialog.locator('[name="evening"]')).toBeDisabled();
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(cards).toHaveCount(0);
+});
+
+test('閉じている間に届いた期限のお知らせを押すと、その日が期限の自分のタスクが開く', async ({ page }) => {
+  const root = await open(page, { time: '2027-01-15T09:00:00' });
+  await addTask(page, '点検', '2027-01-16'); await addTask(page, '報告', '2027-01-20');
+  const address = new URL(page.url());
+  address.searchParams.set('open', 'due.2027-01-16');
+  await page.goto(address.href);
+  await expect(root.locator('#originTasksHeading')).toBeVisible();
+  await expect(root.locator('#workspace')).toContainText('点検');
+  await expect(root.locator('#workspace')).not.toContainText('報告');
+  expect(new URL(page.url()).searchParams.has('open')).toBe(false);
 });

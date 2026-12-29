@@ -14,7 +14,7 @@ async function openOrigin(page,width,slug){
  },room);
  await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await expect(root).toBeVisible();
  await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
@@ -214,7 +214,7 @@ test('Origin completed ToDo history is visible, dated and survives page reload',
  await expect(history.locator('time')).toHaveCount(1);
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const reloaded=page.locator('#modernOriginRoot');
  await reloaded.locator('#mobileNav [data-route="todos"]').click();
  await reloaded.locator('[data-action="todo-history-jump"]').click();

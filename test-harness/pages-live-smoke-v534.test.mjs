@@ -17,13 +17,13 @@ test('Ver.534 checks SHA256 of the fetched public asset without Firebase access'
   let checkedUrl;
   const result = await inspectPublishedAsset(
     'https://example.github.io/task-kanri/',
-    'ui-motion-v533.css', contents,
+    'color-themes-v329.css', contents,
     async url => { checkedUrl = url.toString(); return new Response(contents, { status: 200 }); },
     'test-commit'
   );
   assert.equal(result.ok, true);
   assert.equal(result.actualHash, sha256(contents));
-  assert.equal(checkedUrl, 'https://example.github.io/task-kanri/ui-motion-v533.css?deploy_verify=test-commit');
+  assert.equal(checkedUrl, 'https://example.github.io/task-kanri/color-themes-v329.css?deploy_verify=test-commit');
   assert.doesNotMatch(checkedUrl, /room=|firebase|auth/i);
 });
 

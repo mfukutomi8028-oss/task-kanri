@@ -14,16 +14,14 @@ async function boot(page,width=1366){
   }, ROOM);
   await page.goto('/?room='+ROOM,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await expect(page.locator('[data-wb-display-choice="modern"]')).toHaveCount(1);
 }
 async function modern(page){
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
-  await expect(page.locator('html')).toHaveAttribute('data-wb-display','modern');
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');
   await expect(page.locator('html')).toHaveAttribute('data-modern-origin-ready','true');
   await expect(root).toBeVisible();
   await expect(root.locator('#workspace')).toBeVisible();
-  await expect(page.locator('.app-shell')).toHaveCSS('display','none');
+  await expect(page.locator('.app-shell')).toHaveCount(0);
   return root;
 }
 for(const width of [390,768,980,1366]){
@@ -42,7 +40,7 @@ for(const width of [390,768,980,1366]){
     expect(metrics.body).toBeLessThanOrEqual(width+3);
   });
 }
-test('Origin dark mode does not replace the shared theme ownership',async ({page})=>{
+test('Origin dark mode can be switched from the settings panel',async ({page})=>{
   await boot(page);
   const root=await modern(page);
   const previous=await root.getAttribute('data-theme');
@@ -50,6 +48,4 @@ test('Origin dark mode does not replace the shared theme ownership',async ({page
   await expect(root.locator('#originSettingsPanel')).toBeVisible();
   await root.locator('#themeBtn').click();
   await expect(root).not.toHaveAttribute('data-theme',previous);
-  await page.evaluate(()=>window.WorkBoardDisplayController.selectMode('classic'));
-  await expect(page.locator('#todayView')).toBeVisible();
 });
