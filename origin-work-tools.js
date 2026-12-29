@@ -253,14 +253,15 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
     }
 
     // ---- 書き出し ----
-    function download(name, text) {
+    const FILES = Object.freeze({ csv: { type: 'text/csv', label: 'CSV' }, ics: { type: 'text/calendar', label: '取り込み用のファイル' } });
+    function download(name, text, extension = 'csv') {
       const d = new Date(), pad = value => String(value).padStart(2, '0');
       const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-      link.download = `業務管理ボード_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.csv`;
+      link.href = URL.createObjectURL(new Blob([text], { type: `${FILES[extension].type};charset=utf-8` }));
+      link.download = `業務管理ボード_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${extension}`;
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-      notify(`${name}をCSVで保存しました。`);
+      notify(`${name}を${FILES[extension].label}で保存しました。`);
     }
     const EXPORTS = Object.freeze({
       tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: tasks => csv.exportTasks(tasks, getSnapshot().projects) },

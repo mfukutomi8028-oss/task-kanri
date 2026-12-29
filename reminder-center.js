@@ -70,6 +70,8 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
   const doc = win.document;
   const sources = new Map(), held = new Set();
   let options = { scope: () => '', sound: () => {} };
+  // 受け取るか、PCの通知・音を出すか。設定の内容は notice-settings.js が決める。
+  const policy = item => options.policy?.(item) || { show: true, desktop: true, sound: true };
   let scope = null, records = {}, timer = 0, expanded = false, host = null, root = null, shownSignature = '', announced = new Set();
 
   const storageKey = () => `workBoardReminderCenter:${scope}`;
@@ -92,7 +94,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     try { win.localStorage.setItem(storageKey(), JSON.stringify(records)); } catch { /* 保存できない端末でも表示は続ける。 */ }
   }
   const collapsedCount = () => (win.matchMedia?.('(max-width:770px)').matches ? COLLAPSED_COUNT_NARROW : COLLAPSED_COUNT);
-  const allItems = () => [...sources].flatMap(([source, items]) => held.has(source) ? [] : items);
+  const allItems = () => [...sources].flatMap(([source, items]) => held.has(source) ? [] : items.filter(item => policy(item).show));
 
   function open(item) {
     // 表示中の画面が自分で開ける場合はその画面に任せる。
@@ -106,26 +108,36 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
   }
 
   // Windows側の通知。消すまで残す指定にし、使えない端末では画面内の表示だけにする。
-  function systemNotification(title, body, tag, onclick) {
+  function systemNotification(title, body, tag, onclick, item) {
     if (!('Notification' in win) || win.Notification.permission !== 'granted') return false;
     try {
+      // 閉じていても受け取る端末では、同じお知らせが二重に並ばないよう、そちらの窓口から出す。
+      if (item && options.desktop?.(title, { body, tag, requireInteraction: true }, item)) return true;
       const notification = new win.Notification(title, { body, tag, renotify: true, requireInteraction: true });
       notification.onclick = () => { win.focus(); onclick?.(); notification.close(); };
       return true;
     } catch { return false; }
   }
   function alertItem(item) {
+    const allowed = policy(item);
     const timing = reminderTiming(item, now());
     const title = `${kindName(item)}：${item.title}`;
-    systemNotification(title, [timing.label, item.note].filter(Boolean).join('\n'), item.key, () => openAndSettle(item));
-    options.sound(title);
+    if (allowed.desktop) systemNotification(title, [timing.label, item.note].filter(Boolean).join('\n'), item.key, () => openAndSettle(item), item);
+    if (allowed.sound) options.sound(title);
   }
   // 同じ項目は、画面を読み込み直しても一度だけ鳴らす。
   function alertOnce(item) {
     useCurrentScope();
-    if (records[item.key]?.alerted) return;
+    if (records[item.key]?.alerted || !policy(item).show) return;
     record(item.key, { alerted: true });
     alertItem(item);
+  }
+  // 受信箱に届いたお知らせ。画面には重ねて出さず、選んだ種類だけをPCの通知で一度だけ知らせる。
+  function notifyOnce(item) {
+    useCurrentScope();
+    if (records[item.key]?.alerted) return;
+    record(item.key, { alerted: true });
+    if (policy(item).desktop) systemNotification(item.title, item.note, item.key, () => open(item), item);
   }
 
   function ensureHost() {
@@ -230,6 +242,13 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     // その一覧を開いている間は、同じ内容を重ねて出さない。離れると、未確認のものがまた出る。
     hold(source, on) { if (held.has(source) === Boolean(on)) return; if (on) held.add(source); else held.delete(source); render(); },
     alertOnce,
+    notifyOnce,
+    // 閉じているときの通知を押して開いた項目。画面に残っているものなら、確認した扱いにする。
+    openKey({ key, kind, id }) {
+      const item = [...sources.values()].flat().find(entry => entry.key === key || entry.kind === kind && entry.id === id);
+      if (item) openAndSettle(item); else open({ kind, id });
+    },
+    refresh: render,
     refreshAppearance: place,
     permission: () => ('Notification' in win ? win.Notification.permission : 'unsupported'),
     requestPermission: () => options.requestPermission?.(),

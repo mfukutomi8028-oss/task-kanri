@@ -73,7 +73,10 @@
     return reminderPersistence.write(taskId, item, userKey(user), expectedReminder, arguments.length >= 4);
   }
   Base.writeReminder=writeReminder;
-  function inboxFor(user=currentUser()){return{...(data.inbox?.[userKey(user)]||{})}}
+  // 受け取らない設定の種類は、消さずに隠す。設定を戻すとまた出る。
+  const receives=item=>window.WorkBoardNoticeSettings?.receives(item.type)!==false;
+  function inboxFor(user=currentUser()){return Object.fromEntries(Object.entries(data.inbox?.[userKey(user)]||{}).filter(([,item])=>receives(item)))}
+  function mutedCount(user=currentUser()){return Object.values(data.inbox?.[userKey(user)]||{}).filter(item=>!item.readAt&&!receives(item)).length}
   function unreadCount(user=currentUser()){return Object.values(inboxFor(user)).filter(x=>!x.readAt).length}
   // Keep the workflow sidecar as the sole subscriber, cache and event emitter.
   // Shared event persistence owns only the first-write-wins transaction.
@@ -90,7 +93,8 @@
     applyLocal:applyInboxEventLocal,
     ensureRemote,
     getRemoteState:()=>remoteState,
-    log:(...args)=>console.warn(...args)
+    log:(...args)=>console.warn(...args),
+    onDelivered:(uid,id,type)=>window.WorkBoardPush?.announce(uid,id,type)
   });
   async function writeInboxEvent(recipient,eventId,event){
     return inboxEventPersistence.write(recipient,eventId,event);
@@ -116,7 +120,7 @@
     return inboxReadPersistence.write(eventId,read,userKey(user),expectedReadAt,arguments.length>=4);
   }
   async function markAllInboxRead(user=currentUser()){
-    const u=userKey(user),map=data.inbox?.[u]||{},targets=Object.entries(map).filter(([,item])=>item&&typeof item==='object'&&!normalizeReadAt(item.readAt)).map(([id,item])=>({id,expectedReadAt:normalizeReadAt(item.readAt)}));
+    const u=userKey(user),map=inboxFor(user),targets=Object.entries(map).filter(([,item])=>item&&typeof item==='object'&&!normalizeReadAt(item.readAt)).map(([id,item])=>({id,expectedReadAt:normalizeReadAt(item.readAt)}));
     if(!targets.length)return{ok:true,count:0,conflicts:0};
     const results=await Promise.all(targets.map(target=>markInboxRead(target.id,true,user,target.expectedReadAt)));
     const conflicts=results.filter(result=>result?.conflict).length;
@@ -172,7 +176,7 @@
     return duplicateMetadata.write(sourceId,targetId,expectedDuplicate,arguments.length>=3);
   }
   load();
-  const api=Object.assign({},Base,{ensureV152Remote:ensureRemote,currentUser,users,writeReminder,inboxFor,unreadCount,writeInboxEvent,markInboxRead,markAllInboxRead,isArchived,archiveInfo,archiveTask,unarchiveTask,duplicateOf,duplicateInfo,markDuplicate});
+  const api=Object.assign({},Base,{ensureV152Remote:ensureRemote,currentUser,users,writeReminder,inboxFor,unreadCount,mutedCount,writeInboxEvent,markInboxRead,markAllInboxRead,isArchived,archiveInfo,archiveTask,unarchiveTask,duplicateOf,duplicateInfo,markDuplicate});
   Object.defineProperties(api,{workflow:{enumerable:true,get:()=>Base.workflow},v152:{enumerable:true,get:()=>data},v152State:{enumerable:true,get:()=>remoteState}});
   window.WorkBoardWorkflowV152=api;document.documentElement.dataset.workflowVersion='152';initPromise=initRemote();
 })();

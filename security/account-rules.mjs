@@ -158,6 +158,8 @@ export const accountRules = {
         body: { $id: { '.write': canEdit, ...text(2, 400000) } },
         ...noOther
       },
+      // 添付の一覧。書くのはサーバー（workboard-files）だけなので、書き込みの許可は置かない。
+      files: { '.read': canRead },
       documents: {
         '.read': canRead,
         index: {

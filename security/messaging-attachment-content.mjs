@@ -64,7 +64,9 @@ function pdf(b){
   if(!/^%PDF-[12]\.[0-9](?:\r\n|\r|\n)/.test(b.toString('ascii',0,12))||!/%%EOF[\x00\x09\x0a\x0c\x0d\x20]*$/.test(b.toString('latin1',Math.max(0,b.length-1024))))invalid();
 }
 function text(b){
-  const value=utf8(b);if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value))invalid();
+  // 日本のExcelが書き出すCSVは、今も多くがShift_JIS。
+  let value;try{value=utf8(b);}catch(_){try{value=new TextDecoder('shift_jis',{fatal:true}).decode(b);}catch(_){invalid();}}
+  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value))invalid();
 }
 function validateZipName(name){
   if(!name||name.length>512||name.startsWith('/')||/[\\:\u0000-\u001f\u007f]/.test(name)||name.replace(/\/$/,'').split('/').some(part=>!part||part==='.'||part==='..')||/(?:^|\/)(?:activex|embeddings|externallinks)(?:\/|$)|vbaproject|vbadata|\.(?:exe|dll|js|vbs|ps1|bat|cmd|com|scr|msi|hta|html|svg|zip|7z|rar|docm|xlsm|pptm)$/i.test(name))invalid();

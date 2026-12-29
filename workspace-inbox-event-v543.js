@@ -6,7 +6,7 @@
   if (root.WorkBoardInboxEventV543) return;
 
   function create({ roomId, ownerUid = '', uidFor, canNotifyOthers, normalizeRecipient, sanitizeEventId,
-                    applyLocal, ensureRemote, getRemoteState, log }) {
+                    applyLocal, ensureRemote, getRemoteState, log, onDelivered = () => {} }) {
     if (typeof roomId !== 'string' ||
       [uidFor, canNotifyOthers, normalizeRecipient, sanitizeEventId, applyLocal, ensureRemote, getRemoteState, log]
         .some(fn => typeof fn !== 'function')) {
@@ -43,6 +43,7 @@
       if (recipientUid !== ownerUid) {
         try {
           await r.set(target, { ...item, from: ownerUid });
+          onDelivered(recipientUid, id, item.type);
           return { ok: true };
         } catch (error) {
           // Rules は新規作成だけを許す。拒否は「同じ通知が既に届いている」か、

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const STATIC_EXT = new Set(['.html', '.css', '.js']);
+const STATIC_EXT = new Set(['.html', '.css', '.js', '.webmanifest']);
 // Keep historical CSS request URLs available in Pages without duplicate Git files.
 export const LEGACY_CSS_ALIASES = Object.freeze({
   'activity-dialog-v130.css': 'ui-activity-dialog-v193.css',

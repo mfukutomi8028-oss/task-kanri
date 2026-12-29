@@ -9,8 +9,11 @@ create role service_role bypassrls;
 create schema storage;
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(bucket_id text,name text,primary key(bucket_id,name));
+-- Supabase本体と同じく、サーバー用の役割は保存場所の目録を読める。
+grant usage on schema storage to service_role;
+grant select on storage.objects to service_role;
 SQL
-for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1; do
+for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1 workboard-push-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
 for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2; do
@@ -118,4 +121,118 @@ begin
   then raise exception 'Audit retention failed'; end if;
 end $$;
 SQL
+"${db[@]}" <<'SQL'
+-- タスクと文書への添付：メッセージと同じ台帳・同じ上限を使い、他のボードからは触れない。
+truncate public.workboard_attachments_v1;
+delete from storage.objects;
+set role service_role;
+do $$
+declare
+  person text:='p_'||repeat('c',32);
+  file uuid;
+  other uuid;
+  seen jsonb;
+begin
+  if has_function_privilege('authenticated','public.workboard_attach_board_file_v1(text,uuid,text)','EXECUTE')
+     or has_function_privilege('anon','public.workboard_remove_board_file_v1(text,uuid,text)','EXECUTE')
+     or has_function_privilege('authenticated','public.workboard_reserve_attachment_v1(text,text,text,bigint,text,integer,text,text,bigint)','EXECUTE')
+     or has_function_privilege('authenticated','public.workboard_attachment_usage_v1(text,text,text,bigint)','EXECUTE')
+  then raise exception 'Unexpected client grant'; end if;
+  seen:=public.workboard_reserve_attachment_v1('board-a','board_files',person,0,'q_'||repeat('1',32),0,'a.pdf','application/pdf',4000000);
+  file:=(seen->>'attachmentId')::uuid;
+  if seen->>'status'<>'ok' or public.workboard_remove_board_file_v1('board-a',file,'start')->>'status'<>'conflict'
+  then raise exception 'An upload in progress must not be removable'; end if;
+  if public.workboard_finalize_attachment_v1(file,'board-a','board_files',person,0,'q_'||repeat('1',32),0,4000000,repeat('0',64))->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-b',file,'task:t1')->>'status'<>'conflict'
+     or public.workboard_attach_board_file_v1('board-a',file,'other:t1')->>'status'<>'invalid'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t1')->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t1')->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t2')->>'status'<>'conflict'
+  then raise exception 'Attach was not scoped to one board and one target'; end if;
+  -- メッセージの添付と合わせて、1人1日20MBまで。
+  for i in 2..5 loop
+    seen:=public.workboard_reserve_attachment_v1('board-a',case when i%2=0 then 'self_'||person else 'board_files' end,person,0,'q_'||repeat(i::text,32),0,'a.pdf','application/pdf',4000000);
+    if seen->>'status'<>'ok' then raise exception 'Reservation % refused: %',i,seen; end if;
+  end loop;
+  if public.workboard_reserve_attachment_v1('board-a','board_files',person,0,'q_'||repeat('6',32),0,'a.pdf','application/pdf',1)->>'status'<>'daily-limit'
+  then raise exception 'The daily limit must cover messages and board files together'; end if;
+  seen:=public.workboard_attachment_usage_v1('board-a','board_files',person,0);
+  if (seen->>'globalBytes')::bigint<>20000000 or (seen->>'conversationBytes')::bigint<>12000000 or (seen->>'dailyBytes')::bigint<>20000000
+  then raise exception 'Unexpected usage %',seen; end if;
+  if public.workboard_remove_board_file_v1('board-b',file,'start')->>'status'<>'missing'
+     or public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'conflict'
+     or public.workboard_remove_board_file_v1('board-a',file,'start')->>'status'<>'ok'
+     or public.workboard_attach_board_file_v1('board-a',file,'task:t1')->>'status'<>'conflict'
+  then raise exception 'Removal was not fenced'; end if;
+  -- メッセージの添付は、この関数では消せない。
+  select attachment_id into other from public.workboard_attachments_v1 where conversation_id<>'board_files' limit 1;
+  if public.workboard_remove_board_file_v1('board-a',other,'start')->>'status'<>'missing'
+  then raise exception 'A message attachment must stay out of reach'; end if;
+end $$;
+reset role;
+insert into storage.objects select 'workboard-attachments-v1',attachment_id::text from public.workboard_attachments_v1 where state='deleting';
+set role service_role;
+do $$
+declare file uuid:=(select attachment_id from public.workboard_attachments_v1 where state='deleting');
+begin
+  if public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'object-present'
+  then raise exception 'Capacity was returned while the object still exists'; end if;
+end $$;
+reset role;
+delete from storage.objects;
+set role service_role;
+do $$
+declare file uuid:=(select attachment_id from public.workboard_attachments_v1 where state='deleting');
+begin
+  if public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'ok'
+     or public.workboard_remove_board_file_v1('board-a',file,'finish')->>'status'<>'ok'
+  then raise exception 'Removal could not be finished or repeated'; end if;
+  if (public.workboard_attachment_usage_v1('board-a','board_files','p_'||repeat('c',32),0)->>'globalBytes')::bigint<>16000000
+  then raise exception 'Removal did not return capacity'; end if;
+end $$;
+SQL
 echo 'MESSAGING_POSTGRES_CONCURRENT_BUDGET_AND_RECOVERY_OK'
+# 閉じていても届くお知らせ：表に触れる役割、端末の上限、時刻の来た予定を1回だけ渡すこと。
+"${db[@]}" <<'SQL'
+do $$
+declare role_name text;table_name text;
+begin
+  foreach role_name in array array['anon','authenticated'] loop
+    foreach table_name in array array['workboard_push_keys_v1','workboard_push_devices_v1','workboard_push_jobs_v1','workboard_push_sent_v1'] loop
+      if has_table_privilege(role_name,'public.'||table_name,'select,insert,update,delete') then raise exception '% can touch %',role_name,table_name; end if;
+    end loop;
+    if has_function_privilege(role_name,'public.workboard_push_claim_jobs_v1()','EXECUTE') then raise exception '% can claim jobs',role_name; end if;
+  end loop;
+end $$;
+set role service_role;
+insert into public.workboard_push_keys_v1(public_key,private_key) values(repeat('A',87),'{"d":"first"}');
+insert into public.workboard_push_keys_v1(public_key,private_key) values(repeat('B',87),'{"d":"second"}') on conflict(singleton) do nothing;
+do $$
+declare result jsonb;i integer;soon bigint:=(extract(epoch from clock_timestamp())*1000)::bigint+60000;
+begin
+  if (select public_key from public.workboard_push_keys_v1)<>repeat('A',87) then raise exception 'push key replaced'; end if;
+  for i in 1..10 loop
+    result:=public.workboard_push_save_device_v1('room',lpad(to_hex(i),64,'0'),'uid','https://fcm.googleapis.com/x',repeat('A',87),repeat('B',22),540);
+    if result->>'status'<>'ok' then raise exception 'device % refused',i; end if;
+  end loop;
+  if public.workboard_push_save_device_v1('room',repeat('f',64),'uid','https://fcm.googleapis.com/x',repeat('A',87),repeat('B',22),540)->>'status'<>'limit' then raise exception 'device limit'; end if;
+  if public.workboard_push_save_device_v1('room',lpad('1',64,'0'),'uid','https://fcm.googleapis.com/y',repeat('A',87),repeat('B',22),0)->>'status'<>'ok' then raise exception 'device update'; end if;
+  if public.workboard_push_save_device_v1('room',lpad('1',64,'0'),'other','https://fcm.googleapis.com/y',repeat('A',87),repeat('B',22),0)->>'status'<>'ok' then raise exception 'device owner'; end if;
+  if (select uid from public.workboard_push_devices_v1 where device_id=lpad('1',64,'0'))<>'other' then raise exception 'device kept old owner'; end if;
+  perform public.workboard_push_sync_jobs_v1('room',jsonb_build_array(
+    jsonb_build_object('id','a','startAt','1','sendAt',soon),jsonb_build_object('id','a','startAt','1','sendAt',soon),
+    jsonb_build_object('id','past','startAt','1','sendAt',soon-120000),jsonb_build_object('id','far','startAt','1','sendAt',soon+41::bigint*86400000)));
+  if (select array_agg(item_id) from public.workboard_push_jobs_v1)<>array['a'] then raise exception 'jobs outside the window'; end if;
+  if exists(select 1 from public.workboard_push_claim_jobs_v1()) then raise exception 'claimed early'; end if;
+  if public.workboard_push_mark_v1('room','uid','k')->>'status'<>'ok' or public.workboard_push_mark_v1('room','uid','k')->>'status'<>'sent' then raise exception 'mark'; end if;
+  delete from public.workboard_push_jobs_v1;
+  insert into public.workboard_push_jobs_v1 select 'room','due'||n,'1',now()-interval '1 minute' from generate_series(1,40) as n;
+  insert into public.workboard_push_jobs_v1 values('room','late','1',now()-interval '11 minutes');
+end $$;
+SQL
+pids=()
+for i in {1..8}; do "${db[@]}" -qAt -c "set role service_role; select item_id from public.workboard_push_claim_jobs_v1()" >"$folder/push-$i" & pids+=("$!"); done
+for pid in "${pids[@]}"; do wait "$pid"; done
+[[ "$(cat "$folder"/push-* | grep -c '^due')" == 40 && "$(cat "$folder"/push-* | sort -u | grep -c '^due')" == 40 ]]
+if grep -q late "$folder"/push-*; then exit 1; fi
+[[ "$("${db[@]}" -qAt -c 'select count(*) from public.workboard_push_jobs_v1')" == 0 ]]

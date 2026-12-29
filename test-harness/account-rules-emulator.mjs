@@ -295,6 +295,15 @@ try {
   await allow('閲覧者のひな形の読取', () => viewer.get(`${P}/body/x1`));
   await allow('ひな形の削除', () => admin.update({ [`${P}/index/x1`]: null, [`${P}/body/x1`]: null }));
 
+  // 添付の一覧は、ボードの人が読めるだけ。書くのはサーバー（Rulesを通らない管理者の接続）に限る。
+  const F = `${B1}/files/t_t1/00000000-0000-4000-8000-000000000001`, file = { name: '合成.pdf', mime: 'application/pdf', bytes: 10, at: 1, uid: 'x', by: '管理' };
+  for (const [label, user] of [['管理者', admin], ['編集者', editor], ['閲覧者', viewer]]) {
+    await allow(`${label}の添付の一覧の読取`, () => user.get(`${B1}/files`));
+    await deny(`${label}の添付の一覧の書込`, () => user.set(F, file));
+    await deny(`${label}の別ボードの添付の読取`, () => user.get(`${B2}/files`));
+  }
+  await deny('未ログインの添付の一覧の読取', () => nobody.get(`${B1}/files`));
+
   // プロジェクトの文書
   const D = `${B1}/documents`, stamp = serverTimestamp();
   const row = (by, revision, extra = {}) => ({ project: 'p1', title: '手順書', order: 1, revision, size: 2, by, createdAt: stamp, updatedAt: stamp, ...extra });

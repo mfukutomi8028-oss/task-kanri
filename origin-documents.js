@@ -14,7 +14,7 @@
   });
   const TOOLS = [['h1', '見出し'], ['h2', '小見出し'], ['bold', '太字'], ['ul', '箇条書き'], ['ol', '番号'], ['check', 'チェック'], ['in', '字下げ'], ['out', '戻す'], ['quote', '引用'], ['table', '表'], ['link', 'リンク'], ['task', 'タスク']];
   const HELP = [['# 見出し', '見出し（## で小さく）'], ['・項目', '箇条書き。先頭に空白を足すと1段下がる'], ['1. 項目', '番号つき'], ['[ ] 項目', 'チェック。読む画面で押せる'], ['| 品名 | 数 |', '表。Excelの表はそのまま貼り付けられる'],
-    ['**文字**', '太字'], ['> 文', '引用'], ['#12', 'タスクの呼び出し。# に続けて件名を打つと候補が出る'], ['```', '上下の行に置くと、間をそのまま表示（コマンドなど）'], ['---', '区切り線']];
+    ['**文字**', '太字'], ['> 文', '引用'], ['#12', 'タスクの呼び出し。# に続けて件名を打つと候補が出る'], ['画像', '本文の欄に貼り付けるか、下の「添付」から入れる'], ['```', '上下の行に置くと、間をそのまま表示（コマンドなど）'], ['---', '区切り線']];
 
   const css = `
 .doc-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:18px;align-items:start}
@@ -131,9 +131,9 @@ button.doc-task:hover{border-color:var(--accent);color:var(--accent-dark)}
 @media(max-width:600px){.doc-main .project-panel{padding:16px 14px}.doc-tools{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-14px;padding-inline:14px}.doc-tools button{flex:none;min-height:44px}
 .doc-split textarea,.doc-preview{height:max(260px,calc(100dvh - 470px))}.doc-split textarea{font-size:16px}
 .doc-clash>div{grid-template-columns:1fr}.doc-clash>div>label+label{border-left:0;border-top:1px solid var(--line)}}`;
-  const PRINT = 'h1{font-size:18pt;margin:0 0 2mm}h3{font-size:14pt;border-bottom:.3mm solid #999}h4{font-size:12pt}h5{font-size:11pt}p.meta{color:#555;font-size:9pt}table{border-collapse:collapse;width:100%}th,td{border:.2mm solid #888;padding:1.5mm 2.5mm;text-align:left;vertical-align:top}th{background:#eee}tr{break-inside:avoid}h3,h4,h5{break-after:avoid}pre{border:.2mm solid #aaa;padding:3mm;white-space:pre-wrap}blockquote{margin:0;padding-left:4mm;border-left:1mm solid #aaa}.doc-checks{list-style:none;padding-left:0}a{color:inherit}';
+  const PRINT = 'h1{font-size:18pt;margin:0 0 2mm}h3{font-size:14pt;border-bottom:.3mm solid #999}h4{font-size:12pt}h5{font-size:11pt}p.meta{color:#555;font-size:9pt}table{border-collapse:collapse;width:100%}th,td{border:.2mm solid #888;padding:1.5mm 2.5mm;text-align:left;vertical-align:top}th{background:#eee}tr{break-inside:avoid}h3,h4,h5{break-after:avoid}pre{border:.2mm solid #aaa;padding:3mm;white-space:pre-wrap}blockquote{margin:0;padding-left:4mm;border-left:1mm solid #aaa}.doc-checks{list-style:none;padding-left:0}a{color:inherit}img{max-width:100%;max-height:200mm;vertical-align:top}';
 
-  function create({ mount, esc, icon, notify, confirm, drafts, today, dateLabel, getProject, getProjects, getTasks, canWork, refresh, isActive, openProject, newTask, onLoaded, linksMarkup, linkCount }) {
+  function create({ mount, esc, icon, notify, confirm, drafts, today, dateLabel, getProject, getProjects, getTasks, files, canWork, refresh, isActive, openProject, newTask, onLoaded, linksMarkup, linkCount }) {
     const $ = selector => mount.querySelector(selector);
     const chosen = new Map();
     // edit は書いている文書、clash は重なった変更、log は変更履歴、wait は番号が付くのを待っているタスク。
@@ -142,12 +142,12 @@ button.doc-task:hover{border-color:var(--accent);color:var(--accent-dark)}
 
     const project = () => getProject();
     const docId = () => { const id = chosen.get(project()?.id) || ''; return store.find(id)?.project === project()?.id ? id : ''; };
-    const time = value => { if (!value) return ''; const at = new Date(value), day = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`; return `${day === today() ? '今日' : dateLabel(day)} ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`; };
+    const { time } = files;
     const draftKey = () => edit.id || `new-${project().id}`;
     const say = result => notify(ERRORS[result.error] || ERRORS.network);
     // 編集中は、ほかの更新で書き直さない。自分の操作で画面を変えるときだけ描き直す。
     const redraw = () => { forced = true; try { refresh(); } finally { forced = false; } };
-    const isHeld = () => !forced && Boolean((edit && $('#documentText, #documentClash')) || $('.doc-menu[open]'));
+    const isHeld = () => !forced && Boolean((edit && $('#documentText, #documentClash')) || (mode === 'files' && $('#fileRows')) || $('.doc-menu[open]'));
 
     // ---- タスクの呼び出し --------------------------------------------------
     const byNumber = number => getTasks().find(task => task.number === number);
@@ -158,16 +158,29 @@ button.doc-task:hover{border-color:var(--accent);color:var(--accent-dark)}
       return still ? `<span class="doc-task${task.completed ? ' is-done' : ''}">${inner}</span>` : `<button type="button" class="doc-task${task.completed ? ' is-done' : ''}" data-action="open" data-kind="tasks" data-id="${esc(task.id)}">${inner}</button>`;
     }
 
+    // 本文に入れた画像。まだ保存していない文書には、画像は付けられない。
+    const pictures = id => id ? (file, label) => files.figure(id, file, label) : null;
+    // 添付の欄や貼り付けから呼ばれ、書いている本文のカーソルの所へ画像を入れる。引数なしは、いま入れられるかどうか。
+    files.setInserter(item => {
+      if (!isActive() || mode !== 'edit' || !edit?.id) return false;
+      if (!item) return true;
+      const box = area();
+      if (item.key !== `document:${edit.id}` || !box || !/\.(?:png|jpe?g|webp)$/i.test(item.name)) return false;
+      const { selectionStart: a, selectionEnd: b, value } = box;
+      replace(a, b, `${a && value[a - 1] !== '\n' ? '\n' : ''}![${item.name.replace(/\.\w+$/, '').replace(/[[\]]/g, '')}](file:${item.id})\n`);
+      return true;
+    });
+
     // ---- 左の一覧 ----------------------------------------------------------
     function sideMarkup() {
-      const all = store.tree(project().id), needle = query.trim().toLocaleLowerCase(), open = mode === 'edit' && !edit.id ? null : docId();
+      const all = store.tree(project().id), needle = query.trim().toLocaleLowerCase(), open = mode === 'files' || (mode === 'edit' && !edit.id) ? null : docId();
       const list = needle ? all.filter(item => item.title.toLocaleLowerCase().includes(needle)).map(item => ({ ...item, depth: 0 })) : all;
       const rows = list.map(item => `<li><button type="button" data-action="doc-open" data-id="${esc(item.id)}" style="--depth:${item.depth}" ${item.id === open ? 'aria-current="page"' : ''}>${icon('notes', 16)}<span>${esc(item.title)}</span></button></li>`).join('');
       const empty = store.state() === 'error' ? '文書の一覧を読み込めませんでした。' : store.state() !== 'ready' ? '読み込んでいます…' : needle ? '題名に合う文書はありません。' : 'まだ文書はありません。';
       return `<aside class="doc-side" aria-label="文書の一覧"><div class="doc-side-head"><h2>文書</h2>${canWork() && store.state() === 'ready' ? `<button type="button" class="text-button" data-action="doc-new">${icon('plus', 15)}追加</button>` : ''}</div>
 ${all.length > 7 || needle ? `<input type="search" id="documentQuery" value="${esc(query)}" placeholder="題名で探す" aria-label="文書を題名で探す">` : ''}
 <div id="documentTree">${rows ? `<ul class="doc-tree">${rows}</ul>` : `<p class="project-note" style="padding:6px">${empty}</p>`}</div>
-<button type="button" class="doc-side-links" data-action="doc-home" ${open === '' ? 'aria-current="page"' : ''}>${icon('link', 16)}資料へのリンク<small>${linkCount()}件</small></button></aside>`;
+${files.available() ? `<button type="button" class="doc-side-links" data-action="doc-files" ${mode === 'files' ? 'aria-current="page"' : ''}>${icon('file', 16)}ファイル</button>` : ''}<button type="button" class="doc-side-links" data-action="doc-home" ${open === '' ? 'aria-current="page"' : ''}>${icon('link', 16)}資料へのリンク<small>${linkCount()}件</small></button></aside>`;
     }
 
     // ---- 読む --------------------------------------------------------------
@@ -184,7 +197,7 @@ ${all.length > 7 || needle ? `<input type="search" id="documentQuery" value="${e
 ${editable ? act('doc-new', '下に文書を追加', `data-id="${esc(item.id)}"`) + act('doc-move', '置き場所を変える') + (siblings.length > 1 ? act('doc-shift', '1つ上へ', `data-value="-1"${at ? '' : ' disabled'}`) + act('doc-shift', '1つ下へ', `data-value="1"${at < siblings.length - 1 ? '' : ' disabled'}`) : '') : ''}${act('doc-log', '変更履歴')}${act('doc-print', '印刷')}${editable ? act('doc-delete', '削除', 'class="project-danger"') : ''}</div></details></div></div>
 <p class="doc-peers" id="documentPeers" role="status">${peersText()}</p>
 ${heads.length > 2 ? `<details class="doc-toc"${tocOpen ? ' open' : ''}><summary>目次</summary><ol>${heads.map(head => `<li><button type="button" data-action="doc-jump" data-value="${head.id}" style="--depth:${head.level - 1}">${esc(head.text)}</button></li>`).join('')}</ol></details>` : ''}
-<div class="doc-body" id="documentBody">${now.text.trim() ? words.markup(now.text, { mention, canCheck: editable }) : `<p class="project-note">まだ本文がありません。${editable ? '「編集」から書き始めてください。' : ''}</p>`}</div></section>`;
+<div class="doc-body" id="documentBody">${now.text.trim() ? words.markup(now.text, { mention, canCheck: editable, picture: pictures(item.id) }) : `<p class="project-note">まだ本文がありません。${editable ? '「編集」から書き始めてください。' : ''}</p>`}</div></section>${files.section('document', item.id, 'project-panel')}`;
     }
     function homeMarkup() {
       const all = store.tree(project().id), recent = [...all].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5);
@@ -204,9 +217,9 @@ ${edit.restored ? `<div class="draft-banner" role="group" aria-label="前回の�
 <div class="doc-switch project-actions" style="margin-bottom:8px"><button type="button" class="secondary-button" data-action="doc-preview" aria-pressed="${edit.preview}">${edit.preview ? '書く画面へ戻る' : '仕上がりを見る'}</button></div>
 <div class="doc-split${edit.preview ? ' is-preview' : ''}"><textarea id="documentText" maxlength="${store.LIMITS.text}" aria-label="本文" placeholder="本文を入力します。" spellcheck="false">${esc(edit.text)}</textarea><div class="doc-preview doc-body" id="documentPreview" tabindex="0" role="region" aria-label="仕上がり">${previewMarkup()}</div></div>
 <div class="doc-foot"><p class="doc-meta" id="documentCount" role="status">${countText()}</p><div class="project-actions"><button type="button" class="secondary-button" data-action="doc-cancel">やめる</button><button type="button" class="primary-button" data-action="doc-save">保存</button></div></div>
-<details class="doc-help"><summary>書き方</summary><dl>${HELP.map(([mark, note]) => `<dt>${esc(mark)}</dt><dd>${esc(note)}</dd>`).join('')}</dl></details></section>`;
+<details class="doc-help"><summary>書き方</summary><dl>${HELP.map(([mark, note]) => `<dt>${esc(mark)}</dt><dd>${esc(note)}</dd>`).join('')}</dl></details></section>${edit.id ? files.section('document', edit.id, 'project-panel') : ''}`;
     }
-    const previewMarkup = () => words.markup(edit.text, { mention: number => mention(number, true), prefix: 'preview' }) || '<p class="project-note">書いた内容の仕上がりが、ここに出ます。</p>';
+    const previewMarkup = () => words.markup(edit.text, { mention: number => mention(number, true), prefix: 'preview', picture: pictures(edit.id) }) || '<p class="project-note">書いた内容の仕上がりが、ここに出ます。</p>';
     function startEdit(id, parent = '') {
       const item = store.find(id), now = store.current();
       if (id && now?.state !== 'ready') return;
@@ -230,7 +243,7 @@ ${edit.restored ? `<div class="draft-banner" role="group" aria-label="前回の�
     function leave() {
       if (edit) { keepDraft(); if (changed()) notify('書きかけは、この端末に残しました。次に編集するときに続けられます。'); }
       closePick(); hideMake(); $('.doc-menu[open]')?.removeAttribute('open');
-      edit = clash = log = null; mode = 'read';
+      edit = clash = log = null; mode = 'read'; files.leavePage();
       void store.setEditing('');
     }
     async function save(choice = null) {
@@ -314,7 +327,7 @@ ${edit.restored ? `<div class="draft-banner" role="group" aria-label="前回の�
       const latest = log.list[0]?.revision, chosenRow = log.list.find(row => row.revision === log.revision), oldest = log.list.at(-1)?.revision === log.revision;
       const list = log.list.map(row => `<li><button type="button" data-action="doc-version" data-value="${row.revision}" aria-current="${row.revision === log.revision}"><span>${time(row.at)}${row.revision === latest ? '（いま）' : ''}</span><small>${esc(row.by)}・${row.size.toLocaleString('ja-JP')}文字${row.from ? '・前の版に戻した' : ''}</small></button></li>`).join('');
       const body = !chosenRow ? '' : log.text === null ? '<p class="project-note">読み込んでいます…</p>'
-        : `<div class="project-panel-head"><h3>${oldest && latest === log.revision ? '最初の内容' : oldest ? '残っている中で最も古い版' : '1つ前の版との違い'}</h3>${canWork() && log.revision !== latest ? '<button type="button" class="secondary-button" data-action="doc-restore">この版に戻す</button>' : ''}</div>${oldest ? `<div class="doc-body">${words.markup(log.text, { mention: number => mention(number, true) }) || '<p class="project-note">本文はありません。</p>'}</div>` : diffMarkup(log.before ?? '', log.text)}`;
+        : `<div class="project-panel-head"><h3>${oldest && latest === log.revision ? '最初の内容' : oldest ? '残っている中で最も古い版' : '1つ前の版との違い'}</h3>${canWork() && log.revision !== latest ? '<button type="button" class="secondary-button" data-action="doc-restore">この版に戻す</button>' : ''}</div>${oldest ? `<div class="doc-body">${words.markup(log.text, { mention: number => mention(number, true), picture: pictures(item.id) }) || '<p class="project-note">本文はありません。</p>'}</div>` : diffMarkup(log.before ?? '', log.text)}`;
       return `<section class="project-panel">${head}<div class="doc-versions"><ol aria-label="版">${list}</ol><div>${body}</div></div></section>`;
     }
 
@@ -335,14 +348,15 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
       const id = docId(), item = store.find(id);
       if (!item && ['log', 'move'].includes(mode)) mode = 'read';
       store.watch(id);
-      const main = mode === 'edit' ? editMarkup() : mode === 'clash' ? clashMarkup() : !item ? homeMarkup() : mode === 'log' ? logMarkup(item) : mode === 'move' ? moveMarkup(item) : readMarkup(item);
+      const main = mode === 'files' ? files.pageMarkup(project()) : mode === 'edit' ? editMarkup() : mode === 'clash' ? clashMarkup() : !item ? homeMarkup() : mode === 'log' ? logMarkup(item) : mode === 'move' ? moveMarkup(item) : readMarkup(item);
       return `<div class="doc-layout${item || mode !== 'read' ? ' has-doc' : ''}${['edit', 'clash'].includes(mode) ? ' is-writing' : ''}">${sideMarkup()}<div class="doc-main">${main}</div></div>`;
     }
     function open(id) { if (edit || mode !== 'read') leave(); chosen.set(project().id, id); redraw(); if (id) mount.querySelector('#workspace')?.scrollIntoView?.({ block: 'start' }); }
     async function print() {
       const item = store.find(docId()), now = store.current();
       if (now?.state !== 'ready') return;
-      root.WorkBoardPrintSheet.print({ label: '文書の印刷', title: esc(item.title), style: PRINT, body: `<h1>${esc(item.title)}</h1><p class="meta">${esc(project().name)}・${esc(item.by)}が${time(item.updatedAt)}に更新</p>${words.markup(now.text, { mention: number => { const task = byNumber(number); return task ? `#${number} ${esc(task.title)}（${esc(task.status)}）` : `#${number}`; } })}` });
+      const picture = await files.printable(item.id, words.pictures(now.text));
+      root.WorkBoardPrintSheet.print({ label: '文書の印刷', title: esc(item.title), style: PRINT, body: `<h1>${esc(item.title)}</h1><p class="meta">${esc(project().name)}・${esc(item.by)}が${time(item.updatedAt)}に更新</p>${words.markup(now.text, { mention: number => { const task = byNumber(number); return task ? `#${number} ${esc(task.title)}（${esc(task.status)}）` : `#${number}`; }, picture })}` });
     }
 
     async function action(element) {
@@ -350,6 +364,7 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
       element.closest('.doc-menu')?.removeAttribute('open');
       if (name === 'doc-open') return open(id);
       if (name === 'doc-home') return open('');
+      if (name === 'doc-files') { leave(); mode = 'files'; redraw(); $('#filePageTitle')?.focus({ preventScroll: true }); return; }
       if (name === 'doc-new') { if (edit) leave(); return startEdit('', id || ''); }
       if (name === 'doc-edit') return startEdit(docId());
       if (name === 'doc-save') return save();
@@ -390,9 +405,9 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
         if (name === 'doc-delete') {
           const item = store.find(docId()), under = store.all().filter(other => other.parent === item.id).length;
           if (!confirm(`「${item.title}」を削除しますか？\n変更履歴も消え、元に戻せません。${under ? `\n下にある文書${under}件は、1段上に残ります。` : ''}`)) return;
-          const result = await store.remove(item.id);
+          const attached = files.countOf(item.id), result = await store.remove(item.id);
           if (!result.ok) return say(result);
-          notify('文書を削除しました。'); chosen.set(project().id, ''); return redraw();
+          notify(attached ? `文書を削除しました。付いていた${attached}件は、「ファイル」の「ボード全体」に残っています。` : '文書を削除しました。'); chosen.set(project().id, ''); return redraw();
         }
       } finally { saving = false; }
     }
@@ -601,7 +616,7 @@ ${below.size > 1 ? `<p class="project-note">下にある文書${below.size - 1}�
     return Object.freeze({
       markup, action, leave, isHeld, redraw, taskCreated, open(projectId, id) { if (edit || mode !== 'read') leave(); chosen.set(projectId, id); },
       count: projectId => { store.open(); return store.state() === 'ready' ? store.all().filter(item => item.project === projectId).length : null; },
-      onData() { void settleTasks(); fillCiting(); }, fillCiting,
+      onData() { void settleTasks(); fillCiting(); if (mode === 'files') files.refresh(); }, fillCiting,
       citing, find: store.find,
       // 詳細検索で、題名を探すための一覧。
       titles() { store.open(); return store.all(); },
