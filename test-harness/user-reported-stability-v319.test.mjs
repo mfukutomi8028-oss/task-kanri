@@ -8,22 +8,22 @@ const detailLayout = readFileSync('detail-layout-v154.js', 'utf8');
 const taskCss = readFileSync('ui-task-light-v189.css', 'utf8');
 const brandCss = readFileSync('ui-brand-v185.css', 'utf8');
 const manifest = readFileSync('release-manifest.js', 'utf8');
-const notificationIcon = readFileSync('assets/notification-brand-v319.svg', 'utf8');
+const notificationIcon = readFileSync('assets/matomia-notification.svg', 'utf8');
 const browser = readFileSync('tests/user-reported-stability-v319.spec.mjs', 'utf8');
 const release = Number(manifest.match(/version:\s*["'](\d+)["']/)?.[1] || 0);
 
 test('Ver.319 maintenance remains published in release 279 or later inside existing canonical dynamic owners', () => {
   assert.ok(release >= 279);
-  assert.match(manifest, /assets\/notification-brand-v319\.svg/);
+  assert.match(manifest, /assets\/matomia-notification\.svg/);
   assert.doesNotMatch(manifest, /user-reported-stability-v319\.(?:js|css)/);
 });
 
 test('Ver.319 gives notifications a dedicated safe-area icon inside the existing brand lifecycle', () => {
-  assert.match(brand, /NOTIFICATION_ICON = 'assets\/notification-brand-v319\.svg\?v=319'/);
+  assert.match(brand, /NOTIFICATION_ICON = 'assets\/matomia-notification\.svg'/);
   assert.match(brand, /icon: NOTIFICATION_ICON/);
   assert.match(brand, /__workBoardBrandVersion/);
   assert.match(notificationIcon, /viewBox="0 0 128 128"/);
-  assert.match(notificationIcon, /x="28" y="26" width="72" height="76"/);
+  assert.match(notificationIcon, /x="24" y="24" width="80" height="80"/);
 });
 
 test('Ver.319 stabilizes reserved-task board counts before paint across canonical column replacement', () => {
@@ -49,7 +49,7 @@ test('Ver.319 explicitly inherits dashboard Auto Assist typography', () => {
 });
 
 test('Ver.319 browser regression covers the four reported behaviors', () => {
-  assert.match(browser, /notification-brand-v319\.svg/);
+  assert.match(browser, /matomia-notification\.svg/);
   assert.match(browser, /not\.toContain\('21'\)/);
   assert.match(browser, /taskDialogDetailTabV319/);
   assert.match(browser, /fontFamily/);

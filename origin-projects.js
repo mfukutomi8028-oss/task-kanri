@@ -288,7 +288,7 @@
     const statusesOf = task => { const list = core.taskStatuses(getSnapshot(), task.projectId); return list.includes(task.status) ? list : [task.status, ...list]; };
     const parentOf = task => getData().tasks.find(item => item.id === task.parentId);
     const fold = (task, children) => children ? `<button type="button" class="tree-fold" data-action="project-fold" data-id="${esc(task.id)}" aria-expanded="${!folded.has(task.id)}" aria-label="${esc(task.title)}の子タスク${children}件" title="${folded.has(task.id) ? '子タスクを表示' : '子タスクをたたむ'}">${icon('chevron', 15)}</button>` : '';
-    const print = root.WorkBoardOriginGanttPrint.create({ mount, esc, dateControl, attachDates, isRest: date => isRest(date), today, roomName: () => getSnapshot().roomName || '業務管理ボード' });
+    const print = root.WorkBoardOriginGanttPrint.create({ mount, esc, dateControl, attachDates, isRest: date => isRest(date), today, roomName: () => getSnapshot().roomName || 'Matomia' });
     const links = root.WorkBoardOriginTaskLinks.create({ mount, esc, notify, getData, getSnapshot, dispatch });
     const setup = root.WorkBoardOriginProjectSetup.create({ mount, esc, icon, dateControl, getData, getSnapshot, write, refresh });
 

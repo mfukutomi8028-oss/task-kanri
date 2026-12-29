@@ -5,10 +5,10 @@ const ROOM = 'test-brand-dataset-idempotency-v287';
 function expectedCanonicalIcons(icons) {
   expect(icons).toHaveLength(4);
   expect(icons).toEqual(expect.arrayContaining([
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.svg\?v=185$/), type: 'image/svg+xml' }),
-    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
-    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/brand-v184\.png\?v=185$/), type: 'image/png' }),
-    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/app-180\.png\?v=700$/) })
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.svg\?v=185$/), type: 'image/svg+xml' }),
+    expect.objectContaining({ rel: 'icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png', sizes: '512x512' }),
+    expect.objectContaining({ rel: 'shortcut icon', href: expect.stringMatching(/assets\/matomia-icon\.png\?v=185$/), type: 'image/png' }),
+    expect.objectContaining({ rel: 'apple-touch-icon', href: expect.stringMatching(/assets\/matomia-app-180\.png$/) })
   ]));
 }
 
@@ -53,7 +53,7 @@ test('Ver.287 product: persisted no-drift recovery does not rewrite data-brand-v
 
   expect(after.mutations).toBe(before.mutations);
   expect(after.brandVersion).toBe('185');
-  expect(after.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(after.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(after.notificationBrand).toBe('185');
   expectedCanonicalIcons(after.icons);
 });
@@ -74,7 +74,7 @@ test('Ver.287 product: persisted recovery repairs full synthetic brand drift', a
   const after = await state(page);
 
   expect(after.brandVersion).toBe('185');
-  expect(after.brandMark).toContain('assets/brand-v184.svg?v=185');
+  expect(after.brandMark).toContain('assets/matomia-icon.svg?v=185');
   expect(after.notificationBrand).toBe('185');
   expectedCanonicalIcons(after.icons);
 });

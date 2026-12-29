@@ -6,10 +6,10 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>業務管理ボード</title>
+  <title>Matomia</title>
 
-  <link rel="icon" type="image/png" href="assets/brand.png?v=803" />
-  <link rel="apple-touch-icon" href="assets/app-180.png?v=803" />
+  <link rel="icon" type="image/png" href="assets/matomia-icon.png?v=803" />
+  <link rel="apple-touch-icon" href="assets/matomia-app-180.png?v=803" />
   <link rel="manifest" href="app.webmanifest?v=803" />
   <script>
     // アプリとして追加できる合図は、画面の準備より先に届くことがある。受け取っておき、設定の画面から使う。
@@ -20,8 +20,8 @@
     });
   </script>
   <meta name="theme-color" content="#255f9f" />
-  <meta name="description" content="チーム向けのリアルタイムタスク管理サイト" />
-<link rel="shortcut icon" href="assets/brand.png?v=803" />
+  <meta name="description" content="タスク、予定、プロジェクト、メッセージをまとめるチームの仕事場" />
+<link rel="shortcut icon" href="assets/matomia-icon.png?v=803" />
 <link rel="stylesheet" href="style.css?v=803" />
 <link rel="stylesheet" href="todo-ui-v142.css?v=803" />
 <link rel="stylesheet" href="mine-icon-fix-v121.css?v=803" />
@@ -74,8 +74,8 @@
       const NativeNotification = window.Notification;
       function BoardNotification(title, options) {
         const nextOptions = options && typeof options === "object"
-          ? { ...options, icon: "assets/brand.png?v=803" }
-          : { icon: "assets/brand.png?v=803" };
+          ? { ...options, icon: "assets/matomia-icon.png?v=803" }
+          : { icon: "assets/matomia-icon.png?v=803" };
         return new NativeNotification(title, nextOptions);
       }
       BoardNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
@@ -93,7 +93,7 @@
   <div id="wbBootScreen" role="status" aria-live="polite" hidden>
     <div class="wb-boot-content">
       <div class="wb-boot-mark" aria-hidden="true"></div>
-      <strong>業務管理ボード</strong>
+      <strong>Matomia</strong>
       <p id="wbBootMessage">前回の画面を準備しています…</p>
       <button id="wbBootRetry" type="button" hidden>再読み込み</button>
       <button id="wbBootFallback" type="button" hidden>予備の画面で開く</button>
@@ -102,10 +102,9 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark"><img src="assets/brand.png?v=803" alt="" /></div>
+        <div class="brand-mark"><img src="assets/matomia-icon.svg?v=803" alt="" /></div>
         <div>
-          <p>WORK MANAGEMENT</p>
-          <h1>業務管理ボード</h1>
+          <h1>Matomia</h1>
         </div>
       </div>
 

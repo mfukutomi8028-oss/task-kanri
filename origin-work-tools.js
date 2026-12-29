@@ -238,7 +238,7 @@ ${taskList('この期間に完了', data.completed, 'allCompleted', task => `${d
 
     function printReport() {
       const data = currentReport(), worked = hoursOf(data.period), sheet = hoursTable(worked, data.period), table = (headers, rows) => `<table><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr>${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table>`;
-      root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `業務レポート ${esc(data.period.label)}`, style: `h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}`, body: `<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || '業務管理ボード')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
+      root.WorkBoardPrintSheet.print({ label: '印刷用の業務レポート', title: `業務レポート ${esc(data.period.label)}`, style: `h1{font-size:16pt;margin:0}h2{font-size:12pt;margin:18pt 0 5pt;break-after:avoid}p{margin:3pt 0}table{width:100%;border-collapse:collapse}tr{break-inside:avoid}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left}th{background:#eee}`, body: `<h1>業務レポート　${esc(data.period.label)}</h1><p>${esc(getSnapshot().roomName || 'Matomia')}${data.assignee ? `／担当：${esc(data.assignee)}` : ''}／出力日 ${new Date().toLocaleDateString('ja-JP')}</p>
 <h2>実績</h2>${table(['', '今回', data.period.current ? '前の期間の同時点' : '前の期間'], [
         ['完了', `${data.completed.length}件`, `${data.previous.completed.length}件`], ['新規', `${data.created.length}件`, `${data.previous.created.length}件`],
         ['期限内完了率', report.percent(data.onTimeRate), report.percent(data.previous.onTimeRate)], ['完了までの日数（中央値）', report.dayText(data.medianDays), report.dayText(data.previous.medianDays)]])}
@@ -256,7 +256,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       const d = new Date(), pad = value => String(value).padStart(2, '0');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([text], { type: `${FILES[extension].type};charset=utf-8` }));
-      link.download = `業務管理ボード_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${extension}`;
+      link.download = `Matomia_${name}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${extension}`;
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       notify(`${name}を${FILES[extension].label}で保存しました。`);
