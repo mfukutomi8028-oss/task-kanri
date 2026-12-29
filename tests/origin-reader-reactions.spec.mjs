@@ -47,7 +47,7 @@ for(const width of [320,390,1366])test('Origin reader separates content and reac
    await root.locator('#originCommentText').fill('');await root.locator('.sheet-close').click();
    await root.locator('#originSettingsToggle').click();
    await expect(root.locator('#originSettingsPanel')).toBeVisible();
-   await root.locator('#themeBtn').click();await root.locator('.item-name',{hasText:'Origin 詳細の読みやすさ'}).click();
+   await root.locator('#themeBtn').click();await page.keyboard.press('Escape');await root.locator('.item-name',{hasText:'Origin 詳細の読みやすさ'}).click();
    await sheet.screenshot({path:testInfo.outputPath('origin-reader-dark-320.png')});
  }
 });
