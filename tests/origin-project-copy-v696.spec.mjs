@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// プロジェクトの複製と自作のひな形を、端末内だけの合成データで確認する。
+// プロジェクトの複製と自作のテンプレートを、端末内だけの合成データで確認する。
 async function open(page, { width = 1366, height = 900 } = {}) {
   await page.setViewportSize({ width, height });
   page.on('dialog', dialog => void dialog.accept());
@@ -71,7 +71,7 @@ for (const width of [1366, 390]) test(`${width}px：日付をずらして複製�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('ひな形として残し、読み込み直してから使い、消せる', async ({ page }) => {
+test('テンプレートとして残し、読み込み直してから使い、消せる', async ({ page }) => {
   const { root, ready } = await open(page);
   await settings(page, root, '端末の入れ替え');
   await root.locator('[data-template-form] input').fill('端末更新の型');

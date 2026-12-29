@@ -203,7 +203,7 @@ test('Origin mobile board keeps its vertical lanes and cards when density change
   await host.locator('[data-action="task-layout"][data-value="board"]').click();
   const board=host.locator('.origin-task-collection.origin-task-layout-board');
   const lanes=board.locator(':scope > .origin-task-group');
-  const statuses=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().statuses.filter(name=>name!=='完了'));
+  const statuses=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().statuses.filter(name=>name!=='完了').concat('完了'));
   await expect(lanes.locator('.group-title strong')).toHaveText(statuses);
   // Current 390px board is intentionally a vertical stack, not a horizontal rail.
   // Check the displayed group order and preserve the same cards after density changes.

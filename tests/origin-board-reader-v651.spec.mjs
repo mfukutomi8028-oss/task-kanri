@@ -65,7 +65,8 @@ for(const width of [320,390,1366]){
    width:el.getBoundingClientRect().width
   }));
   expect(compact.brief).toBe(false);
-  expect(compact.width).toBeGreaterThan(220);
+  // 完了の列も含めて5列を横に並べるため、PCのカードは件名が読める幅を下限にする。
+  expect(compact.width).toBeGreaterThan(width<768?220:185);
   if(width<768){
    await root.locator('[data-action="task-advanced-toggle"]').click();
    await expect(root.locator('[data-action="task-density"]')).toBeVisible();
@@ -80,14 +81,14 @@ for(const width of [320,390,1366]){
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
  });
 }
-test('Origin desktop board distributes four status lanes across the available width',async({page})=>{
+test('Origin desktop board distributes the status lanes and the done lane across the available width',async({page})=>{
  test.setTimeout(120000);
  const root=await openOrigin(page,1366,'lanes');
  const tasks=await seedTasks(page);
  expect(tasks.length).toBeGreaterThanOrEqual(4);
  await root.locator('[data-action="task-layout"][data-value="board"]').click();
  const board=root.locator('.origin-task-layout-board');
- await expect(board.locator(':scope > .origin-task-group')).toHaveCount(4);
+ await expect(board.locator(':scope > .origin-task-group')).toHaveCount(5);
  const coverage=await board.evaluate(el=>{
   const cols=[...el.querySelectorAll(':scope > .origin-task-group')];
   const left=cols[0].getBoundingClientRect().left;
@@ -169,7 +170,7 @@ for(const width of [320,390]){
   const board=root.locator('.origin-task-layout-board');
   const nav=root.locator('.origin-board-lane-nav');
   await expect(nav).toBeVisible();
-  await expect(nav.locator('[data-action="board-lane-jump"]')).toHaveCount(4);
+  await expect(nav.locator('[data-action="board-lane-jump"]')).toHaveCount(5);
   const destination=board.locator(':scope > .origin-task-group').last();
   const last=nav.locator('[data-action="board-lane-jump"]').last();
   // On mobile the board lanes stack vertically, not horizontally.

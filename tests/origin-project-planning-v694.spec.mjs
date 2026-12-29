@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// プロジェクトごとの状態、分類の色とひな形、自由に足せる項目、孫タスクを、端末内だけの合成データで確認する。
+// プロジェクトごとの状態、分類の色とテンプレート、自由に足せる項目、孫タスクを、端末内だけの合成データで確認する。
 async function open(page, { width = 1366, height = 900 } = {}) {
   await page.setViewportSize({ width, height });
   await page.addInitScript(() => {
@@ -65,7 +65,8 @@ test('状態をプロジェクトごとに変えても、使っているタス�
   await expect.poll(async () => (await task(page, '単独')).status).toBe('業者対応中');
   expect((await task(page, 'B 子')).status).toBe('業者対応中');
   expect((await task(page, 'C 孫')).status).toBe('確認待ち');
-  await root.locator('[data-action="project-tab"][data-value="board"]').click();
+  await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+  await root.locator('[data-action="project-layout"][data-value="board"]').click();
   await expect(root.locator('[data-lane]')).toHaveCount(4);
   await expect(root.locator('[data-lane]').nth(1)).toContainText('業者対応中');
   // 全体のボードでも件数は減らない
@@ -94,7 +95,7 @@ test('その状態が無いプロジェクトへ移すときは、移し先を�
   expect((await task(page, 'C 孫')).parentId).toBe((await task(page, 'B 子')).id);
 });
 
-test('分類の色とひな形を決められ、書いた説明は上書きしない', async ({ page }) => {
+test('分類の色とテンプレートを決められ、書いた説明は上書きしない', async ({ page }) => {
   const root = await open(page);
   await root.locator('#desktopNav [data-route="tools"]').click();
   await root.locator('[data-action="tool-tab"][data-value="settings"]').click();
@@ -121,7 +122,7 @@ test('分類の色とひな形を決められ、書いた説明は上書きし�
   await saveTask(root);
   await expect.poll(async () => (await task(page, '単独')).description).toBe('現象：\n場所：2階');
   await expect(root.locator('#workspace .item-row').filter({ hasText: '単独' }).locator('.category-dot')).toBeVisible();
-  // 分類の名前を変えても、色とひな形が付いてくる
+  // 分類の名前を変えても、色とテンプレートが付いてくる
   const values = await page.evaluate(() => JSON.stringify(window.WorkBoardPaletteBridge.readSnapshot().categories));
   await send(page, { type: 'management.write', group: 'categories', action: 'rename', base: values, name, next: '新しい分類' });
   expect((await page.evaluate(() => window.WorkBoardPaletteBridge.readSnapshot().categoryStyles))[0].name).toBe('新しい分類');
@@ -220,9 +221,11 @@ test('孫までの一覧とガントは親ごとにたため、親を消すと�
   await expect(rows).toHaveCount(5);
   await root.locator('[data-action="project-fold"]').nth(1).click();
   await expect(rows).toHaveCount(3);
-  await root.locator('[data-action="project-tab"][data-value="gantt"]').click();
+  await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+  await root.locator('[data-action="project-layout"][data-value="gantt"]').click();
   await expect(root.locator('[data-bar]')).toHaveCount(3);
-  await root.locator('[data-action="project-tab"][data-value="board"]').click();
+  await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+  await root.locator('[data-action="project-layout"][data-value="board"]').click();
   await expect(root.locator('[data-card]').filter({ hasText: 'C 孫' })).toContainText('B 子');
 
   const [a, b] = [await task(page, 'A 親'), await task(page, 'B 子')];
@@ -247,8 +250,8 @@ for (const width of [320, 390, 768, 1366]) {
     await fits('状態');
     await root.locator('[data-action="setup-field-edit"]').first().click();
     await fits('項目');
-    for (const name of ['tasks', 'board', 'gantt']) { await root.locator(`[data-action="project-tab"][data-value="${name}"]`).click(); await fits(name); }
     await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+    for (const name of ['board', 'gantt', 'list']) { await root.locator(`[data-action="project-layout"][data-value="${name}"]`).click(); await fits(name); }
     await root.locator('#workspace [data-action="open"][data-kind="tasks"]').first().click();
     await expect(root.locator('#originTaskFields')).toBeVisible();
     const inside = () => root.locator('#sheet').evaluate(node => node.scrollWidth <= node.clientWidth + 1);

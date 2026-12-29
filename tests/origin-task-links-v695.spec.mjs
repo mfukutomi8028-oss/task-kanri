@@ -30,7 +30,8 @@ async function open(page, { width = 1366, height = 900, links = { 設定: ['納�
   const root = page.locator('#modernOriginRoot');
   if (await root.locator('#sideToggle').isVisible()) await root.locator('#sideToggle').click();
   await root.locator('.side-list [data-action="project-open"]').filter({ hasText: '端末の入れ替え' }).click();
-  await root.locator('[data-action="project-tab"][data-value="gantt"]').click();
+  await root.locator('[data-action="project-tab"][data-value="tasks"]').click();
+  await root.locator('[data-action="project-layout"][data-value="gantt"]').click();
   return root;
 }
 const task = (page, title) => page.evaluate(name => {
@@ -144,7 +145,7 @@ for (const width of [1366, 390]) test(`${width}px：注意の印を言葉で示�
   await expect(root.locator('.gantt-notes')).toContainText('注意の必要なタスクはありません');
   await shiftAll(page, { 納品: [-9, -2], 設定: [-1, 5], 別の作業: [2, 4] });
   await expect(root.locator('.gantt-notes')).toContainText('注意 2件');
-  await expect(root.locator('.gantt-notes')).toContainText('期限切れ 1・開始遅れ');
+  await expect(root.locator('.gantt-notes')).toContainText('期限超過 1・開始遅れ');
   await expect(root.locator('.gantt-alerts')).toHaveText('注意 2');
   await expect(root.locator('.gantt-row').filter({ hasText: '設定' }).locator('.gantt-mark').last()).toHaveText('前提が未完了');
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/marks-${width}.png` });
