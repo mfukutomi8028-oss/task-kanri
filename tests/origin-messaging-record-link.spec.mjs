@@ -163,7 +163,9 @@ async function openSource(page){
   await expect(dialog.locator('.om-message').last()).toBeVisible();
   // The source is older than the latest page; load it through the screen.
   for(let i=0;i<4&&!(await dialog.locator('.om-message[data-message-id="'+sourceId+'"]').count());i++){
+    const shown=await dialog.locator('.om-message').count();
     await dialog.getByRole('button',{name:/以前のメッセージ/}).click();
+    await expect.poll(()=>dialog.locator('.om-message').count()).toBeGreaterThan(shown);
   }
   return dialog.locator('.om-message[data-message-id="'+sourceId+'"]');
 }
