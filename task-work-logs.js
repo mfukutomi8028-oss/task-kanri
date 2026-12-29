@@ -65,7 +65,7 @@
   const localUser = () => { try { return root.localStorage.getItem('systemTaskUser') || 'default'; } catch { return 'default'; } };
   const me = () => session?.uid || localUser();
   const board = () => session?.roomId || new URLSearchParams(root.location.search).get('room') || root.localStorage.getItem('systemTaskRoomId') || 'default';
-  const canRecord = () => state === 'ready' && session?.canEdit !== false && root.WorkBoardOffice?.uses('worklogs') !== false;
+  const canRecord = () => state === 'ready' && session?.canEdit !== false && !root.WorkBoardOffice?.stopped('worklogs');
   const canChange = log => canRecord() && (log.uid === me() || !session.account || session.role === 'admin');
   const minutesOf = taskId => Math.max(0, Number(totals[taskId]) || 0);
   const failure = error => ({ ok: false, error: /permission/i.test(String(error?.code || error?.message)) ? 'conflict' : 'network' });
@@ -152,7 +152,7 @@
       error => { state = 'error'; console.warn('作業時間の合計を読み込めませんでした', error); emit(); });
   });
 
-  root.WorkBoardTaskWorkLogs = Object.freeze({ LIMITS, parse, text, listOf, summarize, minutesOf, canRecord, canChange, save, remove, watch, unwatch, between, timer, start, stop,
+  root.WorkBoardTaskWorkLogs = Object.freeze({ LIMITS, parse, text, listOf, summarize, minutesOf, canRecord, canChange, isMine: log => log.uid === me(), save, remove, watch, unwatch, between, timer, start, stop,
     // 手で入れた実績時間に、記録した分を足した時間。
     hoursOf: task => Math.round(((Number(task.actual) || 0) + minutesOf(task.id) / 60) * 100) / 100,
     state: () => state, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } });

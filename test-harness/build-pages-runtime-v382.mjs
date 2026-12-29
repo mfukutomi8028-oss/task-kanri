@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { bundlePages } from './pages-bundles.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STATIC_EXT = new Set(['.html', '.css', '.js', '.webmanifest']);
@@ -353,6 +354,7 @@ export function buildPages(sourceRoot = ROOT, target = path.join(sourceRoot, '.p
   for (const ref of direct) {
     if (!fs.existsSync(path.join(output, ref))) throw new Error('Bootstrap resource missing: ' + ref);
   }
+  written.push(...bundlePages(output, manifest));
   const bytes = written.reduce((a, rel) => a + fs.statSync(path.join(output, rel)).size, 0);
   return { count: written.length, bytes, files: written.sort() };
 }

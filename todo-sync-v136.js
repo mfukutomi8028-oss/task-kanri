@@ -4,6 +4,20 @@ export const TODO_MAX_LENGTH = 100;
 export const TODO_MEMO_MAX_LENGTH = 1000;
 const STALE_SNAPSHOT_LIMIT = 2;
 const INVALID_TODO_KEY = /[.#$\[\]\/]/;
+const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '') && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+// 期限（dueDate）と「あとで」の戻す日（hiddenUntil）。決めていないときは項目そのものを持たない。
+export const TODO_DAY_FIELDS = Object.freeze(['dueDate', 'hiddenUntil']);
+const todoDays = value => Object.fromEntries(TODO_DAY_FIELDS.filter(field => isDay(value[field])).map(field => [field, value[field]]));
+// options に入っている日付だけを変える。空なら項目を消す。読めない日付は null を返す。
+export function withTodoDays(record, options = {}) {
+  const next = { ...record };
+  for (const field of TODO_DAY_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(options, field)) continue;
+    if (options[field] && !isDay(options[field])) return null;
+    if (options[field]) next[field] = options[field]; else delete next[field];
+  }
+  return next;
+}
 
 export function isCanonicalTodoId(value) {
   const id = String(value || '');
@@ -17,7 +31,7 @@ export function normalizeTodo(value = {}) {
   const completed = value.completed === true;
   return { id: String(value.id || ''), text, memo, completed, order: Number.isFinite(Number(value.order)) ? Number(value.order) : 0,
     owner: String(value.owner || ''), revision, createdAt: Number(value.createdAt) || 0, updatedAt: Number(value.updatedAt) || 0,
-    completedAt: completed ? (Number(value.completedAt) || 0) : 0 };
+    completedAt: completed ? (Number(value.completedAt) || 0) : 0, ...todoDays(value) };
 }
 
 // The Firebase map key is the only trusted identifier. A record's id field is
@@ -37,7 +51,7 @@ export function todoDataSignature(records, owner = null) {
     const todo = records[id];
     if (!todo || (owner !== null && todo.owner !== owner)) return [];
     return [[id, todo.text, todo.memo, todo.owner, todo.order, todo.completed,
-      todo.completedAt, todo.revision, todo.createdAt, todo.updatedAt]];
+      todo.completedAt, todo.revision, todo.createdAt, todo.updatedAt, ...TODO_DAY_FIELDS.map(field => todo[field] || '')]];
   }));
 }
 

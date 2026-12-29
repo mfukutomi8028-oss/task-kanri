@@ -7,10 +7,10 @@ export async function readApprovedMessagingActor({token,roomId,verifyToken,readB
   try{identity=await verifyToken(token);}catch(_){return null;}
   const uid=identity?.uid;
   if(!validUid(uid))return null;
-  const binding=await readBinding({roomId,uid,login:loginOf(identity)});
+  const login=loginOf(identity),binding=await readBinding({roomId,uid,login});
   if(!binding||typeof binding!=='object'||Array.isArray(binding)||binding.uid!==uid||binding.roomId!==roomId
     ||binding.approved!==true||binding.active!==true||!isPersonId(binding.personId))return null;
-  return {uid,personId:binding.personId};
+  return {uid,personId:binding.personId,login};
 }
 
 /** 本人の対応。企業のメンバーでなくなった人と、利用を停止した企業には、対応が残っていても無いものとして返す。 */

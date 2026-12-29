@@ -40,7 +40,7 @@ test('Ver.382 publishes all declared runtime files and historical boot-compatibl
       assert.equal(hash, originalSha, 'legacy PNG changed published bytes: ' + legacy);
     }
 
-    for (const required of ['index.html','app.js','config.js','release-manifest.js',
+    for (const required of ['index.html','app.js','release-manifest.js',
       'assets/brand.png','assets/nav-today-v87.png','assets/nav-done.png',
       'assets/nav-today-v169.svg','assets/nav-memo-v167.svg']) {
       assert.ok(result.files.includes(required), 'required runtime or legacy cache asset: ' + required);

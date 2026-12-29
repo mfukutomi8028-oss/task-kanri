@@ -15,6 +15,8 @@ export const isBoardMember=member=>record(member)&&['admin','editor','contributo
 // ログインした時刻と、2段階認証を使ったか。外された端末（logins の out）と、企業が求める2段階認証を使っていないログインは断る。
 // 許可の設定（account-rules.mjs）の keptIn・isStrong と同じ判定。
 export const loginOf=identity=>({at:identity.auth_time,strong:typeof identity.firebase?.sign_in_second_factor==='string'});
+/** サーバーが本人の代わりに書き込むときの印。許可の設定は、ここでも本人のログインの時刻と2段階認証を確かめる。 */
+export const loginClaims=login=>({auth_time:login?.at??0,...(login?.strong?{firebase:{sign_in_second_factor:'verified'}}:{})});
 export async function mayUseCompany(read,room,uid,login){
   const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,company=origin?.company||origin?.from||room;
   const [paused,member,out,needed]=await Promise.all([read(`companies/${company}/paused`),company===room||read(`roomsV2/${company}/access/members/${uid}`),read(`roomsV2/${company}/access/logins/${uid}/s${login?.at}/out`),read(`roomsV2/${company}/access/secondFactor`)]);
@@ -58,6 +60,13 @@ export function createBoardGate({allowedOrigins,requestHeaders}){
     const bearer=/^Bearer ([^\s,]+)$/i.exec(request.headers.get('Authorization')||'')?.[1];
     return bearer?{bearer,headers,json,reply}:{response:json(401,{status:'forbidden'})};
   };
+}
+// 決まった時刻の呼び出し。画面からではないので出所が無い。中身は返さず、画面からの要求なら null を返す。
+// データベースは本文を {"action": "tick"} のように空白入りで送るため、文字の並びではなく中身で見分ける。
+export async function answerTick(request,tick){
+  if(request.method!=='POST'||request.headers.has('Origin'))return null;
+  try{const body=JSON.parse((await request.text()).slice(0,200));if(exact(body,['action'])&&body.action==='tick')await tick();}catch(_){/* 次の回にやり直す。 */}
+  return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
 }
 /** {action,payload} の形の要求を読む。形が違えば null。 */
 export async function readBoardAction(request,actions,max){

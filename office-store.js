@@ -15,7 +15,9 @@
   const newId = () => sdk().push(at('id')).key;
   const rights = () => root.WorkBoardSession.current();
   // 企業が使うと決めている機能か。使わない機能は画面に出さず、許可の設定でも新しい書き込みを断る。
-  const uses = key => enabled() && off[key] !== true;
+  // 限定プロジェクトや、ログインを使わない端末だけの利用でも確かめられるよう、画面を出せるかとは分けて判定する。
+  const stopped = key => off[key] === true;
+  const uses = key => enabled() && !stopped(key);
   const setFeature = (key, use) => write({ [room(home(), `access/off/${key}`)]: use ? null : true });
   // 全社に書けるか。部署を開いているときも、企業のルームでの自分の権限で決まる。
   const roleIn = place => place === here() ? rights().role : place === home() ? company.company().role : '';
@@ -40,6 +42,8 @@
   let sheets = null, index = null, desks = null, sent = null, period = '', off = {};
   const today = () => core.textOf(new Date());
   function start() {
+    if (!session.account || session.site) return;
+    watch(at(room(home(), 'access/off')), value => { off = clean(value); });
     if (!enabled()) return;
     const { query, orderByKey, orderByValue, orderByChild, limitToLast } = sdk();
     for (const place of places()) {
@@ -47,7 +51,6 @@
       watch(query(at(room(place, 'bulletins/reads')), orderByKey(), limitToLast(200)), value => { boards[place] = { ...boards[place], reads: value }; });
       watch(at(room(place, 'approvalForms')), value => { forms[place] = value; });
     }
-    watch(at(room(home(), 'access/off')), value => { off = clean(value); });
     watch(at(room(here(), 'checks/sheets')), value => { sheets = core.rows(value).filter(item => item.title).sort((a, b) => a.at - b.at); followSheets(); });
     watch(query(at(room(home(), `approvals/index/${session.uid}`)), orderByValue(), limitToLast(100)), value => { index = Object.keys(clean(value)); followPapers(); });
     watch(at(room(home(), 'desks')), value => { desks = core.rows(value).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja')); });
@@ -162,7 +165,7 @@
   const ready = Promise.all([Promise.resolve(root.WorkBoardSession?.ready), company.ready, staff.ready]).then(([value]) => { session = value || { account: false }; start(); });
   root.WorkBoardOffice = Object.freeze({
     ready, enabled, failed: () => failed, loaded: name => ({ bulletins: boards[here()]?.items !== undefined, checks: sheets !== null, papers: index !== null && desks !== null })[name],
-    uses, setFeature, io: { room, at, read, write, watch, follow, newId, author, sdk },
+    uses, stopped, setFeature, io: { room, at, read, write, watch, follow, newId, author, sdk },
     here, home, uid: () => session.uid, user: () => session.user, today, places, placeName, canWrite, canManage, canCheck: () => may(here(), 'contributor', 'editor', 'admin'), canSend: () => !rights().readOnly, people,
     bulletins, unread, readers, canChange, saveBulletin, removeBulletin, markRead,
     sheets: () => sheets || [], activeSheets, recordsOf, checksLeft, showRange, saveSheet, stopSheet, removeSheet, mark,

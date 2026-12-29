@@ -32,6 +32,8 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
   }
   return createBoardSiteService({
     clock,read,verifyToken,
+    // 種類を表す短い符号だけを残す。文面には設定値や番号が入りうるので書かない。
+    report:(step,error)=>console.error(`board-site ${step}: ${/^[a-z0-9/_-]{1,60}$/i.exec(error?.code||error?.name||'')?.[0]||'error'}`),
     reserveRequest:uid=>budget.reserveRequest('site',8,'p_'+sha(uid).slice(0,32)),
     // 中身を読まず、場所の番号だけを取り出す。
     listBoards:async()=>{const found=await google(new URL('roomsV2.json?shallow=true',databaseURL).href);if(!record(found))throw new Error('Board list unavailable');return Object.keys(found);},
