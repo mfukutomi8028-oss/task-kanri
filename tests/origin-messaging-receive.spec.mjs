@@ -68,7 +68,7 @@ test('restored device receives unread messages before its first dialog open',asy
    revoke(){approved=false;signal(bindingPath);}
   };
  },endpoint);
- origin.release();
+ await origin.release();
  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot'),trigger=root.locator('.origin-message-trigger'),badge=root.locator('.origin-message-badge'),dialog=root.locator('dialog.origin-message-host');
  await expect(trigger).toHaveAttribute('aria-label',/未読 0件/);
