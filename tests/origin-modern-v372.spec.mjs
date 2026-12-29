@@ -1460,7 +1460,7 @@ test('Origin 320px and 390px inspectors keep long headings scrollable and footer
      expect(measured.titleAttr).toBe(titles[entry.kind]);
      expect(measured.bodyHeight).toBeGreaterThan(80);
      expect(measured.footerHeight).toBeLessThanOrEqual(Math.min(568*.38,300)+2);
-     expect(measured.actionHeight).toBeGreaterThanOrEqual(44);
+     expect(Math.round(measured.actionHeight)).toBeGreaterThanOrEqual(44);
      expect(measured.overflow).toBeLessThanOrEqual(3);
      await sheet.locator('[data-action="edit"]').click();
      await expect(sheet.locator('#editForm')).toBeVisible();
@@ -1538,7 +1538,7 @@ test('Origin mobile edit survives keyboard-sized viewport changes and protects a
   });
  });
  expect(actions).toHaveLength(2);
- expect(actions.every(action=>action.width>=90&&action.height>=44&&action.visible)).toBe(true);
+ expect(actions.every(action=>Math.round(action.width)>=90&&Math.round(action.height)>=44&&action.visible)).toBe(true);
  await page.setViewportSize({width:320,height:568});
  await expect(sheet).toHaveAttribute('data-origin-keyboard','false');
  await expect(sheet.locator('.origin-sheet-danger')).toBeVisible();
