@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBoardFilesAdapters,createBoardFilesRuntime} from '../security/board-files-runtime.mjs';
+import {isAccount} from '../security/board-access.mjs';
 import {createBoardFilesHandler} from '../security/board-files.mjs';
 import {createFakeAttachmentStore} from './fake-attachment-store.mjs';
 
@@ -38,6 +39,12 @@ test('付けたファイルは一覧に載り、同じボードの人だけが�
   for(const [token,change,http] of [['token-other',{},403],['token-anon',{},403],['wrong',{},403],['token-other',{board:'beta'},404],['token-admin',{target:'t2'},404]])
     assert.equal((await f.call(token,'download',{...place,...change})).http,http,token+JSON.stringify(change));
   assert.equal(f.state.downloads,1,'断った要求では中身を読まない');
+});
+
+test('ログインの方法は、パスワードと会社のMicrosoftアカウントだけを受け付ける',()=>{
+  const by=provider=>isAccount({uid:'u',firebase:{sign_in_provider:provider}});
+  assert.deepEqual(['password','microsoft.com','anonymous','google.com','custom',undefined].map(by),[true,true,false,false,false,false]);
+  assert.equal(isAccount(null),false);
 });
 
 test('閲覧だけの人は付けることも消すこともできず、無いタスクには付けられない',async()=>{

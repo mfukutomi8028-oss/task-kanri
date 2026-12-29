@@ -24,6 +24,9 @@ export async function mayUseCompany(read,room,uid,login){
   return paused===null&&out===null&&(needed===null||login?.strong===true)&&(days===null||Date.now()<(login?.at+days*86400)*1000)&&(member===true||isBoardMember(member)||record(guest)&&guest.place===room&&guest.until>Date.now());
 }
 
+/** ログインの方法。メールアドレスとパスワードか、会社のMicrosoftアカウント。許可の設定（account-rules.mjs の signedIn）と同じ判定。 */
+export const isAccount=identity=>['password','microsoft.com'].includes(identity?.firebase?.sign_in_provider);
+
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。許可の設定（account-rules.mjs の inTerm）と同じ判定。
 export async function isCompanyWritable(read,room,now=Date.now()){
   const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,end=await read(`companies/${origin?.company||origin?.from||room}/trialEnd`);
@@ -34,7 +37,7 @@ export async function isCompanyWritable(read,room,now=Date.now()){
 export async function readBoardActor({verifyToken,read},value,room){
   let identity;try{identity=await verifyToken(value);}catch(_){return null;}
   const uid=identity?.uid;
-  if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password')return null;
+  if(!key(uid,128)||!isAccount(identity))return null;
   const [member,binding,allowed,writable]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid,loginOf(identity)),isCompanyWritable(read,room)]);
   if(!isBoardMember(member)||!allowed)return null;
   const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);

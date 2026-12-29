@@ -120,12 +120,13 @@
     useEmulator(config, auth, db, sdk);
     auth.languageCode = 'ja';
     await withTimeout(auth.authStateReady());
-    connection = { app, auth, db, sdk, second: root.WorkBoardSecondFactor.create({ auth, sdk: authSdk, element: el }) };
+    connection = { app, auth, db, sdk, second: root.WorkBoardSecondFactor.create({ auth, sdk: authSdk, element: el }),
+      company: root.WorkBoardCompanyLogin.create({ auth, sdk: authSdk }) };
     return connection;
   }
 
   // メッセージ機能の旧方式が残した匿名の利用者は、ログイン済みとして扱わない。
-  const accountOf = auth => auth.currentUser?.providerData?.some(item => item.providerId === 'password')
+  const accountOf = auth => auth.currentUser?.providerData?.some(item => item.providerId === 'password' || item.providerId === 'microsoft.com')
     ? auth.currentUser : null;
 
   function requestedRoom() {
@@ -169,7 +170,7 @@
   const button = (text, onclick, className = 'board-session-link') =>
     el('button', { type: 'button', class: className, onclick }, text);
   const signedInNote = email => el('p', { class: 'board-session-account' },
-    `${email} でログインしています。`, button('ログアウト', () => void leave()));
+    `${email || 'Microsoftアカウント'} でログインしています。`, button('ログアウト', () => void leave()));
 
   async function whileBusy(form, work) {
     const controls = [...form.elements];
@@ -219,6 +220,23 @@
     return { email, password, nodes, persist };
   }
 
+  // 会社のMicrosoftアカウントでのログイン。使えるように設定するまでは、ボタンを出さない。
+  function companyButton(form, text, persist, after) {
+    if (!connection.company.enabled) return null;
+    return button(text, () => {
+      setStatus('Microsoftの画面で、続きを進めてください。');
+      void whileBusy(form, async () => {
+        try { await persist(); await connection.company.signIn(); return true; }
+        catch (error) {
+          if (connection.second.isNeeded(error)) { showCode(error); return false; }
+          console.warn('Microsoftアカウントでログインできませんでした', error);
+          setStatus(connection.company.messageOf(error), true);
+          return false;
+        }
+      }).then(ok => { if (ok) { markActive(); return after(); } });
+    }, 'board-session-secondary');
+  }
+
   function showLogin(notice = '') {
     if (!isSitePage) clearCachedBoardData();
     // 未読数だけを消す。「共有」の内容は、ログインした後に使うので残す。
@@ -250,7 +268,7 @@
         password.focus();
       });
     });
-    show('ログイン', form, button('パスワードを設定・再設定する', () => showReset(email.value.trim())),
+    show('ログイン', form, companyButton(form, '会社のMicrosoftアカウントでログイン', persist, () => enter()), button('パスワードを設定・再設定する', () => showReset(email.value.trim())),
       el('a', { class: 'board-session-link', href: 'about.html' }, 'Matomiaについて'));
   }
 
@@ -366,6 +384,7 @@
       }).then(ok => { if (ok) { markActive(); return enterWith(invite); } });
     });
     show('ボードに招待されています', inviteNote(invite), el('p', {}, 'ログインに使うメールアドレスと、パスワードを決めてください。'), form,
+      companyButton(form, '会社のMicrosoftアカウントで参加する', persist, () => enterWith(invite)),
       button('すでに登録がある方は、ログインして参加する', () => showLogin()));
   }
   // すでにログインしている人は、確かめてから参加する。
@@ -572,7 +591,7 @@
         canEdit: canEditAs(member.role) && !readOnly, canAdd: member.role !== 'viewer' && !readOnly, readOnly,
         // 付箋とToDoは、部署を切り替えても同じものを出すため、企業のルームに置く。Ver.711までの限定プロジェクトだけは、その中に置いたまま。
         roomId, companyId, homeId: outside || origin && !origin.company ? roomId : companyId, siteAdmin,
-        boardCount: boards.length, app, auth, db, sdk, second: connection.second,
+        boardCount: boards.length, app, auth, db, sdk, second: connection.second, company: connection.company,
         uidFor: name => directory.get(sanitizeName(name)) || '',
         nameOf: uid => [...directory].find(([, value]) => value === uid)?.[0] || ''
       });

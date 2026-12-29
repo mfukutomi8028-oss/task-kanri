@@ -2,7 +2,7 @@
 // 使えるのは全体の管理者（siteAdmins）だけ。企業の中のタスクや会話は、ここからも返さない。
 // 例外は releaseMember で、企業の管理者が、スマートフォンをなくしたメンバーの2段階認証を外すときに使う。
 import '../company-core.js';
-import {answerTick,board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
+import {answerTick,board,createBoardGate,exact,fail,isAccount,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
 const DAY=86400000,HOUR=3600000,JST=9*HOUR;
 export const KEEP_DAYS=30,COOL_HOURS=24,MEASURE_GAP=6*HOUR,SHOWN_DAYS=31;
 // 会話の保存期間。決めてから30日は消さず、残したい会話を書き出す時間にする。
@@ -35,7 +35,7 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     if(!token(value))return fail('invalid');
     let identity;try{identity=await verifyToken(value);}catch(_){return fail('forbidden');}
     const uid=identity?.uid;
-    if(!key(uid,128)||identity.firebase?.sign_in_provider!=='password'||!await allowed(identity))return fail('forbidden');
+    if(!key(uid,128)||!isAccount(identity)||!await allowed(identity))return fail('forbidden');
     const budget=await reserveRequest(uid);
     return budget?.status==='ok'?work(uid):fail(budget?.status==='limit'?'limit':'unavailable');
   }

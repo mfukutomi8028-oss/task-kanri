@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const RULES_FILE = fileURLToPath(new URL('../firebase-rules.json', import.meta.url));
 
+// ログインの方法は、パスワードか、会社のMicrosoftアカウント（サーバーの isAccount と同じ判定）。
 // メッセージ機能の旧方式が作った匿名の利用者は、ログイン済みとして扱わない。
-const signedIn = "auth != null && auth.token.firebase.sign_in_provider === 'password'";
+const signedIn = 'auth != null && auth.token.firebase.sign_in_provider.matches(/^(password|microsoft[.]com)$/)';
 const member = uid => `root.child('roomsV2/' + $board + '/access/members/' + ${uid})`;
 const role = `${member('auth.uid')}.child('role').val()`;
 const isSelf = `${signedIn} && auth.uid === $uid`;
