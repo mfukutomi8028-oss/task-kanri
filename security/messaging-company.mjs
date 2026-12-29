@@ -37,7 +37,7 @@ export function nextChannel(current,{roomId,conversationId,channel,title,archive
   for(const [id,member] of Object.entries(members))if(member.active&&!roles.has(id))members[id]={...member,active:false,leftAt:at};
   // 入り直した人にも、入り直した後のメッセージだけが見える。
   for(const id of roles.keys())members[id]=members[id]?.active?{...members[id],role:roleOf(id)}:{active:true,joinedAt:at,role:roleOf(id)};
-  return {id:conversationId,roomId,kind:'group',channel,title,status,ownerId:owner,members,invites:{},revision:(current?.revision??0)+1,createdAt:current?.createdAt??at,updatedAt:at};
+  return {id:conversationId,roomId,kind:'group',channel,title,status,ownerId:owner,members,invites:{},...(current?.adminsOnly===true?{adminsOnly:true}:{}),revision:(current?.revision??0)+1,createdAt:current?.createdAt??at,updatedAt:at};
 }
 
 /** Trusted adapters only. transact(path, decide) は、変えないとき undefined を受け取る。 */

@@ -6,13 +6,13 @@ const requestId='q_'+'c'.repeat(32), messageId='msg_'+p+'_'+requestId;
 const request={token:'synthetic-token',roomId,conversationId,command:{type:'send',requestId,input:{body:'Report'}}};
 function fixture(reserveSend){
   let binding={uid:'uidA',roomId,personId:p,approved:true,active:true};
-  let member={active:true,joinedAt:1000,role:'member'}, status='active',stored=null,revoked=false, beforeCommit=()=>{}, now=2000;
+  let member={active:true,joinedAt:1000,role:'member'}, status='active',adminsOnly,stored=null,revoked=false, beforeCommit=()=>{}, now=2000;
   const calls=[];
   const service=createMessagingMutationService({
     digestKey:new Uint8Array(32).fill(7),clock:()=>now,reserveSend,
     async verifyToken(token){if(token!=='synthetic-token'||revoked)throw Error('invalid');return {uid:'uidA'};},
     async readBinding(target){return target.roomId===roomId&&target.uid==='uidA'?binding:null;},
-    async readControl(target){return target.roomId===roomId&&target.conversationId===conversationId?{status, members:{[p]:member}}:null;},
+    async readControl(target){return target.roomId===roomId&&target.conversationId===conversationId?{status,adminsOnly,members:{[p]:member}}:null;},
     async transactMessage(scope,decide){
       calls.push(scope);await beforeCommit();
       if(binding.active!==true||binding.personId!==scope.personId||member.active!==true||member.joinedAt!==scope.joinedAt||status!=='active')return {status:'forbidden'};
@@ -20,7 +20,7 @@ function fixture(reserveSend){
       return {status:'ok',decision};
     }
   });
-  return {service,calls,get stored(){return stored},setBinding(patch){binding={...binding,...patch}},setMember(patch){member={...member,...patch}},setStatus(v){status=v},revoke(){revoked=true},before(fn){beforeCommit=fn},setNow(v){now=v}};
+  return {service,calls,get stored(){return stored},setBinding(patch){binding={...binding,...patch}},setMember(patch){member={...member,...patch}},setStatus(v){status=v},setPosting(v){adminsOnly=v},revoke(){revoked=true},before(fn){beforeCommit=fn},setNow(v){now=v}};
 }
 test('authenticated send chooses the sender and commits a scoped record',async()=>{
   const f=fixture();const r=await f.service.mutate(request);
@@ -81,4 +81,10 @@ test('per-person send budget uses the server verified person and stops before th
   assert.deepEqual(await f.service.mutate({...request,expectedPersonId:p}),{status:'limit',retryAfter:19});
   assert.deepEqual(reservations,[p]);
   assert.deepEqual(f.calls,[]);
+});
+test('お知らせ専用の会話へは管理者だけが送れ、前に送ったものは消せる',async()=>{
+  const f=fixture();await f.service.mutate(request);f.setPosting(true);
+  assert.deepEqual(await f.service.mutate({...request,command:{...request.command,requestId:'q_'+'d'.repeat(32)}}),{status:'forbidden'});assert.equal(f.calls.length,1);
+  assert.equal((await f.service.mutate({...request,command:{type:'remove',messageId,expectedRevision:1}})).status,'ok');
+  const g=fixture();g.setPosting(true);g.setMember({role:'admin'});assert.equal((await g.service.mutate(request)).status,'sent');
 });

@@ -255,6 +255,17 @@ try {
   await allow('求めるのをやめる', () => strongBoss.set(needed, null));
   await allow('やめた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
 
+  // 会話の保存期間
+  const keep = `${A}/messageKeep`;
+  await deny('一般の人が保存期間を決める', () => clerk.set(keep, { months: 12, at: stamp }));
+  await deny('決まりにない長さ', () => boss.set(keep, { months: 1, at: stamp }));
+  await deny('前の日付にして、待つ日数を飛ばす', () => boss.set(keep, { months: 12, at: Date.now() - 31 * DAY }));
+  await allow('企業の管理者が保存期間を決める', () => boss.set(keep, { months: 12, at: stamp }));
+  await allow('全員が保存期間を読む', () => clerk.get(keep));
+  await deny('長さだけを変えて、待つ日数を引き継ぐ', () => boss.set(`${keep}/months`, 36));
+  await deny('外の人が読む', () => other.get(keep));
+  await allow('ずっと残すに戻す', () => boss.set(keep, null));
+
   // 解約の手続き。始める・やめる・予約するのは全体の管理者、控えを受け取った記録は企業の管理者だけ。
   const leaving = `companies/${C}/closing`, begin = change => ({ at: stamp, lastDay: '2027-01-31', ...change });
   await deny('企業の管理者による解約の開始', () => boss.set(leaving, begin()));

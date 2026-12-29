@@ -24,7 +24,7 @@ const immutable=value=>{
 const safeMessage=(raw,roomId,joinedAt)=>immutable(projectMessagingMessage(raw,{roomId,joinedAt}));
 // Pages are 'page' (latest/older), 'around' (a window centred on a target) or
 // 'after' (newer messages following a window). Every kind is at most one page.
-function decodePage(page,roomId,{before=null,around=null,after=null,from=null}={}){
+export function decodeHistoryPage(page,roomId,{before=null,around=null,after=null,from=null}={}){
   const windowed=around!==null,following=after!==null||from!==null;
   if(!page||page.status!=='ok'||!isMessagingTimestamp(page.joinedAt)||!Array.isArray(page.messages)||page.messages.length>PAGE_SIZE
       ||(windowed?page.messages.length<1||typeof page.hasMore!=='boolean'||typeof page.hasNewer!=='boolean'||!page.messages.some(m=>m?.id===around)
@@ -188,7 +188,7 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
           // A cursor before a new join time.
           membershipChanged(null);void requestPage('latest');return result('unavailable');
         }
-        const page=decodePage(raw,target.roomId,{before,around:windowed?around:null,after});
+        const page=decodeHistoryPage(raw,target.roomId,{before,around:windowed?around:null,after});
         const previousBoundary=memberships.get(target.conversationId);
         const changedBoundary=previousBoundary!==undefined&&previousBoundary!==page.joinedAt;
         memberships.set(target.conversationId,page.joinedAt);
@@ -355,7 +355,7 @@ export function createMessagingStore({session,transport,draftOwner=null,getUid=(
       if(rangeGeneration!==range){run.again=true;return;}
       // A cursor before a new join time, or a page of another membership.
       if(raw?.status==='missing'){membershipChanged(null);void requestPage('latest');return;}
-      let page;try{page=decodePage(raw,target.roomId,query);}catch(_){return;}
+      let page;try{page=decodeHistoryPage(raw,target.roomId,query);}catch(_){return;}
       if(page.joinedAt!==joinedAt){membershipChanged(null);void requestPage('latest');return;}
       try{mergeShown(page.messages);}catch(_){return;}
       // Walk further back only while older shown rows remain unread.

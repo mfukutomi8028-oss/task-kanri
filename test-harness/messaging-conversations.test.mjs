@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyConversationCommand} from '../security/messaging-conversation-commands.mjs';
+import {applyConversationCommand,mayPost} from '../security/messaging-conversation-commands.mjs';
 const a='p_'+'a'.repeat(32),b='p_'+'b'.repeat(32),c='p_'+'c'.repeat(32),g='group_g_'+'d'.repeat(32),roomId='roomA';
 const context=(personId=a,now=1000,conversationId=g,approvedPersonIds=[a,b,c])=>({personId,roomId,conversationId,now,approvedPersonIds});
 const create=(invitees=[b])=>applyConversationCommand(null,{type:'createGroup',title:'Project',invitees},context()).control;
@@ -74,4 +74,15 @@ test('group participant limit includes outstanding invitations',()=>{
   assert.equal(atLimit.status,'ok');assert.equal(Object.keys(atLimit.control.invites).length,99);
   const extra=applyConversationCommand(atLimit.control,{type:'invite',personIds:[people[99]],expectedRevision:1},context(a,2000,g,[a,...people]));
   assert.deepEqual(extra,{status:'limit'});
+});
+test('お知らせ専用は所有者と管理者が決め、部署の会話でもこれだけは変えられる',()=>{
+  const control=accept(create());
+  assert.deepEqual(change(control,{type:'setPosting',adminsOnly:true},b),{status:'forbidden'});
+  assert.deepEqual(change(control,{type:'setPosting',adminsOnly:'yes'}),{status:'invalid'});
+  const closed=change(control,{type:'setPosting',adminsOnly:true}).control;
+  assert.deepEqual([closed.adminsOnly,mayPost(closed,a),mayPost(closed,b),mayPost(control,b)],[true,true,false,true]);
+  assert.equal(Object.hasOwn(change(closed,{type:'setPosting',adminsOnly:false}).control,'adminsOnly'),false);
+  const channel={...control,channel:roomId};
+  assert.equal(change(channel,{type:'setPosting',adminsOnly:true}).control.adminsOnly,true);
+  assert.deepEqual(change(channel,{type:'rename',title:'別名'}),{status:'forbidden'});
 });

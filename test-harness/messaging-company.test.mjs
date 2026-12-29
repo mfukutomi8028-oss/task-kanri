@@ -139,3 +139,12 @@ test('お試し期間が終わった企業では、部署でも限定プロジ�
   const asks=[['b-none','message'],['b-open','message'],['b-over','message'],['b-over','conversation'],['b-over','attachmentUpload'],['b-over','recordReserve'],['d-aaaaaaaaaaaaaaaaaaaaaaaa','message'],['b-over','sync'],['b-over','history']];
   assert.deepEqual(await Promise.all(asks.map(([roomId,action])=>mayWrite({roomId,action}))),[true,true,false,false,false,false,false,true,true]);
 });
+
+test('お知らせ専用の設定は、メンバーや名前をそろえ直しても残る',async()=>{
+  const f=setup();await f.sync.sync({roomId});
+  const at=`messagingV1/${roomId}/control/${f.sync.channelId(roomId,roomId)}`;
+  f.db.write(at,{...f.control(roomId),adminsOnly:true});
+  f.db.write(`roomsV2/${roomId}/access/members/uidC`,null);
+  assert.equal((await f.sync.sync({roomId})).changed,true);
+  assert.deepEqual([f.control(roomId).adminsOnly,f.control(roomId).members[C].active,f.control(dept).adminsOnly],[true,false,undefined]);
+});

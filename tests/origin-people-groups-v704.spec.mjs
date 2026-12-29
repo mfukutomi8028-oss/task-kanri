@@ -43,7 +43,7 @@ for (const width of [1366, 390]) test(`${width}px：グループを作り、相�
   expect((await snapshot(page)).peopleGroups[0]).toMatchObject({ name: '外来', members: ['田中', '佐藤', '鈴木'] });
 
   await root.locator('[data-action="new"]:visible').first().click();
-  const picker = root.locator('.people-picker:visible'), group = picker.locator('[data-action="people-group"]'), chosen = () => picker.locator('[name="notify"]:checked').evaluateAll(boxes => boxes.map(box => box.value));
+  const picker = root.locator('.people-picker:visible'), everyone = picker.getByRole('button', { name: '全社の全員（3人）' }), group = picker.locator('[data-action="people-group"]:not([data-id="everyone"])'), chosen = () => picker.locator('[name="notify"]:checked').evaluateAll(boxes => boxes.map(box => box.value));
   await expect(group).toHaveText('外来（2人）'); // 自分は数えない
   await picker.getByRole('checkbox', { name: '佐藤' }).check();
   await picker.getByRole('checkbox', { name: '高橋' }).check();
@@ -52,6 +52,10 @@ for (const width of [1366, 390]) test(`${width}px：グループを作り、相�
   if (process.env.SHOT) { await picker.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOT}/g-pick-${width}.png` }); }
   await group.click();
   expect(await chosen()).toEqual(['高橋']);
+  await everyone.click();
+  expect((await chosen()).sort()).toEqual(['佐藤', '鈴木', '高橋'].sort());
+  await everyone.click();
+  expect(await chosen()).toEqual([]);
 });
 
 test('紛らわしい名前は断り、いなくなった人は自動で外れる', async ({ page }) => {

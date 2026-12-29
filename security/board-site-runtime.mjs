@@ -52,6 +52,21 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
       must(await supabase.rpc('workboard_site_forget_rooms_v1',{p_rooms:places}));
       return ids.length;
     },
+    listOldMessages:async(company,before,limit)=>{
+      const rows=[];
+      for(const conversation of Object.keys(await read(`messagingV1/${company}/control`)||{})){
+        if(rows.length>=limit)break;
+        const found=(await database.ref(`messagingV1/${company}/messages/${conversation}`).orderByChild('createdAt').endAt(before).limitToFirst(limit-rows.length).get()).val();
+        for(const [id,message] of Object.entries(found||{}))rows.push({conversation,id,files:Object.values(message?.attachmentIds||{})});
+      }
+      return rows;
+    },
+    // 添付、本文の順に消す。途中で止まっても、本文が残っていれば次の回に続きから消せる。
+    removeMessages:async(company,rows)=>{
+      const ids=rows.flatMap(row=>row.files);
+      for(let at=0;at<ids.length;at+=FILES_AT_ONCE){const part=ids.slice(at,at+FILES_AT_ONCE);must(await supabase.storage.from(BUCKET).remove(part));must(await supabase.rpc('workboard_site_forget_files_v1',{p_ids:part}));}
+      await update(Object.fromEntries(rows.flatMap(({conversation,id})=>['confirmationReceipts','reactions','sharedPins','messages'].map(branch=>[`messagingV1/${company}/${branch}/${conversation}/${id}`,null]))));
+    },
     // 使える人の一覧、受付、問い合わせ、会話を先に外す。
     unlink:async(company,places,people)=>{
       const inside=new Set(places),changes={};

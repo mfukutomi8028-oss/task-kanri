@@ -101,7 +101,7 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       const members=Object.entries(data.members);
       const invitations=Object.entries(data.invites??{});
       if(members.length>100||invitations.length>100||members.some(([id,row])=>!isPersonId(id)||!roles.includes(row?.role)||typeof row.active!=='boolean')||invitations.some(([id,row])=>!isPersonId(id)||!['pending','accepted','declined'].includes(row?.state)))return fail('unavailable');
-      return {status:'ok',revision:data.revision,title:data.title,channel:data.channel??null,archived:data.status==='archived',role:self.role,members:members.filter(([,row])=>row.active).map(([id,row])=>({id,role:row.role})),invitations:invitations.filter(([,row])=>row.state==='pending').map(([id])=>id)};
+      return {status:'ok',revision:data.revision,title:data.title,channel:data.channel??null,adminsOnly:data.adminsOnly===true,archived:data.status==='archived',role:self.role,members:members.filter(([,row])=>row.active).map(([id,row])=>({id,role:row.role})),invitations:invitations.filter(([,row])=>row.state==='pending').map(([id])=>id)};
     });
     const activity=createFirebaseMessagingActivityTransport({...sdk,session});
     const directory=own(createMessagingDirectorySync({session,transport:api}));
@@ -134,7 +134,7 @@ export function mountCloudOriginMessaging({root,endpoint,region=null,sdk,auth,bo
       async restoreConversation(location,scope){if(!currentConversation(scope)||await board.restoreConversation(location,scope)!==true||!currentConversation(scope))return false;return view?.restoreLocation(location)??false;}
     });
     function readBusinessData(){const actor=session.getSnapshot(),snapshot=board.readSnapshot();return !disposed&&actor.status==='bound'&&messagingRoomOf(snapshot)===actor.roomId&&snapshot.connectionMode==='remote-online'?{...snapshot,memos:board.readMemos()}:{roomId:null,tasks:[],schedules:[],memos:[]};}
-    view=mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson:id=>commands.resolvePerson(id),confirmations,personal,decorations,attachments:attachmentsEnabled?api:null,canShareRecord:board.canReadRecord,readGroup,summaryOwner,onClose(){if(!keepNotificationSession)dispose();onClose();}});
+    view=mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson:id=>commands.resolvePerson(id),confirmations,personal,decorations,attachments:attachmentsEnabled?api:null,canShareRecord:board.canReadRecord,readGroup,readHistory:api.readHistory,readKeep:()=>read('roomsV2/'+session.getSnapshot().roomId+'/access/messageKeep'),summaryOwner,onClose(){if(!keepNotificationSession)dispose();onClose();}});
     let last=null,queued=false;
     const mountedStore=store;
     stopStore=store.subscribe(next=>{

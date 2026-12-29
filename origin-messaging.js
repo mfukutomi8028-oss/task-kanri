@@ -2,6 +2,7 @@
 import {isConversationId,isMessageId,isReferenceRoom,messagingRoomOf,summarizeMessageConfirmation,validateRoomMessageInput} from './workspace-messaging-core.js';
 import {searchLoadedMessages,selectSharedData} from './workspace-messaging-refs.js';
 import {decodeInlineBody,inlineBodyPreview,readInlineDraft,serializeInlineDraft} from './workspace-messaging-inline-refs.js';
+import {readWholeConversation,searchConversations} from './workspace-messaging-search.js';
 import {createInlineComposer,createInlineTextNode,mountInlineFormatControls} from './workspace-messaging-inline-editor.js';
 import {projectPickerRow,filterSortPickerRows,createPickerSelection,pickerPeriod} from './workspace-messaging-reference-picker.js';
 import {messagingReactionTypes} from './workspace-messaging-shared.js';
@@ -19,15 +20,16 @@ export function messagingListTime(ms,now=Date.now()){
   const [year,month,date]=then.split('-').map(Number);
   return (year===Number(day(now).slice(0,4))?'':year+'/')+month+'/'+date;
 }
+const dateTimeText=ms=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',dateStyle:'short',timeStyle:'short'}).format(ms);
 const timeText=ms=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(ms);
 // 別の部署にある業務データは、件名を読まずに、場所と種類だけを出す。
 const elsewhereName=(ref,result)=>result.place+'の'+labels[ref.type];
 const key=ref=>JSON.stringify([ref.type,ref.recordId]);
 const newRequest=()=> 'q_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-export function mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson,confirmations=null,personal=null,decorations=null,attachments=null,canShareRecord=null,readGroup=null,summaryOwner=null,onClose=()=>{}}){
+export function mountOriginMessaging({root,store,session,commands,resolver,readBusinessData,resolvePerson,confirmations=null,personal=null,decorations=null,attachments=null,canShareRecord=null,readGroup=null,readHistory=null,readKeep=null,summaryOwner=null,onClose=()=>{}}){
   if(!root||!store||!session||!commands||!resolver||typeof readBusinessData!=='function'||typeof resolvePerson!=='function')throw new TypeError('Messaging view adapters required');
   const shell=el('section','om-shell');shell.setAttribute('aria-label','メッセージワークスペース');
-  shell.innerHTML=`<aside class="om-list" aria-label="会話一覧"><div class="om-list-head"><h1>メッセージ</h1><button type="button" class="om-primary" data-om="new">新規</button><button type="button" class="om-list-close om-close" data-om="list-close" aria-label="メッセージを閉じる">閉じる</button></div><p class="om-unread-total" aria-label="メッセージの未読件数" aria-live="polite"></p><p class="om-list-notice" role="status" hidden></p><label class="om-label" for="om-list-search">会話を検索</label><input id="om-list-search" type="search" autocomplete="off" placeholder="名前・グループ名"><div class="om-filters" aria-label="会話の絞り込み"></div><div class="om-conversations" aria-live="polite"></div></aside><main class="om-chat" aria-label="会話"><header class="om-chat-head"><button type="button" data-om="back" class="om-back">一覧</button><div class="om-chat-title"><h2>会話を選択</h2><p></p></div><button type="button" data-om="search-toggle" class="om-outline" aria-expanded="false" aria-controls="om-history-search">検索</button><button type="button" data-om="shared" class="om-outline">共有データ</button><button type="button" data-om="close" class="om-close" aria-label="メッセージを閉じる">閉じる</button></header><div class="om-search-bar" id="om-history-search" hidden><label for="om-message-search" class="om-label">読み込んだ履歴を検索</label><input id="om-message-search" type="search" autocomplete="off" placeholder="本文・件名"><button type="button" class="om-outline om-settings" data-om="settings" hidden>会話設定</button></div><div class="om-timeline" role="log" aria-label="メッセージ履歴" tabindex="0"></div><div class="om-newer" hidden><button type="button">新着メッセージへ</button></div><footer class="om-composer" hidden><div class="om-compose-context"></div><button type="button" data-om="compose-toggle" class="om-mobile-only om-outline" aria-label="入力オプション" aria-expanded="false" aria-controls="om-compose-tools">＋</button><label id="om-body-label" class="om-label">メッセージ本文</label><div id="om-body" role="textbox" aria-labelledby="om-body-label" aria-multiline="true" contenteditable="false" data-placeholder="メッセージを入力"></div><div class="om-compose-actions"><div id="om-compose-tools" class="om-compose-tools"><button type="button" data-om="refs" class="om-outline">業務リンク挿入</button><button type="button" data-om="format-toggle" class="om-outline om-format-toggle" aria-expanded="false" aria-controls="om-format-panel">書式</button><label class="om-confirm"><input type="checkbox" data-om="confirm">確認依頼</label><div id="om-format-panel" class="om-format-panel" hidden></div></div><span class="om-spacer"></span><button type="button" class="om-primary" data-om="send">送信</button></div><p class="om-feedback" role="status"></p></footer></main><aside class="om-shared" aria-label="共有データ" hidden><div class="om-shared-head"><h2>共有データ</h2><button type="button" class="om-outline" data-om="hide-shared" aria-label="共有データを閉じる">閉じる</button></div><label for="om-shared-filter" class="om-label">種類</label><select id="om-shared-filter"><option value="">すべて</option><option value="task">タスク</option><option value="schedule">予定</option><option value="memo">業務メモ</option><option value="url">リンク</option></select><div class="om-shared-list"></div></aside><dialog class="om-dialog" aria-labelledby="om-dialog-title"><div class="om-dialog-content"></div></dialog>`;
+  shell.innerHTML=`<aside class="om-list" aria-label="会話一覧"><div class="om-list-head"><h1>メッセージ</h1><button type="button" class="om-primary" data-om="new">新規</button><button type="button" class="om-list-close om-close" data-om="list-close" aria-label="メッセージを閉じる">閉じる</button></div><p class="om-unread-total" aria-label="メッセージの未読件数" aria-live="polite"></p><p class="om-list-notice" role="status" hidden></p><p class="om-keep-notice om-coverage" hidden></p><label class="om-label" for="om-list-search">会話を検索</label><input id="om-list-search" type="search" autocomplete="off" placeholder="名前・グループ名"><button type="button" class="om-outline om-search-all" data-om="search-all" hidden>メッセージの本文から探す</button><div class="om-filters" aria-label="会話の絞り込み"></div><div class="om-conversations" aria-live="polite"></div></aside><main class="om-chat" aria-label="会話"><header class="om-chat-head"><button type="button" data-om="back" class="om-back">一覧</button><div class="om-chat-title"><h2>会話を選択</h2><p></p></div><button type="button" data-om="search-toggle" class="om-outline" aria-expanded="false" aria-controls="om-history-search">検索</button><button type="button" data-om="shared" class="om-outline">共有データ</button><button type="button" data-om="close" class="om-close" aria-label="メッセージを閉じる">閉じる</button></header><div class="om-search-bar" id="om-history-search" hidden><label for="om-message-search" class="om-label">読み込んだ履歴を検索</label><input id="om-message-search" type="search" autocomplete="off" placeholder="本文・件名"><button type="button" class="om-outline om-settings" data-om="settings" hidden>会話設定</button></div><div class="om-timeline" role="log" aria-label="メッセージ履歴" tabindex="0"></div><div class="om-newer" hidden><button type="button">新着メッセージへ</button></div><p class="om-post-note" hidden></p><footer class="om-composer" hidden><div class="om-compose-context"></div><button type="button" data-om="compose-toggle" class="om-mobile-only om-outline" aria-label="入力オプション" aria-expanded="false" aria-controls="om-compose-tools">＋</button><label id="om-body-label" class="om-label">メッセージ本文</label><div id="om-body" role="textbox" aria-labelledby="om-body-label" aria-multiline="true" contenteditable="false" data-placeholder="メッセージを入力"></div><div class="om-compose-actions"><div id="om-compose-tools" class="om-compose-tools"><button type="button" data-om="refs" class="om-outline">業務リンク挿入</button><button type="button" data-om="format-toggle" class="om-outline om-format-toggle" aria-expanded="false" aria-controls="om-format-panel">書式</button><label class="om-confirm"><input type="checkbox" data-om="confirm">確認依頼</label><div id="om-format-panel" class="om-format-panel" hidden></div></div><span class="om-spacer"></span><button type="button" class="om-primary" data-om="send">送信</button></div><p class="om-feedback" role="status"></p></footer></main><aside class="om-shared" aria-label="共有データ" hidden><div class="om-shared-head"><h2>共有データ</h2><button type="button" class="om-outline" data-om="hide-shared" aria-label="共有データを閉じる">閉じる</button></div><label for="om-shared-filter" class="om-label">種類</label><select id="om-shared-filter"><option value="">すべて</option><option value="task">タスク</option><option value="schedule">予定</option><option value="memo">業務メモ</option><option value="url">リンク</option></select><div class="om-shared-list"></div></aside><dialog class="om-dialog" aria-labelledby="om-dialog-title"><div class="om-dialog-content"></div></dialog>`;
   root.append(shell);
   const fileEnabled=typeof attachments?.uploadAttachment==='function'&&typeof attachments?.downloadAttachment==='function';
   const $=s=>shell.querySelector(s),timeline=$('.om-timeline'),composer=$('.om-composer'),body=$('#om-body'),dialog=$('.om-dialog'),dialogContent=$('.om-dialog-content');
@@ -97,6 +99,9 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   const context=()=>{const identity=session.getSnapshot();return state.status==='ready'&&identity?.status==='bound'&&state.conversationId&&Number.isSafeInteger(state.joinedAt)?{...identity,conversationId:state.conversationId,joinedAt:state.joinedAt}:null;};
   const selected=()=>conversations.find(c=>c.id===state.conversationId);
   const archivedGroup=()=>selected()?.status==='archived';
+  // お知らせ専用の会話では、所有者と管理者だけが送れる。読む、確認する、リアクションは全員ができる。
+  const readOnlyGroup=()=>selected()?.adminsOnly===true&&selected().role==='member';
+  const cannotPost=()=>archivedGroup()||readOnlyGroup();
   const compose=()=>store.getComposer();
   const discard=button('下書きを破棄',()=>{
     const draft=compose();
@@ -112,7 +117,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   // Draft owner + encoded body/refs remain the single persistence contract.
   function commitDraftPayload(next,owner){
     const c=context();
-    if(!c||compose()!==owner||sendPending||archivedGroup())return false;
+    if(!c||compose()!==owner||sendPending||cannotPost())return false;
     const previous=owner.refs;owner.refs=next.refs;
     if(store.setDraft(next.body))return true;
     owner.refs=previous;return false;
@@ -152,7 +157,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   const sameScope=(a,b)=>a===null&&b===null||a&&b&&a.roomId===b.roomId&&a.personId===b.personId;
   function announce(event){if(disposed)return;const node=$('.om-list-notice');node.hidden=false;node.textContent=event.kind==='invite'?'新しいグループ招待があります。':'新着メッセージがあります。';}
   const notifications=summaryOwner??createMessagingNotificationAdapter({notify:announce});
-  function syncListIdentity(){const current=listIdentity();if(sameScope(current,listScope))return false;listScope=current;listGeneration++;listLoading=Boolean(current);resetOriginal();conversations=[];invites=[];inviteArea.replaceChildren();inviteArea.hidden=true;fileInput.value='';expandTools(false);expandHistory(false);if(!summaryOwner)notifications.bind(current);$('.om-unread-total').textContent='';$('.om-list-notice').hidden=true;$('.om-list-notice').textContent='';closeDialog();shared.hidden=true;shell.dataset.shared='false';shell.dataset.mobileView='list';renderList();return true;}
+  function syncListIdentity(){const current=listIdentity();if(sameScope(current,listScope))return false;listScope=current;listGeneration++;listLoading=Boolean(current);resetOriginal();conversations=[];invites=[];inviteArea.replaceChildren();inviteArea.hidden=true;fileInput.value='';expandTools(false);expandHistory(false);if(!summaryOwner)notifications.bind(current);$('.om-unread-total').textContent='';$('.om-list-notice').hidden=true;$('.om-list-notice').textContent='';closeDialog();shared.hidden=true;shell.dataset.shared='false';shell.dataset.mobileView='list';renderList();void loadKeep();return true;}
   const filterNames=[['all','すべて'],['unread','未読'],['favorite','お気に入り'],['archived','アーカイブ']];
   function renderList(){
     const matches=globalThis.WorkBoardSearchText.matcher($('#om-list-search').value);
@@ -163,7 +168,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const groups=[['チャット',c=>!c.channel,(a,b)=>pinnedFirst(a,b)||(b.updatedAt||0)-(a.updatedAt||0)],
       ['部署',c=>c.channel,(a,b)=>pinnedFirst(a,b)||Number(b.channel===listScope?.roomId)-Number(a.channel===listScope?.roomId)||a.title.localeCompare(b.title,'ja')]];list.replaceChildren();
     if(!visible.length){list.append(el('p','om-empty-small',listLoading?'会話を読み込み中…':'一致する会話がありません。'));return;}
-    for(const [title,belongs,order] of groups){const rows=visible.filter(belongs).sort(order);if(!rows.length)continue;list.append(el('h3','om-group-label',title));for(const c of rows){const b=button('',()=>void openConversation(c.id),'om-conversation');b.setAttribute('aria-label',c.title);b.setAttribute('aria-current',String(c.id===state.conversationId));const avatar=el('span','om-avatar',Array.from(c.title).slice(0,2).join(''));avatar.setAttribute('aria-hidden','true');const info=el('span','om-conv-copy');info.append(el('strong','',c.title));if(c.preview&&c.preview!=='会話を開始する')info.append(el('span','om-conv-preview',c.preview));b.append(avatar,info);const meta=el('span','om-conv-meta');if(c.pinned)meta.append(el('span','om-list-state','固定'));if(c.muted)meta.append(el('span','om-list-state','ミュート'));if(c.preferencesUnavailable)meta.append(el('span','om-list-state','会話設定を未取得'));if(c.lastMessageAt){const time=el('time','',messagingListTime(c.lastMessageAt));time.title='最新のメッセージ '+dateText(c.lastMessageAt)+' '+timeText(c.lastMessageAt);meta.append(time);}if(c.unread>0)meta.append(el('span','om-unread',c.unread>99?'99+':String(c.unread)));b.append(meta);list.append(b);}}
+    for(const [title,belongs,order] of groups){const rows=visible.filter(belongs).sort(order);if(!rows.length)continue;list.append(el('h3','om-group-label',title));for(const c of rows){const b=button('',()=>void openConversation(c.id),'om-conversation');b.setAttribute('aria-label',c.title+(c.adminsOnly?'、お知らせ専用':''));b.setAttribute('aria-current',String(c.id===state.conversationId));const avatar=el('span','om-avatar',Array.from(c.title).slice(0,2).join(''));avatar.setAttribute('aria-hidden','true');const info=el('span','om-conv-copy');info.append(el('strong','',c.title));if(c.preview&&c.preview!=='会話を開始する')info.append(el('span','om-conv-preview',c.preview));b.append(avatar,info);const meta=el('span','om-conv-meta');if(c.adminsOnly)meta.append(el('span','om-list-state','お知らせ専用'));if(c.pinned)meta.append(el('span','om-list-state','固定'));if(c.muted)meta.append(el('span','om-list-state','ミュート'));if(c.preferencesUnavailable)meta.append(el('span','om-list-state','会話設定を未取得'));if(c.lastMessageAt){const time=el('time','',messagingListTime(c.lastMessageAt));time.title='最新のメッセージ '+dateText(c.lastMessageAt)+' '+timeText(c.lastMessageAt);meta.append(time);}if(c.unread>0)meta.append(el('span','om-unread',c.unread>99?'99+':String(c.unread)));b.append(meta);list.append(b);}}
   }
   function renderInvites(){
     inviteArea.replaceChildren();inviteArea.hidden=!invites.length||typeof commands.respondInvite!=='function';if(inviteArea.hidden)return;
@@ -178,6 +183,40 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
       const yes=button('承諾',()=>void respond(true),'om-primary'),no=button('辞退',()=>void respond(false),'om-outline');actions.append(yes,no);row.append(copy,actions,status);inviteArea.append(row);
     }
   }
+  // すべての会話から探す。探した言葉と期間は、開き直しても残す。
+  const everywhere={text:'',days:'90'};
+  function searchEverywhere(){
+    const scope=listScope;if(!scope||typeof readHistory!=='function')return;
+    if($('#om-list-search').value.trim())everywhere.text=$('#om-list-search').value.trim();
+    const panel=openDialog('すべての会話から探す'),form=el('form','om-everywhere'),results=el('div','om-everywhere-results'),status=el('p','om-coverage');status.setAttribute('role','status');
+    const input=el('input');input.type='search';input.value=everywhere.text;input.maxLength=100;input.setAttribute('aria-label','探す言葉');input.placeholder='メッセージの本文';
+    const period=el('select');period.setAttribute('aria-label','探す期間');
+    for(const [days,name] of [['30','過去1か月'],['90','過去3か月'],['365','過去1年']]){const option=el('option','',name);option.value=days;period.append(option);}
+    period.value=everywhere.days;
+    const go=el('button','om-primary','探す');go.type='submit';form.append(input,period,go);panel.append(form,status,results);
+    let round=0;
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const text=input.value.trim(),turn=++round;results.replaceChildren();
+      if(!text){status.textContent='探す言葉を入れてください。';input.focus();return;}
+      everywhere.text=text;everywhere.days=period.value;status.textContent='探しています…';
+      const matcher=globalThis.WorkBoardSearchText.matcher(text),current=()=>turn===round&&dialog.open&&form.isConnected&&!disposed&&sameScope(scope,listIdentity());
+      const found=await searchConversations({conversations,readHistory,roomId:scope.roomId,since:Date.now()-Number(period.value)*86400000,current,
+        matches:message=>matcher(inlineBodyPreview(message.body,message.refs)),onProgress:({checked,total})=>{status.textContent='探しています…（'+checked+' / '+total+'件の会話）';}});
+      if(!current())return;
+      if(found.status!=='ok'){status.textContent='探せませんでした。少し待ってから、もう一度お試しください。';return;}
+      status.textContent=(found.hits.length?found.hits.length+'件見つかりました。':'見つかりませんでした。')+(found.complete?'':'量が多いため、途中までしか探せていません。期間を短くするか、会話を開いて探してください。');
+      for(const {conversationId,title,message} of found.hits){
+        const row=button('',()=>{closeDialog();void openMessage(conversationId,message.id);},'om-everywhere-hit'),head=el('span','om-everywhere-head');
+        const time=el('time','',dateText(message.createdAt)+' '+timeText(message.createdAt));
+        head.append(el('strong','',title),el('span','',resolvePerson(message.senderId)||'メンバー'),time);
+        row.append(head,el('span','om-everywhere-text',Array.from(inlineBodyPreview(message.body,message.refs)).slice(0,160).join('')));results.append(row);
+      }
+    });
+    input.focus();if(everywhere.text)form.requestSubmit();
+  }
+  $('[data-om=search-all]').hidden=typeof readHistory!=='function';
+  $('[data-om=search-all]').addEventListener('click',searchEverywhere);
   async function reloadList(options){syncListIdentity();const scope=listScope;if(!scope||disposed)return;const token=++listGeneration;listLoading=true;if(!conversations.length)renderList();try{const result=await commands.list(options);if(disposed||token!==listGeneration||!sameScope(scope,listIdentity()))return;if(!Array.isArray(result?.conversations)||result.conversations.some(c=>typeof c?.title!=='string'))throw Error('Unavailable');const known=result.conversations.filter(row=>Number.isSafeInteger(row.unread));const summary=notifications.sync({...result,conversations:known,complete:result.complete===true&&known.length===result.conversations.length},{activeConversationId:state.conversationId,foreground:state.status==='ready'&&document.visibilityState==='visible'&&timeline.clientHeight>0&&!query});if(summary.status!=='ok')throw Error('Unavailable');listLoading=false;conversations=result.conversations;invites=Array.isArray(result.invites)?result.invites:[];const badge=$('.om-unread-total');badge.textContent=(!summary.complete&&!known.length?'未読件数は未取得':(summary.complete?'未読 ':'取得済みの未読 ')+summary.unreadLabel+(summary.unread<100?'件':''))+(summary.invites?' / 招待 '+summary.invites+'件':'');if(result.directoryComplete!==undefined&&!summary.complete)badge.textContent+='（一部の未読件数は取得中または取得できません）';renderInvites();renderList();renderHeader();void showPendingShare();}catch(_){if(token===listGeneration){listLoading=false;summaryOwner?.unavailable();conversations=[];invites=[];renderInvites();$('.om-unread-total').textContent='未読件数を取得できません';$('.om-list-notice').hidden=true;list.replaceChildren(el('p','om-empty-small','会話を取得できません。再読み込みしてください。'));}}}
   function clearHistoryQuery(){query='';search.value='';for(const field of historyDates.fields)field.value='';filters.open=false;}
   async function openConversation(id){closeDialog();clearHistoryQuery();expandHistory(false);expandTools(false);shell.dataset.mobileView='chat';shared.hidden=true;shell.dataset.shared='false';notice('');await store.setActiveConversation(id);if(typeof commands.respondInvite==='function'&&!disposed)void reloadList();}
@@ -187,7 +226,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     pendingShare=null;
     if(!isReferenceRoom(ref.roomId,scope.roomId)||await canShareRecord(ref,scope)!==true||disposed||!sameScope(listIdentity(),scope))return;
     const panel=openDialog('共有先の会話');
-    const rows=conversations.filter(row=>row.status==='active');
+    const rows=conversations.filter(row=>row.status==='active'&&!(row.adminsOnly&&row.role==='member'));
     if(!rows.length)panel.append(el('p','','共有できる会話がありません。'));
     for(const row of rows){
       panel.append(button(row.title,async()=>{
@@ -209,7 +248,11 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     if(listScope)void reloadList();
     return true;
   }
-  function renderHeader(){const c=selected();$('.om-chat-title h2').textContent=c?.title||'会話を選択';$('.om-chat-title p').textContent=c?.channel?(c.channel===listScope?.roomId?'企業の全員':'部署の全員')+'・'+(c.memberCount||0)+'人':c?.kind==='group'?(c.memberCount||0)+'人のグループ':c?.kind==='self'?'自分だけのメッセージ':c?'個人メッセージ':'';$('[data-om=shared]').disabled=!c;searchToggle.disabled=!c;historyBar.hidden=!c||shell.dataset.historyOpen!=='true';const settings=$('[data-om=settings]');settings.hidden=!personal;settings.disabled=!c||state.status!=='ready';composer.hidden=!context()||archivedGroup();}
+  function renderHeader(){const c=selected();$('.om-chat-title h2').textContent=c?.title||'会話を選択';$('.om-chat-title p').textContent=c?.channel?(c.channel===listScope?.roomId?'企業の全員':'部署の全員')+'・'+(c.memberCount||0)+'人':c?.kind==='group'?(c.memberCount||0)+'人のグループ':c?.kind==='self'?'自分だけのメッセージ':c?'個人メッセージ':'';$('[data-om=shared]').disabled=!c;searchToggle.disabled=!c;historyBar.hidden=!c||shell.dataset.historyOpen!=='true';const settings=$('[data-om=settings]');settings.hidden=!personal;settings.disabled=!c||state.status!=='ready';composer.hidden=!context()||cannotPost();renderPostNote();}
+  function renderPostNote(){
+    const node=$('.om-post-note');node.hidden=!context()||!readOnlyGroup();
+    if(!node.hidden)node.textContent='お知らせ専用の会話です。書き込めるのは'+(selected().channel?'':'所有者と')+'管理者だけです。';
+  }
   // Cards and inline links use the same authorized record resolver. Inline
   // positions do not create another attachment card for the same reference.
   function refButton(ref,c,location,{inline=false,message=null}={}){
@@ -252,7 +295,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const c=context(),node=$('.om-compose-context');node.replaceChildren();
     if(!c){editor.setEnabled(false);editor.sync();return;}
     const draft=compose();
-    editor.setEnabled(Boolean(draft)&&!sendPending&&!archivedGroup());
+    editor.setEnabled(Boolean(draft)&&!sendPending&&!cannotPost());
     editor.sync(draft?{owner:draft,roomId:c.roomId,body:state.draft||'',refs:draft.refs}:undefined);
     // Formatting controls derive their disabled state from the editor's
     // selection, composition and undo/redo history, not just draft presence.
@@ -363,6 +406,31 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     }
     void load();
   }
+  // 会話の保存期間。消し始めるまでの30日は、一覧の上で全員に知らせる。
+  let keep=null;
+  const keepStart=()=>keep.at+30*86400000,keepText=(from='会話設定')=>keep.months/12+'年を過ぎたメッセージと添付は、'+(keepStart()>Date.now()?dateText(keepStart())+'から':'')+'自動で消えます。残したい会話は、'+from+'から書き出してください。';
+  async function loadKeep(){
+    const scope=listScope;let value=null;
+    try{value=scope&&typeof readKeep==='function'?await readKeep():null;}catch(_){value=null;}
+    if(disposed||!sameScope(scope,listScope))return;
+    keep=Number.isInteger(value?.months)&&Number.isSafeInteger(value.at)?value:null;
+    const node=$('.om-keep-notice');node.hidden=!keep||keepStart()<=Date.now();if(!node.hidden)node.textContent=keepText();
+  }
+  async function exportConversation(c,title,status,action){
+    const current=()=>dialog.open&&action.isConnected&&messageContextValid(c);
+    action.disabled=true;status.textContent='読み込んでいます…';
+    try{
+      const result=await readWholeConversation({...c,readHistory,current,onProgress:count=>{status.textContent='読み込んでいます…（'+count+'件）';}});
+      if(!current())return;
+      if(result.status!=='ok')throw Error('Unavailable');
+      if(await globalThis.WorkBoardAudit.around('export.file','会話',async()=>true,{refused:false})===false)throw Error('Unrecorded');
+      const rows=result.messages.map(m=>[dateTimeText(m.createdAt),resolvePerson(m.senderId)||'メンバー',m.deletedAt==null?inlineBodyPreview(m.body,m.refs):'（削除したメッセージ）',m.attachmentIds?.length||'']);
+      const url=URL.createObjectURL(new Blob([globalThis.WorkBoardTaskCsv.stringify([['日時','名前','本文','添付の数'],...rows])],{type:'text/csv;charset=utf-8'})),anchor=el('a');
+      anchor.href=url;anchor.download='Matomia_会話_'+title.replace(/[\\/:*?"<>|]/g,'_')+'.csv';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      if(current())status.textContent=rows.length+'件を書き出しました。'+(result.complete?'':'量が多いため、新しいほうから'+rows.length+'件までです。')+'添付ファイルは含まれません。';
+    }catch(_){if(current())status.textContent='書き出せませんでした。通信を確認して、もう一度お試しください。';}
+    finally{action.disabled=false;}
+  }
   const preferenceLabels=[['favorite','お気に入り','お気に入りの会話一覧に表示'],['muted','通知をミュート','新着通知の対象から除外する設定'],['pinned','会話を固定','「チャット」「部署」それぞれの先頭に表示'],['archived','アーカイブ','通常の一覧から移動']];
   function conversationSettings(){
     const c=context();if(!personal||!c||state.status!=='ready')return;
@@ -374,6 +442,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         if(result?.status!=='ok'||!result.preferences||preferenceLabels.some(([key])=>typeof result.preferences[key]!=='boolean'))throw Error('Unavailable');
         const prefs={...result.preferences};status.textContent='';content.replaceChildren();
         if(selected()?.kind==='group'&&readGroup&&commands.manageGroup)content.append(button(selected().channel?'参加者を見る':'グループ管理',groupSettings,'om-outline'));
+        if(readHistory){if(keep)content.append(el('p','om-coverage',keepText('ここ')));const save=button('この会話を書き出す',()=>void exportConversation(c,selected()?.title||'会話',status,save),'om-outline');content.append(save);}
         const controls=[];
         for(const [key,name,description] of preferenceLabels){
           const label=el('label','om-setting-row'),text=el('span','om-setting-copy'),input=el('input');input.type='checkbox';input.checked=prefs[key];input.setAttribute('aria-label',name);controls.push(input);text.append(el('strong','',name),el('small','',description));label.append(text,input);content.append(label);
@@ -405,7 +474,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
         for(const row of group.members)names.append(el('li','',(resolvePerson(row.id)||'メンバー')+'（'+roleLabels[row.role]+'）'));
         content.append(names);
         if(group.invitations.length)content.append(el('p','','招待中 '+group.invitations.length+'人'));
-        if(group.channel){content.append(el('p','','参加者は、'+(group.channel===c.roomId?'企業のメンバー':'部署のメンバー')+'と同じになります。変えるときは、「部署と権限」かアカウントの画面を使います。'));return;}
+        if(group.channel){content.append(el('p','','参加者は、'+(group.channel===c.roomId?'企業のメンバー':'部署のメンバー')+'と同じになります。変えるときは、「部署と権限」かアカウントの画面を使います。'));}
         let pending=false;
         async function save(change){
           if(!current()||pending)return;
@@ -426,6 +495,13 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
           for(const person of people){const option=el('option','',person.displayName);option.value=person.personId;select.append(option);}
           const row=el('div','om-group-operation');row.append(select,button(label,()=>{if(select.value)onSelect(select.value);},'om-outline'));content.append(row);
         }
+        if(group.role!=='member'&&!group.archived){
+          const label=el('label','om-setting-row'),text=el('span','om-setting-copy'),input=el('input');input.type='checkbox';input.checked=group.adminsOnly===true;input.setAttribute('aria-label','お知らせ専用');
+          text.append(el('strong','','お知らせ専用'),el('small','',(group.channel?'':'所有者と')+'管理者だけが書き込めます。ほかの人は、読む、確認する、リアクションができます。'));
+          label.append(text,input);content.append(label);
+          input.addEventListener('change',()=>void save({type:'setPosting',adminsOnly:input.checked}));
+        }else if(group.adminsOnly)content.append(el('p','','お知らせ専用です。書き込めるのは'+(group.channel?'':'所有者と')+'管理者だけです。'));
+        if(group.channel)return;
         if(group.role!=='member'){
           if(!group.archived){
             const title=el('input');title.type='text';title.maxLength=80;title.value=group.title;title.setAttribute('aria-label','グループ名');
@@ -497,19 +573,21 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const entry={article,node,message:m,context:c,watch:null};reactionRows.set(m.id,entry);reactionObserver?.observe(article);
   }
   function messageQuickActions(m,c,style,onEdit=()=>{}){
-    const choices=[button('返信',()=>{
+    const choices=[];
+    if(!cannotPost())choices.push(button('返信',()=>{
       const draft=compose();if(!draft||!currentMessage(m,c))return;
       onEdit();draft.replyTo=m.id;draft.editing=null;draft.attachmentIds=[];
       renderComposeContext();body.focus();
-    },style)];
+    },style));
     if(m.senderId===c.personId&&!archivedGroup()){
-      choices.push(button('編集',()=>{
+      if(!cannotPost())choices.push(button('編集',()=>{
         const draft=compose();if(!draft||!currentMessage(m,c))return;
         onEdit();draft.editing={messageId:m.id,expectedRevision:m.revision};
         draft.attachmentIds=[...(m.attachmentIds??[])];draft.files=[];draft.fileVersion++;
         draft.refs=[...(m.refs??[])];draft.replyTo=m.replyTo;draft.confirmationRequested=Boolean(m.confirmationRequested);
         store.setDraft(m.body);renderComposeContext();body.focus();
-      },style),button('削除',()=>{
+      },style));
+      choices.push(button('削除',()=>{
         if(!currentMessage(m,c))return;
         const panel=openDialog('メッセージを削除');
         panel.append(el('p','','削除すると本文と参照は表示されなくなります。'),
@@ -738,7 +816,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   let readFrame=0;
   function scheduleVisibleRead(){cancelAnimationFrame(readFrame);readFrame=requestAnimationFrame(()=>{const c=context();if(!c||state.status!=='ready'||state.hasNewer||document.visibilityState!=='visible'||timeline.clientHeight===0||query||historyDates.fields.some(field=>field.value))return;const rect=timeline.getBoundingClientRect(),nodes=[...timeline.querySelectorAll('[data-message-id]')];const visible=nodes.filter(n=>{const r=n.getBoundingClientRect();return r.bottom>rect.top&&r.top<rect.bottom;}).at(-1);const m=state.messages.find(x=>x.id===visible?.dataset.messageId);if(m)void store.markRead({conversationId:c.conversationId,cursor:{id:m.id,createdAt:m.createdAt},visible:true});});}
-  function renderState(next){const previous=state;state=next;renderUsage();if(previewUrl&&previous.messages!==next.messages)closeDialog();const identityChanged=syncListIdentity();if(previous.conversationId!==state.conversationId||previous.joinedAt!==state.joinedAt&&previous.joinedAt!==null)closeDialog();renderHeader();const ready=state.status==='ready'&&Boolean(context());composer.hidden=!ready||archivedGroup();sendButton.disabled=!ready||sendPending;if(!ready){editor.setEnabled(false);editor.sync();}if(!context()&&(state.status==='locked'||state.status==='forbidden')){closeDialog();dialogContent.replaceChildren();if(state.status==='locked'){conversations=[];listLoading=false;listGeneration++;renderList();}shared.hidden=true;shell.dataset.shared='false';}
+  function renderState(next){const previous=state;state=next;renderUsage();if(previewUrl&&previous.messages!==next.messages)closeDialog();const identityChanged=syncListIdentity();if(previous.conversationId!==state.conversationId||previous.joinedAt!==state.joinedAt&&previous.joinedAt!==null)closeDialog();renderHeader();const ready=state.status==='ready'&&Boolean(context());composer.hidden=!ready||cannotPost();renderPostNote();sendButton.disabled=!ready||sendPending;if(!ready){editor.setEnabled(false);editor.sync();}if(!context()&&(state.status==='locked'||state.status==='forbidden')){closeDialog();dialogContent.replaceChildren();if(state.status==='locked'){conversations=[];listLoading=false;listGeneration++;renderList();}shared.hidden=true;shell.dataset.shared='false';}
     if(state.conversationId!==lastId)renderList();
     if(ready)renderComposeContext();
     if(identityChanged&&listScope)void reloadList({preferCache:true});
@@ -773,7 +851,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   async function submit(retry=false){
     const c=context(),d=compose();
-    if(!c||!d||sendPending||archivedGroup()||editor.isComposing())return;
+    if(!c||!d||sendPending||cannotPost()||editor.isComposing())return;
     const editing=retry?null:d.editing,files=[...d.files];
     let input={body:state.draft||'',replyTo:d.replyTo,refs:d.refs,confirmationRequested:d.confirmationRequested,attachmentIds:editing?[...d.attachmentIds]:[]};
     const fingerprint=JSON.stringify([input,d.fileVersion]);

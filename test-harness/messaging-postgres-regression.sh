@@ -16,7 +16,7 @@ SQL
 for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1 workboard-push-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
-for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1; do
+for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2; do
   "${db[@]}" -f "security/supabase/${migration}.sql" >/dev/null
 done
 "${db[@]}" -c 'update public.workboard_messaging_budget_policy_v1 set requests_per_day=3,sends_per_minute=2,sends_per_day=2' >/dev/null
@@ -246,6 +246,7 @@ begin
       if has_table_privilege(role_name,'public.'||table_name,'SELECT') then raise exception 'Unexpected grant on %',table_name; end if;
     end loop;
     if has_function_privilege(role_name,'public.workboard_site_forget_rooms_v1(text[])','EXECUTE') or has_function_privilege(role_name,'public.workboard_site_size_v1()','EXECUTE')
+       or has_function_privilege(role_name,'public.workboard_site_forget_files_v1(uuid[])','EXECUTE')
     then raise exception 'Unexpected client grant'; end if;
   end loop;
 end $$;
@@ -263,6 +264,10 @@ begin
   if exists(select from public.workboard_attachments_v1 where room_id='site-1') or not exists(select from public.workboard_attachments_v1 where room_id='site-2')
      or exists(select from public.workboard_push_sent_v1 where room_id='site-1') or not exists(select from public.workboard_push_sent_v1 where room_id='site-2')
   then raise exception 'Only the ended company may be forgotten'; end if;
+  perform public.workboard_site_forget_files_v1(array['00000000-0000-4000-8000-0000000000ff'::uuid]);
+  if not exists(select from public.workboard_attachments_v1 where room_id='site-2') then raise exception 'Only the given files may be forgotten'; end if;
+  perform public.workboard_site_forget_files_v1(array(select attachment_id from public.workboard_attachments_v1 where room_id='site-2'));
+  if exists(select from public.workboard_attachments_v1 where room_id='site-2') then raise exception 'The given files must be forgotten'; end if;
 end $$;
 SQL
 echo 'SITE_POSTGRES_OK'

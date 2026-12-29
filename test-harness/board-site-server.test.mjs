@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBoardSiteAdapters,createBoardSiteRuntime} from '../security/board-site-runtime.mjs';
-import {createBoardSiteHandler} from '../security/board-site.mjs';
+import {createBoardSiteHandler,messageCutoff} from '../security/board-site.mjs';
 import {createFakeSiteStore} from './fake-site-store.mjs';
 
 const origin='https://board.example.test',DAY=86400000,HOUR=3600000,A='b-ended',D='d-dept',P='p-secret',OTHER='b-other';
@@ -23,7 +23,7 @@ function fixture(change={}){
   store.tables.workboard_attachments_v1.push({attachment_id:'f1',room_id:A},{attachment_id:'f2',room_id:P},{attachment_id:'f3',room_id:OTHER});['f1','f2','f3'].forEach(id=>store.stored.add(id));
   const ref=(path='')=>({key:path.split('/').pop(),get:async()=>({val:()=>structuredClone(at(path))??null}),push:()=>({key:'log'+(++pushed)}),remove:async()=>{if(state.stopAt===path)throw new Error('stopped');removed.push(path);put(path,null);},
     update:async changes=>{for(const [key,value] of Object.entries(changes))put(path?`${path}/${key}`:key,value);},
-    orderByChild:field=>({equalTo:value=>({get:async()=>({val:()=>Object.fromEntries(Object.entries(at(path)||{}).filter(([,item])=>item[field]===value))})})})});
+    orderByChild:field=>({endAt:value=>({limitToFirst:count=>({get:async()=>({val:()=>Object.fromEntries(Object.entries(at(path)||{}).filter(([,item])=>item[field]<=value).slice(0,count))})})}),equalTo:value=>({get:async()=>({val:()=>Object.fromEntries(Object.entries(at(path)||{}).filter(([,item])=>item[field]===value))})})})});
   const fetchImpl=async(url,options)=>{
     assert.equal(options.headers.Authorization,'Bearer server-token');
     if(url.startsWith('https://demo.firebaseio.com/roomsV2.json?shallow=true'))return state.shallow?Response.json(Object.fromEntries(Object.keys(data.roomsV2).map(key=>[key,true]))):new Response('',{status:500});
@@ -153,4 +153,23 @@ test('予約した異動を前の日の夜に入れ替え、期間が終わっ�
   assert.deepEqual([Object.keys(room.access.moves),f.data.userBoards.uidStaff],[['m2'],{[A]:true,[OTHER]:true,'d-new':true}]);
   assert.deepEqual(Object.values(room.audit).map(item=>[item.action,item.name,item.target,item.detail]),[['member.expire','監査','監査','総務課'],['member.move','社長','社員','総務課：なし'],['member.move','社長','社員','経理課：編集者']]);
   assert.equal(f.tables.workboard_site_usage_v1.length,1);
+});
+
+test('会話の保存期間は、決めてから30日たつまで何も消さない',()=>{
+  const now=Date.parse('2027-03-31T00:00:00Z'),keep=change=>({months:12,at:now-31*DAY,...change});
+  assert.equal(messageCutoff(keep(),now),Date.parse('2026-03-31T00:00:00Z'));
+  assert.equal(messageCutoff(keep({months:36}),now),Date.parse('2024-03-31T00:00:00Z'));
+  for(const value of [null,undefined,keep({at:now-29*DAY}),keep({months:1}),keep({months:0}),keep({at:0}),keep({at:undefined}),{months:12}])assert.equal(messageCutoff(value,now),0);
+});
+
+test('保存期間を過ぎたメッセージだけを、付いていた添付とリアクションごと消す',async()=>{
+  const f=fixture(),now=f.state.now,G='group_g_1',old=now-400*DAY,recent=now-300*DAY;
+  const tree=()=>({control:{[G]:{id:G}},messages:{[G]:{m1:{createdAt:old,attachmentIds:['f3']},m2:{createdAt:recent}}},reactions:{[G]:{m1:{x:'like'},m2:{x:'like'}}},confirmationReceipts:{[G]:{m1:{1:{x:1}}}}});
+  f.data.messagingV1[OTHER]=tree();f.data.messagingV1[A]=tree();
+  f.data.roomsV2[OTHER].access.messageKeep={months:12,at:now-10*DAY};
+  await f.tick();assert.deepEqual([Object.keys(f.data.messagingV1[OTHER].messages[G]),f.stored.size],[['m1','m2'],3],'30日のうちは消さない');
+  f.data.roomsV2[OTHER].access.messageKeep.at=now-31*DAY;f.state.now+=DAY;await f.tick();
+  const left=f.data.messagingV1[OTHER];
+  assert.deepEqual([Object.keys(left.messages[G]),Object.keys(left.reactions[G]),left.confirmationReceipts,[...f.stored],f.tables.workboard_attachments_v1.map(row=>row.attachment_id)],[['m2'],['m2'],undefined,['f1','f2'],['f1','f2']]);
+  assert.deepEqual(Object.keys(f.data.messagingV1[A].messages[G]),['m1','m2'],'期間を決めていない企業は変えない');
 });

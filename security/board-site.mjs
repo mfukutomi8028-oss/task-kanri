@@ -5,10 +5,20 @@ import '../company-core.js';
 import {board,createBoardGate,exact,fail,isBoardMember,key,loginOf,mayUseCompany,readBoardAction,record,token} from './board-access.mjs';
 const DAY=86400000,HOUR=3600000,JST=9*HOUR;
 export const KEEP_DAYS=30,COOL_HOURS=24,MEASURE_GAP=6*HOUR,SHOWN_DAYS=31;
+// 会話の保存期間。決めてから30日は消さず、残したい会話を書き出す時間にする。
+export const MESSAGE_KEEP_MONTHS=Object.freeze([12,36,60]);
+const MESSAGES_AT_ONCE=1000;
 export const dayOf=now=>new Date(now+JST).toISOString().slice(0,10);
 const isMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
 const isCompanyId=value=>board(value)&&!/^[dp]-/.test(value);
 const count=value=>record(value)?Object.values(value).filter(Boolean).length:Array.isArray(value)?value.filter(Boolean).length:0;
+
+/** この日時までのメッセージを消す。決めていないときと、決めてから30日のうちは 0。 */
+export function messageCutoff(keep,now){
+  if(!record(keep)||!MESSAGE_KEEP_MONTHS.includes(keep.months)||!(keep.at>0)||keep.at+KEEP_DAYS*DAY>now)return 0;
+  const at=new Date(now);at.setUTCMonth(at.getUTCMonth()-keep.months);
+  return at.getTime();
+}
 
 /** 消してよいかを、保存されている値だけで決める。画面から届いた日時は信用しない。 */
 export function removalBlock(company,name,now){
@@ -18,8 +28,8 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages}={}){
+  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
   async function guard(value,work,allowed=isSiteAdmin){
     if(!token(value))return fail('invalid');
@@ -74,6 +84,15 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         }
       }
       if(Object.keys(changes).length)await changePeople(company,changes,logs);
+    }catch(_){/* 次に動いたときにやり直す。 */}
+  }
+  // 保存期間を過ぎたメッセージを消す。1回に消す数を区切り、残りは次に動いたときに続ける。
+  async function clearMessages(now){
+    for(const company of Object.keys(await read('companies')||{}))if(isCompanyId(company))try{
+      const before=messageCutoff(await read(`roomsV2/${company}/access/messageKeep`),now);
+      if(!before)continue;
+      const rows=await listOldMessages(company,before,MESSAGES_AT_ONCE);
+      if(rows.length)await removeMessages(company,rows);
     }catch(_){/* 次に動いたときにやり直す。 */}
   }
   // 1日1回の測定。同じ日の値は上書きするので、月の最後の値が月末の人数として残る。
@@ -139,7 +158,7 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     },
     async tick(){
       const now=clock(),last=await lastMeasured();
-      if(!(last+MEASURE_GAP>now)){await movePeople(now);await allowSecondFactor();await takeRecords(now);}
+      if(!(last+MEASURE_GAP>now)){await movePeople(now);await clearMessages(now);await allowSecondFactor();await takeRecords(now);}
       return {status:'ok'};
     }
   });
