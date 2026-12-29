@@ -66,7 +66,7 @@ const shown = page => page.evaluate(async () => (await (await navigator.serviceW
 
 test('この端末で受け取るようにすると、相手のしたことと予定が届き、止めると届かない', async ({ page, browser }) => {
   const root = await openBoard(page, '管理'), dialog = await settings(root), box = dialog.locator('.notice-push');
-  await expect(box).toContainText('開いている間だけ届きます');
+  await expect(box.locator('.notice-push-state')).toContainText('開いている間だけ届きます');
   await box.getByRole('button', { name: 'この端末で受け取る' }).click();
   await expect(box).toContainText('閉じていても届きます');
   await shot(page, 'push-on');
@@ -92,7 +92,7 @@ test('この端末で受け取るようにすると、相手のしたことと�
   expect(synced()).toBe(2);
   await settings(root);
   await box.getByRole('button', { name: 'この端末では止める' }).click();
-  await expect(box).toContainText('開いている間だけ届きます');
+  await expect(box.locator('.notice-push-state')).toContainText('開いている間だけ届きます');
   expect(server.devices).toHaveLength(0);
   await other.context().close();
 });
@@ -114,6 +114,27 @@ test('届いたお知らせは件名を出さず、開いている画面が先�
   await dialog.locator('footer [data-notice="close"]').click();
   await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'workboard:open-notice', kind: 'task', id: 't1', key: 'inbox:a' } })));
   await expect(root.locator('.sheet')).toContainText('台数を確認する');
+});
+
+test('確認リマインダーと、始まる直前に登録した予定は、画面を閉じていてもサーバーが送る', async ({ page }) => {
+  const root = await openBoard(page, '管理'), dialog = await settings(root);
+  await dialog.getByRole('button', { name: 'この端末で受け取る' }).click();
+  await expect.poll(() => server.devices.length).toBe(1);
+  await page.evaluate(() => window.WorkBoardWorkflowV152.writeReminder('t1', { at: Date.now() + 5000, note: '合成のメモ' }));
+  const startAt = local(Date.now() + 5 * 60000);
+  await putDb(`${sharedPath(ROOM)}/schedules/s2`, { id: 's2', title: '合成の急な予定', startAt, endAt: local(Date.now() + 3600000), assignee: '管理', createdAt: 1, updatedAt: 1 });
+  await expect.poll(() => [...server.jobs.values()].filter(job => job.sendAt < Date.now() + 60000).length, { timeout: 15_000 }).toBe(2);
+  expect(JSON.stringify(server.calls.filter(call => call.action === 'reminders'))).not.toMatch(/合成|管理/);
+  await page.close();
+  await expect.poll(async () => { await server.tick(); return server.delivered.length; }, { timeout: 20_000 }).toBe(2);
+});
+
+test('確認リマインダーのお知らせは、件名を出さず、そのタスクを開くための番号を持つ', async ({ page }) => {
+  const root = await openBoard(page, '管理'), dialog = await settings(root);
+  await dialog.getByRole('button', { name: 'この端末で受け取る' }).click();
+  await expect(dialog.locator('.notice-push')).toContainText('閉じていても届きます');
+  await expect.poll(async () => { await deliver(page, { kind: 'reminder', board: ROOM, item: 't1', tag: 'task:t1:5' }); return shown(page); })
+    .toEqual([{ title: 'Matoria', body: '確認リマインダーの時刻です。', tag: 'task:t1:5', data: { board: ROOM, kind: 'task', id: 't1', key: 'task:t1:5' } }]);
 });
 
 test('通知から開いたときは、ログインの後でその予定が開き、アドレスには残らない', async ({ page }) => {

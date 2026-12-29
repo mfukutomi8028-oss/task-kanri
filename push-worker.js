@@ -5,6 +5,7 @@
 // 件名や名前は届かない。種類ごとに決めた言葉だけを出す。
 const TEXT = Object.freeze({
   schedule: 'まもなく予定の時刻です。',
+  reminder: '確認リマインダーの時刻です。',
   assign: '担当になりました。',
   mention: 'メンションか返信があります。',
   due: '期限の近いタスクがあります。',
@@ -22,7 +23,7 @@ async function show(message) {
   if (shown) return self.registration.showNotification(shown.title, { body: shown.body, tag, icon: shown.icon, data: shown.data, requireInteraction: true, silent: true });
   return self.registration.showNotification(APP, {
     body: TEXT[kind] || 'お知らせがあります。', tag, icon: 'assets/matoria-app-192.png', renotify: true, requireInteraction: true,
-    data: { board: String(message.board || ''), kind: kind === 'schedule' || kind === 'due' ? kind : kind === 'assign' || kind === 'mention' ? 'task' : '', id: String(message.item || ''), key: tag }
+    data: { board: String(message.board || ''), kind: kind === 'schedule' || kind === 'due' ? kind : ['reminder', 'assign', 'mention'].includes(kind) ? 'task' : '', id: String(message.item || ''), key: tag }
   });
 }
 self.addEventListener('push', event => {
