@@ -3,7 +3,7 @@ import { reopenAs } from './helpers/local-mode.mjs';
 
 // Isolated local room: real Origin UI and shared workflow, no remote Firebase writes.
 async function openTasks(page,width){
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   await page.locator('#modernOriginRoot').locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
 }
 async function launch(page,width,slug){
@@ -19,7 +19,7 @@ async function launch(page,width,slug){
   },room);
   await page.goto('/?room='+room,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');
   await expect(root).toBeVisible();
   await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
@@ -111,7 +111,7 @@ test('Origin restores legacy saved view without grouping using layout default',a
   expect(result.ok).toBe(true);
   await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   await root.locator('#mobileNav [data-route="tasks"]').click();
   await expect(root.locator('[data-action="task-layout"][data-value="board"]')).toHaveAttribute('aria-pressed','true');
   await expect(root.locator('#originTaskSort')).toHaveValue('updated');
@@ -137,7 +137,7 @@ for(const width of [320,390,1366]){
   await expect(state).toHaveAttribute('data-state','saved');
   await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true,undefined,{timeout:30000});
-  await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
   await expect(root.locator('[data-action="task-layout"][data-value="board"]')).toHaveAttribute('aria-pressed','true');
   await expect(root.locator('#originTaskSort')).toHaveValue('priority');

@@ -4,7 +4,7 @@ async function launch(page,width=390){
  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort());
  await page.addInitScript(()=>{Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null},set(){}});localStorage.setItem('systemTaskUser','福冨');localStorage.setItem('systemTaskRoomId','origin-advanced');});
  await page.goto('/?room=origin-advanced');await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  return page.locator('#modernOriginRoot');
 }
 async function newTask(root,title){await root.locator('#createBtn').click();await root.locator('#createMenu [data-kind="tasks"]').click();const f=root.locator('#editForm');await f.locator('[name="title"]').fill(title);return f;}
@@ -87,7 +87,7 @@ test('Origin board and gantt preserve actions and save the user display preferen
    return workflow.workflow.savedViews['origin-'+workflow.userKey()]?.taskLayout;
  })).toBe('timeline');
  await page.reload();await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  await tasks(root);
  await expect(root.locator('[data-action="task-layout"][data-value="timeline"]')).toHaveAttribute('aria-pressed','true');
  await expect(root.locator('.origin-task-layout-timeline [data-action="open"]')).toContainText('表示方法の対象');

@@ -71,9 +71,8 @@ export function sortTodos(records, owner) {
 }
 
 export function todoSegment(records, owner, segment, today) {
-  return sortTodos(records, owner).filter(todo => segment === 'completed-today'
-    ? todo.completed && todoLocalDate(todo.completedAt) === today
-    : !todo.completed);
+  return sortTodos(records, owner).filter(todo => segment === 'open' ? !todo.completed
+    : todo.completed && (todoLocalDate(todo.completedAt) === today) === (segment === 'completed-today'));
 }
 
 function todoLocalDate(timestamp) {

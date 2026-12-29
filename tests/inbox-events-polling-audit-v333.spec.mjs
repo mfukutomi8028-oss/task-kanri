@@ -38,7 +38,6 @@ async function boot(page, suffix) {
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.addInitScript(({ room, target }) => {
     localStorage.clear();
-    localStorage.setItem('workBoardFallbackDisplay', 'classic'); // この試験は予備の画面から始める
     localStorage.setItem('systemTaskUser', '福冨');
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['福冨', '土屋']));
@@ -86,8 +85,7 @@ async function boot(page, suffix) {
   await page.waitForFunction(() => window.WorkBoardWorkflowV152?.dependencyState?.() === 'local-only', undefined, { timeout: 10_000 });
   await page.waitForFunction(() => window.__v333InboxIntervals?.length === 1, undefined, { timeout: 8_000 });
 
-  await page.locator('.nav-item[data-layout="tasks"]').click();
-  await expect(page.locator('.task-card[data-task-id="target"]')).toBeVisible();
+  await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');
   return { room };
 }
 
@@ -117,10 +115,11 @@ test('Ver.333 audit: local-only canonical task update is detected only when the 
   await invokeOwnedPoll(page);
   expect(await pendingWrites(page)).toEqual([]);
 
-  const card = page.locator('.task-card[data-task-id="target"]');
-  await card.evaluate(node => node.click());
-  await expect(page.locator('#detailBody')).toContainText('Ver.333 通知監査タスク');
-  await page.locator('#detailBody [data-quick-task-status]').selectOption('対応中');
+  const changed = await page.evaluate(async () => {
+    const bridge = window.WorkBoardPaletteBridge, { roomId, currentUser } = bridge.readSnapshot();
+    return bridge.dispatch({ type: 'task.status', id: 'target', status: '対応中', ownerRoom: roomId, ownerUser: currentUser });
+  });
+  expect(changed.ok).toBe(true);
 
   await expect.poll(async () => page.evaluate(({ room }) => {
     const tasks = JSON.parse(localStorage.getItem(`system-task-tasks:${room}`) || '[]');

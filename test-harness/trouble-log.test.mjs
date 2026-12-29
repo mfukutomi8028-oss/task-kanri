@@ -11,7 +11,7 @@ function load() {
   vm.runInNewContext(source, { window, Error, Date, String, JSON, Array, Object });
   return { log: window.WorkBoardTroubleLog, console: window.console, listeners, storage, printed };
 }
-const failure = (message, more = {}) => Object.assign(new TypeError(message), { stack: `TypeError: ${message}\n    at save (https://example.com/app.js?v=807:120:15)` }, more);
+const failure = (message, more = {}) => Object.assign(new TypeError(message), { stack: `TypeError: ${message}\n    at save (https://example.com/app.js?v=811:120:15)` }, more);
 
 test('文章に入った件名・氏名・メールアドレスを残さない', () => {
   const { log, storage } = load();
@@ -32,7 +32,7 @@ test('続けて起きた同じ不具合は回数にし、全体は50件までに
 });
 test('起きたままのエラーと、案内して続けた失敗の両方を残し、元の表示も変えない', () => {
   const { log, listeners, console: page, printed } = load();
-  listeners.error({ error: null, message: 'Script error.', filename: 'https://example.com/task-lazy.js?v=807', lineno: 7 });
+  listeners.error({ error: null, message: 'Script error.', filename: 'https://example.com/task-lazy.js?v=811', lineno: 7 });
   listeners.unhandledrejection({ reason: failure('b') });
   page.warn('保存できませんでした', new RangeError('c'));
   page.warn('ふつうの注意');

@@ -15,7 +15,6 @@ for (const [width, theme] of [[1366, 'light'], [1366, 'dark'], [390, 'light']]) 
       Object.defineProperty(window, 'firebaseConfig', { configurable: true, get() { return null; }, set() {} });
       localStorage.setItem('systemTaskUser', '福冨');
       localStorage.setItem('systemTaskRoomId', room);
-      localStorage.removeItem('workBoardFallbackDisplay');
     }, ROOM);
     await page.goto(`/?room=${ROOM}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true

@@ -9,7 +9,6 @@ async function open(page, width = 1366) {
     Object.defineProperty(window, 'firebaseConfig', { configurable: true, get: () => null, set() {} });
     localStorage.setItem('systemTaskRoomId', room); localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['田中', '佐藤']));
-    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   page.on('dialog', dialog => dialog.accept());
   await page.goto(`/?room=${ROOM}`);

@@ -122,7 +122,7 @@ jobs:
   browser:
     needs: scope
     if: ${{ needs.scope.outputs.browser == 'true' }}
-    # Playwright 1.55 requires a supported OS; keep fonts and snapshots stable.
+    # Playwright 1.55 requires a supported OS; keep fonts stable.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:

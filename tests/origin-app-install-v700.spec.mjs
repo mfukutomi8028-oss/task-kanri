@@ -9,7 +9,6 @@ async function open(page, { width = 1366, days = 0, last = '2027-01-14' } = {}) 
     localStorage.setItem('systemTaskRoomId', 'test-app');
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem('system-task-users:test-app', JSON.stringify(['田中']));
-    localStorage.removeItem('workBoardFallbackDisplay');
     if (days && !localStorage.getItem('work-board-app-hint')) localStorage.setItem('work-board-app-hint', JSON.stringify({ days, last }));
   }, { days, last });
   await ready(page, () => page.goto('/?room=test-app'));

@@ -80,7 +80,7 @@ async function origin(page,width=1366) {
  });
  await page.goto('/?room=sticky-ui-test');
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await root.locator((width<=770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
  if(width<=770){await root.locator('[data-memo-header-mode="personal"]').click();}
@@ -141,7 +141,7 @@ test('Origin sticky is usable with no login and local-only fallback',async({page
  });
  await page.goto('/?room=sticky-no-login');
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
  await root.locator('[data-route="notes"]').first().click();
   await root.locator('#desktopNav .origin-memo-nav').hover();
@@ -153,7 +153,7 @@ test('Origin sticky is usable with no login and local-only fallback',async({page
    .toBe('ログイン不要の個人付箋');
  await page.reload();
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await page.locator('[data-wb-display-choice="modern"]').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const reloaded=page.locator('#modernOriginRoot');
  await reloaded.locator('[data-route="notes"]').first().click();
  await reloaded.locator('#desktopNav .origin-memo-nav').hover();

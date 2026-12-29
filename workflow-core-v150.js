@@ -32,7 +32,7 @@
   function reminderFor(taskId,user=currentUser()){return workflow.reminders?.[userKey(user)]?.[String(taskId)]||null}
   function remindersFor(user=currentUser()){return{...(workflow.reminders?.[userKey(user)]||{})}}
   function emit(){persist();window.dispatchEvent(new CustomEvent('workflow-v148-update'));window.dispatchEvent(new CustomEvent('workflow-v149-update'));window.dispatchEvent(new CustomEvent('workflow-v150-update'))}
-  function notify(message,error=false){let n=document.getElementById('workflowToastV148');if(!n){n=document.createElement('div');n.id='workflowToastV148';n.className='workflow-toast-v148';document.body.appendChild(n)}n.textContent=message;n.classList.toggle('is-error',!!error);n.hidden=false;clearTimeout(n._t);n._t=setTimeout(()=>n.hidden=true,3800)}
+  function notify(message,error=false){window.WorkBoardPaletteBridge?.notify(message,error)}
   function dependencyState(){return remoteState}
   function dependencyStateReady(){return remoteState==='ready'||remoteState==='local-only'}
   const personalRoot=()=>`roomsV2/${ROOM_ID}/personal/${window.WorkBoardSession.current().uid}`;

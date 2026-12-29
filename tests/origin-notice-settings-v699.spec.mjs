@@ -13,7 +13,6 @@ async function open(page, { width = 1366, height = 900, time = '2027-01-15T10:00
     localStorage.setItem('systemTaskRoomId', room);
     localStorage.setItem('systemTaskUser', '田中');
     localStorage.setItem(`system-task-users:${room}`, JSON.stringify(['田中', '佐藤']));
-    localStorage.removeItem('workBoardFallbackDisplay');
   }, ROOM);
   await page.goto(`/?room=${ROOM}`);
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');

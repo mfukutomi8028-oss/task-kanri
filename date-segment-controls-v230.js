@@ -1,7 +1,5 @@
 // Ver.230: segmented keyboard controller for native date and datetime-local inputs.
-// Classic dialogs are patched automatically; Origin attaches it inside its Shadow DOM
-// through window.WorkBoardDateSegments so every display shares one input method.
-// Existing v127 DOM/data hooks are intentionally retained for compatibility with proven UI/tests.
+// Origin attaches it inside its Shadow DOM through window.WorkBoardDateSegments.
 (function installDateSegmentControlsV230() {
   const SELECTOR = 'input[type="date"], input[type="datetime-local"]';
   const DATE_MIN = "1900-01-01";
@@ -295,7 +293,7 @@
     syncFromSource(true);
   }
 
-  function patchAll(root = document) {
+  function patchAll(root) {
     root.querySelectorAll(SELECTOR).forEach(buildControl);
   }
 
@@ -320,41 +318,4 @@
       return wrapper ? { wrapper, field: wrapper.querySelector(".date-segment-input-v127") } : null;
     }
   });
-
-  function syncAll() {
-    document.querySelectorAll(".date-segment-control-v127").forEach(wrapper => {
-      wrapper.__syncDateSegmentsV127?.();
-    });
-  }
-
-  function observeDialogs() {
-    document.querySelectorAll("dialog").forEach(dialog => {
-      if (dialog.__dateSegmentObserverV127) return;
-      dialog.__dateSegmentObserverV127 = true;
-      new MutationObserver(() => {
-        if (!dialog.open) return;
-        requestAnimationFrame(() => {
-          patchAll();
-          syncAll();
-        });
-      }).observe(dialog, {
-        attributes: true,
-        attributeFilter: ["open"]
-      });
-    });
-  }
-
-  function start() {
-    patchAll();
-    observeDialogs();
-    setTimeout(syncAll, 0);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-  } else {
-    start();
-  }
-
-  window.addEventListener("pageshow", () => setTimeout(syncAll, 0));
 })();
