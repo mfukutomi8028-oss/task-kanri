@@ -33,11 +33,11 @@ function fixture(change={}){
   };
   const users={site:'uidSite',boss:'uidBoss',staff:'uidStaff'};
   const service=createBoardSiteAdapters({auth:{deleteUsers:async ids=>{deleted.push(...ids);return {failureCount:0};},updateUser:async(uid,change)=>{assert.deepEqual(change,{multiFactor:{enrolledFactors:null}});cleared.push(uid);},
-      getUserByEmail:async email=>{if(email!=='boss@example.com')throw Object.assign(new Error('none'),{code:'auth/user-not-found'});return {uid:'uidBoss'};},projectConfigManager:()=>({getProjectConfig:async()=>state.project||{},updateProjectConfig:async change=>{state.project=change;state.updates=(state.updates||0)+1;}})},verifyToken:async value=>{if(!users[value])throw Error('bad');return {uid:users[value],firebase:{sign_in_provider:'password'}};},
+      getUserByEmail:async email=>{if(email!=='boss@example.com')throw Object.assign(new Error('none'),{code:'auth/user-not-found'});return {uid:'uidBoss'};},projectConfigManager:()=>({getProjectConfig:async()=>{if(state.refuseProject)throw Object.assign(new Error('秘密の番号'),{code:'auth/insufficient-permission'});return state.project||{};},updateProjectConfig:async change=>{state.project=change;state.updates=(state.updates||0)+1;}})},verifyToken:async value=>{if(!users[value])throw Error('bad');return {uid:users[value],firebase:{sign_in_provider:'password'}};},
     database:{ref},supabase:store.supabase,projectId:'demo',databaseURL:'https://demo.firebaseio.com',getAccessToken:async()=>({access_token:'server-token'}),fetchImpl,clock:()=>state.now});
   const handle=createBoardSiteHandler({allowedOrigins:[origin],service});
   const call=async(token,action,payload={})=>{const response=await handle(new Request('https://site.example.test/',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,payload})}));return {http:response.status,...await response.json()};};
-  const tick=()=>handle(new Request('https://site.example.test/',{method:'POST',body:'{"action":"tick"}'}));
+  const tick=()=>handle(new Request('https://site.example.test/',{method:'POST',body:'{"action": "tick"}'}));
   return {...store,store,state,data,call,tick,handle,removed,deleted,cleared};
 }
 const ended={company:A,name:'合成株式会社'};
@@ -62,6 +62,13 @@ test('計測を読む許可が無いときは、0ではなく空にする',async
   const f=fixture();f.state.metrics=false;await f.tick();
   const [row]=f.tables.workboard_site_usage_v1;
   assert.deepEqual([row.firebase_bytes,row.firebase_sent,row.firebase_connections,row.file_bytes],[null,null,null,3000000]);
+});
+
+test('1つの作業が止まっても、残りは進み、種類だけが記録に残る',async t=>{
+  const f=fixture(),logged=t.mock.method(console,'error',()=>{});
+  f.state.refuseProject=true;await f.tick();
+  assert.equal(f.tables.workboard_site_usage_v1.length,1);
+  assert.deepEqual(logged.mock.calls.map(call=>call.arguments),[['board-site allowSecondFactor: auth/insufficient-permission']]);
 });
 
 test('全体の管理者だけが使える',async()=>{

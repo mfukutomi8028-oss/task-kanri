@@ -33,7 +33,7 @@ async function fixture(now='2026-12-28T10:00:00+09:00'){
   const call=async(token,action,payload={})=>{const response=await handle(new Request('https://push.example.test/',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,payload:{board:'alpha',...payload}})}));return {http:response.status,...await response.json()};};
   const join=(token,device,change={})=>call(token,'subscribe',{endpoint:device.endpoint,p256dh:device.p256dh,auth:device.auth,tzOffset:JST,...change});
   const inbox=(uid,id,value)=>{data.roomsV2.alpha.personal[uid]??={inbox:{}};data.roomsV2.alpha.personal[uid].inbox[id]={taskId:'t1',type:'assign',title:'秘密の件名',body:'秘密の本文',actor:'合成管理',from:'uidAdmin',createdAt:state.now,readAt:0,...value};};
-  const tick=()=>handle(new Request('https://push.example.test/',{method:'POST',body:'{"action":"tick"}'}));
+  const tick=()=>handle(new Request('https://push.example.test/',{method:'POST',body:'{"action": "tick"}'}));
   return {...store,data,pushes,phones,handle,call,join,inbox,tick,service,clock:state};
 }
 
@@ -132,5 +132,5 @@ test('知らせる相手の決まりは画面と同じで、祝日と時刻は�
 
 test('設定がそろわないときと停止の印があるときは、何もせず閉じる',async()=>{
   const none=()=>{throw Error('must not start');},adapters={cert:none,initializeApp:none,getAuth:none,getDatabase:none,deleteApp:none,createSupabase:none};
-  for(const env of [{},{WORKBOARD_MESSAGING_ENABLED:'true'}]){const response=await createBoardPushRuntime({...adapters,getEnv:name=>env[name]})(new Request('https://push.example.test/',{method:'POST',body:'{"action":"tick"}'}));assert.equal(response.status,503);}
+  for(const env of [{},{WORKBOARD_MESSAGING_ENABLED:'true'}]){const response=await createBoardPushRuntime({...adapters,getEnv:name=>env[name]})(new Request('https://push.example.test/',{method:'POST',body:'{"action": "tick"}'}));assert.equal(response.status,503);}
 });
