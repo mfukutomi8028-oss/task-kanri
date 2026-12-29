@@ -38,7 +38,7 @@ const canEdit = `${signedIn} && (${role} === 'editor' || ${role} === 'admin') &&
 const isContributor = `${signedIn} && ${role} === 'contributor' && ${isWritable}`, canPost = `${signedIn} && (${role} === 'editor' || ${role} === 'admin' || ${role} === 'contributor') && ${isWritable}`;
 const isAdmin = `${signedIn} && ${role} === 'admin' && ${isOpen}`;
 const isOwner = `${isSelf} && ${member('$uid')}.exists() && ${isOpen}`;
-// Matomia全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
+// Matoria全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
 const isSiteAdmin = `${signedIn} && root.child('siteAdmins/' + auth.uid).val() === true`;
 const name = 'newData.isString() && newData.val().length >= 1 && newData.val().length <= 12';
 const noOther = { $other: { '.validate': false } };
@@ -125,6 +125,7 @@ const fixed = '(!data.exists() || newData.val() === data.val())';
 const inCompany = `newData.parent().parent().parent().parent().child(${companyFrom("newData.parent().parent().child('origin')")} + '/access/members/' + $uid)`;
 const keepsAdmin = `(!${isSub} || ${inCompany}.child('role').val() !== 'admin' || newData.child('role').val() === 'admin')`;
 const keepsSeat = "(!newData.exists() || !data.hasChild('seat') || newData.hasChild('seat'))";
+// 運営者が作った招待の名前として保存する値。画面には出ない。保存済みの招待と本番のRulesが一致しなくなるので、製品名に合わせて変えない。
 const OPERATOR = 'Matomia';
 const dateText = { '.validate': 'newData.isString() && newData.val().matches(/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/)' };
 const limitOf = (kind, slot, min) => ({ '.validate': `newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= ${min} && newData.val() <= ${LIMITS[kind]} && !newData.parent().parent().parent().parent().child('roomsV2/' + $board + '/access/${slot}/s' + (newData.val() + 1)).exists()` });

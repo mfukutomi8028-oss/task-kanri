@@ -1,12 +1,12 @@
 # Origin — Design system and quality contract
 
-Scope: Origin only (product name: Matomia). Baseline Ver.667; first improvement wave Ver.669 (initial candidate Ver.668), 2026-11-24. Origin is the only everyday display since Ver.687; Classic remains solely as the fallback when Origin cannot load.
+Scope: Origin only (product name: Matoria). Baseline Ver.667; first improvement wave Ver.669 (initial candidate Ver.668), 2026-11-24. Origin is the only everyday display since Ver.687; Classic remains solely as the fallback when Origin cannot load.
 
-## 製品名とアイコン（Matomia）
+## 製品名とアイコン（Matoria）
 
-- 利用者に見える製品名は「Matomia」（読みはマトミア）だけ。「業務管理ボード」「Origin」は画面・通知・印刷物・書き出しファイルに出さない。「Origin」は通常の画面を指す内部の呼び名。
+- 利用者に見える製品名は「Matoria」（読みはマトリア）だけ。「業務管理ボード」「Matomia」「Origin」は画面・通知・印刷物・書き出しファイルに出さない。「Origin」は通常の画面を指す内部の呼び名。
 - 「ボード」は、ルームごとの作業場所とカード表示を指す言葉として今までどおり使う。
-- アイコンの正本は `assets/matomia-icon.svg`。小文字の m の3本の脚がボードの3つの列、黄色い点が片づいた仕事。地の色は #2a3bb7、点は #ffc53d。表示の色（テーマ）を変えてもアイコンの色は変えない。
+- アイコンの正本は `assets/matoria-icon.svg`。小文字の m の3本の脚がボードの3つの列、黄色い点が片づいた仕事。地の色は #2a3bb7、点は #ffc53d。表示の色（テーマ）を変えてもアイコンの色は変えない。
 
 ## Product direction
 
@@ -108,7 +108,7 @@ PR #1005 was merged first as Ver.668. The Hallmark candidate is therefore Ver.66
 | 全社 | 企業の全員が使う場所 | 共通、一般 |
 | 部署 | 選んだ人だけが使う場所 | チーム、別の部署のボード |
 | 限定プロジェクト | 部署や全社の中で、さらに見る人を絞ったプロジェクト | 非公開、秘密 |
-| 管理者ボード | Matomia全体の管理者だけが使う、全企業の管理画面 | サイト管理 |
+| 管理者ボード | Matoria全体の管理者だけが使う、全企業の管理画面 | サイト管理 |
 | 企業の管理者／部署の管理者 | 企業の人と部署を管理する人／その部署の人を決める人 | ルームの管理者 |
 | 2段階認証 | パスワードの後に、認証アプリの6桁のコードも確かめるログイン | 多要素認証、MFA |
 | 端末を外す | ログインしている端末を、もう一度ログインするまで使えなくする | 強制ログアウト、セッションの切断 |

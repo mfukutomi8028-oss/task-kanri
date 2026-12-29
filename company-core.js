@@ -3,6 +3,7 @@
 (function installCompanyCore(root) {
   'use strict';
   if (root.WorkBoardCompanyCore) return;
+  // OPERATOR は保存する値で、画面には出ない。security/account-rules.mjs と同じにしておく（製品名が変わっても変えない）。
   const OPERATOR = 'Matomia', DAY = 86400000, WARN_DAYS = 30, QUIET_DAYS = 30, KEEP_DAYS = 30, COOL_HOURS = 24, LIMITS = Object.freeze({ seats: 100, departments: 60 });
   const clean = value => value && typeof value === 'object' ? value : {};
   const random = length => Array.from(root.crypto.getRandomValues(new Uint8Array(length)), value => (value % 36).toString(36)).join('');

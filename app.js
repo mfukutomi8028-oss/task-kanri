@@ -281,7 +281,7 @@ const elements = {
 };
 
 function init() {
-  document.title = "Matomia";
+  document.title = "Matoria";
   installDialogFallback();
   setupEvents();
   state.favoriteTaskIds = loadFavoriteTaskIds();
@@ -4267,7 +4267,7 @@ function flashReminderTitle(message) {
   document.title = `🔔 ${message}`;
   reminderTitleRestoreTimer = setTimeout(() => {
     reminderTitleRestoreTimer = 0;
-    document.title = reminderTitleBeforeFlash || "Matomia";
+    document.title = reminderTitleBeforeFlash || "Matoria";
   }, 15000);
 }
 
