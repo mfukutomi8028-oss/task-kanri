@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineRelease": "806",
+  "baselineRelease": "807",
   "purpose": "Inventory every dynamically loaded CSS/JS patch so cleanup work cannot silently drop or duplicate a live patch.",
   "groups": [
     {
@@ -331,6 +331,7 @@
         "board-push.js",
         "origin-app-install.js",
         "origin-app-entry.js",
+        "origin-trouble.js",
         "notice-settings.js",
         "notice-list-core.js",
         "notice-later.js",
