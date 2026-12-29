@@ -4,6 +4,7 @@
   if (root.WorkBoardPrintSheet) return;
   // title と style と body は、呼び出し側で値を無害化してから渡す。
   function print({ label, title, style, body }) {
+    if (root.WorkBoardPolicy?.refuseExport()) return;
     const frame = document.createElement('iframe');
     frame.title = label;
     frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';

@@ -103,6 +103,11 @@ test('外した端末と、企業が求める2段階認証を使っていない�
   assert.equal(await readBinding({roomId,uid:'uidB',login:{at:1766990001,strong:false}}),null);
   assert.equal((await readBinding({roomId,uid:'uidB',login:{at:1766990001,strong:true}})).personId,B);
   f.db.write(`roomsV2/${roomId}/access/secondFactor`,null);
+  f.db.write(`roomsV2/${roomId}/access/loginDays`,7);
+  const ago=days=>({at:Math.floor(Date.now()/1000)-days*86400});
+  assert.equal(await readBinding({roomId,uid:'uidB',login:ago(8)}),null,'企業が決めた日数を過ぎたログイン');
+  assert.equal((await readBinding({roomId,uid:'uidB',login:ago(6)})).personId,B);
+  f.db.write(`roomsV2/${roomId}/access/loginDays`,null);
   f.db.write(out(undefined),{out:2});
   assert.equal(await f.sync.authorize({token:'uidB',roomId}),null);
 });

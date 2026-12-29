@@ -123,15 +123,20 @@
     try { await write({ [`companies/${session.companyId}/closing/copiedAt`]: session.sdk.database.serverTimestamp() }); await load(); return { ok: true }; } catch (error) { return failure(error); }
   }
 
+  // 企業のすべての場所と名前。全社が先頭。
+  async function everywhere() {
+    const names = new Map(departments.map(item => [item.id, item.name]));
+    const all = [{ id: session.companyId, kind: 'company', members: clean(await read(access(session.companyId, 'members'))) }, ...await places()];
+    return Promise.all(all.map(async place => ({ ...place, name: String((place.kind === 'company' ? '全社' : names.get(place.id) || await tried(read(`${base(place.id)}/shared/meta/roomName`))) || (place.kind === 'project' ? '限定プロジェクト' : '部署')) })));
+  }
   // ---- 引き継ぎ ----
   // 企業のすべての場所から、その人が担当している、まだ終わっていない仕事を集める。
   async function openWork(person) {
-    const { ref, get, query, orderByChild, equalTo } = session.sdk.database, names = new Map(departments.map(item => [item.id, item.name]));
+    const { ref, get, query, orderByChild, equalTo } = session.sdk.database;
     const own = async (id, child) => (await get(query(ref(session.db, `${base(id)}/shared/${child}`), orderByChild('assignee'), equalTo(person)))).val();
-    const all = [{ id: session.companyId, kind: 'company', members: clean(await read(access(session.companyId, 'members'))) }, ...await places()];
-    const found = await Promise.all(all.map(async place => {
-      const [tasks, schedules, name] = await Promise.all([own(place.id, 'tasks'), own(place.id, 'schedules'), place.kind === 'company' ? '全社' : names.get(place.id) || read(`${base(place.id)}/shared/meta/roomName`)]);
-      return { ...place, name: String(name || (place.kind === 'project' ? '限定プロジェクト' : '部署')), ...work.openWork(tasks, schedules, person) };
+    const found = await Promise.all((await everywhere()).map(async place => {
+      const [tasks, schedules] = await Promise.all([own(place.id, 'tasks'), own(place.id, 'schedules')]);
+      return { ...place, ...work.openWork(tasks, schedules, person) };
     }));
     return found.filter(place => place.tasks.length || place.schedules.length);
   }
@@ -313,7 +318,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, openWork, handOver, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive,
+    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, everywhere, openWork, handOver, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

@@ -38,7 +38,7 @@
         : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
           el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
-          inviteSection(), requireSection(), keepSection(), message) : null,
+          inviteSection(), requireSection(), root.WorkBoardPolicy.section((changes, done, audit) => saveWith(async () => changes, done, audit)), keepSection(), root.WorkBoardPersonData.section(() => members), message) : null,
     secondSection(), root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
       el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
@@ -73,14 +73,15 @@
   }
   // 全員に2段階認証を求める。求めた後に、自分が入れなくならないよう、先に自分が使っていることを確かめる。
   function requireSection() {
+    const days = root.WorkBoardPolicy.loginDays((changes, done, audit) => saveWith(async () => changes, done, audit));
     const check = el('input', { type: 'checkbox', id: 'accountRequireSecond', disabled: true }), note = el('p', { class: 'account-note' });
-    const box = el('details', { class: 'account-roles' }, el('summary', {}, 'ログインのきまり'), el('label', { class: 'account-require', for: 'accountRequireSecond' }, check, '全員に2段階認証を求める'), note);
+    const box = el('details', { class: 'account-roles' }, el('summary', {}, 'ログインのきまり'), el('label', { class: 'account-require', for: 'accountRequireSecond' }, check, '全員に2段階認証を求める'), note, ...days.nodes);
     async function load() {
       const [needed, used] = await Promise.all([get(ref(session.db, path('secondFactor'))), session.second.used()]);
       check.checked = needed.val() === true; check.disabled = !check.checked && !used;
       note.textContent = check.disabled ? '先に、下の「2段階認証」で自分の設定を済ませ、ログインし直してください。' : 'まだ設定していない人は、次に開いたときに設定するまで使えません。';
     }
-    box.addEventListener('toggle', () => { if (box.open) void load().catch(error => { console.warn('ログインのきまりを読めませんでした', error); note.textContent = '読み込めませんでした。通信を確認して、もう一度開いてください。'; }); });
+    box.addEventListener('toggle', () => { if (box.open) void days.load(); if (box.open) void load().catch(error => { console.warn('ログインのきまりを読めませんでした', error); note.textContent = '読み込めませんでした。通信を確認して、もう一度開いてください。'; }); });
     check.addEventListener('change', async () => {
       const wanted = check.checked;
       if (wanted && !root.confirm('全員に2段階認証を求めますか？\nいま開いている人も、設定するまで使えなくなります。先に知らせておくことをおすすめします。')) { check.checked = false; return; }

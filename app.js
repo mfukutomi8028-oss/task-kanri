@@ -10190,6 +10190,11 @@ window.WorkBoardPaletteBridge = Object.freeze({
       case 'task.reopen':
         result = await changeStatus(id, getDefaultOpenStatus(state.tasks.find(task => task.id === id)?.projectId));
         break;
+      // 保存期間を過ぎたタスク。確認は一覧でまとめて済ませているので、繰り返しの扱いを1件ずつ聞かない。
+      case 'task.expire':
+        if (String(command.ownerRoom || '') !== ROOM_ID || String(command.ownerUser || '') !== getCurrentUser()) return { ok: false, error: 'owner-mismatch' };
+        result = await deleteTask(id, { silent: true });
+        break;
       case 'task.delete': {
         // Canonical recurring-series and relation-aware delete remains the owner.
         const existing = state.tasks.find(task => task.id === id);

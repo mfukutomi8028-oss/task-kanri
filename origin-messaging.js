@@ -418,6 +418,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
   }
   async function exportConversation(c,title,status,action){
     const current=()=>dialog.open&&action.isConnected&&messageContextValid(c);
+    if(globalThis.WorkBoardPolicy?.refuseExport())return;
     action.disabled=true;status.textContent='読み込んでいます…';
     try{
       const result=await readWholeConversation({...c,readHistory,current,onProgress:count=>{status.textContent='読み込んでいます…（'+count+'件）';}});
@@ -855,6 +856,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const editing=retry?null:d.editing,files=[...d.files];
     let input={body:state.draft||'',replyTo:d.replyTo,refs:d.refs,confirmationRequested:d.confirmationRequested,attachmentIds:editing?[...d.attachmentIds]:[]};
     const fingerprint=JSON.stringify([input,d.fileVersion]);
+    if(!retry&&globalThis.WorkBoardPolicy?.mayWrite(input.body)===false)return;
     let attempt=d.attempt;
     if(retry&&!attempt?.payload)return;
     if(!retry&&attempt?.payload&&attempt.fingerprint!==fingerprint){

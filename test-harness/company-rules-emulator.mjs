@@ -217,6 +217,8 @@ try {
   await allow('企業の管理者による一覧', () => boss.get(clerkPath));
   await deny('ほかの人による一覧', () => rookie.get(clerkPath));
   await deny('全体の管理者による一覧', () => site.get(clerkPath));
+  await allow('企業の管理者による、全員の一覧', () => boss.get(`${A}/logins`));
+  await deny('ほかの人による、全員の一覧', () => clerk.get(`${A}/logins`));
   await deny('90日たっていない記録の削除', () => clerk.set(`${clerkPath}/${secondLogin}`, null));
   await allow('外す前の読取', () => again.get(`${R}/shared`));
   await deny('ほかの人が端末を外す', () => rookie.set(`${clerkPath}/${secondLogin}/out`, stamp));
@@ -254,6 +256,34 @@ try {
   await allow('使っている人の読取', () => strongClerk.get(`${R}/shared`));
   await allow('求めるのをやめる', () => strongBoss.set(needed, null));
   await allow('やめた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
+
+  // もう一度ログインするまでの日数、書き出せる人、番号の確認、タスクを残す年数
+  const crew = (await boss.get(`${A}/members`)).val(); let marks = 0; const mark = () => `log-${++marks}`, days = `${A}/loginDays`, exportFrom = `${A}/exportFrom`, exported = user => ({ at: stamp, uid: user.uid, name: crew[user.uid].name, action: 'export.file', target: 'タスク' });
+  await deny('一般の人がログインの日数を決める', () => clerk.set(days, 7));
+  await deny('決まりにない日数', () => boss.set(days, 2));
+  await allow('企業の管理者がログインの日数を決める', () => boss.set(days, 1));
+  await allow('ログインしたばかりの人の読取', () => clerk.get(`${R}/shared`));
+  await put(days, 0.00001);
+  await deny('日数を過ぎた人の読取', () => clerk.get(`${R}/shared`));
+  await deny('日数を過ぎた人の書込', () => boss.set(days, null));
+  await allow('日数を過ぎた人が、決まりを確かめる', () => clerk.get(days));
+  await put(days, null);
+  await allow('書き出せる人を決めていないときの記録', () => clerk.set(`${R}/audit/${mark()}`, exported(clerk)));
+  await deny('一般の人が書き出せる人を決める', () => clerk.set(exportFrom, 'editor'));
+  await deny('決まりにない権限', () => boss.set(exportFrom, 'viewer'));
+  await allow('書き出しを管理者だけにする', () => boss.set(exportFrom, 'admin'));
+  await deny('書き出せない人の、書き出しの記録', () => clerk.set(`${R}/audit/${mark()}`, exported(clerk)));
+  await allow('書き出せない人の、ほかの操作の記録', () => clerk.set(`${R}/audit/${mark()}`, { ...exported(clerk), action: 'delete.comment' }));
+  await allow('管理者の、書き出しの記録', () => boss.set(`${R}/audit/${mark()}`, exported(boss)));
+  await allow('書き出せる人を全員に戻す', () => boss.set(exportFrom, null));
+  await deny('一般の人が番号の確認を決める', () => clerk.set(`${A}/guard`, { phone: true }));
+  await deny('決まりにない桁数', () => boss.set(`${A}/guard`, { digits: 3 }));
+  await deny('決まりにない種類', () => boss.set(`${A}/guard`, { address: true }));
+  await allow('企業の管理者が番号の確認を決める', () => boss.set(`${A}/guard`, { digits: 8, phone: true }));
+  await allow('全員が番号の確認を読む', () => clerk.get(`${A}/guard`));
+  await deny('決まりにない年数', () => boss.set(`${A}/taskKeep`, 2));
+  await allow('企業の管理者がタスクを残す年数を決める', () => boss.set(`${A}/taskKeep`, 5));
+  await deny('一般の人がタスクを残す年数を変える', () => clerk.set(`${A}/taskKeep`, null));
 
   // 会話の保存期間
   const keep = `${A}/messageKeep`;

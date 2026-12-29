@@ -175,6 +175,7 @@
 
 /* メンバーの行の操作、引き継ぎ（board-handover.js）、名簿からの招待（board-roster.js） */
 .account-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.account-board + .account-row-actions { justify-content: flex-start; margin: 8px 0; }
 .dialog.account-dialog .primary-button { min-height: 44px; padding: 9px 16px; border: 1px solid #505bd0; border-radius: 10px; background: #505bd0; box-shadow: none; color: #fff; font-weight: 700; }
 .dialog.account-dialog .primary-button:hover:not(:disabled) { background: #424cb8; }
 .dialog.account-dialog .primary-button:disabled { opacity: .5; }

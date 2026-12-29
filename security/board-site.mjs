@@ -28,8 +28,8 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages,forgetPerson}={}){
+  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages,forgetPerson].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
   async function guard(value,work,allowed=isSiteAdmin){
     if(!token(value))return fail('invalid');
@@ -106,6 +106,8 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     if(rows.length)await saveBilling(rows);
     await saveUsage({day,...await measure(now)});
   }
+  // 企業の管理者が、自分のメンバーについて行う操作。
+  const byCompanyAdmin=(company,uid)=>async identity=>identity.uid!==uid&&(await read(`roomsV2/${company}/access/members/${identity.uid}`))?.role==='admin'&&mayUseCompany(read,company,identity.uid,loginOf(identity));
   return Object.freeze({
     usage(request){
       if(!exact(request,['token']))return fail('invalid');
@@ -143,7 +145,19 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         if(await read(`siteAdmins/${uid}`)!==null||!await onlyIn(company,uid))return fail('conflict');
         await clearSecondFactor(uid);
         return {status:'ok'};
-      },async identity=>identity.uid!==uid&&(await read(`roomsV2/${company}/access/members/${identity.uid}`))?.role==='admin'&&mayUseCompany(read,company,identity.uid,loginOf(identity)));
+      },byCompanyAdmin(company,uid));
+    },
+    // 利用を停止した人の、その人だけの記録を消す。タスクやコメントなど、企業の仕事の記録には触れない。
+    forgetPerson(request){
+      if(!exact(request,['token','company','uid'])||!isCompanyId(request.company)||!key(request.uid,128))return fail('invalid');
+      const {company,uid}=request;
+      return guard(request.token,async()=>{
+        if(await read(`roomsV2/${company}/access/members/${uid}`)!==null||await read(`siteAdmins/${uid}`)!==null)return fail('conflict');
+        // この企業を使ったことがない人の番号では、何もしない。
+        const traces=await Promise.all([`roomsV2/${company}/access/logins/${uid}`,`roomsV2/${company}/personal/${uid}`,`messagingAccessV1/${company}/${uid}`].map(read));
+        if(traces.every(item=>item===null))return fail('missing');
+        return {status:'ok',account:await forgetPerson(company,await placesOf(company),uid)};
+      },byCompanyAdmin(company,uid));
     },
     // 企業の中に外せる人がいないときは、全体の管理者が、本人かどうかを確かめたうえで外す。
     release(request){
@@ -164,7 +178,7 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
   });
 }
 
-const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','release']),MAX_JSON=2000;
+const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','forgetPerson','release']),MAX_JSON=2000;
 export function createBoardSiteHandler({allowedOrigins,service}={}){
   if([...ACTIONS,'tick'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board site service required');
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});

@@ -251,6 +251,7 @@ ${edit.restored ? `<div class="draft-banner" role="group" aria-label="前回の�
       const target = edit, title = target.title.trim();
       if (!title) { notify(ERRORS['invalid-title']); $('#documentName')?.focus(); return; }
       if (!choice && target.id && !changed()) { leave(); return redraw(); }
+      if (root.WorkBoardPolicy?.mayWrite(...(choice ? [choice.text] : [title, target.text])) === false) return;
       saving = true;
       mount.querySelectorAll('[data-action="doc-save"],[data-action="doc-settle"]').forEach(item => { item.disabled = true; item.textContent = '保存中…'; });
       const key = draftKey(), from = choice || { text: target.text, base: target.base };

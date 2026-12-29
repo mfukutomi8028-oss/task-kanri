@@ -17,7 +17,7 @@ const isSelf = `${signedIn} && auth.uid === $uid`;
 // 企業のルーム（1つの企業に1つ）の中に、部署 d- と限定プロジェクト p- を、同じ形の別の場所として置く。
 // どちらも origin/company に企業のルームを持つ。Ver.711までに作った限定プロジェクトは from が企業のルーム。
 const isSub = '$board.matches(/^[dp]-/)';
-const companyFrom = origin => `(${isSub} ? (${origin}.child('company').isString() ? ${origin}.child('company').val() : ${origin}.child('from').val()) : $board)`;
+const companyFrom = origin => `(${isSub} ? ${origin}.child(${origin}.hasChild('company') ? 'company' : 'from').val() : $board)`;
 const company = companyFrom("root.child('roomsV2/' + $board + '/access/origin')");
 const running = `!root.child('companies/' + ${company} + '/paused').exists()`;
 // 停止中の企業では、誰も読み書きできない。企業を抜けた人は、部署と限定プロジェクトの登録が残っていても入れない。
@@ -27,9 +27,11 @@ const keptIn = `!root.child('roomsV2/' + ${company} + '/access/logins/' + auth.u
 // 企業が2段階認証を求めているときは、認証アプリのコードも使ったログインだけを通す。
 const usedSecond = 'auth.token.firebase.sign_in_second_factor != null';
 const isStrong = `(!root.child('roomsV2/' + ${company} + '/access/secondFactor').exists() || ${usedSecond})`;
+// 企業が日数を決めているときは、ログインしてからその日数を過ぎた端末を断る。
+const loginDays = `root.child('roomsV2/' + ${company} + '/access/loginDays')`, isFresh = `(!${loginDays}.isNumber() || now < (auth.token.auth_time + ${loginDays}.val() * 86400) * 1000)`;
 // 部署での権限に終わり（until）を付けた人は、過ぎると読み書きできない。
 const inPeriod = `(!${member('auth.uid')}.hasChild('until') || ${member('auth.uid')}.child('until').val() > now)`;
-const isOpen = `${running} && ${keptIn} && ${isStrong} && (!${isSub} || (${inPeriod} && root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists()))`;
+const isOpen = `${running} && ${keptIn} && ${isStrong} && ${isFresh} && (!${isSub} || (${inPeriod} && root.child('roomsV2/' + ${company} + '/access/members/' + auth.uid).exists()))`;
 const isListed = `${signedIn} && ${member('auth.uid')}.exists()`;
 const canRead = `${isListed} && ${isOpen}`;
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。
@@ -39,6 +41,8 @@ const canEdit = `${signedIn} && (${role} === 'editor' || ${role} === 'admin') &&
 // 登録だけできる人。新しいタスクの作成と、コメントの追加のほかは、共有データを書けない。
 const isContributor = `${signedIn} && ${role} === 'contributor' && ${isWritable}`, canPost = `${signedIn} && (${role} === 'editor' || ${role} === 'admin' || ${role} === 'contributor') && ${isWritable}`;
 const isAdmin = `${signedIn} && ${role} === 'admin' && ${isOpen}`;
+// CSVなどの書き出しは、先に操作の記録を残す。記録できない人は書き出せない。
+const exportFrom = `root.child('roomsV2/' + ${company} + '/access/exportFrom')`, mayExport = `(!${exportFrom}.exists() || ${role} === 'admin' || (${exportFrom}.val() === 'editor' && ${role} === 'editor'))`;
 const isOwner = `${isSelf} && ${member('$uid')}.exists() && ${isOpen}`;
 // Matomia全体の管理者。登録は Firebase の画面からだけ行い、アプリからは誰も変えられない。
 const isSiteAdmin = `${signedIn} && root.child('siteAdmins/' + auth.uid).val() === true`;
@@ -98,10 +102,11 @@ const personal = child => `'roomsV2/' + $board + '/personal/' + $uid + '/${child
 
 // プロジェクトを限定の場所へ移す・戻す間だけ、管理者が、ほかの人の作った記録を日時や名前ごと写せるようにする。
 // 印は2分で切れ、移す更新と同時に消す。印があっても、すでにある記録は書き換えられない。
-const moving = `(${isAdmin} && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).isNumber() && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).val() > now - 120000)`;
+// 印を付けられるのは使える状態の管理者だけなので、ここでは役割と印の新しさだけを見る。単独で書き込みを許す所では isAdmin も合わせて確かめる。
+const moving = `(${role} === 'admin' && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).isNumber() && root.child('roomsV2/' + $board + '/access/moving/' + auth.uid).val() > now - 120000)`;
 const movedIn = `(!data.exists() && ${moving})`;
 // ごみ箱から文書を戻すときも、作った人・日時・版をそのまま書けるようにする。写しは、文書があったときにしか作れない。
-const documentBack = `(!data.exists() && (${moving} || (${canEdit} && root.child('roomsV2/' + $board + '/trash/index/document-' + $id).exists())))`;
+const documentBack = `(!data.exists() && (${moving} || root.child('roomsV2/' + $board + '/trash/index/document-' + $id).exists()))`;
 const placeNow = value => `root.child('roomsV2/' + $board + '/' + ${value}.child('place').val()).exists()`;
 const kindIs = kind => `newData.parent().child('kind').val() === '${kind}'`;
 const trashPlaces = `(${kindIs('task')} ? 'shared/tasks/' : ${kindIs('schedule')} ? 'shared/schedules/' : ${kindIs('memo')} ? 'shared/businessMemos/' : ${kindIs('knowledge')} ? 'shared/knowledge/' : ${kindIs('project')} ? 'shared/projects/' : 'documents/index/')`;
@@ -536,6 +541,15 @@ export const accountRules = {
         },
         // 全員に2段階認証を求めるか。求める人は、先に自分が使っていること。まだ使っていない人にも、求められていることは見せる。
         secondFactor: { '.read': isListed, '.write': `!${isSub} && ${isAdmin} && (!newData.exists() || ${usedSecond})`, '.validate': 'newData.val() === true' },
+        // もう一度ログインするまでの日数。過ぎた人にも、理由を見せるため読ませる。
+        loginDays: { '.read': isListed, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': 'newData.val() === 1 || newData.val() === 7 || newData.val() === 30 || newData.val() === 90' },
+        // 書き出せる人。無ければ全員。
+        exportFrom: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': "newData.val() === 'editor' || newData.val() === 'admin'" },
+        // 保存の前に確かめる番号の種類。判定は画面だけで行う。
+        guard: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, digits: { '.validate': 'newData.isNumber() && newData.val() >= 4 && newData.val() <= 10 && newData.val() % 1 === 0' },
+          ...Object.fromEntries(['phone', 'mail', 'number'].map(kind => [kind, { '.validate': 'newData.val() === true' }])), ...noOther },
+        // 完了したタスクを残す年数。過ぎたものを一覧に出すだけで、消すのは管理者。
+        taskKeep: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': 'newData.val() === 1 || newData.val() === 3 || newData.val() === 5 || newData.val() === 7 || newData.val() === 10' },
         // 会話の保存期間（月）。at から30日たつと、過ぎた会話をサーバーが消し始める。
         messageKeep: { '.read': canRead, '.write': `!${isSub} && ${isAdmin} && ${inTerm} && (!newData.exists() || newData.child('at').val() === now)`, '.validate': "newData.hasChildren(['months', 'at'])",
           months: { '.validate': 'newData.val() === 12 || newData.val() === 36 || newData.val() === 60' }, at: { '.validate': 'newData.isNumber()' }, ...noOther },
@@ -543,8 +557,9 @@ export const accountRules = {
         off: { '.read': canRead, $feature: { '.write': `!${isSub} && ${isAdmin} && ${inTerm}`, '.validate': `newData.val() === true && $feature.matches(/^(${FEATURES.join('|')})$/)` } },
         // だれが、いつ、どの端末でログインしているか。s とログインした時刻（秒）を番号にする。本人と企業の管理者だけが読む。
         // 書けるのは、いまの端末の分だけ。ほかの端末には out（外した時刻）だけを付けられ、取り消せない。
-        logins: { $uid: {
-          '.read': `(${isSelf}) || (${isAdmin})`,
+        // 一覧は管理者だけ（利用を停止した人の記録も探せるように）。1人分は本人も読める。
+        logins: { '.read': isAdmin, $uid: {
+          '.read': isSelf,
           $login: {
             '.write': `!${isSub} && ((${isOwner}) || (${isAdmin})) && (newData.exists() ? newData.child('out').val() === data.child('out').val() || !data.hasChild('out') : !data.hasChild('out') && data.child('seen').val() < now - ${LOGIN_DAYS * 24 * HOUR})`,
             '.validate': "$login.matches(/^s[0-9]{10}$/) && newData.hasChildren(['seen', 'device'])",
@@ -605,7 +620,7 @@ export const accountRules = {
         '.read': canRead,
         $task: {
           $uid: {
-            '.write': `(${isOwner}) || ${moving}`,
+            '.write': `(${isOwner}) || (${isAdmin} && ${moving})`,
             '.validate': `newData.val() === ${member('$uid')}.child('name').val()`
           }
         }
@@ -637,7 +652,7 @@ export const accountRules = {
           at: { '.validate': 'newData.val() === now' },
           uid: { '.validate': 'newData.val() === auth.uid' },
           name: { '.validate': memberName },
-          action: { '.validate': 'newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/)' },
+          action: { '.validate': `newData.isString() && newData.val().matches(/^[a-z]{1,20}[.][a-z-]{1,30}$/) && (newData.val() !== 'export.file' || ${mayExport})` },
           target: text(1, 120), detail: text(1, 80),
           ...noOther
         }
