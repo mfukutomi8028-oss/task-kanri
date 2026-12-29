@@ -45,17 +45,17 @@ test('掲示板に載せたお知らせを読んでもらい、読んだ人を�
   await visit(page, `/?room=${DEPT}`); await login(page, '課長'); await ready(page);
   await side(page, /^掲示板/).click();
   await page.getByRole('button', { name: 'お知らせを載せる' }).click();
-  await page.getByLabel('載せる場所').selectOption({ label: '全社' });
-  await page.getByLabel('題名').fill('年末年始の休み');
-  await page.getByLabel('内容').fill('12月29日から1月3日まで休みます。');
-  await page.getByLabel('「読みました」を押してもらう').check();
+  await page.locator('#bulletinPlace').selectOption({ label: '全社' });
+  await page.locator('#bulletinTitle').fill('年末年始の休み');
+  await page.locator('#bulletinBody').fill('12月29日から1月3日まで休みます。');
+  await page.locator('#bulletinConfirm').check();
   await shot(page, 'v810-bulletin-form');
   await page.getByRole('button', { name: '載せる', exact: true }).click();
   await expect(page.locator('.office-item')).toContainText('年末年始の休み');
   await expect(page.locator('.office-item .tag').first()).toHaveText('全社');
 
   const staff = await open(browser, '社員', undefined, { width: 390, height: 844 });
-  await staff.getByRole('button', { name: /メニュー/ }).first().click();
+  await staff.locator('#sideToggle').click();
   await expect(side(staff, /^掲示板/)).toContainText('1');
   await side(staff, /^掲示板/).click();
   await expect(staff.getByRole('button', { name: 'お知らせを載せる' })).toHaveCount(0);
@@ -69,7 +69,7 @@ test('掲示板に載せたお知らせを読んでもらい、読んだ人を�
   await shot(page, 'v810-bulletin-readers');
   // 内容を直すと、読んだ人も未読へ戻る。
   await page.getByRole('button', { name: '直す' }).click();
-  await page.getByLabel('内容').fill('12月30日から1月3日まで休みます。');
+  await page.locator('#bulletinBody').fill('12月30日から1月3日まで休みます。');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(staff.getByRole('button', { name: '読みました' })).toBeVisible();
   await expect(staff.locator('.office-item')).toContainText('12月30日から');
@@ -81,7 +81,7 @@ test('書式を作り、申請が順番に回り、差し戻しと決裁の記�
   await side(page, /^申請・依頼/).click();
   await page.getByRole('button', { name: '書式', exact: true }).click();
   await page.getByRole('button', { name: '書式を作る' }).click();
-  await page.getByLabel('書式の名前').fill('物品の購入');
+  await page.locator('#applyFormTitle').fill('物品の購入');
   await page.getByRole('button', { name: '項目を足す' }).click();
   await page.locator('#applyField-1').fill('金額');
   await page.locator('#applyType-1').selectOption('number');
@@ -100,7 +100,7 @@ test('書式を作り、申請が順番に回り、差し戻しと決裁の記�
   await staff.getByRole('button', { name: '申請・依頼を出す' }).click();
   await shot(staff, 'v810-apply-choose');
   await staff.getByRole('button', { name: /物品の購入/ }).click();
-  await staff.getByLabel('件名').fill('モニターの購入');
+  await staff.locator('#applyTitle').fill('モニターの購入');
   await staff.locator('.extra-fields textarea').fill('24インチを2台');
   await staff.locator('.extra-fields input[type=number]').fill('48000');
   await staff.locator('.extra-fields select').selectOption('いいえ');
@@ -110,7 +110,7 @@ test('書式を作り、申請が順番に回り、差し戻しと決裁の記�
 
   const chief = await open(browser, '課長', undefined, { width: 390, height: 844 });
   await expect(chief.locator('wb-reminders, [data-reminder-host], body')).toContainText(/./);
-  await chief.getByRole('button', { name: /メニュー/ }).first().click();
+  await chief.locator('#sideToggle').click();
   await side(chief, /^申請・依頼/).click();
   await expect(chief.locator('.office-item')).toContainText('48,000');
   await shot(chief, 'v810-apply-turn-390');
@@ -150,8 +150,8 @@ test('ほかの部署へ依頼し、状況と返信だけを確かめられる',
   await side(staff, /^申請・依頼/).click();
   await staff.getByRole('button', { name: '申請・依頼を出す' }).click();
   await staff.getByRole('button', { name: /システム課/ }).click();
-  await staff.getByLabel('件名').fill('印刷できない');
-  await staff.getByLabel('内容').fill('2階の複合機です');
+  await staff.locator('#applyTitle').fill('印刷できない');
+  await staff.locator('#applyBody').fill('2階の複合機です');
   await staff.getByRole('button', { name: '依頼する', exact: true }).click();
   await expect(staff.locator('.office-item')).toContainText('受付を待っています');
   const item = page.locator('.intake-item');
@@ -182,7 +182,7 @@ test('点検表を作り、記録と抜けた日を確かめられる', async ({
   await putDb(`roomsV2/${DEPT}/checks/sheets/${id}/start`, day(-2));
 
   const clerk = await open(browser, '課員', `/?room=${DEPT}`, { width: 390, height: 844 });
-  await clerk.getByRole('button', { name: /メニュー/ }).first().click();
+  await clerk.locator('#sideToggle').click();
   await expect(side(clerk, /^点検表/)).toContainText('1');
   await side(clerk, /^点検表/).click();
   await expect(clerk.getByRole('button', { name: '点検表を作る' })).toHaveCount(0);
