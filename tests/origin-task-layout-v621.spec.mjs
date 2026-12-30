@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 // Exercise Origin's real presentation and canonical bridge in a self-contained room.
 async function launch(page,width,slug){
@@ -139,7 +140,7 @@ for(const width of [320,390,1366]){
   await root.locator('#sheet .sheet-close').click();
   await expect(opener).toBeFocused();
   // 検索と表示条件は、一覧・ボードと同じものが効く。
-  await root.locator('#originTaskQuery').fill('今日');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('今日');
   await expect(chart.locator('.gantt-task')).toHaveCount(1);
   await root.locator('#originTaskQuery').fill('');
   await expect(chart.locator('.gantt-task')).toHaveCount(4);

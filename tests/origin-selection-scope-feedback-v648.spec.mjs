@@ -1,4 +1,4 @@
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Real Origin Shadow DOM and canonical bridge. Each test uses an isolated offline room.
@@ -64,12 +64,12 @@ for(const width of [320,390,1366]){
   test.setTimeout(120000);
   const root=await launch(page,width,'query');
   const {ids,target}=await seed(page);
-  await root.locator('#originTaskQuery').fill('選択解除テスト');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト');
   await choose(root,ids.slice(0,2));
   await root.locator('#originBulkStatus').selectOption(target);
-  await root.locator('#originTaskQuery').fill('選択解除テスト 03');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト 03');
   await assertScopeCleared(page,root,2);
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await expect(query).toHaveValue('選択解除テスト 03');
   await expect(query).toBeFocused();
   await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(1);
@@ -83,7 +83,7 @@ test('Origin 390px announces filter reset while preserving canonical tasks',asyn
  test.setTimeout(120000);
  const root=await launch(page,390,'filter');
  const {ids,target}=await seed(page);
- await root.locator('#originTaskQuery').fill('選択解除テスト');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト');
  await choose(root,[ids[0]]);
  await root.locator('#originBulkStatus').selectOption(target);
  await root.locator('[data-action="task-filter"][data-value="all"]').click();
@@ -96,7 +96,7 @@ test('Origin desktop layout/sort changes explain discarded choices without alter
  test.setTimeout(120000);
  const root=await launch(page,1366,'sort-layout');
  const {ids}=await seed(page);
- await root.locator('#originTaskQuery').fill('選択解除テスト');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト');
  await choose(root,[ids[0]]);
  await root.locator('#originTaskSort').selectOption('priority');
  await assertScopeCleared(page,root,1);
@@ -108,7 +108,7 @@ test('Origin 320px explains removal of hidden selections on group collapse',asyn
  test.setTimeout(120000);
  const root=await launch(page,320,'collapse');
  const {ids}=await seed(page);
- await root.locator('#originTaskQuery').fill('選択解除テスト');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト');
  await root.locator('[data-action="task-advanced-toggle"]').click();
  await root.locator('#groupSelect').selectOption('status');
  await choose(root,[ids[0]]);
@@ -121,7 +121,7 @@ test('Origin 390px explicit filter reset explains why an active bulk selection w
  test.setTimeout(120000);
  const root=await launch(page,390,'reset');
  const {ids}=await seed(page);
- await root.locator('#originTaskQuery').fill('選択解除テスト');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト');
  await choose(root,[ids[0]]);
  await root.locator('[data-action="task-reset"]').click();
  await assertScopeCleared(page,root,1);
@@ -132,7 +132,7 @@ test('Offscreen query updates announce the selection release exactly once',async
  test.setTimeout(90000);
  const root=await launch(page,390,'offscreen');
  const {ids}=await seed(page);
- await root.locator('#originTaskQuery').fill('選択解除テスト');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択解除テスト');
  await choose(root,[ids[0]]);
  const offscreen=await page.evaluate(()=>{
   const s=document.getElementById('modernOriginRoot').shadowRoot;

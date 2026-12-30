@@ -1,4 +1,4 @@
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Selecting a row re-renders the toolbar. Keep the same task visible and
@@ -43,7 +43,7 @@ for(const width of [320,390,1366]){
   test.setTimeout(45000);
   const root=await openOrigin(page,width);
   await seedTasks(page);
-  await root.locator('#originTaskQuery').fill('選択位置の検証');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('選択位置の検証');
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(24);
   const id=await rows.nth(12).locator('.item-name').getAttribute('data-id');

@@ -1,5 +1,6 @@
 // Ver.720: ブラウザの「戻る」「進む」、検索の表記ゆれ。
 import { test, expect } from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 const ROOM = 'find-back-v720';
 
@@ -95,7 +96,7 @@ test('絞り込みの条件は、ほかの画面へ移っても「戻る」で�
   await addTask(page, { title: '電話機の交換' });
   await addTask(page, { title: '配線の確認' });
   await route(root, 'tasks');
-  await root.locator('#originTaskQuery').fill('配線');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('配線');
   await expect(row(root, '電話機の交換')).toHaveCount(0);
   await route(root, 'notes');
   expect(new URL(page.url()).hash).toBe('');
@@ -118,7 +119,7 @@ test('全角・半角、ひらがな・カタカナの違いがあっても見�
   await expect(root.locator('#searchResults mark')).toHaveText(['ＶＰＮ', '更新']);
   await search.fill('');
   await route(root, 'tasks');
-  await root.locator('#originTaskQuery').fill('バックアップ');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('バックアップ');
   await expect(row(root, 'の確認')).toBeVisible();
   await expect(row(root, 'ＶＰＮの更新')).toHaveCount(0);
 });

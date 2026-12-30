@@ -1,4 +1,4 @@
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Real Origin and canonical bridge, with outgoing connections blocked.
@@ -48,7 +48,7 @@ for(const width of [390,1366]){
   test.setTimeout(120000);
   const root=await launch(page,width,'status-write');
   const state=await seed(page,4);
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await query.fill('一括状態操作');
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(4);

@@ -1,4 +1,4 @@
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Exercise the actual Origin view and canonical writer with an isolated offline room.
@@ -56,7 +56,7 @@ for(const width of [390,1366]){
   test.setTimeout(120000);
   const root=await origin(page,width,'status');
   const record=await createTasks(page,3,'事前確認の状態');
-  await root.locator('#originTaskQuery').fill('事前確認の状態');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('事前確認の状態');
   const ids=await selectFirstTwo(root);
   const trigger=root.locator('[data-action="bulk-status-apply"]');
   await root.locator('#originBulkStatus').selectOption(record.target);
@@ -91,7 +91,7 @@ test('Complete action previews selected task names; Escape and cancel are safe',
  test.setTimeout(120000);
  const root=await origin(page,320,'complete');
  const data=await createTasks(page,3,'事前確認の完了');
- await root.locator('#originTaskQuery').fill('事前確認の完了');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('事前確認の完了');
  const ids=await selectFirstTwo(root);
  await root.locator('[data-action="bulk-done"]').click();
  const dialog=root.locator('#originBulkReviewDialog');
@@ -115,7 +115,7 @@ test('Review blocks stale revisions without changing the other selected tasks',a
  test.setTimeout(120000);
  const root=await origin(page,390,'stale');
  const data=await createTasks(page,3,'事前確認の競合');
- await root.locator('#originTaskQuery').fill('事前確認の競合');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('事前確認の競合');
  const ids=await selectFirstTwo(root);
  await root.locator('#originBulkStatus').selectOption(data.target);
  await root.locator('[data-action="bulk-status-apply"]').click();
@@ -135,7 +135,7 @@ test('More than 200 mounted rows cannot be silently selected as a single bulk ac
  const root=await origin(page,390,'cap-201');
  await createTasks(page,201,'上限確認');
  const rows=root.locator('.origin-task-collection .item-row');
- await root.locator('#originTaskQuery').fill('上限確認');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('上限確認');
  await expect(rows).toHaveCount(24);
  await root.locator('[data-action="task-show-all"]').click();
  await expect(rows).toHaveCount(201);

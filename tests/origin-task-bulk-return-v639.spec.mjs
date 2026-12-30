@@ -1,4 +1,4 @@
-import { pickTask, setStatus } from './helpers/origin-phone.mjs';
+import { pickTask, setStatus, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Exercise the real Origin UI and canonical bridge without any network writes.
@@ -80,7 +80,7 @@ for(const width of [390,1366]){
   await seed(page,32);
   if(width<768)await root.locator('[data-action="task-advanced-toggle"]').click();
   await root.locator('#groupSelect').selectOption('status');
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await query.fill('一括復帰対象');
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(24);
@@ -111,7 +111,7 @@ test('Origin 320px bulk completing the last search match focuses the current fil
  test.setTimeout(90000);
  const root=await launch(page,320);
  const {ids}=await seed(page,1,'最後の一致');
- const query=root.locator('#originTaskQuery');
+ const query=root.locator('#originTaskQuery');await openTaskSearch(root);
  await query.fill('最後の一致');
  await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(1);
  await pickTask(root,ids[0]);
@@ -131,7 +131,7 @@ test('Origin 390px one-tap completion and status change preserve the next keyboa
  test.setTimeout(120000);
  const root=await launch(page,390);
  const state=await seed(page,12,'単独操作復帰');
- const query=root.locator('#originTaskQuery');
+ const query=root.locator('#originTaskQuery');await openTaskSearch(root);
  await query.fill('単独操作復帰');
  const rows=root.locator('.origin-task-collection .item-row');
  await expect(rows).toHaveCount(12);

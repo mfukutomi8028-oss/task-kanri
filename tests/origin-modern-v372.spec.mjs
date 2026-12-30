@@ -1,5 +1,5 @@
 import { openRoute, openSettings } from './helpers/origin-nav.mjs';
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import { test, expect } from '@playwright/test';
 import { reopenAs } from './helpers/local-mode.mjs';
 test('Modern origin renders real app data and can switch back to Classic', async ({page}) => {
@@ -446,7 +446,7 @@ test('Origin 390px task list shows due time and filters without writing source d
  await host.locator('[data-action="task-advanced-toggle"]').click();
  await host.locator('#originTaskSort').selectOption('priority');
  await expect(rows.first().locator('.item-name')).toHaveText('高優先の仕事');
- await host.locator('#originTaskQuery').fill('高優先');
+ await openTaskSearch(host);await host.locator('#originTaskQuery').fill('高優先');
  await expect(rows).toHaveCount(1);
  await host.locator('#originTaskQuery').fill('');
  await expect(rows).toHaveCount(2);
@@ -501,7 +501,7 @@ test('Origin preserves search focus during shared data refresh',async({page})=>{
  test.setTimeout(90000);
  const host=await launchOriginV415(page,'origin-v427-focus-refresh-room',1366);
  await host.locator('#desktopNav [data-route="tasks"]').click();
- const input=host.locator('#originTaskQuery');
+ const input=host.locator('#originTaskQuery');await openTaskSearch(host);
  await input.fill('入力途中の検索');
  await expect(input).toHaveValue('入力途中の検索');
  const done=await page.evaluate(async()=>window.WorkBoardPaletteBridge.dispatch({
@@ -899,7 +899,7 @@ test('Origin task groups collapse without changing data or resetting mobile stat
  await expect(sheet).toContainText('定期点検');
  await sheet.locator('.sheet-close').click();
  await expect(rows.first().locator('.item-name')).toBeFocused();
- await host.locator('#originTaskQuery').fill('定期点検A');
+ await openTaskSearch(host);await host.locator('#originTaskQuery').fill('定期点検A');
  await expect(rows).toHaveCount(1);
  await expect(host.locator('.origin-filter-current')).toContainText('定期点検A');
  await host.locator('[data-action="task-reset"]').click();
@@ -1677,7 +1677,7 @@ test('Origin mobile task and memo search remain first and show visible records',
   return {search:search.getBoundingClientRect().top,filters:filters.getBoundingClientRect().top};
  });
  expect(order.search).toBeLessThan(order.filters);
- await host.locator('#originTaskQuery').fill('IPアドレス');
+ await openTaskSearch(host);await host.locator('#originTaskQuery').fill('IPアドレス');
  await expect(host.locator('.origin-task-collection .item-row')).toHaveCount(1);
  await host.locator('#originTaskQuery').blur();
  await openRoute(host,390,'notes');
@@ -1816,7 +1816,7 @@ test('Origin progressively displays large task groups and never changes canonica
  await host.locator('#groupSelect').selectOption('status');
  await expect(rows).toHaveCount(24);
  await expect(group.locator('.origin-task-more')).toBeVisible();
- await host.locator('#originTaskQuery').fill('対象点検 055');
+ await openTaskSearch(host);await host.locator('#originTaskQuery').fill('対象点検 055');
  await expect(rows).toHaveCount(1);
  await expect(group.locator('.origin-task-more')).toHaveCount(0);
  await host.locator('#originTaskQuery').fill('');
@@ -3242,7 +3242,7 @@ test('Origin task deletion from a filtered list keeps the next edit reachable',a
    }
  });
  await host.locator('#desktopNav [data-route="tasks"]').click();
- const query=host.locator('#originTaskQuery');
+ const query=host.locator('#originTaskQuery');await openTaskSearch(host);
  await query.fill('復帰確認タスク');
  const rows=host.locator('.origin-task-collection .item-row');
  await expect(rows).toHaveCount(2);
@@ -3939,7 +3939,7 @@ for(const width of [1366,390,320]){
   await host.locator('#sheet .sheet-close').click();
   await expect(pageResults.first()).toBeFocused();
   await host.locator('[data-action="full-search-back"]').click();
-  await expect(host.locator('#workspace #originTaskQuery')).toBeVisible();
+  await expect(host.locator('#workspace .origin-task-command')).toBeVisible();
   await expect(header).toHaveValue('横断対象');
   await expect(popup.locator('.search-hit')).toHaveCount(10);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+3);
@@ -4203,7 +4203,7 @@ test('Origin Today all-tasks shortcut opens all tasks without the last query',as
  const board=root.locator('[data-action="task-layout"][data-value="board"]');
  await board.click();
  await expect(board).toHaveAttribute('aria-pressed','true');
- const input=root.locator('#originTaskQuery');
+ const input=root.locator('#originTaskQuery');await openTaskSearch(root);
  await input.evaluate(el=>{
    el.value='存在しない検索条件';
    el.dispatchEvent(new Event('input',{bubbles:true,composed:true}));

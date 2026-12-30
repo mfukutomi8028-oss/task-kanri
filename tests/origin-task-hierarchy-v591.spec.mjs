@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 // Test-only room and deliberately synthetic task data. No production access.
 async function openOrigin(page,width,roomSuffix){
@@ -167,7 +168,7 @@ test('Origin returns focus to filtered neighbor or search when a task leaves the
   await expect(select).toHaveCount(0);
   await expect(host.locator('.origin-task-collection .item-name[data-id="'+seeded[1]+'"]')).toBeFocused();
   await expect(host.locator('.status-rail [data-action="filter-status"][data-status="未着手"]')).toHaveAttribute('aria-pressed','true');
-  const search=host.locator('#originTaskQuery');
+  const search=host.locator('#originTaskQuery');await openTaskSearch(host);
   await search.fill('ネットワーク機器');
   await expect(host.locator('.origin-task-collection .item-row')).toHaveCount(1);
   page.once('dialog',dialog=>dialog.accept(''));

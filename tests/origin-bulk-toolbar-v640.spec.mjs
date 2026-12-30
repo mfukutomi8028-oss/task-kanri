@@ -1,4 +1,4 @@
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Keep the canonical bridge isolated; test real Origin UI controls.
@@ -45,7 +45,7 @@ for(const width of [320,390,1366]){
   test.setTimeout(180000);
   const root=await launch(page,width);
   const ids=await seed(page,32);
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await query.fill('選択操作の検証');
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(24);
