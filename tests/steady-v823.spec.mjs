@@ -83,12 +83,13 @@ test('390px：点検表・申請・掲示板・会議の記録で、作るボタ
   await open(page, 390);
   for (const [name, button] of [['点検表', '点検表を作る'], ['申請・依頼', '申請・依頼を出す'], ['掲示板', 'お知らせを載せる'], ['会議の記録', '記録を書く']]) {
     await root(page).locator('#sideToggle, [data-action="side-toggle"]').first().click();
+    await expect(root(page).locator('#sideNav').getByRole('button', { name: 'その他' }).first()).toBeVisible();
     const link = root(page).locator('#sideNav').getByRole('button', { name: new RegExp(`^${name}`) });
     if (await link.count()) await link.first().click();
     else { await root(page).locator('#sideNav').getByRole('button', { name: 'その他' }).first().click(); await root(page).locator('#workspace').getByRole('button', { name: new RegExp(name) }).first().click(); }
     const make = root(page).locator('.page-heading').getByRole('button', { name: button });
     await expect(make).toBeVisible();
-    expect((await make.boundingBox()).height).toBeGreaterThanOrEqual(40);
+    await expect.poll(async () => (await make.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
     await expect(root(page).locator('.phone-title small')).toContainText('全社');
   }
 });
