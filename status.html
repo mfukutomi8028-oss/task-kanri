@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja" data-page="public">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="description" content="Matoriaがいま使えるか、不具合や作業の知らせがあるかを確かめるページです。">
+  <title>稼働状況 | Matoria</title>
+  <link rel="icon" type="image/png" href="assets/matoria-icon.png?v=817">
+  <link rel="stylesheet" href="public-page.css?v=817">
+  <script src="config.js?v=817"></script>
+</head>
+<body>
+  <header>
+    <strong><img src="assets/matoria-icon.svg" alt="" width="28" height="28">Matoria</strong>
+    <nav aria-label="ページ"><a href="about.html">紹介</a></nav>
+  </header>
+  <main>
+    <h1 id="statusSummary" role="status">いまの状態を確かめています…</h1>
+    <p class="note" id="statusChecked"></p>
+    <section aria-labelledby="partsTitle">
+      <h2 id="partsTitle">いま使えるもの</h2>
+      <ul class="points" id="statusParts"></ul>
+      <p class="note">このページを開いた端末から、それぞれの保存先につながるかを確かめた結果です。</p>
+      <p><button type="button" id="statusAgain">もう一度確かめる</button></p>
+    </section>
+    <section aria-labelledby="incidentsTitle">
+      <h2 id="incidentsTitle">お知らせ</h2>
+      <div id="statusIncidents"></div>
+    </section>
+    <section>
+      <h2>利用しているサービスの状況</h2>
+      <p>大きな障害のときは、保存先のサービスの側で起きていることがあります。それぞれの公式の案内（英語）で確かめられます。</p>
+      <ul>
+        <li><a href="https://status.firebase.google.com/">Firebase</a>（ログイン、タスク、予定、文書）</li>
+        <li><a href="https://status.supabase.com/">Supabase</a>（会話、添付ファイル）</li>
+        <li><a href="https://www.githubstatus.com/">GitHub</a>（画面の配信。止まると、このページも開けません）</li>
+      </ul>
+    </section>
+  </main>
+  <noscript><p>状態を確かめるには、JavaScriptを有効にしてください。</p></noscript>
+  <script src="status.js?v=817"></script>
+</body>
+</html>

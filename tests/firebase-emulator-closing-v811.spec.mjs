@@ -130,3 +130,17 @@ test('無料枠の残りと、月末の人数のCSVを確かめる', async ({ pa
   await shot(page, 'v811-usage-390');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('稼働状況のお知らせを載せて、解決済みまで進める', async ({ page }) => {
+  const server = createSiteServer(); await server.connect(page);
+  await visit(page, '/admin.html'); await login(page, '運営');
+  await page.getByRole('button', { name: '稼働状況' }).click();
+  const form = page.locator('form[data-form="incident"]').last(), panel = page.locator('.panel', { has: page.getByRole('heading', { name: '添付が開けません' }) });
+  await form.getByLabel('件名').fill('添付が開けません'); await form.getByLabel(/^内容/).fill('原因を調べています。'); await form.getByRole('button', { name: '載せる' }).click();
+  await expect(panel).toBeVisible(); await shot(page, 'v817-admin-status');
+  await panel.getByLabel('状態').selectOption('done'); await panel.getByRole('button', { name: '更新する' }).click();
+  await expect(page.locator('.facts')).toContainText('添付が開けません'); await expect(page.locator('form[data-form="incident"]')).toHaveCount(1);
+  expect(server.tables.workboard_site_incidents_v1.map(row => [row.title, row.state])).toEqual([['添付が開けません', 'done']]);
+  await page.getByRole('button', { name: '操作の記録' }).click(); await expect(page.locator('table.list')).toContainText('稼働状況のお知らせ');
+  await page.setViewportSize({ width: 390, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

@@ -4,7 +4,7 @@ import {createMessagingBudget} from './messaging-budget.mjs';
 import {createBoardSiteHandler,createBoardSiteService} from './board-site.mjs';
 import {record,sha} from './board-access.mjs';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const USAGE='workboard_site_usage_v1',BILLING='workboard_site_billing_v1',FILES='workboard_attachments_v1',DEVICES='workboard_push_devices_v1',BUCKET='workboard-attachments-v1';
+const USAGE='workboard_site_usage_v1',BILLING='workboard_site_billing_v1',FILES='workboard_attachments_v1',DEVICES='workboard_push_devices_v1',INCIDENTS='workboard_site_incidents_v1',BUCKET='workboard-attachments-v1';
 const DAY=86400000,FILES_AT_ONCE=100,PATHS_AT_ONCE=200;
 // Googleの計測から読む値。connections は直近1日の最大、ほかは最後の値。
 const METRICS=Object.freeze({firebase_bytes:['storage/total_bytes','last'],firebase_sent:['network/monthly_sent','last'],firebase_connections:['network/active_connections','max']});
@@ -120,6 +120,13 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     findPerson:async email=>{try{return (await auth.getUserByEmail(email)).uid;}catch(error){if(error?.code==='auth/user-not-found')return '';throw error;}},
     clearSecondFactor:uid=>auth.updateUser(uid,{multiFactor:{enrolledFactors:null}}),
     recordRelease:(by,uid)=>database.ref().update({[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid:by,action:'site.release',target:uid.slice(0,60)}}),
+    listIncidents:async from=>(must(await supabase.from(INCIDENTS).select('id,title,body,state,started_at,updated_at').gte('updated_at',from).order('started_at',{ascending:false}).limit(20))||[]),
+    saveIncident:async(id,row)=>{
+      const known=id?must(await supabase.from(INCIDENTS).select('started_at').eq('id',id).maybeSingle()):{started_at:row.updated_at};
+      if(known)must(await supabase.from(INCIDENTS).upsert({...row,id:id||crypto.randomUUID(),started_at:known.started_at},{onConflict:'id'}));
+      return Boolean(known);
+    },
+    recordIncident:(by,title)=>database.ref().update({[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid:by,action:'site.incident',target:'site',detail:title}}),
     changePeople:(company,changes,logs)=>{const audit=`roomsV2/${company}/audit`;return database.ref().update({...changes,...Object.fromEntries(logs.map(log=>[`${audit}/${database.ref(audit).push().key}`,log]))});},
     finish:(company,uid,detail)=>database.ref().update({[`companies/${company}`]:null,[`siteAudit/${database.ref('siteAudit').push().key}`]:{at:clock(),uid,action:'company.remove',target:company,detail}})
   });

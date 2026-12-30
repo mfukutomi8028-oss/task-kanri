@@ -200,3 +200,22 @@ test('利用を停止した人だけの記録を消す。仕事の記録と、�
   room.access.logins.uidGone={s1:{seen:1}};
   assert.equal((await f.call('boss','forgetPerson',{company:A,uid:'uidGone'})).account,true);assert.deepEqual(f.deleted,['uidGone']);
 });
+
+test('稼働状況のお知らせは、全体の管理者だけが載せ、だれでも読める',async()=>{
+  const f=fixture(),from=(headers={Origin:origin})=>f.handle(new Request('https://site.example.test/',{headers})),read=async()=>(await (await from()).json()).incidents;
+  const first={id:null,title:'添付が開けません',body:'原因を調べています。',state:'checking'};
+  assert.deepEqual(await read(),[]);
+  assert.equal((await from({Origin:'https://other.example.test'})).status,403);
+  assert.equal((await f.call('boss','incident',first)).http,403);
+  for(const wrong of [{title:''},{title:' 空白'},{title:'長'.repeat(61)},{body:'長'.repeat(501)},{state:'gone'},{id:'1'},{more:1}])assert.equal((await f.call('site','incident',{...first,...wrong})).http,400,JSON.stringify(wrong));
+  assert.equal((await f.call('site','incident',first)).status,'ok');
+  const [row]=await read();
+  assert.deepEqual([row.title,row.state,row.started_at===row.updated_at],['添付が開けません','checking',true]);
+  f.state.now+=HOUR;
+  assert.equal((await f.call('site','incident',{...first,id:row.id,body:'直りました。',state:'done'})).status,'ok');
+  const [next]=await read();
+  assert.deepEqual([next.state,next.body,next.started_at,next.updated_at>row.updated_at],['done','直りました。',row.started_at,true]);
+  assert.equal((await f.call('site','incident',{...first,id:'00000000-0000-4000-8000-000000000000'})).http,404);
+  assert.deepEqual(Object.values(f.data.siteAudit).map(item=>[item.action,item.detail,item.uid]),[['site.incident',first.title,'uidSite'],['site.incident',first.title,'uidSite']]);
+  f.state.now+=32*DAY;assert.deepEqual(await read(),[],'古いお知らせは出さない');
+});

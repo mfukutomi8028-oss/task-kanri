@@ -8,6 +8,9 @@ export const KEEP_DAYS=30,COOL_HOURS=24,MEASURE_GAP=6*HOUR,SHOWN_DAYS=31;
 // 会話の保存期間。決めてから30日は消さず、残したい会話を書き出す時間にする。
 export const MESSAGE_KEEP_MONTHS=Object.freeze([12,36,60]);
 const MESSAGES_AT_ONCE=1000;
+// 稼働状況のページに出す知らせ。続けて開かれても、この時間は読み直さない。
+export const INCIDENT_STATES=Object.freeze(['checking','fixing','done']);
+const STATUS_CACHE=20000;
 export const dayOf=now=>new Date(now+JST).toISOString().slice(0,10);
 const isMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
 const isCompanyId=value=>board(value)&&!/^[dp]-/.test(value);
@@ -28,8 +31,9 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages,forgetPerson,report}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listOldMessages,removeMessages,forgetPerson,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report}={}){
+  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+  let shown=null;
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
   async function guard(value,work,allowed=isSiteAdmin){
     if(!token(value))return fail('invalid');
@@ -170,6 +174,22 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         return {status:'ok'};
       });
     },
+    // 稼働状況のページ。ログインしていない人へ返すのは、全体の管理者が載せた知らせだけ。
+    async status(){
+      const now=clock();
+      if(!shown||shown.at+STATUS_CACHE<=now)shown={at:now,incidents:await listIncidents(new Date(now-SHOWN_DAYS*DAY).toISOString())};
+      return {status:'ok',incidents:shown.incidents};
+    },
+    incident(request){
+      if(!exact(request,['token','id','title','body','state'])||!INCIDENT_STATES.includes(request.state)||!(request.id===null||/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(request.id))
+        ||![['title',60],['body',500]].every(([field,max])=>typeof request[field]==='string'&&request[field].trim()===request[field]&&request[field].length>=1&&request[field].length<=max))return fail('invalid');
+      return guard(request.token,async uid=>{
+        const {id,title,body,state}=request,at=new Date(clock()).toISOString();
+        if(!await saveIncident(id,{title,body,state,updated_at:at}))return fail('missing');
+        shown=null;await recordIncident(uid,title);
+        return {status:'ok'};
+      });
+    },
     async tick(){
       const now=clock(),last=await lastMeasured();
       if(last+MEASURE_GAP>now)return {status:'ok'};
@@ -182,15 +202,16 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
   });
 }
 
-const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','forgetPerson','release']),MAX_JSON=2000;
+const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','forgetPerson','release','incident']),MAX_JSON=4000;
 export function createBoardSiteHandler({allowedOrigins,service}={}){
-  if([...ACTIONS,'tick'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board site service required');
-  const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type'});
+  if([...ACTIONS,'tick','status'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board site service required');
+  const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type',openRead:true});
   return async function handle(request){
     // 1日1回の呼び出しは画面からではない。測って残すだけで何も返さず、続けて呼ばれても測り直さない。
     const ticked=await answerTick(request,service.tick);
     if(ticked)return ticked;
-    const {response,bearer,json,reply}=gate(request);
+    const {response,bearer,open,json,reply}=gate(request);
+    if(open)try{return reply(await service.status());}catch(_){return json(503,{status:'unavailable'});}
     if(response)return response;
     try{
       const body=await readBoardAction(request,ACTIONS,MAX_JSON);
