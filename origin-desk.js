@@ -6,7 +6,7 @@
   const KEY = 'workBoardSideNav', WIDE = root.matchMedia('(min-width:1200px)');
 
   const css = `
-.side-fold{display:none}
+.side-fold,.header-place{display:none}
 @media(min-width:771px){
 /* 枠：背景に沈む道具と、白い紙 */
 #app{--side-width:236px;--desk-gap:clamp(24px,2.6vw,38px)}
@@ -24,10 +24,13 @@
 /* 高さだけは、ほかの指定で伸ばせるよう弱くしておく */
 .workspace{min-height:calc(100dvh - 61px)}
 
+/* 開いている部署の名前 */
+#app .header-place:not([hidden]){display:block;flex:0 1 auto;max-width:220px;overflow:hidden;padding:6px 13px;border-radius:9px;background:var(--accent-bg);color:var(--accent-dark);font-size:14px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+
 /* 左メニュー */
 #app .side-nav :is(.nav-button,.side-link){min-height:38px;padding-block:5px;border-radius:9px;font-weight:600}
 #app .side-nav :is(.nav-button,.side-link):hover{background:var(--soft-hover)}
-#app .side-nav :is(.nav-button.active,.side-link[aria-current=page]){background:var(--paper);box-shadow:0 1px 3px rgba(24,33,58,.1),0 0 0 1px color-mix(in srgb,var(--line) 70%,transparent);color:var(--accent-dark);font-weight:750}
+#app .side-nav :is(.nav-button.active,.side-link[aria-current]){background:var(--paper);box-shadow:0 1px 3px rgba(24,33,58,.1),0 0 0 1px color-mix(in srgb,var(--line) 70%,transparent);color:var(--accent-dark);font-weight:750}
 #app .side-nav .side-projects{border-top-color:color-mix(in srgb,var(--ink) 8%,transparent)}
 #app .side-fold{display:flex;flex:none;align-items:center;gap:11px;width:100%;min-height:36px;margin-top:auto;padding:5px 12px;border:0;border-radius:9px;background:none;color:var(--muted);font-size:12px;font-weight:600;text-align:left}
 #app .side-fold:hover{background:var(--soft-hover);color:var(--ink)}

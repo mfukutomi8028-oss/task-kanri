@@ -29,6 +29,8 @@
 .done-notice button:hover,.done-notice select:hover{background:#3b455a}
 .done-notice :is(select,button):focus-visible{outline:2px solid #fff;outline-offset:2px}
 .done-notice .done-close{width:44px;padding:0;border-color:transparent;font-size:18px}
+/* 記録や入力の窓を開いている間は、下の保存ボタンを隠さないよう上へ出す */
+#app:has(#overlay:not([hidden]))~.done-notice{top:14px;bottom:auto}
 @media(max-width:770px){.done-notice{bottom:calc(80px + env(safe-area-inset-bottom,0px));width:calc(100vw - 28px)}}`;
 
   function shiftDate(value, days) {
@@ -230,13 +232,16 @@ ${planMarkup()}
       wait();
     }
     const ownership = () => ({ ownerRoom: getSnapshot().roomId, ownerUser: getSnapshot().currentUser });
-    async function saveReason(ids, reason) {
+    // 完了したあとで付ける、理由とメモ。
+    async function saveDone(ids, patch, label) {
       const tasks = ids.map(taskById);
-      if (tasks.some(task => !task?.completed)) { notify('完了ではなくなったタスクがあるため、理由を変えられません。'); return false; }
-      const saved = await send({ type: 'task.plan', items: tasks.map(task => ({ id: task.id, revision: Number(task.revision), patch: { completedReason: reason } })), ...ownership() }, `完了の理由を「${reason}」にしました`);
+      if (tasks.some(task => !task?.completed)) { notify('完了ではなくなったタスクがあるため、変えられません。'); return false; }
+      const saved = await send({ type: 'task.plan', items: tasks.map(task => ({ id: task.id, revision: Number(task.revision), patch })), ...ownership() }, label);
       if (saved) onChanged(ids);
       return saved;
     }
+    const saveReason = (ids, reason) => saveDone(ids, { completedReason: reason }, `完了の理由を「${reason}」にしました`);
+    const saveMemo = (id, memo) => saveDone([id], { completedMemo: memo }, '完了メモを保存しました');
     box.addEventListener('click', async event => {
       event.stopPropagation();
       if (event.target.closest('[data-done-close]')) return hide();
@@ -266,7 +271,7 @@ ${planMarkup()}
       wait();
     });
 
-    return Object.freeze({ open, show, hide, saveReason, isOpen: () => dialog.open,
+    return Object.freeze({ open, show, hide, saveReason, saveMemo, isOpen: () => dialog.open,
       completed: (before) => show(before.length > 1 ? `${before.length}件のタスクを完了しました` : `「${before[0].title}」を完了しました`, before) });
   }
   root.WorkBoardOriginBulkEdit = Object.freeze({ css, LIMIT, REASONS, DONE, planFor, shiftDate, create });

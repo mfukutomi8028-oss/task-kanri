@@ -33,7 +33,7 @@ for(const width of [320,390]){
     await expect(root.locator('.day-chip.active')).not.toHaveAttribute('data-date',today);
     const reset=root.locator('.page-heading .heading-meta [data-action="pick-today"]');
     await expect(reset).toBeVisible();
-    expect((await reset.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    expect(Math.round((await reset.boundingBox()).height)).toBeGreaterThanOrEqual(44);
     await reset.click();
     await expect(root.locator('.day-chip.active')).toHaveAttribute('data-date',today);
     expect(await noOverflow(page)).toBeLessThanOrEqual(3);

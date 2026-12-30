@@ -27,7 +27,7 @@
 <fieldset><legend>種類</legend>${Object.entries(KINDS).filter(([kind]) => !project || kind !== 'schedules').map(([kind, label]) => check(kind, label, true)).join('')}</fieldset>
 <fieldset><legend>対象</legend>${check('who', '自分の分と全員の分', !project, 'radio', 'mine') + check('who', 'ほかの人の分も含める', Boolean(project), 'radio', 'all')}</fieldset>
 ${check('memo', '予定のメモとタスクの説明も入れる', false)}
-<p>外部のカレンダーに入れると、件名・場所・担当の名前がその会社のサービスに保存されます。患者さんなど、個人の情報が含まれないことを確かめてください。</p>
+<p>外部のカレンダーに入れると、件名・場所・担当の名前がその会社のサービスに保存されます。お客さまや患者さんなど、個人の情報が含まれないことを確かめてください。</p>
 <details><summary>取り込み方</summary><ul><li>Googleカレンダー：PCで設定を開き、「インポート / エクスポート」から、このファイルを選びます。</li><li>Outlook：予定表の「予定表を追加」から「ファイルからアップロード」を選びます。以前からのPC版では「ファイル」→「開く/エクスポート」→「インポート」です。</li><li>もう一度取り込むと、同じものは新しい内容に置き換わります。ボードで消したものは、カレンダーからは消えません。</li></ul></details>
 <p role="status"></p><p class="project-error" role="alert" hidden></p>
 <footer><button type="button" class="secondary-button" data-cancel>やめる</button><button type="submit" class="primary-button">保存する</button></footer></form>`;

@@ -4,7 +4,7 @@
 (function installOriginRoleView(root) {
   'use strict';
   if (root.WorkBoardOriginRoleView) return;
-  const EDITS = ['task-done', 'task-check', 'task-copy', 'task-inline-status', 'task-archive', 'task-knowledge', 'task-reason', 'task-schedule-new', 'related-event-menu', 'related-event-edit',
+  const EDITS = ['task-done', 'task-check', 'task-copy', 'task-inline-status', 'task-archive', 'task-knowledge', 'task-reason', 'task-done-memo', 'task-schedule-new', 'related-event-menu', 'related-event-edit',
     'related-event-manage', 'related-event-unlink', 'workflow-add', 'workflow-remove', 'duplicate-merge', 'duplicate-pick', 'duplicate-clear', 'bulk-toggle', 'bulk-edit', 'bulk-done', 'bulk-status-apply',
     'task-select-shown', 'schedule-copy', 'schedule-move-open', 'memo-task', 'archive-restore', 'template-new', 'template-edit', 'category-style-save', 'management-write', 'comment-reaction'];
   const SHARED = ['tasks', 'events', 'memos', 'knowledge'];

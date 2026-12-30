@@ -23,7 +23,8 @@
   }
   function persist(){try{localStorage.setItem(cacheKey,JSON.stringify(workflow))}catch(_){}}
   function load(){workflow=normalize(safeJson(localStorage.getItem(cacheKey)||'{}',{}))}
-  function tasks(){const v=safeJson(localStorage.getItem(taskKey)||'[]',[]);return Array.isArray(v)?v:[]}
+  // ログインして使うときは、画面が受け取っている一覧をそのまま見る。端末の控えは、ログインの無い検査だけが持つ。
+  function tasks(){if(window.WorkBoardSession?.current?.()?.account)return window.WorkBoardPaletteBridge?.allTasks()||[];const v=safeJson(localStorage.getItem(taskKey)||'[]',[]);return Array.isArray(v)?v:[]}
   function taskMap(){return new Map(tasks().map(t=>[String(t?.id||''),t]))}
   function isCompleted(t){return String(t?.status||'')==='完了'}
   function depIds(id){return Object.keys(workflow.dependencies?.[String(id)]||{})}

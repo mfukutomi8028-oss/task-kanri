@@ -181,8 +181,8 @@ test('Ver.330 audit: workflow update is a workflow-core event, not a canonical t
 });
 
 test('Ver.330 audit: canonical status completion does not itself clear pinned state', () => {
-  const transition = app.match(/async function transitionTaskStatus\(task, status, memo = ""\) \{[\s\S]*?\n\}/)?.[0] || '';
-  assert.ok(transition.length > 0, 'canonical transitionTaskStatus must exist');
+  const transition = app.match(/async function changeStatus\(id, status\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(transition.length > 0, 'canonical changeStatus must exist');
   assert.match(transition, /draft\.status = status/);
   assert.match(transition, /if \(isCompletedStatus\(status\)\)/);
   assert.doesNotMatch(transition, /draft\.pinned\s*=\s*false/);

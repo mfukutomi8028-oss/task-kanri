@@ -3,7 +3,7 @@
 (function installFirstPaintGuardV304() {
   'use strict';
 
-  const VERSION = '822';
+  const VERSION = '823';
   const root = document.documentElement;
   const bootClass = 'wb-first-paint-v304';
 
@@ -98,7 +98,7 @@
 })();
 
 window.WORK_BOARD_RELEASE = Object.freeze({
-  version: "822",
+  version: "823",
   requiredAssets: [
     "trouble-log.js",
     "origin-task-picker.js", "reminder-center.js", "japanese-holidays.js", "push-worker.js", "origin-messaging-entry.js", "origin-messaging-launcher.js", "origin-messaging-live.js", "origin-messaging.css", "origin-messaging.js", "workspace-messaging-activity.js", "workspace-messaging-api.js", "workspace-messaging-confirmations.js", "workspace-messaging-core.js", "workspace-messaging-directory-sync.js", "workspace-messaging-file-draft.js", "workspace-messaging-live-commands.js", "workspace-messaging-notifications.js", "workspace-messaging-personal.js", "workspace-messaging-record-links.js", "workspace-messaging-refs.js", "workspace-messaging-reference-picker.js", "workspace-messaging-inline-refs.js", "workspace-messaging-inline-editor.js", "workspace-messaging-business-draft.js", "workspace-messaging-session.js", "workspace-messaging-shared.js", "workspace-messaging-search.js", "workspace-messaging-store.js", "workspace-messaging-unread-sync.js",

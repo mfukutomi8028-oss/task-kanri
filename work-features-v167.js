@@ -119,7 +119,6 @@
     const { ref, onValue } = firebaseModules;
     onValue(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/businessMemos`), snapshot => {
       featureState.memos = snapshot.val() || {};
-      localStorage.setItem(memoStorageKey(), JSON.stringify(featureState.memos));
       notifyPaletteMemoPreview();
     }, error => {
       console.warn('Business memo subscription degraded.', error);
@@ -128,7 +127,6 @@
       featureState.taskStarts = snapshot.val() || {};
       featureState.startsLoaded = true;
       window.dispatchEvent(new Event('workboard:task-starts-changed'));
-      localStorage.setItem(startStorageKey(), JSON.stringify(featureState.taskStarts));
       cleanupOrphanStarts();
     });
     onValue(ref(featureState.db, `roomsV2/${featureState.roomId}/shared/tasks`), snapshot => {
@@ -247,7 +245,7 @@
     ensureFirebase,
     firebaseModules,
     finiteRevision,
-    persistLocalMemos: () => localStorage.setItem(memoStorageKey(), JSON.stringify(featureState.memos)),
+    persistLocalMemos: () => featureState.online || localStorage.setItem(memoStorageKey(), JSON.stringify(featureState.memos)),
     renderMemoView: notifyPaletteMemoPreview
   });
 
@@ -294,7 +292,7 @@
     finiteRevision,
     currentUser,
     loadLocalStarts,
-    persistLocalStarts: starts => localStorage.setItem(startStorageKey(), JSON.stringify(starts)),
+    persistLocalStarts: starts => featureState.online || localStorage.setItem(startStorageKey(), JSON.stringify(starts)),
     reportCleanupError: error => console.warn('Could not clean orphan task start date', error)
   });
 

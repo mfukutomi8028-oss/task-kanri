@@ -30,8 +30,9 @@ const $ = (id) => document.getElementById(id);
 const DEFAULT_STATUSES = ["未着手", "対応中", "確認待ち", "保留", "完了"];
 const COMPLETED_STATUS = "完了";
 const PRIORITY_ORDER = { "緊急": 0, "高": 1, "中": 2, "低": 3 };
-const DEFAULT_CATEGORIES = ["PC", "プリンタ", "ネットワーク", "電子カルテ", "Web/HP", "アカウント", "業者対応", "定期作業", "その他"];
-const DEFAULT_USERS = ["福冨", "森井"];
+const DEFAULT_CATEGORIES = ["PC", "プリンタ", "ネットワーク", "Web/HP", "アカウント", "業者対応", "定期作業", "その他"];
+// メンバーの一覧が届くまでの仮の値。ログインしているときは本人だけにし、知らない人の名前を出さない。
+const DEFAULT_USERS = session.account ? [session.user] : ["福冨", "森井"];
 const DEFAULT_TASK_TEMPLATES = [
   {
     id: "printer",
@@ -51,7 +52,7 @@ const DEFAULT_TASK_TEMPLATES = [
     priority: "中",
     tags: "キッティング, 端末",
     description: "用途：\n設置場所：\n利用者：",
-    checklist: "初期設定\nPC名設定\nドメイン参加\n必要ソフト導入\nプリンタ設定\n電子カルテ接続確認\n現地設置\n利用者確認"
+    checklist: "初期設定\nPC名設定\nドメイン参加\n必要ソフト導入\nプリンタ設定\n業務ソフト接続確認\n現地設置\n利用者確認"
   },
   {
     id: "account",
@@ -62,16 +63,6 @@ const DEFAULT_TASK_TEMPLATES = [
     tags: "アカウント",
     description: "対象者：\n所属：\n必要な権限：",
     checklist: "申請内容確認\nアカウント作成\n権限設定\n初期パスワード連絡\nログイン確認"
-  },
-  {
-    id: "karte",
-    name: "電子カルテ端末確認",
-    title: "電子カルテ端末確認",
-    category: "電子カルテ",
-    priority: "高",
-    tags: "電子カルテ, 現地確認",
-    description: "対象端末：\n場所：\n症状：",
-    checklist: "端末起動確認\nネットワーク確認\nMALL接続確認\nプリンタ確認\n資格確認関連の影響確認\n利用者確認"
   },
   {
     id: "web",
@@ -91,10 +82,10 @@ const DEFAULT_TASK_TEMPLATES = [
     priority: "中",
     tags: "業者待ち",
     description: "業者名：\n問い合わせ内容：\n回答期限：",
-    checklist: "問い合わせ内容整理\n業者へ連絡\n回答確認\n院内共有\n必要に応じて再依頼"
+    checklist: "問い合わせ内容整理\n業者へ連絡\n回答確認\n社内共有\n必要に応じて再依頼"
   }
 ];
-const DEFAULT_COLORS = { "福冨": "#3c92df", "森井": "#4ebd69" };
+const DEFAULT_COLORS = session.account ? {} : { "福冨": "#3c92df", "森井": "#4ebd69" };
 const ROOM_ID = getRoomId();
 // 全員で使うデータと、本人だけが読み書きできるデータの保存場所。
 const SHARED_PATH = window.WorkBoardSession.sharedPath(ROOM_ID);
@@ -209,6 +200,23 @@ function todosKey() {
   return `system-task-todos:${ROOM_ID}`;
 }
 
+// 端末に控えを持つのは、ログインの無い見本と検査だけ。ログインして使うときは持たない。
+// 件数が増えると端末の上限（約5MB）に当たって保存できなくなり、使えなくなった人の端末にも中身が残るため。
+const LOCAL_COPY = /^(system-task-(tasks|schedules|knowledge|todos|start-dates)|system-business-memos):/;
+function saveLocalCopy(key, value) {
+  if (!session.account) localStorage.setItem(key, JSON.stringify(value));
+}
+// 名前や分類など、次に開いたときの見た目のための控え。端末に書けなくても、画面と保存は止めない。
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) { console.warn('端末に控えを書けませんでした', error); }
+}
+// 以前の版がこの端末に残した控えを消す。元のデータは共有の保存先にある。
+function removeLocalCopies() {
+  try {
+    Object.keys(localStorage).filter(key => LOCAL_COPY.test(key)).forEach(key => localStorage.removeItem(key));
+  } catch (error) { console.warn('以前の控えを片付けられませんでした', error); }
+}
+
 function activityReadAtKey() {
   return `system-task-activity-read-at:${ROOM_ID}:${getCurrentUser()}`;
 }
@@ -233,7 +241,7 @@ function loadFavoriteTaskIds(user = getCurrentUser()) {
 
 function saveFavoriteTaskIds() {
   state.favoriteTaskIds = [...new Set((state.favoriteTaskIds || []).map(id => String(id || "")).filter(Boolean))];
-  localStorage.setItem(favoriteTaskIdsKey(), JSON.stringify(state.favoriteTaskIds));
+  remember(favoriteTaskIdsKey(), JSON.stringify(state.favoriteTaskIds));
 }
 
 function isTaskStarred(taskId) {
@@ -262,6 +270,7 @@ function setupFirebase() {
     projectStore.start();
     return;
   }
+  removeLocalCopies();
   state.db = session.db;
   state.dbApi = { ref, get, onValue, set, update, push, remove, serverTimestamp, runTransaction };
   state.sharedRef = ref(state.db, SHARED_PATH);
@@ -278,6 +287,9 @@ function setupFirebase() {
   onValue(ref(state.db, '.info/connected'), snapshot => {
     const online = snapshot.val() === true;
     connectedOnce ||= online;
+    state.offline = connectedOnce && !online;
+    // 通信の失敗で止めた保存を、つながり直したら再開する。
+    if (online && Object.values(state.collectionState).every(value => value === 'ready')) setConnectionMode('remote-online');
     if (connectedOnce) window.dispatchEvent(new CustomEvent('workboard:connection', { detail: { online } }));
   });
 
@@ -295,7 +307,7 @@ function setupFirebase() {
     syncCurrentUserStatuses();
     if (typeof meta.roomName === "string") {
       state.roomName = meta.roomName;
-      localStorage.setItem(roomNameKey(), state.roomName);
+      remember(roomNameKey(), state.roomName);
     }
     markCollectionReady("meta");
     // 利用者・分類・使える時間を他の人が変えたとき、開いている画面にも反映する。
@@ -422,9 +434,15 @@ function normalizeTask({ notice, descriptionFormat, fields, ...task }) {
     completedAt: task.completedAt ? finiteTimestamp(task.completedAt, 0) : 0,
     completedMemo: String(task.completedMemo || ""),
     completedReason: COMPLETION_REASONS.includes(task.completedReason) ? task.completedReason : "",
+    // 完了にする直前の状態。完了を取り消したときに戻す先になる。
+    completedFrom: isCompletedStatus(task.status) ? String(task.completedFrom || "") : "",
     knowledgeId: String(task.knowledgeId || ""),
     lastChange: normalizeActivityChange(task.lastChange)
   };
+}
+
+function completedFrom(task) {
+  return isCompletedStatus(task?.status) ? task.completedFrom || '' : task?.status || '';
 }
 
 function normalizeRevision(value) {
@@ -441,7 +459,7 @@ function committedKey(collection, id) { return `${collection}:${id}`; }
 
 function persistCollectionCache(collection) {
   const key = RECORD_CACHE_KEYS[collection];
-  if (key) localStorage.setItem(key(), JSON.stringify(state[collection]));
+  if (key) saveLocalCopy(key(), state[collection]);
 }
 
 function affectedCollections(affectedPaths = []) {
@@ -541,7 +559,7 @@ function applyTodoSync(action) {
     const todo = canonicalTodoRecord(id, record);
     return todo ? [todo] : [];
   });
-  localStorage.setItem(todosKey(), JSON.stringify(state.todos));
+  saveLocalCopy(todosKey(), state.todos);
   if (action.type === 'receive-authoritative-snapshot') scheduleSubscribedRender();
   else render();
 }
@@ -886,8 +904,16 @@ const TRASHED_WRITES = Object.freeze({
 // 記録に書く対象。件名は書かず、番号（まだ無ければ内部の番号）だけにする。
 const auditTaskTarget = id => projectStore.numberOf(id) ? `#${projectStore.numberOf(id)}` : id;
 
+// 切れている間に書くと、いつ終わるか分からないまま「保存中」が続く。少しだけ待ち、戻らなければ保存しなかったとはっきり返す。
+const RECONNECT_WAIT = 6000;
+async function isReachable() {
+  for (let waited = 0; state.offline && waited < RECONNECT_WAIT; waited += 200) await new Promise(resolve => setTimeout(resolve, 200));
+  return !state.offline;
+}
+
 // targets は、消すものの番号が id と違うとき（繰り返しのまとめて削除など）にだけ渡す。
 async function executeWrite(kind, id, writer, targets = null) {
+  if (!await isReachable()) return { ok: false, error: 'network-or-read-failure' };
   if (!TRASHED_WRITES[kind]) return sharedWriteCoordinator.execute(kind, id, writer);
   const [action, type] = TRASHED_WRITES[kind], items = targets || [{ kind: type, id }];
   return sharedWriteCoordinator.execute(kind, id, key => window.WorkBoardTrash.around(action, auditTaskTarget(items[0].id), items, () => writer(key)));
@@ -897,8 +923,8 @@ async function executeWrite(kind, id, writer, targets = null) {
 function showWriteFailure(result, fallback = '保存できませんでした。入力内容を確認して再試行してください') {
   if (result?.error === 'remote-content-changed' || result?.error === 'revision-or-relation-mismatch') return toast('他の更新と競合しました。最新内容を確認してください', true);
   if (result?.error === 'already-deleted') return toast('すでに削除されています。画面を更新しました。', true);
-  if (result?.error === 'permission-denied') return toast('権限がないため保存できません。競合ではありません。', true);
-  if (result?.error === 'network-or-read-failure') return toast('通信を確認できないため保存できません。競合ではありません。', true);
+  if (result?.error === 'permission-denied') return toast('権限がないため保存できません。', true);
+  if (result?.error === 'network-or-read-failure') return toast('インターネットにつながっていないため、保存していません。つながってから、もう一度お試しください。', true);
   if (result?.error === 'delete-not-persisted') return toast('共同データ上で削除を確認できなかったため、画面からは削除していません。通信状態を確認して再試行してください。', true);
   if (result?.error === 'transaction-aborted-or-invariant-failure') return toast('保存処理を完了できませんでした。再試行してください。', true);
   if (result?.error === 'write-not-available') return toast('共同データの状態を確認中またはエラーのため保存できません。', true);
@@ -1200,7 +1226,7 @@ function getActivityReadAt() {
   // 初回だけは現在時刻を基準にする。
   // 既存タスク・過去データを大量にお知らせしないため。
   const now = Date.now();
-  localStorage.setItem(key, String(now));
+  remember(key, String(now));
   return now;
 }
 
@@ -1411,7 +1437,7 @@ function getScheduleReminderMap() {
 }
 
 function setScheduleReminderMap(map) {
-  localStorage.setItem(scheduleReminderSeenKey(), JSON.stringify(map || {}));
+  remember(scheduleReminderSeenKey(), JSON.stringify(map || {}));
 }
 
 function scheduleReminderKey(schedule) {
@@ -2076,6 +2102,7 @@ async function completeTasks({ ids, expectedRevisions }) {
   for (const original of selected) {
     const task = cloneTask(original);
     task.status = COMPLETED_STATUS;
+    task.completedFrom = completedFrom(original);
     task.completedAt = task.completedAt || Date.now();
     task.updatedAt = Date.now(); task.updatedBy = getCurrentUser();
     task.lastChange = makeTaskChangeInfo(original, task);
@@ -2191,28 +2218,15 @@ function applyTaskDraft(records, original, draft) {
 }
 
 async function commitTaskDraft(kind, original, draft) {
-  return executeWrite(kind, original.id, async () => {
-    const apply = records => applyTaskDraft(records, original, draft).records;
-    if (state.connectionMode === 'local-only') {
-      const records = Object.fromEntries(state.tasks.map(item => [item.id, item]));
-      const snapshot = { tasks: apply(records) };
-      const childId = snapshot.tasks[original.id]?.nextRecurringTaskId;
-      const affectedPaths = [`${SHARED_PATH}/tasks/${original.id}`, ...(childId ? [`${SHARED_PATH}/tasks/${childId}`] : [])];
-      applyCommittedResult({ snapshot, affectedPaths, mutationKind: kind });
-      return { committed: true, snapshot, snapshotScope: 'root', affectedPaths, mutationKind: kind };
-    }
-    let conflict = false;
-    const remote = await runTransaction(state.tasksRef, current => {
-      try { return apply(current || {}); } catch (error) { conflict = error.message === 'conflict'; return; }
-    }, TASK_WRITE);
-    if (!remote.committed) throw new Error(conflict ? 'revision-or-relation-mismatch' : 'transaction-aborted-or-invariant-failure');
-    const tasks = remote.snapshot?.val() || {};
-    const snapshot = { tasks };
-    const childId = tasks[original.id]?.nextRecurringTaskId;
-    const affectedPaths = [`${SHARED_PATH}/tasks/${original.id}`, ...(childId ? [`${SHARED_PATH}/tasks/${childId}`] : [])];
-    applyCommittedResult({ snapshot, affectedPaths, mutationKind: kind });
-    return { committed: true, snapshot, snapshotScope: 'root', affectedPaths, mutationKind: kind };
-  });
+  let applied;
+  try { applied = applyTaskDraft(Object.fromEntries(state.tasks.map(item => [item.id, item])), original, draft); }
+  catch { return { ok: false, error: 'revision-or-relation-mismatch' }; }
+  const base = normalizeRevision(original.revision), { records, recurring } = applied;
+  // 変えたタスクだけを送る。タスク全体を読み替えて送ると、件数に比例して、全員の画面へ全件が送り直される。
+  if (!recurring || state.tasks.some(item => item.id === recurring.id))
+    return executeWrite(kind, original.id, () => transactionRecord('tasks', original.id, base, () => records[original.id]));
+  // 繰り返しの次の回は、完了と同じ1回の更新で作る。
+  return commitTaskSet(kind, { [original.id]: records[original.id], [recurring.id]: records[recurring.id] }, { [original.id]: base, [recurring.id]: -1 });
 }
 
 async function persistTask(task) {
@@ -2574,13 +2588,15 @@ async function requestTaskDelete(id, base, options = {}) {
   return result;
 }
 
-async function changeStatus(id, status, memo = "") {
-  const task = state.tasks.find(t => t.id === id);
-  if (!task) return;
-  return transitionTaskStatus(task, status, memo);
+// 完了を取り消すときは、完了にする前の状態へ戻す。覚えていないか、もう選べない状態なら、最初の状態にする。
+function statusBeforeDone(task) {
+  const before = task?.completedFrom;
+  return before && !isCompletedStatus(before) && taskStatusList(task.projectId).includes(before) ? before : getDefaultOpenStatus(task?.projectId);
 }
 
-async function transitionTaskStatus(task, status, memo = "") {
+async function changeStatus(id, status) {
+  const task = state.tasks.find(t => t.id === id);
+  if (!task) return { ok: false, error: 'not-found' };
   status = normalizeStatus(status);
   const draft = cloneTask(task);
   const beforeStatus = draft.status;
@@ -2589,31 +2605,20 @@ async function transitionTaskStatus(task, status, memo = "") {
   draft.updatedBy = getCurrentUser();
   if (isCompletedStatus(status)) {
     draft.completedAt = draft.completedAt || Date.now();
-    if (memo) draft.completedMemo = memo;
+    draft.completedFrom = completedFrom(task);
   } else {
     draft.completedAt = 0;
     draft.completedMemo = "";
     draft.completedReason = "";
+    draft.completedFrom = "";
   }
-  draft.lastChange = makeActivityChange("状態変更", [`状態: ${beforeStatus} → ${status}`, memo ? `完了メモ: ${shortText(memo, 40)}` : ""], {
-    historyText: `状態を「${beforeStatus}」から「${status}」へ変更しました。${memo ? " 完了メモ：" + memo : ""}`
+  draft.lastChange = makeActivityChange("状態変更", [`状態: ${beforeStatus} → ${status}`], {
+    historyText: `状態を「${beforeStatus}」から「${status}」へ変更しました。`
   });
   draft.history = appendHistory(draft.history, draft.lastChange.historyText);
   const result = await commitTaskDraft('task-status', task, draft);
   if (!result.ok) return showWriteFailure(result, '状態を変更できませんでした。');
   return result;
-}
-
-// memo を渡したときは、その内容で完了にする。渡さないときだけ、メモをたずねる。
-async function completeTaskWithMemo(id, memo) {
-  const task = state.tasks.find(t => t.id === id);
-  if (!task) return { ok: false, error: 'not-found' };
-  memo ??= prompt("完了メモを残しますか？\n再発時の確認点や対応内容があれば入力してください。", task.completedMemo || "");
-  if (memo === null) return { ok: false, error: 'cancelled' };
-  // Keep the revision captured before the prompt. Another browser might
-  // have edited the task while the operator was entering a completion memo.
-  // commitTaskDraft performs the final remote CAS on this original revision.
-  return transitionTaskStatus(task, COMPLETED_STATUS, memo.trim());
 }
 
 // 書式は本文とは別に持つ。本文と合わない書式は捨て、本文だけを残す。
@@ -2657,8 +2662,8 @@ function applyCommentChanges(draft, values, original) {
   add('担当', original.assignee, next.assignee);
   add('期限', due(original), due(next));
   Object.assign(draft, next);
-  if (isCompletedStatus(next.status)) draft.completedAt = draft.completedAt || Date.now();
-  else Object.assign(draft, { completedAt: 0, completedMemo: '', completedReason: '' });
+  if (isCompletedStatus(next.status)) Object.assign(draft, { completedAt: draft.completedAt || Date.now(), completedFrom: completedFrom(original) });
+  else Object.assign(draft, { completedAt: 0, completedMemo: '', completedReason: '', completedFrom: '' });
   return changes;
 }
 
@@ -2840,7 +2845,7 @@ async function reorderUsers(source, target) {
   const previous = [...state.users];
   state.users = uniqueUsers(next);
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previous; localStorage.setItem(usersKey(), JSON.stringify(previous)); return showWriteFailure(result, 'ユーザーの順番を保存できませんでした。'); }
+  if (!result?.ok) { state.users = previous; remember(usersKey(), JSON.stringify(previous)); return showWriteFailure(result, 'ユーザーの順番を保存できませんでした。'); }
   render();
   toast("ユーザーの順番を変更しました");
   return result;
@@ -2853,7 +2858,7 @@ async function reorderStatuses(source, target) {
   const previous = [...state.statuses];
   state.statuses = uniqueStatuses(next);
   const result = await saveStatusSettings();
-  if (!result?.ok) { state.statuses = previous; localStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態の順番を保存できませんでした。'); }
+  if (!result?.ok) { state.statuses = previous; remember(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態の順番を保存できませんでした。'); }
   render();
   toast("状態の順番を変更しました");
   return result;
@@ -2866,7 +2871,7 @@ async function reorderCategories(source, target) {
   const previous = [...state.categories];
   state.categories = uniqueCategories(next);
   const result = await saveCategorySettings(true);
-  if (!result?.ok) { state.categories = previous; localStorage.setItem(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類の順番を保存できませんでした。'); }
+  if (!result?.ok) { state.categories = previous; remember(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類の順番を保存できませんでした。'); }
   render();
   toast("分類の順番を変更しました");
   return result;
@@ -2881,7 +2886,7 @@ async function addUser(rawName, color) {
   state.userColors = { ...state.userColors, [name]: color || "#7c5cff" };
   setUsers(state.users,{persist:false});
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; localStorage.setItem(usersKey(), JSON.stringify(previousUsers)); localStorage.setItem(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを追加できませんでした。'); }
+  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; remember(usersKey(), JSON.stringify(previousUsers)); remember(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを追加できませんでした。'); }
   return result;
 }
 
@@ -2896,14 +2901,14 @@ async function deleteUser(name) {
   state.users = state.users.filter(u => u !== target);
   delete state.userColors[target];
   const result = await saveUserSettings(true);
-  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; localStorage.setItem(usersKey(), JSON.stringify(previousUsers)); localStorage.setItem(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを削除できませんでした。'); }
+  if (!result?.ok) { state.users = previousUsers; state.userColors = previousColors; remember(usersKey(), JSON.stringify(previousUsers)); remember(colorsKey(), JSON.stringify(previousColors)); return showWriteFailure(result, 'ユーザーを削除できませんでした。'); }
   render();
   return result;
 }
 
 function setUsers(users, options = {}) {
   state.users = uniqueUsers(users);
-  localStorage.setItem(usersKey(), JSON.stringify(state.users));
+  remember(usersKey(), JSON.stringify(state.users));
   if (options.persist !== false) saveUserSettings(true);
   if (!options.silent) render();
 }
@@ -2911,7 +2916,7 @@ function setUsers(users, options = {}) {
 function setUserColors(colors, options = {}) {
   const safeColors = Object.fromEntries(Object.entries(colors || {}).filter(([name, color]) => sanitizeUser(name) && isSafeColor(color)));
   state.userColors = { ...state.userColors, ...safeColors };
-  localStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
+  remember(colorsKey(), JSON.stringify(state.userColors));
   if (options.persist !== false) saveUserSettings(true);
   if (!options.silent) render();
 }
@@ -2922,8 +2927,8 @@ function isSafeColor(value) {
 }
 
 async function saveUserSettings(remote = true) {
-  localStorage.setItem(usersKey(), JSON.stringify(state.users));
-  localStorage.setItem(colorsKey(), JSON.stringify(state.userColors));
+  remember(usersKey(), JSON.stringify(state.users));
+  remember(colorsKey(), JSON.stringify(state.userColors));
   if (remote) return persistMetaFields({ users: state.users, userColors: state.userColors, usersUpdatedAt: Date.now() });
 }
 
@@ -2998,7 +3003,7 @@ function commonStatusList() {
 const taskStatusList = projectId => ownStatusesOf(projectId) || commonStatusList();
 function syncCurrentUserStatuses() {
   state.statuses = state.statusSettings.list || state.sharedStatuses || loadStatuses();
-  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
+  remember(statusesKey(), JSON.stringify(state.statuses));
 }
 function isCompletedStatus(status) {
   return normalizeText(status) === normalizeText(COMPLETED_STATUS);
@@ -3024,7 +3029,7 @@ async function addStatus(rawName) {
   if (completeIndex >= 0) state.statuses.splice(completeIndex, 0, name);
   else state.statuses.push(name);
   const result = await saveStatusSettings();
-  if (!result?.ok) { state.statuses = previous; localStorage.setItem(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態を追加できませんでした。'); }
+  if (!result?.ok) { state.statuses = previous; remember(statusesKey(), JSON.stringify(previous)); return showWriteFailure(result, '状態を追加できませんでした。'); }
   render();
   toast("状態を追加しました");
   return result;
@@ -3042,7 +3047,7 @@ async function renameStatus(oldName, newValue) {
   const result = await commitStatusAndTaskUpdates('status-rename', nextStatuses, updates);
   if (!result.ok) return showWriteFailure(result, '状態名を更新できませんでした。');
   state.statuses = nextStatuses;
-  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
+  remember(statusesKey(), JSON.stringify(state.statuses));
   render();
   toast("状態を更新しました");
   return result;
@@ -3070,14 +3075,14 @@ async function deleteStatus(name) {
   const result = await commitStatusAndTaskUpdates('status-delete', nextStatuses, updates);
   if (!result.ok) return showWriteFailure(result, '状態を削除できませんでした。');
   state.statuses = nextStatuses;
-  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
+  remember(statusesKey(), JSON.stringify(state.statuses));
   render();
   toast("状態を削除しました");
   return result;
 }
 async function saveStatusSettings() {
   state.statuses = uniqueStatuses(state.statuses);
-  localStorage.setItem(statusesKey(), JSON.stringify(state.statuses));
+  remember(statusesKey(), JSON.stringify(state.statuses));
   return executeWrite('status-settings', 'own', async () => {
     const affectedPaths = [`${PERSONAL_PATH}/statusSettings`];
     if (state.connectionMode === 'local-only') return { committed: true, affectedPaths };
@@ -3102,7 +3107,7 @@ function loadCategoryStyles() {
 }
 function setCategoryStyles(styles) {
   state.categoryStyles = window.WorkBoardProjectCore.normalizeCategoryStyles(styles);
-  localStorage.setItem(categoryStylesKey(), JSON.stringify(state.categoryStyles));
+  remember(categoryStylesKey(), JSON.stringify(state.categoryStyles));
 }
 // 担当者ごとの、1週間に使える時間。
 function weekHoursKey() {
@@ -3114,7 +3119,7 @@ function loadWeekHours() {
 }
 function setWeekHours(values) {
   state.weekHours = window.WorkBoardProjectCore.normalizeWeekHours(values);
-  localStorage.setItem(weekHoursKey(), JSON.stringify(state.weekHours));
+  remember(weekHoursKey(), JSON.stringify(state.weekHours));
 }
 // お知らせの相手をまとめたグループ。
 function peopleGroupsKey() {
@@ -3126,7 +3131,7 @@ function loadPeopleGroups() {
 }
 function setPeopleGroups(values) {
   state.peopleGroups = window.WorkBoardProjectCore.normalizePeopleGroups(values);
-  localStorage.setItem(peopleGroupsKey(), JSON.stringify(state.peopleGroups));
+  remember(peopleGroupsKey(), JSON.stringify(state.peopleGroups));
 }
 // 分類の名前を変える・消すとき、色とテンプレートも同じ保存で合わせる。無いときは書き込みの対象に含めない。
 function categoryStyleFields(name, next = '') {
@@ -3167,7 +3172,7 @@ async function addCategory(rawName) {
   const previous = [...state.categories];
   state.categories = [...state.categories, name];
   const result = await saveCategorySettings(true);
-  if (!result?.ok) { state.categories = previous; localStorage.setItem(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類を追加できませんでした。'); }
+  if (!result?.ok) { state.categories = previous; remember(categoriesKey(), JSON.stringify(previous)); return showWriteFailure(result, '分類を追加できませんでした。'); }
   render();
   return result;
 }
@@ -3194,7 +3199,7 @@ async function renameCategory(oldName, newValue) {
   const result = await commitMetaAndTaskUpdates('category-rename', { categories: nextCategories, categoriesUpdatedAt: Date.now(), ...styleFields }, updates);
   if (!result.ok) return showWriteFailure(result, '分類名を更新できませんでした。');
   if (styleFields.categoryStyles) setCategoryStyles(styleFields.categoryStyles);
-  state.categories = nextCategories; localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  state.categories = nextCategories; remember(categoriesKey(), JSON.stringify(state.categories));
   render();
   toast("分類を更新しました");
   return result;
@@ -3216,19 +3221,19 @@ async function deleteCategory(name) {
   const result = await commitMetaAndTaskUpdates('category-delete', { categories: nextCategories, categoriesUpdatedAt: Date.now(), ...styleFields }, updates);
   if (!result.ok) return showWriteFailure(result, '分類を削除できませんでした。');
   if (styleFields.categoryStyles) setCategoryStyles(styleFields.categoryStyles);
-  state.categories = nextCategories; localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  state.categories = nextCategories; remember(categoriesKey(), JSON.stringify(state.categories));
   render();
   toast("分類を削除しました");
   return result;
 }
 function setCategories(categories, options = {}) {
   state.categories = uniqueCategories(categories);
-  localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  remember(categoriesKey(), JSON.stringify(state.categories));
   if (options.persist !== false) saveCategorySettings(true);
   if (!options.silent) render();
 }
 async function saveCategorySettings(remote = true) {
-  localStorage.setItem(categoriesKey(), JSON.stringify(state.categories));
+  remember(categoriesKey(), JSON.stringify(state.categories));
   if (remote) return persistMetaFields({ categories: state.categories, categoriesUpdatedAt: Date.now() });
 }
 
@@ -3285,13 +3290,13 @@ function loadTaskTemplates() {
 
 function setTaskTemplates(templates, options = {}) {
   state.taskTemplates = uniqueTemplates(templates);
-  localStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
+  remember(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
   if (options.persist !== false) saveTemplateSettings(true);
   if (!options.silent) render();
 }
 
 async function saveTemplateSettings(remote = true) {
-  localStorage.setItem(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
+  remember(taskTemplatesKey(), JSON.stringify(state.taskTemplates));
   if (remote) return persistMetaFields({ taskTemplates: state.taskTemplates, taskTemplatesUpdatedAt: Date.now() });
 }
 
@@ -4256,6 +4261,7 @@ async function savePaletteNextTaskV370(command) {
     completedAt: isCompletedStatus(status) ? (existing?.completedAt || now) : 0,
     completedMemo: isCompletedStatus(status) ? (existing?.completedMemo || '') : '',
     completedReason: isCompletedStatus(status) ? (existing?.completedReason || '') : '',
+    completedFrom: completedFrom(existing),
     descriptionFormat: textFormat(description, command.descriptionFormat === undefined ? existing?.descriptionFormat : command.descriptionFormat),
     notice: noticeOf(command.notify),
     knowledgeId: existing?.knowledgeId || ''
@@ -4313,6 +4319,8 @@ window.WorkBoardPaletteBridge = Object.freeze({
   },
   // Comment UI reads the canonical subscribed task, not an optional browser
   // cache. Return only the needed fields as a copy.
+  // ほかの部品が、タスクどうしのつながりを調べるときに読む。書き換えないこと。
+  allTasks() { return state.tasks; },
   readCommentTask(taskId) {
     const task = state.tasks.find(item => item.id === String(taskId || ''));
     if (!task) return null;
@@ -4597,10 +4605,10 @@ window.WorkBoardPaletteBridge = Object.freeze({
         break;
       }
       case 'task.complete':
-        result = await completeTaskWithMemo(id, command.memo);
+        result = await changeStatus(id, COMPLETED_STATUS);
         break;
       case 'task.reopen':
-        result = await changeStatus(id, getDefaultOpenStatus(state.tasks.find(task => task.id === id)?.projectId));
+        result = await changeStatus(id, statusBeforeDone(state.tasks.find(task => task.id === id)));
         break;
       // 保存期間を過ぎたタスク。確認は一覧でまとめて済ませているので、繰り返しの扱いを1件ずつ聞かない。
       case 'task.expire':

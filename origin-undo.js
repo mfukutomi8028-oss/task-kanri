@@ -13,10 +13,11 @@
     let timer = 0, run = null;
     const hide = () => { clearTimeout(timer); box.hidden = true; run = null; };
     const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (box.matches(':hover') || box.contains(mount.activeElement)) wait(); else hide(); }, NOTICE_TIME); };
-    function show(message, action) {
+    function show(message, action, name = '元に戻す') {
       // 同じ場所に出る、ほかのお知らせと重ねない。
       for (const other of mount.querySelectorAll('#originDoneNotice,#originToast')) other.hidden = true;
       box.querySelector('p').textContent = message;
+      box.querySelector('[data-undo]').textContent = name;
       run = action; box.hidden = false; wait();
     }
     box.addEventListener('click', event => {

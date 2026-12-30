@@ -74,6 +74,9 @@
     void store.ready.then(() => root.WorkBoardInquiry.unread()).then(count => { replies = count; if (count && isActive()) refresh(); }, cause => console.warn('問い合わせの返信を確かめられませんでした', cause));
     store.subscribe(() => { sideChanged(); if (isActive()) refresh(); });
 
+    // いま開いている場所の名前。部署に分けていない企業では出さない。
+    const place = () => shown() ? store.departments().find(item => item.id === here())?.name || '全社' : '';
+
     // ---- 左メニュー ----------------------------------------------------------
     const due = item => item.due && item.id !== here() ? `<small class="is-due" aria-label="自分の今日までのタスク${item.due}件">${item.due}</small>` : '';
     function placeRow(item, mark) {
@@ -294,7 +297,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       if (!items.length || hidden === key) return leaving;
       return `${leaving}<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
     }
-    return Object.freeze({ render, sideMarkup, todayMarkup, action, banner });
+    return Object.freeze({ place, render, sideMarkup, todayMarkup, action, banner });
   }
   root.WorkBoardOriginDepartments = Object.freeze({ css: css + root.WorkBoardOriginGuests.css, create });
 })(window);

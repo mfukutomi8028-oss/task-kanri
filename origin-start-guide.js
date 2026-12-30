@@ -11,7 +11,7 @@
       stages: [['準備', ['現状と困りごとを整理する|導入準備|0|3|6|利用部門への聞き取り；現行の契約と費用；連携しているシステム', '必要な条件をまとめる|導入準備|3|3|8|必須の条件；希望の条件；セキュリティの条件', '候補の比較と見積もり|業者対応|6|5|6|見積もりの依頼；比較表の作成；デモの確認']],
         ['構築', ['導入計画と体制を決める|導入準備|11|2|4|連絡先；役割分担；切り戻しの条件', '設定と動作の確認|設定|13|7|20|初期設定；アクセス権限；バックアップと復元の確認', '利用者向け手順書を作る|設定|17|4|8|']],
         ['切り替え', ['利用者への案内と説明会|運用|21|3|6|日時の案内；手順書の配布', '本番へ切り替える|運用|24|1|8|事前バックアップ；切り替え；動作確認', '切り替え後の確認と改善|運用|25|5|6|問い合わせの集計；未解決の確認']]] },
-    { id: 'care', field: '医療・介護', name: '業務改善・委員会活動', color: 'teal', description: '課題の整理、試行、定着まで。患者さんを特定できる情報は書かないでください。',
+    { id: 'care', field: '医療・介護', name: '業務改善・委員会活動', color: 'teal', description: '課題の整理、試行、定着まで。個人を特定できる情報は書かないでください。',
       stages: [['課題の整理', ['現状の業務の流れを書き出す|業務改善|0|4|4|担当部署；所要時間；困っている点', '目標と確かめ方を決める|業務改善|4|2|2|', '関係部署へ相談する|会議|6|3|3|']],
         ['試行', ['新しい手順の案を作る|手順書|9|4|6|安全面の確認；例外のときの対応', '一部の部署で試す|業務改善|13|10|8|開始の案内；気づきの記録', '試行の結果をまとめる|業務改善|23|3|4|']],
         ['定着', ['手順書を確定して周知する|手順書|26|4|4|承認；掲示・配布；古い手順書の回収', '研修を行う|研修|28|3|4|', '1か月後に実施状況を確認する|業務改善|46|3|3|']]] },
@@ -82,7 +82,7 @@
 .start-steps li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:14px 4px;border-bottom:1px solid var(--line-soft)}
 .start-steps li:last-child{border-bottom:0}
 .start-mark{display:grid;place-items:center;width:28px;height:28px;border:2px solid var(--line);border-radius:50%;font-size:13px;font-weight:700;color:var(--muted)}
-.is-done>.start-mark{border-color:var(--green);background:var(--green);color:var(--paper)}
+.is-done>.start-mark{border-color:var(--success);background:var(--success);color:var(--paper)}
 .start-steps strong{display:block;font-size:15px;line-height:1.5}
 .start-steps .is-done strong{color:var(--muted);font-weight:500}
 .start-templates{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr));gap:12px}

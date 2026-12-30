@@ -39,7 +39,7 @@
 ${item ? '' : places.length > 1 ? `<label>載せる場所<select id="bulletinPlace" name="place">${places.map(id => `<option value="${esc(id)}"${form.place === id ? ' selected' : ''}>${esc(store.placeName(id))}</option>`).join('')}</select></label>` : `<p class="project-note">載せる場所：${esc(store.placeName(places[0]))}</p>`}
 <label>題名<input id="bulletinTitle" name="title" maxlength="80" required value="${value('title')}"></label><label>内容<textarea id="bulletinBody" name="body" maxlength="3000" required style="min-height:180px">${value('body')}</textarea></label>
 <label>掲載の終わり（任意）${dateControl('until', form.until || '')}</label><label class="office-check"><input type="checkbox" name="confirm" id="bulletinConfirm"${form.confirm ? ' checked' : ''}>「読みました」を押してもらう</label>
-<p class="project-note">終わりの日を過ぎると、一覧の下の「掲載を終えたお知らせ」へ移ります。患者さんの情報は書かないでください。${item ? '内容を直すと、読んだ人も未読に戻ります。' : ''}</p>
+<p class="project-note">終わりの日を過ぎると、一覧の下の「掲載を終えたお知らせ」へ移ります。お客さまや患者さんなど、個人が分かる情報は書かないでください。${item ? '内容を直すと、読んだ人も未読に戻ります。' : ''}</p>
 ${error ? `<p class="project-error" role="alert">${esc(error)}</p>` : ''}<div class="project-actions"><button class="primary-button"${busy ? ' disabled' : ''}>${item ? '保存' : '載せる'}</button><button type="button" class="secondary-button" data-action="bulletin-cancel">やめる</button></div></form></section>`;
     }
     function readersMarkup(item) {
