@@ -1,4 +1,5 @@
 import { openRoute } from './helpers/origin-nav.mjs';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Test only synthetic offline data; never connect to the production database.
@@ -36,6 +37,7 @@ for(const width of [320,390,1366,1920]){
    }
   }
   await nav.locator('[data-route="tasks"]').click();
+  await openTaskSearch(root);
   await expect(root.locator('#originTaskQuery')).toBeVisible();
   if(width<=390){
    const toggle=root.locator('[data-action="task-advanced-toggle"]');
