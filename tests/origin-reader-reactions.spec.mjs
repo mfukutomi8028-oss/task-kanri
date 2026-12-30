@@ -121,7 +121,8 @@ for(const width of [320,390,1366]){
   await summary.focus();
   await summary.press('Enter');
   await expect(extra).toHaveAttribute('open','');
-  for(const action of ['task-star','task-copy','task-knowledge','close']){
+  // スマホでは、閉じる操作は右上の「×」だけにする。
+  for(const action of ['task-star','task-copy','task-knowledge',...(width>770?['close']:[])]){
    const button=extra.locator('[data-action="'+action+'"]');
    await expect(button).toBeVisible();
    expect(await button.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
@@ -186,8 +187,9 @@ for(const width of [320,390,1366]){
    expect(metrics.scrollWidth-metrics.viewportWidth).toBeLessThanOrEqual(2);
    await expect(field).toHaveText(longText);
   }
-  const minHeight=await field.evaluate(el=>parseFloat(getComputedStyle(el).minHeight));
-  expect(minHeight).toBeGreaterThanOrEqual(width>770?180:150);
+  // スマホの説明は、はじめは低く、書いた分だけ伸びる。
+  const roomFor=await field.evaluate(el=>el.getBoundingClientRect().height);
+  expect(roomFor).toBeGreaterThanOrEqual(width>770?180:150);
   await sheet.locator('button[form="editForm"]').click();
   await expect(root.locator('#overlay')).toBeHidden();
   const saved=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks

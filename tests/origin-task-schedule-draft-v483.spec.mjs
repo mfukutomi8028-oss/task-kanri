@@ -46,7 +46,7 @@ test('Origin creates a linked schedule from a task and restores inspector after 
  await expect(sheet.locator('.origin-schedule-intro')).toContainText('日時は仮入力');
  await form.locator('[name="title"]').fill('保存前にキャンセル');
  page.once('dialog',dialog=>dialog.accept());
- await sheet.locator('[data-action="close"]').last().click();
+ await sheet.locator('.sheet-close').click();
  await expect(sheet.locator('#panelHeading')).toHaveText(created.title);
  await expect(sheet.locator('.origin-task-related-section')).toContainText('0件');
  await sheet.locator('[data-action="task-schedule-new"]').click();

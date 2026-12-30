@@ -125,7 +125,7 @@ for(const width of [320,390]){
  test('Origin '+width+'px keyboard reading order follows date, view and search controls',async({page})=>{
    const root=await launch(page,width,'order');
    await root.locator('#mobileNav [data-route="calendar"]').click();
-   const order=await root.locator('.origin-calendar-controls > #originDateJump, .origin-calendar-controls > .origin-schedule-view, .origin-calendar-controls > .origin-schedule-filter-toggle')
+   const order=await root.locator('.calendar-tools .period #originDateJump, .origin-calendar-controls > .origin-schedule-view, .origin-calendar-controls > .origin-schedule-filter-toggle')
      .evaluateAll(elements=>elements.map(el=>el.id==='originDateJump'?'date':el.classList.contains('origin-schedule-view')?'view':'filter'));
    expect(order).toEqual(['date','view','filter']);
    expect(await noOverflow(page)).toBeLessThanOrEqual(3);

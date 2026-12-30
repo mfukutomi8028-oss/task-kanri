@@ -1,3 +1,4 @@
+import { openMoreFields } from './helpers/origin-phone.mjs';
 import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
@@ -42,7 +43,7 @@ for (const width of [1366, 390]) test(`${width}px：グループを作り、相�
   await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');
   expect((await snapshot(page)).peopleGroups[0]).toMatchObject({ name: '外来', members: ['田中', '佐藤', '鈴木'] });
 
-  if (width < 771) { await root.locator('#createBtn').click(); await root.locator('#createMenu [data-kind="tasks"]').click(); }
+  if (width < 771) { await root.locator('#createBtn').click(); await root.locator('#createMenu [data-kind="tasks"]').click(); await openMoreFields(root.locator('#editForm')); }
   else await root.locator('[data-action="new"]:visible').first().click();
   const picker = root.locator('.people-picker:visible'), everyone = picker.getByRole('button', { name: '全社の全員（3人）' }), group = picker.locator('[data-action="people-group"]:not([data-id="everyone"])'), chosen = () => picker.locator('[name="notify"]:checked').evaluateAll(boxes => boxes.map(box => box.value));
   await expect(group).toHaveText('外来（2人）'); // 自分は数えない

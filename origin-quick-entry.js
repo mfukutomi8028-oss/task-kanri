@@ -85,7 +85,7 @@
     function put(form, field, value) {
       const input = control(form, field);
       if (!input || input.value === value) return;
-      if (field === 'due') root.WorkBoardDateSegments.setValue(input, value); else input.value = value;
+      if (field === 'due' || field === 'dueTime') root.WorkBoardDateSegments.setValue(input, value); else input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }

@@ -4,6 +4,8 @@
 // iPhoneでは showPicker() と click() で開けない（WebKit 261703）ため、本物の欄を透明にして上に重ね、指で直接押してもらう。
 (function installDateSegmentControlsV230() {
   const SELECTOR = 'input[type="date"], input[type="datetime-local"]';
+  const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+  const EMPTY = { date: "日付を選ぶ", "datetime-local": "日時を選ぶ", time: "時刻を選ぶ" };
   const DATE_MIN = "1900-01-01";
   const DATE_MAX = "9999-12-31";
 
@@ -83,6 +85,7 @@
   const byTouch = () => window.matchMedia("(hover:none) and (pointer:coarse)").matches;
 
   function touchText(value) {
+    if (/^\d{2}:\d{2}/.test(value)) return value.slice(0, 5);
     const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/);
     if (!match) return "";
     const [, year, month, day, time] = match, date = new Date(Number(year), Number(month) - 1, Number(day));
@@ -97,12 +100,12 @@
     text.setAttribute("aria-hidden", "true");
     const mark = document.createElement("span");
     mark.className = "date-touch-mark";
-    mark.innerHTML = pickerIcon();
+    mark.innerHTML = source.type === "time" ? CLOCK : pickerIcon();
     source.before(wrapper);
     wrapper.append(mark, text, source);
     if (!source.closest("label") && !source.getAttribute("aria-label")) source.setAttribute("aria-label", "日付");
     const show = () => {
-      text.textContent = touchText(source.value) || (source.type === "date" ? "日付を選ぶ" : "日時を選ぶ");
+      text.textContent = touchText(source.value) || EMPTY[source.type];
       wrapper.classList.toggle("is-empty", !source.value);
     };
     source.addEventListener("input", show);
@@ -327,7 +330,8 @@
   }
 
   function patchAll(root) {
-    root.querySelectorAll(SELECTOR).forEach(buildControl);
+    // iPhoneの時刻の欄は、空のとき何も表示しない。触れる端末では、日付と同じ見た目にする。
+    root.querySelectorAll(byTouch() ? `${SELECTOR}, input[type="time"]` : SELECTOR).forEach(buildControl);
   }
 
   window.WorkBoardDateSegments = Object.freeze({

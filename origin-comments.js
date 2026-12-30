@@ -92,7 +92,7 @@ ${phrases.markup()}<div class="comment-send"><button class="primary-button" type
     }
     function setField(target, name, value) {
       const control = target.elements[name];
-      if (name === 'dueDate' && root.WorkBoardDateSegments) root.WorkBoardDateSegments.setValue(control, value);
+      if ((name === 'dueDate' || name === 'dueTime') && root.WorkBoardDateSegments) root.WorkBoardDateSegments.setValue(control, value);
       else control.value = value;
     }
     // 画面を開いている間に別の人が変えた項目は、触っていなければ新しい値へそろえる。
