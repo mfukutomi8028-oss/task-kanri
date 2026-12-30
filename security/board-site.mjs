@@ -240,7 +240,8 @@ export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,li
         }
         await endJob('site',!stopped.length,stopped.join('、'));
       }
-      if(backup.job.isNight(now)){
+      // 夜に取れないまま日がたったときと、まだ1つも無いときは、次の夜を待たずに取る。
+      if(backup.job.isNight(now)||!jobsFresh(await listJobs(),now).backup){
         try{
           const result=await backup.job.run();
           await endJob('backup',result.finished,result.finished?`${result.units}か所・${(result.bytes/1000000).toFixed(1)}MB・${result.days}日分`:`残り${result.left}か所${result.failed?`（${result.failed}か所は取れませんでした）`:''}`);

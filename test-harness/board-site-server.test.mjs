@@ -247,7 +247,9 @@ test('続けて呼ばれても10分に1回だけ動き、昼は控えを取ら�
   const f=fixture();await night(f);const made=backups(f).length;f.data.roomsV2.later={shared:{}};
   await night(f,NIGHT+60000);assert.equal(backups(f).length,made);
   await night(f,NIGHT+11*60000);assert.equal(backups(f).length,made+1,'夜の間に増えた場所も取る');
-  const day=fixture();await night(day,Date.parse('2027-04-05T12:00:00+09:00'));assert.equal(backups(day).length,0);
+  const noon=Date.parse('2027-04-05T12:00:00+09:00'),day=fixture();await night(day,noon);assert.equal(backups(day).length,made,'まだ1つも無ければ昼でも取る');
+  day.data.roomsV2.later={shared:{}};await night(day,noon+HOUR);assert.equal(backups(day).length,made,'新しい控えがあれば、昼は取らない');
+  await night(day,noon+31*HOUR);assert.equal(backups(day).length,2*made+1,'夜に取れないまま日がたてば、昼でも取る');
 });
 
 test('取れない場所があれば「終わった」としない。次の回に残りだけを続ける',async t=>{
