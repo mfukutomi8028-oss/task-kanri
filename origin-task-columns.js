@@ -60,7 +60,7 @@
 @media(min-width:771px){
 .origin-task-collection.origin-task-layout-list{container:task-list/inline-size}
 .origin-task-collection.origin-task-layout-list.origin-tasks-compact :is(.item-row,.task-columns-head){display:grid;grid-template-columns:44px minmax(200px,400fr) var(--task-columns) 214px;gap:10px}
-.origin-task-collection.origin-tasks-compact .task-columns-head{position:sticky;top:60px;z-index:4;align-items:center;margin:0 12px 4px;padding:4px 17px;border-radius:9px;background:var(--bg);color:var(--muted);font-size:12px}
+.origin-task-collection.origin-tasks-compact .task-columns-head{position:sticky;top:60px;z-index:4;align-items:center;margin:0;padding:2px 10px 2px 4px;border-bottom:1px solid var(--line);background:var(--paper);color:var(--muted);font-size:12px}
 .origin-tasks-compact .task-columns-head>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .origin-tasks-compact .task-columns-head>.is-title{grid-column:2}
 .origin-task-layout-list.origin-tasks-compact .item-row :is(.item-assignee,.item-date,.item-cell){display:block;min-width:0;overflow:hidden;color:var(--ink-soft);font-size:12px;line-height:1.5;text-overflow:ellipsis;white-space:nowrap}

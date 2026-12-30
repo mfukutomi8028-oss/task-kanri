@@ -68,7 +68,8 @@ for(const width of [320,390,1366]){
    return {top:r.top,bottom:r.bottom,headerBottom:header.bottom,viewport:innerHeight};
   });
   expect(position.top).toBeGreaterThanOrEqual(position.headerBottom-5);
-  expect(position.bottom).toBeLessThan(position.viewport-45);
+  // 帯は画面の下に浮く。下端は画面の中に収まる。
+  expect(position.bottom).toBeLessThanOrEqual(position.viewport-(width<=770?45:16));
   const before=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks.length);
   await bar.locator('[data-action="bulk-clear"]').click();
   await expect(bar).toHaveCount(0);

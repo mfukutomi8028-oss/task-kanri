@@ -54,10 +54,11 @@ for(const width of [1366]){
     await attachScreenshot(testInfo,page,'origin-tasks-compact-'+width);
     const geometry=await rows.evaluateAll(elements=>elements.map(el=>{
       const r=el.getBoundingClientRect(),title=el.querySelector('.item-name');
-      return {y:r.y,height:r.height,borderRadius:parseFloat(getComputedStyle(el).borderTopLeftRadius),font:parseFloat(getComputedStyle(title).fontSize)};
+      return {y:r.y,height:r.height,line:parseFloat(getComputedStyle(el).borderBottomWidth),font:parseFloat(getComputedStyle(title).fontSize)};
     }));
-    expect(geometry.every(x=>x.borderRadius>=10&&x.font>=14)).toBe(true);
-    for(let i=1;i<geometry.length;i++)expect(geometry[i].y-(geometry[i-1].y+geometry[i-1].height)).toBeGreaterThanOrEqual(5);
+    // 行は箱ではなく、下の細い線で区切る。
+    expect(geometry.every(x=>x.line>=1&&x.height>=52&&x.font>=14)).toBe(true);
+    for(let i=1;i<geometry.length;i++)expect(geometry[i].y-(geometry[i-1].y+geometry[i-1].height)).toBeGreaterThanOrEqual(-1);
     await expect(rows.first().locator('[data-action="open"][data-kind="tasks"]')).toBeVisible();
     await expect(rows.first().locator('[data-action="list-quick-edit"]')).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
@@ -86,11 +87,11 @@ for(const width of [390,1366]){
       await expect(rows.first().locator('.item-date .origin-task-fact-label')).toBeVisible();
       await expect(rows.first().locator('.item-assignee .origin-task-fact-label')).toBeVisible();
     }
-    // スマホの一覧は細い線で区切る。行どうしのすき間と角丸は、広い画面だけ。
+    // パソコンもスマホも、行は箱ではなく細い線で区切る。
     if(width>=768){
-    const cards=await rows.evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height,radius:parseFloat(getComputedStyle(el).borderTopLeftRadius)})));
-    expect(cards.every(x=>x.radius>=12)).toBe(true);
-    for(let i=1;i<cards.length;i++)expect(cards[i].y-(cards[i-1].y+cards[i-1].height)).toBeGreaterThanOrEqual(8);
+    const cards=await rows.evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height,line:parseFloat(getComputedStyle(el).borderBottomWidth),pad:parseFloat(getComputedStyle(el).paddingTop)})));
+    expect(cards.every(x=>x.line>=1&&x.pad>=10)).toBe(true);
+    for(let i=1;i<cards.length;i++)expect(cards[i].y-(cards[i-1].y+cards[i-1].height)).toBeGreaterThanOrEqual(-1);
     }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
   });
