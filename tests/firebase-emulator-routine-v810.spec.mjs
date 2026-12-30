@@ -184,6 +184,7 @@ test('きまりの状態になると知らせ、使わない機能は全員の�
   await expect(side(staff, '掲示板')).toBeVisible();
   await page.locator('[data-feature="bulletin"]').uncheck();
   await expect(side(staff, '掲示板')).toHaveCount(0);
+  expect(Object.values(await readDb(`roomsV2/${ROOM}/audit`)).map(({ action, detail }) => `${action} ${detail}`)).toContain('member.feature 掲示板を使わない');
   await shot(page, 'v810-features');
   await page.evaluate(() => { const snapshot = window.WorkBoardPaletteBridge.readSnapshot(); return window.WorkBoardPaletteBridge.dispatch({ type: 'task.status', id: 'task-a', status: '対応中', revision: 1, ownerRoom: snapshot.roomId, ownerUser: snapshot.currentUser }); });
   await expect.poll(async () => Object.values(await readDb(`roomsV2/${ROOM}/personal/${uidOf('課長')}/inbox`) || {}).filter(item => item.type === 'rule').length).toBe(1);
