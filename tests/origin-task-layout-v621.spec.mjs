@@ -193,8 +193,8 @@ for(const width of [390,1366]){
   if(width<768){expect(box.width).toBeGreaterThanOrEqual(44);expect(box.height).toBeGreaterThanOrEqual(42);}
   await done.click();
   await expect.poll(()=>completed(first)).toBe(true);
-  // 完了メモは、広い画面でだけ毎回たずねる。
-  expect(asked).toHaveLength(width<771?0:1);
+  // 完了は1回押すだけ。メモは、終わったタスクの詳細で付ける。
+  expect(asked).toEqual([]);
   await expect(root.locator('#overlay')).toBeHidden();
   await expect(done).toHaveCount(0);
   // 行が消えたあとは、次の行から続けられる。
