@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  checks: read
+  pull-requests: read
   pages: write
   id-token: write
 
@@ -29,6 +31,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+
+      # 画面とログイン方式の検査（regression）が、取り込んだ変更の先頭で成功しているときだけ公開する。
+      # 急いで前の版へ戻すときは、この作業を手動で動かす（workflow_dispatch）。そのときはこの確認を飛ばす。
+      - name: Require the merged change to have passed the regression checks
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node test-harness/require-regression.mjs
 
       # Reuse npm downloads for the exact pinned dependency tree.
       - name: Restore npm package cache

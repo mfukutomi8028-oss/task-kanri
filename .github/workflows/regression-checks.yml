@@ -146,7 +146,7 @@ jobs:
       - name: Install test dependencies
         run: npm ci --no-audit --no-fund
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium || (sleep 20 && npx playwright install --with-deps chromium)
       - name: Browser regression (targeted PR/main or full daily)
         shell: bash
         env:
@@ -250,7 +250,7 @@ jobs:
       - name: Install test dependencies
         run: npm ci --no-audit --no-fund
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium || (sleep 20 && npx playwright install --with-deps chromium)
       - name: Origin sticky and memo cross-device Firebase Emulator test
         run: npm run test:firebase:sticky:v659
       - name: Firebase Emulator write tests
@@ -309,7 +309,7 @@ jobs:
       - name: Boot the Edge entry and confirm it fails closed
         run: node test-harness/edge-boot-smoke.mjs deno
       - name: Install Chromium and WebKit
-        run: npx playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps chromium webkit || (sleep 20 && npx playwright install --with-deps chromium webkit)
       - name: Messaging screen specs (Chromium and WebKit, no retries)
         shell: bash
         run: npx playwright test -c playwright.messaging.config.mjs 2>&1 | tee messaging-results.log
