@@ -163,6 +163,17 @@ test('詳細は下へ引いて閉じられ、もとの一覧に戻る', async ({
   await expect(row('資料の更新')).toBeVisible();
 });
 
+test('お知らせは、メニューを開いている間だけ退き、閉じるとまた見える', async ({ page }) => {
+  const { root } = await open(page);
+  await page.evaluate(() => window.WorkBoardReminderCenter.sync('intake', Array.from({ length: 4 }, (_, index) => ({ key: `見本${index}`, kind: 'intake', id: `n${index}`, title: `届いた相談 ${index}`, at: Date.now() }))));
+  const notice = page.locator('#workBoardReminderCenter');
+  await expect(notice).toBeVisible();
+  await root.locator('#sideToggle').click();
+  await expect(notice).toBeHidden();
+  await root.locator('.phone-menu [data-route="tools"]').click();
+  await expect(notice).toBeVisible();
+});
+
 test('幅を広げるとパソコンの画面に、狭めるとスマホの画面に切り替わる', async ({ page }) => {
   const { root } = await open(page);
   await expect(root.locator('.origin-task-collection .phone-row')).toHaveCount(3);

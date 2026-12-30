@@ -46,6 +46,7 @@ export function visibleReminders(items, records, now = Date.now()) {
 const STYLE = `
 :host{all:initial;display:block;position:fixed;inset:auto auto 20px 20px;margin:0;padding:0;border:0;background:none;overflow:visible;width:min(372px,calc(100vw - 24px));z-index:2147483000;font-family:Inter,"Noto Sans JP","Yu Gothic",Meiryo,system-ui,sans-serif;--paper:#fff;--ink:#1f2937;--muted:#5b6678;--line:#d9dfe8;--accent:#2f5bd0;--accent-ink:#fff;--soon:#8a4b00;--now:#b3261e;color:var(--ink)}
 :host([hidden]){display:none!important}
+:host([data-aside]){visibility:hidden}
 :host([data-mode=dark]){--paper:#222a38;--ink:#f1f4fa;--muted:#b5bfcf;--line:#3d485c;--accent:#9db8ff;--accent-ink:#141b2b;--soon:#ffc677;--now:#ffaaa2}
 *{box-sizing:border-box}
 section{display:flex;flex-direction:column;gap:8px;max-height:min(70dvh,560px);overflow:auto;margin:-20px;padding:20px;scrollbar-width:thin}
@@ -76,7 +77,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
   let options = { scope: () => '', sound: () => {} };
   // 受け取るか、PCの通知・音を出すか。設定の内容は notice-settings.js が決める。
   const policy = item => options.policy?.(item) || { show: true, desktop: true, sound: true };
-  let scope = null, records = {}, timer = 0, expanded = false, host = null, root = null, shownSignature = '', announced = new Set();
+  let aside = false, scope = null, records = {}, timer = 0, expanded = false, host = null, root = null, shownSignature = '', announced = new Set();
 
   const storageKey = () => `workBoardReminderCenter:${scope}`;
   function read() {
@@ -164,6 +165,7 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     const parent = [...doc.querySelectorAll('dialog[open]')].at(-1) || doc.body;
     if (host.parentNode !== parent) parent.append(host);
     host.dataset.mode = options.darkMode?.() ? 'dark' : 'light';
+    host.toggleAttribute('data-aside', aside);
     if (host.showPopover && !host.matches(':popover-open')) host.showPopover();
   }
   function element(name, className, text) {
@@ -245,6 +247,8 @@ export function createReminderCenter({ window: win = globalThis.window, now = ()
     sync(source, items) { useCurrentScope(); sources.set(source, items); render(); },
     // その一覧を開いている間は、同じ内容を重ねて出さない。離れると、未確認のものがまた出る。
     hold(source, on) { if (held.has(source) === Boolean(on)) return; if (on) held.add(source); else held.delete(source); render(); },
+    // スマートフォンのメニューを開いている間は、行き先をふさがないように退く。閉じると、未確認のものがまた見える。
+    stepAside(on) { aside = Boolean(on); host?.toggleAttribute('data-aside', aside); },
     alertOnce,
     notifyOnce,
     // 閉じているときの通知を押して開いた項目。画面に残っているものなら、確認した扱いにする。

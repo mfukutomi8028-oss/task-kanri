@@ -107,7 +107,8 @@ for (const width of [1366, 390]) test(`${width}px：変わったことは一度�
   await expect(banner).toContainText(newest); await expect(banner).not.toContainText('企業の管理者へ'); await shot(staff, `v813-news-banner-${width}`); await fits(staff);
   await banner.getByRole('button', { name: '確認しました' }).click();
   await expect(banner).toHaveCount(0); await expect.poll(() => readDb(`roomsV2/${ROOM}/personal/${uidOf('社員')}/newsSeen`)).toBeGreaterThan(800);
-  await staff.locator('#workspace .page-help').click();
+  if (width > 770) await staff.locator('#workspace .page-help').click();
+  else { await staff.locator('#sideToggle').click(); await staff.locator('.phone-menu [data-action="guide"]').click(); }
   await staff.getByRole('button', { name: '変わったこと' }).click();
   const dialog = staff.locator('.news-dialog');
   await expect(dialog).toContainText('週報'); await expect(dialog).not.toContainText('企業の管理者へ');

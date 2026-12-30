@@ -351,6 +351,9 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     menu.innerHTML = [['data-memo-nav-mode="business"', 'notes', '業務メモ'], ['data-memo-nav-mode="personal"', 'edit', '個人付箋'], ['data-route="tools"', 'more', 'その他'], ['data-action="settings-toggle"', 'settings', '設定'], ['data-action="guide"', 'info', '使い方']]
       .map(([attribute, glyph, label]) => `<button type="button" ${attribute}>${icon(glyph, 23)}<span>${label}</span></button>`).join('');
     $('#sideNav').prepend(menu);
+    const makeWay = () => root.WorkBoardReminderCenter?.stepAside(isPhone() && ($('#sideNav').classList.contains('is-open') || !$('#createMenu').hidden));
+    const opened = new root.MutationObserver(makeWay);
+    opened.observe($('#sideNav'), { attributeFilter: ['class'] }); opened.observe($('#createMenu'), { attributeFilter: ['hidden'] });
     const leave = document.createElement('button');
     leave.type = 'button'; leave.className = 'phone-search-close'; leave.setAttribute('aria-label', '検索を閉じる'); leave.innerHTML = icon('close', 18);
     leave.addEventListener('click', event => { event.stopPropagation(); closeSearch(); leave.blur(); });
@@ -636,7 +639,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     mount.addEventListener('pointercancel', event => void release(event));
     // カードを持ち上げている間と、面を引き下げている間だけ、画面の縦の動きを止める。受け口は、最初の動きから確実に届く画面全体に置く。
     root.addEventListener('touchmove', event => { if (event.cancelable && (['drag', 'swipe'].includes(gesture?.mode) || gesture?.pulling)) event.preventDefault(); }, { passive: false });
-    PHONE.addEventListener('change', () => { drop(); closeSideNav(); app.classList.remove('phone-typing'); render(); });
+    PHONE.addEventListener('change', () => { drop(); closeSideNav(); makeWay(); app.classList.remove('phone-typing'); render(); });
 
     return Object.freeze({ afterRender, entered, finish, isHeld, settled, showLane });
   }

@@ -38,7 +38,7 @@ for (const width of [1366, 390]) test(`${width}px：登録のみの人は、登�
   await page.setViewportSize({ width, height: 860 });
   await visit(page, '他部署');
   await page.locator('#createBtn').click();
-  await expect(page.locator('#createMenu [data-action="new"]:visible')).toHaveText([/タスク/, /ToDo/]);
+  await expect(page.locator('#createMenu [data-action="new"]:visible')).toHaveText(width > 770 ? [/タスク/, /ToDo/] : [/ToDo/, /タスク/]); // スマートフォンでは、よく使うものほど「＋」の近くに置く。
   await page.locator('#createMenu [data-kind="tasks"]').click();
   await expect(page.locator('.role-note')).toContainText('コメントで伝えて');
   await page.locator('#editForm [name="title"]').fill('プリンタの交換をお願いします');
