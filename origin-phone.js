@@ -517,13 +517,22 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
         if (index === near) nav.scrollTo({ left: button.offsetLeft - (nav.clientWidth - button.offsetWidth) / 2, behavior: calm() ? 'instant' : 'smooth' });
       });
     }
+    let endJump = null;
     function showLane(index) {
-      const board = boardOf(), lanes = board && lanesOf(board);
-      if (!lanes?.[index]) return;
-      // 送っている途中で近くの列に吸い付いて止まらないよう、着くまで位置合わせを止める。
-      const snap = () => { root.clearTimeout(late); board.removeEventListener('scrollend', snap); board.style.scrollSnapType = ''; }, late = root.setTimeout(snap, 900);
-      board.style.scrollSnapType = 'none'; board.addEventListener('scrollend', snap);
-      board.scrollTo({ left: lanes[index].offsetLeft - lanes[0].offsetLeft, behavior: calm() ? 'instant' : 'smooth' });
+      const board = boardOf(), key = board && lanesOf(board)[index]?.dataset.lane;
+      if (key === undefined) return;
+      endJump?.();
+      // 着く位置は、その時の画面から求める。送っている間に、ほかの変更で描き直されることがある。
+      const send = behavior => {
+        const now = boardOf(), lanes = now ? lanesOf(now) : [], lane = lanes.find(item => item.dataset.lane === key);
+        const left = lane && Math.min(lane.offsetLeft - lanes[0].offsetLeft, now.scrollWidth - now.clientWidth);
+        if (lane && Math.abs(now.scrollLeft - left) >= 2) now.scrollTo({ left, behavior }); else endJump?.();
+      };
+      // 送っている途中で近くの列に吸い付いて止まらないよう、着くまで位置合わせを止める。途中で止まったら、残りは一度で送る。
+      const end = () => { endJump = null; root.clearTimeout(late); mount.removeEventListener('pointerdown', end); board.style.scrollSnapType = ''; };
+      const late = root.setTimeout(() => { send('instant'); end(); }, 600);
+      endJump = end; board.style.scrollSnapType = 'none'; mount.addEventListener('pointerdown', end);
+      send(calm() ? 'instant' : 'smooth');
     }
     mount.addEventListener('scroll', event => { if (isPhone() && event.target === boardOf()) root.requestAnimationFrame(syncLaneTabs); }, true);
 
