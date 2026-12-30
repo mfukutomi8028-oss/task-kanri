@@ -18,8 +18,13 @@ export const isBoardMember=member=>record(member)&&['admin','editor','contributo
 export const loginOf=identity=>({at:identity.auth_time,strong:typeof identity.firebase?.sign_in_second_factor==='string'});
 /** サーバーが本人の代わりに書き込むときの印。許可の設定は、ここでも本人のログインの時刻と2段階認証を確かめる。 */
 export const loginClaims=login=>({auth_time:login?.at??0,...(login?.strong?{firebase:{sign_in_second_factor:'verified'}}:{})});
+/** その場所を持つ企業のルームの番号。企業のルームなら、その番号のまま。 */
+export async function companyOf(read,room){
+  const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null;
+  return origin?.company||origin?.from||room;
+}
 export async function mayUseCompany(read,room,uid,login){
-  const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,company=origin?.company||origin?.from||room;
+  const company=await companyOf(read,room);
   const [paused,guest,member,out,needed,days]=await Promise.all([read(`companies/${company}/paused`),company===room?null:read(`roomsV2/${company}/access/guests/${uid}`),company===room||read(`roomsV2/${company}/access/members/${uid}`),read(`roomsV2/${company}/access/logins/${uid}/s${login?.at}/out`),read(`roomsV2/${company}/access/secondFactor`),read(`roomsV2/${company}/access/loginDays`)]);
   return paused===null&&out===null&&(needed===null||login?.strong===true)&&(days===null||Date.now()<(login?.at+days*86400)*1000)&&(member===true||isBoardMember(member)||record(guest)&&guest.place===room&&guest.until>Date.now());
 }
@@ -29,7 +34,7 @@ export const isAccount=identity=>['password','microsoft.com'].includes(identity?
 
 // お試し期間（trialEnd）が過ぎた企業は、読むことだけできる。許可の設定（account-rules.mjs の inTerm）と同じ判定。
 export async function isCompanyWritable(read,room,now=Date.now()){
-  const origin=isSubRoomId(room)?await read(`roomsV2/${room}/access/origin`):null,end=await read(`companies/${origin?.company||origin?.from||room}/trialEnd`);
+  const end=await read(`companies/${await companyOf(read,room)}/trialEnd`);
   return !(Number.isFinite(end)&&end<now);
 }
 
@@ -38,10 +43,10 @@ export async function readBoardActor({verifyToken,read},value,room){
   let identity;try{identity=await verifyToken(value);}catch(_){return null;}
   const uid=identity?.uid;
   if(!key(uid,128)||!isAccount(identity))return null;
-  const [member,binding,allowed,writable]=await Promise.all([read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid,loginOf(identity)),isCompanyWritable(read,room)]);
+  const [company,member,binding,allowed,writable]=await Promise.all([companyOf(read,room),read(`roomsV2/${room}/access/members/${uid}`),read(`messagingAccessV1/${room}/${uid}`),mayUseCompany(read,room,uid,loginOf(identity)),isCompanyWritable(read,room)]);
   if(!isBoardMember(member)||!allowed)return null;
   const linked=record(binding)&&binding.uid===uid&&binding.active===true&&isPersonId(binding.personId);
-  return {uid,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:writable&&(member.role==='admin'||member.role==='editor'),canAdd:writable&&member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
+  return {uid,company,name:typeof member.name==='string'?member.name.slice(0,12):'',canEdit:writable&&(member.role==='admin'||member.role==='editor'),canAdd:writable&&member.role!=='viewer',personId:linked?binding.personId:'p_'+sha(uid).slice(0,32)};
 }
 
 const CODES=Object.freeze({ok:200,invalid:400,forbidden:403,missing:404,conflict:409,expired:409,'storage-limit':429,'daily-limit':429,limit:429,unavailable:503});

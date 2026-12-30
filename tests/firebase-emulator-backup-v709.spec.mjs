@@ -1,7 +1,7 @@
 import { openRoute } from './helpers/origin-nav.mjs';
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
+import { deleteDb, login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
 
 // 控えと復元を、本番と同じ保存規則と合成アカウントで確認する。
 const PROJECT = 'demo-task-kanri', ROOM = 'test-backup-v709', NOW = Date.UTC(2027, 0, 5), DAY = 86400000, S = sharedPath(ROOM), BOARD = `roomsV2/${ROOM}`, DOC = 'document-synthetic-1';
@@ -10,6 +10,7 @@ test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated Fi
 test.use({ storageState: { cookies: [], origins: [] } });
 const task = (title, change = {}) => ({ title, status: '未着手', assignee: '編集', category: 'PC', priority: '中', description: '', projectId: 'p', createdBy: '編集', createdAt: NOW, updatedAt: NOW, revision: 1, ...change });
 test.beforeEach(async () => {
+  await deleteDb('userBoards'); // 前の検査で作った部署が残ると、会社全体の控えになる
   await resetBoard(ROOM, { 管理: 'admin', 編集: 'editor', 閲覧: 'viewer' });
   // 戻す先は企業の部署なので、企業として登録しておく。
   await putDb(`companies/${ROOM}`, { createdAt: NOW, plan: { name: '合成の企業', seats: 5, departments: 3 } });

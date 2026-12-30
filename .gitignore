@@ -14,3 +14,8 @@
 # Short-lived CI/browser diagnostic logs, never publish them as source.
 /browser-results.log
 /firebase-results.log
+
+# 検査の画面の写しと、手元のエミュレータの記録。
+/test-results/
+/firebase-debug.log
+/database-debug.log

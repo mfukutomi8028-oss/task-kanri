@@ -102,12 +102,12 @@ for (const width of [1366, 390]) test(`${width}px：許した場所だけを、�
   await site.getByRole('button', { name: '合成株式会社' }).click();
   await expect(site.getByRole('heading', { name: '代理確認' })).toHaveCount(0);
   const boss = await open(browser, '社長', { width });
-  await boss.evaluate(() => window.WorkBoardAccount.open());
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople('rules'));
   await boss.getByText('運営者に見てもらう').click();
   await boss.getByLabel('見せる場所').selectOption({ label: '共同作業' }); await boss.getByLabel('見せる時間').selectOption({ label: '3時間' });
   await boss.getByRole('button', { name: '見せる', exact: true }).scrollIntoViewIfNeeded(); await shot(boss, `v814-support-allow-${width}`); await fits(boss);
   await boss.getByRole('button', { name: '見せる', exact: true }).click();
-  await expect(boss.locator('#accountDialog')).toContainText('まだ開いていません');
+  await expect(boss.locator('#peopleDialog')).toContainText('まだ開いていません');
 
   await site.reload(); await site.getByRole('button', { name: '合成株式会社' }).click();
   await expect(site.getByRole('heading', { name: '代理確認' })).toBeVisible(); await shot(site, `v814-support-site-${width}`); await fits(site);
@@ -119,8 +119,8 @@ for (const width of [1366, 390]) test(`${width}px：許した場所だけを、�
   const other = await open(browser, '運営', { width, path: `/?room=${ROOM}`, board: false });
   await expect(other.getByRole('heading', { name: 'この場所は開けません' })).toBeVisible();
 
-  await boss.locator('#accountDialog summary', { hasText: '運営者に見てもらう' }).click(); await boss.locator('#accountDialog summary', { hasText: '運営者に見てもらう' }).click();
-  await expect(boss.locator('#accountDialog')).toContainText('運営者が開きました');
+  await boss.locator('#peopleDialog summary', { hasText: '運営者に見てもらう' }).click(); await boss.locator('#peopleDialog summary', { hasText: '運営者に見てもらう' }).click();
+  await expect(boss.locator('#peopleDialog')).toContainText('運営者が開きました');
   await boss.getByRole('button', { name: '共同作業を見せるのをやめる' }).click();
   await expect(site.getByRole('heading', { name: 'この場所は開けません' })).toBeVisible({ timeout: 15000 });
   expect(await readDb('siteSupport')).toBeNull();

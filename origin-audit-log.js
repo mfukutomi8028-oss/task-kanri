@@ -33,7 +33,7 @@
       dialog.innerHTML = `<form method="dialog"><h2 id="originAuditTitle">操作の記録</h2>
 <div class="audit-filter"><label>期間<select name="period">${options(PERIODS)}</select></label><label>人<select name="person"><option value="">すべて</option></select></label><label>種類<select name="kind"><option value="">すべて</option>${options(Object.entries(audit.KINDS))}</select></label></div>
 <p class="audit-count" role="status">読み込んでいます…</p><div class="audit-list" tabindex="0" aria-label="記録の一覧"></div>
-<p class="quiet-small">各自の画面から記録する方式です。改造した画面からの操作までは証明できません。</p>
+<p class="quiet-small">「権限とメンバー」「部署」「公開範囲」「社外の人」の変更は、記録と同時でなければ保存できません。削除と書き出しは各自の画面から記録する方式で、改造した画面からの操作までは証明できません。</p>
 <footer><button type="button" class="secondary-button audit-old" data-audit="purge" hidden></button><button type="button" class="secondary-button" data-audit="csv" disabled>CSVで書き出す</button><button type="submit" class="primary-button">閉じる</button></footer></form>`;
       mount.appendChild(dialog);
       const form = dialog.querySelector('form'), status = dialog.querySelector('.audit-count'), box = dialog.querySelector('.audit-list'), purge = dialog.querySelector('[data-audit="purge"]'), csv = dialog.querySelector('[data-audit="csv"]');

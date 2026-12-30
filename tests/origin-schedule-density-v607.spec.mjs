@@ -24,7 +24,8 @@ async function seedTwoDays(page,slug){
   const neighborOffset=new Date().getDay()===0?-1:1;
   const dates=[];
   for(const [offset,title] of [[0,'今日の予定'+slug],[neighborOffset,'別日の予定'+slug]]){
-   const start=new Date();start.setHours(9,0,0,0);start.setDate(start.getDate()+offset);
+   // 始まっている予定には確認のお知らせが重なるので、いまの時刻から離れた時間に置く。
+   const start=new Date();start.setHours(start.getHours()<12?15:9,0,0,0);start.setDate(start.getDate()+offset);
    const end=new Date(start.getTime()+45*60000);
    const result=await bridge.dispatch({type:'schedule.create',revision:0,
      ownerRoom:s.roomId,ownerUser:s.currentUser,

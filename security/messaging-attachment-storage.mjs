@@ -13,6 +13,8 @@ const unavailable=()=>({status:'unavailable'});
 export function createFirebaseSupabaseAttachmentStore({supabase}={}){
   if(typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function')throw new TypeError('Trusted cloud attachment adapters required');
   const scope=target=>({p_room_id:target.roomId,p_conversation_id:target.conversationId,p_uploader_id:target.uploaderId,p_joined_at:target.joinedAt,p_request_id:target.requestId,p_slot:target.slot});
+  // 会話は企業のルームにだけあるので、メッセージの添付では企業の番号は roomId と同じ。
+  const companyOf=({company,roomId})=>company??roomId;
   async function rpc(name,args){const {data,error}=await supabase.rpc(name,args);return error||!data||typeof data.status!=='string'?unavailable():data;}
   return Object.freeze({
     rpc,
@@ -35,9 +37,9 @@ export function createFirebaseSupabaseAttachmentStore({supabase}={}){
       const {error}=await supabase.storage.from(bucket).remove([attachmentId]);
       return error?unavailable():{status:'removed'};
     },
-    reserve:target=>rpc('workboard_reserve_attachment_v1',{...scope(target),p_filename:target.filename,p_mime:target.mime,p_bytes:target.declaredBytes}),
+    reserve:target=>rpc('workboard_reserve_attachment_v2',{p_company:companyOf(target),...scope(target),p_filename:target.filename,p_mime:target.mime,p_bytes:target.declaredBytes}),
     finalize:target=>rpc('workboard_finalize_attachment_v1',{p_attachment_id:target.attachmentId,...scope(target),p_actual_bytes:target.actualBytes,p_sha256:target.sha256}),
-    readUsage:({roomId,conversationId,personId,joinedAt})=>rpc('workboard_attachment_usage_v1',{p_room_id:roomId,p_conversation_id:conversationId,p_person_id:personId,p_joined_at:joinedAt}),
+    readUsage:({company,roomId,conversationId,personId,joinedAt})=>rpc('workboard_attachment_usage_v2',{p_company:companyOf({company,roomId}),p_room_id:roomId,p_conversation_id:conversationId,p_person_id:personId,p_joined_at:joinedAt}),
     reserveDownload:({bytes})=>rpc('workboard_reserve_attachment_download_v1',{p_bytes:bytes})
   });
 }

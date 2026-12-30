@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 await import('../person-data-core.js');
 await import('../origin-retention.js');
-const { collect, table, former } = globalThis.WorkBoardPersonDataCore, { expired } = globalThis.WorkBoardOriginRetention;
+const { collect, table, former, stopped, stopDetail } = globalThis.WorkBoardPersonDataCore, { expired } = globalThis.WorkBoardOriginRetention;
 const person = { uid: 'uidB', name: '佐藤' };
 
 test('その人が書いたもの、担当したもの、その人についての記録だけを集める', () => {
@@ -23,6 +23,12 @@ test('利用を停止した人の名前は、操作の記録から分かる', ()
   const audit = { a: { at: 1, uid: 'uidB', name: '佐藤' }, b: { at: 2, uid: 'uidA', name: '鈴木' } };
   assert.deepEqual(former(audit, { uidB: { s1: {} }, uidC: { s1: {} } }, { uidA: { name: '鈴木' } }), [{ uid: 'uidC', name: '' }, { uid: 'uidB', name: '佐藤' }]);
   assert.deepEqual(former(null, null, null), []);
+});
+test('利用を停止した人だけを、新しい順に返す。戻った人と、個人の記録を消した人は出ない', () => {
+  const stop = (at, target) => ({ at, uid: 'uidA', name: '鈴木', action: 'member.stop', target });
+  const audit = { a: { at: 1, uid: 'uidB', name: '佐藤' }, b: stop(10, '佐藤'), c: stop(20, '高橋'), d: stop(5, '伊藤'), e: { ...stop(6, '伊藤'), action: 'member.forget' }, f: stop(3, '田中'), h: { ...stop(15, '渡辺'), detail: stopDetail('uidF') }, g: { at: 2, uid: 'uidE', name: '社外' } };
+  assert.deepEqual(stopped(audit, {}, { uidA: { name: '鈴木' }, uidD: { name: '田中' } }), [{ uid: '', name: '高橋', at: 20 }, { uid: 'uidF', name: '渡辺', at: 15 }, { uid: 'uidB', name: '佐藤', at: 10 }]);
+  assert.deepEqual(stopped(null, null, null), []);
 });
 test('完了してから決めた年数を過ぎたタスクだけを、古い順に出す', () => {
   const now = Date.parse('2027-01-10T00:00:00'), at = text => Date.parse(`${text}T00:00:00`);

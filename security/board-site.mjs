@@ -11,6 +11,9 @@ const MESSAGES_AT_ONCE=1000;
 // 稼働状況のページに出す知らせ。続けて開かれても、この時間は読み直さない。
 export const INCIDENT_STATES=Object.freeze(['checking','fixing','done']);
 const STATUS_CACHE=20000;
+// 定期の作業が、この時間うまく終わっていなければ止まっているとみなす。外からの見張りと管理者ボードが使う。
+const SLOT=600000,LIMITS_OF_JOBS=Object.freeze({site:26*HOUR,backup:30*HOUR});
+export const jobsFresh=(jobs,now)=>Object.fromEntries(Object.entries(LIMITS_OF_JOBS).map(([name,limit])=>[name,Date.parse(jobs.find(item=>item.job===name)?.ok_at||'')+limit>now]));
 export const dayOf=now=>new Date(now+JST).toISOString().slice(0,10);
 const isMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
 const isCompanyId=value=>board(value)&&!/^[dp]-/.test(value);
@@ -31,16 +34,16 @@ export function removalBlock(company,name,now){
   return typeof name==='string'&&name===company.plan.name?'':'invalid';
 }
 
-export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report}={}){
-  if([clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
+export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,listJobs,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report}={}){
+  if(['listRoomBackups','openRoomBackup'].some(name=>typeof backup?.[name]!=='function')||typeof backup?.job?.run!=='function'||[beginJob,endJob,listJobs,clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
   let shown=null;
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
-  async function guard(value,work,allowed=isSiteAdmin){
+  async function guard(value,work,allowed=isSiteAdmin,company=null){
     if(!token(value))return fail('invalid');
     let identity;try{identity=await verifyToken(value);}catch(_){return fail('forbidden');}
     const uid=identity?.uid;
     if(!key(uid,128)||!isAccount(identity)||!await allowed(identity))return fail('forbidden');
-    const budget=await reserveRequest(uid);
+    const budget=await reserveRequest(uid,company);
     return budget?.status==='ok'?work(uid):fail(budget?.status==='limit'?'limit':'unavailable');
   }
   async function placesOf(company){
@@ -110,12 +113,22 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
     if(rows.length)await saveBilling(rows);
     await saveUsage({day,...await measure(now)});
   }
+  // 控えを渡してよい場所と、その名前。いま入っている場所だけにする。場所がもう無いときは、部署だけを渡す。
+  async function backupPlaces(company,uid,places){
+    const directory=await read(`roomsV2/${company}/access/departments`)||{},found=new Map();
+    await Promise.all(places.map(async id=>{
+      const members=await read(`roomsV2/${id}/access/members`);
+      if(members===null?!id.startsWith('d-'):!isBoardMember(members[uid]))return;
+      found.set(id,id===company?'全社':String(directory[id]?.name||await read(`roomsV2/${id}/shared/meta/roomName`)||'名前の無い場所').slice(0,60));
+    }));
+    return found;
+  }
   // 企業の管理者が、自分のメンバーについて行う操作。
   const byCompanyAdmin=(company,uid)=>async identity=>identity.uid!==uid&&(await read(`roomsV2/${company}/access/members/${identity.uid}`))?.role==='admin'&&mayUseCompany(read,company,identity.uid,loginOf(identity));
   return Object.freeze({
     usage(request){
       if(!exact(request,['token']))return fail('invalid');
-      return guard(request.token,async()=>{const [days,months]=await Promise.all([listUsage(dayOf(clock()-SHOWN_DAYS*DAY)),listMonths()]);return {status:'ok',days,months};});
+      return guard(request.token,async()=>{const [days,months,jobs]=await Promise.all([listUsage(dayOf(clock()-SHOWN_DAYS*DAY)),listMonths(),listJobs()]);return {status:'ok',days,months,jobs,fresh:jobsFresh(jobs,clock())};});
     },
     billing(request){
       if(!exact(request,['token','month'])||!isMonth(request.month))return fail('invalid');
@@ -149,7 +162,7 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         if(await read(`siteAdmins/${uid}`)!==null||!await onlyIn(company,uid))return fail('conflict');
         await clearSecondFactor(uid);
         return {status:'ok'};
-      },byCompanyAdmin(company,uid));
+      },byCompanyAdmin(company,uid),company);
     },
     // 利用を停止した人の、その人だけの記録を消す。タスクやコメントなど、企業の仕事の記録には触れない。
     forgetPerson(request){
@@ -161,7 +174,32 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         const traces=await Promise.all([`roomsV2/${company}/access/logins/${uid}`,`roomsV2/${company}/personal/${uid}`,`messagingAccessV1/${company}/${uid}`].map(read));
         if(traces.every(item=>item===null))return fail('missing');
         return {status:'ok',account:await forgetPerson(company,await placesOf(company),uid)};
-      },byCompanyAdmin(company,uid));
+      },byCompanyAdmin(company,uid),company);
+    },
+    // 毎日の自動の控えの一覧。日付と、本人が入っている場所の名前だけを返す。
+    backups(request){
+      if(!exact(request,['token','company'])||!isCompanyId(request.company))return fail('invalid');
+      const {company}=request;
+      return guard(request.token,async uid=>{
+        const rows=await backup.listRoomBackups(company),names=await backupPlaces(company,uid,[...new Set(rows.map(row=>row.place))]),days=new Map();
+        for(const row of rows)if(names.has(row.place))days.set(row.day,[...days.get(row.day)||[],{id:row.place,name:names.get(row.place),at:Date.parse(row.made_at)}]);
+        return {status:'ok',days:[...days].map(([day,places])=>({day,places}))};
+      },byCompanyAdmin(company,''),company);
+    },
+    // 1つの場所の控えを、画面の「控えを保存」と同じ形で渡す。渡したことは、企業の操作の記録に残す。
+    backup(request){
+      if(!exact(request,['token','company','day','place'])||!isCompanyId(request.company)||!/^20\d{2}-\d{2}-\d{2}$/.test(request.day)||!board(request.place))return fail('invalid');
+      const {company,day,place}=request;
+      return guard(request.token,async uid=>{
+        const row=(await backup.listRoomBackups(company)).find(item=>item.day===day&&item.place===place),name=(await backupPlaces(company,uid,[place])).get(place);
+        if(!row||!name)return fail('missing');
+        const {access,file}=await backup.openRoomBackup(row,name);
+        // 控えを取った日に入っていなかった限定プロジェクトは渡さない。
+        if(place.startsWith('p-')&&!isBoardMember(access?.members?.[uid]))return fail('forbidden');
+        const person=await read(`roomsV2/${company}/access/members/${uid}`);
+        await changePeople(company,{},[{at:clock(),uid,name:person.name,action:'backup.open',target:name.slice(0,120),detail:`${day}の自動の控え`}]);
+        return {status:'ok',file};
+      },byCompanyAdmin(company,''),company);
     },
     // 企業の中に外せる人がいないときは、全体の管理者が、本人かどうかを確かめたうえで外す。
     release(request){
@@ -174,11 +212,11 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
         return {status:'ok'};
       });
     },
-    // 稼働状況のページ。ログインしていない人へ返すのは、全体の管理者が載せた知らせだけ。
+    // 稼働状況のページ。ログインしていない人へ返すのは、全体の管理者が載せた知らせと、定期の作業が動いているかだけ。
     async status(){
       const now=clock();
-      if(!shown||shown.at+STATUS_CACHE<=now)shown={at:now,incidents:await listIncidents(new Date(now-SHOWN_DAYS*DAY).toISOString())};
-      return {status:'ok',incidents:shown.incidents};
+      if(!shown||shown.at+STATUS_CACHE<=now){const [incidents,jobs]=await Promise.all([listIncidents(new Date(now-SHOWN_DAYS*DAY).toISOString()),listJobs()]);shown={at:now,incidents,fresh:jobsFresh(jobs,now)};}
+      return {status:'ok',incidents:shown.incidents,fresh:shown.fresh};
     },
     incident(request){
       if(!exact(request,['token','id','title','body','state'])||!INCIDENT_STATES.includes(request.state)||!(request.id===null||/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(request.id))
@@ -191,18 +229,30 @@ export function createBoardSiteService({clock=Date.now,verifyToken,read,listBoar
       });
     },
     async tick(){
-      const now=clock(),last=await lastMeasured();
-      if(last+MEASURE_GAP>now)return {status:'ok'};
-      // 1つがうまくいかなくても、残りは進める。止まった所は記録に残し、次の日にやり直す。
-      for(const [step,work] of Object.entries({movePeople,clearMessages,allowSecondFactor,takeRecords})){
-        try{await work(now);}catch(error){report(step,error);}
+      const now=clock();
+      // 呼び出しに秘密の値は無い。続けて呼ばれても、10分の枠に1回しか動かさない。
+      if(!await beginJob('tick',Math.floor(now/SLOT)))return {status:'ok'};
+      if(await lastMeasured()+MEASURE_GAP<=now){
+        // 1つがうまくいかなくても、残りは進める。止まった所は記録に残し、次の日にやり直す。
+        const stopped=[];
+        for(const [step,work] of Object.entries({movePeople,clearMessages,allowSecondFactor,takeRecords})){
+          try{await work(now);}catch(error){stopped.push(step);report(step,error);}
+        }
+        await endJob('site',!stopped.length,stopped.join('、'));
+      }
+      // 夜に取れないまま日がたったときと、まだ1つも無いときは、次の夜を待たずに取る。
+      if(backup.job.isNight(now)||!jobsFresh(await listJobs(),now).backup){
+        try{
+          const result=await backup.job.run();
+          await endJob('backup',result.finished,result.finished?`${result.units}か所・${(result.bytes/1000000).toFixed(1)}MB・${result.days}日分`:`残り${result.left}か所${result.failed?`（${result.failed}か所は取れませんでした）`:''}`);
+        }catch(error){report('backup',error);await endJob('backup',false,'控えを取れませんでした');}
       }
       return {status:'ok'};
     }
   });
 }
 
-const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','forgetPerson','release','incident']),MAX_JSON=4000;
+const ACTIONS=Object.freeze(['usage','billing','remove','releaseMember','forgetPerson','release','incident','backups','backup']),MAX_JSON=4000;
 export function createBoardSiteHandler({allowedOrigins,service}={}){
   if([...ACTIONS,'tick','status'].some(name=>typeof service?.[name]!=='function'))throw new TypeError('Board site service required');
   const gate=createBoardGate({allowedOrigins,requestHeaders:'Authorization, Content-Type',openRead:true});

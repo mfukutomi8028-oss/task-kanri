@@ -58,7 +58,7 @@ export function createMessagingApiHandler({allowedOrigins,history,mutation,direc
     function json(status,value){const h=new Headers(headers);h.set('Content-Type','application/json; charset=utf-8');if(status===429&&Number.isSafeInteger(value.retryAfter))h.set('Retry-After',String(value.retryAfter));return new Response(JSON.stringify(value),{status,headers:h});}
     async function budget(action,payload,actor){
       if(!reserveRequest)return null;
-      const result=messagingBudgetDecision(await reserveRequest(action,workUnits(action,payload),actor?.personId));
+      const result=messagingBudgetDecision(await reserveRequest(workUnits(action,payload),actor?.personId,payload.roomId));
       return result.status==='ok'?null:json(codes[result.status],result);
     }
     const unavailable=()=>json(503,{status:'unavailable'});

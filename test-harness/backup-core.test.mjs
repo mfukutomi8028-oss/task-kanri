@@ -15,9 +15,9 @@ function apply(packs) {
   return out;
 }
 test('保存して読み戻すと件数と中身が一致し、元のボードだけのものは入らない', async () => {
-  const { file, error } = await core.read(await make(board()));
+  const { boards: [file], error } = await core.read(await make(board()));
   assert.equal(error, undefined);
-  assert.deepEqual([file.counts.tasks, file.counts.documents, file.counts.worklogs, file.board], [2, 1, 1, '元']);
+  assert.deepEqual([file.counts.tasks, file.counts.documents, file.counts.worklogs, file.name], [2, 1, 1, '元']);
   assert.equal(file.data.shared.intakeForm, undefined); assert.equal(file.data.shared.backup, undefined); assert.equal(file.data.documents.editing, undefined);
   const back = apply(core.chunks(file.data, { uid: 'new', stamp: STAMP }));
   assert.deepEqual(back.shared.tasks, file.data.shared.tasks);
@@ -33,7 +33,17 @@ test('控えでないもの、途中で切れたもの、書き換えられた�
   assert.equal((await core.read('{"a":1}')).error, 'not-backup'); assert.equal((await core.read('null')).error, 'not-backup');
   assert.equal((await core.read(text.replace('手順', '手順書'))).error, 'broken');
   assert.equal((await core.read(text.replace('"version":1', '"version":2'))).error, 'newer');
-  assert.ok((await core.read(`\uFEFF${text}`)).file);
+  assert.ok((await core.read(`\uFEFF${text}`)).boards);
+});
+test('会社全体の控えは、場所ごとの控えに分けて読み戻せる。1か所でも壊れていれば受け付けない', async () => {
+  const one = async (name, title) => core.make({ ...board(), shared: { tasks: { a: { title } } } }, { name, by: 'A', now: 1000 });
+  const whole = core.makeCompany([await one('全社', '共通の仕事'), await one('営業部', '見積もり')], { name: '合成の企業', by: 'A', now: 2000 }), text = JSON.stringify(whole);
+  const { company, boards, error } = await core.read(text);
+  assert.equal(error, undefined);
+  assert.deepEqual([company, boards.map(item => item.name), boards[1].data.shared.tasks.a.title], ['合成の企業', ['全社', '営業部'], '見積もり']);
+  assert.equal((await core.read(text.replace('見積もり', '別の件'))).error, 'broken');
+  assert.equal((await core.read(JSON.stringify({ ...whole, boards: [] }))).error, 'broken');
+  assert.equal((await core.read(JSON.stringify({ ...whole, version: 2 }))).error, 'newer');
 });
 test('番号の抜けた並びも、ファイルにしてから読み戻せる', async () => {
   const raw = board(), text = []; text[2] = 'ろ'; raw.documents.text.d = text;

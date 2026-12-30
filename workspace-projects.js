@@ -122,6 +122,7 @@ export function createProjectStore({
     if (due(before) !== due(after)) names.push(`期限: ${due(before)} → ${due(after)}`);
     const reason = task => task.completedReason || choices().completedReason[0];
     if (isCompleted(before.status) && isCompleted(after.status) && reason(before) !== reason(after)) names.push(`完了の理由: ${reason(before)} → ${reason(after)}`);
+    if (isCompleted(before.status) && isCompleted(after.status) && (before.completedMemo || '') !== (after.completedMemo || '')) names.push(`完了メモ: ${(after.completedMemo || 'なし').slice(0, 40)}`);
     for (const [key, label] of Object.entries(VALUE_LABELS)) if (before[key] !== after[key]) names.push(`${label}: ${before[key]} → ${after[key]}`);
     return [...names, ...describeFields(before, after)];
   }
@@ -139,6 +140,10 @@ export function createProjectStore({
       if (!isCompleted(existing.status) || !options.completedReason.includes(patch.completedReason)) return null;
       values.completedReason = patch.completedReason;
     }
+    if (patch.completedMemo !== undefined) {
+      if (!isCompleted(existing.status) || String(patch.completedMemo).length > 1000) return null;
+      values.completedMemo = String(patch.completedMemo).trim();
+    }
     if (patch.dueTime !== undefined) {
       if (patch.dueTime && !/^\d{2}:\d{2}$/.test(patch.dueTime)) return null;
       values.dueTime = patch.dueTime;
@@ -147,8 +152,8 @@ export function createProjectStore({
       const done = isCompleted(values.status);
       if (done && !patch.completion) return null;
       Object.assign(values, done
-        ? { completedAt: Number(patch.completion.at) || 0, completedMemo: String(patch.completion.memo || ''), completedReason: String(patch.completion.reason || '') }
-        : { completedAt: 0, completedMemo: '', completedReason: '' });
+        ? { completedAt: Number(patch.completion.at) || 0, completedMemo: String(patch.completion.memo || ''), completedReason: String(patch.completion.reason || ''), completedFrom: isCompleted(existing.status) ? '' : existing.status }
+        : { completedAt: 0, completedMemo: '', completedReason: '', completedFrom: '' });
     }
     return values;
   }

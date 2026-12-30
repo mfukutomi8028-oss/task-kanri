@@ -64,7 +64,7 @@ test('本人が、覚えのない端末を見つけて外す。外された端�
 
 test('企業の管理者が、メンバーの端末を見て外す。操作の記録に残り、ログアウトも区別できる', async ({ browser }) => {
   const staff = await open(browser, '社員'), boss = await open(browser, '社長');
-  await boss.evaluate(() => window.WorkBoardAccount.open());
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople());
   await boss.getByRole('button', { name: '社員の端末を見る' }).click();
   const dialog = boss.locator('#loginsDialog');
   await expect(dialog.locator('li')).toHaveCount(1);
@@ -75,6 +75,7 @@ test('企業の管理者が、メンバーの端末を見て外す。操作の�
   const audit = Object.values(await readDb(`roomsV2/${ROOM}/audit`)).find(item => item.action === 'member.device');
   expect([audit.name, audit.target, audit.detail]).toEqual(['社長', '社員', 'Windows・Edge']);
   await dialog.getByRole('button', { name: '端末の一覧を閉じる' }).click();
+  await boss.evaluate(() => window.WorkBoardAccount.open());
   await boss.locator('#accountDialog').getByRole('button', { name: 'ログアウト', exact: true }).click();
   await expect(boss.getByRole('heading', { name: 'ログイン' })).toBeVisible({ timeout: 20_000 });
   expect(Object.values(await logins('社長'))[0].left).toBeGreaterThan(0);

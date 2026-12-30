@@ -1,5 +1,7 @@
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { createAccount, database, deleteDb, login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf, PASSWORD } from './helpers/board-login.mjs';
+import { openRoute } from './helpers/origin-nav.mjs';
 
 // お試し期間、上限を増やす申し込み、問い合わせ、共用パソコンの自動ログアウトを、本番と同じ保存規則と合成アカウントで確認する。
 const PROJECT = 'demo-task-kanri', ROOM = 'test-company-v802', NOW = Date.UTC(2027, 0, 5), DAY = 86400000;
@@ -81,8 +83,8 @@ test('お試し期間が終わると読むことだけでき、正式な契約�
 test('企業の管理者が上限を増やす申し込みを送り、運営が承認すると上限が変わる', async ({ page, browser }) => {
   await company({ seats: 3 });
   const boss = await open(browser, '社長'); await ready(boss);
-  await boss.evaluate(() => window.WorkBoardAccount.open());
-  const dialog = boss.locator('#accountDialog');
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople());
+  const dialog = boss.locator('#peopleDialog');
   await dialog.getByText('上限を増やす申し込み', { exact: true }).click();
   await dialog.getByRole('button', { name: '申し込む' }).click();
   await expect(dialog.locator('.account-status')).toContainText('いまの上限と同じです');
@@ -101,7 +103,7 @@ test('企業の管理者が上限を増やす申し込みを送り、運営が�
   await expect(page.locator('.facts').last()).toContainText('上限8人');
   expect((await readDb(`companies/${ROOM}`)).request).toBeUndefined();
   await boss.reload(); await ready(boss);
-  await boss.evaluate(() => window.WorkBoardAccount.open());
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople());
   await expect(dialog).toContainText('8人のうち3人');
   await expect(dialog).toContainText('前回の申し込み：承認されました');
   await boss.context().close();
@@ -205,7 +207,7 @@ test('ほかの部署の自分の担当を、今日の画面でまとめて見�
 
 test('担当中の仕事を、入っている部署を確かめながら後任へまとめて渡す', async ({ page }) => {
   await departments(); await visit(page); await login(page, '社長'); await ready(page);
-  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.evaluate(() => window.WorkBoardAccount.openPeople());
   await page.getByRole('button', { name: '社員の担当を引き継ぐ' }).click();
   const dialog = page.locator('#handoverDialog');
   await expect(dialog.locator('fieldset')).toHaveCount(3);
@@ -228,7 +230,7 @@ test('担当中の仕事を、入っている部署を確かめながら後任�
 
 test('名簿のCSVから、招待できない行を除いてまとめて招待する', async ({ page, browser }) => {
   await departments(); await visit(page); await login(page, '社長'); await ready(page);
-  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.evaluate(() => window.WorkBoardAccount.openPeople());
   await page.getByRole('button', { name: '名簿からまとめて招待' }).click();
   const dialog = page.locator('#rosterDialog');
   await expect(dialog).toContainText('あと3人');
@@ -267,4 +269,57 @@ test('部署ごとの状況を件数で見て、権限の見直しを記録す�
   await expect(table.locator('tfoot')).toContainText('6件');
   await expect(table).not.toContainText('見積もり');
   await shot(page, 'v802-overview');
+});
+
+test('利用を停止した人が一覧に出て、残った仕事が分かり、押すだけで再開できる', async ({ page, browser }) => {
+  await departments();
+  // 本人が一度ログインし、停止された後に、もう一度使えるようになるまで。
+  const staff = await open(browser, '社員'); await ready(staff);
+  await visit(page); await login(page, '社長'); await ready(page);
+  await page.evaluate(() => window.WorkBoardAccount.openPeople());
+  const dialog = page.locator('#peopleDialog'), stopped = dialog.locator('.account-stopped li');
+  await expect(stopped).toHaveCount(0);
+  await dialog.locator('.account-members li').filter({ has: page.locator('strong', { hasText: '社員' }) }).getByRole('button', { name: '利用を停止' }).click();
+  await expect(stopped).toContainText('社員');
+  await expect(stopped).toContainText('担当のまま残っている仕事 5件');
+  await expect(staff.getByRole('heading', { name: /申請/ })).toBeVisible({ timeout: 20_000 });
+  expect((await readDb(`roomsV2/${SALES}/access/members`))[uidOf('社員')]).toBeUndefined();
+  await shot(page, 'v824-stopped');
+  await stopped.getByRole('button', { name: '社員の利用を再開' }).click();
+  await expect(dialog.locator('.account-status')).toHaveText('社員が使えるようになりました。');
+  await expect(stopped).toHaveCount(0);
+  const member = await readDb(`roomsV2/${ROOM}/access/members/${uidOf('社員')}`);
+  expect([member.role, member.name]).toEqual(['editor', '社員']);
+  expect((await readDb(`roomsV2/${ROOM}/access/seats`))[`s${member.seat}`]).toBe(uidOf('社員'));
+  await staff.reload(); await ready(staff);
+  expect(await staff.evaluate(() => window.WorkBoardPaletteBridge.readSnapshot().currentUser)).toBe('社員');
+  await staff.context().close();
+});
+
+test('会社全体の控えを1回で保存し、選んだ部署だけを新しい部署へ戻せる', async ({ page }) => {
+  await departments();
+  await putDb(`companies/${ROOM}/plan/departments`, 5);
+  await visit(page); await login(page, '社長'); await ready(page);
+  await openRoute(page, null, 'tools');
+  await page.locator('[data-action="tool-tab"][data-value="settings"]').click();
+  const section = page.locator('.origin-management[data-group="backup"]');
+  await expect(section.getByRole('button', { name: '「全社」の場所だけ保存' })).toBeVisible();
+  const [file] = await Promise.all([page.waitForEvent('download'), section.getByRole('button', { name: '会社全体の控えを保存' }).click()]);
+  const path = await file.path(), saved = JSON.parse(fs.readFileSync(path, 'utf8'));
+  expect(saved.boards.map(item => [item.board, item.counts.tasks]).sort()).toEqual([['全社', 2], ['営業', 3], ['経理', 2]].sort());
+  await expect(page.locator('#modernOriginRoot')).toContainText('会社全体の控えを保存しました（3か所');
+  expect((await readDb(`${sharedPath(SALES)}/backup`)).tasks).toBe(3);
+  await shot(page, 'v824-backup');
+  await section.getByRole('button', { name: '控えから新しい部署を作る' }).click();
+  const dialog = page.locator('#originBackupDialog');
+  await dialog.locator('input[type=file]').setInputFiles(path);
+  await expect(dialog.locator('.backup-places li')).toHaveCount(3);
+  await expect(dialog.getByLabel('新しい部署の名前')).toBeHidden();
+  await dialog.getByRole('checkbox', { name: /全社/ }).uncheck();
+  await shot(page, 'v824-restore');
+  await dialog.locator('[type=submit]').click();
+  await expect(dialog).toContainText('2つの部署を作りました', { timeout: 20_000 });
+  const names = Object.fromEntries(Object.entries(await readDb(`roomsV2/${ROOM}/access/departments`)).map(([id, item]) => [item.name, id]));
+  expect(Object.keys(names).sort()).toEqual(['営業', '営業（復元）', '経理', '経理（復元）'].sort());
+  expect((await readDb(`${sharedPath(names['営業（復元）'])}/tasks`))).toEqual(await readDb(`${sharedPath(SALES)}/tasks`));
 });

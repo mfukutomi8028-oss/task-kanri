@@ -27,7 +27,11 @@
     return `system-task-tasks:${roomId()}`;
   }
 
+  // ログインして使うときは端末に控えを残さず、保存できたばかりのタスクだけを、画面を開いている間だけ覚える。
+  const confirmedTasks = new Map(), keepsInMemory = () => Boolean(window.WorkBoardSession?.current?.()?.account);
+
   function readCachedTasks() {
+    if (keepsInMemory()) return [...confirmedTasks.values()];
     try {
       const value = JSON.parse(localStorage.getItem(tasksCacheKey()) || "[]");
       return Array.isArray(value) ? value : [];
@@ -69,6 +73,7 @@
 
   function writeCachedTask(taskId, record) {
     if (!record) return;
+    if (keepsInMemory()) return void confirmedTasks.set(taskId, { id: taskId, ...record });
     try {
       const tasks = readCachedTasks();
       const index = tasks.findIndex(item => String(item?.id || "") === taskId);

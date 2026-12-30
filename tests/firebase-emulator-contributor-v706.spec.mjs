@@ -84,7 +84,7 @@ test('閲覧者には登録とコメントも出ず、編集者にはすべて�
 
 test('管理者は、権限の違いを表で見て「登録のみ」を選べる', async ({ page }) => {
   await visit(page, '管理');
-  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.evaluate(() => window.WorkBoardAccount.openPeople());
   await page.getByText('権限の違いを見る').click();
   await expect(page.locator('.account-roles thead th')).toHaveText(['できること', '管理者', '編集者', '登録のみ', '閲覧者']);
   await shot(page, 'role-table');

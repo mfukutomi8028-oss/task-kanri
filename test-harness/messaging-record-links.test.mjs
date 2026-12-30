@@ -48,13 +48,13 @@ test('the reservation API is budgeted within the per-request cap and absent unle
   const services={history:{readHistory:async()=>({status:'ok'})},mutation:{mutate:async()=>({status:'ok'})},directory:{readDirectory:async()=>({status:'ok'}),readUnread:async()=>({status:'ok'})},conversations:{readPeople:async()=>({status:'ok'}),execute:async()=>({status:'ok'})}};
   const units=[];
   const handler=createMessagingApiHandler({allowedOrigins:['https://origin.example'],...services,recordOrigins:{reserve:async request=>({status:'ok',requestId:request.requestId,recordType:request.recordType,ids:[issueRecordId(1)]})},
-    authorizeRequest:async()=>({uid:'uidA',personId}),reserveRequest:async(action,n)=>{units.push([action,n]);return {status:'ok'};},checkAvailable:async()=>true});
+    authorizeRequest:async()=>({uid:'uidA',personId}),reserveRequest:async(n,_personId,company)=>{units.push([company,n]);return {status:'ok'};},checkAvailable:async()=>true});
   const call=(action,payload)=>handler(new Request('https://api.example/',{method:'POST',headers:{Origin:'https://origin.example',Authorization:'Bearer token','Content-Type':'application/json'},body:JSON.stringify({action,payload,expectedPersonId:personId})}));
   const response=await call('recordReserve',{roomId:'roomA',conversationId,messageId,requestId:'q_'+'1'.repeat(32),recordType:'schedule',count:200});
   assert.equal(response.status,200);
   for(const action of ['recordConfirm','recordResume','recordLink'])assert.equal((await call(action,{roomId:'roomA'})).status,400);
   await call('history',{roomId:'roomA',conversationId,around:messageId});
-  assert.deepEqual(units,[['recordReserve',224],['history',58]]);
+  assert.deepEqual(units,[['roomA',224],['roomA',58]]);
   assert.equal(units.every(([,n])=>n<=304),true);
   const without=createMessagingApiHandler({allowedOrigins:['https://origin.example'],...services});
   const r=await without(new Request('https://api.example/',{method:'POST',headers:{Origin:'https://origin.example',Authorization:'Bearer token','Content-Type':'application/json'},body:JSON.stringify({action:'recordReserve',payload:{roomId:'roomA'},expectedPersonId:personId})}));

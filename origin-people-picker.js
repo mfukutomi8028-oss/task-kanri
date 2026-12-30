@@ -49,6 +49,17 @@ ${previous.length ? `<button type="button" class="people-last" data-action="peop
     const awayMark = name => { const away = root.WorkBoardPeople?.absenceOf(name); return away ? `<small class="people-away-mark">不在 ${root.WorkBoardPeopleCore.periodText(away)}</small>` : ''; };
     const read = form => [...form.querySelectorAll('[name="notify"]:checked')].map(box => box.value);
     function write(form, names) { for (const box of form.querySelectorAll('[name="notify"]')) box.checked = (names || []).includes(box.value); }
+    // コメントに「@名前」と書いた人へ印を付ける。書いた人が自分で外した印は、付け直さない。
+    function mention(form, text) {
+      // 名前の長い順に見つけては取り除き、「@田中一郎」を「田中」とは数えない。
+      let rest = String(text || '').replaceAll('＠', '@');
+      const names = others().sort((a, b) => b.length - a.length).filter(name => rest.includes(`@${name}`) && ((rest = rest.replaceAll(`@${name}`, ' ')), true));
+      for (const box of form.querySelectorAll('[name="notify"]')) {
+        const named = names.includes(box.value);
+        if (named === (box.dataset.mentioned === 'true')) continue;
+        box.dataset.mentioned = String(named); box.checked = named;
+      }
+    }
     const changed = form => form.querySelector('[name="notify"]')?.dispatchEvent(new Event('change', { bubbles: true }));
     return Object.freeze({
       // 全員が選ばれているときは外し、そうでなければ足す。ほかに選んだ人は変えない。
@@ -57,7 +68,7 @@ ${previous.length ? `<button type="button" class="people-last" data-action="peop
         write(form, names.every(name => now.includes(name)) ? now.filter(name => !names.includes(name)) : [...now, ...names]);
         changed(form);
       },
-      markup, read, write,
+      markup, read, write, mention,
       remember(names) { if (names.length) try { localStorage.setItem(key(), JSON.stringify(names)); } catch { /* 候補が出ないだけ */ } },
       useLast(button) {
         const form = button.closest('form');

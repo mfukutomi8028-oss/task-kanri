@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openBoard, sharedPath, personalPath, resetBoard, readDb } from './helpers/board-login.mjs';
+import { openBoard, sharedPath, personalPath, resetBoard, readDb, putDb } from './helpers/board-login.mjs';
 
 // 実際の Rules を適用した Emulator で、取り込みの一括保存・取り消し・権限を確認する。
 const PROJECT = 'demo-task-kanri', ROOM = 'test-task-import-v686', HOST = '127.0.0.1', PORT = 9000;
@@ -7,7 +7,11 @@ const PRODUCTION = /https:\/\/[^/]*(?:firebaseio\.com|firebasedatabase\.app)\//i
 
 test.skip(process.env.WORK_BOARD_FIREBASE_E2E !== '1', 'requires the isolated RTDB emulator');
 test.describe.configure({ mode: 'serial' });
-test.beforeEach(() => resetBoard(ROOM, { 福冨: 'admin', 森井: 'editor', 佐藤: 'viewer' }));
+test.beforeEach(async () => {
+  await resetBoard(ROOM, { 福冨: 'admin', 森井: 'editor', 佐藤: 'viewer' });
+  // 承認された人は、担当者の一覧にも入る。画面を通さずに用意するので、ここで入れておく。
+  await putDb(`${sharedPath(ROOM)}/meta/users`, ['福冨', '森井', '佐藤']);
+});
 
 async function boot(page, user) {
   const productionRequests = [];

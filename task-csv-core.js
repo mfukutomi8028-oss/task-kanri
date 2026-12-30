@@ -49,6 +49,11 @@
   const fold0 = value => fold(value).replace(/\s/g, '');
 
   // UTF-8 として正しくなければ、日本語版Excelが保存する Shift_JIS とみなす。
+  // Excelのファイル（xlsxはZIP、xlsは複合ファイル）。文字として読むと、意味のない見出しが並んでしまう。
+  function isWorkbook(buffer) {
+    const [a, b, c, d] = new Uint8Array(buffer.slice(0, 4));
+    return (a === 0x50 && b === 0x4b && c === 3 && d === 4) || (a === 0xd0 && b === 0xcf && c === 0x11 && d === 0xe0);
+  }
   function decode(buffer) {
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
@@ -378,7 +383,7 @@
   }
 
   root.WorkBoardTaskCsv = Object.freeze({
-    LIMITS, FIELDS, PRIORITIES, decode, parse, stringify, exportTasks, exportSchedules, exportMemos, exportKnowledge,
+    LIMITS, FIELDS, PRIORITIES, isWorkbook, decode, parse, stringify, exportTasks, exportSchedules, exportMemos, exportKnowledge,
     guessMapping, parseMoment, dayMonthOrder, matchStatus, matchValue, fallbackFor, duplicateKey, plan
   });
 })(globalThis);

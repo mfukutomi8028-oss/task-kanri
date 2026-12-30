@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBoardSiteAdapters,createBoardSiteRuntime} from '../security/board-site-runtime.mjs';
 import {createBoardSiteHandler,messageCutoff} from '../security/board-site.mjs';
+import {daysWithin} from '../security/board-backup-job.mjs';
+import {assemble} from '../security/restore-backup.mjs';
 import {createFakeSiteStore} from './fake-site-store.mjs';
 
 const origin='https://board.example.test',DAY=86400000,HOUR=3600000,A='b-ended',D='d-dept',P='p-secret',OTHER='b-other';
@@ -19,7 +21,7 @@ function fixture(change={}){
   const at=path=>path?path.split('/').reduce((node,key)=>node?.[key],data):data;
   function put(path,value){const keys=path.split('/'),last=keys.pop();let node=data;for(const key of keys)node=node[key]??={};if(value===null)delete node[last];else node[last]=value;
     for(let depth=keys.length;value===null&&depth;depth--){const parent=keys.slice(0,depth-1).reduce((n,key)=>n[key],data),key=keys[depth-1];if(!Object.keys(parent[key]).length)delete parent[key];else break;}}
-  let pushed=0;const removed=[],store=createFakeSiteStore(),deleted=[],cleared=[];
+  let pushed=0;const removed=[],store=createFakeSiteStore({clock:()=>state.now}),deleted=[],cleared=[];
   store.tables.workboard_attachments_v1.push({attachment_id:'f1',room_id:A},{attachment_id:'f2',room_id:P},{attachment_id:'f3',room_id:OTHER});['f1','f2','f3'].forEach(id=>store.stored.add(id));
   const ref=(path='')=>({key:path.split('/').pop(),get:async()=>({val:()=>structuredClone(at(path))??null}),push:()=>({key:'log'+(++pushed)}),remove:async()=>{if(state.stopAt===path)throw new Error('stopped');removed.push(path);put(path,null);},
     update:async changes=>{for(const [key,value] of Object.entries(changes))put(path?`${path}/${key}`:key,value);},
@@ -27,6 +29,9 @@ function fixture(change={}){
   const fetchImpl=async(url,options)=>{
     assert.equal(options.headers.Authorization,'Bearer server-token');
     if(url.startsWith('https://demo.firebaseio.com/roomsV2.json?shallow=true'))return state.shallow?Response.json(Object.fromEntries(Object.keys(data.roomsV2).map(key=>[key,true]))):new Response('',{status:500});
+    // 自動の控え：最上位の一覧と、1か所ずつの中身。
+    const tree=/^https:\/\/demo\.firebaseio\.com\/([^?]*)\.json(\?shallow=true)?$/.exec(url);
+    if(tree){const value=at(tree[1].split('/').map(decodeURIComponent).join('/'))??null;state.reads?.push(tree[1]);if(state.unreadable&&tree[1].includes(state.unreadable))return new Response('',{status:500});return Response.json(tree[2]&&value?Object.fromEntries(Object.keys(value).map(key=>[key,true])):value);}
     if(!state.metrics)return new Response('{}',{status:403});
     const name=/firebaseio|total_bytes|monthly_sent|active_connections/.exec(decodeURIComponent(url))[0];
     return Response.json({timeSeries:[{points:{total_bytes:[{value:{int64Value:'5000000'}}],monthly_sent:[{value:{int64Value:'900000000'}},{value:{int64Value:'1'}}],active_connections:[{value:{int64Value:'2'}},{value:{int64Value:'7'}}]}[name]}]});
@@ -218,4 +223,88 @@ test('稼働状況のお知らせは、全体の管理者だけが載せ、だ�
   assert.equal((await f.call('site','incident',{...first,id:'00000000-0000-4000-8000-000000000000'})).http,404);
   assert.deepEqual(Object.values(f.data.siteAudit).map(item=>[item.action,item.detail,item.uid]),[['site.incident',first.title,'uidSite'],['site.incident',first.title,'uidSite']]);
   f.state.now+=32*DAY;assert.deepEqual(await read(),[],'古いお知らせは出さない');
+});
+
+const NIGHT=Date.parse('2027-04-05T00:10:00+09:00');
+const unzip=async blob=>JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text());
+const backups=f=>f.tables.workboard_backups_v1,jobOf=(f,job)=>f.tables.workboard_jobs_v1.find(row=>row.job===job);
+async function night(f,at=NIGHT){f.state.now=at;await f.tick();}
+
+test('夜の間に、使い終えた枝を除くすべての場所を1つずつ取り、読み直して同じ中身と確かめる',async()=>{
+  const f=fixture();f.data.rooms={old:{x:1}};f.data.roomsV2[A].shared.tasks['日本語']={title:'漢字 🎍'};
+  await night(f);
+  const names=backups(f).map(row=>`${row.kind}/${row.place}`).sort();
+  assert.ok(names.includes('branch/companies')&&names.includes('branch/userBoards')&&names.includes(`room/${P}`)&&names.includes(`messages/${A}`));
+  assert.ok(!names.some(name=>name.startsWith('branch/rooms')||name==='branch/messagingV1'));
+  assert.deepEqual(await unzip(f.blobs.get(backups(f).find(row=>row.place===A&&row.kind==='room').path)),f.data.roomsV2[A]);
+  assert.equal(backups(f).find(row=>row.place===P).company,A,'限定プロジェクトも、解約のときに消せるよう企業を残す');
+  assert.match(jobOf(f,'backup').note,/^\d+か所・0\.0MB・1日分$/);assert.ok(jobOf(f,'backup').ok_at);
+  const count=f.blobs.size;f.state.reads=[];await night(f,NIGHT+10*60000);
+  assert.equal(f.blobs.size,count);assert.ok(f.state.reads.every(path=>['','messagingV1'].includes(path)),'取り終えた後は、中身を読まない');
+});
+
+test('続けて呼ばれても10分に1回だけ動き、昼は控えを取らない',async()=>{
+  const f=fixture();await night(f);const made=backups(f).length;f.data.roomsV2.later={shared:{}};
+  await night(f,NIGHT+60000);assert.equal(backups(f).length,made);
+  await night(f,NIGHT+11*60000);assert.equal(backups(f).length,made+1,'夜の間に増えた場所も取る');
+  const noon=Date.parse('2027-04-05T12:00:00+09:00'),day=fixture();await night(day,noon);assert.equal(backups(day).length,made,'まだ1つも無ければ昼でも取る');
+  day.data.roomsV2.later={shared:{}};await night(day,noon+HOUR);assert.equal(backups(day).length,made,'新しい控えがあれば、昼は取らない');
+  await night(day,noon+31*HOUR);assert.equal(backups(day).length,2*made+1,'夜に取れないまま日がたてば、昼でも取る');
+});
+
+test('取れない場所があれば「終わった」としない。次の回に残りだけを続ける',async t=>{
+  t.mock.method(console,'error',()=>{});
+  const f=fixture();f.state.unreadable=`roomsV2/${D}`;await night(f);
+  assert.equal(jobOf(f,'backup').ok_at,null);assert.match(jobOf(f,'backup').note,/^残り1か所（1か所は取れませんでした）$/);
+  f.state.unreadable='';await night(f,NIGHT+10*60000);assert.ok(jobOf(f,'backup').ok_at);
+  const g=fixture();g.store.state.broken='upload';await night(g);assert.equal(backups(g).length,0);assert.equal(jobOf(g,'backup').ok_at,null);
+});
+
+test('直近7日と、日曜の分を5回残し、古い控えは中身ごと消す',async()=>{
+  const f=fixture();for(let day=0;day<50;day++)await night(f,NIGHT+day*DAY);
+  const days=[...new Set(backups(f).map(row=>row.day))].sort(),last='2027-05-24';
+  assert.equal(days.at(-1),last);assert.equal(days.filter(day=>Date.parse(last)-Date.parse(day)<7*DAY).length,7);
+  assert.ok(days.slice(0,-7).every(day=>new Date(day).getUTCDay()===0));assert.ok(Date.parse(last)-Date.parse(days[0])<=35*DAY);
+  assert.equal(f.blobs.size,backups(f).length);
+});
+
+test('量が上限を超えたら古い日から減らし、直近3日は残す',()=>{
+  assert.deepEqual(daysWithin(new Map([['2027-04-01',60],['2027-04-02',60],['2027-04-03',10]]),100),['2027-04-03','2027-04-02','2027-04-01']);
+  assert.deepEqual(daysWithin(new Map([['2027-04-01',60],['2027-04-02',60],['2027-04-03',10],['2027-04-04',10],['2027-04-05',10]]),100),['2027-04-05','2027-04-04','2027-04-03','2027-04-02']);
+});
+
+test('企業の管理者だけが、自分が入っている場所の自動の控えを受け取れ、記録に残る',async()=>{
+  const f=fixture({paused:undefined,closing:undefined});f.data.companies[A].paused=null;delete f.data.companies[A].paused;
+  f.data.roomsV2[P].access.members={uidStaff:member('admin','社員')};await night(f);
+  const seen=await f.call('boss','backups',{company:A});
+  assert.deepEqual(seen.days.map(day=>[day.day,day.places.map(place=>place.id).sort()]),[['2027-04-05',[A,D].sort()]],'入っていない限定プロジェクトは名前も出さない');
+  const {file}=await f.call('boss','backup',{company:A,day:'2027-04-05',place:A});
+  assert.equal(file.format,'work-board-backup');assert.deepEqual(file.data.shared.tasks,f.data.roomsV2[A].shared.tasks);
+  assert.ok(!JSON.stringify(file).includes('access')&&!file.data.shared.intakeForm);
+  assert.deepEqual(Object.values(f.data.roomsV2[A].audit).map(item=>[item.action,item.target,item.uid]),[['backup.open','全社','uidBoss']]);
+  for(const [who,company,place,http] of [['staff',A,A,403],['staff',OTHER,A,404],['boss',OTHER,OTHER,403],['boss',A,P,404],['boss',A,OTHER,404]])
+    assert.equal((await f.call(who,'backup',{company,day:'2027-04-05',place})).http,http,`${who} ${company} ${place}`);
+  assert.equal((await f.call('staff','backups',{company:A})).http,403);
+});
+
+test('解約した企業を消すと、その企業の控えも消える',async()=>{
+  const f=fixture();await night(f);assert.ok(backups(f).some(row=>row.company===A));
+  assert.equal((await f.call('site','remove',ended)).status,'ok');
+  assert.ok(!backups(f).some(row=>row.company===A)&&backups(f).some(row=>row.company===OTHER));assert.equal(f.blobs.size,backups(f).length);
+});
+
+test('外からの見張りには、動いているかどうかだけを返す',async()=>{
+  const f=fixture(),open=async()=>(await f.handle(new Request('https://site.example.test/',{headers:{Origin:origin}}))).json();
+  assert.deepEqual((await open()).fresh,{site:false,backup:false});
+  await f.tick();await night(f);f.state.now+=60000;assert.deepEqual((await open()).fresh,{site:true,backup:true});
+  f.state.now+=31*HOUR;const stopped=await open();assert.deepEqual(stopped.fresh,{site:false,backup:false});
+  assert.deepEqual(Object.keys(stopped).sort(),['fresh','incidents','status']);
+  assert.deepEqual((await f.call('site','usage')).jobs.map(row=>row.job).sort(),['backup','site']);
+});
+
+test('1日分の控えから、データベース全体を組み立て直せる',async()=>{
+  const f=fixture();f.data.rooms={old:{x:1}};await night(f);
+  const files=await Promise.all([...f.blobs].map(async([path,blob])=>({name:path.split('/')[1],bytes:Buffer.from(await blob.arrayBuffer())}))),{rooms,...rest}=structuredClone(f.data);
+  assert.deepEqual(assemble(files),rest);
+  assert.throws(()=>assemble(files.slice(0,1)),/そろっていません/);
 });

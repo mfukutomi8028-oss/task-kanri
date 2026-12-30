@@ -31,7 +31,7 @@ async function open(browser, name, { width = 1366, server } = {}) {
   await login(page, name); await ready(page);
   return { page, asked, control };
 }
-const account = async (page, title) => { await page.evaluate(() => window.WorkBoardAccount.open()); await page.getByText(title, { exact: true }).click(); return page.locator('details').filter({ has: page.getByText(title, { exact: true }) }); };
+const account = async (page, title) => { await page.evaluate(() => window.WorkBoardAccount.openPeople('rules')); await page.getByText(title, { exact: true }).click(); return page.locator('details').filter({ has: page.getByText(title, { exact: true }) }); };
 const manage = async page => { await openRoute(page,null,'tools'); await page.locator('[data-action="tool-tab"][data-value="settings"]').click(); };
 const actions = async () => Object.values(await readDb(`roomsV2/${ROOM}/audit`) || {}).map(item => item.action);
 
@@ -127,6 +127,7 @@ for (const width of [1366, 390]) test(`${width}px：完了したタスクの保�
   await expect(section).toContainText('2件が、完了してから3年を過ぎています。');
   await expect(section.locator('.keep-list li')).toHaveText([/6年前の仕事/, /4年前の仕事/]);
   await section.getByLabel(/4年前の仕事/).uncheck();
+  await expect(section.getByRole('button', { name: '1件をごみ箱へ移す' })).toBeVisible();
   await section.scrollIntoViewIfNeeded(); await shot(boss, `v811-keep-${width}`);
   await section.getByRole('button', { name: '1件をごみ箱へ移す' }).click();
   await expect(section).toContainText('1件が、完了してから3年を過ぎています。');

@@ -16,7 +16,7 @@ SQL
 for migration in workboard-attachments-v1 workboard-attachments-epoch-v1 workboard-attachments-claim-v1 workboard-attachment-usage-v1 workboard-board-files-v1 workboard-push-v1; do
   "${db[@]}" --single-transaction -f "security/supabase/${migration}.sql" >/dev/null
 done
-for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2 workboard-site-v3 workboard-site-v4; do
+for migration in workboard-messaging-budget-v1 workboard-attachment-send-fence-v1 workboard-messaging-budget-v2 workboard-site-v1 workboard-site-v2 workboard-site-v3 workboard-site-v4 workboard-ops-v1 workboard-company-limits-v1; do
   "${db[@]}" -f "security/supabase/${migration}.sql" >/dev/null
 done
 "${db[@]}" -c 'update public.workboard_messaging_budget_policy_v1 set requests_per_day=3,sends_per_minute=2,sends_per_day=2' >/dev/null
@@ -242,11 +242,12 @@ do $$
 declare role_name text;table_name text;
 begin
   foreach role_name in array array['anon','authenticated'] loop
-    foreach table_name in array array['workboard_site_usage_v1','workboard_site_billing_v1','workboard_site_incidents_v1'] loop
+    foreach table_name in array array['workboard_site_usage_v1','workboard_site_billing_v1','workboard_site_incidents_v1','workboard_jobs_v1','workboard_backups_v1'] loop
       if has_table_privilege(role_name,'public.'||table_name,'SELECT') then raise exception 'Unexpected grant on %',table_name; end if;
     end loop;
     if has_function_privilege(role_name,'public.workboard_site_forget_rooms_v1(text[])','EXECUTE') or has_function_privilege(role_name,'public.workboard_site_size_v1()','EXECUTE')
        or has_function_privilege(role_name,'public.workboard_site_forget_files_v1(uuid[])','EXECUTE')
+       or has_function_privilege(role_name,'public.workboard_job_begin_v1(text,bigint)','EXECUTE') or has_function_privilege(role_name,'public.workboard_job_end_v1(text,boolean,text)','EXECUTE')
     then raise exception 'Unexpected client grant'; end if;
   end loop;
 end $$;
@@ -268,6 +269,49 @@ begin
   if not exists(select from public.workboard_attachments_v1 where room_id='site-2') then raise exception 'Only the given files may be forgotten'; end if;
   perform public.workboard_site_forget_files_v1(array(select attachment_id from public.workboard_attachments_v1 where room_id='site-2'));
   if exists(select from public.workboard_attachments_v1 where room_id='site-2') then raise exception 'The given files must be forgotten'; end if;
+  -- 定期の作業は、同じ時間の枠で1回だけ。失敗しても、最後にうまくいった時刻は残る。
+  if not public.workboard_job_begin_v1('tick',10) or public.workboard_job_begin_v1('tick',10) or public.workboard_job_begin_v1('tick',9) or not public.workboard_job_begin_v1('tick',11) then raise exception 'One run per slot'; end if;
+  perform public.workboard_job_end_v1('backup',true,'ok');
+  perform public.workboard_job_end_v1('backup',false,repeat('x',300));
+  if not exists(select from public.workboard_jobs_v1 where job='backup' and ok_at is not null and char_length(note)=200) then raise exception 'The last success must stay'; end if;
+end $$;
+SQL
+# 控えを取る呼び出しが重なっても、動くのは1つだけ。
+for i in {1..8}; do "${db[@]}" -qAt -c "set role service_role; select public.workboard_job_begin_v1('push',100)" >"$folder/job-$i" & done; wait
+[[ "$(cat "$folder"/job-* | grep -c '^t$')" == 1 ]]
+# 1社が使い切っても、ほかの企業と全体の管理者は止まらない。1人・1社・全体のどこで止まっても、数だけが進むことはない。
+"${db[@]}" -c 'truncate public.workboard_messaging_request_usage_v1,public.workboard_messaging_actor_request_usage_v2; update public.workboard_messaging_budget_policy_v1 set requests_per_day=7,requests_per_company_day=4,requests_per_person_day=3' >/dev/null
+for i in {1..10}; do "${db[@]}" -qAt -c "set role service_role; select public.workboard_reserve_request_v3(1,'p_'||repeat('$((i%5))',32),'big')->>'status'" >"$folder/company-$i" & done; wait
+[[ "$(cat "$folder"/company-* | grep -c '^ok$')" == 4 ]]
+"${db[@]}" <<'SQL'
+set role service_role;
+do $$
+declare
+  person text:='p_'||repeat('d',32); seen jsonb;
+begin
+  if (select requests from public.workboard_messaging_request_usage_v1)<>4 or (select sum(requests) from public.workboard_messaging_actor_request_usage_v2)<>4 then raise exception 'A refused request must not be counted'; end if;
+  for i in 1..3 loop if public.workboard_reserve_request_v3(1,person,'small')->>'status'<>'ok' then raise exception 'Another company must keep working'; end if; end loop;
+  if public.workboard_reserve_request_v3(1,'p_'||repeat('e',32),'third')->>'status'<>'limit' then raise exception 'The shared budget still holds'; end if;
+  if public.workboard_reserve_request_v3(1,'p_'||repeat('f',32),null)->>'status'<>'ok' then raise exception 'The operator must keep working'; end if;
+  if public.workboard_reserve_request_v3(1,person,'')->>'status'<>'unavailable' then raise exception 'Unexpected company'; end if;
+  -- 添付も、1社400MBまで。断った分は台帳に残さない。
+  if public.workboard_reserve_attachment_v2('big','d-1','board_files',person,0,'q_'||repeat('a',32),0,'a.pdf','application/pdf',1000)->>'status'<>'ok' then raise exception 'Reservation expected'; end if;
+  if not exists(select from public.workboard_attachments_v1 where room_id='d-1' and company_id='big') then raise exception 'The company must be kept'; end if;
+  update public.workboard_attachments_v1 set declared_bytes=5000000 where company_id='big';
+end $$;
+reset role;
+insert into public.workboard_attachments_v1(room_id,company_id,conversation_id,uploader_id,membership_joined_at,request_id,request_slot,filename,mime,declared_bytes,created_at,expires_at)
+  select 'd-2','big','board_files','p_'||repeat('1',32),0,'q_'||lpad(to_hex(i),32,'0'),0,'a.pdf','application/pdf',5000000,now()-interval '3 days',now() from generate_series(1,79) i;
+set role service_role;
+do $$
+declare
+  person text:='p_'||repeat('e',32); other text:='p_'||repeat('f',32);
+begin
+  if public.workboard_company_attachment_bytes_v1('big')<>400000000 then raise exception 'Unexpected fixture'; end if;
+  if public.workboard_reserve_attachment_v2('big','big','board_files',person,0,'q_'||repeat('b',32),0,'a.pdf','application/pdf',1)->>'status'<>'storage-limit' then raise exception 'One company must stop at its own limit'; end if;
+  if exists(select from public.workboard_attachments_v1 where request_id='q_'||repeat('b',32)) then raise exception 'A refused file must not stay'; end if;
+  if public.workboard_reserve_attachment_v2('small','small','board_files',other,0,'q_'||repeat('c',32),0,'a.pdf','application/pdf',2000)->>'status'<>'ok' then raise exception 'Another company must keep working'; end if;
+  if (public.workboard_attachment_usage_v2('small','small','board_files',other,0)->>'globalBytes')::bigint<>2000 then raise exception 'Only the own company may be reported'; end if;
 end $$;
 SQL
 echo 'SITE_POSTGRES_OK'

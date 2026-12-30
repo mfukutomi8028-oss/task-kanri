@@ -18,7 +18,7 @@
 .overview-table .is-late{color:var(--red);font-weight:700}
 .overview-table tfoot>tr>*{font-weight:700}
 .overview-trend{display:inline-flex;align-items:flex-end;gap:2px;width:118px;height:34px;vertical-align:middle}
-.overview-trend i{flex:1;min-height:2px;border-radius:2px 2px 0 0;background:var(--completed)}`;
+.overview-trend i{flex:1;min-height:2px;border-radius:2px 2px 0 0;background:var(--success)}`;
 
   function create({ esc, icon, refresh }) {
     let result = null, loading = false, failed = false;

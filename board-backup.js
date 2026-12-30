@@ -5,7 +5,7 @@
   const core = root.WorkBoardBackupCore;
   if (!core || root.WorkBoardBackup) return;
   const listeners = new Set();
-  let session = null, last = null, loaded = false;
+  let session = null, last = null, loaded = false, asked = false, days = null; // days は自動の控えの一覧。読めないときは null のまま。
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || {}; watch(); });
   const available = () => Boolean(session?.account) && session.role === 'admin';
   const canRestore = () => available() && Boolean(root.WorkBoardCompany?.isCompanyAdmin());
@@ -18,13 +18,38 @@
   }
   const contents = async id => Object.fromEntries(await Promise.all(core.PARTS.map(async part => [part, await read(`roomsV2/${id}/${part}`)])));
 
+  // 毎日の自動の控え。取るのも渡すのもサーバー（board-backup-job.mjs、board-site.mjs）で、企業の管理者が自分の入っている場所の分だけを受け取れる。
+  const server = root.WorkBoardSession?.service?.('WORK_BOARD_SITE', 'site');
+  async function loadAutomatic() {
+    if (asked || !canRestore() || !server?.endpoint()) return;
+    asked = true;
+    const result = await server.ask('backups', { company: root.WorkBoardCompany.companyId() }, 30000);
+    if (result.status !== 'ok') { asked = false; return; }
+    days = result.days;
+    for (const listener of listeners) listener();
+  }
+  async function openAutomatic(day, place) {
+    const result = await server.ask('backup', { company: root.WorkBoardCompany.companyId(), day, place }, 60000);
+    return result.status === 'ok' ? core.read(JSON.stringify(result.file)) : { error: result.status === 'forbidden' || result.status === 'missing' ? 'permission-denied' : 'unreachable' };
+  }
+
   // 控えのファイルの中身を作る。保存できてから、日付を残す。
   async function make(name) {
     const file = await core.make(await contents(session.roomId), { name, by: session.user, now: Date.now() });
     return { file, text: JSON.stringify(file) };
   }
+  // 会社全体の控え。全社、部署、自分が見られる限定プロジェクトを、1つのファイルにまとめる。
+  const canSaveCompany = () => canRestore() && session.roomId === root.WorkBoardCompany.companyId();
+  async function makeCompany(name, onProgress = () => {}) {
+    const places = await root.WorkBoardCompany.everywhere(), files = [];
+    for (const [at, place] of places.entries()) {
+      onProgress(at + 1, places.length);
+      files.push(await core.make(await contents(place.id), { name: place.name, by: session.user, now: Date.now() }));
+    }
+    return { places, files, text: JSON.stringify(core.makeCompany(files, { name, by: session.user, now: Date.now() })) };
+  }
   // 利用できる期間が終わった後は書き込めないため、控えだけを渡し、保存した日は残さない。
-  const markSaved = async file => session.readOnly ? undefined : write({ [`roomsV2/${session.roomId}/shared/backup`]: { at: session.sdk.database.serverTimestamp(), by: session.user, tasks: file.counts.tasks } });
+  const markSaved = async (file, id = session.roomId) => session.readOnly ? undefined : write({ [`roomsV2/${id}/shared/backup`]: { at: session.sdk.database.serverTimestamp(), by: session.user, tasks: file.counts.tasks } });
 
   async function restore(file, name, onProgress = () => {}) {
     if (!canRestore()) return { ok: false, error: 'permission-denied' };
@@ -55,6 +80,6 @@
       return { ok: false, error: error.message === 'mismatch' ? 'mismatch' : /permission/i.test(`${error?.code || ''} ${error?.message || ''}`) ? 'permission-denied' : 'network' };
     }
   }
-  root.WorkBoardBackup = Object.freeze({ ready, available, canRestore, make, markSaved, restore, last: () => last, loaded: () => loaded, link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
+  root.WorkBoardBackup = Object.freeze({ ready, available, canRestore, canSaveCompany, make, makeCompany, markSaved, restore, loadAutomatic, openAutomatic, automatic: () => days, last: () => last, loaded: () => loaded, link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } });
 })(window);

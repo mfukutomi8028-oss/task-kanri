@@ -338,7 +338,9 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       Object.keys(panels).filter(id => id.startsWith('import-')).forEach(id => { delete panels[id]; });
       try {
         if (file.size > csv.LIMITS.bytes) throw new Error('too-large');
-        const rows = csv.parse(csv.decode(await file.arrayBuffer()));
+        const buffer = await file.arrayBuffer();
+        if (csv.isWorkbook(buffer)) throw new Error('workbook');
+        const rows = csv.parse(csv.decode(buffer));
         if (rows.length < 2) throw new Error('empty');
         if (rows.length - 1 > csv.LIMITS.rows) throw new Error('too-many');
         source = { name: file.name, rows, mapping: csv.guessMapping(rows[0]), choices: {}, projectId: '', includeCompleted: true, skipDuplicates: true,
@@ -350,6 +352,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
         const reasons = {
           'too-large': 'ファイルが5MBを超えています。分けて保存し直してください。',
           'too-many': `1回に取り込めるのは${csv.LIMITS.rows}行までです。分けて保存し直してください。`,
+          workbook: 'Excelの形式（xlsx・xls）のままでは取り込めません。Excelで「名前を付けて保存」を選び、種類を「CSV UTF-8（コンマ区切り）」にして保存し直してください。',
           empty: '見出しの行と、1行以上のデータが必要です。',
           'unclosed-quote': 'CSVの引用符が閉じていないため、読み込めませんでした。書き出し元で保存し直してください。'
         };
@@ -488,6 +491,9 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       if (plan.unreadableFields) warnings.push(`追加の項目に合わない値が${plan.unreadableFields}か所あります。空欄にし、元の値を説明へ残します。`);
       if (plan.lostParents) warnings.push(`親をそのままつなげないタスクが${plan.lostParents}件あります。親がファイルに無いか、3段を超えています。元の親は説明へ残します。`);
       if (!source.projectId && source.mapping.milestone >= 0) warnings.push('マイルストーンと元の項目をつなげるには、取り込む先のプロジェクトを選んでください。');
+      // 使わない列を、黙って捨てない。
+      const used = new Set(Object.values(withAdded())), unused = source.rows[0].filter((header, at) => !used.has(at) && source.rows.slice(1).some(row => String(row[at] ?? '').trim())).map(header => String(header).trim() || '見出しのない列');
+      if (unused.length && !plan.error) warnings.push(`「${unused.join('」「')}」の列は取り込みません。残すときは、「列の対応」で入れる先を選ぶか、${source.projectId ? '「項目として残す列」で選んで' : '取り込む先のプロジェクトを選んで、その項目として残して'}ください。`);
       if (plan.shortened) warnings.push(`${csv.LIMITS.title}文字を超える件名が${plan.shortened}件あります。全文を説明へ残します。`);
       return `<div class="work-steps"><div class="work-bar"><strong>${esc(source.name)}</strong><span class="work-note">${source.rows.length - 1}行</span>${button('reset', '別のファイルを選ぶ')}</div>
 ${source.remembered ? `<div class="work-bar"><span class="work-note">前回と同じ形のファイルなので、前回の対応付けを使っています。</span>${button('map-reset', '初めの状態に戻す')}</div>` : ''}

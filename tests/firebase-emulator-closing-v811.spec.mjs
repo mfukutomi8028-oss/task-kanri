@@ -64,7 +64,7 @@ test('解約を始め、控えを受け取ってもらい、停止と予約を�
   await expect(staff.locator('.company-notice.is-closed')).toContainText('利用できる期間が終わりました');
   const waiting = boss.waitForEvent('download');
   await boss.locator('.company-notice').getByRole('button', { name: '控えを保存' }).click();
-  expect(JSON.parse(readFileSync(await (await waiting).path(), 'utf8')).board).toBe('合成株式会社');
+  expect(JSON.parse(readFileSync(await (await waiting).path(), 'utf8')).company).toBe('合成株式会社');
   await expect(boss.locator('#modernOriginRoot')).toContainText('控えを保存しました');
   await boss.getByRole('button', { name: '控えを受け取った' }).click();
   await expect(boss.locator('.company-notice.is-closed')).toContainText('受け取り済み');
@@ -117,9 +117,10 @@ test('無料枠の残りと、月末の人数のCSVを確かめる', async ({ pa
   await server.tick(); await server.connect(page);
   await visit(page, '/admin.html'); await login(page, '運営');
   await page.getByRole('button', { name: '利用量' }).click();
-  await expect(page.locator('.meter').nth(0)).toContainText('25.0MB／1.00GB（3%）');
-  await expect(page.locator('.meter').nth(1).locator('.meter-bar.warn')).toHaveCount(1);
-  await expect(page.locator('.meter').nth(2)).toContainText('測れていません');
+  const meters = page.locator('.panel', { hasText: 'ボードの保存量' }).first().locator('.meter');
+  await expect(meters.nth(0)).toContainText('25.0MB／1.00GB（3%）');
+  await expect(meters.nth(1).locator('.meter-bar.warn')).toHaveCount(1);
+  await expect(meters.nth(2)).toContainText('測れていません');
   await shot(page, 'v811-usage');
   const waiting = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSVで保存' }).click();

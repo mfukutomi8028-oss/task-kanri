@@ -40,15 +40,15 @@ export function dueToSend(tasks,name,now,offsetMinutes,times){
 }
 
 /** Trusted adapters only: `read` is an Admin database handle, so every path is built from validated keys. */
-export function createBoardPushService({verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,listReceivers,syncJobs,claimJobs,mark,send,reserveRequest,clock=Date.now}={}){
-  if([verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,listReceivers,syncJobs,claimJobs,mark,send,reserveRequest,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted push adapters required');
+export function createBoardPushService({verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,listReceivers,syncJobs,claimJobs,mark,send,reserveRequest,beginJob,endJob,clock=Date.now}={}){
+  if([beginJob,endJob,verifyToken,read,readPublicKey,saveDevice,removeDevice,listDevices,listReceivers,syncJobs,claimJobs,mark,send,reserveRequest,clock].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted push adapters required');
   // need は、その操作に要る権限（canEdit / canAdd）。なければ読める人みんな。
   async function guard(request,units,operation,need=''){
     if(!token(request.token)||!board(request.board))return fail('invalid');
     try{
       const actor=await readBoardActor({verifyToken,read},request.token,request.board);
       if(!actor||need&&!actor[need])return fail('forbidden');
-      const budget=await reserveRequest(units,actor.personId);
+      const budget=await reserveRequest(units,actor.personId,actor.company);
       if(budget?.status!=='ok')return fail(budget?.status==='limit'?'limit':'unavailable');
       return await operation(actor);
     }catch(_){return fail('unavailable');}
@@ -151,12 +151,15 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
       });
     },
     async tick(){
+      // 呼び出しに秘密の値は無い。続けて呼ばれても、1分の枠に1回しか動かさない。
+      if(!await beginJob('push',Math.floor(clock()/60000)))return {status:'ok'};
       for(const job of await claimJobs())try{
         if(!board(job.room)||!key(job.id,120))continue;
         const reminder=readReminderJob(job.id);
         await (reminder?sendReminder(job,reminder):sendSchedule(job));
       }catch(_){/* 1件の失敗で、ほかの予定のお知らせを止めない。 */}
       await sendDue();
+      await endJob('push',true,'');
       return {status:'ok'};
     }
   });

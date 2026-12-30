@@ -729,7 +729,7 @@
   }
 
   root.WorkBoardSession = Object.freeze({
-    ready, service, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, IDLE_KEY, ACTIVE_KEY, chooseBoard, isPrivateBoard, isDepartment
+    ready, service, current: () => current, ROLES, inviteLink, sharedPath, personalPath, accessPath, sanitizeName, element: el, signOut: leave, IDLE_KEY, ACTIVE_KEY, chooseBoard, isPrivateBoard, isDepartment, SUPPORT_NAME
   });
   void start();
 })(window);

@@ -43,7 +43,7 @@
       return `<section class="project-panel"><h2>${form.id ? '会議の記録を直す' : '会議の記録を書く'}</h2><form class="project-form" data-meetings-form="meeting" style="margin-top:12px"><div class="project-pair"><label>会議の名前<input id="meetingTitle" name="title" required maxlength="80" list="meetingNames" placeholder="例：月次の定例会議" value="${value('title')}"></label><label>日付${dateControl('day', form.day, 'date', true)}</label></div><datalist id="meetingNames">${[...new Set(store.meetings().map(item => item.title))].slice(0, 30).map(title => `<option value="${esc(title)}"></option>`).join('')}</datalist>
 <label>出席した人（任意）<input name="people" maxlength="500" value="${value('people')}"></label>${area('agenda', '議題と話したこと', '1. 予算の見直し')}${area('decisions', '決まったこと', '・4月から新しい手順にする')}
 <div class="meeting-lines"><strong style="font-size:13px">宿題</strong>${form.homework.map(lineMarkup).join('')}<div class="project-actions" style="margin:0"><button type="button" class="secondary-button" data-action="meetings-line"${form.homework.length < HOMEWORK ? '' : ' disabled'}>${icon('plus', 16)} 宿題を足す</button></div></div>
-<p class="project-note">患者さんの氏名・ID・病状は書かないでください。</p>${work.markup(esc)}<div class="project-actions"><button class="primary-button"${work.busy ? ' disabled' : ''}>保存</button><button type="button" class="secondary-button" data-action="meetings-cancel">やめる</button></div></form></section>`;
+<p class="project-note">お客さまや患者さんなど、個人が分かる情報は書かないでください。</p>${work.markup(esc)}<div class="project-actions"><button class="primary-button"${work.busy ? ' disabled' : ''}>保存</button><button type="button" class="secondary-button" data-action="meetings-cancel">やめる</button></div></form></section>`;
     }
 
     // ---- 読む ----------------------------------------------------------------

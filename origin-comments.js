@@ -151,7 +151,7 @@ ${formMarkup(task)}<div class="origin-comment-history" data-signature="${esc(sig
       const target = form();
       editing = null;
       if (!target) return;
-      attach(target, '', null, () => { showError(target, ''); saveDraft(target); });
+      attach(target, '', null, () => written(target));
       pending = drafts.read('comment', target.dataset.id);
       if (pending) target.insertAdjacentHTML('afterbegin', drafts.banner(pending, 'comment'));
     }
@@ -204,6 +204,7 @@ ${formMarkup(task)}<div class="origin-comment-history" data-signature="${esc(sig
       if (!text.trim() && !Object.keys(chosen).length) { if (!pending) drafts.clear('comment', taskId); return; }
       drafts.write('comment', taskId, { text, format: editors.get(target).getFormat(), commentType: target.elements.commentType.value, replyTo: target.elements.replyTo.value, changes: chosen, notify: notifyTo });
     }
+    function written(target) { showError(target, ''); people.mention(target, editors.get(target)?.getText()); saveDraft(target); }
     // 詳細を描き直す前に呼ぶ。書いている途中なら控え、描き直した後に restoreDraft で戻す。
     function keep() {
       const target = form();
@@ -223,7 +224,7 @@ ${formMarkup(task)}<div class="origin-comment-history" data-signature="${esc(sig
       pending = null;
       if (!target || !draft) return;
       editors.get(target).destroy();
-      attach(target, String(draft.text || ''), draft.format, () => { showError(target, ''); saveDraft(target); });
+      attach(target, String(draft.text || ''), draft.format, () => written(target));
       if (TYPES.includes(draft.commentType)) target.elements.commentType.value = draft.commentType;
       for (const [name, value] of Object.entries(draft.changes || {})) if (FIELDS[name]) {
         const control = target.elements[name];

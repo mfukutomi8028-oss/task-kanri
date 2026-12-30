@@ -37,7 +37,7 @@ test.beforeEach(async () => {
 
 test('企業の管理者が会話の保存期間を決めて、やめる。ほかの人には出ない', async ({ browser }) => {
   const boss = await open(browser, '社長');
-  await boss.evaluate(() => window.WorkBoardAccount.open());
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople('rules'));
   await boss.getByText('会話の保存期間', { exact: true }).click();
   const select = boss.getByLabel('メッセージを残す期間'), box = boss.locator('details').filter({ has: select });
   await expect(box).toContainText('いまは、メッセージを自動では消しません。');

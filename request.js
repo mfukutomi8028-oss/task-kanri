@@ -142,7 +142,7 @@
     box.elements.kind?.addEventListener('change', tellReply); tellReply();
     show(form.title, form.description ? el('p', { class: 'description' }, form.description) : null, reply,
       guide.faq.length ? el('section', { class: 'faq' }, el('h2', {}, 'よくある質問'), ...guide.faq.map(item => el('details', {}, el('summary', {}, String(item.q)), el('p', {}, String(item.a))))) : null,
-      el('p', { class: 'notice' }, '患者さんの氏名・ID・病状や、パスワードなどの大切な情報は書かないでください。'), box);
+      el('p', { class: 'notice' }, 'お客さまや患者さんなど個人が分かる情報や、パスワードなどの大切な情報は書かないでください。'), box);
   }
 
   async function showReceipt(board, id) {

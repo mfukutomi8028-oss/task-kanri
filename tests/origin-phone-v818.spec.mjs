@@ -57,16 +57,18 @@ test('右へなぞると完了し、「元に戻す」で戻せる。途中で�
   expect((await task('端末の点検')).completed).toBe(false);
 });
 
-test('スマホの完了はメモをたずねず、「…」の「メモを残して完了にする」のときだけたずねる', async ({ page }) => {
+test('スマホの完了は何もたずねず、「…」にも完了の操作は1つだけ', async ({ page }) => {
   const { root, task, row } = await open(page), asked = [];
-  page.on('dialog', dialog => { asked.push(dialog.message()); void dialog.accept('部品を交換した'); });
+  page.on('dialog', dialog => { asked.push(dialog.message()); void dialog.accept(); });
   await root.locator('.phone-row').filter({ hasText: '端末の点検' }).locator('[data-action="task-done"]').tap();
   await expect(row('端末の点検')).toHaveCount(0);
   expect(asked).toEqual([]);
   await openMenu(root, '資料の更新');
-  await root.locator('#phoneSheet').getByRole('button', { name: 'メモを残して完了にする' }).click();
-  await expect.poll(async () => (await task('資料の更新')).completedMemo).toBe('部品を交換した');
-  expect(asked).toHaveLength(1);
+  const done = root.locator('#phoneSheet').getByRole('button', { name: /完了/ });
+  await expect(done).toHaveCount(1);
+  await done.click();
+  await expect.poll(async () => (await task('資料の更新')).completed).toBe(true);
+  expect(asked).toEqual([]);
 });
 
 test('指の操作の案内は、使うか「わかりました」を押すと、次からは出ない', async ({ page }) => {

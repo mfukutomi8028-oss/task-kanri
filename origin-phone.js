@@ -45,8 +45,9 @@
 #app .workspace{padding:4px 12px calc(var(--phone-nav) + 36px)}
 #app .workspace:has(.bulkbar){padding-bottom:calc(var(--phone-nav) + 240px)}
 #app .page-heading{min-height:0;margin:0 0 10px;gap:8px}
-#app .page-heading>div:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#app .page-heading:not(:has(.heading-meta :is(button,select,a):not(.origin-page-primary)),:has(.origin-memo-header-switch)){margin:0;height:0;overflow:hidden}
+/* 題名は上の帯に出す。一覧へ戻るボタンを持つ見出しと、作るボタンはそのまま残す */
+#app .page-heading>div:first-child:not(:has(>[data-action$="-back"])){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#app .page-heading:not(:has(>:is(button,a),[data-action$="-back"],.heading-meta :is(button,select,a):not(.origin-page-primary)),:has(.origin-memo-header-switch)){margin:0;height:0;overflow:hidden}
 #app .heading-meta{margin:0;width:100%;overflow-x:auto;scrollbar-width:none}
 #app .heading-meta>:is(span:not(.project-chooser)),#app .origin-page-primary{display:none}
 #app .surface{border:0;border-radius:18px;box-shadow:0 1px 2px rgba(24,33,58,.05)}
@@ -281,6 +282,9 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .phone-row+.phone-row::before{content:"";position:absolute;z-index:1;top:0;left:50px;right:0;height:1px;background:var(--line-soft)}
 .phone-face{position:relative;display:flex;align-items:flex-start;min-height:60px;padding:4px 0;background:var(--paper)}
 .phone-row.is-swiping .phone-face{transition:none}
+/* 件名の下の行を押しても開く */
+.phone-row .phone-main{position:relative}
+.phone-row .phone-main>:is(.item-name,.todo-text)::after{content:"";position:absolute;inset:0}
 .phone-face{transition:transform .28s var(--phone-ease,ease)}
 .phone-row:has(.item-name:active,.todo-text:active) .phone-face{background:var(--hover)}
 .phone-main{flex:1 1 auto;align-self:center;min-width:0;padding:9px 0 9px}
@@ -451,7 +455,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .memo-card h3{font-size:16px}
 
 #app .sticky-origin-toolbar{gap:8px}
-#app .sticky-origin-toolbar :is(select,.sticky-origin-index-toggle,.sticky-add){flex:1 1 0;min-width:0;min-height:48px;padding:0 8px;border-radius:14px;font-size:15px;white-space:nowrap}
+#app .sticky-origin-toolbar :is(select,.sticky-origin-index-toggle,.sticky-add){flex:1 1 30%;min-width:max-content;min-height:48px;padding:0 8px;border-radius:14px;font-size:15px;white-space:nowrap}
 #app .sticky-origin-toolbar input{min-height:48px;padding:0 16px;border:0;border-radius:15px}
 #app .sticky-origin-pages{flex:1 1 auto;justify-content:flex-start;margin:0}
 
@@ -459,6 +463,8 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .toast,.done-notice{left:var(--phone-side);right:var(--phone-side);bottom:calc(var(--phone-nav) + 10px);width:auto;max-width:none;margin:0;transform:none;border-radius:16px;font-size:15px;animation:phone-toast .3s cubic-bezier(.3,1.45,.5,1)}
 .done-notice{flex-wrap:nowrap;gap:6px;padding:7px 6px 7px 16px}
 .done-notice p{flex:1 1 auto}.done-notice label{display:none}
+/* メニューや「追加」を開いている間は、押す場所を隠さない */
+#app:has(#createMenu:not([hidden]),#sideNav.is-open) .toast,#app:has(#createMenu:not([hidden]),#sideNav.is-open)~.done-notice{visibility:hidden}
 /* 記録を開いている間は、下の保存ボタンを隠さないよう上へ出す */
 #app:has(#overlay:not([hidden])) .toast,#app:has(#overlay:not([hidden]))~.done-notice{top:calc(8px + env(safe-area-inset-top,0px));bottom:auto}
 #app .origin-task-tip{display:none}
@@ -482,7 +488,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
   const more = (esc, kind, id, title) => `<button type="button" class="phone-more" data-phone-menu="${kind}" data-id="${esc(id)}" aria-haspopup="dialog" aria-label="${esc(title)}の操作">${DOTS}</button>`;
 
   // menuFor(kind, id) は、その項目でできる操作 { title, due, days, statuses, rows } を返す。
-  function create({ mount, esc, icon, today, menuFor, changeDue, setStatus, putOff, select, closePanel, closeMenu, closeSearch, closeSideNav, turnPage, render, getView }) {
+  function create({ mount, esc, icon, today, menuFor, changeDue, setStatus, putOff, select, closePanel, closeMenu, closeSearch, closeSideNav, turnPage, render, getView, getPlace }) {
     const $ = selector => mount.querySelector(selector), app = $('#app');
     let held = '', running = null, gesture = null, quietUntil = 0, pressed = false;
     const waiting = [];
@@ -526,9 +532,13 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     // ---- 描き直しのあと ------------------------------------------------------
     const pills = new Map();
     let shownView = '';
-    function afterRender() {
+    function showTitle() {
       const heading = $('#workspace h1');
-      if (heading) title.innerHTML = `<strong>${esc(heading.dataset.phoneTitle || heading.textContent)}</strong>${heading.dataset.phoneSub ? `<small>${esc(heading.dataset.phoneSub)}</small>` : ''}`;
+      const sub = heading ? [getPlace(), heading.dataset.phoneSub].filter(Boolean).join('・') : '';
+      if (heading) title.innerHTML = `<strong>${esc(heading.dataset.phoneTitle || heading.textContent)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}`;
+    }
+    function afterRender() {
+      showTitle();
       const view = getView(), memo = view === 'notes' ? $('.origin-memo-header-switch [aria-pressed=true]')?.dataset.memoHeaderMode : '';
       for (const button of menu.children) button.toggleAttribute('aria-current', false);
       const current = memo ? menu.querySelector(`[data-memo-nav-mode="${memo}"]`) : view === 'tools' ? menu.querySelector('[data-route=tools]') : null;
@@ -923,7 +933,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     root.addEventListener('touchmove', event => { if (event.cancelable && (['drag', 'swipe'].includes(gesture?.mode) || gesture?.pulling)) event.preventDefault(); }, { passive: false });
     PHONE.addEventListener('change', () => { drop(); settle(); showBar(); closeSideNav(); makeWay(); app.classList.remove('phone-typing'); render(); });
 
-    return Object.freeze({ keyboardOpen: () => keyboard, arrangeForm, afterRender, entered, finish, isHeld, settled, showLane });
+    return Object.freeze({ keyboardOpen: () => keyboard, arrangeForm, showTitle, afterRender, entered, finish, isHeld, settled, showLane });
   }
 
   // 「使い方」に、キー操作の代わりに出す指の操作。

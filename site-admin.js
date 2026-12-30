@@ -59,7 +59,10 @@
   let timer = 0;
   function report(text) { const box = document.getElementById('siteStatus'); box.textContent = text; clearTimeout(timer); timer = setTimeout(() => { box.textContent = ''; }, 6000); }
 
+  // 企業の側の操作の記録。管理者の招待は、企業からも見えるようにここへ残さないと Rules が断る。
+  const companyLog = (id, action, name) => { const log = push(ref(session.db, `roomsV2/${id}/audit`)).key; return { [`roomsV2/${id}/auditLast`]: log, [`roomsV2/${id}/audit/${log}`]: { at: serverTimestamp(), uid: session.uid, name: root.WorkBoardSession.SUPPORT_NAME, action, target: name } }; };
   const adminInvite = (id, token, company, name, seat) => ({
+    ...companyLog(id, 'support.invite', name),
     [accessPath(id, `invites/${token}`)]: { board: company, role: 'admin', name, by: core.OPERATOR, seat, createdAt: serverTimestamp(), expiresAt: Date.now() + INVITE_DAYS * DAY - 3600000 },
     [accessPath(id, `seats/s${seat}`)]: token, [`companies/${id}/invite`]: { token, name }
   });
@@ -104,7 +107,7 @@ ${unregistered.map(item => `<section class="panel"><h2>「${esc(item.name)}」�
 <section class="panel"><h2>連絡先とメモ</h2><p class="note">企業の人には見えません。</p><form data-form="contact" data-id="${esc(item.id)}"><label>担当者<input name="person" maxlength="40" value="${esc(contact.person || '')}"></label><label>連絡先<input name="address" maxlength="120" value="${esc(contact.address || '')}"></label><label>メモ<textarea name="memo" maxlength="1000">${esc(contact.memo || '')}</textarea></label><div class="actions"><button class="primary">保存</button></div></form></section></div>
 <div><section class="panel"><h2>利用状況</h2><dl class="facts"><dt>プラン</dt><dd>${esc(item.plan.label || '名前なし')}（${esc(presets.featureText(item.plan.off))}）</dd><dt>人数</dt><dd>${item.used}人（上限${item.plan.seats}人）</dd><dt>部署</dt><dd>${item.departments}（上限${item.plan.departments}）</dd><dt>社外の人</dt><dd>${item.guests}人（上限${item.plan.guests || 0}人）</dd><dt>最後の利用</dt><dd>${day(item.lastUsed) || 'まだありません'}</dd><dt>作成日</dt><dd>${day(item.createdAt)}</dd></dl></section>
 <section class="panel"><h2>企業の管理者の招待</h2>${item.pending ? `<p>${esc(item.pending.name)}さんを招待中です（${item.pending.expiresAt > Date.now() ? `${day(item.pending.expiresAt)}まで` : '期限切れ'}）。</p>${item.pending.expiresAt > Date.now() ? linkBox(item.id, item.pending.token) : ''}<div class="actions"><button type="button" data-action="uninvite" data-id="${esc(item.id)}">招待を取り消す</button></div>`
-      : `<p class="note">管理者がいなくなった企業へ、新しい管理者を招くときに使います。人数の上限のうち1人分を使います。</p><form data-form="invite" data-id="${esc(item.id)}"><label>管理者にする人の名前<input name="name" maxlength="12" autocomplete="off" required></label><div class="actions"><button>招待リンクを作る</button></div></form>`}</section>
+      : `<p class="note">管理者がいなくなった企業へ、新しい管理者を招くときに使います。人数の上限のうち1人分を使います。招いたことは、企業の「操作の記録」にも残ります。</p><form data-form="invite" data-id="${esc(item.id)}"><label>管理者にする人の名前<input name="name" maxlength="12" autocomplete="off" required></label><div class="actions"><button>招待リンクを作る</button></div></form>`}</section>
 <section class="panel"><h2>この企業へのお知らせ</h2><p class="note">この企業の全員の「今日」に出ます。</p>${noticeForm(item.notice, item.id)}</section>
 <section class="panel"><h2>利用の停止</h2>${item.paused ? `<p>${day(item.paused.at)}から停止しています。${item.paused.reason ? `理由：${esc(item.paused.reason)}` : ''}</p><div class="actions"><button type="button" class="primary" data-action="resume" data-id="${esc(item.id)}">利用を再開する</button></div>` : `<p class="note">止めている間は、この企業の誰も開けません。タスクや文書は残り、再開すると続きから使えます。</p><form data-form="pause" data-id="${esc(item.id)}"><label>理由（企業の人に表示）<input name="reason" maxlength="200" autocomplete="off"></label><div class="actions"><button class="danger">利用を停止する</button></div></form>`}</section>${closingMarkup(item)}</div></div>`;
   }
@@ -141,7 +144,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   function usageMarkup() {
     if (!server.endpoint()) return '<div class="head"><div><h1 tabindex="-1">利用量</h1></div></div><section class="panel"><p class="note">いまは使えません。</p></section>';
     const body = !measured ? '<section class="panel"><p class="note" role="status">読み込んでいます…</p></section>' : measured.status !== 'ok' ? '<section class="panel"><p>利用量を読めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="usage-reload">もう一度読み込む</button></div></section>'
-      : `${usage.usageMarkup(measured.days)}<section class="panel"><h2>月末の人数</h2><p class="note">請求のもとになる一覧です。今月の分は、最後に測った日の人数です。人数には招待中の人も入ります。</p>${measured.months.length ? `<form data-form="billing"><label>月<select name="month">${measured.months.map(item => `<option${item === month ? ' selected' : ''}>${esc(item)}</option>`).join('')}</select></label><div class="actions"><button class="primary">CSVで保存</button></div></form>` : '<p class="note">まだ記録がありません。</p>'}</section>`;
+      : `${usage.jobsMarkup(measured, { esc, clock })}${usage.usageMarkup(measured.days)}<section class="panel"><h2>月末の人数</h2><p class="note">請求のもとになる一覧です。今月の分は、最後に測った日の人数です。人数には招待中の人も入ります。</p>${measured.months.length ? `<form data-form="billing"><label>月<select name="month">${measured.months.map(item => `<option${item === month ? ' selected' : ''}>${esc(item)}</option>`).join('')}</select></label><div class="actions"><button class="primary">CSVで保存</button></div></form>` : '<p class="note">まだ記録がありません。</p>'}</section>`;
     return `<div class="head"><div><h1 tabindex="-1">利用量</h1><p class="note">無料で使える量のうち、どこまで使っているかを1日1回測ります。</p></div></div>${errorBox()}${body}`;
   }
   // 復旧の訓練。控えが本当に戻せるかは、戻してみないと分からないため、半年ごとに確かめる。
@@ -153,10 +156,14 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
 <section class="panel"><h2>手順</h2><ol class="steps">${step('訓練用の企業を開く', 'なければ「企業を作る」で「訓練用」という名前の企業を作り、自分を管理者として招きます。見本のタスクと文書を何件か入れておきます。')}${step('控えを保存する', '訓練用の企業の「設定」にある「控えと復元」で、「控えを保存」を押します。')}${step('控えから新しい部署へ戻す', '同じ場所の「控えから新しい部署を作る」で、いま保存したファイルを選びます。')}${step('一致したかを確かめる', '「控えと一致しました」と出れば成功です。戻した部署を開き、タスクと文書が読めることも見ます。')}${step('後片付けをする', '戻した部署を「部署と権限」でしまい、保存したファイルをパソコンから消します。')}</ol></section>
 <section class="panel"><h2>結果を記録する</h2><form data-form="drill"><label>結果<select name="ok"><option value="">選んでください</option><option value="1">戻せた</option><option value="0">戻せなかった</option></select></label><label>かかった時間（分）<input name="minutes" type="number" min="1" max="999" step="1" inputmode="numeric"></label><label>メモ（任意）<input name="memo" maxlength="200" autocomplete="off"></label>${errorBox()}<div class="actions"><button class="primary">記録する</button></div></form></section>`;
   }
+  const usageLabel = () => `利用量${usage.stopped(measured).length ? '（止まっている作業）' : ''}`;
   async function loadUsage() {
-    measured = null; render();
+    measured = null; if (tab === 'usage') render();
     measured = await server.ask('usage', {}, CALL_TIME);
-    if (tab === 'usage') render();
+    if (tab === 'usage') return render();
+    // ほかの画面で入力していることがあるので、描き直さずに見出しだけを変える。
+    const label = mount.querySelector('nav [data-id="usage"]');
+    if (label) label.textContent = usageLabel();
   }
   async function loadIncidents() {
     reported = null; render();
@@ -177,7 +184,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     const item = companyOf(opened), scroll = root.scrollY;
     const body = state === 'loading' ? '<p class="note" role="status">読み込んでいます…</p>' : state === 'error' ? '<section class="panel"><p>読み込めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="reload">もう一度読み込む</button></div></section>'
       : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'status' ? incidents.markup({ esc, clock, items: reported, errorBox: errorBox() }) : tab === 'plans' ? presets.markup(plans, companies, editing, problem) : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
-    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['status', '稼働状況'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
+    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', usageLabel()], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['status', '稼働状況'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
     if (focus) { root.scrollTo(0, 0); mount.querySelector('h1')?.focus({ preventScroll: true }); } else root.scrollTo(0, scroll);
   }
 
@@ -359,7 +366,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     if (action === 'uninvite') {
       if (!root.confirm(`${item.pending.name}さんへの招待を取り消しますか？\n送ったリンクは使えなくなります。`)) return;
       const seat = core.holders(item.seats).find(holder => holder.id === item.pending.token)?.at;
-      return void save({ [accessPath(id, `invites/${item.pending.token}`)]: null, ...(seat ? { [accessPath(id, `seats/s${seat}`)]: null } : {}), [`companies/${id}/invite`]: null, ...entry('company.uninvite', id, item.pending.name) }, '招待を取り消しました');
+      return void save({ [accessPath(id, `invites/${item.pending.token}`)]: null, ...(seat ? { [accessPath(id, `seats/s${seat}`)]: null } : {}), [`companies/${id}/invite`]: null, ...companyLog(id, 'support.uninvite', item.pending.name), ...entry('company.uninvite', id, item.pending.name) }, '招待を取り消しました');
     }
     if (action === 'accept') {
       const plan = { ...item.plan, seats: item.request.seats, departments: item.request.departments }, text = button.form.elements.text.value.trim();
@@ -386,4 +393,6 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   render();
   await load();
   render();
+  // 止まっている作業に気付けるよう、利用量は開いたときに一度読む。
+  if (state === 'ready' && server.endpoint()) void loadUsage();
 })(window);

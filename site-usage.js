@@ -32,11 +32,22 @@
 <section class="panel"><h2>日ごとの記録</h2><div class="scroll" tabindex="0" role="region" aria-label="日ごとの記録の表"><table><thead><tr><th scope="col">日付</th>${LIMITS.map(item => `<th scope="col">${item.label}</th>`).join('')}</tr></thead><tbody>${days.map(day => `<tr><td class="number">${date(day.day)}</td>${LIMITS.map(item => `<td class="number">${known(day[item.key]) ? text(item, day[item.key]) : '－'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
   }
 
+  // 定期の作業が動いているか。ok はサーバーが、最後にうまく終わった時刻から決める。お知らせは送るものがあるときだけ動くので、止まったとは判断しない。
+  const JOBS = Object.freeze([['backup', '自動の控え', '毎日0時から6時の間に、全部の場所の控えを取る'], ['site', '測定と異動', '毎日23時50分と6時50分に、利用量を測り、予約した異動を入れ替える'], ['push', 'お知らせの送信', '予定、確認リマインダー、期限の時刻に送る']]);
+  const stopped = answer => JOBS.filter(([name]) => answer?.fresh?.[name] === false).map(([, label]) => label);
+  function jobsMarkup(answer, { esc, clock }) {
+    const rows = JOBS.map(([name, label, detail]) => {
+      const row = (answer.jobs || []).find(item => item.job === name), ok = answer.fresh?.[name];
+      return `<div class="meter"><div class="meter-head"><strong>${label}</strong><span class="tag ${ok === false ? 'warn' : ok ? 'ok' : ''}">${ok === false ? '止まっています' : ok ? '動いています' : '送るときだけ動きます'}</span></div><p class="note">${detail}。${row?.ok_at ? `最後に終わったのは${clock(Date.parse(row.ok_at))}` : 'まだ動いた記録がありません'}。${row?.note ? esc(row.note) : ''}</p></div>`;
+    });
+    return `<section class="panel"><h2>定期の作業</h2>${rows.join('')}</section>`;
+  }
+
   const HEADINGS = ['月', '企業', '企業の番号', 'プラン', '人数', '人数の上限', '部署', '部署数の上限', '社外の人', '状態', '測った日'];
   const cells = (month, row) => [month, row.name, row.company_id, row.plan || '', row.people, row.seat_limit, row.departments, row.department_limit, row.guests || 0, STATES[row.state] || row.state, row.measured_on];
   // Excelで開いたときに式として動かないよう、記号で始まる文字には印を付ける。
   const cell = value => { const safe = /^[=+\-@\t\r]/.test(String(value)) ? `'${value}` : String(value); return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe; };
   const csv = (month, rows) => `\ufeff${[HEADINGS, ...rows.map(row => cells(month, row))].map(row => row.map(cell).join(',')).join('\r\n')}\r\n`;
 
-  root.WorkBoardSiteUsage = Object.freeze({ LIMITS, STATES, percent, warnings, usageMarkup, csv });
+  root.WorkBoardSiteUsage = Object.freeze({ LIMITS, STATES, percent, warnings, usageMarkup, stopped, jobsMarkup, csv });
 })(globalThis);

@@ -1,5 +1,4 @@
-// アカウント情報、メンバー管理、ボードの切り替え、ログアウトの画面。
-// 通常の画面（Origin）は設定パネルから、以前の画面は利用者カードのボタンから開く。
+// 「アカウント」（自分の設定、ボードの切り替え、ログアウト）と、「利用者の管理」（企業の管理者が、人・招待・きまりを扱う）の2つの画面。
 // 権限の正本は Rules で、ここでは管理者に操作の入口を見せるかどうかだけを決める。
 (function installBoardAccount(root) {
   'use strict';
@@ -18,10 +17,14 @@
   const { INVITE_DAYS } = core;
   // 管理者にするのは、参加した後に改めて行う。リンクが別の人に渡ったときの影響を小さくするため。
   const INVITE_ROLES = Object.freeze(Object.keys(ROLES).filter(id => id !== 'admin'));
+  // 一度に見渡せる人数までは、探す欄を出さない。
+  const FIND_FROM = 8;
   let members = {}, requests = {}, invites = {}, stop = null, busy = false;
 
   const list = el('ul', { class: 'account-members' });
   const waiting = el('ul', { class: 'account-members' });
+  const find = el('input', { id: 'accountMemberFind', type: 'search', autocomplete: 'off', placeholder: '名前で探す', 'aria-label': '利用者を名前で探す' }), findRow = el('div', { class: 'account-find', hidden: true }, find);
+  const stopped = el('ul', { class: 'account-members account-stopped' }), stoppedSection = el('section', { hidden: true }, el('h3', {}, '利用を停止した人'), el('p', { class: 'account-note' }, '本人の付箋やToDoは残っています。再開すると、同じ名前と担当のまま使えます。部署は「部署と権限」で入れ直してください。'), stopped);
   const waitingSection = el('section', { hidden: true }, el('h3', {}, '利用の申請'), waiting);
   const usage = el('p', { class: 'account-note', hidden: true }), growth = el('div', { class: 'account-growth', hidden: true });
   const invited = el('ul', { class: 'account-members account-invites' });
@@ -36,10 +39,7 @@
     session.outside ? el('p', { class: 'account-note' }, session.outside === 'support' ? '代理確認で開いています。読むことだけできます。' : `社外の人として、この場所だけを${new Date(session.until).toLocaleDateString('ja-JP')}まで使えます。`)
       : isPrivate ? el('p', { class: 'account-note' }, 'ここは限定プロジェクトです。見られる人は、プロジェクトの「設定」で選びます。')
       : isDepartment ? el('p', { class: 'account-note' }, isAdmin ? 'この部署の人と権限は、左メニューの「部署と権限」で決めます。新しい人の招待は、企業の管理者が全社の画面で行います。' : '部署での権限を変えたいときは、部署か企業の管理者へ相談してください。')
-        : isAdmin ? el('div', { class: 'account-admin' }, waitingSection,
-          el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
-            el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
-          inviteSection(), requireSection(), root.WorkBoardPolicy.section((changes, done, audit) => saveWith(async () => changes, done, audit)), keepSection(), root.WorkBoardPersonData.section(() => members), supportSection(), message) : null,
+        : isAdmin ? el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); openPeople(); } }, '利用者の管理を開く') : null,
     session.outside === 'support' ? null : secondSection(), session.outside === 'support' ? null : companyLoginSection(), root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
       session.outside ? null : el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
@@ -48,6 +48,30 @@
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
   document.body.append(dialog);
+
+  // 利用者の管理。人が増えても探しやすいよう、毎日使わない「きまりと安全」は別の面に分ける。
+  const PEOPLE_TABS = { people: '利用者と招待', rules: 'きまりと安全' };
+  const people = managesPeople ? peopleDialog() : null;
+  function peopleDialog() {
+    const panels = {
+      people: el('div', { class: 'account-admin', id: 'peopleTabPeople' }, waitingSection, usage, growth, inviteSection(),
+        el('section', {}, el('h3', {}, '利用者'), findRow, list, roleTable(), el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')), stoppedSection),
+      rules: el('div', { class: 'account-admin', id: 'peopleTabRules' }, requireSection(), root.WorkBoardPolicy.section((changes, done, audit) => saveWith(async () => changes, done, audit)), keepSection(), root.WorkBoardPersonData.section(() => members), supportSection())
+    };
+    const buttons = Object.entries(PEOPLE_TABS).map(([id, label]) => el('button', { type: 'button', 'data-people-tab': id, 'aria-controls': panels[id].id, onclick: () => show(id) }, label));
+    const box = el('dialog', { id: 'peopleDialog', class: 'dialog account-dialog people-dialog', 'aria-labelledby': 'peopleTitle' },
+      el('div', { class: 'dialog-head' }, el('h2', { id: 'peopleTitle' }, '利用者の管理'), el('button', { type: 'button', class: 'icon-button', 'aria-label': '利用者の管理を閉じる', onclick: () => box.close() }, '×')),
+      el('div', { class: 'people-tabs', role: 'group', 'aria-label': '表示する内容' }, ...buttons), panels.people, panels.rules, message);
+    const show = tab => {
+      for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.peopleTab === tab));
+      for (const [id, panel] of Object.entries(panels)) panel.hidden = id !== tab;
+      report(''); box.scrollTop = 0;
+    };
+    find.addEventListener('input', renderMembers);
+    box.addEventListener('close', () => stop?.());
+    document.body.append(box);
+    return { box, show };
+  }
 
   // 会社のMicrosoftアカウントと、いまのアカウントを結び付ける。ログインの方法が増えるだけで、中身や権限は変わらない。
   function companyLoginSection() {
@@ -103,7 +127,7 @@
     async function load() {
       const [needed, used] = await Promise.all([get(ref(session.db, path('secondFactor'))), session.second.used()]);
       check.checked = needed.val() === true; check.disabled = !check.checked && !used;
-      note.textContent = check.disabled ? '先に、下の「2段階認証」で自分の設定を済ませ、ログインし直してください。' : 'まだ設定していない人は、次に開いたときに設定するまで使えません。';
+      note.textContent = check.disabled ? '先に、「アカウント」の「2段階認証」で自分の設定を済ませ、ログインし直してください。' : 'まだ設定していない人は、次に開いたときに設定するまで使えません。';
     }
     box.addEventListener('toggle', () => { if (box.open) void days.load(); if (box.open) void load().catch(error => { console.warn('ログインのきまりを読めませんでした', error); note.textContent = '読み込めませんでした。通信を確認して、もう一度開いてください。'; }); });
     check.addEventListener('change', async () => {
@@ -302,7 +326,7 @@
   async function save(changes, done, audit) {
     if (busy) return false;
     busy = true;
-    dialog.setAttribute('aria-busy', 'true');
+    people.box.setAttribute('aria-busy', 'true');
     report('保存しています…');
     try {
       await update(ref(session.db), { ...changes, ...(audit ? await root.WorkBoardAudit.entry(...audit) : {}) });
@@ -315,7 +339,7 @@
       return false;
     } finally {
       busy = false;
-      dialog.removeAttribute('aria-busy');
+      people.box.removeAttribute('aria-busy');
       renderMembers();
     }
   }
@@ -350,11 +374,49 @@
       own ? el('span', { class: 'account-self' }, '自分')
         : el('div', { class: 'account-row-actions' }, el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の担当を引き継ぐ`, onclick: () => root.WorkBoardHandover.open({ uid, name: member.name, members }) }, '引き継ぐ'),
           el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${member.name}の端末を見る`, onclick: () => root.WorkBoardLogins.open({ uid, name: member.name }) }, '端末'),
-          el('button', { type: 'button', class: 'ghost-button', onclick: () => {
-          if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、もう一度承認すると使えるようになります。\n担当中の仕事を渡すときは、先に「引き継ぐ」を使ってください。`)) return;
-          void saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),
-            `${member.name}の利用を停止しました。`, ['member.stop', member.name]);
-        } }, '利用を停止')));
+          el('button', { type: 'button', class: 'ghost-button', onclick: () => void stopUse(uid, member) }, '利用を停止')));
+  }
+  // 担当したままの仕事の件数。数えられなくても、停止と再開は止めない。
+  const workLeft = async name => {
+    try { return (await company.openWork(name)).reduce((sum, place) => sum + place.tasks.length + place.schedules.length, 0); }
+    catch (error) { console.warn('担当中の仕事を数えられませんでした', error); return null; }
+  };
+  async function stopUse(uid, member) {
+    if (busy) return;
+    report('担当中の仕事を確かめています…');
+    const left = await workLeft(member.name);
+    report('');
+    const work = left ? `\n終わっていない担当の仕事が${left}件あります。停止した後でも、「利用を停止した人」から引き継げます。` : left === null ? '\n担当中の仕事の件数は、確かめられませんでした。' : '';
+    if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、「利用を停止した人」からいつでも再開できます。${work}`)) return;
+    if (await saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),
+      `${member.name}の利用を停止しました。`, ['member.stop', member.name, root.WorkBoardPersonDataCore.stopDetail(uid)])) await showStopped();
+  }
+
+  // 利用を停止した人。だれを停止したかは、操作の記録とログインの記録から求める。
+  let stoppedTurn = 0;
+  async function showStopped() {
+    const mine = ++stoppedTurn, found = await company.stoppedPeople();
+    if (mine !== stoppedTurn) return;
+    stoppedSection.hidden = !found.length;
+    stopped.replaceChildren(...found.map(stoppedRow));
+  }
+  function stoppedRow({ uid, name, at }) {
+    const day = at ? `${new Date(at).toLocaleDateString('ja-JP')}に停止` : '停止した日の記録なし', note = el('small', {}, day), role = roleSelect('editor', `${name}を再開するときの権限`, INVITE_ROLES);
+    void workLeft(name).then(left => { note.textContent = left ? `${day}・担当のまま残っている仕事 ${left}件` : day; });
+    return el('li', {}, el('div', {}, el('strong', {}, name), note), role, el('div', { class: 'account-row-actions' },
+      el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${name}の担当を引き継ぐ`, onclick: () => root.WorkBoardHandover.open({ uid, name, members }) }, '引き継ぐ'),
+      el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${name}の利用を再開`, onclick: () => {
+        if (!uid) return inviteAgain(name, role.value);
+        if (root.confirm(`${name}の利用を、「${ROLES[role.value]}」の権限で再開しますか？\n本人が前と同じ方法でログインすると、すぐに使えます。`)) void approve(uid, name, role.value);
+      } }, '利用を再開')));
+  }
+
+  // 前のアカウントが分からない人は、招待リンクを作り直す。名前と権限を入れて、招待の欄へ移る。
+  function inviteAgain(name, role) {
+    const input = people.box.querySelector('#accountInviteName'), form = input.closest('form');
+    input.value = name; form.querySelector('select').value = role;
+    form.scrollIntoView({ block: 'center' }); input.focus({ preventScroll: true });
+    report(`${name}の前のアカウントを確かめられないため、招待し直します。「招待リンクを作る」を押してください。`);
   }
 
   function requestRow([uid, request]) {
@@ -391,19 +453,23 @@
   }
   async function approve(uid, name, role) {
     if (busy) return;
+    if (Object.values(members).some(member => sanitizeName(member.name) === name)) return report(`「${name}」は、いまの利用者が使っている名前です。`, true);
     const taking = await seatsFor([uid]);
     if (!taking || !await ensureAssignee(name)) return;
     await saveWith(async () => ({
       ...taking.changes, [`${path('members')}/${uid}`]: { role, name, ...(taking.seats[0] ? { seat: taking.seats[0] } : {}) },
       [`userBoards/${uid}/${session.roomId}`]: true,
       [`${path('requests')}/${uid}`]: null, ...(role === 'admin' ? await company.follow(uid, { role, name }) : {})
-    }), `${name}の利用を承認しました。`, ['member.approve', name, ROLES[role]]);
+    }), `${name}が使えるようになりました。`, ['member.approve', name, ROLES[role]]);
+    await showStopped();
   }
 
   function renderMembers() {
     if (!managesPeople || busy) return;
-    list.replaceChildren(...Object.entries(members)
-      .sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ja')).map(memberRow));
+    const everyone = Object.entries(members).sort(([, a], [, b]) => a.name.localeCompare(b.name, 'ja')), words = find.value.normalize('NFKC').trim().toLowerCase();
+    const found = everyone.filter(([, member]) => member.name.normalize('NFKC').toLowerCase().includes(words));
+    findRow.hidden = everyone.length <= FIND_FROM;
+    list.replaceChildren(...(found.length ? found.map(memberRow) : [el('li', {}, el('span', {}, 'この名前の利用者はいません。'))]));
     invited.replaceChildren(...openInvites().sort(([, a], [, b]) => b.expiresAt - a.expiresAt).map(inviteRow));
     const pending = Object.entries(requests);
     waitingSection.hidden = !pending.length;
@@ -463,17 +529,27 @@
     ];
     stop = () => { stops.forEach(end => end()); stop = null; };
   }
-  dialog.addEventListener('close', () => stop?.());
-
-  function open() {
-    if (dialog.open) return;
-    report('');
+  // Originの明るい・暗い表示に合わせる。
+  const themed = box => { box.dataset.theme = document.getElementById('modernOriginRoot')?.dataset.theme || 'light'; box.showModal(); };
+  function open() { if (!dialog.open) themed(dialog); }
+  // 部署を開いているときは、全社の画面へ移ってから開く。
+  const OPEN_PEOPLE = 'people';
+  function openPeople(tab = 'people') {
+    if (!people) { if (company?.isCompanyAdmin()) root.location.assign(`${company.link(company.companyId())}&manage=${OPEN_PEOPLE}`); return; }
+    if (people.box.open) { people.show(tab); return; }
+    find.value = '';
+    people.show(tab);
     watch();
-    if (managesPeople) void company?.load();
-    // Originの明るい・暗い表示に合わせる。
-    dialog.dataset.theme = document.getElementById('modernOriginRoot')?.dataset.theme || 'light';
-    dialog.showModal();
+    void company.load();
+    void company.ready.then(showStopped).catch(error => console.warn('利用を停止した人を読めませんでした', error));
+    themed(people.box);
+  }
+  const wanted = new URL(root.location.href);
+  if (wanted.searchParams.get('manage') === OPEN_PEOPLE) {
+    wanted.searchParams.delete('manage');
+    root.history.replaceState(root.history.state, '', wanted);
+    if (people) root.addEventListener('load', () => openPeople(), { once: true });
   }
 
-  root.WorkBoardAccount = Object.freeze({ open });
+  root.WorkBoardAccount = Object.freeze({ open, openPeople });
 })(window);

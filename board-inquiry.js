@@ -38,7 +38,7 @@
     const send = el('button', { type: 'submit', class: 'ghost-button' }, '送る');
     const form = el('form', { class: 'account-board inquiry-form', novalidate: true },
       el('label', { for: 'inquiryKind' }, '種類'), kind, el('label', { for: 'inquiryText' }, '内容'), text,
-      el('p', { class: 'account-note' }, `あなたの名前と企業、画面の名前「${screen}」、版の番号（Ver.${version()}）も一緒に届きます。患者さんやお客さまの情報、パスワードは書かないでください。`), send);
+      el('p', { class: 'account-note' }, `あなたの名前と企業、画面の名前「${screen}」、版の番号（Ver.${version()}）も一緒に届きます。お客さまや患者さんの情報、パスワードは書かないでください。`), send);
     const report = (value, error = false) => { message.textContent = value; message.classList.toggle('is-error', error); };
     async function showHistory() {
       try {

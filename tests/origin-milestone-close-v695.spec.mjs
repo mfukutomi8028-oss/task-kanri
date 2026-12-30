@@ -63,7 +63,7 @@ test('残りをマイルストーンから外して終えられ、先の日付�
   await step(root, '第1期').locator('[data-action="milestone-done"]').click();
   const form = root.locator('[data-project-form="close"]');
   await form.locator('select[name="to"]').selectOption('');
-  await form.evaluate(box => { box.elements.endedAt.value = '2099-01-01'; });
+  await form.evaluate(box => { box.elements.endedAt.value = '2099-01-01'; box.elements.endedAt.dispatchEvent(new Event('input', { bubbles: true })); });
   await form.getByRole('button', { name: '終了にする' }).click();
   await expect(form.locator('[role=alert]')).toContainText('今日までの日付');
   await expect(form.locator('select[name="to"]')).toHaveValue('');

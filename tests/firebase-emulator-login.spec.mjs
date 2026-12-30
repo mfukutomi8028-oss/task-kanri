@@ -122,12 +122,12 @@ test('申請した人は、管理者が承認するまでボードを開けな�
   await login(admin, '管理');
   // 管理者は2つのボードを持つが、リンクで指定したボードがそのまま開く。
   await ready(admin);
-  await openAccount(admin);
+  await admin.evaluate(() => window.WorkBoardAccount.openPeople());
   const row = admin.locator('.account-request');
   await expect(row).toContainText(emailOf('申請'));
   await expect(row.getByLabel(/担当者名/).first()).toHaveValue('申請');
   await row.getByRole('button', { name: '承認' }).click();
-  await expect(admin.locator('.account-status')).toHaveText('申請の利用を承認しました。');
+  await expect(admin.locator('.account-status')).toHaveText('申請が使えるようになりました。');
   expect(await readDb(`roomsV2/${ROOM}/access/members/${uidOf('申請')}`)).toEqual({ role: 'editor', name: '申請' });
   expect(await readDb(`roomsV2/${ROOM}/access/requests`)).toBeNull();
   expect((await readDb(sharedPath(ROOM) + '/meta/users'))).toContain('申請');
@@ -147,7 +147,7 @@ test('権限の変更と利用停止は、開いている画面にもすぐ反�
   await visit(admin);
   await login(admin, '管理');
   await ready(admin);
-  await openAccount(admin);
+  await admin.evaluate(() => window.WorkBoardAccount.openPeople());
   const own = admin.locator('.account-members li', { hasText: '自分' });
   await expect(own.locator('select')).toBeDisabled();
   await expect(own.getByRole('button', { name: '利用を停止' })).toHaveCount(0);
