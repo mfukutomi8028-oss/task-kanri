@@ -21,7 +21,8 @@ async function launch(page,width,label){
 async function seed(page,title){
  return page.evaluate(async title=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();
-   const start=new Date();start.setHours(9,0,0,0);
+   // 始まっている予定には確認のお知らせが重なるので、いまの時刻から離れた時間に置く。
+   const start=new Date();start.setHours(start.getHours()<12?15:9,0,0,0);
    const end=new Date(start.getTime()+3600000);
    const result=await bridge.dispatch({type:'schedule.create',revision:0,
      ownerRoom:s.roomId,ownerUser:s.currentUser,

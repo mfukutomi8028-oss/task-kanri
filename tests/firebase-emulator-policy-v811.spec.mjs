@@ -127,6 +127,7 @@ for (const width of [1366, 390]) test(`${width}px：完了したタスクの保�
   await expect(section).toContainText('2件が、完了してから3年を過ぎています。');
   await expect(section.locator('.keep-list li')).toHaveText([/6年前の仕事/, /4年前の仕事/]);
   await section.getByLabel(/4年前の仕事/).uncheck();
+  await expect(section.getByRole('button', { name: '1件をごみ箱へ移す' })).toBeVisible();
   await section.scrollIntoViewIfNeeded(); await shot(boss, `v811-keep-${width}`);
   await section.getByRole('button', { name: '1件をごみ箱へ移す' }).click();
   await expect(section).toContainText('1件が、完了してから3年を過ぎています。');
