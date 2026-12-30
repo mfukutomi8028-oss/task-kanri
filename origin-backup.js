@@ -18,9 +18,10 @@
 .backup-notice p{flex:1 1 260px;margin:0;line-height:1.6}`;
   const ERRORS = {
     'not-json': 'ファイルを読み取れませんでした。「控えを保存」で作ったファイルを選んでください。', 'not-backup': 'このシステムの控えではありません。「控えを保存」で作ったファイルを選んでください。',
-    newer: '新しい形式の控えです。画面を読み込み直してから、もう一度お試しください。', broken: 'ファイルの中身が、保存したときと変わっています。手を加えていない控えを選んでください。', 'too-large': 'ファイルが大きすぎます。',
+    newer: '新しい形式の控えです。画面を読み込み直してから、もう一度お試しください。', broken: 'ファイルの中身が、保存したときと変わっています。手を加えていない控えを選んでください。', 'too-large': 'ファイルが大きすぎます。', unreachable: '自動の控えを受け取れませんでした。通信を確認して、もう一度お試しください。',
     mismatch: '書き戻した内容が控えと一致しなかったため、取りやめました。いまのボードは変わっていません。', 'permission-denied': '新しい部署を作れませんでした。企業の管理者としてログインし直してください。', unregistered: '戻すには、Matoriaの運営者による企業の登録が必要です。', network: '通信が途切れたため、取りやめました。いまのボードは変わっていません。'
   };
+  const WEEK = '日月火水木金土', dayName = day => { const d = new Date(`${day}T00:00`); return `${d.getMonth() + 1}月${d.getDate()}日（${WEEK[d.getDay()]}）`; };
   const NAME_MAX = 30, RESTORED = '（復元）', restoredName = name => `${name.slice(0, NAME_MAX - RESTORED.length)}${RESTORED}`;
   const date = at => { const d = new Date(at); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; };
 
@@ -31,9 +32,11 @@
     const countsMarkup = counts => `<dl class="backup-counts">${core.describe(counts).map(([label, count]) => `<div><dt>${label}</dt><dd>${count}件</dd></div>`).join('')}</dl>`;
     function section() {
       if (!store.available()) return '';
-      const last = store.last();
+      const last = store.last(), days = store.automatic();
+      void store.loadAutomatic();
       return `<section class="origin-management" data-group="backup"><h2>控えと復元</h2><p class="quiet-small">${wide() ? '全社とすべての部署の共有データを、' : 'いま開いている場所の共有データを、'}1つのファイルにして、このPCへ保存します。${store.canRestore() ? '戻すときは、新しい部署を作ってそこへ戻します。' : '戻す操作は、企業の管理者が行えます。'}使っているボードを上書きすることはありません。</p>
 <p><strong>前回の控え：</strong>${last?.at ? `${date(last.at)}（${esc(last.by || '')}さん・タスク${Number(last.tasks) || 0}件）` : store.loaded() ? 'まだありません' : '確かめています…'}</p>
+${days ? `<p><strong>自動の控え：</strong>${days.length ? `最新は${dayName(days[0].day)}（${days.length}日分）` : '最初の控えは、今夜0時から6時の間に取ります'}</p><p class="quiet-small">毎日、夜の間に自動で取ります。直近の7日と、日曜の分を5週間残します。「控えから新しい部署を作る」で日付を選べます。</p>` : ''}
 <p class="quiet-small">含むもの：タスク、予定、業務メモ、ナレッジ、プロジェクト、文書、作業時間、会議、週報、台帳${wide() ? '。しまった部署と、自分が見られる限定プロジェクトの分も入ります' : ''}。</p>
 <p class="quiet-small">含まないもの：個人の付箋・ToDo、会話、添付ファイルの中身、掲示板、点検表、申請、当番、予約、受付に届いた内容、${wide() ? '自分が入っていない限定プロジェクト' : '限定プロジェクト、ほかの部署'}、メンバーと権限、見守りの登録、操作の記録、ごみ箱。業務の内容が入ったファイルなので、決められた場所に保管してください。</p>
 <div class="backup-actions"><button type="button" class="primary-button" data-action="backup-save"${saving ? ' disabled' : ''}>${saving || (wide() ? '会社全体の控えを保存' : '控えを保存')}</button>${wide() ? `<button type="button" class="secondary-button" data-action="backup-save-here"${saving ? ' disabled' : ''}>「全社」の場所だけ保存</button>` : ''}${store.canRestore() ? '<button type="button" class="secondary-button" data-action="backup-restore">控えから新しい部署を作る</button>' : ''}</div></section>`;
@@ -68,18 +71,23 @@
       finally { saving = ''; render(); }
     }
     function open() {
-      const dialog = document.createElement('dialog');
+      const dialog = document.createElement('dialog'), autos = (store.automatic() || []).filter(item => item.places.length);
       dialog.className = 'status-ask'; dialog.id = 'originBackupDialog'; dialog.setAttribute('aria-labelledby', 'originBackupTitle');
       dialog.innerHTML = `<form method="dialog" novalidate><h2 id="originBackupTitle">控えから新しい部署を作る</h2><p>いまのボードは変わりません。新しい部署には、最初は企業の管理者だけが入ります。</p>
-<label>控えのファイル<input type="file" name="file" accept=".json,application/json"/></label><div class="backup-preview" hidden></div>
+${autos.length ? `<label>控え<select class="backup-name" name="day"><option value="">このPCに保存したファイル</option>${autos.map(({ day }) => `<option value="${esc(day)}">自動の控え ${dayName(day)}</option>`).join('')}</select></label>` : ''}<label class="backup-file">控えのファイル<input type="file" name="file" accept=".json,application/json"/></label><div class="backup-preview" hidden></div>
 <label class="backup-named">新しい部署の名前<input class="backup-name" name="name" maxlength="${NAME_MAX}" autocomplete="off"/></label><p class="project-error" role="alert" hidden></p><p class="backup-progress" role="status" hidden></p>
 <footer><button type="button" class="secondary-button" data-backup="cancel">閉じる</button><button type="submit" class="primary-button" disabled>新しい部署へ戻す</button></footer></form>`;
       mount.appendChild(dialog);
       const form = dialog.querySelector('form'), error = dialog.querySelector('[role=alert]'), preview = dialog.querySelector('.backup-preview'), progress = dialog.querySelector('.backup-progress'), submit = dialog.querySelector('[type=submit]');
-      let boards = null, busy = false, turn = 0;
-      const picked = () => boards && (boards.length === 1 ? boards : [...preview.querySelectorAll('input:checked')].map(input => boards[input.value]));
+      let boards = null, listed = false, busy = false, turn = 0; // listed は、戻す場所を一覧から選ぶとき
+      const picked = () => boards && (!listed ? boards : [...preview.querySelectorAll('input:checked')].map(input => boards[input.value]));
+      // 戻す場所の一覧。
+      const show = (head, note, checked) => {
+        preview.innerHTML = `${head}<p>戻す場所を選んでください。それぞれ「名前${RESTORED}」という新しい部署になります。</p><ul class="backup-places">${boards.map((board, at) => `<li><label><input type="checkbox" name="place" value="${at}"${checked ? ' checked' : ''}>${esc(board.name)}<small>${note(board)}</small></label></li>`).join('')}</ul>`;
+        preview.hidden = false; submit.disabled = !picked().length;
+      };
       const fail = text => { error.textContent = text; error.hidden = !text; };
-      const lock = value => { busy = value; submit.disabled = value || !picked()?.length; for (const input of preview.querySelectorAll('input')) input.disabled = value; form.elements.file.disabled = value; form.elements.name.disabled = value; dialog.querySelector('[data-backup="cancel"]').disabled = value; };
+      const lock = value => { busy = value; submit.disabled = value || !picked()?.length; for (const input of preview.querySelectorAll('input')) input.disabled = value; form.elements.file.disabled = value; if (form.elements.day) form.elements.day.disabled = value; form.elements.name.disabled = value; dialog.querySelector('[data-backup="cancel"]').disabled = value; };
       for (const type of ['input', 'click', 'keydown']) dialog.addEventListener(type, event => event.stopPropagation());
       dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
       dialog.addEventListener('close', () => { dialog.remove(); mount.querySelector('[data-action="backup-restore"]')?.focus({ preventScroll: true }); });
@@ -87,24 +95,31 @@
       dialog.addEventListener('change', async event => {
         event.stopPropagation();
         if (event.target.name === 'place') { submit.disabled = !picked().length; return; }
-        if (event.target.name !== 'file') return;
-        const file = event.target.files[0], mine = ++turn;
+        if (!['file', 'day'].includes(event.target.name)) return;
+        const day = form.elements.day?.value || '', mine = ++turn, file = form.elements.file.files[0];
         boards = null; submit.disabled = true; preview.hidden = true; fail('');
+        dialog.querySelector('.backup-file').hidden = Boolean(day); dialog.querySelector('.backup-named').hidden = Boolean(day);
+        if (day) {
+          // 自動の控えの中身は、戻すと決めた場所の分だけを受け取る。
+          boards = autos.find(item => item.day === day).places.map(place => ({ name: place.name, savedAt: place.at, open: () => store.openAutomatic(day, place.id) })); listed = true;
+          return show(`<p><strong>${dayName(day)}の自動の控え</strong></p>`, board => `${new Date(board.savedAt).getHours()}時ごろ`, false);
+        }
         if (!file) return;
         const result = file.size > core.MAX_BYTES ? { error: 'too-large' } : await core.read(await file.text());
         if (mine !== turn) return;
         if (result.error) return fail(ERRORS[result.error]);
         boards = result.boards; submit.disabled = false;
-        const [first] = boards, many = boards.length > 1, saved = `（${date(first.savedAt)}に${esc(first.by)}さんが保存）`;
-        preview.innerHTML = many ? `<p><strong>${esc(result.company)}の会社全体の控え</strong>${saved}</p><p>戻す場所を選んでください。それぞれ「名前${RESTORED}」という新しい部署になります。</p><ul class="backup-places">${boards.map((board, at) => `<li><label><input type="checkbox" name="place" value="${at}" checked>${esc(board.name)}<small>タスク${board.counts.tasks}件・文書${board.counts.documents}件</small></label></li>`).join('')}</ul>`
-          : `<p><strong>${esc(first.name)}</strong>${saved}</p>${countsMarkup(first.counts)}`;
+        listed = boards.length > 1;
+        const [first] = boards, saved = `（${date(first.savedAt)}に${esc(first.by)}さんが保存）`;
+        if (listed) show(`<p><strong>${esc(result.company)}の会社全体の控え</strong>${saved}</p>`, board => `タスク${board.counts.tasks}件・文書${board.counts.documents}件`, true);
+        else preview.innerHTML = `<p><strong>${esc(first.name)}</strong>${saved}</p>${countsMarkup(first.counts)}`;
         preview.hidden = false;
-        dialog.querySelector('.backup-named').hidden = many;
+        dialog.querySelector('.backup-named').hidden = listed;
         if (!form.elements.name.value) form.elements.name.value = restoredName(first.name);
       });
       dialog.addEventListener('submit', async event => {
         event.preventDefault(); event.stopPropagation();
-        const targets = picked(), many = boards?.length > 1;
+        const targets = picked(), many = listed;
         if (busy || !targets?.length) return;
         const name = form.elements.name.value.trim();
         if (!many && !name) { fail('新しい部署の名前を入力してください。'); return form.elements.name.focus(); }
@@ -113,7 +128,14 @@
         let result = null;
         for (const board of targets) {
           const title = many ? restoredName(board.name) : name;
-          result = await store.restore(board, title, (at, all) => { progress.textContent = `${many ? `「${board.name}」（${made.length + 1}／${targets.length}か所目）を` : ''}書き戻しています… ${at + 1}／${all}`; });
+          let source = board;
+          if (board.open) {
+            progress.textContent = `「${board.name}」の控えを受け取っています…`;
+            const opened = await board.open();
+            if (opened.error) { result = { ok: false, error: opened.error }; break; }
+            [source] = opened.boards;
+          }
+          result = await store.restore(source, title, (at, all) => { progress.textContent = `${many ? `「${board.name}」（${made.length + 1}／${targets.length}か所目）を` : ''}書き戻しています… ${at + 1}／${all}`; });
           if (!result.ok) break;
           made.push({ ...result, title });
         }
@@ -124,7 +146,7 @@
         form.querySelector('a').focus();
       });
       dialog.showModal();
-      form.elements.file.focus();
+      (form.elements.day || form.elements.file).focus();
     }
     function action(name) {
       if (name === 'backup-save') return void save(wide());

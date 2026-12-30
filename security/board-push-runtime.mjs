@@ -38,6 +38,8 @@ export function createBoardPushAdapters({auth,database,supabase,subject,fetchImp
     claimJobs:async()=>(await rpc('workboard_push_claim_jobs_v1',{})||[]).map(row=>({room:row.room_id,id:row.item_id,startAt:row.start_at})),
     mark:(room,uid,eventKey)=>rpc('workboard_push_mark_v1',{p_room_id:room,p_uid:uid,p_event_key:eventKey}),
     send:async(device,message,ttl)=>sendPush({device,message,keys:await loadKeys(),subject,ttl,...(fetchImpl?{fetchImpl}:{})}),
+    beginJob:async(job,slot)=>await rpc('workboard_job_begin_v1',{p_job:job,p_slot:slot})===true,
+    endJob:(job,ok,note)=>rpc('workboard_job_end_v1',{p_job:job,p_ok:ok,p_note:note}),
     reserveRequest:(units,personId)=>budget.reserveRequest('push',units,personId)
   });
 }

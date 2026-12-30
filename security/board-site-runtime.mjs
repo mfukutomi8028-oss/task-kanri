@@ -3,8 +3,9 @@ import {configuration} from './messaging-runtime.mjs';
 import {createMessagingBudget} from './messaging-budget.mjs';
 import {createBoardSiteHandler,createBoardSiteService} from './board-site.mjs';
 import {record,sha} from './board-access.mjs';
+import {createBackupAdapters} from './board-backup-runtime.mjs';
 const unavailable=()=>new Response(JSON.stringify({status:'unavailable'}),{status:503,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const USAGE='workboard_site_usage_v1',BILLING='workboard_site_billing_v1',FILES='workboard_attachments_v1',DEVICES='workboard_push_devices_v1',INCIDENTS='workboard_site_incidents_v1',BUCKET='workboard-attachments-v1';
+const USAGE='workboard_site_usage_v1',BILLING='workboard_site_billing_v1',FILES='workboard_attachments_v1',DEVICES='workboard_push_devices_v1',INCIDENTS='workboard_site_incidents_v1',JOBS='workboard_jobs_v1',BUCKET='workboard-attachments-v1';
 const DAY=86400000,FILES_AT_ONCE=100,PATHS_AT_ONCE=200;
 // Googleの計測から読む値。connections は直近1日の最大、ほかは最後の値。
 const METRICS=Object.freeze({firebase_bytes:['storage/total_bytes','last'],firebase_sent:['network/monthly_sent','last'],firebase_connections:['network/active_connections','max']});
@@ -13,15 +14,17 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
   if(typeof verifyToken!=='function'||['deleteUsers','updateUser','getUserByEmail','projectConfigManager'].some(name=>typeof auth?.[name]!=='function')||typeof database?.ref!=='function'||typeof supabase?.rpc!=='function'||typeof supabase?.from!=='function'||typeof supabase?.storage?.from!=='function'||typeof getAccessToken!=='function')throw new TypeError('Trusted cloud adapters required');
   const budget=createMessagingBudget(supabase),read=async path=>(await database.ref(path).get()).val();
   const must=({data,error})=>{if(error)throw new Error('Site database unavailable');return data;};
-  const google=async url=>{
+  const openGoogle=async url=>{
     const {access_token}=await getAccessToken(),response=await fetchImpl(url,{headers:{Authorization:'Bearer '+access_token},redirect:'error'});
     if(!response.ok){
       // Googleが決めた理由の符号（IAM_PERMISSION_DENIED など）だけを読む。
       const reason=(await response.json().catch(()=>null))?.error?.details?.find(item=>item?.reason)?.reason;
       throw Object.assign(new Error('Google request failed'),{code:`http-${response.status}${typeof reason==='string'?`-${reason}`:''}`});
     }
-    return response.json();
+    return response;
   };
+  const google=async url=>(await openGoogle(url)).json();
+  const backup=createBackupAdapters({supabase,read,clock,open:path=>openGoogle(new URL(path,databaseURL).href)});
   // 種類を表す短い符号だけを残す。文面には設定値や番号が入りうるので書かない。
   const report=(step,error)=>console.error(`board-site ${step}: ${/^[a-z0-9/_-]{1,60}$/i.exec(error?.code||error?.name||'')?.[0]||'error'}`);
   // 読む許可が無い、まだ値が無い、といったときは空にする。0とは区別する。
@@ -45,8 +48,11 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     return gone.length;
   }
   return createBoardSiteService({
-    clock,read,verifyToken,
+    clock,read,verifyToken,backup,
     report,
+    beginJob:async(job,slot)=>must(await supabase.rpc('workboard_job_begin_v1',{p_job:job,p_slot:slot}))===true,
+    endJob:async(job,ok,note)=>{must(await supabase.rpc('workboard_job_end_v1',{p_job:job,p_ok:ok,p_note:note}));},
+    listJobs:async()=>must(await supabase.from(JOBS).select('job,finished_at,ok_at,note').in('job',['push','site','backup']))||[],
     reserveRequest:uid=>budget.reserveRequest('site',8,'p_'+sha(uid).slice(0,32)),
     // 中身を読まず、場所の番号だけを取り出す。
     listBoards:async()=>{const found=await google(new URL('roomsV2.json?shallow=true',databaseURL).href);if(!record(found))throw new Error('Board list unavailable');return Object.keys(found);},
@@ -60,8 +66,9 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     saveBilling:async rows=>{must(await supabase.from(BILLING).upsert(rows,{onConflict:'month,company_id'}));},
     listMonths:async()=>[...new Set((must(await supabase.from(BILLING).select('month').order('month',{ascending:false}))||[]).map(row=>row.month))],
     listBilling:async month=>must(await supabase.from(BILLING).select('company_id,name,plan,people,guests,seat_limit,departments,department_limit,state,measured_on').eq('month',month).order('name'))||[],
-    // 添付は、保存場所の中身を消してから台帳の行を消す。逆にすると、持ち主の分からないファイルが残る。
+    // 添付と控えは、保存場所の中身を消してから台帳の行を消す。逆にすると、持ち主の分からないファイルが残る。places の先頭は企業。
     removeStored:async places=>{
+      await backup.forgetCompany(places[0]);
       const ids=(must(await supabase.from(FILES).select('attachment_id').in('room_id',places))||[]).map(row=>row.attachment_id);
       for(let at=0;at<ids.length;at+=FILES_AT_ONCE)must(await supabase.storage.from(BUCKET).remove(ids.slice(at,at+FILES_AT_ONCE)));
       must(await supabase.rpc('workboard_site_forget_rooms_v1',{p_rooms:places}));

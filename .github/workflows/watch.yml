@@ -1,0 +1,21 @@
+# 本番が動いているかを、外から3時間ごとに確かめる。失敗すると、GitHubがこの予定を最後に直した人へメールで知らせる。
+# 読むのは、だれでも開ける画面と、稼働状況の答えだけ。60日間リポジトリに変更が無いと、GitHubがこの予定を止める（Actionsの画面で再開できる）。
+name: Watch production
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node test-harness/watch-production.mjs

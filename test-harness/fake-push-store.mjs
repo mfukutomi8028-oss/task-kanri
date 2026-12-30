@@ -1,9 +1,12 @@
 // 閉じていても届くお知らせの、Supabaseの代わり。サーバー側の検査と、画面の通しの検査で使う。
 // 本物のSQLは messaging-postgres-regression.sh が確かめる。
+import {createFakeJobs} from './fake-jobs.mjs';
 export function createFakePushStore({clock=Date.now}={}){
+  const work=createFakeJobs(clock);
   const devices=[],jobs=new Map(),sent=new Set(),state={budget:{status:'ok'},keys:null,keyWrites:0};
   const done=data=>({data:structuredClone(data),error:null});
   const rpc={
+    ...work.rpc,
     workboard_reserve_messaging_request_v2:()=>state.budget,
     workboard_push_save_device_v1(args){
       const row={room_id:args.p_room_id,device_id:args.p_device_id,uid:args.p_uid,endpoint:args.p_endpoint,p256dh:args.p_p256dh,auth:args.p_auth,tz_offset:args.p_tz_offset};
@@ -34,5 +37,5 @@ export function createFakePushStore({clock=Date.now}={}){
       upsert:async row=>{state.keyWrites++;state.keys??=structuredClone(row);return done(null);},then:(resolve,reject)=>Promise.resolve(done(run())).then(resolve,reject)};
     return chain;
   }
-  return {supabase:{rpc:async(name,args)=>done(rpc[name](args)),from:query},devices,jobs,sent,state};
+  return {supabase:{rpc:async(name,args)=>done(rpc[name](args)),from:query},devices,jobs,sent,state,work:work.rows};
 }

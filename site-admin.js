@@ -141,7 +141,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   function usageMarkup() {
     if (!server.endpoint()) return '<div class="head"><div><h1 tabindex="-1">利用量</h1></div></div><section class="panel"><p class="note">いまは使えません。</p></section>';
     const body = !measured ? '<section class="panel"><p class="note" role="status">読み込んでいます…</p></section>' : measured.status !== 'ok' ? '<section class="panel"><p>利用量を読めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="usage-reload">もう一度読み込む</button></div></section>'
-      : `${usage.usageMarkup(measured.days)}<section class="panel"><h2>月末の人数</h2><p class="note">請求のもとになる一覧です。今月の分は、最後に測った日の人数です。人数には招待中の人も入ります。</p>${measured.months.length ? `<form data-form="billing"><label>月<select name="month">${measured.months.map(item => `<option${item === month ? ' selected' : ''}>${esc(item)}</option>`).join('')}</select></label><div class="actions"><button class="primary">CSVで保存</button></div></form>` : '<p class="note">まだ記録がありません。</p>'}</section>`;
+      : `${usage.jobsMarkup(measured, { esc, clock })}${usage.usageMarkup(measured.days)}<section class="panel"><h2>月末の人数</h2><p class="note">請求のもとになる一覧です。今月の分は、最後に測った日の人数です。人数には招待中の人も入ります。</p>${measured.months.length ? `<form data-form="billing"><label>月<select name="month">${measured.months.map(item => `<option${item === month ? ' selected' : ''}>${esc(item)}</option>`).join('')}</select></label><div class="actions"><button class="primary">CSVで保存</button></div></form>` : '<p class="note">まだ記録がありません。</p>'}</section>`;
     return `<div class="head"><div><h1 tabindex="-1">利用量</h1><p class="note">無料で使える量のうち、どこまで使っているかを1日1回測ります。</p></div></div>${errorBox()}${body}`;
   }
   // 復旧の訓練。控えが本当に戻せるかは、戻してみないと分からないため、半年ごとに確かめる。
@@ -153,10 +153,14 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
 <section class="panel"><h2>手順</h2><ol class="steps">${step('訓練用の企業を開く', 'なければ「企業を作る」で「訓練用」という名前の企業を作り、自分を管理者として招きます。見本のタスクと文書を何件か入れておきます。')}${step('控えを保存する', '訓練用の企業の「設定」にある「控えと復元」で、「控えを保存」を押します。')}${step('控えから新しい部署へ戻す', '同じ場所の「控えから新しい部署を作る」で、いま保存したファイルを選びます。')}${step('一致したかを確かめる', '「控えと一致しました」と出れば成功です。戻した部署を開き、タスクと文書が読めることも見ます。')}${step('後片付けをする', '戻した部署を「部署と権限」でしまい、保存したファイルをパソコンから消します。')}</ol></section>
 <section class="panel"><h2>結果を記録する</h2><form data-form="drill"><label>結果<select name="ok"><option value="">選んでください</option><option value="1">戻せた</option><option value="0">戻せなかった</option></select></label><label>かかった時間（分）<input name="minutes" type="number" min="1" max="999" step="1" inputmode="numeric"></label><label>メモ（任意）<input name="memo" maxlength="200" autocomplete="off"></label>${errorBox()}<div class="actions"><button class="primary">記録する</button></div></form></section>`;
   }
+  const usageLabel = () => `利用量${usage.stopped(measured).length ? '（止まっている作業）' : ''}`;
   async function loadUsage() {
-    measured = null; render();
+    measured = null; if (tab === 'usage') render();
     measured = await server.ask('usage', {}, CALL_TIME);
-    if (tab === 'usage') render();
+    if (tab === 'usage') return render();
+    // ほかの画面で入力していることがあるので、描き直さずに見出しだけを変える。
+    const label = mount.querySelector('nav [data-id="usage"]');
+    if (label) label.textContent = usageLabel();
   }
   async function loadIncidents() {
     reported = null; render();
@@ -177,7 +181,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     const item = companyOf(opened), scroll = root.scrollY;
     const body = state === 'loading' ? '<p class="note" role="status">読み込んでいます…</p>' : state === 'error' ? '<section class="panel"><p>読み込めませんでした。通信を確認して、もう一度お試しください。</p><div class="actions"><button type="button" data-action="reload">もう一度読み込む</button></div></section>'
       : tab === 'notice' ? noticeMarkup() : tab === 'inquiries' ? inquiriesMarkup() : tab === 'usage' ? usageMarkup() : tab === 'status' ? incidents.markup({ esc, clock, items: reported, errorBox: errorBox() }) : tab === 'plans' ? presets.markup(plans, companies, editing, problem) : tab === 'drill' ? drillMarkup() : tab === 'log' ? logMarkup() : creating ? newMarkup() : item ? companyMarkup(item) : listMarkup();
-    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', '利用量'], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['status', '稼働状況'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
+    mount.innerHTML = `<header class="top"><strong><img src="assets/matoria-icon.svg" alt="" width="26" height="26">管理者ボード</strong><nav aria-label="管理者ボードの画面">${[['companies', '企業'], ['plans', 'プラン'], ['inquiries', `問い合わせ${waitingInquiries().length ? ` ${waitingInquiries().length}` : ''}`], ['usage', usageLabel()], ['drill', `復旧の訓練${drillDue() ? '（時期）' : ''}`], ['notice', 'お知らせ'], ['status', '稼働状況'], ['log', '操作の記録']].map(([id, label]) => `<button type="button" class="plain" data-action="tab" data-id="${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</button>`).join('')}</nav><a class="button plain" href="./">Matoriaへ</a><button type="button" class="plain" data-action="signout">ログアウト</button></header><div class="page">${body}</div><p class="status" id="siteStatus" role="status"></p>`;
     if (focus) { root.scrollTo(0, 0); mount.querySelector('h1')?.focus({ preventScroll: true }); } else root.scrollTo(0, scroll);
   }
 
@@ -386,4 +390,6 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
   render();
   await load();
   render();
+  // 止まっている作業に気付けるよう、利用量は開いたときに一度読む。
+  if (state === 'ready' && server.endpoint()) void loadUsage();
 })(window);

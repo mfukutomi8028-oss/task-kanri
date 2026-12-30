@@ -7,7 +7,7 @@
   'use strict';
   if (root.WorkBoardAudit) return;
   const YEAR = 365 * 86400000, READ_LIMIT = 3000, PURGE_SIZE = 200;
-  const KINDS = Object.freeze({ delete: '削除', restore: 'ごみ箱から復元', export: '書き出し', member: '権限とメンバー', privacy: '公開範囲', department: '部署', company: '契約', guest: '社外の人', support: '運営者による確認', audit: '記録の整理' });
+  const KINDS = Object.freeze({ delete: '削除', restore: 'ごみ箱から復元', export: '書き出し', member: '権限とメンバー', privacy: '公開範囲', department: '部署', company: '契約', guest: '社外の人', support: '運営者による確認', backup: '控え', audit: '記録の整理' });
   const ACTIONS = Object.freeze({
     'delete.task': 'タスクを削除', 'delete.schedule': '予定を削除', 'delete.series': '繰り返しをまとめて削除', 'delete.memo': '業務メモを削除', 'delete.knowledge': 'ナレッジを削除', 'delete.comment': 'コメントを削除',
     'delete.document': '文書を削除', 'delete.file': '添付を削除', 'delete.project': 'プロジェクトを削除', 'delete.template': 'テンプレートを削除', 'delete.intake': '受付を削除',
@@ -17,6 +17,7 @@
     'company.request': '上限を増やす申し込み', 'company.brand': '企業のロゴと色を変更', 'company.withdraw': '申し込みを取り下げ',
     'guest.invite': '社外の人を招待', 'guest.uninvite': '社外の人の招待を取り消し', 'guest.until': '社外の人の期間を変更', 'guest.role': '社外の人の権限を変更', 'guest.end': '社外の人の利用を終了',
     'support.allow': '運営者に見せる', 'support.end': '運営者に見せるのをやめる', 'support.open': '運営者が開いた',
+    'backup.open': '自動の控えを取り出した',
     'audit.purge': '1年より古い記録を整理'
   });
   const LOGGED = /^(member|department|privacy|guest|support)\./;

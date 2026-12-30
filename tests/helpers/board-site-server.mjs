@@ -7,7 +7,7 @@ import { deleteDb, putDb, readDb } from './board-login.mjs';
 const ENDPOINT = 'https://site.example.test/', ORIGIN = 'https://board.example.test';
 const verifyToken = async token => { const value = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()); return { ...value, uid: value.user_id }; };
 export function createSiteServer({ clock = Date.now, metrics = {} } = {}) {
-  const store = createFakeSiteStore(), accounts = [];
+  const store = createFakeSiteStore({ clock }), accounts = [];
   const snapshot = value => ({ val: () => value });
   const ref = (path = '') => ({
     get: async () => snapshot(await readDb(path)), remove: () => deleteDb(path), push: () => ({ key: `server-${Date.now()}` }),
@@ -16,6 +16,9 @@ export function createSiteServer({ clock = Date.now, metrics = {} } = {}) {
   });
   const fetchImpl = async url => {
     if (url.includes('/roomsV2.json')) return Response.json(Object.fromEntries(Object.keys(await readDb('roomsV2') || {}).map(key => [key, true])));
+    // 自動の控え：一覧と、1か所ずつの中身。
+    const tree = /^https:\/\/demo\.firebaseio\.com\/([^?]*)\.json(\?shallow=true)?$/.exec(url);
+    if (tree) { const value = await readDb(decodeURIComponent(tree[1])); return Response.json(tree[2] && value ? Object.fromEntries(Object.keys(value).map(key => [key, true])) : value); }
     const value = Object.entries(metrics).find(([name]) => decodeURIComponent(url).includes(name))?.[1];
     return Response.json(value === undefined ? {} : { timeSeries: [{ points: [{ value: { int64Value: String(value) } }] }] });
   };
