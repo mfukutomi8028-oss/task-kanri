@@ -3,13 +3,13 @@
 import {createFakeJobs} from './fake-jobs.mjs';
 export function createFakeSiteStore({clock=Date.now}={}){
   const jobs=createFakeJobs(clock),blobs=new Map();
-  const tables={workboard_jobs_v1:jobs.rows,workboard_backups_v1:[],workboard_site_usage_v1:[],workboard_site_billing_v1:[],workboard_attachments_v1:[],workboard_push_devices_v1:[],workboard_site_incidents_v1:[]},stored=new Set(),forgotten=[],state={budget:{status:'ok'},size:{database:21000000,files:3000000},broken:''};
+  const tables={workboard_jobs_v1:jobs.rows,workboard_backups_v1:[],workboard_site_usage_v1:[],workboard_site_billing_v1:[],workboard_attachments_v1:[],workboard_push_devices_v1:[],workboard_site_incidents_v1:[],workboard_company_request_usage_v1:[]},stored=new Set(),forgotten=[],state={budget:{status:'ok'},size:{database:21000000,files:3000000},broken:''};
   const KEYS={workboard_site_usage_v1:['day'],workboard_site_billing_v1:['month','company_id'],workboard_site_incidents_v1:['id'],workboard_backups_v1:['day','kind','place']};
   const done=data=>({data:structuredClone(data),error:null});
   const rpc=async(name,args)=>{
     if(state.broken===name)return {data:null,error:{message:'broken'}};
     if(jobs.rpc[name])return done(jobs.rpc[name](args));
-    if(name==='workboard_reserve_messaging_request_v2')return done(state.budget);
+    if(name==='workboard_reserve_request_v3')return done(state.budget);
     if(name==='workboard_site_size_v1')return done(state.size);
     if(name==='workboard_site_forget_files_v1'){tables.workboard_attachments_v1=tables.workboard_attachments_v1.filter(row=>!args.p_ids.includes(row.attachment_id));return done({status:'ok'});}
     if(name!=='workboard_site_forget_rooms_v1')throw new Error('Unexpected rpc '+name);

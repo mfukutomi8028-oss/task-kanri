@@ -7,7 +7,7 @@ export function createFakePushStore({clock=Date.now}={}){
   const done=data=>({data:structuredClone(data),error:null});
   const rpc={
     ...work.rpc,
-    workboard_reserve_messaging_request_v2:()=>state.budget,
+    workboard_reserve_request_v3:()=>state.budget,
     workboard_push_save_device_v1(args){
       const row={room_id:args.p_room_id,device_id:args.p_device_id,uid:args.p_uid,endpoint:args.p_endpoint,p256dh:args.p_p256dh,auth:args.p_auth,tz_offset:args.p_tz_offset};
       if(devices.filter(item=>item.room_id===row.room_id&&item.uid===row.uid&&item.device_id!==row.device_id).length>=10)return {status:'limit'};

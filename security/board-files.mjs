@@ -26,7 +26,7 @@ export function createBoardFilesService({verifyToken,read,write,reserve,readLedg
     try{
       const actor=await authorize(request.token,request.board);
       if(!actor||edit&&!actor.canEdit)return fail('forbidden');
-      const budget=await reserveRequest(units,actor.personId);
+      const budget=await reserveRequest(units,actor.personId,actor.company);
       if(budget?.status!=='ok')return budget?.status==='limit'?{status:'limit',retryAfter:budget.retryAfter}:fail('unavailable');
       return await operation(actor);
     }catch(_){return fail('unavailable');}
@@ -41,7 +41,7 @@ export function createBoardFilesService({verifyToken,read,write,reserve,readLedg
       let bytes,content;
       try{bytes=await readMessagingAttachmentBody(request.body,declaredBytes);content=inspectMessagingAttachment({filename,mime,bytes});}catch(_){return fail('invalid');}
       if(await read(KINDS[kind].source(room,request.target))===null)return fail('missing');
-      const scope={roomId:room,conversationId:BOARD_FILES_SCOPE,uploaderId:actor.personId,joinedAt:0,requestId:request.requestId,slot:0};
+      const scope={company:actor.company,roomId:room,conversationId:BOARD_FILES_SCOPE,uploaderId:actor.personId,joinedAt:0,requestId:request.requestId,slot:0};
       const reservation=await reserve({...scope,filename,mime,declaredBytes});
       if(reservation?.status!=='ok')return fail(['invalid','conflict','expired','storage-limit','daily-limit'].includes(reservation?.status)?reservation.status:'unavailable');
       const id=reservation.attachmentId;if(!isMessagingAttachmentId(id))return fail('unavailable');
@@ -107,7 +107,7 @@ export function createBoardFilesService({verifyToken,read,write,reserve,readLedg
   async function usage(request){
     if(!exact(request,['token','board']))return fail('invalid');
     return guard(request,12,false,async actor=>{
-      const value=await readUsage({roomId:request.board,conversationId:BOARD_FILES_SCOPE,personId:actor.personId,joinedAt:0});
+      const value=await readUsage({company:actor.company,roomId:request.board,conversationId:BOARD_FILES_SCOPE,personId:actor.personId,joinedAt:0});
       const fields=['globalBytes','conversationBytes','dailyBytes','limitBytes','warnBytes','dailyLimitBytes'];
       if(value?.status!=='ok'||!fields.every(field=>Number.isSafeInteger(value[field])&&value[field]>=0))return fail('unavailable');
       return {status:'ok',usedBytes:value.globalBytes,boardBytes:value.conversationBytes,todayBytes:value.dailyBytes,limitBytes:value.limitBytes,warnBytes:value.warnBytes,dailyLimitBytes:value.dailyLimitBytes};

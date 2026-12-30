@@ -16,7 +16,7 @@ export function createBoardFilesAdapters({auth,database,supabase,clock}={}){
     write:values=>database.ref().update(values),
     attach:({roomId,attachmentId,target})=>store.rpc('workboard_attach_board_file_v1',{p_room_id:roomId,p_attachment_id:attachmentId,p_target:target}),
     remove:({roomId,attachmentId,stage})=>store.rpc('workboard_remove_board_file_v1',{p_room_id:roomId,p_attachment_id:attachmentId,p_stage:stage}),
-    reserveRequest:(units,personId)=>budget.reserveRequest('files',units,personId)
+    reserveRequest:budget.reserveRequest
   });
 }
 

@@ -59,7 +59,10 @@
   let timer = 0;
   function report(text) { const box = document.getElementById('siteStatus'); box.textContent = text; clearTimeout(timer); timer = setTimeout(() => { box.textContent = ''; }, 6000); }
 
+  // 企業の側の操作の記録。管理者の招待は、企業からも見えるようにここへ残さないと Rules が断る。
+  const companyLog = (id, action, name) => { const log = push(ref(session.db, `roomsV2/${id}/audit`)).key; return { [`roomsV2/${id}/auditLast`]: log, [`roomsV2/${id}/audit/${log}`]: { at: serverTimestamp(), uid: session.uid, name: root.WorkBoardSession.SUPPORT_NAME, action, target: name } }; };
   const adminInvite = (id, token, company, name, seat) => ({
+    ...companyLog(id, 'support.invite', name),
     [accessPath(id, `invites/${token}`)]: { board: company, role: 'admin', name, by: core.OPERATOR, seat, createdAt: serverTimestamp(), expiresAt: Date.now() + INVITE_DAYS * DAY - 3600000 },
     [accessPath(id, `seats/s${seat}`)]: token, [`companies/${id}/invite`]: { token, name }
   });
@@ -104,7 +107,7 @@ ${unregistered.map(item => `<section class="panel"><h2>「${esc(item.name)}」�
 <section class="panel"><h2>連絡先とメモ</h2><p class="note">企業の人には見えません。</p><form data-form="contact" data-id="${esc(item.id)}"><label>担当者<input name="person" maxlength="40" value="${esc(contact.person || '')}"></label><label>連絡先<input name="address" maxlength="120" value="${esc(contact.address || '')}"></label><label>メモ<textarea name="memo" maxlength="1000">${esc(contact.memo || '')}</textarea></label><div class="actions"><button class="primary">保存</button></div></form></section></div>
 <div><section class="panel"><h2>利用状況</h2><dl class="facts"><dt>プラン</dt><dd>${esc(item.plan.label || '名前なし')}（${esc(presets.featureText(item.plan.off))}）</dd><dt>人数</dt><dd>${item.used}人（上限${item.plan.seats}人）</dd><dt>部署</dt><dd>${item.departments}（上限${item.plan.departments}）</dd><dt>社外の人</dt><dd>${item.guests}人（上限${item.plan.guests || 0}人）</dd><dt>最後の利用</dt><dd>${day(item.lastUsed) || 'まだありません'}</dd><dt>作成日</dt><dd>${day(item.createdAt)}</dd></dl></section>
 <section class="panel"><h2>企業の管理者の招待</h2>${item.pending ? `<p>${esc(item.pending.name)}さんを招待中です（${item.pending.expiresAt > Date.now() ? `${day(item.pending.expiresAt)}まで` : '期限切れ'}）。</p>${item.pending.expiresAt > Date.now() ? linkBox(item.id, item.pending.token) : ''}<div class="actions"><button type="button" data-action="uninvite" data-id="${esc(item.id)}">招待を取り消す</button></div>`
-      : `<p class="note">管理者がいなくなった企業へ、新しい管理者を招くときに使います。人数の上限のうち1人分を使います。</p><form data-form="invite" data-id="${esc(item.id)}"><label>管理者にする人の名前<input name="name" maxlength="12" autocomplete="off" required></label><div class="actions"><button>招待リンクを作る</button></div></form>`}</section>
+      : `<p class="note">管理者がいなくなった企業へ、新しい管理者を招くときに使います。人数の上限のうち1人分を使います。招いたことは、企業の「操作の記録」にも残ります。</p><form data-form="invite" data-id="${esc(item.id)}"><label>管理者にする人の名前<input name="name" maxlength="12" autocomplete="off" required></label><div class="actions"><button>招待リンクを作る</button></div></form>`}</section>
 <section class="panel"><h2>この企業へのお知らせ</h2><p class="note">この企業の全員の「今日」に出ます。</p>${noticeForm(item.notice, item.id)}</section>
 <section class="panel"><h2>利用の停止</h2>${item.paused ? `<p>${day(item.paused.at)}から停止しています。${item.paused.reason ? `理由：${esc(item.paused.reason)}` : ''}</p><div class="actions"><button type="button" class="primary" data-action="resume" data-id="${esc(item.id)}">利用を再開する</button></div>` : `<p class="note">止めている間は、この企業の誰も開けません。タスクや文書は残り、再開すると続きから使えます。</p><form data-form="pause" data-id="${esc(item.id)}"><label>理由（企業の人に表示）<input name="reason" maxlength="200" autocomplete="off"></label><div class="actions"><button class="danger">利用を停止する</button></div></form>`}</section>${closingMarkup(item)}</div></div>`;
   }
@@ -363,7 +366,7 @@ ${list.map(item => `<section class="panel"><div class="head"><div><h2>${esc(KIND
     if (action === 'uninvite') {
       if (!root.confirm(`${item.pending.name}さんへの招待を取り消しますか？\n送ったリンクは使えなくなります。`)) return;
       const seat = core.holders(item.seats).find(holder => holder.id === item.pending.token)?.at;
-      return void save({ [accessPath(id, `invites/${item.pending.token}`)]: null, ...(seat ? { [accessPath(id, `seats/s${seat}`)]: null } : {}), [`companies/${id}/invite`]: null, ...entry('company.uninvite', id, item.pending.name) }, '招待を取り消しました');
+      return void save({ [accessPath(id, `invites/${item.pending.token}`)]: null, ...(seat ? { [accessPath(id, `seats/s${seat}`)]: null } : {}), [`companies/${id}/invite`]: null, ...companyLog(id, 'support.uninvite', item.pending.name), ...entry('company.uninvite', id, item.pending.name) }, '招待を取り消しました');
     }
     if (action === 'accept') {
       const plan = { ...item.plan, seats: item.request.seats, departments: item.request.departments }, text = button.form.elements.text.value.trim();

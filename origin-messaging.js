@@ -754,7 +754,7 @@ export function mountOriginMessaging({root,store,session,commands,resolver,readB
     const c=context(),u=usage&&c&&state.status==='ready'&&usage.id===usageKey(c)?usage.value:null;if(!u)usage=null;
     usageNode.hidden=!u;if(!u)return;
     const level=usageLevel(u);usageNode.dataset.level=level;
-    usageNode.textContent='保存容量 全体 '+mb(u.globalBytes)+'/'+mb(u.limitBytes)+'（本人 '+mb(u.personBytes)+'・この会話 '+mb(u.conversationBytes)+'・本日 '+mb(u.dailyBytes)+'/'+mb(u.dailyLimitBytes)+'）'+(level==='cleanup'?'。整理が必要です。不要な添付の削除を検討してください。':level==='warn'?'。残りが少なくなっています。':'');
+    usageNode.textContent='保存容量 会社全体 '+mb(u.globalBytes)+'/'+mb(u.limitBytes)+'（本人 '+mb(u.personBytes)+'・この会話 '+mb(u.conversationBytes)+'・本日 '+mb(u.dailyBytes)+'/'+mb(u.dailyLimitBytes)+'）'+(level==='cleanup'?'。整理が必要です。不要な添付の削除を検討してください。':level==='warn'?'。残りが少なくなっています。':'');
   }
   async function refreshUsage(){
     const c=context();if(!c||typeof attachments?.readAttachmentUsage!=='function')return null;

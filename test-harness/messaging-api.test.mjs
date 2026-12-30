@@ -54,12 +54,12 @@ test('unread transport rejects a summary for another conversation or person',asy
 
 test('global work budget rejects before a costly service and returns bounded Retry-After',async()=>{
   const reservations=[];
-  const f=fixture(async (action,units)=>{reservations.push({action,units});return {status:'limit',retryAfter:120};});
+  const f=fixture(async (units,_personId,company)=>{reservations.push({company,units});return {status:'limit',retryAfter:120};});
   const response=await f.handler(post(envelope('directory',{roomId,limit:40})));
   assert.equal(response.status,429);
   assert.equal(response.headers.get('Retry-After'),'120');
   assert.deepEqual(await response.json(),{status:'limit',retryAfter:120});
-  assert.equal(reservations[0].action,'directory');
+  assert.equal(reservations[0].company,roomId,'企業ごとに数える');
   assert.ok(reservations[0].units>=120);
   assert.deepEqual(f.calls,[]);
 });

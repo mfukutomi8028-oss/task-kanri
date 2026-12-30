@@ -48,7 +48,7 @@ export function createBoardPushService({verifyToken,read,readPublicKey,saveDevic
     try{
       const actor=await readBoardActor({verifyToken,read},request.token,request.board);
       if(!actor||need&&!actor[need])return fail('forbidden');
-      const budget=await reserveRequest(units,actor.personId);
+      const budget=await reserveRequest(units,actor.personId,actor.company);
       if(budget?.status!=='ok')return fail(budget?.status==='limit'?'limit':'unavailable');
       return await operation(actor);
     }catch(_){return fail('unavailable');}

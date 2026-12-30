@@ -16,7 +16,8 @@ export function createMessagingBudget(supabase){
     }catch(_){return unavailable();}
   }
   return Object.freeze({
-    reserveRequest:(_action,units,personId)=>reserve('workboard_reserve_messaging_request_v2',{p_units:units,p_person_id:personId}),
+    // company は、上限を分けて数える企業のルームの番号。全体の管理者の操作だけ null を渡し、企業が使い切っていても進められるようにする。
+    reserveRequest:(units,personId,company)=>reserve('workboard_reserve_request_v3',{p_units:units,p_person_id:personId,p_company:company}),
     reserveSend:personId=>reserve('workboard_reserve_messaging_send_v1',{p_person_id:personId})
   });
 }

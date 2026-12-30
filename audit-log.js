@@ -16,7 +16,7 @@
     'privacy.create': '限定プロジェクトを作成', 'privacy.restrict': '限定に変更', 'privacy.release': '限定をやめる', 'privacy.people': '見られる人を変更', 'department.create': '部署を作成', 'department.rename': '部署の名前を変更', 'department.parent': '部署の並べ方を変更', 'department.role': '部署での権限を変更', 'department.archive': '部署をしまう', 'department.restore': '部署を戻す', 'privacy.relocate': '別の場所へ移す',
     'company.request': '上限を増やす申し込み', 'company.brand': '企業のロゴと色を変更', 'company.withdraw': '申し込みを取り下げ',
     'guest.invite': '社外の人を招待', 'guest.uninvite': '社外の人の招待を取り消し', 'guest.until': '社外の人の期間を変更', 'guest.role': '社外の人の権限を変更', 'guest.end': '社外の人の利用を終了',
-    'support.allow': '運営者に見せる', 'support.end': '運営者に見せるのをやめる', 'support.open': '運営者が開いた',
+    'support.allow': '運営者に見せる', 'support.end': '運営者に見せるのをやめる', 'support.open': '運営者が開いた', 'support.invite': '運営者が管理者を招待', 'support.uninvite': '運営者が管理者の招待を取り消し',
     'backup.open': '自動の控えを取り出した',
     'audit.purge': '1年より古い記録を整理'
   });

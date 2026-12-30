@@ -49,7 +49,7 @@ test('CI scope: write-side shared code protects Firebase and quick browser route
 });
 
 test('CI scope: auth rules trigger both security and database emulator checks', () => {
-  const result = classifyPaths(['firebase.v568.candidate.json']);
+  const result = classifyPaths(['firebase.messaging.candidate.json']);
   assert.equal(result.authorization, true);
   assert.equal(result.firebase, true);
 });

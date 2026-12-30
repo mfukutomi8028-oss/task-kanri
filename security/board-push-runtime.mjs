@@ -40,7 +40,7 @@ export function createBoardPushAdapters({auth,database,supabase,subject,fetchImp
     send:async(device,message,ttl)=>sendPush({device,message,keys:await loadKeys(),subject,ttl,...(fetchImpl?{fetchImpl}:{})}),
     beginJob:async(job,slot)=>await rpc('workboard_job_begin_v1',{p_job:job,p_slot:slot})===true,
     endJob:(job,ok,note)=>rpc('workboard_job_end_v1',{p_job:job,p_ok:ok,p_note:note}),
-    reserveRequest:(units,personId)=>budget.reserveRequest('push',units,personId)
+    reserveRequest:budget.reserveRequest
   });
 }
 

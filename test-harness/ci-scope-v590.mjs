@@ -51,9 +51,6 @@ export function classifyPaths(changedFiles, eventName = 'pull_request') {
     if (/^(tests\/firebase-|tests\/firebase-emulator-)/.test(file)) {
       firebase = true; continue;
     }
-    if (/^(tests\/staged-auth-|test-harness\/(security-rules|firebase-admin-staging|staged-auth|migration-roundtrip|synthetic-room|legacy-migration))/.test(file)) {
-      authorization = true; continue;
-    }
     if (file.startsWith('test-harness/')) {
       // Protocol discovers *.test.mjs automatically. Helpers are reviewed
       // through Protocol; unknown executable helpers fail closed.

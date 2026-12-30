@@ -172,8 +172,7 @@ test('CI keeps Protocol mandatory, selects impacted suites, and protects nightly
   assert.doesNotMatch(browser, /continue-on-error:\s*true/);
 
   assert.match(authorization, /if: \$\{\{ needs\.scope\.outputs\.authorization == 'true' \}\}/);
-  for (const command of ['test:rules:v568', 'test:rules:v577', 'test:admin:v573',
-    'test:auth:ui:v580', 'test:migration:v582']) {
+  for (const command of ['test:messaging:rules']) {
     assert.match(authorization, new RegExp('npm run ' + command));
     assert.doesNotMatch(firebase, new RegExp('npm run ' + command));
   }

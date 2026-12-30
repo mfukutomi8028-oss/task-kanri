@@ -38,12 +38,12 @@ export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,li
   if(['listRoomBackups','openRoomBackup'].some(name=>typeof backup?.[name]!=='function')||typeof backup?.job?.run!=='function'||[beginJob,endJob,listJobs,clock,verifyToken,read,listBoards,measure,saveUsage,lastMeasured,listUsage,saveBilling,listMonths,listBilling,removeStored,unlink,removePeople,removeBoards,finish,reserveRequest,allowSecondFactor,findPerson,clearSecondFactor,recordRelease,changePeople,listIncidents,saveIncident,recordIncident,listOldMessages,removeMessages,forgetPerson,report].some(fn=>typeof fn!=='function'))throw new TypeError('Trusted site adapters required');
   let shown=null;
   const isSiteAdmin=async({uid})=>await read(`siteAdmins/${uid}`)===true;
-  async function guard(value,work,allowed=isSiteAdmin){
+  async function guard(value,work,allowed=isSiteAdmin,company=null){
     if(!token(value))return fail('invalid');
     let identity;try{identity=await verifyToken(value);}catch(_){return fail('forbidden');}
     const uid=identity?.uid;
     if(!key(uid,128)||!isAccount(identity)||!await allowed(identity))return fail('forbidden');
-    const budget=await reserveRequest(uid);
+    const budget=await reserveRequest(uid,company);
     return budget?.status==='ok'?work(uid):fail(budget?.status==='limit'?'limit':'unavailable');
   }
   async function placesOf(company){
@@ -162,7 +162,7 @@ export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,li
         if(await read(`siteAdmins/${uid}`)!==null||!await onlyIn(company,uid))return fail('conflict');
         await clearSecondFactor(uid);
         return {status:'ok'};
-      },byCompanyAdmin(company,uid));
+      },byCompanyAdmin(company,uid),company);
     },
     // 利用を停止した人の、その人だけの記録を消す。タスクやコメントなど、企業の仕事の記録には触れない。
     forgetPerson(request){
@@ -174,7 +174,7 @@ export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,li
         const traces=await Promise.all([`roomsV2/${company}/access/logins/${uid}`,`roomsV2/${company}/personal/${uid}`,`messagingAccessV1/${company}/${uid}`].map(read));
         if(traces.every(item=>item===null))return fail('missing');
         return {status:'ok',account:await forgetPerson(company,await placesOf(company),uid)};
-      },byCompanyAdmin(company,uid));
+      },byCompanyAdmin(company,uid),company);
     },
     // 毎日の自動の控えの一覧。日付と、本人が入っている場所の名前だけを返す。
     backups(request){
@@ -184,7 +184,7 @@ export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,li
         const rows=await backup.listRoomBackups(company),names=await backupPlaces(company,uid,[...new Set(rows.map(row=>row.place))]),days=new Map();
         for(const row of rows)if(names.has(row.place))days.set(row.day,[...days.get(row.day)||[],{id:row.place,name:names.get(row.place),at:Date.parse(row.made_at)}]);
         return {status:'ok',days:[...days].map(([day,places])=>({day,places}))};
-      },byCompanyAdmin(company,''));
+      },byCompanyAdmin(company,''),company);
     },
     // 1つの場所の控えを、画面の「控えを保存」と同じ形で渡す。渡したことは、企業の操作の記録に残す。
     backup(request){
@@ -199,7 +199,7 @@ export function createBoardSiteService({clock=Date.now,backup,beginJob,endJob,li
         const person=await read(`roomsV2/${company}/access/members/${uid}`);
         await changePeople(company,{},[{at:clock(),uid,name:person.name,action:'backup.open',target:name.slice(0,120),detail:`${day}の自動の控え`}]);
         return {status:'ok',file};
-      },byCompanyAdmin(company,''));
+      },byCompanyAdmin(company,''),company);
     },
     // 企業の中に外せる人がいないときは、全体の管理者が、本人かどうかを確かめたうえで外す。
     release(request){

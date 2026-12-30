@@ -210,6 +210,8 @@
   // 作りかけの部署を片付ける。中身が無いときだけ、一覧から消せる。
   async function discard(id) {
     const [slots, members] = await Promise.all([read(access(session.companyId, 'departmentSlots')), read(access(id, 'members'))]);
+    // 場所を丸ごと消せるのは、管理者がこの印を付けてから2分の間だけ。
+    await write({ [access(id, `moving/${session.uid}`)]: session.sdk.database.serverTimestamp() });
     await write({ [`${base(id)}/shared`]: null, [access(session.companyId, `departments/${id}`)]: null, ...core.release(slots, [id], access(session.companyId, 'departmentSlots'), other => access(session.companyId, `departments/${other}/slot`)),
       ...Object.fromEntries(Object.keys(clean(members)).map(uid => [`userBoards/${uid}/${id}`, null])) });
   }

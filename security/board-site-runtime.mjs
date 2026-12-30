@@ -53,7 +53,7 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
     beginJob:async(job,slot)=>must(await supabase.rpc('workboard_job_begin_v1',{p_job:job,p_slot:slot}))===true,
     endJob:async(job,ok,note)=>{must(await supabase.rpc('workboard_job_end_v1',{p_job:job,p_ok:ok,p_note:note}));},
     listJobs:async()=>must(await supabase.from(JOBS).select('job,finished_at,ok_at,note').in('job',['push','site','backup']))||[],
-    reserveRequest:uid=>budget.reserveRequest('site',8,'p_'+sha(uid).slice(0,32)),
+    reserveRequest:(uid,company)=>budget.reserveRequest(8,'p_'+sha(uid).slice(0,32),company),
     // 中身を読まず、場所の番号だけを取り出す。
     listBoards:async()=>{const found=await google(new URL('roomsV2.json?shallow=true',databaseURL).href);if(!record(found))throw new Error('Board list unavailable');return Object.keys(found);},
     measure:async now=>{
@@ -72,6 +72,7 @@ export function createBoardSiteAdapters({auth,verifyToken,database,supabase,proj
       const ids=(must(await supabase.from(FILES).select('attachment_id').in('room_id',places))||[]).map(row=>row.attachment_id);
       for(let at=0;at<ids.length;at+=FILES_AT_ONCE)must(await supabase.storage.from(BUCKET).remove(ids.slice(at,at+FILES_AT_ONCE)));
       must(await supabase.rpc('workboard_site_forget_rooms_v1',{p_rooms:places}));
+      must(await supabase.from('workboard_company_request_usage_v1').delete().eq('company',places[0]));
       return ids.length;
     },
     listOldMessages:async(company,before,limit)=>{

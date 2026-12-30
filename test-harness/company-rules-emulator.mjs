@@ -34,7 +34,12 @@ try {
   const invitation = change => ({ board: '合成株式会社', role: 'admin', name: '社長', by: OP, createdAt: stamp, expiresAt: Date.now() + DAY, seat: 1, ...change });
   const found = (user, change = {}, room = C) => ({
     [`companies/${room}/plan`]: plan(), [`companies/${room}/createdAt`]: stamp, [`roomsV2/${room}/access/origin`]: { from: 'site', by: user.uid }, [`roomsV2/${room}/shared/meta`]: { roomName: '合成株式会社', users: ['社長'] },
-    [`roomsV2/${room}/access/invites/${token('a')}`]: invitation(), [`roomsV2/${room}/access/seats/s1`]: token('a'), ...change });
+    [`roomsV2/${room}/access/invites/${token('a')}`]: invitation(), [`roomsV2/${room}/access/seats/s1`]: token('a'), ...called(user, room, 'support.invite', '社長'), ...change });
+  // 全体の管理者が企業の側へ残す記録。画面（site-admin.js の companyLog）と同じ形。
+  function called(user, room, action, target, change = {}) {
+    const id = `op${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    return { [`roomsV2/${room}/auditLast`]: id, [`roomsV2/${room}/audit/${id}`]: { at: stamp, uid: user.uid, name: '運営者', action, target, ...change } };
+  }
 
   // 企業を作れるのは、Matoria全体の管理者だけ。
   for (const [label, user] of [['ほかの企業の管理者', other], ['一般の人', staff], ['未ログイン', nobody]]) {
@@ -255,7 +260,17 @@ try {
   await deny('使っていない管理者が、求めるのをやめる', () => boss.set(needed, null));
   await allow('求められていることの確認', () => clerk.get(needed));
   await deny('外の人による確認', () => other.get(needed));
+  // 使えない状態の管理者は、読み書きのほかの入口（新しい場所、公開フォーム、契約、代理確認）からも締め出す。
+  const p1 = fresh('p'), private1 = { [`roomsV2/${p1}/access/origin`]: { from: C, by: boss.uid, company: C }, [`roomsV2/${p1}/access/members/${boss.uid}`]: { role: 'admin', name: '社長' } };
+  const form = { [`intakeForms/${token('g')}`]: { board: C, enabled: true, title: '受付', createdAt: stamp } };
+  const shutOut = async why => {
+    await deny(`${why}管理者による契約の読取`, () => boss.get(`companies/${C}/plan`));
+    await deny(`${why}管理者による限定プロジェクトの作成`, () => boss.update(private1));
+    await deny(`${why}管理者による公開フォームの作成`, () => boss.update(form));
+  };
+  await shutOut('2段階認証を使っていない');
   await allow('使っている人の読取', () => strongClerk.get(`${R}/shared`));
+  await allow('使っている管理者による契約の読取', () => strongBoss.get(`companies/${C}/plan`));
   await allow('求めるのをやめる', () => strongBoss.set(needed, null));
   await allow('やめた後の、使っていない人の読取', () => clerk.get(`${R}/shared`));
 
@@ -268,6 +283,13 @@ try {
   await put(days, 0.00001);
   await deny('日数を過ぎた人の読取', () => clerk.get(`${R}/shared`));
   await deny('日数を過ぎた人の書込', () => boss.set(days, null));
+  await shutOut('日数を過ぎた');
+  await put(days, 7); await put(`companies/${C}/paused`, { at: Date.now() });
+  await allow('停止中の契約の確認', () => boss.get(`companies/${C}/plan`));
+  await deny('停止中の限定プロジェクトの作成', () => boss.update(private1)); await deny('停止中の公開フォームの作成', () => boss.update(form));
+  await put(`companies/${C}/paused`, null);
+  await allow('使える管理者による公開フォームの作成', () => boss.update(form)); await allow('フォームの片付け', () => boss.update({ [`intakeForms/${token('g')}`]: null }));
+  await allow('使える管理者による限定プロジェクトの作成', () => boss.update(private1));
   await allow('日数を過ぎた人が、決まりを確かめる', () => clerk.get(days));
   await put(days, null);
   await allow('書き出せる人を決めていないときの記録', () => clerk.set(`${R}/audit/${mark()}`, exported(clerk)));
@@ -363,8 +385,22 @@ try {
   // 管理者がいなくなったときの再招待、お知らせ、記録。
   await deny('全体の管理者による、編集者の招待', () => site.update({ [`${A}/invites/${token('f')}`]: invitation({ role: 'editor', name: '後任', seat: 4 }), [`${A}/seats/s4`]: token('f') }));
   await site.set(`companies/${C}/plan/seats`, 4);
-  await allow('管理者の再招待', () => site.update({ [`${A}/invites/${token('f')}`]: invitation({ name: '後任', seat: 4 }), [`${A}/seats/s4`]: token('f'), [`companies/${C}/invite`]: { token: token('f'), name: '後任' } }));
-  await allow('再招待の取り消し', () => site.update({ [`${A}/invites/${token('f')}`]: null, [`${A}/seats/s4`]: null, [`companies/${C}/invite`]: null }));
+  const reinvite = { [`${A}/invites/${token('f')}`]: invitation({ name: '後任', seat: 4 }), [`${A}/seats/s4`]: token('f'), [`companies/${C}/invite`]: { token: token('f'), name: '後任' } };
+  const cancel = { [`${A}/invites/${token('f')}`]: null, [`${A}/seats/s4`]: null, [`companies/${C}/invite`]: null };
+  await deny('企業に記録を残さない、管理者の招待', () => site.update(reinvite));
+  await deny('ほかの操作に見せかけた記録での招待', () => site.update({ ...reinvite, ...called(site, C, 'member.role', '後任') }));
+  await deny('企業の人の名前をかたる記録での招待', () => site.update({ ...reinvite, ...called(site, C, 'support.invite', '後任', { name: '社長' }) }));
+  await allow('管理者の再招待', () => site.update({ ...reinvite, ...called(site, C, 'support.invite', '後任') }));
+  assert.equal(Object.values((await boss.get(`${R}/audit`)).val()).filter(item => item.action === 'support.invite' && item.target === '後任').length, 1, '企業の管理者から見える');
+  await deny('記録を残さない取り消し', () => site.update(cancel));
+  await allow('再招待の取り消し', () => site.update({ ...cancel, ...called(site, C, 'support.uninvite', '後任') }));
+  await deny('一般の人による運営者の記録', () => staff.update(called(staff, C, 'support.invite', '社員')));
+
+  // 共有データを丸ごと消せない。1件ずつの変更と、名前などの変更は今までどおり。
+  await allow('消す前の書込', () => boss.update({ [`${R}/shared/tasks/keep1`]: { title: '残る', revision: 1 } }));
+  for (const [label, path] of [['共有データ全体', 'shared'], ['名前・状態・担当者の設定全体', 'shared/meta']]) for (const user of [staff, boss]) await deny(`${user.name}による${label}の消去`, () => user.set(`${R}/${path}`, null));
+  await deny('中身を入れ替える形での消去', () => staff.set(`${R}/shared`, { tasks: { x: { title: 'x', revision: 1 } } }));
+  await allow('1件の削除', () => boss.update({ [`${R}/shared/tasks/keep1`]: null }));
   const notice = { text: '合成のお知らせ', until: Date.now() + DAY, at: stamp };
   await deny('企業の管理者による、全企業へのお知らせ', () => boss.set('siteNotice', notice));
   await allow('全企業へのお知らせ', () => site.set('siteNotice', notice));

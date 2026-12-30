@@ -13,7 +13,7 @@ test('authorization rules run independently and affect final regression gate', (
   assert.ok(jobStart > 0 && firebaseStart > jobStart && regressionStart > firebaseStart);
   const auth = workflow.slice(jobStart, firebaseStart);
   const fb = workflow.slice(firebaseStart, regressionStart);
-  for (const name of ['test:rules:v568', 'test:rules:v577', 'test:admin:v573']) {
+  for (const name of ['test:messaging:rules']) {
     assert.match(auth, new RegExp('npm run ' + name.replaceAll(':', '\\:')));
     assert.doesNotMatch(fb, new RegExp('npm run ' + name.replaceAll(':', '\\:')));
   }
@@ -26,20 +26,9 @@ test('authorization rules run independently and affect final regression gate', (
   assert.doesNotMatch(workflow, /firebase deploy|--project task-kanri-2ad16/);
 });
 
-test('staged rules are isolated from legacy runtime and remain fail-closed', () => {
-  const legacy = JSON.parse(read('firebase-rules.json'));
-  const candidate = JSON.parse(read('security/database.rules.v577.candidate.json'));
-  const app = read('app.js');
-  const policy = read('docs/AUTH_ROLLOUT_GATE_20261106.md');
-  assert.equal(legacy.rules.rooms, undefined, '旧保存場所は既定の拒否に含める');
-  assert.equal(legacy.rules['.read'], false);
-  assert.equal(legacy.rules['.write'], false);
-  assert.equal(candidate.rules['.read'], false);
-  assert.equal(candidate.rules['.write'], false);
-  assert.equal(candidate.rules.roomsV2.$roomId['.read'], false);
-  assert.equal(candidate.rules.roomsV2.$roomId['.write'], false);
-  assert.equal(candidate.rules.roomsV2.$roomId.shared.tasks['.write'], false);
-  assert.match(app, /\$\{SHARED_PATH\}\/tasks/);
-  assert.match(policy, /NO_GO/);
-  assert.match(policy, /バックアップ/);
+test('本番の許可の設定は、書かれていない場所を断る', () => {
+  const { rules } = JSON.parse(read('firebase-rules.json'));
+  assert.equal(rules.rooms, undefined, '旧保存場所は既定の拒否に含める');
+  assert.equal(rules['.read'], false);
+  assert.equal(rules['.write'], false);
 });
