@@ -118,6 +118,21 @@ test('タスクの削除は予定との関連を外し、持ち主の変わっ�
   expect(problems).toEqual([]);
 });
 
+test('自分が作ってすぐ完了・取り消ししたタスクも、1回で削除できる', async ({ page }) => {
+  // 保存先は空の並び（tags など）を残さない。手元の控えとの違いを、ほかの人の変更と取り違えて断っていた。
+  const problems = await bootRemoteBoard(page, ROOM);
+  const made = await send(page, { type: 'task.create', revision: 0, title: '作ってすぐ消す' });
+  expect(made.ok).toBe(true);
+  expect((await send(page, { type: 'task.complete', id: made.id })).ok).toBe(true);
+  expect((await send(page, { type: 'task.plan', source: 'undo', items: [{ id: made.id, revision: 2, patch: { status: '未着手' } }] })).ok).toBe(true);
+  const saved = await task(made.id);
+  expect(saved.tags).toBeUndefined();
+  page.on('dialog', dialog => dialog.accept());
+  expect(await send(page, { type: 'task.delete', id: made.id, revision: saved.revision })).toMatchObject({ ok: true });
+  expect(await task(made.id)).toBeNull();
+  expect(problems).toEqual([]);
+});
+
 test('開始日は、期限より後や古い版では保存せず、正しいものだけを保存する', async ({ page }) => {
   await putDb(`${shared}/tasks/t1`, taskRecord('t1', { dueDate: day(9) }));
   const problems = await bootRemoteBoard(page, ROOM), path = `${shared}/taskStarts/t1`;

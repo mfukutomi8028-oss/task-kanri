@@ -284,6 +284,9 @@ ${formMarkup(task)}<div class="origin-comment-history" data-signature="${esc(sig
       attachDates(form());
       mounted();
       refresh(taskId);
+      // スマートフォンでは一覧が入力欄のずっと下にある。送れたことが分かるよう、いま書いたコメントまで動かす。
+      const latest = root.innerWidth <= 770 && $('#originTaskComments .origin-comment-list li');
+      if (latest) { latest.tabIndex = -1; latest.focus({ preventScroll: true }); latest.scrollIntoView({ block: 'center', behavior: 'instant' }); return; }
       editors.get(form()).surface.focus({ preventScroll: true });
       if (scroller) scroller.scrollTop = top;
     }

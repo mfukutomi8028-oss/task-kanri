@@ -78,7 +78,7 @@ test('Origin detail pager follows visible list order, respects source filters, a
  assert.match(origin,/function detailNeighbors\(kind,id\)/);
  assert.match(origin,/function detailPager\(kind,id\)/);
  assert.match(origin,/function navigateDetail\(direction\)/);
- assert.match(origin,/function restoreDetailFocus\(kind,id\)/);
+ assert.match(origin,/function restoreDetailFocus\(kind,id,created=false\)/);
  assert.match(origin,/data-action="detail-prev"/);
  assert.match(origin,/data-action="detail-next"/);
  assert.match(origin,/detailPager\(kind,id\)\+originRelatedBackBar\(\)\+body/);
@@ -212,7 +212,7 @@ test('Origin global search uses ranked view-only results with accessible mobile 
  assert.match(origin,/shown\.sort\(\(a,b\)=>a\.score-b\.score/);
  assert.match(origin,/const filtered=searchKind==='all'\?matches:matches\.filter/);
  assert.match(origin,/data-action="search-kind"/);
- assert.match(origin,/item\.action:'search-open'/);
+ assert.match(origin,/item\.action\|\|'search-open'/);
  assert.match(origin,/if\(e\.key==='ArrowDown'/);
  assert.match(origin,/if\(e\.key==='ArrowUp'/);
  assert.match(origin,/if\(e\.key==='Enter'&&e\.target===input&&input\.value\.trim\(\)&&hits\.length\)/);
@@ -262,7 +262,7 @@ test('Origin sticky scroll does not create a host or body scroll container',()=>
 test('Origin restores list focus only after save repaint and keeps search-origin navigation',()=>{
  const deferred=origin.indexOf('const returning=close&&panelOpen');
  const repaint=origin.indexOf('syncSnapshot();render();',deferred);
- const restore=origin.indexOf('restorePanelReturnPosition(returning.kind,returning.id)',deferred);
+ const restore=origin.indexOf('restorePanelReturnPosition(returning.kind,returning.id,returning.created)',deferred);
  assert.ok(deferred>=0&&repaint>deferred&&restore>repaint,'save must focus after repaint');
  assert.match(origin,/const replacing=panelOpen;[\s\S]*?if\(!replacing\)panelReturnScrollY=window\.scrollY/);
  assert.match(origin,/restorePanelReturnPosition\(origin\?\.kind\|\|kind,origin\?\.id\|\|id\)/);
@@ -482,7 +482,7 @@ test('Origin memo cards expose secondary metadata and pin status without changin
 test('Origin detail return uses the original visible task or memo position',()=>{
  assert.match(origin,/function captureOriginReturnAnchor\(kind,id,trigger\)/);
  assert.match(origin,/function originReturnCard\(kind,id\)/);
- assert.match(origin,/function restorePanelReturnPosition\(kind,id\)/);
+ assert.match(origin,/function restorePanelReturnPosition\(kind,id,created=false\)/);
  assert.match(origin,/panelReturnAnchor=a==='open'\?captureOriginReturnAnchor\(kind,id,el\):null/);
  assert.match(origin,/const anchor=panelReturnAnchor/);
  assert.match(origin,/anchor&&anchor\.view===view&&anchor\.kind===kind/);

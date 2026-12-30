@@ -9,7 +9,6 @@
   const FIELDS = Object.freeze([['title', '件名'], ['assignee', '担当'], ['dueDate', '期限'], ['priority', '優先度'], ['category', '分類']]);
   const PICKS = Object.freeze(['assignee', 'priority', 'category']);
   const LABELS = Object.freeze(Object.fromEntries(FIELDS));
-  const DAY = 86400000;
 
   const css = `
 .work-steps>.work-segment{justify-self:start}
@@ -42,14 +41,7 @@
   function readDue(value, now = Date.now()) {
     const text = String(value || '').normalize('NFKC').trim();
     if (!text) return { date: '', time: '', text: '' };
-    const short = text.match(/^(\d{1,2})\s*[/.\-月]\s*(\d{1,2})(?![\d/.\-])\s*日?(.*)$/);
-    let moment;
-    if (short) {
-      const year = new Date(now).getFullYear();
-      const at = add => csv.parseMoment(`${year + add}/${short[1]}/${short[2]}${short[3]}`);
-      moment = at(0);
-      if (!moment || new Date(`${moment.date}T23:59`).getTime() < now - 60 * DAY) moment = at(1) || moment;
-    } else moment = csv.parseMoment(text);
+    const moment = csv.parseMoment(text, '', now);
     if (!moment) return null;
     const day = new Date(`${moment.date}T00:00`);
     const time = moment.time === '00:00' ? '' : moment.time;

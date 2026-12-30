@@ -40,15 +40,21 @@
     return [...names].filter(([uid]) => !Object.hasOwn(clean(members), uid)).map(([uid, name]) => ({ uid, name })).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
   }
   // 停止するときに、どのアカウントかを操作の記録の補足へ残す。名前だけでは、再開する相手を決められない。
-  const STOP_DETAIL = '利用者番号 ', stopDetail = uid => `${STOP_DETAIL}${uid}`;
+  const STOP_DETAIL = '利用者番号 ', STOP_PLACES = '・部署 ';
+  // 再開したときに入れ直せるよう、入っていた部署の名前も残す。補足は120文字まで。
+  const stopDetail = (uid, places = []) => { const text = `${STOP_DETAIL}${uid}${places.length ? STOP_PLACES + places.join('、') : ''}`; return text.length > 120 ? `${text.slice(0, 119)}…` : text; };
   // そのうち、管理者が利用を停止した人と、停止した日時。個人の記録を消した人は、再開する相手がいないため除く。
   function stopped(audit, logins, members) {
     const entries = Object.values(clean(audit)), using = new Set(Object.values(clean(members)).map(item => item.name)), uids = new Map(former(audit, logins, members).map(item => [item.name, item.uid]));
     const stops = entries.filter(item => item?.action === 'member.stop' && !using.has(item.target)).sort((a, b) => a.at - b.at);
-    for (const { target, detail } of stops) if (detail?.startsWith(STOP_DETAIL)) uids.set(target, detail.slice(STOP_DETAIL.length));
+    const places = new Map();
+    for (const { target, detail } of stops) if (detail?.startsWith(STOP_DETAIL)) {
+      const [uid, names = ''] = detail.slice(STOP_DETAIL.length).split(STOP_PLACES);
+      uids.set(target, uid); places.set(target, names);
+    }
     const last = (name, action) => entries.reduce((at, item) => item?.action === action && item.target === name && item.detail !== 'failed' ? Math.max(at, item.at) : at, 0);
     // Ver.823までに停止した人で、本人の操作の記録もなければ、uid は空になる。招待し直してもらう。
-    return [...new Set(stops.map(item => item.target))].map(name => ({ uid: uids.get(name) || '', name, at: last(name, 'member.stop') }))
+    return [...new Set(stops.map(item => item.target))].map(name => ({ uid: uids.get(name) || '', name, places: places.get(name) || '', at: last(name, 'member.stop') }))
       .filter(({ name, at }) => at > last(name, 'member.forget')).sort((a, b) => b.at - a.at);
   }
   root.WorkBoardPersonDataCore = Object.freeze({ collect, table, former, stopped, stopDetail });

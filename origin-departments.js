@@ -49,6 +49,7 @@
 .dept-rename{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 260px}
 .dept-rename input{flex:1 1 180px}
 .dept-mine .section-head{margin-bottom:0}
+.dept-scope{margin:0 0 10px;color:var(--ink-soft);font-size:12.5px;line-height:1.6}
 .dept-task{display:block;padding:11px 0;border-bottom:1px solid var(--line-soft);color:inherit;text-decoration:none}
 .dept-task:last-of-type{border-bottom:0}
 .dept-task strong{display:block;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
@@ -97,6 +98,8 @@
     // 開いている場所の分は、すぐ上の「先に進めたいこと」に出ている。部署を切り替えずに、残りをまとめて見られるようにする。
     const MINE_SHOWN = 5;
     let mineOpen = false;
+    // 部署を使う企業では、件数が企業全体の分だと受け取られないよう、数えた範囲を書く。
+    const scopeNote = () => shown() && store.departments().length ? `<p class="dept-scope">「${esc(place())}」に置いた仕事の件数です。ほかの部署の分は含みません。</p>` : '';
     function todayMarkup({ due: dueText, base }) {
       if (!shown()) return '';
       const rows = [company(), ...store.departments()].filter(item => item.id !== here()).flatMap(place => (place.tasks || []).map(task => ({ ...task, place })))
@@ -298,7 +301,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
       if (!items.length || hidden === key) return leaving;
       return `${leaving}<div class="company-notice" role="status"><p>${items.map(item => esc(item.text)).join('\n')}</p><button type="button" data-action="dept-notice-close" data-value="${esc(key)}" aria-label="お知らせを閉じる">${icon('close', 16)}</button></div>`;
     }
-    return Object.freeze({ place, render, sideMarkup, todayMarkup, action, banner });
+    return Object.freeze({ place, render, sideMarkup, scopeNote, todayMarkup, action, banner });
   }
   root.WorkBoardOriginDepartments = Object.freeze({ css: css + root.WorkBoardOriginGuests.css, create });
 })(window);

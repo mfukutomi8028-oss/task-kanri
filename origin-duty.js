@@ -99,6 +99,8 @@ ${can() && !form ? `<div class="project-actions"><button type="button" class="se
     const show = id => { opened = id; month = ''; form = swap = null; work.error = ''; };
     async function action(element) {
       const { action: name, id, value, kind } = element.dataset, sheet = find(opened);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'duty-open' && (form || swap)) return openView('duty');
       if (name === 'duty-open' || name === 'duty-back') { show(''); return openView('duty'); }
       if (name === 'duty-show') { show(id); return openView('duty'); }
       if (name === 'duty-new') return openForm({ title: '', cycle: 'weekday', people: [], note: '' });

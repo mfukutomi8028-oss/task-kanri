@@ -129,6 +129,8 @@ ${notes.length ? `<h2>問題のあった記録</h2><ul>${notes.map(({ item, cell
     }
     async function action(element) {
       const { action: name, id, value } = element.dataset, sheet = find(opened);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'checks-open' && form) return openView('checks');
       if (name === 'checks-open' || name === 'checks-back') { opened = ''; form = null; error = ''; return openView('checks'); }
       if (name === 'checks-show') { open(id); return openView('checks'); }
       if (name === 'checks-new') { form = { cycle: 'weekday', start: store.today() }; error = ''; refresh(); return focus('#checksTitle'); }

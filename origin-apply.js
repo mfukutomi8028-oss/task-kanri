@@ -156,6 +156,8 @@ ${turn || item.status === 'returned' ? contentMarkup(item) : `<details data-keep
     const newField = () => ({ id: `f-${Math.random().toString(36).slice(2, 10)}`, name: '', type: 'text', options: '', required: false });
     async function action(element) {
       const { action: name, id, value, kind } = element.dataset, item = papers().find(entry => entry.id === id) || store.papers().find(entry => entry.id === id), form = store.forms().find(entry => entry.id === id);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'apply-open' && (writing || editing)) return openView('apply');
       if (name === 'apply-open') { tab = turns().length ? 'turn' : 'mine'; writing = editing = noting = null; error = ''; return openView('apply'); }
       if (name === 'apply-tab') { tab = value; writing = editing = noting = null; replacing = error = ''; refresh(); if (tab === 'all') { everything = null; await loadAll(); } return; }
       if (name === 'apply-new' || name === 'apply-cancel') { const again = name === 'apply-cancel' && writing?.item; tab = again ? 'mine' : 'new'; writing = null; error = ''; return refresh(); }

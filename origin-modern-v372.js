@@ -326,6 +326,8 @@
 .origin-task-facts .origin-recurrence-fact{grid-column:1/-1;padding-top:12px;border-top:1px solid var(--line-soft)}
 .origin-task-facts dt{font-size:12px;color:var(--ink-soft);margin-bottom:5px;font-weight:650}
 .origin-task-facts dd{font-size:15px;font-weight:740;line-height:1.65;overflow-wrap:anywhere}
+.origin-task-facts :is(.origin-done-reason,.origin-done-memo){width:100%;min-height:44px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit;font-size:14px;font-weight:580}.origin-task-facts .origin-done-memo{resize:vertical}
+.origin-tool-nav+*{scroll-margin-top:76px}
 .origin-task-facts .origin-detail-main-fact{border-left:3px solid var(--accent);background:var(--accent-bg)}
 .origin-task-facts .origin-detail-main-fact.is-overdue{border-color:var(--red);background:var(--red-bg)}
 .origin-reader-nav{position:sticky;top:-1px;z-index:3;display:flex;gap:5px;padding:10px 0;margin:0 0 16px;background:var(--paper);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin}
@@ -779,7 +781,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
        return true;
      }
      // Restore focus after the canonical repaint: rendering replaces the old row.
-     const returning=close&&panelOpen?{kind:panelKind,id:panelId||result.id||''}:null;
+     const returning=close&&panelOpen?{kind:panelKind,id:panelId||result.id||'',created:!panelId}:null;
      if(close)closePanel(true,false);
      // Carry the successful editor's local day into the canonical repaint.
      // The same snapshot repaint still precedes every focus restoration.
@@ -803,7 +805,7 @@ async function send(command,label,{close=false,returnToTask=false}={}){
          }));
        if(restoredTodo){
          panelReturnAnchor=null;panelReturnSearch=null;scheduleGlobalReturn=null;
-       }else restorePanelReturnPosition(returning.kind,returning.id);
+       }else restorePanelReturnPosition(returning.kind,returning.id,returning.created);
      }
      if(returnToMessaging)void originMessagingEntry?.resume();
      notify(linkNotice||label);
@@ -1279,7 +1281,7 @@ function renderToday(){
 <button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="active" aria-label="進行中 ${summaryCounts.active}件のタスクを表示"><i class="bullet" aria-hidden="true"></i>進行中 <strong>${summaryCounts.active}</strong><span class="origin-wide-only">件</span></button>
 <button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="late" aria-label="期限超過 ${summaryCounts.late}件のタスクを表示"><i class="bullet" style="background:var(--red)" aria-hidden="true"></i>期限超過 <strong>${summaryCounts.late}</strong><span class="origin-wide-only">件</span></button>
 <button type="button" class="origin-summary-filter" data-action="today-task-filter" data-value="waiting" aria-label="確認待ち ${summaryCounts.waiting}件のタスクを表示"><i class="bullet" style="background:var(--blue)" aria-hidden="true"></i>確認待ち <strong>${summaryCounts.waiting}</strong><span class="origin-wide-only">件</span></button>
-</div>
+</div>${originDepartments.scopeNote()}
  ${groupTabs}
  ${shown.length?shown.map(t=>originTodayItem(t,Boolean(group))).join(''):empty('対応待ちのタスクはありません','優先確認が必要なタスクはありません。')}
  ${group?`<button type="button" class="origin-today-more" data-action="today-group-open">${group.label} ${pool.length}件をタスク一覧で開く ${icon('right',13)}</button>`
@@ -1351,6 +1353,8 @@ function originTaskChecklistSummary(task){
 // owns local persistence and optional shared synchronization for each room/user.
 // まとめ方の名前は、ガントチャート（origin-projects.js の GROUPS）とそろえる。
 const ORIGIN_TASK_GROUPS=[['deadline','期限'],['status','状態'],['assignee','担当者'],['project','プロジェクト']];
+// ボードは状態ごとに並べる。一覧へ戻ったときは、ボードを開く前のまとめ方に戻す。
+let groupingBeforeBoard='';
 let taskLayoutMode='list',originPrefsUser='';
 const TASK_RENDER_BATCH=24;
 let originTaskViewSaving=false,originTaskViewSaveFailed=false,originTaskViewSyncPending=false,originTaskViewSaveTimer=0;
@@ -2604,7 +2608,7 @@ const originColumns=window.WorkBoardOriginTaskColumns.create({
   const tasks=taskVisible(),csv=window.WorkBoardTaskCsv;
   if(!tasks.length)return notify('書き出すタスクがありません。条件を変えてください。');
   const source=new Map(snapshot.tasks.map(task=>[task.id,task]));
-  originWorkTools.download('タスク一覧',chosenOnly?csv.stringify(originColumns.table(tasks)):csv.exportTasks(tasks.map(task=>source.get(task.id)),snapshot.projects));
+  originWorkTools.download('タスク一覧',chosenOnly?csv.stringify(originColumns.table(tasks)):csv.exportTasks(tasks.map(task=>source.get(task.id)),snapshot.projects,window.WorkBoardOriginStartBridge?.readSnapshot()));
  }
 });
 // 名前を付けて残した条件。並び順も残した条件を開いている間だけ、普段の並び順を控えておく。
@@ -2706,10 +2710,11 @@ const originOffice={mount,esc,icon,notify,dateLabel,dateControl:originDateContro
 const originBulletin=window.WorkBoardOriginBulletin.create({...originOffice,refresh:()=>{if(view==='bulletin')render()},isActive:()=>view==='bulletin'});
 const originChecks=window.WorkBoardOriginChecks.create({...originOffice,refresh:()=>{if(view==='checks')render()},isActive:()=>view==='checks'});
 const originApply=window.WorkBoardOriginApply.create({...originOffice,fields:originProjects.fields,refresh:()=>{if(view==='apply')render()},isActive:()=>view==='apply'});
+const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 const originRoutine={...originOffice,getData:()=>data,getSnapshot:()=>snapshot,dispatch:dispatchFromTool,newTask:seed=>{if(closePanel(false,false))panelShow('tasks',null,true,seed)}};
 const originBookings=window.WorkBoardOriginBookings.create({...originRoutine,refresh:()=>{if(view==='bookings')render()},isActive:()=>view==='bookings'});
 const originDuty=window.WorkBoardOriginDuty.create({...originRoutine,refresh:()=>{if(['duty','today'].includes(view))render()},isActive:()=>['duty','today'].includes(view)});
-const originMeetings=window.WorkBoardOriginMeetings.create({...originRoutine,refresh:()=>{if(view==='meetings')render()},isActive:()=>view==='meetings'});
+const originMeetings=window.WorkBoardOriginMeetings.create({...originRoutine,drafts:originDrafts,refresh:()=>{if(view==='meetings')render()},isActive:()=>view==='meetings'});
 const originLedger=window.WorkBoardOriginLedger.create({...originRoutine,refresh:()=>{if(view==='ledger')render()},isActive:()=>view==='ledger'});
 const originAutomation=window.WorkBoardOriginAutomation.create({...originRoutine,today:()=>base,refresh:()=>{if(view==='tools'&&originTool==='settings')render()},isActive:()=>view==='tools'&&originTool==='settings'});
 // 確認を待っている申請と、「読みました」を求めるお知らせは、確認するまで画面の隅に残す。
@@ -2758,7 +2763,6 @@ const originBackup=window.WorkBoardOriginBackup.create({mount,esc,notify,getSnap
 const originRetention=window.WorkBoardOriginRetention.create({mount,esc,notify,getSnapshot:()=>snapshot,remove:id=>dispatchFromTool({type:'task.expire',id,ownerRoom:snapshot.roomId,ownerUser:snapshot.currentUser}),render:()=>{if(view==='tools'&&originTool==='settings')render()}});
 const originCompanyBrand=window.WorkBoardOriginCompanyBrand.create({mount,esc,notify,render:()=>{if(view==='tools'&&originTool==='settings')render()}});
 const originNews=window.WorkBoardOriginNews.create({mount,esc,notify,render:()=>{if(view==='today')render()}});
-const originDrafts=window.WorkBoardOriginDrafts.create({esc,getSnapshot:()=>snapshot});
 originDrafts.purge();
 const originWorkLogs=window.WorkBoardOriginWorkLogs.create({
  mount,esc,icon,notify,dateLabel,confirm:message=>window.confirm(message),dateControl:originDateControl,attachDates:attachOriginDateControls,
@@ -2835,9 +2839,28 @@ function openOriginMemos(mode){
  if(view==='notes')render();else handleRoute('notes');
 }
 const originManagementDrafts=Object.create(null);
+const ORIGIN_TOOLS=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['trash','ごみ箱','消したものを30日以内なら戻す','trash'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','実績・作業時間・仕事量','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・メンバー','filter']];
+// 「管理」の中のまとまり。名前で探して、その場所まで開けるようにする。
+const ORIGIN_TOOL_PARTS=[['categories','分類','タスクの分類を足す・並べ替える',''],['statuses','自分の状態','状態の名前を足す・並べ替える',''],['groups','グループ','まとめて選べる人の組',''],['automation','自動のきまり','担当や状態を自動で変える','自動化'],['features','使う機能','使わない機能を隠す','機能 表示'],['task-keep','完了したタスクの保存期間','古いタスクの扱い','削除'],['brand','企業のロゴと色','','会社 見た目'],['backup','控えと復元','データの控えを取る・戻す','バックアップ'],['audit','操作の記録','だれが何をしたかを見る','監査 ログ 履歴']];
+// 開けない人には出さないよう、いま表示できるまとまりだけを返す。
+function originToolPlaces(){
+ const canManage=snapshot.canEdit!==false,sections=canManage?originToolSections():'';
+ return [...ORIGIN_TOOLS.filter(([id])=>id!=='settings'||canManage).map(([id,title,hint])=>({id,title,hint:'その他・'+hint,words:''})),
+  ...ORIGIN_TOOL_PARTS.filter(([id])=>sections.includes(`data-group="${id}"`)).map(([id,title,hint,words])=>({id:'settings/'+id,title,hint:['その他・管理',hint].filter(Boolean).join('・'),words}))];
+}
+function originToolSections(){return originManagementMarkup()+originPeopleGroups.section()+originAutomation.rulesSection()+originAutomation.featuresSection()+originRetention.section()+originCompanyBrand.section()+originBackup.section()+originAuditLog.section()}
+function openOriginTool(place){
+ const [tool,part]=place.split('/');
+ closeSearch();originTool=tool;originToolQuery='';originToolLimit=60;
+ if(view==='tools')render();else handleRoute('tools');
+ const target=part?$(`#workspace .origin-management[data-group="${part}"]`):null;
+ if(!target)return;
+ const title=target.querySelector('h2');title.tabIndex=-1;title.focus({preventScroll:true});
+ target.scrollIntoView({block:'start',behavior:'instant'});
+}
 function renderOriginTools(){
  const workflow=window.WorkBoardWorkflowV152,q=originToolQuery.trim(),matchesTool=window.WorkBoardSearchText.matcher(q),match=values=>matchesTool(values);
- const tabs=[['templates','テンプレート','繰り返し使う作業','file'],['archive','アーカイブ','完了した業務を保管','check'],['trash','ごみ箱','消したものを30日以内なら戻す','trash'],['knowledge','ナレッジ','対応手順を共有','notes'],['report','レポート','実績・作業時間・仕事量','tasks'],['transfer','取り込み・書き出し','CSVや表でまとめて','arrow'],['settings','管理','分類・状態・メンバー','filter']];
+ const tabs=ORIGIN_TOOLS;
  let body='';
  if(originTool==='templates')body=`<div class="section-head"><h2>タスクテンプレート</h2><button type="button" class="primary-button" data-action="template-new">テンプレートを追加</button></div><div class="origin-tool-list">${data.templates.filter(t=>match([t.name,t.title,t.description])).map(t=>`<button type="button" class="origin-tool-row" data-action="template-edit" data-id="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${esc(t.title)} · ${esc(t.category)}</small></span>${icon('edit',16)}</button>`).join('')}</div>`;
  if(originTool==='knowledge'){
@@ -2849,7 +2872,7 @@ function renderOriginTools(){
    body=`<h2>アーカイブ</h2><div class="origin-tool-list">${rows.slice(0,originToolLimit).map(t=>`<article class="origin-tool-row"><button type="button" class="text-button" data-action="open" data-kind="tasks" data-id="${esc(t.id)}">${esc(t.title)}</button><button type="button" class="secondary-button" data-action="archive-restore" data-id="${esc(t.id)}" data-base="${esc(JSON.stringify(workflow.archiveInfo(t.id)))}">一覧へ戻す</button></article>`).join('')}</div>${rows.length>originToolLimit?'<button type="button" class="secondary-button" data-action="tool-more">さらに表示</button>':''}${!rows.length?empty('アーカイブはありません','完了済みタスクの詳細からアーカイブできます。'):''}`;
  }
  if(originTool==='trash')body=originTrash.markup(match,originToolLimit);
- if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originAutomation.rulesSection()+originAutomation.featuresSection()+originRetention.section()+originCompanyBrand.section()+originBackup.section()+originAuditLog.section();
+ if(originTool==='settings')body=originToolSections();
  if(originTool==='report')body=originWorkload.switcher()+originReportScope()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isWeekly()?originWeekly.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
  const links=[['bookings',originBookings,'予約','会議室や備品の空きを見る'],['duty',originDuty,'当番表','電話当番などの割り当てと交代'],['meetings',originMeetings,'会議の記録','決まったことと宿題'],['ledger',originLedger,'台帳','機器の貸し出しと契約の期限']].filter(([,part])=>part.available());
@@ -3368,7 +3391,7 @@ function revealOriginReturnCard(kind,id){
  }
  return originReturnCard(kind,id);
 }
-function restoreDetailFocus(kind,id){
+function restoreDetailFocus(kind,id,created=false){
  const workspace=$('#workspace');
  const visible=Array.from(workspace?.querySelectorAll('[data-action="open"][data-kind][data-id]')||[])
    .filter(button=>button.dataset.kind===kind&&button.getClientRects().length);
@@ -3381,9 +3404,11 @@ function restoreDetailFocus(kind,id){
      .find(Boolean);
  }
  const navigation=window.innerWidth<=770?$('#mobileNav'):$('#desktopNav');
- (target||visible[0]||navigation?.querySelector('[data-route="'+view+'"]'))?.focus({preventScroll:true});
+ // 作ったものがいまの一覧に無いときは、関係のない行を選ばず、作成のボタンへ戻る。
+ const start=created?[$('#createBtn')].find(button=>button?.getClientRects().length):visible[0];
+ (target||start||navigation?.querySelector('[data-route="'+view+'"]'))?.focus({preventScroll:true});
 }
-function restorePanelReturnPosition(kind,id){
+function restorePanelReturnPosition(kind,id,created=false){
  // Restore a week item even if it is beyond the four-card mobile preview.
  if(kind==='events'&&view==='calendar'&&scheduleView==='week'&&scheduleSearchScope==='week'&&calendarRenderedMobile
    &&scheduleWeekResultIds.includes(id)
@@ -3475,7 +3500,7 @@ function restorePanelReturnPosition(kind,id){
        aligned=true;
      }else restoreDetailFocus(kind,id);
    }
- }else restoreDetailFocus(kind,id);
+ }else restoreDetailFocus(kind,id,created);
  if(!aligned){
    const maximum=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
    window.scrollTo({top:Math.min(panelReturnScrollY,maximum),behavior:'instant'});
@@ -4089,7 +4114,11 @@ function returnOriginEditorToDetail(){
 }
 function notify(message){const t=$('#originToast');window.clearTimeout(toastTimer);
  if(originTrash.offer(String(message)))return;
- t.textContent=String(message);t.hidden=false;toastTimer=window.setTimeout(()=>{t.hidden=true},4200)}
+ t.textContent=String(message);t.hidden=false;
+ // 「元に戻す」が出ている間も、次の操作の結果が隠れないよう、重ねずに隣へ出す。
+ const box=[...mount.querySelectorAll('.done-notice')].find(item=>item.getClientRects().length)?.getBoundingClientRect(),low=box&&box.top>window.innerHeight/2;
+ t.style.bottom=box?low?window.innerHeight-box.top+8+'px':'auto':'';t.style.top=box&&!low?box.bottom+8+'px':'';
+ toastTimer=window.setTimeout(()=>{t.hidden=true},4200)}
 async function quickTodo(title){const value=String(title||'').trim();if(!value)return;
  const ok=await send({type:'todo.create',text:value},'ToDoを追加しました');
  if(ok){quickTodoDraft='';if(todoQuery){todoQuery='';render();}const next=$('#workspace [data-form="quick-todo"] [name="title"]');if(next){next.value='';next.focus({preventScroll:true})}}
@@ -4239,6 +4268,7 @@ async function toggleTaskDone(id,control=null){
  const returnAnchor=captureOriginTaskRowAction(id,control);
  const type=t.completed?'task.reopen':'task.complete';
  const saved=await send({type,id},type==='task.complete'?'タスクを完了しました':'タスクを再開しました');
+ if(saved&&type==='task.reopen')originBulkEdit.hide();
  if(saved)refreshDetailAfterStatusWrite('tasks',id,'task-done');
  originPhone.settled(()=>restoreOriginTaskRowAction(returnAnchor));
  return Boolean(saved);
@@ -4290,7 +4320,7 @@ function originCompletionFilter(action,current,counts,labels={}){
 // 部署に分けている企業では、開いている場所だけを探している。見つからないときに、その範囲を伝える。
 // 部署に分けている企業では、「全社」を開いていても会社全体の数字ではない。取り違えないよう、数えた範囲を書く。
 function originReportScope(){const name=originDepartments.place();return name&&!originWorkload.isOverview()?`<p class="work-note">「${esc(name)}」に入っている分だけの数字です。${originCompanyOverview.available()?'会社全体は「部署ごとの状況」で見られます。':'ほかの部署の分は含みません。'}</p>`:''}
-function originSearchScope(){const name=originDepartments.place();return name?`<br>探したのは「${esc(name)}」だけです。ほかの部署は、左のメニューで切り替えてから探してください。`:''}
+function originSearchScope(){const name=originDepartments.place();return name?`<br>探したのは「${esc(name)}」だけです。ほかの部署は、${phone()?'右下の「メニュー」':'左のメニュー'}で切り替えてから探してください。`:''}
 function originCompletionHint(action,current,counts,labels={}){
  const other=current==='open'?counts.done:current==='done'?counts.open:0;
  if(counts[current]||!other)return '';
@@ -4325,7 +4355,7 @@ function originSearchMatches(query){
  const fold=window.WorkBoardSearchText.fold,term=fold(query).trim(),tokens=window.WorkBoardSearchText.words(term),matches=window.WorkBoardSearchText.matcher(tokens);
  // 「#12」は番号だけで探す。「12」は、番号の一致を先頭に置いて、ほかの一致も出す。
  const numbered=/^(#?)(\d{1,9})$/.exec(term),number=Number(numbered?.[2]||0),numberOnly=Boolean(numbered?.[1]);
- const types=[['tasks','タスク'],['todos','ToDo'],['events','予定'],['memos','メモ'],['comments','コメント'],['links','資料']];
+ const types=[['tasks','タスク'],['todos','ToDo'],['events','予定'],['memos','メモ'],['comments','コメント'],['links','資料'],['places','画面']];
  const found=[],counts=Object.fromEntries(types.map(([kind])=>[kind,0]));
  for(const [order,[kind,label]] of term?types.entries():[]){
    for(const item of numberOnly&&kind!=='tasks'?[]:data[kind]||[]){
@@ -4353,6 +4383,8 @@ function originSearchMatches(query){
      if(!matches(title,link.url))continue;
      found.push({kind:'links',action:'search-link',id:project.id+'/'+index,label:'資料',title,details:project.name,snippet:'',score:lower.startsWith(term)?0:lower.includes(term)?1:3,order:5,finished:Boolean(project.archived)});
    }
+   for(const tool of originToolPlaces())if(matches([tool.title,tool.words]))
+     found.push({kind:'places',action:'search-tool',id:tool.id,label:'画面',title:tool.title,details:tool.hint,snippet:'',score:fold(tool.title).startsWith(term)?0:1,order:6,finished:false});
    for(const paper of originProjects.documents.titles()){
      const lower=fold(paper.title),project=(snapshot.projects||[]).find(item=>item.id===paper.project);
      if(project&&tokens.every(token=>lower.includes(token)))found.push({kind:'links',action:'document-show',id:paper.id,label:'文書',title:paper.title,details:project.name,snippet:'',score:lower.startsWith(term)?0:1,order:5,finished:Boolean(project.archived)});
@@ -4376,7 +4408,7 @@ function renderOriginFullSearch(){
  const total=matches.length,visible=filtered.slice(0,originFullSearchLimit);
  const facets=[['all','すべて'],...types].map(([id,label])=>
   `<button type="button" data-action="full-search-kind" data-value="${id}" aria-pressed="${searchKind===id}">${esc(label)} <small>${id==='all'?total:counts[id]}</small></button>`).join('');
- const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.kind==='links'?item.action:'open'}"${originSearchTarget(item)}>
+ const rows=visible.map(item=>`<button type="button" class="origin-full-search-hit" data-action="${item.action||'open'}"${originSearchTarget(item)}>
   <span class="origin-full-search-kind">${esc(item.label)}</span>
   <span class="origin-full-search-hit-body"><strong>${originSearchMark(item.title,originFullSearchQuery.trim())}</strong><small>${esc(item.details||'詳細を開いて確認')}</small>${item.snippet?`<span class="origin-search-snippet">${originSearchMark(item.snippet,originFullSearchQuery.trim())}</span>`:''}</span>
   <span class="origin-full-search-chevron">${icon('right',16)}</span>
@@ -4452,7 +4484,7 @@ function renderSearch(q){
    +'<span class="origin-search-count">'+(kind==='all'?total:counts[kind])+'</span></button>'
  ).join('');
  const results=visible.map(item=>'<button type="button" class="search-hit"'
-   +' data-action="'+(item.kind==='links'?item.action:'search-open')+'"'+originSearchTarget(item)+'>'
+   +' data-action="'+(item.action||'search-open')+'"'+originSearchTarget(item)+'>'
    +'<strong>'+originSearchMark(item.title,term)+'</strong><span>'+esc(item.label)
    +(item.details?' · '+esc(item.details):'')+'</span>'
    +(item.snippet?'<span class="origin-search-snippet">'+originSearchMark(item.snippet,term)+'</span>':'')+'</button>').join('');
@@ -4791,14 +4823,17 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
  if(a==='task-layout'){
   if(!['list','board','timeline'].includes(value)||taskLayoutMode===value)return;
   return renderOriginTaskViewKeepingAnchor(()=>{
+   if(value==='board'){groupingBeforeBoard=taskGrouping;taskGrouping='status';}
+   else if(taskLayoutMode==='board'&&groupingBeforeBoard&&taskGrouping==='status')taskGrouping=groupingBeforeBoard;
    taskLayoutMode=value;
-   if(value==='board')taskGrouping='status';
    taskCollapsedGroups.clear();taskVisibleLimits.clear();selectedBulk.clear();
   },{resetToTop:true});
  }
  if(a==='account'){window.WorkBoardAccount?.open();return;}
  if(a==='people-manage'){window.WorkBoardAccount?.openPeople();return;}
- if(a==='tool-tab'){if(!['templates','archive','trash','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
+ if(a==='tool-tab'){if(!['templates','archive','trash','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;render();
+  // スマートフォンでは中身が選択肢の下にあるため、見える所まで動かす。
+  if(phone())$('#workspace .origin-tool-nav')?.nextElementSibling?.scrollIntoView({block:'start',behavior:'instant'});return;}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a.startsWith('load-'))return originWorkload.action(el);
  if(a.startsWith('weekly-'))return void originWeekly.action(el);
@@ -5217,6 +5252,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
    captureDetailSequence(kind,id,card);
    return panelShow(kind,id,true);
  }
+ if(a==='search-tool')return openOriginTool(id);
  if(a==='search-link'){closeSearch();return originProjects.show(id.slice(0,id.lastIndexOf('/')),'links')}
  if(a==='open'||a==='search-open'){
    if(!panelOpen){
@@ -5695,7 +5731,7 @@ mount.addEventListener('focusin',e=>{
  e.preventDefault();
  hideOriginSaveRecovery();
  if(form.querySelector('#originFieldError'))return;
- const message=e.target.validity.valueMissing?'必須項目を入力してください。':
+ const message=e.target.validity.valueMissing?(e.target.name==='title'?'件名・タイトルを入力してください。':'必須項目を入力してください。'):
    e.target.validity.tooLong?'入力文字数が上限を超えています。':'入力内容を確認してください。';
  const region=form.querySelector('#originEditorError');
  if(region){region.hidden=false;region.textContent=message}
@@ -5884,8 +5920,10 @@ window.addEventListener('workboard:open-reminder',e=>{
 // Hover can open the desktop chooser when focus is on the page rather than
 // in Origin. Dismiss it without intercepting keys used by other displays.
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!panelOpen&&!e.composedPath().includes(host))
-   dismissOriginMemoNav();
+ if(e.key!=='Escape'||e.isComposing||e.defaultPrevented||e.composedPath().includes(host))return;
+ // 右下のお知らせを閉じた後など、どこも選ばれていないときも、開いている詳細を閉じられるようにする。
+ if(!panelOpen)dismissOriginMemoNav();
+ else if(e.target===document.body)handleOriginModalKeys(e);
 });
 })();
 

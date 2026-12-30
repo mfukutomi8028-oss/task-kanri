@@ -60,7 +60,7 @@
       send.disabled = true; report('送っています…');
       try {
         await set(push(ref(db, 'siteInquiries')), { company: companyId, uid, name: user, kind: kind.value, text: value, screen, version: version(), at: serverTimestamp() });
-        text.value = ''; report('送りました。返信が届くと「今日」の画面で知らせます。');
+        text.value = ''; report(root.WorkBoardDemo ? '見本のため、運営者には届きません。登録した企業では、ここから送れます。' : '送りました。返信が届くと「今日」の画面で知らせます。');
         await showHistory();
       } catch (error) { console.warn('問い合わせを送れませんでした', error); report('送れませんでした。内容は消えていません。通信を確認して、もう一度お試しください。', true); }
       send.disabled = false;

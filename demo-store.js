@@ -36,7 +36,12 @@
   function outward(value) {
     if (!isTree(value)) return value ?? null;
     const keys = Object.keys(value), numbers = keys.every(key => /^(0|[1-9]\d*)$/.test(key)), last = numbers ? Math.max(...keys.map(Number)) : 0;
-    if (numbers && last < keys.length * 2) return Array.from({ length: last + 1 }, (_, at) => Object.hasOwn(value, at) ? outward(value[at]) : undefined);
+    if (numbers && last < keys.length * 2) {
+      // 欠けた番号は、本物と同じ「穴」にする。undefined を入れると、一覧にしたときに空の1件が混ざる。
+      const list = [];
+      for (const key of keys) list[key] = outward(value[key]);
+      return list;
+    }
     return Object.fromEntries(keys.map(key => [key, outward(value[key])]));
   }
   // 時刻や足し算の印を値に直し、空のものを取り除く。
@@ -52,7 +57,7 @@
   const compareValues = (a, b) => typeOrder(a) - typeOrder(b) || (typeOrder(a) < 3 || typeOrder(a) > 4 ? 0 : a < b ? -1 : a > b ? 1 : 0);
 
   function memory(initial) {
-    let tree = initial, timer = 0, count = 0;
+    let tree = inward(initial) || {}, timer = 0, count = 0;
     const watchers = new Set();
     const flush = () => { clearTimeout(timer); timer = 0; save(DATA, { day: today(), tree }); };
     const at = path => parts(path).reduce((node, key) => isTree(node) && Object.hasOwn(node, key) ? node[key] : null, tree) ?? null;

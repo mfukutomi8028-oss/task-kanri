@@ -107,11 +107,11 @@
   const plainField = (field, value) => value === undefined || value === null || value === false ? ''
     : field.type === 'check' ? 'はい' : Array.isArray(value) ? value.join('、') : String(value);
   // プロジェクトに足した項目は、同じ名前を1つの列にまとめる。決まった見出しと同じ名前には印を付ける。
-  function exportTasks(tasks, projects = []) {
+  function exportTasks(tasks, projects = [], starts = {}) {
     const byId = new Map((projects || []).map(project => [project.id, project]));
     const used = [...new Set(tasks.map(task => task.projectId).filter(id => byId.has(id)))].map(id => byId.get(id));
     const lists = new Map(used.map(project => [project.id, core.fieldList(project)])), names = [...new Set([...lists.values()].flat().map(field => field.name))];
-    const base = ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日', '完了の理由'];
+    const base = ['件名', '説明', '状態', '優先度', '分類', '担当者', '依頼元', '開始日', '期限日', '期限時刻', 'タグ', 'チェックリスト', '作成日', '完了日', '完了の理由'];
     const extraHead = [...(used.length ? ['プロジェクト'] : []), ...names.map(name => base.includes(name) || name === 'プロジェクト' ? `${name}（追加の項目）` : name)];
     const extra = task => [...(used.length ? [byId.get(task.projectId)?.name || ''] : []), ...names.map(name => {
       const field = lists.get(task.projectId)?.find(item => item.name === name);
@@ -120,7 +120,7 @@
     return stringify([
       [...base, ...extraHead],
       ...tasks.map(task => [task.title, task.description, task.status, task.priority, task.category, task.assignee,
-        task.requester, task.dueDate, task.dueTime, (task.tags || []).join(', '),
+        task.requester, starts[task.id]?.date || '', task.dueDate, task.dueTime, (task.tags || []).join(', '),
         (task.checklist || []).map(item => `[${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),
         toStamp(task.createdAt), toStamp(task.completedAt), task.completed ? task.completedReason || '対応済み' : '', ...extra(task)])
     ]);
@@ -174,9 +174,15 @@
     }
     return dayFirst === monthFirst ? '' : dayFirst ? 'day' : 'month';
   }
-  function parseMoment(value, order = '') {
+  // now を渡すと、「1/20」「1月20日」のような年のない日付も読む。60日より前になる日付は、来年とみなす。
+  function parseMoment(value, order = '', now = 0) {
     const text = fold(value);
     if (!text) return null;
+    const short = now && text.match(/^(\d{1,2})\s*[/.\-月]\s*(\d{1,2})(?![\d/.\-])\s*日?(.*)$/);
+    if (short) {
+      const at = add => parseMoment(`${new Date(now).getFullYear() + add}/${short[1]}/${short[2]}${short[3]}`), moment = at(0);
+      return moment && new Date(`${moment.date}T23:59`).getTime() >= now - 60 * 86400000 ? moment : at(1) || moment;
+    }
     if (/^\d{4}-\d{2}-\d{2}t.*(z|[+-]\d{2}:?\d{2})$/.test(text)) {
       const d = new Date(text.toUpperCase());
       return Number.isFinite(d.getTime()) ? { date: toDate(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` } : null;
@@ -309,7 +315,7 @@
       const status = resolve('status'), completed = status === '完了';
       if (completed && !includeCompleted) { skip('完了済みのため対象外です'); continue; }
       const readDate = field => {
-        const raw = cell(field), moment = parseMoment(raw, order);
+        const raw = cell(field), moment = parseMoment(raw, order, ['dueDate', 'startDate'].includes(field) ? now : 0);
         if (raw && !moment) { unreadableDates += 1; notes.push(`元の${FIELDS.find(item => item.key === field).label}：${raw}`); }
         return moment;
       };

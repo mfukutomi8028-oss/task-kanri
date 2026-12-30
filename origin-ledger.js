@@ -87,6 +87,8 @@ ${lending === item.id ? lend : edit ? `<div class="project-actions" style="margi
     }
     async function action(element) {
       const { action: name, id, value, kind } = element.dataset, item = find(id);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'ledger-open' && (form || lending)) return openView('ledger');
       if (name === 'ledger-open') { opened = lending = ''; form = null; work.error = ''; limit = STEP; const first = near()[0]; if (first) tab = first.kind; return openView('ledger'); }
       if (name === 'ledger-tab') { tab = value; opened = lending = ''; form = null; limit = STEP; return refresh(); }
       if (name === 'ledger-more') { limit += STEP; return refresh(); }

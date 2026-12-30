@@ -26,9 +26,10 @@ test('利用を停止した人の名前は、操作の記録から分かる', ()
 });
 test('利用を停止した人だけを、新しい順に返す。戻った人と、個人の記録を消した人は出ない', () => {
   const stop = (at, target) => ({ at, uid: 'uidA', name: '鈴木', action: 'member.stop', target });
-  const audit = { a: { at: 1, uid: 'uidB', name: '佐藤' }, b: stop(10, '佐藤'), c: stop(20, '高橋'), d: stop(5, '伊藤'), e: { ...stop(6, '伊藤'), action: 'member.forget' }, f: stop(3, '田中'), h: { ...stop(15, '渡辺'), detail: stopDetail('uidF') }, g: { at: 2, uid: 'uidE', name: '社外' } };
-  assert.deepEqual(stopped(audit, {}, { uidA: { name: '鈴木' }, uidD: { name: '田中' } }), [{ uid: '', name: '高橋', at: 20 }, { uid: 'uidF', name: '渡辺', at: 15 }, { uid: 'uidB', name: '佐藤', at: 10 }]);
+  const audit = { a: { at: 1, uid: 'uidB', name: '佐藤' }, b: stop(10, '佐藤'), c: stop(20, '高橋'), d: stop(5, '伊藤'), e: { ...stop(6, '伊藤'), action: 'member.forget' }, f: stop(3, '田中'), h: { ...stop(15, '渡辺'), detail: stopDetail('uidF', ['営業部', '総務部']) }, g: { at: 2, uid: 'uidE', name: '社外' } };
+  assert.deepEqual(stopped(audit, {}, { uidA: { name: '鈴木' }, uidD: { name: '田中' } }), [{ uid: '', name: '高橋', places: '', at: 20 }, { uid: 'uidF', name: '渡辺', places: '営業部、総務部', at: 15 }, { uid: 'uidB', name: '佐藤', places: '', at: 10 }]);
   assert.deepEqual(stopped(null, null, null), []);
+  assert.equal(stopDetail('u'.repeat(28), Array(30).fill('とても長い部署の名前')).length, 120);
 });
 test('完了してから決めた年数を過ぎたタスクだけを、古い順に出す', () => {
   const now = Date.parse('2027-01-10T00:00:00'), at = text => Date.parse(`${text}T00:00:00`);

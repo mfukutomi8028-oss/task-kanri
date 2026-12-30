@@ -280,7 +280,7 @@ ${worked.total ? `<h2>作業時間（合計 ${workLogs.text(worked.total)}）</h
       return true;
     }
     const EXPORTS = Object.freeze({
-      tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: tasks => csv.exportTasks(tasks, getSnapshot().projects) },
+      tasks: { label: 'タスク', items: () => getSnapshot().tasks, write: tasks => csv.exportTasks(tasks, getSnapshot().projects, root.WorkBoardOriginStartBridge?.readSnapshot()) },
       schedules: { label: '予定', items: () => getSnapshot().schedules, write: csv.exportSchedules },
       memos: { label: '業務メモ', items: getMemos, write: csv.exportMemos },
       knowledge: { label: 'ナレッジ', items: () => getSnapshot().knowledge, write: csv.exportKnowledge }
@@ -541,7 +541,7 @@ ${plan.skipped.length ? panel('import-skipped', `飛ばす行（${plan.skipped.l
       else if (id === 'report-csv') {
         const data = currentReport();
         const tasks = [...new Set([...data.created, ...data.completed])];
-        if (tasks.length) download(`業務レポート_${data.period.label}`.replace(/[\\/:*?"<>|]/g, '-'), csv.exportTasks(tasks, getSnapshot().projects)); else notify('この期間に該当するタスクはありません。');
+        if (tasks.length) download(`業務レポート_${data.period.label}`.replace(/[\\/:*?"<>|]/g, '-'), csv.exportTasks(tasks, getSnapshot().projects, root.WorkBoardOriginStartBridge?.readSnapshot())); else notify('この期間に該当するタスクはありません。');
         return;
       }
       else if (id === 'export') { const item = EXPORTS[value]; download(item.label, item.write(item.items())); return; }

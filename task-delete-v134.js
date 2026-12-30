@@ -27,14 +27,20 @@ export function stableJson(value) {
   return JSON.stringify(value);
 }
 
+// 保存先（Realtime Database）は、空の並びや空の入れ物を残さない。手元の「tags: []」と保存先の「tags が無い」を同じとみなさないと、
+// 自分が直したばかりの記録を消すときに、ほかの人の変更と取り違える。
+function withoutEmpty(value) {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.length ? value.map(item => withoutEmpty(item) ?? null) : undefined;
+  const entries = Object.entries(value).map(([key, item]) => [key, withoutEmpty(item)]).filter(([, item]) => item !== undefined);
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
 export function semanticProjection(record) {
   const internal = new Set(['revision', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'operationId', 'history', 'lastChange', 'id']);
   const source = record && typeof record === 'object' ? record : {};
-  const projection = {};
-  for (const key of Object.keys(source).sort()) {
-    if (!internal.has(key)) projection[key] = source[key];
-  }
-  return stableJson(projection);
+  return stableJson(withoutEmpty(Object.fromEntries(Object.entries(source).filter(([key]) => !internal.has(key)))) || {});
 }
 
 function taskDescriptor(id, value) {
