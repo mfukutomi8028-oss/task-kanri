@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 import { reopenAs } from './helpers/local-mode.mjs';
 
 // Isolated local room: real Origin UI and shared workflow, no remote Firebase writes.
@@ -73,7 +74,7 @@ test('Origin task filtering survives layout, sort and navigation changes without
     }
     return bridge.readSnapshot().tasks.map(t=>({id:t.id,revision:t.revision,completed:t.completed}));
   });
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await query.fill('巡回点検');
   await root.locator('[data-action="task-advanced-toggle"]').click();
   await root.locator('#originTaskSort').selectOption('updated');

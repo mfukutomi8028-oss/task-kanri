@@ -1,5 +1,6 @@
 import { openRoute } from './helpers/origin-nav.mjs';
 import {test, expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 // Origin's real Shadow DOM with a synthetic, offline room. Never contact Firebase.
 async function launch(page,width){
@@ -43,6 +44,8 @@ for(const width of [320,390]){
     const root=await launch(page,width);
     for(const [route,place,pattern] of [['tasks','.origin-task-summary',/表示\s*\d+件/],['todos','.origin-todo-summary',/未完了\s*\d+件/],['notes','.origin-memo-result',/表示\s*\d+件/]]){
       await openRoute(root,width,route);
+      // スマホのタスクの件数は、絞っているときに出る。
+      if(route==='tasks')await root.locator('[data-action="task-filter"][data-value="all"]').click();
       const badge=root.locator(place).first();
       await expect(badge,route+' count').toBeVisible();
       expect(await badge.innerText()).toMatch(pattern);
@@ -50,11 +53,11 @@ for(const width of [320,390]){
     }
   });
 
-  test('Origin '+width+'px retains immediate task search and expandable advanced controls',async({page})=>{
+  test('Origin '+width+'px keeps task search one tap away and expandable advanced controls',async({page})=>{
     test.setTimeout(90000);
     const root=await launch(page,width);
     await root.locator('#mobileNav [data-route="tasks"]').click();
-    await expect(root.locator('#originTaskQuery')).toBeVisible();
+    await openTaskSearch(root);
     const filters=root.locator('[data-action="task-advanced-toggle"]');
     await filters.click();
     await expect(filters).toHaveAttribute('aria-expanded','true');
@@ -69,7 +72,7 @@ for(const width of [1280,1366]){
     test.setTimeout(90000);
     const root=await launch(page,width);
     await root.locator('#desktopNav [data-route="tasks"]').click();
-    const search=root.locator('#originTaskQuery');
+    const search=root.locator('#originTaskQuery');await openTaskSearch(root);
     const view=root.locator('.origin-layout-controls [data-action="task-layout"]').first();
     await expect(search).toBeVisible();
     await expect(view).toBeVisible();

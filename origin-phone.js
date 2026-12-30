@@ -17,20 +17,24 @@
   const css = `
 .phone-title,.phone-menu,.phone-check,.phone-more,.phone-search-close{display:none}
 @media(max-width:770px){
-#app{--phone-nav:calc(62px + env(safe-area-inset-bottom,0px));--phone-ease:cubic-bezier(.2,.8,.2,1);--phone-spring:cubic-bezier(.3,1.45,.5,1)}
+:host{--phone-bar:62px;--phone-side:12px;--phone-foot:max(12px,calc(env(safe-area-inset-bottom,0px) - 12px));--phone-nav:calc(var(--phone-bar) + var(--phone-foot));--phone-ease:cubic-bezier(.2,.8,.2,1);--phone-spring:cubic-bezier(.3,1.45,.5,1)}
 #app button,#app label,#app [data-action]{touch-action:manipulation}
 #app :is(button,.phone-chip):active{transition:transform .08s;transform:scale(.97)}
 
 /* 上の帯 */
-#app .header{padding-top:env(safe-area-inset-top,0px);background:var(--bg);backdrop-filter:none;border-bottom:1px solid transparent;transition:border-color .2s,background .2s}
-#app[data-scrolled] .header{background:var(--paper);border-color:var(--line)}
+/* ぼかしは帯の後ろに敷く。帯そのものをぼかすと、中の「追加」ボタンが画面ではなく帯を基準に置かれてしまう。 */
+#app .header{padding-top:env(safe-area-inset-top,0px);background:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom:0}
+#app .header::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bg);transition:background .2s,box-shadow .2s}
+#app[data-scrolled] .header::before{background:var(--glass-bar);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:0 1px 0 color-mix(in srgb,var(--line) 70%,transparent)}
 #app .header-inner{min-height:56px;padding:0 6px 0 16px;gap:8px}
 #app :is(.brand,#originSettingsToggle,.kbd){display:none}
 .phone-title{display:block;flex:1 1 auto;min-width:0;line-height:1.25}
 .phone-title strong{display:block;overflow:hidden;font-size:22px;font-weight:800;letter-spacing:-.02em;text-overflow:ellipsis;white-space:nowrap;transform-origin:0 50%;transition:transform .2s var(--phone-ease)}
 .phone-title small{display:block;overflow:hidden;color:var(--muted);font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
 #app[data-scrolled] .phone-title strong{transform:scale(.86)}
-#app .header-tools{flex:0 0 auto;gap:0}
+#app .header-tools{flex:0 0 auto;gap:0;padding:0 2px;border-radius:24px;background:var(--paper);box-shadow:0 1px 3px rgba(24,33,58,.08)}
+#app[data-scrolled] .header-tools{background:color-mix(in srgb,var(--paper) 62%,transparent)}
+#app .header-tools .icon-button{border-radius:22px}
 #app .header-inner:focus-within:has(.searchbox:focus-within) .phone-title{visibility:hidden}
 #app .searchbox:focus-within{position:fixed;left:10px;right:10px;top:calc(6px + env(safe-area-inset-top,0px));width:auto}
 #app .searchbox:focus-within .phone-search-close{display:grid;flex:none;place-items:center;width:44px;height:44px;margin-right:-12px;border:0;background:none;color:var(--ink-soft)}
@@ -38,7 +42,8 @@
 #app .search-results{position:fixed;left:10px;right:10px;top:calc(58px + env(safe-area-inset-top,0px));width:auto;max-width:none;max-height:calc(var(--phone-visible,100dvh) - 76px);overflow:auto;border-radius:16px}
 
 /* 本文 */
-#app .workspace{padding:4px 12px calc(var(--phone-nav) + 92px)}
+#app .workspace{padding:4px 12px calc(var(--phone-nav) + 36px)}
+#app .workspace:has(.bulkbar){padding-bottom:calc(var(--phone-nav) + 240px)}
 #app .page-heading{min-height:0;margin:0 0 10px;gap:8px}
 #app .page-heading>div:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #app .page-heading:not(:has(.heading-meta :is(button,select,a):not(.origin-page-primary)),:has(.origin-memo-header-switch)){margin:0;height:0;overflow:hidden}
@@ -53,27 +58,35 @@
 #app.phone-entering-next .workspace{animation:phone-next .2s var(--phone-ease)}
 #app.phone-entering-back .workspace{animation:phone-back .2s var(--phone-ease)}
 
-/* 下の帯と、右下の追加ボタン */
-#app .mobile-nav{position:fixed;inset:auto 0 0;z-index:40;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;min-height:0;height:var(--phone-nav);margin:0;padding:6px 6px env(safe-area-inset-bottom,0px);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--paper);box-shadow:none;transition:transform .2s var(--phone-ease)}
-#app .mobile-nav::before{content:"";position:absolute;top:7px;left:6px;width:calc((100% - 12px)/5);height:30px;border-radius:15px;background:radial-gradient(var(--accent-bg),var(--accent-bg)) center/58px 30px no-repeat;clip-path:inset(0 calc(50% - 29px) round 15px);transform:translateX(calc(var(--tab,0)*100%));transition:transform .32s var(--phone-spring)}
-#app .mobile-nav button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;width:auto;min-width:0;height:54px;min-height:0;margin:0;padding:5px 0 0;border:0;border-radius:12px;background:none;color:var(--muted);font-size:12px;font-weight:650;line-height:1.2}
-#app .mobile-nav button.active{color:var(--accent-dark);font-weight:800}
-#app .mobile-nav button svg{width:22px;height:22px;transition:transform .3s var(--phone-spring)}
-#app .mobile-nav button.active svg{transform:scale(1.08)}
-#app #createBtn{position:fixed;right:16px;bottom:calc(var(--phone-nav) + 16px);z-index:1;width:58px;height:58px;min-height:0;padding:0;border:0;border-radius:19px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 38%,transparent),0 2px 6px rgba(20,28,50,.18);gap:0;font-size:0;transition:transform .25s var(--phone-spring),opacity .15s}
+/* 下の帯：浮いたガラスに5つの行き先、右に「追加」。押した所や、なぞった所へ印が滑る */
+#app .mobile-nav{position:fixed;inset:auto calc(var(--phone-side) + var(--phone-bar) + 4px) var(--phone-foot) var(--phone-side);z-index:40;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;min-height:0;height:var(--phone-bar);margin:0;padding:4px;border:0;border-radius:31px;background:var(--glass-fill);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:var(--glass-rim);touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:transform .28s var(--phone-ease),height .28s var(--phone-ease)}
+#app .mobile-nav::before{content:"";position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/5);border-radius:27px;background:color-mix(in srgb,var(--accent) 13%,transparent);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 40%,transparent);transform:translateX(calc(var(--tab,0)*100%));transition:transform .35s var(--phone-spring)}
+#app .mobile-nav[data-tracing]::before{transform:translateX(calc(var(--tab,0)*100%)) scale(1.1,1.14);transition-duration:.09s}
+#app .mobile-nav button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:auto;min-width:0;height:100%;min-height:0;margin:0;padding:0;border:0;border-radius:27px;background:none;color:color-mix(in srgb,var(--ink) 60%,var(--ink-soft));font-size:12px;font-weight:650;line-height:1.2;white-space:nowrap}
+#app .mobile-nav button.active{background:none;color:color-mix(in srgb,var(--accent-dark) 60%,var(--ink));font-weight:800}
+#app .mobile-nav button svg{flex:none;width:23px;height:23px;transition:transform .3s var(--phone-spring)}
+#app .mobile-nav button.active svg,#app .mobile-nav button.is-under svg{transform:scale(1.1)}
+#app .mobile-nav button span{max-height:16px;overflow:hidden;transition:max-height .24s var(--phone-ease),opacity .16s,margin .24s var(--phone-ease)}
+#app #createBtn{position:fixed;right:var(--phone-side);bottom:calc(var(--phone-foot) + 2px);z-index:1;width:58px;height:58px;min-height:0;padding:0;border:0;border-radius:50%;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 34%,transparent),inset 0 1px 0 rgba(255,255,255,.32);gap:0;font-size:0;transition:transform .25s var(--phone-spring),width .28s var(--phone-ease),height .28s var(--phone-ease),opacity .15s}
+/* 下へ読み進めている間は低くして、一覧を広く見せる。5つとも押せる。 */
+#app[data-compact] .mobile-nav:not(:has(:focus-visible)){height:48px}
+#app[data-compact] .mobile-nav:not(:has(:focus-visible)) button span{max-height:0;margin-top:-3px;opacity:0}
+#app[data-compact] #createBtn{width:48px;height:48px;bottom:var(--phone-foot)}
+#app::after{content:"";position:fixed;inset:auto 0 0;z-index:28;height:calc(var(--phone-nav) + 6px);background:linear-gradient(transparent,var(--bg) 88%);pointer-events:none}
+@media(max-width:359px){:host{--phone-side:8px}#app #createBtn{width:52px;height:52px;bottom:calc(var(--phone-foot) + 5px)}#app .mobile-nav{right:66px;padding-inline:2px}#app .mobile-nav::before{left:2px;width:calc((100% - 4px)/5)}}
 #app #createBtn svg{width:26px;height:26px;transition:transform .25s var(--phone-spring)}
 #app #createBtn[aria-expanded=true] svg{transform:rotate(135deg)}
 #app:has(.bulkbar) #createBtn,#app.phone-typing #createBtn{opacity:0;pointer-events:none;transform:scale(.6)}
 #app.phone-typing .workspace{padding-bottom:calc(var(--phone-gap,0px) + 92px)}
-#app.phone-typing .mobile-nav{transform:translateY(110%)}
-#app #createMenu:not([hidden]){inset:auto 16px calc(var(--phone-nav) + 86px) auto;display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0;padding:0;border:0;background:none;box-shadow:none}
-#app #createMenu::before{content:"";position:fixed;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 86%,transparent);animation:phone-fade .16s}
+#app.phone-typing .mobile-nav{transform:translateY(calc(100% + 60px))}
+#app #createMenu:not([hidden]){inset:auto var(--phone-side) calc(var(--phone-nav) + 14px) auto;display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0;padding:0;border:0;background:none;box-shadow:none}
+#app #createMenu::before{content:"";position:fixed;inset:0;z-index:-1;background:var(--glass-veil);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);animation:phone-fade .16s}
 #app #createMenu .pop-row{width:auto;min-height:50px;padding:10px 20px 10px 16px;border-radius:25px;background:var(--paper);box-shadow:0 4px 16px rgba(20,28,50,.14);font-size:16px;animation:phone-rise .26s var(--phone-spring) both}
 #app #createMenu .pop-row:nth-last-child(2){animation-delay:.03s}#app #createMenu .pop-row:nth-last-child(3){animation-delay:.06s}#app #createMenu .pop-row:nth-last-child(4){animation-delay:.09s}#app #createMenu .pop-row:nth-last-child(5){animation-delay:.12s}
 #app:has(#createMenu:not([hidden])) .header{z-index:56}
 
 /* 下から出る面。つまみを引き下げて閉じられる */
-#app .side-nav{inset:auto 0 0;z-index:90;width:auto;height:auto;max-height:86dvh;padding:26px 14px calc(16px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:22px 22px 0 0;box-shadow:0 -10px 40px rgba(17,24,38,.2);transform:translateY(103%);transition:transform .3s var(--phone-ease),visibility .3s}
+#app .side-nav{inset:auto 8px 8px;z-index:90;width:auto;height:auto;max-height:86dvh;padding:26px 14px max(14px,calc(env(safe-area-inset-bottom,0px) - 8px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:28px;box-shadow:0 -10px 40px rgba(17,24,38,.2);transform:translateY(calc(100% + 24px));transition:transform .3s var(--phone-ease),visibility .3s}
 #app .side-nav.is-open{transform:none}
 #app .side-nav.is-open~.side-backdrop{animation:phone-fade .2s}
 #app .side-nav .side-list{max-height:none;overflow:visible}
@@ -228,8 +241,11 @@ dialog::backdrop{background:rgba(17,24,38,.42)}
 .phone-hint p{flex:1 1 180px;margin:0;font-size:14px;line-height:1.6}
 .phone-hint button{flex:none;margin-left:auto;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:var(--accent-dark);font:inherit;font-size:14px;font-weight:700}
 
-/* 項目の操作の一覧 */
+/* 項目の操作の一覧。画面の端から少し離した、丸い面 */
 #phoneSheet{color:var(--ink);background:var(--paper)}
+dialog#phoneSheet.status-ask:not(#_){width:calc(100% - 16px);max-width:none;margin:auto 8px 8px;padding-bottom:max(18px,calc(env(safe-area-inset-bottom,0px) - 6px));border-radius:28px;transform:translateY(calc(100% + 24px))}
+dialog#phoneSheet.status-ask[open]:not(#_){transform:none}
+@starting-style{dialog#phoneSheet.status-ask[open]:not(#_){transform:translateY(calc(100% + 24px))}}
 #phoneSheet h2{display:-webkit-box;margin:0;overflow:hidden;font-size:18px;line-height:1.5;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;margin:0}
 #phoneSheet h3{margin:16px 0 8px;color:var(--muted);font-size:14px;font-weight:700}
@@ -330,10 +346,10 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .day-chip{flex:1 1 0;min-width:0;min-height:62px;padding:6px 0;border:0;border-radius:16px;background:none;box-shadow:none}
 #app .day-chip.active{background:var(--accent)}
 #app .day-chip .number{font-size:18px}
-#app .status-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 10px;padding:0;border:0}
-#app .status-summary>.origin-summary-filter{display:grid;grid-template-columns:auto 1fr;justify-items:start;gap:0 6px;min-height:58px;margin:0;padding:8px clamp(6px,2.5vw,10px);border-radius:14px;background:var(--bg);color:var(--ink-soft);font-size:13px;white-space:nowrap}
-#app .origin-summary-filter .bullet{align-self:center}
-#app .origin-summary-filter strong{grid-column:1/-1;font-size:20px;line-height:1.2}
+#app .status-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0 0 12px;padding:3px;border:0;border-radius:16px;background:var(--bg)}
+#app .status-summary>.origin-summary-filter{display:flex;align-items:center;justify-content:center;gap:5px;min-height:44px;margin:0;padding:0 2px;border:0;border-radius:13px;background:none;color:var(--ink-soft);font-size:13px;white-space:nowrap}
+#app .status-summary>.origin-summary-filter[aria-pressed=true]{background:var(--accent-bg);color:var(--accent-dark)}
+#app .origin-summary-filter strong{font-size:16px;line-height:1.2}
 #app .surface-section>.phone-row,#app .day-picks ol{margin-inline:-14px}
 #app .surface-section>.phone-row .phone-face{padding-inline:4px}
 #app .origin-today-groups{margin:0 0 4px}
@@ -343,21 +359,29 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 .phone-end{display:flex;justify-content:center;margin:14px 0 0}
 
 /* タスク */
-#app .origin-task-command{position:relative;display:grid;gap:10px;margin:0 0 10px;padding:0;border:0;background:none}
-#app .origin-task-command .origin-task-tools{padding:0}
-#app .origin-task-tools #originTaskQuery{flex:0 0 calc(100% - 96px)}
-#app .origin-task-tools .origin-density-button{flex:1 1 100%}
+#app .origin-task-command{display:flex;flex-direction:column;gap:8px;margin:0 0 8px;padding:0;border:0;background:none}
+#app .origin-task-command .origin-layout-controls{order:-1;display:flex;align-items:center;gap:6px;width:100%;margin:0}
+#app .origin-layout-controls .tab-pills{flex:1 1 0;min-width:0;display:flex}
+#app .origin-layout-controls .tab-pills button{flex:1 1 0;min-width:0;padding-inline:4px;white-space:nowrap}
+#app .origin-layout-controls .origin-label-rest{display:none}
+#app .origin-layout-controls .origin-task-view-state{display:none}
+#app :is(.origin-task-search-toggle,.origin-mobile-advanced-switch button){position:relative;display:flex;flex:none;align-items:center;justify-content:center;gap:0;width:48px;height:50px;min-height:0;margin:0;padding:0;border:0;border-radius:14px;background:var(--paper);box-shadow:0 1px 2px rgba(24,33,58,.05);color:var(--ink-soft);font-size:0}
+#app .origin-task-command .origin-mobile-advanced-switch{position:static;flex:none;width:auto;margin:0}
+#app :is(.origin-task-search-toggle,.origin-mobile-advanced-switch button) svg{width:21px;height:21px}
+#app :is(.origin-task-search-toggle,.origin-mobile-advanced-switch button):is([aria-expanded=true],:has(.origin-advanced-count)){background:var(--accent-bg);color:var(--accent-dark)}
+#app .origin-task-command .origin-advanced-count{position:absolute;top:5px;right:5px;display:grid;place-items:center;min-width:17px;height:17px;margin:0;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:12px;line-height:1}
+#app .origin-task-command .origin-advanced-count-label{display:none}
+#app .origin-task-command .origin-task-tools{display:flex;flex:none;flex-wrap:wrap;gap:8px;width:100%;padding:0}
+#app .origin-task-tools:not([data-search-open=true],[data-mobile-advanced=true]){display:none}
+#app .origin-task-tools:not([data-search-open=true]) #originTaskQuery{display:none}
+#app .origin-task-tools :is(#originTaskQuery,.origin-density-button){flex:1 1 100%}
 #app :is(#originTaskQuery,#originMemoQuery){max-width:none;min-height:48px;padding:0 16px;border:0;border-radius:15px;background:var(--paper);box-shadow:0 1px 2px rgba(24,33,58,.05)}
 #app .origin-jump-result{display:none}
-#app .origin-task-command .origin-mobile-advanced-switch{position:absolute;top:0;right:0;width:88px;margin:0}
-#app .origin-mobile-advanced-switch button{width:100%;min-height:48px;border:0;border-radius:15px;background:var(--paper);font-size:15px;box-shadow:0 1px 2px rgba(24,33,58,.05)}
-#app .origin-mobile-advanced-switch button:is([aria-expanded=true],:has(.origin-advanced-count)){background:var(--accent-bg);color:var(--accent-dark)}
-#app .origin-task-command .origin-layout-controls{display:block}
-#app .origin-task-command .origin-layout-controls .tab-pills{display:flex;padding:3px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
 #app .origin-task-toolbar{margin:0 -12px 4px;padding:0 12px;overflow-x:auto;scrollbar-width:none}
 #app .origin-task-toolbar .tab-pills{display:inline-flex;overflow:visible;max-width:none}
 #app .origin-task-filterbar:not(:has([data-mobile-advanced=true],.condition-chip)) .condition-bar{display:none}
 #app .origin-task-summary{min-height:32px;padding:0 6px!important;font-size:14px}
+#app .origin-task-summary:not([data-narrowed=true]){display:none}
 #app:not(:has(.bulkbar)) :is(.origin-task-select-shown,.origin-task-select-hint){display:none}
 
 /* ToDo */
@@ -431,18 +455,18 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .sticky-origin-toolbar input{min-height:48px;padding:0 16px;border:0;border-radius:15px}
 #app .sticky-origin-pages{flex:1 1 auto;justify-content:flex-start;margin:0}
 
-/* お知らせは、右下の追加ボタンを避けて下の帯の上に出す */
-#app .toast,.done-notice{left:12px;right:86px;bottom:calc(78px + env(safe-area-inset-bottom,0px));width:auto;max-width:none;margin:0;transform:none;border-radius:16px;font-size:15px;animation:phone-toast .3s cubic-bezier(.3,1.45,.5,1)}
+/* お知らせは、下の帯のすぐ上に出す */
+#app .toast,.done-notice{left:var(--phone-side);right:var(--phone-side);bottom:calc(var(--phone-nav) + 10px);width:auto;max-width:none;margin:0;transform:none;border-radius:16px;font-size:15px;animation:phone-toast .3s cubic-bezier(.3,1.45,.5,1)}
 .done-notice{flex-wrap:nowrap;gap:6px;padding:7px 6px 7px 16px}
 .done-notice p{flex:1 1 auto}.done-notice label{display:none}
 /* 記録を開いている間は、下の保存ボタンを隠さないよう上へ出す */
 #app:has(#overlay:not([hidden])) .toast,#app:has(#overlay:not([hidden]))~.done-notice{top:calc(8px + env(safe-area-inset-top,0px));bottom:auto}
 #app .origin-task-tip{display:none}
 .done-notice button{white-space:nowrap;border-color:transparent;padding:6px 10px;color:#c9d0ff}.done-notice .done-close{width:40px;color:#fff}
-#app .bulkbar{position:fixed;inset:auto 0 var(--phone-nav);z-index:39;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:12px;border:0;border-radius:18px 18px 0 0;background:var(--paper);color:var(--ink);box-shadow:0 -8px 28px rgba(17,24,38,.16);animation:phone-up .26s var(--phone-ease)}
+#app .bulkbar{position:fixed;inset:auto var(--phone-side) calc(var(--phone-nav) + 8px);z-index:39;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:12px;border:0;border-radius:24px;background:var(--paper);color:var(--ink);box-shadow:0 10px 34px rgba(17,24,38,.22);animation:phone-up .26s var(--phone-ease)}
 }
 @keyframes phone-fade{from{opacity:0}}
-@keyframes phone-up{from{transform:translateY(100%)}}
+@keyframes phone-up{from{transform:translateY(calc(100% + 24px))}}
 @keyframes phone-rise{from{opacity:0;transform:translateY(18px) scale(.92)}}
 @keyframes phone-toast{from{opacity:0;transform:translateY(24px)}}
 @keyframes phone-next{from{opacity:.2;transform:translateX(22px)}}
@@ -485,11 +509,23 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     leave.type = 'button'; leave.className = 'phone-search-close'; leave.setAttribute('aria-label', '検索を閉じる'); leave.innerHTML = icon('close', 18);
     leave.addEventListener('click', event => { event.stopPropagation(); closeSearch(); leave.blur(); });
     $('#originSearchInput').after(leave);
-    const onScroll = () => { if (isPhone()) app.toggleAttribute('data-scrolled', root.scrollY > 14); };
+    // 下へ読み進めたら下の帯を低くし、戻り始めたら元の高さにする。端で弾んだ分は数えない。
+    let turned = root.scrollY, lastTop = root.scrollY;
+    const showBar = () => { app.removeAttribute('data-compact'); turned = lastTop = root.scrollY; };
+    const onScroll = () => {
+      if (!isPhone()) return;
+      const end = document.documentElement.scrollHeight - root.innerHeight, top = Math.max(0, Math.min(root.scrollY, end));
+      app.toggleAttribute('data-scrolled', top > 14);
+      if (Math.sign(top - lastTop) !== Math.sign(lastTop - turned)) turned = lastTop;
+      lastTop = top;
+      if (top <= 14 || turned - top > 24) app.removeAttribute('data-compact');
+      else if (top - turned > 24 && top > 80) app.setAttribute('data-compact', '');
+    };
     root.addEventListener('scroll', onScroll, { passive: true });
 
     // ---- 描き直しのあと ------------------------------------------------------
     const pills = new Map();
+    let shownView = '';
     function afterRender() {
       const heading = $('#workspace h1');
       if (heading) title.innerHTML = `<strong>${esc(heading.dataset.phoneTitle || heading.textContent)}</strong>${heading.dataset.phoneSub ? `<small>${esc(heading.dataset.phoneSub)}</small>` : ''}`;
@@ -497,9 +533,10 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
       for (const button of menu.children) button.toggleAttribute('aria-current', false);
       const current = memo ? menu.querySelector(`[data-memo-nav-mode="${memo}"]`) : view === 'tools' ? menu.querySelector('[data-route=tools]') : null;
       current?.setAttribute('aria-current', 'page');
+      if (shownView !== view) { shownView = view; showBar(); }
       if (!isPhone()) return;
       // 時計や電波の並ぶ帯を、画面の上の色とつなげる。
-      document.querySelector('meta[name=theme-color]')?.setAttribute('content', root.getComputedStyle($('.header')).backgroundColor);
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', root.getComputedStyle(app).backgroundColor);
       onScroll(); syncLaneTabs(); showHint();
       for (const box of mount.querySelectorAll('#workspace .tab-pills')) {
         const active = box.querySelector('.active,[aria-pressed=true]'), key = box.getAttribute('aria-label') || '';
@@ -531,6 +568,42 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
       app.classList.remove('phone-entering-next', 'phone-entering-back'); void app.offsetWidth; app.classList.add(name);
     }
     app.addEventListener('animationend', event => { if (event.target.id === 'workspace') app.classList.remove('phone-entering-next', 'phone-entering-back'); });
+
+    // ---- 下の帯をなぞる ------------------------------------------------------
+    // 帯の上で指を横へ動かすと印がついてきて、離した所を開く。帯の外で離したときは何もしない。
+    const bar = $('#mobileNav');
+    let trace = null;
+    const settle = () => {
+      if (!trace) return;
+      bar.style.setProperty('--tab', trace.home); bar.removeAttribute('data-tracing');
+      bar.querySelector('.is-under')?.classList.remove('is-under'); trace = null;
+    };
+    bar.addEventListener('pointerdown', event => {
+      if (!isPhone() || event.pointerType === 'mouse' && event.button) return;
+      if (trace) return settle();
+      trace = { id: event.pointerId, x: event.clientX, home: bar.style.getPropertyValue('--tab'), under: -1, moved: false };
+    });
+    bar.addEventListener('pointermove', event => {
+      if (trace?.id !== event.pointerId) return;
+      if (!trace.moved) {
+        if (Math.abs(event.clientX - trace.x) < SLOP) return;
+        trace.moved = true; bar.setPointerCapture(event.pointerId); bar.setAttribute('data-tracing', ''); showBar();
+      }
+      const box = bar.getBoundingClientRect(), count = bar.children.length, place = (event.clientX - box.left - 4) / (box.width - 8) * count;
+      bar.style.setProperty('--tab', Math.max(0, Math.min(count - 1, place - .5)));
+      const inside = event.clientY > box.top - 28 && event.clientX > box.left - 12 && event.clientX < box.right + 12;
+      const under = inside ? Math.max(0, Math.min(count - 1, Math.floor(place))) : -1;
+      if (under === trace.under) return;
+      trace.under = under; if (under >= 0) buzz(6);
+      [...bar.children].forEach((button, index) => button.classList.toggle('is-under', index === under));
+    });
+    bar.addEventListener('pointerup', event => {
+      if (trace?.id !== event.pointerId) return;
+      const { moved, under } = trace, target = moved && bar.children[under];
+      settle(); if (!moved) return;
+      quiet(); if (target) { bar.style.setProperty('--tab', under); target.click(); }
+    });
+    bar.addEventListener('pointercancel', settle);
 
     // ---- 完了の動き ----------------------------------------------------------
     // 動きの間は一覧を描き直さず、保存と動きの両方が終わってから最新の内容にする。
@@ -844,13 +917,13 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     mount.addEventListener('pointercancel', event => void release(event));
     // カードを持ち上げている間と、面を引き下げている間だけ、画面の縦の動きを止める。受け口は、最初の動きから確実に届く画面全体に置く。
     root.addEventListener('touchmove', event => { if (event.cancelable && (['drag', 'swipe'].includes(gesture?.mode) || gesture?.pulling)) event.preventDefault(); }, { passive: false });
-    PHONE.addEventListener('change', () => { drop(); closeSideNav(); makeWay(); app.classList.remove('phone-typing'); render(); });
+    PHONE.addEventListener('change', () => { drop(); settle(); showBar(); closeSideNav(); makeWay(); app.classList.remove('phone-typing'); render(); });
 
     return Object.freeze({ keyboardOpen: () => keyboard, arrangeForm, afterRender, entered, finish, isHeld, settled, showLane });
   }
 
   // 「使い方」に、キー操作の代わりに出す指の操作。
-  const GESTURES = Object.freeze([['右へなぞる', '完了にする'], ['左へなぞる', 'タスクは期限を変える。ToDoは「あとで」に送る'], ['長く押す', '操作の一覧を出す。ボードでは、カードを持ち上げて別の列へ動かす'],
+  const GESTURES = Object.freeze([['下の帯をなぞる', '離した所の画面を開く'], ['右へなぞる', '完了にする'], ['左へなぞる', 'タスクは期限を変える。ToDoは「あとで」に送る'], ['長く押す', '操作の一覧を出す。ボードでは、カードを持ち上げて別の列へ動かす'],
     ['「…」を押す', '操作の一覧を出す（なぞる操作と同じことができる）'], ['予定を左右になぞる', '前後の日・週・月へ移る'], ['面の上の方を下へ引く', '開いた面を閉じる']]);
   root.WorkBoardOriginPhone = Object.freeze({ css, GESTURES, create, isPhone, check, more });
 })(globalThis);

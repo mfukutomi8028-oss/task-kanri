@@ -1,4 +1,4 @@
-import { setStatus } from './helpers/origin-phone.mjs';
+import { setStatus, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Offline synthetic room: exercise the real Origin + canonical bridge without remote Firebase.
@@ -63,7 +63,7 @@ for(const width of [320,390,1366]){
   await expect(root.locator('.origin-next-task-queue')).toHaveCount(0);
   await expect(root.locator('[data-action="task-next-start"]')).toHaveCount(0);
   await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(2);
-  await expect(root.locator('#originTaskQuery')).toBeVisible();
+  await openTaskSearch(root);
   const geometry=await root.locator('#workspace').evaluate(workspace=>{
    const heading=workspace.querySelector('.page-heading').getBoundingClientRect();
    const command=workspace.querySelector('.origin-task-command').getBoundingClientRect();
@@ -72,7 +72,7 @@ for(const width of [320,390,1366]){
   expect(geometry.gap).toBeGreaterThanOrEqual(-2);
   expect(geometry.gap).toBeLessThan(70);
   expect(geometry.viewportOverflow).toBeLessThanOrEqual(3);
-  await root.locator('#originTaskQuery').fill('更新計画');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('更新計画');
   await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(1);
   await expect(root.locator('.origin-task-collection .item-name')).toContainText('端末更新計画');
   await expect(root.locator('.origin-task-summary')).toContainText('表示 1件');
@@ -152,7 +152,7 @@ test('Origin empty task list has no queue while retaining task creation',async({
  await expect(root.locator('.origin-next-task-queue')).toHaveCount(0);
  await expect(root.locator('.origin-task-collection .empty')).toBeVisible();
  await expect(root.locator('#createBtn')).toBeVisible();
- await expect(root.locator('#originTaskQuery')).toBeVisible();
+ await openTaskSearch(root);
 });
 
 
@@ -167,7 +167,7 @@ for(const width of [320,390,1366]){
   await root.locator('#sheet .sheet-close').click();
 
   await seedTasks(page,[{title:'閲覧対象の点検記録',days:0,status:'未着手'}]);
-  await root.locator('#originTaskQuery').fill('一致しない語句');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('一致しない語句');
   await expect(status).toContainText('条件に一致するタスクはありません');
   await status.getByRole('button',{name:'条件を解除'}).click();
   await expect(root.locator('#originTaskQuery')).toBeFocused();

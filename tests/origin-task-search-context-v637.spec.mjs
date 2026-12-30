@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 // The canonical bridge uses only a local test room; external Firebase is blocked.
 async function launch(page,width){
@@ -135,7 +136,7 @@ test('Origin 320px zero-result search retains editable focus and reset stays acc
   });
   if(!result?.ok)throw Error('seed task failed: '+JSON.stringify(result));
  });
- const search=root.locator('#originTaskQuery');
+ const search=root.locator('#originTaskQuery');await openTaskSearch(root);
  await search.fill('絶対に一致しない検索条件');
  await expect(search).toBeFocused();
  await expect(root.locator('.origin-task-empty [data-action="task-reset"]')).toBeVisible();

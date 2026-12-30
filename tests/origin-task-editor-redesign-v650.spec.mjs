@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 async function origin(page,width,slug){
  await page.setViewportSize({width,height:width<800?844:900});
@@ -85,7 +86,7 @@ test('Origin task comment jump focuses the composer before history',async({page}
   if(!result?.ok)throw Error(JSON.stringify(result));
   return result.id;
  });
- await root.locator('#originTaskQuery').fill('コメント導線を確認');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('コメント導線を確認');
  await root.locator('.origin-task-collection [data-action="open"][data-id="'+data+'"]').first().click();
  const comments=root.locator('#originTaskComments');
  await expect(comments).toBeVisible();

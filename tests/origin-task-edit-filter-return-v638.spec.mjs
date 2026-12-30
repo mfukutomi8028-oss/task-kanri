@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 async function launch(page,width){
  await page.setViewportSize({width,height:width<800?844:900});
@@ -79,7 +80,7 @@ for(const width of [390,1366]){
   if(width<768)await root.locator('[data-action="task-advanced-toggle"]').click();
   await root.locator('#groupSelect').selectOption('status');
   await root.locator('#originTaskSort').selectOption('due');
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await query.fill('編集復帰対象');
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(24);

@@ -38,3 +38,12 @@ export async function openMoreFields(form) {
   const more = form.locator('.phone-extra');
   if (await more.count() && await more.getAttribute('open') === null) await more.locator(':scope > summary').click();
 }
+
+// タスクの検索欄を出す。スマホでは虫めがねの中にあり、広い画面ではいつも見えている。
+export async function openTaskSearch(root) {
+  const query = root.locator('#originTaskQuery');
+  await query.waitFor({ state: 'attached' });
+  if (!await query.isVisible()) await root.locator('[data-action="task-search-toggle"]').click();
+  await expect(query).toBeVisible();
+  return query;
+}

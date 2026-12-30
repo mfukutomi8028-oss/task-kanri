@@ -1,5 +1,6 @@
 import { openRoute } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 // No remote services and no real records. A separate synthetic room per viewport.
 async function openOrigin(page,width,slug){
@@ -59,7 +60,7 @@ for(const width of [320,390]){
    test.setTimeout(90000);
    const root=await openOrigin(page,width,'reset');
    await nav(root,width,'tasks').click();
-   await root.locator('#originTaskQuery').fill('該当なしの絞り込み');
+   await openTaskSearch(root);await root.locator('#originTaskQuery').fill('該当なしの絞り込み');
    const taskReset=root.locator('.origin-task-summary [data-action="task-reset"]');
    await expect(taskReset).toBeVisible();
    const taskTarget=await size(taskReset);

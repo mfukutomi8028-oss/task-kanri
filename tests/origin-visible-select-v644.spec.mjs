@@ -1,4 +1,4 @@
-import { pickTask } from './helpers/origin-phone.mjs';
+import { pickTask, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Verify the actual Origin UI and canonical writer; only network requests to localhost are allowed.
@@ -45,7 +45,7 @@ async function seed(page,count,{splitStatus=false}={}){
  },{count,splitStatus});
 }
 async function filterTasks(root){
- const query=root.locator('#originTaskQuery');
+ const query=root.locator('#originTaskQuery');await openTaskSearch(root);
  await query.fill('画面内選択テスト');
  await expect(query).toHaveValue('画面内選択テスト');
  return root.locator('.origin-task-collection .item-row');

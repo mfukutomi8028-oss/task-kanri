@@ -36,7 +36,7 @@ for(const width of [320,390]){
   const root=await launch(page,baseURL,width);
   const board=root.getByRole('button',{name:'ボード',exact:true});
   const toggle=root.locator('[data-action="task-advanced-toggle"]');
-  const query=root.getByRole('searchbox',{name:'タスクを検索'});
+  const query=root.getByRole('button',{name:'タスクの検索を開く'});
   await board.click();
   const task=root.getByRole('button',{name:'端末点検の詳細を開く',exact:true});
   await expect(task).toBeVisible();
@@ -78,7 +78,7 @@ for(const width of [320,390]){
   await expect(task).toBeVisible();
   await toggle.click();
   await expect(sort).toBeHidden();
-  await expect(query).toHaveValue('');
+  await expect(root.locator('#originTaskQuery')).toHaveValue('');
   await expect(board).toHaveAttribute('aria-pressed','true');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
  });

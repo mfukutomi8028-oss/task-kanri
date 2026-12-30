@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openTaskSearch } from './helpers/origin-phone.mjs';
 
 // Actual Origin screen, private local-only room and canonical task bridge.
 async function launch(page,width){
@@ -112,7 +113,7 @@ for(const width of [390,1366]){
   expect(recoveryPosition.top).toBeLessThan(width<800?844:900);
 
   await recover.click();
-  const query=root.locator('#originTaskQuery');
+  const query=root.locator('#originTaskQuery');await openTaskSearch(root);
   await query.fill('絶対に存在しない検索文字列');
   await expect(query).toBeFocused();
   await expect(root.locator('.origin-task-empty [data-action="task-reset"]')).toBeVisible();

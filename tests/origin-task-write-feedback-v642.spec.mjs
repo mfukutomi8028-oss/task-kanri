@@ -1,4 +1,4 @@
-import { pickTask, setStatus } from './helpers/origin-phone.mjs';
+import { pickTask, setStatus, openTaskSearch } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Intercept only the external write boundary. The UI, canonical data and
@@ -87,7 +87,7 @@ for(const width of [320,1366]){
   test.setTimeout(120000);
   const root=await openOrigin(page,width,'batch-pending');
   const data=await makeTasks(page);
-  await root.locator('#originTaskQuery').fill('書き込み状態を確認');
+  await openTaskSearch(root);await root.locator('#originTaskQuery').fill('書き込み状態を確認');
   await selectTwo(root,data.ids);
   await root.locator('#originBulkStatus').selectOption(data.target);
   await armGate(page,'task.plan');
@@ -120,7 +120,7 @@ test('Origin retains selected tasks, target and an actionable error after a fail
  test.setTimeout(120000);
  const root=await openOrigin(page,390,'batch-failure');
  const data=await makeTasks(page);
- await root.locator('#originTaskQuery').fill('書き込み状態を確認');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('書き込み状態を確認');
  await selectTwo(root,data.ids);
  await root.locator('#originBulkStatus').selectOption(data.target);
  await armGate(page,'task.plan',true);
@@ -157,7 +157,7 @@ test('Origin status change has pending feedback and restores keyboard operation'
  test.setTimeout(120000);
  const root=await openOrigin(page,390,'inline');
  const data=await makeTasks(page,2);
- await root.locator('#originTaskQuery').fill('書き込み状態を確認');
+ await openTaskSearch(root);await root.locator('#originTaskQuery').fill('書き込み状態を確認');
  const row=root.locator('.origin-task-collection .phone-row[data-id="'+data.ids[0]+'"]');
  await armGate(page,'task.status');
  await setStatus(root,data.ids[0],data.target);
