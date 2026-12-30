@@ -20,7 +20,10 @@
   // 限定プロジェクトや、ログインを使わない端末だけの利用でも確かめられるよう、画面を出せるかとは分けて判定する。
   const stopped = key => off[key] === true || !inPlan(key);
   const uses = key => enabled() && !stopped(key);
-  const setFeature = (key, use) => write({ [room(home(), `access/off/${key}`)]: use ? null : true });
+  async function setFeature(key, use) {
+    const label = root.WorkBoardRoutineCore.FEATURES[key];
+    return write({ [room(home(), `access/off/${key}`)]: use ? null : true, ...await root.WorkBoardAudit.entry('member.feature', '全員', `${label}を${use ? '使う' : '使わない'}`, home()) });
+  }
   // 全社に書けるか。部署を開いているときも、企業のルームでの自分の権限で決まる。
   const roleIn = place => place === here() ? rights().role : place === home() ? company.company().role : '';
   const may = (place, ...roles) => !rights().readOnly && roles.includes(roleIn(place));
