@@ -3738,7 +3738,8 @@ function panelShow(kind,id,edit=false,seed={}){
  if(!edit)attachOriginDateControls($('#sheet'));
  if(!edit&&kind==='tasks'){originComments.mounted();originWorkLogs.mounted(id);originProjects.documents.fillCiting();}else originWorkLogs.closed();
  if(!edit&&id&&(kind==='tasks'||kind==='events'))showOriginMessageLink(kind,id);
- $('#overlay').hidden=false;document.body.style.overflow='hidden';syncOriginEditorViewport();if(edit&&window.innerWidth>770)$('#editForm [name="title"]')?.focus();else $('#sheet .sheet-close')?.focus();
+ // 書式の :has(#overlay) は、描き直しのたびに全体の計算が走って遅い。開いている印を付けて使う。
+ $('#overlay').hidden=false;$('#app').classList.add('has-sheet');document.body.style.overflow='hidden';syncOriginEditorViewport();if(edit&&window.innerWidth>770)$('#editForm [name="title"]')?.focus();else $('#sheet .sheet-close')?.focus();
 }
 // An explicit "check the source message" action. Nothing connects to messaging
 // or reveals whether a link exists until the person asks and their own device
@@ -4074,7 +4075,7 @@ function closePanel(force=false,restoreFocus=true){
  const returnToInbox=Boolean(restoreFocus&&originInboxReturn&&originInboxReturn.user===snapshot.currentUser);
  originTaskScheduleSource=null;
  originMemoEditors.get($('#editForm'))?.destroy();
- $('#overlay').hidden=true;$('#sheet').innerHTML='';syncOriginEditorViewport();document.body.style.overflow='';
+ $('#overlay').hidden=true;$('#app').classList.remove('has-sheet');$('#sheet').innerHTML='';syncOriginEditorViewport();document.body.style.overflow='';
  panelOpen=false;panelKind='';panelId='';originHistory.later();
  if(restoreFocus){
   // A close from any related detail restores the original list/search context.
@@ -4395,7 +4396,8 @@ function originSearchMatches(query){
  for(const item of shown)counts[item.kind]++;
  shown.sort((a,b)=>a.score-b.score||a.order-b.order
    ||a.title.localeCompare(b.title,'ja')||String(a.id).localeCompare(String(b.id)));
- return {types,counts,matches:shown,completion};
+ // 画面は件数が少ないため、種類の絞り込みには出さず「すべて」の中に並べる。
+ return {types:types.filter(([kind])=>kind!=='places'),counts,matches:shown,completion};
 }
 function originFullSearchResults(){
  const collected=originSearchMatches(originFullSearchQuery);

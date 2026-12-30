@@ -464,9 +464,9 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 .done-notice{flex-wrap:nowrap;gap:6px;padding:7px 6px 7px 16px}
 .done-notice p{flex:1 1 auto}.done-notice label{display:none}
 /* メニューや「追加」を開いている間は、押す場所を隠さない */
-#app:has(#createMenu:not([hidden]),#sideNav.is-open) .toast,#app:has(#createMenu:not([hidden]),#sideNav.is-open)~.done-notice{visibility:hidden}
+#app:has(#createMenu:not([hidden]),#sideNav.is-open) .toast,#app:has(#createMenu:not([hidden]),#sideNav.is-open) .done-notice{visibility:hidden}
 /* 記録を開いている間は、下の保存ボタンを隠さないよう上へ出す */
-#app:has(#overlay:not([hidden])) .toast,#app:has(#overlay:not([hidden]))~.done-notice{top:calc(8px + env(safe-area-inset-top,0px));bottom:auto}
+#app.has-sheet .toast,#app.has-sheet .done-notice{top:calc(8px + env(safe-area-inset-top,0px));bottom:auto}
 #app .origin-task-tip{display:none}
 .done-notice button{white-space:nowrap;border-color:transparent;padding:6px 10px;color:#c9d0ff}.done-notice .done-close{width:40px;color:#fff}
 #app .bulkbar{position:fixed;inset:auto var(--phone-side) calc(var(--phone-nav) + 8px);z-index:39;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:12px;border:0;border-radius:24px;background:var(--paper);color:var(--ink);box-shadow:0 10px 34px rgba(17,24,38,.22);animation:phone-up .26s var(--phone-ease)}

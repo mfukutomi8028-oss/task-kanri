@@ -9,7 +9,7 @@
     const box = document.createElement('div');
     box.className = 'done-notice'; box.id = 'originUndoNotice'; box.hidden = true; box.setAttribute('role', 'status');
     box.innerHTML = '<p></p><button type="button" data-undo>元に戻す</button><button type="button" class="done-close" data-undo-close aria-label="閉じる">×</button>';
-    mount.appendChild(box);
+    mount.querySelector('#app').appendChild(box);
     let timer = 0, run = null;
     const hide = () => { clearTimeout(timer); box.hidden = true; run = null; };
     const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (box.matches(':hover') || box.contains(mount.activeElement)) wait(); else hide(); }, NOTICE_TIME); };

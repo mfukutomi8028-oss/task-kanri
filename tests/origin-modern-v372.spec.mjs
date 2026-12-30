@@ -2597,7 +2597,7 @@ test('Origin mobile editor identifies an empty required title and keeps the unsa
  await form.locator('[name="memo"]').fill('編集中に保持する補足');
  await title.fill('');
  await sheet.locator('button[form="editForm"]').click();
- await expect(form.locator('#originFieldError')).toContainText('必須項目を入力してください');
+ await expect(form.locator('#originFieldError')).toContainText('件名・タイトルを入力してください');
  await expect(title).toHaveAttribute('aria-invalid','true');
  await expect(title).toHaveAttribute('aria-describedby',/originFieldError/);
  await expect(title).toBeFocused();

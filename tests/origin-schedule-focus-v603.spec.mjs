@@ -6,6 +6,8 @@ async function launch(page,width,slug){
  await page.setViewportSize({width,height:width<=390?844:900});
  await page.route('**/*',route=>new URL(route.request().url()).origin==='http://127.0.0.1:4173'
    ?route.continue():route.abort('blockedbyclient'));
+ // 検査を動かす時刻が予定（9〜14時）と重なると、始まるお知らせがボタンを覆う。朝6時に固定する。
+ const morning=new Date();morning.setHours(6,0,0,0);await page.clock.setFixedTime(morning);
  await page.addInitScript(id=>{
    Object.defineProperty(window,'firebaseConfig',{configurable:true,get(){return null},set(){}});
    localStorage.setItem('systemTaskRoomId',id);

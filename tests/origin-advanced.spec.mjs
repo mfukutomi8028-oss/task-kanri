@@ -60,7 +60,7 @@ test('Origin replies retain their parent and mentions are inserted into the comm
  await root.locator('[data-action="comment-reply"]').click();await form.locator('#originCommentText').fill('返信の本文');await form.locator('button[type="submit"]').click();await expect(root.locator('.origin-comment-list blockquote')).toContainText('への返信');
  const records=await page.evaluate(()=>{const b=window.WorkBoardPaletteBridge,t=b.readSnapshot().tasks[0];return b.readCommentTask(t.id).comments});expect(records).toHaveLength(2);expect(records[1].replyTo).toBe(records[0].id);
  // お知らせする人を選んで送ると、コメントにその人が残る。
- const person=form.locator('[name="notify"]').first(),name=await person.getAttribute('value');await person.check();await form.locator('#originCommentText').fill('共有です');await form.locator('button[type="submit"]').click();await expect(root.locator('.comment-notified')).toContainText(name);
+ const person=form.locator('[name="notify"]').first(),name=await person.getAttribute('value');await form.locator('#originCommentText').fill('共有です');await person.check();await form.locator('button[type="submit"]').click();await expect(root.locator('.comment-notified')).toContainText(name);
  await expect(root.locator('[data-action="comment-reaction"]').first()).toBeDisabled();
 });
 
