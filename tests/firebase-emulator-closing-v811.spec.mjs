@@ -117,9 +117,10 @@ test('無料枠の残りと、月末の人数のCSVを確かめる', async ({ pa
   await server.tick(); await server.connect(page);
   await visit(page, '/admin.html'); await login(page, '運営');
   await page.getByRole('button', { name: '利用量' }).click();
-  await expect(page.locator('.meter').nth(0)).toContainText('25.0MB／1.00GB（3%）');
-  await expect(page.locator('.meter').nth(1).locator('.meter-bar.warn')).toHaveCount(1);
-  await expect(page.locator('.meter').nth(2)).toContainText('測れていません');
+  const meters = page.locator('.panel', { hasText: 'ボードの保存量' }).first().locator('.meter');
+  await expect(meters.nth(0)).toContainText('25.0MB／1.00GB（3%）');
+  await expect(meters.nth(1).locator('.meter-bar.warn')).toHaveCount(1);
+  await expect(meters.nth(2)).toContainText('測れていません');
   await shot(page, 'v811-usage');
   const waiting = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSVで保存' }).click();

@@ -28,6 +28,7 @@ const open = async (browser, name, url, server) => { const page = await (await b
 test.beforeEach(async () => {
   for (const name of ['運営', '社長', '社員', '他社']) { await deleteDb(`userBoards/${uidOf(name)}`); await createAccount(PROJECT, name); }
   for (const id of Object.keys(await readDb('companies') || {})) await deleteDb(`companies/${id}`);
+  for (const [id, room] of Object.entries(await readDb('roomsV2') || {})) if (room.access?.origin?.company === ROOM) await deleteDb(`roomsV2/${id}`); // 前の回に戻した部署
   await deleteDb('siteNotice'); await deleteDb('siteInquiries'); await deleteDb('siteAudit');
   await resetBoard(ROOM, { 社長: 'admin', 社員: 'editor' }); await resetBoard(DEPT, { 社長: 'admin' }); await resetBoard(OTHER, { 他社: 'admin', 社員: 'viewer' });
   await database(PROJECT, 'siteAdmins', 'PUT', { [uidOf('運営')]: true });

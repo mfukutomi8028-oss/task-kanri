@@ -96,6 +96,8 @@ test('始まる直前に登録した予定も、次の回で1回だけ送る',as
   assert.equal((await f.call('edit','schedules',{items})).status,'ok');
   f.clock.now+=MINUTE;await f.tick();
   assert.deepEqual(f.pushes.map(push=>push.message),[{kind:'schedule',board:'alpha',item:'s2',tag:'s2:2026-12-28T11:00'}]);
+  await f.call('edit','schedules',{items:[...items,{id:'s4',startAt:'2026-12-28T11:01',sendAt:f.clock.now}]});await f.tick();
+  assert.equal(f.pushes.length,1,'同じ1分のうちに続けて呼ばれても、動かすのは1回だけ');await f.call('edit','schedules',{items});
   await f.call('admin','schedules',{items});f.clock.now+=MINUTE;await f.tick();
   assert.equal(f.pushes.length,1,'別の端末が同じ予定を預けても、2回は送らない');
 });
