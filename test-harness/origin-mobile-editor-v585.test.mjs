@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source=readFileSync('origin-modern-v372.js','utf8');
+const phoneSource=readFileSync('origin-phone.js','utf8');
 test('Origin mobile editor follows visual viewport while retaining canonical save',()=>{
  assert.match(source,/function syncOriginEditorViewport\(\)/);
  assert.match(source,/window\.visualViewport\?\.addEventListener\('resize',syncOriginEditorViewport\)/);
  assert.match(source,/window\.visualViewport\?\.addEventListener\('scroll',syncOriginEditorViewport\)/);
- assert.match(source,/Math\.max\(220,Math\.round\(height\)\)/);
+ // 面の位置と高さは、キーボードを除いた見えている範囲から origin-phone.js が決める。
+ assert.match(phoneSource,/--phone-gap/);
+ assert.match(phoneSource,/--phone-visible/);
  assert.match(source,/keepOriginEditorFieldVisible\(\)/);
  assert.match(source,/sheet\.dataset\.originKeyboard/);
  assert.match(source,/form="editForm"/);
@@ -31,6 +34,6 @@ test('Origin protects edits during asynchronous saving and reports invalid title
  assert.match(source,/finally\{busy=false;if\(savingPanel\)markOriginEditorSaving\(false\)\}/);
  assert.match(source,/件名・タイトルを入力してください。/);
  assert.match(source,/id="originEditorError"/);
- assert.match(source,/originEditorInitialHeight-height>110/);
+ assert.match(phoneSource,/tallest - height > 110/);
  assert.match(source,/updateOriginDraftState\(\);\s*return;\s*\}\s*if\(a==='new'\)/);
 });

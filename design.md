@@ -154,4 +154,6 @@ PR #1005 was merged first as Ver.668. The Hallmark candidate is therefore Ver.66
 - **文字と大きさ**：件名16px以上、補足14px以上、押すところ44px以上。補足は1行に収め、期限を先頭に置く。
 - **動き**：触った場所から始め、0.3秒以内で終える（完了の丸だけ約0.5秒）。`prefers-reduced-motion` では出さない。
 - **キーボード**：文字を打つ以外の操作の後に、検索欄や入力欄へカーソルを移さない（画面のキーボードが開くため）。
-- **確かめる幅**：320・390・768px、横向き、明るい・暗い、文字の大きさ「特大」。指の操作は `tests/origin-phone-v818.spec.mjs`。
+- **入力中の面（Ver.819）**：iPhoneはキーボードが出ても画面の大きさを変えず、見えている範囲（visualViewport）だけを縮める。面の下端は `--phone-gap`、高さの上限は `--phone-visible` で決め、`100dvh` だけに頼らない。測るのは `origin-phone.js` の `syncKeyboard` だけ。
+- **日付（Ver.819）**：端末の日付の欄を、見た目の上に透明で全面に重ねる。`showPicker()` などの命令はiPhoneで働かないため、触れる端末では使わない。
+- **確かめる幅**：320・390・768px、横向き、明るい・暗い、文字の大きさ「特大」。指の操作は `tests/origin-phone-v818.spec.mjs`、キーボードと日付は `tests/origin-phone-keyboard-v819.spec.mjs`。画面全体を縮める検査だけでは、iPhoneのキーボードは確かめられない。

@@ -35,7 +35,7 @@
 #app .searchbox:focus-within{position:fixed;left:10px;right:10px;top:calc(6px + env(safe-area-inset-top,0px));width:auto}
 #app .searchbox:focus-within .phone-search-close{display:grid;flex:none;place-items:center;width:44px;height:44px;margin-right:-12px;border:0;background:none;color:var(--ink-soft)}
 #app .searchbox input::-webkit-search-cancel-button{display:none}
-#app .search-results{position:fixed;left:10px;right:10px;top:calc(58px + env(safe-area-inset-top,0px));width:auto;max-width:none;max-height:calc(100dvh - 76px);overflow:auto;border-radius:16px}
+#app .search-results{position:fixed;left:10px;right:10px;top:calc(58px + env(safe-area-inset-top,0px));width:auto;max-width:none;max-height:calc(var(--phone-visible,100dvh) - 76px);overflow:auto;border-radius:16px}
 
 /* 本文 */
 #app .workspace{padding:4px 12px calc(var(--phone-nav) + 92px)}
@@ -83,27 +83,40 @@
 .phone-menu button svg{color:var(--accent-dark)}
 .phone-menu button[aria-current=page]{background:var(--accent-bg);color:var(--accent-dark)}
 #app:has(#originSettingsPanel:not([hidden])) .header{z-index:95}
-#app #originSettingsPanel{position:fixed;inset:auto 0 0;z-index:2;width:auto;max-width:none;max-height:86dvh;padding:26px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;border:0;border-radius:22px 22px 0 0;box-shadow:0 0 0 100vmax rgba(17,24,38,.42);animation:phone-up .3s var(--phone-ease)}
+#app #originSettingsPanel{position:fixed;inset:auto 0 var(--phone-gap,0px);z-index:2;width:auto;max-width:none;max-height:calc(var(--phone-visible,100dvh) - 34px);padding:26px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;border:0;border-radius:22px 22px 0 0;box-shadow:0 0 0 100vmax rgba(17,24,38,.42);animation:phone-up .3s var(--phone-ease)}
 :is(#app .side-nav,#app #originSettingsPanel,#app .sheet-head,.phone-sheet-body)::before{content:"";position:absolute;top:9px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:var(--line)}
-#app .overlay{align-items:flex-end;background:rgba(17,24,38,.42);transition:opacity .2s,display .2s allow-discrete}
+#app .overlay{inset:0 0 var(--phone-gap,0px);align-items:flex-end;background:rgba(17,24,38,.42);transition:opacity .2s,display .2s allow-discrete}
 #app .overlay[hidden]{opacity:0;pointer-events:none}
 #app .sheet{width:100%;max-width:none;border:0;border-radius:22px 22px 0 0;transition:transform .3s var(--phone-ease)}
 #app .overlay[hidden] .sheet{transform:translateY(60%)}
 @starting-style{#app .overlay:not([hidden]){opacity:0}#app .overlay:not([hidden]) .sheet{transform:translateY(100%)}}
-#app .sheet:not([data-origin-keyboard=true]){height:auto;max-height:calc(var(--origin-visible-height,100dvh) - 34px - var(--origin-shared-toast-room,0px))}
+#app .sheet:not([data-origin-keyboard=true]){height:auto;max-height:calc(var(--phone-visible,100dvh) - 34px - var(--origin-shared-toast-room,0px))}
+#app .sheet[data-origin-keyboard=true]{height:auto;max-height:calc(var(--phone-visible,100dvh) - 6px - var(--origin-shared-toast-room,0px))}
 #app .sheet-head{position:relative;padding:24px 16px 10px;touch-action:none}
 #app .sheet-head h2{font-size:20px;line-height:1.45}
 #app .sheet-body{padding:12px 16px 20px}
 #app .sheet-foot{padding:10px 16px max(12px,env(safe-area-inset-bottom,0px))}
+/* 入力中は見える範囲が半分ほどになる。題名とボタンを低くして、書いている文字の場所を広く取る。 */
+#app .sheet[data-origin-keyboard=true] .sheet-head{padding:8px 12px 6px 16px}
+#app .sheet[data-origin-keyboard=true] .sheet-head::before,#app .sheet[data-origin-keyboard=true] :is(.origin-draft-state,.sheet-kicker){display:none}
+#app .sheet[data-origin-keyboard=true] .sheet-head h2{overflow:hidden;font-size:16px;text-overflow:ellipsis;white-space:nowrap}
+#app .sheet[data-origin-keyboard=true] .sheet-foot{padding:6px 12px}
+#app .sheet[data-origin-keyboard=true]:has(.origin-detail-reading) .sheet-foot{display:none}
+#app .sheet[data-origin-keyboard=true] :is(.origin-reader-nav,.origin-detail-pager){position:static}
 dialog:not(.origin-inbox-dialog,.origin-message-host *){transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s,display .28s allow-discrete,overlay .28s allow-discrete}
-dialog.status-ask:not(#_){box-sizing:border-box;width:100%;max-width:100%;max-height:88dvh;margin:auto 0 0;padding:22px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:22px 22px 0 0;transform:translateY(100%)}
+dialog.status-ask:not(#_){box-sizing:border-box;width:100%;max-width:100%;max-height:calc(var(--phone-visible,100dvh) - 34px);margin:auto 0 0;padding:22px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:22px 22px 0 0;transform:translateY(100%)}
 dialog.status-ask[open]:not(#_){transform:none}
 @starting-style{dialog.status-ask[open]:not(#_){transform:translateY(100%)}}
 dialog.status-ask:not(#_)>form{width:auto;padding:0}
 dialog.status-ask::before{content:"";display:block;width:38px;height:5px;margin:-12px auto 14px;border-radius:3px;background:var(--line)}
-#app .origin-inbox-dialog{width:100%;max-width:100%;height:calc(100dvh - 34px);max-height:none;margin:34px 0 0;border:0;border-radius:22px 22px 0 0}
+#app .origin-inbox-dialog{width:100%;max-width:100%;height:calc(var(--phone-visible,100dvh) - 34px);max-height:none;margin:auto 0 0;border:0;border-radius:22px 22px 0 0}
+:host([data-keyboard]) dialog:modal{top:auto;bottom:var(--phone-gap,0px);margin-bottom:0;max-height:calc(var(--phone-visible,100dvh) - 6px)}
+dialog:not(#_) :is(input,select,textarea){font-size:16px}
 dialog::backdrop{background:rgba(17,24,38,.42)}
 .phone-pulling{transition:none!important}
+
+/* 見えている範囲を測るためだけの、見えない枠 */
+.phone-ruler{position:fixed;inset:0;visibility:hidden;pointer-events:none}
 
 /* 件数や「すべて見る」は、入らないとき次の行へ送る */
 #app .day-grid .section-head{flex-wrap:wrap}
@@ -487,21 +500,34 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     }, true);
     mount.addEventListener('change', event => { if (event.target.matches?.('[data-phone-tap]')) event.stopImmediatePropagation(); }, true);
 
-    // ---- 文字を入力している間は、下の帯と追加ボタンをどける ------------------
-    const typing = node => node?.matches?.('#workspace :is(input:not([type=checkbox],[type=radio],[type=date],[type=button]),textarea,[contenteditable=true])');
-    // 入力欄を選んだだけでは隠さず、画面のキーボードが出て見える高さが縮んだときだけ隠す。
-    let tallest = 0, widest = 0;
-    const syncTyping = () => {
+    // ---- 画面のキーボード ----------------------------------------------------
+    // iPhoneもAndroidも、キーボードを出しても画面の大きさは変わらず、下の部分がその裏に隠れる。
+    // 見えている範囲を測り、下から出る面をすべてキーボードのすぐ上に置く（--phone-gap、--phone-visible）。
+    const typing = node => node?.matches?.('#workspace :is(input:not([type=checkbox],[type=radio],[type=date],[type=button]),textarea,[contenteditable]:not([contenteditable=false]))');
+    const writing = node => node?.isContentEditable || node?.matches?.('input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea,select') || Boolean(node?.shadowRoot && writing(node.shadowRoot.activeElement));
+    const ruler = document.createElement('div'), frame = document.documentElement.style;
+    ruler.className = 'phone-ruler'; ruler.setAttribute('aria-hidden', 'true'); app.append(ruler);
+    let tallest = 0, widest = 0, keyboard = false;
+    const syncKeyboard = () => {
       const shown = root.visualViewport;
-      if (!shown || shown.scale > 1.05) return;
-      if (shown.width !== widest) { widest = shown.width; tallest = 0; }
-      tallest = Math.max(tallest, shown.height);
-      app.classList.toggle('phone-typing', isPhone() && tallest - shown.height > 120 && Boolean(typing(mount.activeElement)));
+      if (!shown) return;
+      const width = Math.round(shown.width * shown.scale), height = shown.height * shown.scale, whole = ruler.getBoundingClientRect();
+      // 文字の欄を選んでいない間の高さを、キーボードのない高さとして覚える。
+      if (width !== widest || !writing(document.activeElement)) { widest = width; tallest = 0; }
+      tallest = Math.max(tallest, height);
+      keyboard = isPhone() && tallest - height > 110;
+      mount.host.toggleAttribute('data-keyboard', keyboard);
+      app.classList.toggle('phone-typing', keyboard && Boolean(typing(mount.activeElement)));
+      if (!keyboard) { frame.removeProperty('--phone-gap'); frame.removeProperty('--phone-visible'); return; }
+      const gap = shown.scale > 1.05 ? whole.height - height : whole.bottom - shown.offsetTop - shown.height;
+      frame.setProperty('--phone-gap', `${Math.max(0, Math.round(gap))}px`); frame.setProperty('--phone-visible', `${Math.round(height)}px`);
     };
-    root.visualViewport?.addEventListener('resize', syncTyping);
-    mount.addEventListener('focusin', syncTyping);
+    root.visualViewport?.addEventListener('resize', syncKeyboard);
+    root.visualViewport?.addEventListener('scroll', syncKeyboard);
+    root.addEventListener('resize', syncKeyboard);
+    mount.addEventListener('focusin', syncKeyboard);
     mount.addEventListener('focusout', () => app.classList.remove('phone-typing'));
-    syncTyping();
+    syncKeyboard();
 
     // ---- ボードの列 ----------------------------------------------------------
     const boardOf = () => $('#workspace .origin-task-layout-board');
@@ -650,7 +676,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     root.addEventListener('touchmove', event => { if (event.cancelable && (['drag', 'swipe'].includes(gesture?.mode) || gesture?.pulling)) event.preventDefault(); }, { passive: false });
     PHONE.addEventListener('change', () => { drop(); closeSideNav(); makeWay(); app.classList.remove('phone-typing'); render(); });
 
-    return Object.freeze({ afterRender, entered, finish, isHeld, settled, showLane });
+    return Object.freeze({ keyboardOpen: () => keyboard, afterRender, entered, finish, isHeld, settled, showLane });
   }
 
   // 「使い方」に、キー操作の代わりに出す指の操作。
