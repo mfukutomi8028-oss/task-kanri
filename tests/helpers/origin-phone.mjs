@@ -32,3 +32,9 @@ export async function setStatus(root, id, status) {
   await root.locator('#phoneSheet').getByRole('button', { name: status, exact: true }).click();
   await expect(root.locator('#phoneSheet')).toBeHidden();
 }
+
+// スマホのタスクの作成・編集では、開始日、プロジェクト、テンプレートなどは「くわしく入力」の中にある。
+export async function openMoreFields(form) {
+  const more = form.locator('.phone-extra');
+  if (await more.count() && await more.getAttribute('open') === null) await more.locator(':scope > summary').click();
+}

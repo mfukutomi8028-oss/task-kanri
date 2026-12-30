@@ -605,7 +605,7 @@ test('Origin inspector keeps actions distinct on a 320px screen',async({page})=>
  const sheet=host.locator('#sheet');
  await expect(sheet.locator('.origin-sheet-primary button')).toHaveCount(2);
  await expect(sheet.locator('.origin-sheet-primary [data-action="edit"]')).toBeVisible();
- await expect(sheet.locator('.origin-sheet-secondary [data-action="todo-toggle"]')).toBeVisible();
+ await expect(sheet.locator('.origin-sheet-primary [data-action="todo-toggle"]')).toBeVisible();
  await expect(sheet.locator('.origin-sheet-danger')).toHaveCount(0);
  const actions=await sheet.locator('.origin-sheet-primary button').evaluateAll(buttons=>
    buttons.map(el=>({x:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,
@@ -617,9 +617,8 @@ test('Origin inspector keeps actions distinct on a 320px screen',async({page})=>
  await expect(sheet.locator('#editForm[data-kind="todos"]')).toBeVisible();
  await expect(sheet.locator('.origin-sheet-primary button[form="editForm"]')).toBeVisible();
  await expect(sheet.locator('.origin-sheet-danger [data-action="delete"]')).toHaveCount(1);
- const deleteRect=await sheet.locator('.origin-sheet-danger').boundingBox();
- const saveRect=await sheet.locator('.origin-sheet-primary').boundingBox();
- expect(deleteRect.y).toBeGreaterThan(saveRect.y+saveRect.height);
+ // スマホの削除は、入力欄をすべて送った、いちばん下に置く。
+ expect(await sheet.locator('#editForm').evaluate(form=>form.lastElementChild.classList.contains('origin-sheet-danger'))).toBe(true);
  await expect(sheet.locator('.origin-sheet-primary [data-action="origin-edit-back-detail"]')).toBeVisible();
  await sheet.locator('.origin-sheet-primary [data-action="origin-edit-back-detail"]').click();
  await expect(sheet.locator('#editForm')).toHaveCount(0);
@@ -716,7 +715,7 @@ test('Origin status changes update open ToDo details without having to reopen th
  await host.locator('#mobileNav [data-route="todos"]').click();
  await host.locator('.origin-todo-list .todo-text',{hasText:'状態更新の表示確認'}).click();
  const sheet=host.locator('#sheet');
- const toggle=sheet.locator('.origin-sheet-secondary [data-action="todo-toggle"]');
+ const toggle=sheet.locator('[data-action="todo-toggle"]');
  await expect(toggle).toHaveText('完了にする');
  await toggle.click();
  await expect(toggle).toHaveText('未完了に戻す');
@@ -773,7 +772,7 @@ test('Origin mobile swipe navigates detail without hijacking vertical scroll or 
    return {position:css.position,minHeight:Math.min(...Array.from(
      el.querySelectorAll('button')).map(btn=>btn.getBoundingClientRect().height))};
  });
- expect(pager.position).toBe('sticky');
+ expect(pager.position).toBe('static');
  expect(pager.minHeight).toBeGreaterThanOrEqual(44);
  await sheet.locator('[data-action="edit"]').click();
  await expect(sheet.locator('#editForm')).toBeVisible();
@@ -1445,7 +1444,8 @@ test('Origin 320px and 390px inspectors keep long headings scrollable and footer
    expect(await sheet.locator('.sheet-body').evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(70);
    expect(await sheet.locator('.sheet-foot').evaluate(el=>el.getBoundingClientRect().height))
      .toBeLessThanOrEqual(Math.min(568*.38,300)+2);
-   await sheet.locator('.origin-sheet-primary [data-action="close"]').click();
+   await expect(sheet.locator('.origin-sheet-primary [data-action="close"]')).toBeHidden();
+   await sheet.locator('.sheet-close').click();
    await expect(host.locator('#overlay')).toBeHidden();
  }
 });
@@ -1481,7 +1481,8 @@ test('Origin mobile edit survives keyboard-sized viewport changes and protects a
  expect(metrics.fieldVisible).toBeGreaterThan(20);
  expect(metrics.footerHeight).toBeGreaterThanOrEqual(44);
  expect(metrics.footerHeight).toBeLessThanOrEqual(110);
- await expect(sheet.locator('.origin-sheet-danger')).toBeHidden();
+ // 削除は入力欄の後ろにあり、入力中のボタンの列には出ない。
+ await expect(sheet.locator('.sheet-foot .origin-sheet-danger')).toHaveCount(0);
  const actions=await sheet.locator('.origin-sheet-primary').evaluate(el=>{
   const buttons=Array.from(el.querySelectorAll('button'));
   const foot=el.closest('.sheet-foot').getBoundingClientRect();

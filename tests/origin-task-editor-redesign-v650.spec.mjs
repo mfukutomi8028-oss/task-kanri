@@ -42,9 +42,11 @@ for(const width of [320,390,1366]){
   });
   expect(Math.abs(positions.dx)).toBeLessThanOrEqual(2);
   expect(Math.abs(positions.dy)).toBeLessThanOrEqual(2);
-  await expect(form.locator('.origin-editor-block')).toHaveCount(4);
-  await expect(form.locator('.origin-editor-block').first().locator('[name="title"]')).toBeVisible();
-  await expect(form.locator('.origin-editor-block').first().locator('#originTaskDescription')).toBeVisible();
+  // スマホは「書く欄」「1行ずつの項目」「くわしく入力」の順に並べる。
+  const parts=form.locator(width>770?'.origin-editor-block':'.phone-write,.phone-fields,.phone-extra');
+  await expect(parts).toHaveCount(4);
+  await expect(parts.first().locator('[name="title"]')).toBeVisible();
+  await expect(parts.first().locator('#originTaskDescription')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
  });
 }

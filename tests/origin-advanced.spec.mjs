@@ -1,5 +1,6 @@
 import { openRoute } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
+import {openMoreFields} from './helpers/origin-phone.mjs';
 async function launch(page,width=390){
  await page.setViewportSize({width,height:900});
  await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:4173'?r.continue():r.abort());
@@ -8,7 +9,7 @@ async function launch(page,width=390){
  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  return page.locator('#modernOriginRoot');
 }
-async function newTask(root,title){await root.locator('#createBtn').click();await root.locator('#createMenu [data-kind="tasks"]').click();const f=root.locator('#editForm');await f.locator('[name="title"]').fill(title);return f;}
+async function newTask(root,title){await root.locator('#createBtn').click();await root.locator('#createMenu [data-kind="tasks"]').click();const f=root.locator('#editForm');await f.locator('[name="title"]').fill(title);await openMoreFields(f);return f;}
 async function tasks(root){await root.locator('#mobileNav [data-route="tasks"]').click();}
 test('Origin recurring completion and termination edits preserve the canonical series counter',async({page})=>{
  test.setTimeout(90000);

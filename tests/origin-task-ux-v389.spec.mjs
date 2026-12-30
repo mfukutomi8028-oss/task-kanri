@@ -1,3 +1,4 @@
+import {openMoreFields} from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 async function boot(page,room,user,width=390){
  await page.setViewportSize({width,height:844});
@@ -21,6 +22,7 @@ test('Origin mobile task checklist supports create, remove, toggle and date time
  await root.locator('#createMenu [data-kind="tasks"]').click();
  const form=root.locator('#editForm[data-kind="tasks"]');
  await form.locator('[name="title"]').fill('モバイル操作検証タスク');
+ await openMoreFields(form);
  await form.locator('.origin-task-optional:not(.origin-recurrence) summary').click();
  await root.locator('[data-action="task-check-add"]').click();
  await root.locator('.origin-checkrow [name="checkText"]').fill('チェックの確認');

@@ -64,6 +64,7 @@
 #app #createBtn svg{width:26px;height:26px;transition:transform .25s var(--phone-spring)}
 #app #createBtn[aria-expanded=true] svg{transform:rotate(135deg)}
 #app:has(.bulkbar) #createBtn,#app.phone-typing #createBtn{opacity:0;pointer-events:none;transform:scale(.6)}
+#app.phone-typing .workspace{padding-bottom:calc(var(--phone-gap,0px) + 92px)}
 #app.phone-typing .mobile-nav{transform:translateY(110%)}
 #app #createMenu:not([hidden]){inset:auto 16px calc(var(--phone-nav) + 86px) auto;display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0;padding:0;border:0;background:none;box-shadow:none}
 #app #createMenu::before{content:"";position:fixed;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 86%,transparent);animation:phone-fade .16s}
@@ -103,6 +104,107 @@
 #app .sheet[data-origin-keyboard=true] .sheet-foot{padding:6px 12px}
 #app .sheet[data-origin-keyboard=true]:has(.origin-detail-reading) .sheet-foot{display:none}
 #app .sheet[data-origin-keyboard=true] :is(.origin-reader-nav,.origin-detail-pager){position:static}
+/* 作成と編集：書く欄、1行ずつの項目、「くわしく入力」 */
+#app .sheet:has(#editForm:is([data-kind=tasks],[data-kind=events],[data-kind=todos],[data-kind=memos])) :is(.sheet-head,.sheet-body){background:var(--bg)}
+#app .sheet:has(#editForm) .sheet-head{border-bottom-color:transparent}
+#app #editForm :is(.origin-task-editor,.origin-todo-edit-fields,.origin-memo-edit-fields,.form-grid:has(>.phone-write)){display:flex;flex-direction:column;gap:12px}
+#app .sheet .origin-draft-state:not([data-unsaved=true],[data-saving=true]){display:none}
+#app .sheet:has(#editForm[data-id=""]) .origin-sheet-primary{grid-template-columns:minmax(0,1fr)}
+#app .sheet:has(#editForm[data-id=""]) .origin-sheet-primary [data-action=close]{display:none}
+#app .origin-sheet-primary button{min-height:48px;padding-inline:8px;border-radius:14px;font-size:16px;white-space:nowrap}
+.phone-label{font-size:15px;font-weight:600;line-height:1.4}
+#app .phone-write{padding:12px 16px 8px;border-radius:16px;background:var(--paper)}
+#app .phone-write .form-field{display:block;margin:0;padding:0}
+#app .phone-write :is(.phone-label,.help,.form-field>label:not(.form-field)){display:inline;margin:0;color:var(--muted);font-size:13px;font-weight:600;line-height:1.5}
+#app .phone-write .help{margin-left:8px;color:var(--red)}
+#app .phone-write .form-field+.form-field{margin-top:8px;padding-top:10px;border-top:1px solid var(--line-soft)}
+#app .phone-write :is(input[name=title],textarea,.origin-note-editable){box-sizing:border-box;width:100%;margin:0;padding:6px 0 10px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--ink);outline:0;resize:none}
+#app .phone-write input[name=title]{min-height:46px;font-size:20px;font-weight:700}
+#app .phone-write :is(textarea,.origin-note-editable){min-height:92px;font-size:16px;line-height:1.7}
+#app .phone-write .origin-memo-body-input{min-height:180px}
+#app .phone-write:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+#app .phone-write [aria-invalid=true]{box-shadow:inset 0 -2px 0 var(--red)}
+/* 書式の道具は、本文を書いている間だけ、キーボードのすぐ上に1列で出す */
+#app .phone-write .form-field:has(>.origin-note-format-tools){display:flex;flex-direction:column}
+#app .phone-write .origin-note-format-tools{position:sticky;bottom:-20px;z-index:2;order:3;display:none;flex-flow:row nowrap;align-items:center;gap:4px;margin:0 -16px -8px;padding:4px 10px;overflow-x:auto;scrollbar-width:none;border:0;border-top:1px solid var(--line-soft);border-radius:0 0 16px 16px;background:var(--paper)}
+#app .phone-write .form-field:focus-within>.origin-note-format-tools{display:flex}
+#app :is(.phone-write,.comment-body) .origin-note-format-tools :is(*){flex-shrink:0;white-space:nowrap}
+#app .phone-write .origin-note-format-tools>*{flex-wrap:nowrap;margin:0}
+#app .phone-write :is(.origin-note-format-hint,.origin-note-format-label){display:none}
+#app .phone-fields{padding:0 16px;border-radius:16px;background:var(--paper)}
+#app .phone-fields>*{margin:0;padding:0;border:0}
+#app .phone-fields>*+*{border-top:1px solid var(--line-soft)}
+#app .phone-fields :is(label.form-field,.date-pick-field>label,.origin-schedule-duration,.origin-related-picker,fieldset:has(.origin-memo-palette)){position:relative;display:grid;grid-template-columns:92px minmax(0,1fr);align-items:center;gap:0 8px;min-height:54px;margin:0;padding:0;color:var(--ink-soft)}
+#app .phone-fields .schedule-days label.form-field+label.form-field{border-top:1px solid var(--line-soft)}
+#app .phone-fields :is(input:not([type=checkbox],[type=radio]),select){box-sizing:border-box;width:100%;min-width:0;min-height:52px;margin:0;padding:0 4px;border:0;border-radius:8px;background-color:transparent;box-shadow:none;color:var(--ink);font-size:16px;font-weight:600}
+/* 日付は、行のどこを押しても端末の選択が開く */
+#app .phone-fields .date-touch-control{position:static;min-height:52px;padding:0 4px;border:0;background:none;box-shadow:none}
+#app .phone-fields .date-touch-mark{order:2;margin-left:auto}
+/* 幅の狭い端末では、日付と時刻がすべて読めるように、項目名の幅を詰めて印を省く。 */
+@media(max-width:359px){#app .phone-fields :is(label.form-field,.date-pick-field>label){grid-template-columns:74px minmax(0,1fr)}#app .phone-fields .date-touch-control:has([type=datetime-local]) .date-touch-mark{display:none}#app .phone-fields .date-touch-text{font-size:15px}}
+#app .phone-fields label:has(.date-touch-control:focus-within){border-radius:8px;box-shadow:0 0 0 2px var(--accent)}
+#app :is(.phone-fields,.phone-extra) .date-picks{flex-wrap:nowrap;gap:8px;margin:0 -16px;padding:2px 16px 12px;overflow-x:auto;scrollbar-width:none}
+#app :is(.phone-fields,.phone-extra) .date-picks button{flex:none;font-size:14px}
+#app .phone-fields .schedule-all-day{display:flex;justify-content:space-between;flex-direction:row-reverse}
+#app .phone-fields .schedule-all-day span{font-size:15px;font-weight:600}
+#app .phone-fields :is(.schedule-all-day input,[name=pinned]){appearance:none;-webkit-appearance:none;position:relative;flex:none;justify-self:end;width:52px!important;height:32px;min-height:32px!important;margin:0;border:0;border-radius:16px;background:color-mix(in srgb,var(--muted) 48%,var(--paper));transition:background .2s}
+#app .phone-fields :is(.schedule-all-day input,[name=pinned])::before{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,28,50,.3);transition:transform .22s var(--phone-spring)}
+#app .phone-fields :is(.schedule-all-day input,[name=pinned]):checked{background:var(--accent)}
+#app .phone-fields :is(.schedule-all-day input,[name=pinned]):checked::before{transform:translateX(20px)}
+#app .phone-fields label:has(>[name=pinned]){display:flex;flex-direction:row-reverse!important;justify-content:space-between}
+#app .phone-fields :is(.schedule-all-day,.schedule-days,[data-schedule-times])[hidden],#app .phone-fields[hidden]{display:none!important}
+#app .phone-fields .origin-schedule-duration:not(#_){grid-template-columns:84px repeat(3,minmax(0,1fr))}
+#app .phone-fields :is(.origin-schedule-duration,.origin-related-picker)>span:first-child{font-size:15px;font-weight:600}
+#app .phone-fields .origin-schedule-duration button{min-height:44px;padding:0 4px;border:0;border-radius:12px;background:var(--bg);font-size:14px}
+#app .phone-fields .origin-task-pick{min-width:0}
+#app .phone-fields .origin-task-pick-open{min-height:50px;padding:0 4px;border:0;background:none;font-size:16px}
+#app .phone-fields .origin-related-picker-hint{grid-column:1/-1}
+#app .phone-fields .origin-related-picker-hint:empty{display:none}
+#app .phone-fields fieldset legend{float:left;grid-column:1;padding:0;font-size:15px;font-weight:600}
+#app .phone-fields .origin-memo-palette{display:flex;justify-content:space-between;grid-column:2;gap:0;padding:0}
+#app .phone-fields .origin-memo-palette label{position:relative;display:grid;flex:0 1 44px;place-items:center;width:44px;min-width:0;min-height:52px;padding:0;border:0;background:none;font-size:0}
+#app .phone-fields .origin-memo-palette input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0}
+#app .phone-fields .origin-memo-swatch{width:30px;height:30px;margin:0;border-radius:50%}
+#app .phone-fields .origin-memo-palette label:has(:checked) .origin-memo-swatch{outline:2.5px solid var(--accent);outline-offset:3px}
+#app .phone-fields .origin-memo-palette label:has(:focus-visible){border-radius:12px;box-shadow:0 0 0 2px var(--accent)}
+#app .phone-extra{border-radius:16px;background:var(--paper)}
+#app .phone-extra>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px;padding:8px 16px;font-size:16px;font-weight:700;list-style:none}
+#app .phone-extra>summary::-webkit-details-marker{display:none}
+#app .phone-extra>summary small{display:block;color:var(--muted);font-size:13px;font-weight:500;line-height:1.5}
+#app .phone-extra>summary svg{flex:none;transition:transform .22s var(--phone-ease)}
+#app .phone-extra[open]>summary svg{transform:rotate(180deg)}
+#app .phone-extra .origin-editor-block{margin:0;padding:14px 16px;border:0;border-top:1px solid var(--line-soft);border-radius:0;background:none}
+#app #editForm>.origin-sheet-danger{display:grid;margin:20px 0 0;padding:0;border:0}
+#app #editForm>.origin-sheet-danger .danger-button{width:100%;min-height:50px;border:0;border-radius:16px;background:var(--paper)}
+#app #editForm>.origin-batch-options{margin:12px 0 0;padding:0 16px;border:0;border-radius:16px;background:var(--paper)}
+#app #editForm>.origin-batch-options>summary{min-height:56px;align-content:center;font-size:16px}
+
+/* 詳細：内容を先に、「前へ・次へ」と「見守る」は読み終わった所に置く */
+#app .origin-detail-reading{display:flex;flex-direction:column}
+#app .origin-detail-reading .origin-detail-pager{position:static;order:9;margin:18px 0 0;padding:12px 0 0;border:0;border-top:1px solid var(--line-soft)}
+#app .origin-task-detail-canvas{display:flex;flex-direction:column;gap:12px}
+#app :is(.origin-task-detail-aside,.origin-task-detail-main){display:contents}
+#app .origin-task-detail-canvas .origin-task-watch{order:9}
+#app .sheet-foot:has(.origin-task-more-actions){position:relative;overflow:visible}
+#app .origin-sheet-actions:has(>.origin-task-more-actions) .origin-sheet-dismiss{display:none}
+#app .origin-sheet-primary:has(>.origin-sheet-dismiss){grid-template-columns:minmax(0,1fr)}
+#app .origin-sheet-actions:has(>.origin-task-more-actions){display:grid;grid-template-columns:minmax(0,1fr) 48px;gap:8px}
+#app .origin-task-more-actions{margin:0;padding:0;border:0}
+#app .origin-task-more-actions>summary{position:relative;display:grid;place-items:center;width:48px;height:48px;min-height:0;padding:0;border:1px solid var(--line);border-radius:14px;font-size:0;list-style:none}
+#app .origin-task-more-actions>summary::-webkit-details-marker{display:none}
+#app .origin-task-more-actions>summary::after{content:"";position:absolute;inset:50% auto auto 50%;width:22px;height:5px;margin:-2.5px 0 0 -11px;border:0;background:radial-gradient(circle,var(--ink-soft) 2px,transparent 2.4px) 0 0/7.4px 5px;transform:none}
+#app .origin-task-more-actions[open]>summary{background:var(--accent-bg)}
+#app .origin-task-more-actions[open]>.origin-sheet-secondary{position:absolute;inset:auto 12px calc(100% + 8px);z-index:5;display:grid;grid-template-columns:1fr;gap:0;max-height:52dvh;margin:0;padding:6px 16px;overflow-y:auto;border:1px solid var(--line-soft);border-radius:18px;background:var(--paper);box-shadow:0 8px 40px rgba(17,24,38,.3);animation:phone-rise .2s var(--phone-ease)}
+#app .origin-task-more-actions .secondary-button{justify-content:flex-start;width:100%;min-height:52px;padding:0 4px;border:0;border-radius:0;background:none;font-size:16px;text-align:left}
+#app .origin-task-more-actions .secondary-button+.secondary-button{border-top:1px solid var(--line-soft)}
+#app .comment-form:not(.is-writing,:has(.origin-note-editable:not(:empty))) :is(.origin-note-format-tools,.comment-changes,.people-picker,.phrase-menu,.comment-send,.comment-body>label){display:none}
+#app .origin-task-more-actions [data-action=close]{display:none}
+#app .comment-form :is(.comment-send,.comment-changes,.people-picker,.phrase-menu){order:2}
+#app .comment-form .comment-send{order:1}
+#app .comment-form .comment-send button{width:100%;min-height:48px;border-radius:14px}
+#app .comment-form:not(.is-writing) .comment-body .origin-note-editable{min-height:50px}
+#app .comment-body .origin-note-format-tools{display:flex;flex-flow:row nowrap;overflow-x:auto;scrollbar-width:none}
+#app .comment-body .origin-note-format-tools>*{flex-wrap:nowrap}
 dialog:not(.origin-inbox-dialog,.origin-message-host *){transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s,display .28s allow-discrete,overlay .28s allow-discrete}
 dialog.status-ask:not(#_){box-sizing:border-box;width:100%;max-width:100%;max-height:calc(var(--phone-visible,100dvh) - 34px);margin:auto 0 0;padding:22px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:22px 22px 0 0;transform:translateY(100%)}
 dialog.status-ask[open]:not(#_){transform:none}
@@ -169,7 +271,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .phone-main :is(.item-name,.todo-text){display:block;width:100%;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--ink);font-size:16px;font-weight:650;line-height:1.5;text-align:left;white-space:normal}
 #app .phone-main .phone-name{display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .phone-main :is(.item-name,.todo-text)::after{content:"";position:absolute;inset:0 44px 0 48px}
-.phone-meta{display:flex;flex-wrap:wrap;gap:1px 10px;margin:2px 0 0;color:var(--muted);font-size:14px;line-height:1.5}
+.phone-meta{display:flex;flex-wrap:wrap;gap:1px 10px;max-height:1.5em;margin:2px 0 0;overflow:hidden;color:var(--muted);font-size:14px;line-height:1.5}
 .phone-meta:empty{display:none}
 .phone-meta>*{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .phone-meta .is-late{color:var(--red);font-weight:700}.phone-meta .is-today{color:var(--accent-dark);font-weight:700}
@@ -272,19 +374,26 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 
 /* 予定 */
 #app .origin-schedule-toolbar{gap:10px;margin:0 0 10px;padding:0;border:0;background:none}
-#app .origin-schedule-toolbar .calendar-tools{order:0;flex:1 1 auto;width:auto;padding:2px;border-radius:15px;background:var(--paper)}
+#app .origin-schedule-toolbar .calendar-tools{order:0;flex:1 1 0;flex-wrap:nowrap;width:auto;min-width:0;padding:2px;border-radius:15px;background:var(--paper)}
 #app .origin-schedule-toolbar .calendar-tools button{border:0;background:none}
-#app .origin-schedule-toolbar .calendar-tools .period{font-size:16px;font-weight:750;text-align:center}
+#app .origin-schedule-toolbar .calendar-tools .period{flex:1 1 0;min-width:0;padding:0;font-size:16px;font-weight:750;line-height:1.25;text-align:center;text-wrap:balance;white-space:normal;word-break:keep-all}
 #app .origin-schedule-toolbar>[data-action=pick-today]{order:1;flex:none;min-height:48px;border:0;border-radius:15px}
 #app .origin-schedule-toolbar{flex-wrap:wrap}
-@media(max-width:359px){#app .origin-schedule-toolbar{gap:8px 6px}#app .origin-schedule-toolbar .calendar-tools{min-width:0}#app .origin-schedule-toolbar .calendar-tools .period{min-width:0;font-size:14px}#app .origin-schedule-toolbar>[data-action=pick-today]{padding-inline:8px;font-size:12px}}
+@media(max-width:359px){#app .origin-schedule-toolbar{gap:8px 6px}#app .origin-schedule-toolbar .calendar-tools .period{font-size:14px}#app .calendar-tools .period svg{display:none}#app .origin-schedule-toolbar>[data-action=pick-today]{padding-inline:8px;font-size:12px}}
 #app .origin-schedule-toolbar .origin-calendar-controls{order:2;flex:1 1 100%}
-#app .origin-calendar-controls .origin-schedule-view{order:0;display:flex;padding:3px;border:0;border-radius:14px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
+#app .origin-calendar-controls .origin-schedule-view{order:0;display:flex;flex:1 1 0;padding:3px;border:0;border-radius:14px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
 #app :is(.tab-pills,.origin-schedule-view) button:not(.active,[aria-pressed=true]){color:color-mix(in srgb,var(--ink) 30%,var(--ink-soft))}
 #app .origin-schedule-view button{flex:1;min-height:44px;border:0;border-radius:11px;background:none;font-size:15px}
 #app .origin-schedule-view button.active{background:var(--phone-pill,var(--paper));box-shadow:0 1px 4px rgba(20,28,50,.16);color:var(--accent-dark)}
-#app .origin-calendar-controls #originDateJump{order:1;flex:1 1 130px;border:0;border-radius:14px;background:var(--paper)}
-#app .origin-schedule-filter-toggle{order:1;flex:1 1 130px;justify-content:center;border:0;border-radius:14px;background:var(--paper);font-size:15px}
+#app .calendar-tools .period{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:11px}
+#app .calendar-tools .period svg{flex:none;color:var(--accent-dark)}
+#app .calendar-tools #originDateJump{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;opacity:0}
+#app .calendar-tools #originDateJump::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%}
+#app .calendar-tools .period:focus-within{outline:3px solid var(--origin-focus-ring)}
+#app .origin-schedule-filter-toggle{order:1;flex:0 0 50px;justify-content:center;min-height:50px;padding:0;border:0;border-radius:14px;background:var(--paper)}
+#app .origin-schedule-filter-toggle:is([aria-expanded=true],:has(.origin-schedule-filter-count)){background:var(--accent-bg);color:var(--accent-dark)}
+#app .calendar-footer{display:none}
+#app .mobile-agenda .agenda-day:not(:has(.agenda-entry)){padding:2px 0}
 #app .origin-schedule-filter-summary{display:none}
 #app [data-phone-page]{touch-action:pan-y;padding:4px 0 0;overflow:hidden}
 #app .origin-week-jump{gap:0;padding:8px 8px 4px}
@@ -316,6 +425,11 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
 #app .origin-memo-shell{border-radius:18px}
 #app .origin-memo-layout button{text-decoration:none}
 #app .memo-card h3{font-size:16px}
+
+#app .sticky-origin-toolbar{gap:8px}
+#app .sticky-origin-toolbar :is(select,.sticky-origin-index-toggle,.sticky-add){flex:1 1 0;min-width:0;min-height:48px;padding:0 8px;border-radius:14px;font-size:15px;white-space:nowrap}
+#app .sticky-origin-toolbar input{min-height:48px;padding:0 16px;border:0;border-radius:15px}
+#app .sticky-origin-pages{flex:1 1 auto;justify-content:flex-start;margin:0}
 
 /* お知らせは、右下の追加ボタンを避けて下の帯の上に出す */
 #app .toast,.done-notice{left:12px;right:86px;bottom:calc(78px + env(safe-area-inset-bottom,0px));width:auto;max-width:none;margin:0;transform:none;border-radius:16px;font-size:15px;animation:phone-toast .3s cubic-bezier(.3,1.45,.5,1)}
@@ -487,6 +601,9 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
       if (hit.closest('[data-phone-hint]')) { event.stopPropagation(); return learned(); }
       if (sheet?.open && sheet.contains(hit) && hit.closest('button')) sheet.close();
       if (hit.closest('.phone-menu')) closeSideNav();
+      // 詳細の「…」は、外を押すと閉じる。
+      const more = isPhone() && $('#sheet .origin-task-more-actions[open]');
+      if (more && !hit.closest('.origin-task-more-actions')) more.open = false;
       const tap = hit.closest('[data-phone-tap]');
       if (tap) { event.stopPropagation(); return tap.parentElement.querySelector('[data-action]').click(); }
       const button = hit.closest('[data-phone-menu],[data-phone-due],[data-phone-status],[data-phone-select]');
@@ -499,6 +616,51 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
       else if (phoneSelect) act(() => select(phoneSelect));
     }, true);
     mount.addEventListener('change', event => { if (event.target.matches?.('[data-phone-tap]')) event.stopImmediatePropagation(); }, true);
+
+    // ---- 作成と編集の画面 ----------------------------------------------------
+    // 書く欄を先に、選ぶ項目は1行ずつ、めったに使わない項目は「くわしく入力」の中に置く。欄そのものはパソコンと同じものを並べ替える。
+    const FORMS = Object.freeze({
+      tasks: { write: ['title', 'desc'], groups: [['due', 'dueTime'], ['assignee', 'status', 'priority', 'category']], more: '開始日・プロジェクト・チェックリストなど', first: 'startDate', filled: ['startDate', 'projectId', 'parentId', 'estimate', 'actual', 'requester', 'tags', 'checkText'] },
+      events: { write: ['title', 'memo'], groups: [['allDay', 'dayFrom', 'startAt', 'endAt', '.origin-schedule-duration'], ['location', 'assignee', 'category', '.origin-related-picker']] },
+      todos: { write: ['title', 'memo'], groups: [['dueDate'], ['done']] },
+      memos: { write: ['title', 'body'], groups: [['.origin-memo-palette', 'category', 'tags', 'pinned']] }
+    });
+    function arrangeForm(form, { isNew }) {
+      const plan = isPhone() && FORMS[form.dataset.kind]; if (!plan) return;
+      const holder = form.querySelector('.origin-task-editor,.origin-todo-edit-fields,.origin-memo-edit-fields') || form.querySelector('.form-grid');
+      const fieldOf = name => {
+        const node = name.startsWith('.') ? form.querySelector(name) : form.querySelector(`[name="${name}"]`);
+        return node && (node.closest('.schedule-days,fieldset,.date-pick-field,.origin-related-picker,.origin-schedule-duration') || [...holder.querySelectorAll('.form-field')].find(box => box.contains(node)));
+      };
+      const group = (className, names) => {
+        const box = document.createElement('div'); box.className = className;
+        box.append(...names.map(fieldOf).filter(Boolean)); return box;
+      };
+      for (const label of form.querySelectorAll('label.form-field,.date-pick-field>label,.origin-related-picker>span:first-child')) {
+        const text = [...label.childNodes].find(node => node.nodeType === 3 && node.textContent.trim());
+        if (!text) continue;
+        if (label.matches('span')) { text.textContent = text.textContent.replace('（任意）', ''); continue; }
+        const name = document.createElement('span'); name.className = 'phone-label'; name.textContent = text.textContent.replace('（任意）', '').trim(); text.replaceWith(name);
+      }
+      const write = group('phone-write', plan.write), groups = plan.groups.map(names => group('phone-fields', names));
+      if (plan.more) {
+        const more = document.createElement('details'), start = fieldOf(plan.first);
+        more.className = 'phone-extra';
+        more.innerHTML = `<summary><span>くわしく入力<small>${plan.more}</small></span>${icon('chevron', 18)}</summary>`;
+        // 項目を先に出したあとの空の枠は残さない。
+        holder.querySelector('.origin-editor-block [data-plan-fields]').prepend(start);
+        for (const block of [...holder.children]) if (block.querySelector('input,select,textarea')) more.append(block); else block.remove();
+        more.open = plan.filled.some(name => [...more.querySelectorAll(`[name=${name}]`)].some(field => field.value));
+        groups.push(more);
+      }
+      holder.prepend(write, ...groups);
+      if (isNew) form.querySelector('.phone-fields:has([name=done])')?.setAttribute('hidden', '');
+      // 削除は、押し間違えないよう、いちばん下まで送った所に置く。
+      const danger = $('#sheet .origin-sheet-danger'); if (danger) form.append(danger);
+    }
+
+    // コメントの欄は1行で待ち、書き始めたら、書式と「一緒に変える」項目を出す。
+    mount.addEventListener('focusin', event => event.target.closest?.('#originCommentForm')?.classList.add('is-writing'));
 
     // ---- 画面のキーボード ----------------------------------------------------
     // iPhoneもAndroidも、キーボードを出しても画面の大きさは変わらず、下の部分がその裏に隠れる。
@@ -521,7 +683,15 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
       if (!keyboard) { frame.removeProperty('--phone-gap'); frame.removeProperty('--phone-visible'); return; }
       const gap = shown.scale > 1.05 ? whole.height - height : whole.bottom - shown.offsetTop - shown.height;
       frame.setProperty('--phone-gap', `${Math.max(0, Math.round(gap))}px`); frame.setProperty('--phone-visible', `${Math.round(height)}px`);
+      showField(shown);
     };
+    // 一覧や付箋の中の欄は、キーボードの裏に入ったときだけ、見える所まで画面を送る。面の中は origin-modern-v372.js が送る。
+    function showField(shown) {
+      const field = mount.activeElement;
+      if (!typing(field) || !keyboard) return;
+      const box = field.getBoundingClientRect(), end = shown.offsetTop + shown.height - 12, over = Math.min(box.bottom - end, box.top - shown.offsetTop - 70);
+      if (over > 0) root.scrollBy(0, over);
+    }
     root.visualViewport?.addEventListener('resize', syncKeyboard);
     root.visualViewport?.addEventListener('scroll', syncKeyboard);
     root.addEventListener('resize', syncKeyboard);
@@ -676,7 +846,7 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
     root.addEventListener('touchmove', event => { if (event.cancelable && (['drag', 'swipe'].includes(gesture?.mode) || gesture?.pulling)) event.preventDefault(); }, { passive: false });
     PHONE.addEventListener('change', () => { drop(); closeSideNav(); makeWay(); app.classList.remove('phone-typing'); render(); });
 
-    return Object.freeze({ keyboardOpen: () => keyboard, afterRender, entered, finish, isHeld, settled, showLane });
+    return Object.freeze({ keyboardOpen: () => keyboard, arrangeForm, afterRender, entered, finish, isHeld, settled, showLane });
   }
 
   // 「使い方」に、キー操作の代わりに出す指の操作。

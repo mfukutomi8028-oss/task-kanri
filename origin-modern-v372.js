@@ -1623,8 +1623,8 @@ function originPhoneTaskRow(t,{board,select,drag,urgent,notes,checklistProgress,
  const ui=window.WorkBoardOriginPhone,editable=snapshot.canEdit!==false,choosing=select&&selectedBulk.size>0,chosen=selectedBulk.has(t.id);
  const reserved=!t.completed&&t.startDate>base,parent=board&&originProjects.parentOf(t);
  const meta=[`<span class="${urgent?'is-late':!t.completed&&t.due===base?'is-today':''}">${t.completed?'完了':reserved?'予約 '+esc(humanDue(t.startDate)):(urgent?'期限超過 ':'')+esc(originDueText(t))}</span>`,
-  board||t.completed||reserved?'':`<span>${esc(t.status)}</span>`,`<span>${esc(t.assignee||'担当未設定')}</span>`,
   !t.completed&&['緊急','高'].includes(t.priority)?`<span class="is-high">優先度 ${esc(t.priority)}</span>`:'',
+  board||t.completed||reserved?'':`<span>${esc(t.status)}</span>`,t.assignee==='自分'?'':`<span>${esc(t.assignee||'担当未設定')}</span>`,
   checklistProgress?`<span aria-label="チェックリスト ${checklistProgress.done} / ${checklistProgress.total}">☑ ${checklistProgress.done}/${checklistProgress.total}</span>`:'',
   staleDays?`<span>更新なし ${staleDays}日</span>`:''].filter(Boolean).join('');
  const lead=choosing?`<label class="origin-task-select-hit"><input type="checkbox" class="todo-check task-select-check" data-action="bulk-toggle" data-id="${esc(t.id)}" aria-label="一括選択：${esc(t.title)}" ${chosen?'checked':''}/></label>`
@@ -1954,12 +1954,14 @@ function renderCalendar(){
      <button type="button" data-action="schedule-move-dismiss">閉じる</button>
    </div>
  </section>`:'';
+ // スマホでは、期間の文字そのものを押すと日付を選べる。
+ const dateJump=`<input type="date" id="originDateJump" aria-label="表示する日付を選ぶ" value="${selectedDay}"/>`;
  const exportButton=`<button type="button" class="secondary-button" data-action="calendar-export">${icon('calendar',16)} 予定表へ書き出す</button>`;
  return `${head('予定','日・週・月・一覧を、用途に合わせて切り替えられます。',`<span>${weekCountLabel} ${weekAll.length}件</span>${phone()?'':exportButton}<button type="button" class="secondary-button origin-page-primary" data-action="new" data-kind="events">${icon('plus',16)} 予定を追加</button>`)}
- <div class="work-toolbar origin-schedule-toolbar"><div class="calendar-tools"><button data-action="week-prev" aria-label="前の${monthly?'月':'週'}">${icon('left')}</button><span class="period">${monthly?Number(selectedDay.slice(0,4))+'年'+Number(selectedDay.slice(5,7))+'月':rangeLabel(selectedDay)}</span><button data-action="week-next" aria-label="次の${monthly?'月':'週'}">${icon('right')}</button></div><div class="origin-calendar-controls">
-  <input type="date" id="originDateJump" aria-label="表示する日付を選ぶ" value="${selectedDay}"/>
+ <div class="work-toolbar origin-schedule-toolbar"><div class="calendar-tools"><button data-action="week-prev" aria-label="前の${monthly?'月':'週'}">${icon('left')}</button><span class="period">${phone()?icon('calendar',18):''}<span>${monthly?Number(selectedDay.slice(0,4))+'年'+Number(selectedDay.slice(5,7))+'月':rangeLabel(selectedDay)}</span>${phone()?dateJump:''}</span><button data-action="week-next" aria-label="次の${monthly?'月':'週'}">${icon('right')}</button></div><div class="origin-calendar-controls">
+  ${phone()?'':dateJump}
   <div class="origin-schedule-view" role="group" aria-label="予定の表示形式">${[['day','日'],['week','週'],['month','月'],['agenda','一覧']].map(([mode,label])=>`<button type="button" data-action="calendar-view" data-value="${mode}" class="${scheduleView===mode?'active':''}" aria-pressed="${scheduleView===mode}">${label}</button>`).join('')}</div>
-  <button type="button" class="origin-schedule-filter-toggle" data-action="schedule-filter-toggle" aria-controls="originScheduleFilterPanel" aria-expanded="${scheduleFiltersOpen}" aria-label="予定の検索と絞り込みを${scheduleFiltersOpen?'閉じる':'開く'}">${icon('search',16)} 検索・絞り込み ${filterCount?'<span class="origin-schedule-filter-count">'+filterCount+'件</span>':''}</button>
+  <button type="button" class="origin-schedule-filter-toggle" data-action="schedule-filter-toggle" aria-controls="originScheduleFilterPanel" aria-expanded="${scheduleFiltersOpen}" aria-label="予定の検索と絞り込みを${scheduleFiltersOpen?'閉じる':'開く'}">${icon('search',phone()?20:16)}${phone()?'':' 検索・絞り込み '}${filterCount?'<span class="origin-schedule-filter-count">'+filterCount+'件</span>':''}</button>
   <span class="origin-schedule-filter-summary" role="status" aria-live="polite">${scheduleSearchScope==='all'?'全期間 '+globalResults.length+'件':'表示 '+shown.length+' / '+weekAll.length+'件'}</span>
   <div id="originScheduleFilterPanel" class="origin-schedule-filter-panel" data-open="${scheduleFiltersOpen}" role="group" aria-label="予定の検索条件">
    <input type="search" id="originScheduleSearch" class="origin-calendar-search" value="${esc(scheduleQuery)}" placeholder="${scheduleSearchScope==='all'?'全期間の予定を検索':periodName+'の予定を検索'}" aria-label="予定を検索"/>
@@ -1979,7 +1981,7 @@ function renderCalendar(){
   ${filterCount?'<button type="button" class="origin-schedule-filter-reset" data-action="schedule-filter-reset" aria-label="予定の検索語・担当者・分類・期間などの条件を解除">条件を解除</button>':''}
   ${scheduleView==='agenda'||calendarRenderedMobile&&scheduleView==='week'?'':originCalendar.options()}
 
- </div><div class="spacer"></div><button class="secondary-button" data-action="pick-today">今日に戻る</button></div>
+ </div><div class="spacer"></div><button class="secondary-button" data-action="pick-today" ${phone()?'aria-label="今日に戻る"':''}>${phone()?'今日':'今日に戻る'}</button></div>
  ${activeCriteria}${movedNotice}<section class="surface" ${phone()?'data-phone-page':''}>${calendarBody}<div class="calendar-footer"><span>${scheduleView==='agenda'||calendarRenderedMobile?'予定を押すと詳細を確認できます':'予定を押すと詳細、つまんで動かすと日時を変えられます。空いた所を押すと登録できます'}</span><span>表示 ${shown.length}件 ／ ${periodName} ${weekAll.length}件</span></div></section>${globalPanel}${phone()?`<div class="phone-end">${exportButton}</div>`:''}`;
 }
 const MEMO_RENDER_BATCH=24;
@@ -2133,7 +2135,7 @@ function originScheduleEditor(v,id){
  const category=v.category||snapshot.categories[0]||'その他';
  const options=(items,current)=>[...new Set([current,...(items||[])].filter(Boolean))]
    .map(x=>`<option value="${esc(x)}" ${x===current?'selected':''}>${esc(x)}</option>`).join('');
- return `<div class="origin-schedule-intro"><strong>${v.originTaskDraft?'タスクから関連予定を作成':'予定を登録・編集'}</strong><p>${v.originTaskDraft?'タスク名と関連付けを引き継ぎました。日時は仮入力です。確認してから登録してください。':'日時と担当者を選び、この画面でそのまま保存できます。'}</p></div>
+ return `${v.originTaskDraft||!phone()?`<div class="origin-schedule-intro"><strong>${v.originTaskDraft?'タスクから関連予定を作成':'予定を登録・編集'}</strong><p>${v.originTaskDraft?'タスク名と関連付けを引き継ぎました。日時は仮入力です。確認してから登録してください。':'日時と担当者を選び、この画面でそのまま保存できます。'}</p></div>`:''}
  <div class="form-grid">
  <label class="form-field full">予定名<input name="title" value="${esc(v.title||'')}" maxlength="80" required placeholder="例：部署ミーティング"/></label>
  ${originCalendar.editorMarkup(start,end)}
@@ -3554,18 +3556,19 @@ function restoreOriginTaskFromSchedule(saved=false){
 function originPanelFooter(kind,id,editing,item){
  const safeId=esc(id||'');
  const taskDetail=kind==='tasks'&&!editing;
+ const todoDone=kind==='todos'&&!editing?`<button type="button" class="secondary-button" data-action="todo-toggle" data-id="${safeId}">${item.done?'未完了に戻す':'完了にする'}</button>`:'',doneFirst=phone()&&todoDone;
  const main=editing
    ?`<button type="submit" class="primary-button" form="editForm">${id?'変更を保存':'登録する'}</button><button type="button" class="secondary-button" data-action="${originDetailEditReturn?.kind===kind&&originDetailEditReturn?.id===id?'origin-edit-back-detail':'close'}">${originDetailEditReturn?.kind===kind&&originDetailEditReturn?.id===id?'詳細に戻る':'やめる'}</button>`
    :taskDetail
    ?`<button type="button" class="primary-button" data-action="edit" data-kind="${kind}" data-id="${safeId}">${icon('edit',16)} 編集する</button><button type="button" class="secondary-button origin-task-primary-done" data-action="task-done" data-id="${safeId}">${item.completed?'未完了に戻す':'完了にする'}</button>`
-   :`<button type="button" class="primary-button" data-action="edit" data-kind="${kind}" data-id="${safeId}">${icon('edit',16)} 編集する</button><button type="button" class="secondary-button" data-action="close">閉じる</button>`;
+   :`<button type="button" class="primary-button" data-action="edit" data-kind="${kind}" data-id="${safeId}">${icon('edit',16)} 編集する</button>${doneFirst?todoDone:`<button type="button" class="secondary-button origin-sheet-dismiss" data-action="close">閉じる</button>`}`;
  let secondary='';
  if(!editing){
    if(kind==='tasks')secondary=`${originDayFocus.toggle('tasks',item,{className:'secondary-button'})}<button type="button" class="secondary-button" data-action="task-star" data-id="${safeId}" aria-pressed="${Boolean(item.favorite)}">${item.favorite?'★ お気に入り解除':'☆ お気に入り'}</button><button type="button" class="secondary-button" data-action="task-copy" data-id="${safeId}">複製して作成</button>`;
    if(kind==='tasks')secondary+=`<button type="button" class="secondary-button" data-action="task-knowledge" data-id="${safeId}">ナレッジ${item.knowledgeId?'を開く':'として残す'}</button>${item.completed?`<button type="button" class="secondary-button" data-action="task-archive" data-id="${safeId}" data-base="${esc(JSON.stringify(window.WorkBoardWorkflowV152?.archiveInfo(id)||null))}">アーカイブ</button>`:''}<button type="button" class="secondary-button" data-action="close">閉じる</button>`;
    if(kind==='todos'){
      const [previous,next]=originTodoNeighbors(item);
-     secondary=`${window.WorkBoardDayFocus.isLater(item,base)?'':originDayFocus.toggle('todos',item,{className:'secondary-button'})}${originTodoDays.rowAction(item,'secondary-button')}<button type="button" class="secondary-button" data-action="todo-toggle" data-id="${safeId}">${item.done?'未完了に戻す':'完了にする'}</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="up" ${previous?'':'disabled'}>上へ移動</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="down" ${next?'':'disabled'}>下へ移動</button>`;
+     secondary=`${window.WorkBoardDayFocus.isLater(item,base)?'':originDayFocus.toggle('todos',item,{className:'secondary-button'})}${originTodoDays.rowAction(item,'secondary-button')}${doneFirst?'':todoDone}<button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="up" ${previous?'':'disabled'}>上へ移動</button><button type="button" class="secondary-button" data-action="todo-move" data-id="${safeId}" data-value="down" ${next?'':'disabled'}>下へ移動</button>`;
    }
    if(kind==='memos')secondary=`<button type="button" class="secondary-button" data-action="memo-task" data-id="${safeId}">タスクにする</button>${snapshot.canEdit&&snapshot.projects?.some(p=>!p.archived)?`<select class="secondary-button" data-memo-document="${safeId}" aria-label="このメモを文書にするプロジェクト"><option value="">文書にする…</option>${snapshot.projects.filter(p=>!p.archived).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`:''}`;
    if(originMessagingEntry&&['tasks','events','memos'].includes(kind)){
@@ -3576,7 +3579,7 @@ function originPanelFooter(kind,id,editing,item){
  }
  const dangerous=editing&&id
    ?`<div class="origin-sheet-danger"><button type="button" class="danger-button" data-action="delete" data-kind="${kind}" data-id="${safeId}">${icon('trash',14)} 削除する</button></div>`:'';
- const extras=secondary?(taskDetail
+ const extras=secondary?(taskDetail||phone()
    ?`<details class="origin-task-more-actions"><summary>その他の操作</summary><div class="origin-sheet-secondary">${secondary}</div></details>`
    :`<div class="origin-sheet-secondary">${secondary}</div>`):'';
  return `<div class="origin-sheet-actions"><div class="origin-sheet-primary">${main}</div>${extras}${dangerous}</div>`;
@@ -3632,6 +3635,7 @@ function panelShow(kind,id,edit=false,seed={}){
  if(kind==='events')originCalendar.syncEditor($('#editForm'));
  if(kind==='events')$('#editForm').dataset.startAt=$('#editForm').elements.namedItem('startAt').value;
  attachOriginDateControls($('#editForm'));
+ originPhone.arrangeForm($('#editForm'),{isNew:!id});
  initialFormSnapshot=formSnapshot($('#editForm'));
  if(kind==='tasks'){offerOriginTaskDraft($('#editForm'),Boolean(seed.title||seed.desc||seed.intakeId||seed.documentId));originCategoryStyle.offer($('#editForm'));}
  updateOriginDraftState();
@@ -3753,7 +3757,7 @@ function restoreOriginTaskDraft(){
   for(const field of controls(name)){
    if(['checkbox','radio'].includes(field.type))field.checked=values.includes(field.value);
    else if(field.tagName==='SELECT'){if([...field.options].some(option=>option.value===values[0]))field.value=values[0];}
-   else if(['date','datetime-local'].includes(field.type))window.WorkBoardDateSegments?.setValue(field,values[0]||'');
+   else if(['date','datetime-local','time'].includes(field.type))window.WorkBoardDateSegments?.setValue(field,values[0]||'');
    else field.value=values[0]||'';
   }
  };
@@ -3809,7 +3813,8 @@ function keepOriginEditorFieldVisible(field=mount.activeElement){
  const body=$('#sheet .sheet-body');
  if(!body||!field||!body.contains(field)||!field.matches('input,select,textarea,[data-origin-note-editor]'))return;
  const viewport=body.getBoundingClientRect(),bounds=field.getBoundingClientRect();
- const top=viewport.top+12,bottom=viewport.bottom-22;
+ const tools=phone()&&field.parentElement.querySelector('.origin-note-format-tools')?.offsetHeight||0; // スマホでは、書式の道具が本文の下に出る
+ const top=viewport.top+12,bottom=viewport.bottom-22-tools;
  // When a field is invalid, keep its inline explanation visible as well.
  const note=field.dataset.originFieldInvalid==='true'||field.getAttribute('aria-invalid')==='true'?body.querySelector('#originFieldError'):null;
  const visibleEnd=Math.max(bounds.bottom,note?.getBoundingClientRect().bottom||bounds.bottom);
@@ -3873,14 +3878,15 @@ function reconcileOriginChecklistAfterRemoval(){
    const error=form.querySelector('#originTaskError');if(error)error.hidden=true;
  }
 }
+// 閉じた枠の中の欄は、囲む枠をすべて開いて見せる。
+function openAround(field){for(let box=field.closest('details');box;box=box.parentElement.closest('details'))box.open=true}
 function markOriginInvalidField(form,name,message){
  if(!form)return false;
  const item=form.elements.namedItem(name);
  const field=item?.matches?.('input,select,textarea')?item:item?.item?.(0);
  if(!field?.focus)return false;
  clearOriginFieldError(form);
- const details=field.closest('details');
- if(details&&!details.open)details.open=true;
+ openAround(field);
  const note=document.createElement('p');
  note.id='originFieldError';note.className='origin-field-error';note.textContent=message;
  const row=field.closest('.origin-checkrow');
