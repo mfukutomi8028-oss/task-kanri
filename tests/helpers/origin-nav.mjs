@@ -11,7 +11,8 @@ export async function openRoute(root, width, route) {
 // 設定は、広い画面では右上のボタン、幅770px以下では「メニュー」から開く。
 export async function openSettings(root) {
   const toggle = root.locator('#originSettingsToggle');
-  if (await toggle.isVisible()) return toggle.click();
+  // 開いた直後はまだ見えないことがあるので、見えるかではなく、置かれているかで分ける。
+  if (await toggle.evaluate(node => getComputedStyle(node).display !== 'none')) return toggle.click();
   await root.locator('#sideToggle').click();
   await root.locator('.phone-menu button', { hasText: '設定' }).click();
 }
