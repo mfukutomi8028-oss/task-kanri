@@ -1,3 +1,4 @@
+import { pickTask } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Verify the actual Origin UI and canonical writer; only network requests to localhost are allowed.
@@ -56,6 +57,8 @@ for(const width of [320,390,1366]){
   await seed(page,32);
   const rows=await filterTasks(root);
   await expect(rows).toHaveCount(24);
+  // スマホの「表示中を選択」は、1件を選んでから出る。
+  if(width<768)await pickTask(root,await rows.first().locator('.item-name').getAttribute('data-id'));
   const selectShown=root.locator('#originTaskSelectShown');
   await expect(selectShown).toBeVisible();
   await expect(selectShown).toContainText('24件');
@@ -71,7 +74,7 @@ for(const width of [320,390,1366]){
   await expect(root.locator('.bulkbar')).toHaveCount(0);
   await expect(root.locator('.origin-task-collection [data-action="bulk-toggle"]:checked')).toHaveCount(0);
   await expect(selectShown).toHaveAttribute('aria-pressed','false');
-  await expect(selectShown).toBeFocused();
+  if(width>=768)await expect(selectShown).toBeFocused();
   await expect(root.locator('#originTaskQuery')).toHaveValue('画面内選択テスト');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
  });
@@ -81,6 +84,7 @@ test('Expanding more rows preserves selection and selects only the newly visible
  const root=await openTasks(page,390,'expand');
  await seed(page,32);
  const rows=await filterTasks(root);
+ await pickTask(root,await rows.first().locator('.item-name').getAttribute('data-id'));
  await root.locator('#originTaskSelectShown').click();
  await expect(rows).toHaveCount(24);
  await root.locator('[data-action="task-show-all"]').click();
@@ -92,8 +96,7 @@ test('Expanding more rows preserves selection and selects only the newly visible
  await expect(root.locator('.origin-task-collection [data-action="bulk-toggle"]:checked')).toHaveCount(32);
  await root.locator('[data-action="bulk-clear"]').click();
  await expect(root.locator('.bulkbar')).toHaveCount(0);
- const firstCheck=rows.first().locator('[data-action="bulk-toggle"]');
- await firstCheck.evaluate(el=>{el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));});
+ await pickTask(root,await rows.first().locator('.item-name').getAttribute('data-id'));
  await expect(root.locator('.bulkbar')).toContainText('1件選択中');
  await root.locator('#originTaskSelectShown').click();
  await expect(root.locator('.bulkbar')).toContainText('32件選択中');
@@ -120,7 +123,7 @@ test('Bulk status changes affect mounted rows only, never the unexpanded results
 });
 test('Collapsed board column is not selected even though its rows exist in the DOM',async({page})=>{
  test.setTimeout(120000);
- const root=await openTasks(page,390,'collapsed-board');
+ const root=await openTasks(page,1366,'collapsed-board');
  await seed(page,4,{splitStatus:true});
  await filterTasks(root);
  await root.locator('[data-action="task-layout"][data-value="board"]').click();

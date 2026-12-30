@@ -1,3 +1,5 @@
+import { openRoute } from './helpers/origin-nav.mjs';
+import { editRecord } from './helpers/origin-phone.mjs';
 import {selectNoteText} from './helpers/origin-note-editing.mjs';
 import {test,expect} from '@playwright/test';
 
@@ -15,7 +17,7 @@ async function launch(page,baseURL,room,width=1366){
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
- await root.locator((width<770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
+ await openRoute(root,width,'notes');
  return root;
 }
 async function writeMemo(page,values){
@@ -71,8 +73,8 @@ test('Origin business memo keeps formatting-only drafts and renders saved marks 
  let root=await launch(page,baseURL,'origin-memo-format-editor',390);
  const created=await writeMemo(page,{type:'memo.create',body:'手順 手順\n次の対応'});
  expect(created.ok).toBe(true);
- const edit=()=>root.locator('[data-action="list-quick-edit"][data-kind="memos"]');
- await edit().click();
+ const edit={click:()=>editRecord(root,'書式付き手順')};
+ await edit.click();
  let body=root.locator('#editForm [data-origin-note-editor]');
  await expect(body).toHaveText('手順 手順\n次の対応');
  await selectNoteText(body,3,5);
@@ -101,7 +103,7 @@ test('Origin business memo keeps formatting-only drafts and renders saved marks 
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
  root=page.locator('#modernOriginRoot');
- await root.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(root,390,'notes');
  await card.click();
  const reader=root.locator('.memo-document');
  await expect(reader.locator('strong')).toHaveText('手順');
@@ -111,7 +113,7 @@ test('Origin business memo keeps formatting-only drafts and renders saved marks 
 test('Escape at the IME candidate stage does not close the memo editor',async({page,baseURL})=>{
  const root=await launch(page,baseURL,'origin-memo-format-ime',320);
  expect((await writeMemo(page,{type:'memo.create',body:'編集中の本文'})).ok).toBe(true);
- await root.locator('[data-action="list-quick-edit"][data-kind="memos"]').click();
+ await editRecord(root,'書式付き手順');
  const body=root.locator('#editForm [data-origin-note-editor]');
  const accepted=await body.evaluate(el=>{
    el.focus();
@@ -129,7 +131,7 @@ test('Escape at the IME candidate stage does not close the memo editor',async({p
 test('Origin direct memo editor keeps native required validation and focuses the visible body',async({page,baseURL})=>{
  const root=await launch(page,baseURL,'origin-memo-direct-validation',320);
  expect((await writeMemo(page,{type:'memo.create',body:'入力済みの内容'})).ok).toBe(true);
- await root.locator('[data-action="list-quick-edit"][data-kind="memos"]').click();
+ await editRecord(root,'書式付き手順');
  const body=root.locator('#editForm [data-origin-note-editor]');
  await body.fill('');
  await root.getByRole('button',{name:'変更を保存',exact:true}).click();
@@ -145,7 +147,7 @@ test('Origin Japanese italic is visually enabled in the live memo, card and save
  const root=await launch(page,baseURL,'origin-memo-italic-v673',1366);
  const created=await writeMemo(page,{type:'memo.create',body:'重要な手順 ABC'});
  expect(created.ok).toBe(true);
- await root.locator('[data-action="list-quick-edit"][data-kind="memos"]').click();
+ await editRecord(root,'書式付き手順');
  const body=root.locator('#editForm [data-origin-note-editor]');
  await body.click();
  await body.press('Home');
@@ -177,7 +179,7 @@ test('Origin memo persists expanded heading sizes and renders them after reopeni
  const root=await launch(page,baseURL,'origin-memo-large-v674',390);
  const created=await writeMemo(page,{type:'memo.create',body:'重要な連絡'});
  expect(created.ok).toBe(true);
- await root.locator('[data-action="list-quick-edit"][data-kind="memos"]').click();
+ await editRecord(root,'書式付き手順');
  const body=root.locator('#editForm [data-origin-note-editor]');
  await selectNoteText(body,0,2);
  const size=root.getByRole('combobox',{name:'文字サイズ'});
@@ -191,7 +193,7 @@ test('Origin memo persists expanded heading sizes and renders them after reopeni
  expect((await readMemo(page,created.id)).bodyFormat).toEqual({text:'重要な連絡',runs:[{start:0,end:2,size:'display'}]});
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
- await root.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(root,390,'notes');
  await root.locator('.memo-card').filter({hasText:'書式付き手順'}).click();
  await expect(root.locator('.memo-document [data-note-format-size=display]')).toHaveText('重要');
 });

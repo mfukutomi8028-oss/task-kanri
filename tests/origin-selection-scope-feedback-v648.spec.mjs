@@ -1,3 +1,4 @@
+import { pickTask } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Real Origin Shadow DOM and canonical bridge. Each test uses an isolated offline room.
@@ -44,8 +45,7 @@ async function seed(page){
 }
 async function choose(root,ids){
  for(const id of ids){
-  const box=root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+id+'"]');
-  await box.evaluate(el=>{el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));});
+  await pickTask(root,id);
  }
  await expect(root.locator('.bulkbar')).toContainText(ids.length+'件選択中');
 }

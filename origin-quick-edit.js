@@ -66,10 +66,19 @@ ${row('優先度', editable ? select('priority', task, PRIORITIES) : esc(view.pr
       if (root.WorkBoardDateSegments.findInvalid(box)) return notify('期限日を正しく入力してください。');
       const dueDate = box.querySelector('[name=factDue]').value, dueTime = dueDate ? box.querySelector('[name=factTime]').value : '';
       if (dueDate === (task.dueDate || '') && dueTime === (task.dueTime || '')) return close(task.id);
+      if (await saveDueDate(task, dueDate, dueTime)) close(task.id);
+    }
+    function saveDueDate(task, dueDate, dueTime) {
       const start = getStart(task.id);
-      if (start && dueDate && start > dueDate) return notify('期限は、開始日より前にはできません。');
+      if (start && dueDate && start > dueDate) { notify('期限は、開始日より前にはできません。'); return false; }
       const day = dueDate && new Date(`${dueDate}T00:00`);
-      if (await save(task, { dueDate, dueTime }, day ? `期限を${day.getMonth() + 1}月${day.getDate()}日${dueTime ? ` ${dueTime}` : ''}に変更しました` : '期限をなくしました')) close(task.id);
+      return save(task, { dueDate, dueTime }, day ? `期限を${day.getMonth() + 1}月${day.getDate()}日${dueTime ? ` ${dueTime}` : ''}に変更しました` : '期限をなくしました');
+    }
+    // 一覧から期限の日だけを変える。時刻は、期限がある限り残す。
+    function changeDue(id, dueDate) {
+      const task = taskById(id);
+      if (!task || dueDate === (task.dueDate || '')) return false;
+      return saveDueDate(task, dueDate, dueDate ? task.dueTime || '' : '');
     }
     function close(id) {
       editing = ''; refresh(id);
@@ -100,7 +109,7 @@ ${row('優先度', editable ? select('priority', task, PRIORITIES) : esc(view.pr
       else if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); event.stopPropagation(); void saveDue(box); }
     }, true);
     // 別のタスクを開いたら、開きかけの期限の欄は閉じておく。
-    return Object.freeze({ facts, leave: () => { editing = ''; } });
+    return Object.freeze({ facts, changeDue, leave: () => { editing = ''; } });
   }
 
   root.WorkBoardOriginQuickEdit = Object.freeze({ css, create });

@@ -42,6 +42,7 @@
       points: ['言葉を入れます。空白で区切ると、すべてを含むものを探します。', '種類や、完了を含めるかを選びます。はじめは未完了だけです。', '結果を押すと詳細が開きます。閉じると、ここへ戻ります。'],
       boxes: [[14, 14, 292, 26, 1], [14, 48, 292, 22, 2], [14, 80, 292, 34, 3], [14, 122, 292, 34]] }
   });
+  const PHONE = root.WorkBoardOriginPhone;
   const css = `
 .page-heading>div:first-child:has(>.page-help){display:flex;flex-wrap:wrap;align-items:center;column-gap:4px;min-width:0}
 .page-heading>div:first-child:has(>.page-help)>.page-desc{flex:1 1 100%}
@@ -61,6 +62,7 @@
 .guide-keys div{display:flex;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}
 .guide-keys dt{flex:none;display:flex;gap:4px;min-width:74px}.guide-keys dd{margin:0;font-size:13px;line-height:1.5}
 .guide-keys kbd{min-width:26px;padding:3px 7px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--hover);font:600 12px/1.4 inherit;font-family:inherit;text-align:center}
+.guide-gestures dt{width:8.5em}
 .guide-keys.is-off .is-single{opacity:.5}
 .guide-dialog .guide-switch{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;cursor:pointer}
 @media(max-width:640px){.guide-screen,.guide-keys{grid-template-columns:minmax(0,1fr)}}`;
@@ -89,7 +91,7 @@
       const list = () => `<dl class="guide-keys${keys.isOn() ? '' : ' is-off'}">${keys.KEYS.map(item => `<div class="${item.single ? 'is-single' : ''}"><dt>${item.keys.map(key => `<kbd>${key}</kbd>`).join(item.together ? '＋' : '')}</dt><dd>${item.text}</dd></div>`).join('')}</dl>`;
       dialog.className = 'status-ask guide-dialog'; dialog.id = 'originGuideDialog'; dialog.setAttribute('aria-labelledby', 'originGuideTitle');
       dialog.innerHTML = `<form method="dialog"><h2 id="originGuideTitle">${guide ? `「${guide.title}」の使い方` : '使い方'}</h2>${guide ? `<p>${guide.lead}</p><div class="guide-screen">${figure(guide)}<ol>${guide.points.map(text => `<li>${text}</li>`).join('')}</ol></div>` : ''}
-<h3>キーだけの操作</h3><div data-guide-keys>${list()}</div><label class="guide-switch"><input type="checkbox" class="todo-check" name="keys"${keys.isOn() ? ' checked' : ''}/>1文字のキー操作を使う（自分だけの設定）</label><p>文字の入力中と、日本語の変換中は動きません。読み上げソフトを使うなど、ほかのキー操作と重なるときは切ってください。</p>
+${PHONE.isPhone() ? `<h3>指の操作</h3><dl class="guide-keys guide-gestures">${PHONE.GESTURES.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join('')}</dl>` : `<h3>キーだけの操作</h3><div data-guide-keys>${list()}</div><label class="guide-switch"><input type="checkbox" class="todo-check" name="keys"${keys.isOn() ? ' checked' : ''}/>1文字のキー操作を使う（自分だけの設定）</label><p>文字の入力中と、日本語の変換中は動きません。読み上げソフトを使うなど、ほかのキー操作と重なるときは切ってください。</p>`}
 <footer><button type="button" class="secondary-button" data-guide-news>変わったこと</button>${root.WorkBoardInquiry?.available() ? '<button type="button" class="secondary-button" data-guide-ask>問い合わせる</button>' : ''}<button type="submit" class="primary-button">閉じる</button></footer></form>`;
       mount.appendChild(dialog);
       for (const type of ['input', 'click', 'keydown']) dialog.addEventListener(type, event => event.stopPropagation());

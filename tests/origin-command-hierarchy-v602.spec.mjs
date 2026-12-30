@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import {test, expect} from '@playwright/test';
 
 // Origin's real Shadow DOM with a synthetic, offline room. Never contact Firebase.
@@ -37,14 +38,13 @@ for(const width of [320,390]){
     expect(await noOverflow(page)).toBeLessThanOrEqual(3);
   });
 
-  test('Origin '+width+'px keeps task, ToDo and memo counts in visible page headings',async({page})=>{
+  test('Origin '+width+'px keeps task, ToDo and memo counts visible',async({page})=>{
     test.setTimeout(90000);
     const root=await launch(page,width);
-    const nav=root.locator('#mobileNav');
-    for(const [route,pattern] of [['tasks',/登録\s*\d+件/],['todos',/未完了\s*\d+件/],['notes',/保存\s*\d+件/]]){
-      await nav.locator('[data-route="'+route+'"]').click();
-      const badge=root.locator('.page-heading .heading-meta');
-      await expect(badge,route+' heading metadata').toBeVisible();
+    for(const [route,place,pattern] of [['tasks','.origin-task-summary',/表示\s*\d+件/],['todos','.origin-todo-summary',/未完了\s*\d+件/],['notes','.origin-memo-result',/表示\s*\d+件/]]){
+      await openRoute(root,width,route);
+      const badge=root.locator(place).first();
+      await expect(badge,route+' count').toBeVisible();
       expect(await badge.innerText()).toMatch(pattern);
       expect(await noOverflow(page)).toBeLessThanOrEqual(3);
     }

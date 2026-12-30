@@ -1,4 +1,5 @@
 // Read-only visual evidence from isolated synthetic rooms, never the live site.
+import { openRoute, openSettings } from './helpers/origin-nav.mjs';
 import { chromium, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -57,7 +58,7 @@ async function capture(side,url,width,height,theme){
   await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
   const root=page.locator('#modernOriginRoot');await expect(root).toBeVisible();
   if(await root.getAttribute('data-theme')!==theme){
-   await root.locator('#originSettingsToggle').click();await root.locator('#themeBtn').click();await root.locator('#originSettingsPanel [data-action="settings-close"]').click();
+   await openSettings(root);await root.locator('#themeBtn').click();await root.locator('#originSettingsPanel [data-action="settings-close"]').click();
   }
   await expect(root).toHaveAttribute('data-theme',theme);
   const nav=root.locator(width<=770?'#mobileNav':'#desktopNav');
@@ -84,7 +85,7 @@ async function capture(side,url,width,height,theme){
   }
   await shot('empty-today');await seed(page);
   for(const route of ['today','tasks','todos','calendar','notes','tools']){
-   await nav.locator('[data-route="'+route+'"]').click();await shot(route);
+   if(await nav.locator('[data-route="'+route+'"]').count())await nav.locator('[data-route="'+route+'"]').click();else await openRoute(root,width,route);await shot(route);
    if(route==='tasks'){
     await root.locator('[data-action="task-layout"][data-value="board"]').click();await shot('task-board');
     await root.locator('[data-action="task-layout"][data-value="list"]').click();

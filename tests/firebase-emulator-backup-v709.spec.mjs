@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
@@ -40,7 +41,7 @@ const shot = async (page, name) => { if (process.env.SHOT) { await page.waitForT
 const dispatch = (page, command) => page.evaluate(value => { const now = window.WorkBoardPaletteBridge.readSnapshot(); return window.WorkBoardPaletteBridge.dispatch({ ...value, ownerRoom: now.roomId, ownerUser: now.currentUser }); }, command);
 
 async function openSettings(page) {
-  await page.locator('[data-route="tools"]:visible').first().click();
+  await openRoute(page,null,'tools');
   await page.locator('[data-action="tool-tab"][data-value="settings"]').click();
 }
 const PRIVATE = '本人だけの付箋';

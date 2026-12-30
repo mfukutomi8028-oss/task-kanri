@@ -1,3 +1,4 @@
+import { pickTask } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Real Origin and canonical bridge, with outgoing connections blocked.
@@ -42,13 +43,6 @@ async function seed(page,count=4){
   return {ids,initial:s.statuses[0],target};
  },count);
 }
-async function selectTask(root,id){
- const box=root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+id+'"]');
- await box.evaluate(el=>{
-  el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
- });
- await expect(box).toBeChecked();
-}
 for(const width of [390,1366]){
  test('Origin '+width+'px changes only selected statuses through the canonical bulk writer',async({page})=>{
   test.setTimeout(120000);
@@ -59,8 +53,8 @@ for(const width of [390,1366]){
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(4);
   const ids=await Promise.all([0,1,2].map(i=>rows.nth(i).locator('.item-name').getAttribute('data-id')));
-  await selectTask(root,ids[0]);
-  await selectTask(root,ids[1]);
+  await pickTask(root,ids[0]);
+  await pickTask(root,ids[1]);
   await expect(root.locator('.bulkbar')).toContainText('2件選択中');
   const selector=root.locator('#originBulkStatus');
   const apply=root.locator('[data-action="bulk-status-apply"]');
@@ -96,21 +90,24 @@ for(const width of [320,390,1366]){
    const row=rows.first();
    const hit=row.locator('.origin-task-select-hit');
    const checked=row.locator('[data-action="bulk-toggle"]');
+   // スマホでは、選び始めるまで印を出さない。2件目の印の大きさと、付け外しを確かめる。
+   if(width<768)await pickTask(root,await rows.nth(1).locator('.item-name').getAttribute('data-id'));
    await expect(hit).toBeVisible();
    const rect=await hit.evaluate(el=>el.getBoundingClientRect().toJSON());
    expect(rect.width).toBeGreaterThanOrEqual(44);
    expect(rect.height).toBeGreaterThanOrEqual(44);
-   const before=await row.evaluate(el=>getComputedStyle(el).backgroundColor);
+   const before=await row.evaluate(el=>getComputedStyle(el.querySelector('.phone-face')||el).backgroundColor);
    await hit.click();
    await expect(checked).toBeChecked();
    await expect(row).toHaveClass(/origin-task-selected/);
-   const after=await row.evaluate(el=>getComputedStyle(el).backgroundColor);
+   const after=await row.evaluate(el=>getComputedStyle(el.querySelector('.phone-face')||el).backgroundColor);
    expect(after).not.toBe(before);
-   await expect(root.locator('.bulkbar')).toContainText('1件選択中');
+   await expect(root.locator('.bulkbar')).toContainText(width<768?'2件選択中':'1件選択中');
    await hit.click();
    await expect(checked).not.toBeChecked();
    await expect(row).not.toHaveClass(/origin-task-selected/);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
+   if(width<768)await root.locator('[data-action="bulk-clear"]').click();
   }
  });
 }

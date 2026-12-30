@@ -1,3 +1,4 @@
+import { openRoute, openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // キーだけの操作と、画面ごとの使い方を、端末内だけの合成データで確認する。
@@ -24,7 +25,7 @@ async function open(page, width = 1366) {
   });
   return page.locator('#modernOriginRoot');
 }
-const go = (root, name) => root.locator(`[data-route="${name}"]:visible`).first().click();
+const go = (root, name) => openRoute(root, null, name);
 const focused = page => page.evaluate(() => document.querySelector('#modernOriginRoot').shadowRoot.activeElement?.title || '');
 const shot = async (page, name) => { if (process.env.SHOT) { await page.waitForTimeout(250); await page.screenshot({ path: `${process.env.SHOT}/${name}.png` }); } };
 
@@ -79,7 +80,7 @@ test('入力欄・変換中・Ctrlと一緒のときは動かず、設定で止�
   await page.keyboard.press('Control+k'); await expect(root.locator('#originSearchInput')).toBeFocused();
   // 止めた後も、設定から開いて戻せる。読み込み直しても設定は残る。
   await page.reload(); await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');
-  await root.locator('#originSettingsToggle').click(); await root.locator('#originGuideButton').click();
+  await openSettings(root); await root.locator('#originGuideButton').click();
   await expect(dialog.getByRole('checkbox')).not.toBeChecked();
   await dialog.getByText('1文字のキー操作を使う').click(); await dialog.getByRole('button', { name: '閉じる' }).click(); await expect(dialog).toHaveCount(0);
   await page.keyboard.press('?'); await expect(dialog).toBeVisible();
@@ -91,13 +92,15 @@ for (const width of [1366, 390]) test(`${width}px：どの画面にも使い方�
     const mark = root.locator('#workspace').getByRole('button', { name: 'この画面の使い方' });
     await expect(mark).toHaveCount(1);
     if (['today', 'tasks', 'notes'].includes(name)) await shot(page, `guide-head-${name}-${width}`);
-    await mark.click();
+    // スマホでは「メニュー」の「使い方」から、いま見ている画面の説明を出す。
+    const open=async()=>{if(width>770)return mark.click();await root.locator('#sideToggle').click();await root.locator('.phone-menu [data-action=guide]').click();};
+    await open();
     const dialog = root.locator('#originGuideDialog');
     await expect(dialog.getByRole('heading', { level: 2 })).toHaveText(`「${title}」の使い方`);
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     if (name === 'tasks') await shot(page, `guide-${width}`);
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0); await expect(mark).toBeFocused();
+    await expect(dialog).toHaveCount(0); if (width > 770) await expect(mark).toBeFocused();
   }
   const wrong = await page.evaluate(() => Object.entries(window.WorkBoardOriginGuide.GUIDES).filter(([, guide]) => guide.boxes.map(box => box[4]).filter(Boolean).sort().join() !== guide.points.map((_, at) => at + 1).join()).map(([id]) => id));
   expect(wrong).toEqual([]);

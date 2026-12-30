@@ -1,3 +1,4 @@
+import { pickTask } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Exercise the actual Origin view and canonical writer with an isolated offline room.
@@ -45,12 +46,8 @@ async function createTasks(page,count,tag){
 async function selectFirstTwo(root){
  const rows=root.locator('.origin-task-collection .item-row');
  await expect(rows).toHaveCount(3);
- const selected=await Promise.all([0,1].map(async i=>rows.nth(i).locator('[data-action="bulk-toggle"]').getAttribute('data-id')));
- for(const id of selected){
-  await root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+id+'"]').evaluate(el=>{
-   el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
-  });
- }
+ const selected=await Promise.all([0,1].map(async i=>rows.nth(i).locator('.item-name').getAttribute('data-id')));
+ for(const id of selected)await pickTask(root,id);
  await expect(root.locator('.bulkbar')).toContainText('2件選択中');
  return selected;
 }

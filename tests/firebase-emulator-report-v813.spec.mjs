@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 import { createAccount, deleteDb, login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
 
@@ -30,7 +31,7 @@ async function open(browser, name, { width = 1366, path = `/?room=${ROOM}`, late
   if (!path.startsWith('/admin')) await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && window.WorkBoardPaletteBridge?.readSnapshot().connectionMode === 'remote-online' && document.documentElement.dataset.modernOriginReady === 'true' && window.WorkBoardCompany?.state() === 'ready');
   return page;
 }
-const tool = async (page, value) => { await page.locator('[data-route="tools"]:visible').first().click(); await page.locator(`[data-action="tool-tab"][data-value="${value}"]`).click(); };
+const tool = async (page, value) => { await openRoute(page,null,'tools'); await page.locator(`[data-action="tool-tab"][data-value="${value}"]`).click(); };
 
 test.beforeEach(async () => {
   for (const name of NAMES) { await deleteDb(`userBoards/${uidOf(name)}`); await createAccount(PROJECT, name); }
@@ -106,7 +107,8 @@ for (const width of [1366, 390]) test(`${width}px：変わったことは一度�
   await expect(banner).toContainText(newest); await expect(banner).not.toContainText('企業の管理者へ'); await shot(staff, `v813-news-banner-${width}`); await fits(staff);
   await banner.getByRole('button', { name: '確認しました' }).click();
   await expect(banner).toHaveCount(0); await expect.poll(() => readDb(`roomsV2/${ROOM}/personal/${uidOf('社員')}/newsSeen`)).toBeGreaterThan(800);
-  await staff.locator('#workspace .page-help').click();
+  if (width > 770) await staff.locator('#workspace .page-help').click();
+  else { await staff.locator('#sideToggle').click(); await staff.locator('.phone-menu [data-action="guide"]').click(); }
   await staff.getByRole('button', { name: '変わったこと' }).click();
   const dialog = staff.locator('.news-dialog');
   await expect(dialog).toContainText('週報'); await expect(dialog).not.toContainText('企業の管理者へ');

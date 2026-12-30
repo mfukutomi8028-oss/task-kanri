@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
 
 // Offline synthetic room: no real Firebase requests or user data.
@@ -109,7 +110,7 @@ for(const width of [320,390]){
   test('Origin memo controls remain usable at '+width+'px with no page overflow',async({page})=>{
     const root=await launch(page,'origin-memo-findability-mobile-'+width,width);
     await createMemos(page);
-    await root.locator('#mobileNav [data-route="notes"]').click();
+    await openRoute(root,390,'notes');
     const chips=root.locator('[data-action="memo-filter"]');
     await expect(chips.first().locator('.origin-memo-count')).toBeVisible();
     const chipHeight=await chips.first().evaluate(el=>el.getBoundingClientRect().height);

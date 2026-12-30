@@ -1,3 +1,4 @@
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 for (const width of [1366, 390]) test(`${width}px：起きた不具合が「困ったとき」に残り、個人の情報を含まずコピーできる`, async ({ page }) => {
@@ -12,7 +13,7 @@ for (const width of [1366, 390]) test(`${width}px：起きた不具合が「困�
   await page.goto('/?room=test-trouble');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');
   const root = page.locator('#modernOriginRoot'), dialog = root.locator('#originTroubleDialog');
-  const openDialog = async () => { await root.locator('#originSettingsToggle').click(); await root.locator('#originTroubleButton').click(); };
+  const openDialog = async () => { await openSettings(root); await root.locator('#originTroubleButton').click(); };
   await openDialog();
   await expect(dialog).toContainText('不具合の記録はありません');
   await dialog.getByRole('button', { name: '閉じる' }).click();

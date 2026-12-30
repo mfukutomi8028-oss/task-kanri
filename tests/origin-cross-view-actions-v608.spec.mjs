@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
 
 // No remote services and no real records. A separate synthetic room per viewport.
@@ -31,12 +32,14 @@ for(const width of [320,390,1280]){
      ['calendar','events','.origin-schedule-toolbar [data-action="new"][data-kind="events"]'],
      ['notes','memos','.memo-toolbar [data-action="new"][data-kind="memos"]']
    ]){
-     await nav(root,width,route).click();
+     await openRoute(root,width,route);
      const header=root.locator('.page-heading');
-     await expect(header).toBeVisible();
      await expect(header.locator('.heading-meta>span')).toHaveCount(1);
-     const create=header.locator('.origin-page-primary[data-action="new"][data-kind="'+kind+'"]');
-     await expect(create).toHaveCount(1);
+     await expect(header.locator('.origin-page-primary[data-action="new"][data-kind="'+kind+'"]')).toHaveCount(1);
+     // スマホでは、どの画面でも右下の追加ボタンから作る。いま見ている種類が先頭（押しやすい位置）に来る。
+     const phone=width<=770;
+     const create=phone?root.locator('#createMenu [data-kind="'+kind+'"]'):header.locator('.origin-page-primary');
+     if(phone)await root.locator('#createBtn').click();
      await expect(create).toBeVisible();
      await expect(root.locator(old)).toHaveCount(0);
      const dimensions=await size(create);
@@ -64,7 +67,7 @@ for(const width of [320,390]){
    expect(taskTarget.width).toBeGreaterThanOrEqual(44);
    await taskReset.click();
    await expect(root.locator('#originTaskQuery')).toHaveValue('');
-   await nav(root,width,'notes').click();
+   await openRoute(root,width,'notes');
    await root.locator('#originMemoQuery').fill('メモの条件なし');
    const memoReset=root.locator('.origin-memo-result-actions [data-action="memo-reset"]');
    await expect(memoReset).toBeVisible();
@@ -94,15 +97,14 @@ for(const width of [320,390]){
      if(!result?.ok)throw Error('Synthetic task create: '+result?.error);
    });
    await nav(root,width,'today').click();
-   const task=root.locator('.focus-item .focus-name',{hasText:'本日の優先タスク'});
+   const task=root.locator('.phone-row .item-name',{hasText:'本日の優先タスク'});
    await expect(task).toBeVisible();
-   expect((await size(task)).height).toBeGreaterThanOrEqual(44);
+   expect((await size(root.locator('.phone-row .phone-face',{hasText:'本日の優先タスク'}))).height).toBeGreaterThanOrEqual(44);
+   await page.keyboard.press('Tab');
    await task.focus();
    const outline=await task.evaluate(e=>getComputedStyle(e).outlineStyle);
    expect(outline).not.toBe('none');
-   const quick=root.locator('.origin-today-shortcuts [data-action="new"]');
-   await expect(quick).toHaveCount(3);
-   for(let i=0;i<3;i++)expect((await size(quick.nth(i))).height).toBeGreaterThanOrEqual(44);
+   expect((await size(root.locator('#createBtn'))).height).toBeGreaterThanOrEqual(44);
    expect(await noOverflow(page)).toBeLessThanOrEqual(3);
  });
 }
@@ -110,8 +112,8 @@ for(const width of [320,390]){
 test('Origin reduced motion turns off common header action transitions',async({page})=>{
  test.setTimeout(90000);
  await page.emulateMedia({reducedMotion:'reduce'});
- const root=await openOrigin(page,390,'motion');
- await nav(root,390,'calendar').click();
+ const root=await openOrigin(page,1366,'motion');
+ await nav(root,1366,'calendar').click();
  const c=root.locator('.origin-page-primary');
  await expect(c).toBeVisible();
  expect(await c.evaluate(e=>getComputedStyle(e).transitionDuration.split(',').every(s=>parseFloat(s)===0))).toBe(true);

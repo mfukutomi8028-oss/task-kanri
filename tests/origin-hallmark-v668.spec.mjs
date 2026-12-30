@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
 
 // Test only synthetic offline data; never connect to the production database.
@@ -23,13 +24,13 @@ for(const width of [320,390,1366,1920]){
   const root=await launch(page,width);
   const nav=root.locator(width<=390?'#mobileNav':'#desktopNav');
   for(const route of ['today','tasks','todos','calendar','notes','tools']){
-   await nav.locator('[data-route="'+route+'"]').click();
+   await openRoute(root,width,route);
    const heading=root.locator('#workspace .page-heading');
    await expect(heading.locator('h1')).toBeVisible();
    await expect(heading.locator('.eyebrow')).toHaveCount(0);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),route).toBeLessThanOrEqual(3);
    if(['tasks','calendar','notes'].includes(route)){
-    const primary=heading.locator('.origin-page-primary');
+    const primary=width<=770?root.locator('#createBtn'):heading.locator('.origin-page-primary');
     await expect(primary).toBeVisible();
     expect((await primary.boundingBox()).height).toBeGreaterThanOrEqual(44);
    }

@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // 作業時間の記録・計測と、業務レポートでの集計を、端末内だけの合成データで確認する。
@@ -24,7 +25,7 @@ async function open(page, { width = 1366, height = 900 } = {}) {
   await go(root, 'tasks');
   return root;
 }
-const go = async (root, route) => { await root.locator(`[data-route="${route}"]:visible`).first().click(); };
+const go = (root, route) => openRoute(root, null, route);
 const detail = async (root, title) => { await root.locator('#workspace .item-name').filter({ hasText: title }).first().click(); await expect(root.locator('#originWorkLog')).toBeVisible(); };
 const box = root => root.locator('#originWorkLog');
 async function record(root, { date, time, note = '' }) {

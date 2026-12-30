@@ -38,7 +38,7 @@ async function seed(page,entries){
 const noOverflow=page=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
 
 for(const width of [320,390]){
- test('Origin '+width+'px gives selected day count, next appointment and direct detail',async({page})=>{
+ test('Origin '+width+'px gives selected day count, its appointments and direct detail',async({page})=>{
    test.setTimeout(90000);
    const root=await launch(page,width,'preview');
    // Pick a neighboring date inside this week, including on Sundays.
@@ -49,11 +49,11 @@ for(const width of [320,390]){
      {title:'隣の日の連絡',offset:neighborOffset,hour:10}
    ]);
    await root.locator('#mobileNav [data-route="calendar"]').click();
-   const focus=root.locator('.origin-schedule-day-overview');
+   const focus=root.locator('.mobile-agenda .agenda-day.origin-selected');
    await expect(focus).toBeVisible();
    await expect(focus).toHaveAttribute('data-date',dates[0]);
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('2件');
-   const next=focus.locator('[data-action="open"][data-kind="events"]');
+   await expect(focus.locator('.origin-agenda-day-count')).toContainText('2件');
+   const next=focus.locator('[data-action="open"][data-kind="events"]').first();
    await expect(next).toContainText('選択日の朝の確認');
    await next.click();
    await expect(root.locator('#sheet')).toContainText('選択日の朝の確認');
@@ -64,7 +64,7 @@ for(const width of [320,390]){
    expect(revisions).toHaveLength(3);
    await root.locator('.origin-week-jump [data-action="schedule-week-focus"][data-date="'+dates[neighborOffset]+'"]').click();
    await expect(focus).toHaveAttribute('data-date',dates[neighborOffset]);
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('1件');
+   await expect(focus.locator('.origin-agenda-day-count')).toContainText('1件');
    await expect(focus).toContainText('隣の日の連絡');
    await focus.locator('[data-action="calendar-day"]').click();
    await expect(root.locator('.origin-day-focus')).toContainText('隣の日の連絡');
@@ -77,16 +77,16 @@ for(const width of [320,390]){
    const root=await launch(page,width,'filter');
    await seed(page,[{title:'登録済みの面談',offset:0,hour:9},{title:'登録済みの会議',offset:0,hour:11}]);
    await root.locator('#mobileNav [data-route="calendar"]').click();
-   const focus=root.locator('.origin-schedule-day-overview');
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('2件');
+   const focus=root.locator('.mobile-agenda .agenda-day.origin-selected');
+   await expect(focus.locator('.origin-agenda-day-count')).toContainText('2件');
    const toggle=root.locator('[data-action="schedule-filter-toggle"]');
    await toggle.click();
    await root.locator('#originScheduleSearch').fill('一致しない検索語xyz');
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('一致0件');
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('登録2件');
-   await expect(focus.locator('.origin-schedule-day-empty')).toContainText('条件に一致する予定はありません');
-   await focus.locator('[data-action="schedule-filter-reset"]').click();
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('2件');
+   await expect(focus.locator('.origin-agenda-day-count')).toContainText('0件');
+   await expect(focus).toContainText('条件に合う予定なし');
+   await toggle.click();
+   await root.locator('.origin-schedule-toolbar [data-action="schedule-filter-reset"]').click();
+   await expect(focus.locator('.origin-agenda-day-count')).toContainText('2件');
    await expect(focus).toContainText('登録済みの面談');
    expect(await noOverflow(page)).toBeLessThanOrEqual(3);
  });
@@ -95,10 +95,10 @@ for(const width of [320,390]){
    test.setTimeout(90000);
    const root=await launch(page,width,'empty');
    await root.locator('#mobileNav [data-route="calendar"]').click();
-   const focus=root.locator('.origin-schedule-day-overview');
+   const focus=root.locator('.mobile-agenda .agenda-day.origin-selected');
    const chosen=await root.locator('#originDateJump').inputValue();
-   await expect(focus.locator('.origin-schedule-day-count')).toContainText('0件');
-   await expect(focus.locator('.origin-schedule-day-empty')).toContainText('予定はありません');
+   await expect(focus.locator('.origin-agenda-day-count')).toContainText('0件');
+   await expect(focus.locator('.quiet-small')).toContainText('予定なし');
    await focus.locator('[data-action="new"][data-kind="events"]').click();
    const editor=root.locator('#editForm[data-kind="events"]');
    await expect(editor).toBeVisible();
@@ -115,7 +115,7 @@ for(const width of [1280,1366]){
    await root.locator('#desktopNav [data-route="calendar"]').click();
    await expect(root.locator('.page-heading .heading-meta')).toContainText('今週 1件');
    await expect(root.locator('.cal-grid .cal-day .cal-item')).toBeVisible();
-   await expect(root.locator('.origin-schedule-day-overview')).toHaveCount(0);
+   await expect(root.locator('.mobile-agenda')).toHaveCount(0);
    await expect(root.locator('.origin-schedule-view [data-value="week"]')).toHaveAttribute('aria-pressed','true');
    expect(await noOverflow(page)).toBeLessThanOrEqual(3);
  });

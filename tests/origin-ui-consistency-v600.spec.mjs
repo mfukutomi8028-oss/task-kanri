@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import {test, expect} from '@playwright/test';
 
 // Exercise the real Origin Shadow DOM, using a synthetic offline room.
@@ -33,10 +34,10 @@ for(const width of [320,390,1366]){
         expect(height,selector+' height').toBeGreaterThanOrEqual(44);
       }
     }
-    await check(['.origin-today-shortcuts button','.text-button','.primary-button']);
+    await check(width<768?['#createBtn','.text-button']:['.origin-today-shortcuts button','.text-button','.primary-button']);
     await root.locator(nav+' [data-route="tasks"]').click();
     await check(['.work-toolbar .tab-pills button','.origin-layout-controls .tab-pills button']);
-    await root.locator(nav+' [data-route="notes"]').click();
+    await openRoute(root,width,'notes');
     await check(['.memo-toolbar .tab-pills button','.origin-memo-layout button']);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
   });

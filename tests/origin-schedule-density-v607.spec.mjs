@@ -56,13 +56,13 @@ for(const width of [320,390]){
   await expect(todayRow.locator('.agenda-entry')).toHaveCount(1);
   await expect(nextRow.locator('.agenda-entry')).toHaveCount(0);
   await expect(nextRow.locator('.origin-agenda-day-preview')).toContainText(neighbor.title);
-  await expect(root.locator('.origin-schedule-day-overview')).toHaveAttribute('data-date',today.date);
+  await expect(root.locator('.mobile-agenda .agenda-day.origin-selected')).toHaveAttribute('data-date',today.date);
   const emptyDay=week.locator('.agenda-day.origin-agenda-empty').first();
   await expect(emptyDay).toBeVisible();
   const height=await emptyDay.evaluate(e=>e.getBoundingClientRect().height);
   expect(height).toBeLessThan(86);
   await nextRow.locator('[data-action="schedule-week-focus"]').click();
-  await expect(root.locator('.origin-schedule-day-overview')).toHaveAttribute('data-date',neighbor.date);
+  await expect(root.locator('.mobile-agenda .agenda-day.origin-selected')).toHaveAttribute('data-date',neighbor.date);
   await expect(week.locator('.agenda-day[data-date="'+neighbor.date+'"] .agenda-entry')).toContainText(neighbor.title);
   const selectedChip=root.locator('.origin-week-jump [data-date="'+neighbor.date+'"]');
   await expect(selectedChip).toHaveAttribute('aria-pressed','true');
@@ -110,7 +110,7 @@ test('Origin 390 mobile shows the active query when advanced filters are collaps
  await expect(criteria).toContainText('0件');
  await root.locator('.origin-schedule-toolbar [data-action="schedule-filter-reset"]').click();
  await expect(criteria).toHaveCount(0);
- await expect(root.locator('.origin-schedule-day-overview .origin-schedule-day-count')).toContainText('1件');
+ await expect(root.locator('.mobile-agenda .agenda-day.origin-selected .origin-agenda-day-count')).toContainText('1件');
  expect(await noHorizontalOverflow(page)).toBeLessThanOrEqual(3);
 });
 

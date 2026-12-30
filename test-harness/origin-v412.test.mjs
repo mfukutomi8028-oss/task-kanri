@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const origin=readFileSync('origin-modern-v372.js','utf8');
+const calendar=readFileSync('origin-calendar.js','utf8');
 const memo=readFileSync('work-features-v167.js','utf8');
 
 test('Origin has the account entry and no user switcher',()=>{
@@ -95,7 +96,6 @@ test('Origin compact task, ToDo and day schedule layouts use one canonical write
  assert.match(origin,/if\(a==='task-reset'\)/);
  assert.match(origin,/if\(a==='task-density'\)/);
  assert.match(origin,/if\(t\.id==='originTaskSort'\)/);
- assert.match(origin,/origin-task-mobile-due/);
  assert.match(origin,/dueTime\?'\ '\+t\.dueTime/);
  assert.match(origin,/class="origin-todo-summary"/);
  assert.match(origin,/class="origin-todo-archive"/);
@@ -110,7 +110,7 @@ test('Origin compact task, ToDo and day schedule layouts use one canonical write
  assert.match(origin,/const dayView=/);
  assert.match(origin,/data-action="day-prev"/);
  assert.match(origin,/data-action="day-next"/);
- assert.match(origin,/data-action="calendar-day"/);
+ assert.match(calendar,/data-action="calendar-day"/);
  assert.match(origin,/data-value="\$\{mode\}"/);
  assert.match(origin,/if\(a==='calendar-day'\)/);
  assert.match(origin,/if\(a==='day-prev'\|\|a==='day-next'\)/);
@@ -433,7 +433,6 @@ test('Origin task groups mount 24 rows at first and retain full filtered counts'
  assert.match(origin,/renderedCount<visible\.length/);
  assert.match(origin,/taskVisibleLimits\.clear\(\)/);
  assert.match(origin,/data-group-key="\$\{esc\(key\)\}"/);
- assert.match(origin,/origin-task-mobile-assignee/);
  assert.doesNotMatch(origin,/localStorage\.setItem|firebase\/database|runTransaction/);
 });
 test('Origin load-more restores keyboard focus and never bulk-selects unmounted rows',()=>{

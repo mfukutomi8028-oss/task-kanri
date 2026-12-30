@@ -1,4 +1,5 @@
 // Ver.685: 状態名・明暗・日時入力・業務の選択・お知らせ・検索の完了区分。
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 const ROOM = 'usability-v685';
@@ -49,6 +50,12 @@ for (const width of [1440, 1100, 390]) test(`状態名が途切れない（${wid
   const root = await open(page, { width });
   await addTask(page, { title: '業者回答の確認', status: '確認待ち' });
   await root.locator(width < 771 ? '#mobileNav [data-route="tasks"]' : '#desktopNav [data-route="tasks"]').click();
+  if (width < 771) {
+    const label = root.locator('.phone-meta span', { hasText: '確認待ち' });
+    await expect(label).toBeVisible();
+    expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    return;
+  }
   const status = root.locator('.origin-task-inline-status').first();
   await expect(status).toBeVisible();
   const fits = await status.evaluate(node => {
@@ -63,12 +70,12 @@ for (const width of [1440, 1100, 390]) test(`状態名が途切れない（${wid
 
 test('ライト／ダークは再読込後も続き、カラーを選び直すとその明暗に従う', async ({ page }) => {
   const root = await open(page);
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await root.locator('#themeBtn').click();
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await load(page);
   await expect(root).toHaveAttribute('data-theme', 'dark');
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await root.locator('#originColorSelect').selectOption('mint');
   await expect(root).toHaveAttribute('data-theme', 'light');
   await load(page);
@@ -197,7 +204,7 @@ test('確認リマインダーは「確認した」で保存先でも確認済�
 
 test('設定で通知の状態が分かり、試せる', async ({ page }) => {
   const root = await open(page);
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await expect(root.locator('#originNotificationStatus')).toContainText('通知はオン');
   await root.locator('#originNotificationButton').click();
   expect(await page.evaluate(() => window.__notifications.at(-1))).toMatchObject({ title: 'お知らせのテスト', requireInteraction: true });

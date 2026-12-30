@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 import { login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
 
@@ -36,7 +37,7 @@ async function visit(page, name) {
 const shot = async (page, name) => { if (process.env.SHOT) { await page.waitForTimeout(250); await page.screenshot({ path: `${process.env.SHOT}/${name}.png` }); } };
 const dispatch = (page, command) => page.evaluate(value => { const now = window.WorkBoardPaletteBridge.readSnapshot(); return window.WorkBoardPaletteBridge.dispatch({ ...value, ownerRoom: now.roomId, ownerUser: now.currentUser }); }, command);
 async function openTrash(page) {
-  await page.locator('[data-route="tools"]:visible').first().click();
+  await openRoute(page,null,'tools');
   await page.locator('[data-action="tool-tab"][data-value="trash"]').click();
 }
 async function deleteMid(page) {

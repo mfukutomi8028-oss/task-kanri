@@ -100,11 +100,11 @@ for(const width of [320,390]){
     await expect(root.locator('.origin-day-briefing')).toHaveCount(0);
     const box=await overview.boundingBox();
     expect(box.width).toBeLessThanOrEqual(width);
-    const hit=await root.locator('.mini-todo .origin-today-todo-hit').first().boundingBox();
+    const hit=await root.locator('.surface .phone-row .phone-check').first().boundingBox();
     expect(hit.width).toBeGreaterThanOrEqual(44);
     expect(hit.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(3);
-    await root.locator('.mini-todo .todo-title').first().click();
+    await root.locator('.surface .phone-row .todo-text').first().click();
     await expect(root.locator('#sheet')).toBeVisible();
     await root.locator('#sheet .sheet-close').click();
   });
@@ -175,8 +175,9 @@ for(const width of [320,390,1280]){
     const root=await launch(page,'origin-today-existing-layout-'+width,width);
     await expect(root.locator('.day-grid .surface')).toHaveCount(3);
     await expect(root.locator('.origin-day-briefing')).toHaveCount(0);
-    const buttons=root.locator('.origin-today-shortcuts button');
-    await expect(buttons).toHaveCount(3);
+    // スマホでは、近道の代わりに右下の「＋」から追加する。
+    const buttons=root.locator(width<771?'#createBtn':'.origin-today-shortcuts button');
+    await expect(buttons).toHaveCount(width<771?1:3);
     for(const button of await buttons.all()){
       const rect=await button.boundingBox();
       expect(rect.width).toBeGreaterThanOrEqual(44);

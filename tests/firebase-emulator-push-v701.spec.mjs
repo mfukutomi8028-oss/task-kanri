@@ -1,3 +1,4 @@
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 import { login, putDb, resetBoard, serveFirebaseSdk, sharedPath } from './helpers/board-login.mjs';
 import { createPushServer } from './helpers/board-push-server.mjs';
@@ -49,7 +50,7 @@ async function openBoard(page, name, { keep = true, query = '' } = {}) {
 const ready = page => page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && window.WorkBoardPaletteBridge?.readSnapshot().connectionMode === 'remote-online'
   && document.documentElement.dataset.modernOriginReady === 'true', undefined, { timeout: 30_000 });
 async function settings(root) {
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await root.locator('#originNoticeSettingsButton').click();
   return root.locator('#noticeSettingsDialog');
 }

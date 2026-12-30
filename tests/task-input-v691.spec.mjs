@@ -1,4 +1,5 @@
 // Ver.691: コメント（同時変更・返信・編集・削除）、宛先、完了の理由、一括変更、表からの登録、下書き。
+import { pickTask } from './helpers/origin-phone.mjs';
 import { test, expect } from '@playwright/test';
 
 const ROOM = 'task-input-v691';
@@ -287,7 +288,8 @@ for (const [width, theme] of [[320, 'light'], [390, 'dark'], [768, 'light'], [13
   expect(await fitsWidth(page)).toBe(true);
   await page.screenshot({ path: info.outputPath(`grid-${width}.png`) });
   await route(root, 'tasks');
-  await root.locator(`[data-action="bulk-toggle"][data-id="${id}"]`).check();
+  if (width < 771) await pickTask(root, id);
+  else await root.locator(`[data-action="bulk-toggle"][data-id="${id}"]`).check();
   await root.locator('.bulkbar [data-action="bulk-edit"]').click();
   expect(await fitsWidth(page)).toBe(true);
   await page.screenshot({ path: info.outputPath(`bulk-${width}.png`) });

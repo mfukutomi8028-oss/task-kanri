@@ -1,3 +1,4 @@
+import { pickTask, setStatus } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Exercise the real Origin UI and canonical bridge without any network writes.
@@ -44,15 +45,6 @@ async function seed(page,count,title='一括復帰対象'){
  },{count,title});
 }
 
-async function selectBulk(root,id){
- const item=root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+id+'"]');
- await item.evaluate(el=>{
-  el.checked=true;
-  el.dispatchEvent(new Event('change',{bubbles:true}));
- });
- await expect(root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+id+'"]'))
-  .toBeChecked();
-}
 async function alignToReadingPosition(page,id){
  return page.evaluate(id=>{
   const s=document.querySelector('#modernOriginRoot').shadowRoot;
@@ -95,8 +87,8 @@ for(const width of [390,1366]){
   const selectedIds=await Promise.all([8,9].map(async n=>
    rows.nth(n).locator('.item-name').getAttribute('data-id')));
   const nextId=await rows.nth(10).locator('.item-name').getAttribute('data-id');
-  await selectBulk(root,selectedIds[0]);
-  await selectBulk(root,selectedIds[1]);
+  await pickTask(root,selectedIds[0]);
+  await pickTask(root,selectedIds[1]);
   const before=await alignToReadingPosition(page,selectedIds[1]);
   expect(before).toBeGreaterThan(105);
   expect(before).toBeLessThan(270);
@@ -115,26 +107,27 @@ for(const width of [390,1366]){
  });
 }
 
-test('Origin 320px bulk completing the last search match focuses the visible query',async({page})=>{
+test('Origin 320px bulk completing the last search match focuses the current filter without opening the keyboard',async({page})=>{
  test.setTimeout(90000);
  const root=await launch(page,320);
  const {ids}=await seed(page,1,'最後の一致');
  const query=root.locator('#originTaskQuery');
  await query.fill('最後の一致');
  await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(1);
- await selectBulk(root,ids[0]);
+ await pickTask(root,ids[0]);
  await completeSelected(page,root);
  await expect(root.locator('.origin-task-empty')).toBeVisible();
  await expect(query).toHaveValue('最後の一致');
- await expect(query).toBeFocused();
- const q=await query.evaluate(el=>({top:el.getBoundingClientRect().top,bottom:el.getBoundingClientRect().bottom}));
+ const current=root.locator('[data-action="task-filter"][aria-pressed="true"]');
+ await expect(current).toBeFocused();
+ const q=await current.evaluate(el=>({top:el.getBoundingClientRect().top,bottom:el.getBoundingClientRect().bottom}));
  expect(q.bottom).toBeGreaterThan(60);
  expect(q.top).toBeLessThan(844);
  expect(await page.evaluate(id=>window.WorkBoardPaletteBridge.readSnapshot().tasks.find(t=>t.id===id)?.completed,ids[0])).toBe(true);
 });
 
 
-test('Origin 390px one-tap completion and inline status change preserve the next keyboard action',async({page})=>{
+test('Origin 390px one-tap completion and status change preserve the next keyboard action',async({page})=>{
  test.setTimeout(120000);
  const root=await launch(page,390);
  const state=await seed(page,12,'単独操作復帰');
@@ -161,8 +154,7 @@ test('Origin 390px one-tap completion and inline status change preserve the next
   .toHaveAttribute('aria-pressed','true');
  const statusId=await rows.nth(3).locator('.item-name').getAttribute('data-id');
  const afterStatusId=await rows.nth(4).locator('.item-name').getAttribute('data-id');
- await root.locator('.origin-task-collection [data-action="task-inline-status"][data-id="'+statusId+'"]')
-  .selectOption(state.secondStatus);
+ await setStatus(root,statusId,state.secondStatus);
  await expect(root.locator('.origin-task-collection .item-name[data-id="'+statusId+'"]')).toHaveCount(0);
  await expect(root.locator('.origin-task-collection .item-name[data-id="'+afterStatusId+'"]')).toBeFocused();
  await expect(query).toHaveValue('単独操作復帰');

@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
@@ -100,7 +101,7 @@ for (const width of [1366, 390]) test(`${width}px：権限の変更と書き出�
 
 test('管理者でない人には、記録の画面を出さない', async ({ page }) => {
   await visit(page, '編集');
-  await page.locator('[data-route="tools"]:visible').first().click();
+  await openRoute(page,null,'tools');
   await page.locator('[data-action="tool-tab"][data-value="settings"]').click();
   await expect(page.locator('[data-group="groups"]')).toBeVisible();
   await expect(page.locator('[data-group="audit"]')).toHaveCount(0);

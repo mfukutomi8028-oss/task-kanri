@@ -1,3 +1,4 @@
+import { openMenu } from './helpers/origin-phone.mjs';
 import { test, expect } from '@playwright/test';
 
 const ROOM = 'day-focus-v805';
@@ -80,14 +81,16 @@ test('「あとで」は、今すぐ戻せる。検索では見つかる。過�
 for (const width of [1366, 390]) test(`今日やることに入れて並べ替え、終えたものは外れる（${width}px）`, async ({ page }) => {
   const root = await boot(page, { width, height: 844 });
   await addTask(page, '電話機の交換', { dueDate: await day(page, 0) }); await addTodo(page, '見積もり');
-  await root.getByRole('button', { name: '電話機の交換を今日やることに入れる' }).click();
-  await root.locator('.mini-todo .todo-title').click();
+  if (width < 771) { await openMenu(root, '電話機の交換'); await root.locator('#phoneSheet').getByRole('button', { name: '今日やることに入れる' }).click(); }
+  else await root.getByRole('button', { name: '電話機の交換を今日やることに入れる' }).click();
+  await root.locator('.mini-todo .todo-title, .phone-row .todo-text').first().click();
   await root.locator('#sheet').getByRole('button', { name: '見積もりを今日やることに入れる' }).click();
   await expect(root.locator('#sheet [data-day-pick]')).toHaveAttribute('aria-pressed', 'true');
   await root.locator('#sheet [data-action="close"]').first().click();
-  const names = root.locator('.day-pick-name');
-  await expect(names).toHaveText(['電話機の交換', '見積もり']);
-  await root.getByRole('button', { name: '見積もりを上へ' }).click();
+  const names = root.locator('.day-picks').locator(width < 771 ? '.phone-main :is(.item-name,.todo-text)' : '.day-pick-name');
+  await expect(names).toHaveText(width < 771 ? [/電話機の交換/, '見積もり'] : ['電話機の交換', '見積もり']);
+  if (width < 771) { await openMenu(root, '見積もり'); await root.locator('#phoneSheet').getByRole('button', { name: '上へ動かす' }).click(); }
+  else await root.getByRole('button', { name: '見積もりを上へ' }).click();
   await expect(names).toHaveText(['見積もり', '電話機の交換']);
   await page.reload(); await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');
   await expect(names).toHaveText(['見積もり', '電話機の交換']);

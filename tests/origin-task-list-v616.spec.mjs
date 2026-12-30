@@ -1,3 +1,4 @@
+import { setStatus } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Offline synthetic room: exercise the real Origin + canonical bridge without remote Firebase.
@@ -80,6 +81,20 @@ for(const width of [320,390,1366]){
   test.setTimeout(90000);
   const root=await launch(page,width,'status-hit');
   const [id]=await seedTasks(page,[{title:'点検結果の確認',days:1}]);
+  if(width<768){
+   const more=root.locator('.origin-task-collection .phone-more[data-id="'+id+'"]');
+   await more.click();
+   const chip=root.locator('#phoneSheet').getByRole('button',{name:'対応中',exact:true});
+   const box=await chip.boundingBox();
+   expect(box.height).toBeGreaterThanOrEqual(44);
+   expect(box.width).toBeGreaterThanOrEqual(44);
+   await chip.press('Enter');
+   await expect.poll(()=>page.evaluate(taskId=>
+    window.WorkBoardPaletteBridge.readSnapshot().tasks.find(t=>t.id===taskId)?.status,id)
+   ).toBe('対応中');
+   await expect(root.locator('.origin-task-collection .phone-row[data-id="'+id+'"] :focus')).toHaveCount(1);
+   return;
+  }
   const control=root.locator('.origin-task-collection [data-action="task-inline-status"][data-id="'+id+'"]');
   await expect(control).toBeVisible();
   const rect=await control.evaluate(el=>el.getBoundingClientRect().toJSON());
@@ -110,8 +125,12 @@ for(const width of [390,1366]){
    return {checklist:t.checklist.map(x=>({text:x.text,done:x.done})),revision:t.revision};
   },id);
   const row=root.locator('.origin-task-collection .item-row',{hasText:'ネットワーク機器の設定確認'});
+  if(width<768){
+   await expect(row.locator('.phone-meta')).toContainText('1/3');
+   await expect(root.locator('.origin-next-task-queue')).toHaveCount(0);
+   return;
+  }
   await expect(row.locator('.origin-task-progress-pill')).toContainText('残り2件');
-  if(width<768)await root.locator('[data-action="task-advanced-toggle"]').click();
   await root.locator('[data-action="task-density"]').click();
   await expect(row.locator('.origin-task-insight-next')).toContainText('差分の照合');
   await expect(row.locator('.origin-task-insight-next')).not.toContainText('構成確認');
@@ -132,7 +151,7 @@ test('Origin empty task list has no queue while retaining task creation',async({
  const root=await launch(page,390,'empty-tasks');
  await expect(root.locator('.origin-next-task-queue')).toHaveCount(0);
  await expect(root.locator('.origin-task-collection .empty')).toBeVisible();
- await expect(root.locator('.origin-page-primary[data-action="new"][data-kind="tasks"]')).toBeVisible();
+ await expect(root.locator('#createBtn')).toBeVisible();
  await expect(root.locator('#originTaskQuery')).toBeVisible();
 });
 
@@ -155,7 +174,8 @@ for(const width of [320,390,1366]){
   await expect(root.locator('#originTaskQuery')).toHaveValue('');
   await expect(root.locator('.origin-task-collection .item-row')).toHaveCount(1);
 
-  await root.locator('.origin-task-collection [data-action="task-inline-status"]').selectOption('対応中');
+  if(width<768)await setStatus(root,await root.locator('.origin-task-collection .item-name').getAttribute('data-id'),'対応中');
+  else await root.locator('.origin-task-collection [data-action="task-inline-status"]').selectOption('対応中');
   // The canonical task.complete action asks for an optional completion memo.
   // Playwright dismisses unhandled dialogs, which cancels the write.
   page.once('dialog',dialog=>{void dialog.accept('回帰検査で完了')});

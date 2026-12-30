@@ -1,3 +1,4 @@
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // 受信箱のまとめ・あとで確認・期限のお知らせを、端末内だけの合成データで確認する。
@@ -122,7 +123,7 @@ test('期限のお知らせは夕方に1回だけ出て、期限を直すと内�
 test('期限のお知らせは時刻を変えられ、受け取らない設定にもできる', async ({ page }) => {
   const root = await open(page, { width: 390, time: '2027-01-15T16:50:00' });
   await addTask(page, '点検', '2027-01-16');
-  const settings = async () => { await root.locator('#originSettingsToggle').click(); await root.locator('#originNoticeSettingsButton').click(); return root.locator('#noticeSettingsDialog'); };
+  const settings = async () => { await openSettings(root); await root.locator('#originNoticeSettingsButton').click(); return root.locator('#noticeSettingsDialog'); };
   let dialog = await settings();
   await dialog.locator('[name="evening"]').fill('16:55');
   if (process.env.SHOT) { await dialog.locator('[name="evening"]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOT}/due-settings.png` }); }
