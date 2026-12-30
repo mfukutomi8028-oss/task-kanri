@@ -1,4 +1,5 @@
 // Ver.720: 直後の「元に戻す」、項目を直接開くリンク、通信が切れたときの帯。
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 const ROOM = 'undo-link-v720';
@@ -126,7 +127,7 @@ test('文字の大きさはこの端末に残り、標準へ戻すと元の大�
   const root = await open(page);
   await addTask(page, { title: '電話機の交換' });
   await route(root, 'tasks');
-  const size = () => row(root, '電話機').evaluate(node => parseFloat(getComputedStyle(node).fontSize)), choose = value => root.locator('#originSettingsToggle').click().then(() => root.locator('#originTextSize').selectOption(value));
+  const size = () => row(root, '電話機').evaluate(node => parseFloat(getComputedStyle(node).fontSize)), choose = value => openSettings(root).then(() => root.locator('#originTextSize').selectOption(value));
   const standard = await size();
   await choose('xlarge');
   await expect.poll(size).toBeCloseTo(standard * 1.25, 0);

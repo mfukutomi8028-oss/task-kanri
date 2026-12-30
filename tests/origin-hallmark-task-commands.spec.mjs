@@ -32,12 +32,11 @@ async function launch(page,baseURL,width){
 }
 
 for(const width of [320,390]){
- test('Origin '+width+'px fits task views and filter disclosure on one touch row',async({page,baseURL},testInfo)=>{
+ test('Origin '+width+'px fits search and filter disclosure on one touch row',async({page,baseURL},testInfo)=>{
   const root=await launch(page,baseURL,width);
   const board=root.getByRole('button',{name:'ボード',exact:true});
   const toggle=root.locator('[data-action="task-advanced-toggle"]');
   const query=root.getByRole('searchbox',{name:'タスクを検索'});
-  const jump=root.getByRole('button',{name:'表示中のタスクの先頭へ移動'});
   await board.click();
   const task=root.getByRole('button',{name:'端末点検の詳細を開く',exact:true});
   await expect(task).toBeVisible();
@@ -47,10 +46,10 @@ for(const width of [320,390]){
   const screenshot=process.env.ORIGIN_HALLMARK_EVIDENCE;
   if(screenshot)await page.screenshot({path:screenshot+'/'+width+'-board.png',animations:'disabled'});
   const b=await board.boundingBox(),f=await toggle.boundingBox(),card=await task.boundingBox();
-  const q=await query.boundingBox(),j=await jump.boundingBox();
+  const q=await query.boundingBox();
   await testInfo.attach('closed layout', {body:JSON.stringify({width,viewY:b.y,filtersY:f.y,cardTitleY:card.y,searchWidth:q.width}),contentType:'application/json'});
   if(screenshot)console.log(JSON.stringify({width,viewY:b.y,filtersY:f.y,cardTitleY:card.y,searchWidth:q.width}));
-  expect.soft(Math.abs(b.y-f.y),'layout choices and details share one row').toBeLessThanOrEqual(3);
+  expect.soft(Math.abs(q.y-f.y),'search and details share one row').toBeLessThanOrEqual(3);
   const bottomNav=await root.locator('#mobileNav').boundingBox();
   expect.soft(card.y+card.height,'the first work item title is fully above the bottom navigation').toBeLessThanOrEqual(bottomNav.y);
   const lanes=await root.getByRole('navigation',{name:'ボードの状態列へ移動'}).getByRole('button').evaluateAll(
@@ -58,14 +57,14 @@ for(const width of [320,390]){
   expect.soft(new Set(lanes.map(lane=>lane.y)).size,'the default status shortcuts and the done lane fit one row').toBe(1);
   expect(lanes).toHaveLength(5);
   for(const lane of lanes)expect(lane.height).toBeGreaterThanOrEqual(44);
-  for(const rect of [b,f,q,j])expect(rect.height).toBeGreaterThanOrEqual(44);
-  expect(f.x).toBeGreaterThanOrEqual(b.x+b.width);
+  for(const rect of [b,f,q])expect(rect.height).toBeGreaterThanOrEqual(44);
+  expect(f.x).toBeGreaterThanOrEqual(q.x+q.width);
   expect(f.x+f.width).toBeLessThanOrEqual(width);
 
   await root.getByRole('button',{name:'自分の担当',exact:true}).click();
   await expect(task).toBeVisible();
   await expect(toggle.locator('.origin-advanced-count')).toContainText('1');
-  expect.soft(Math.abs((await board.boundingBox()).y-(await toggle.boundingBox()).y),'applying a filter does not add a toolbar row').toBeLessThanOrEqual(3);
+  expect.soft(Math.abs((await query.boundingBox()).y-(await toggle.boundingBox()).y),'applying a filter does not add a toolbar row').toBeLessThanOrEqual(3);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded','true');
   const sort=root.locator('#originTaskSort');
@@ -81,7 +80,6 @@ for(const width of [320,390]){
   await expect(sort).toBeHidden();
   await expect(query).toHaveValue('');
   await expect(board).toHaveAttribute('aria-pressed','true');
-  await expect(jump).toBeEnabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
  });
 }

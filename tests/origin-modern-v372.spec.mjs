@@ -1,3 +1,5 @@
+import { openRoute, openSettings } from './helpers/origin-nav.mjs';
+import { pickTask } from './helpers/origin-phone.mjs';
 import { test, expect } from '@playwright/test';
 import { reopenAs } from './helpers/local-mode.mjs';
 test('Modern origin renders real app data and can switch back to Classic', async ({page}) => {
@@ -275,7 +277,7 @@ test('Origin mobile header and schedule search fit at 320px',async({page})=>{
  expect(metrics.left).toBeGreaterThanOrEqual(-1);
  expect(metrics.right).toBeLessThanOrEqual(321);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  await expect(host.locator('#originMemoQuery')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
 });
@@ -438,8 +440,7 @@ test('Origin 390px task list shows due time and filters without writing source d
  await host.locator('#mobileNav [data-route="tasks"]').click();
  const rows=host.locator('.origin-task-collection .item-row');
  await expect(rows).toHaveCount(2);
- await expect(rows.first().locator('.origin-task-mobile-due')).toBeVisible();
- await expect(rows.first().locator('.origin-task-mobile-due')).toContainText('15:30');
+ await expect(rows.first().locator('.phone-meta')).toContainText('15:30');
  await expect(rows.first().locator('.item-name')).toHaveText('低優先の仕事');
  await expect(host.locator('[data-action="task-advanced-toggle"]')).toHaveAttribute('aria-expanded','false');
  await host.locator('[data-action="task-advanced-toggle"]').click();
@@ -582,8 +583,11 @@ test('Origin Today changes the schedule label with selected day at 320px',async(
  const date=await day.getAttribute('data-date');
  await day.click();
  await expect(host.locator('.right-stack .section-head h2').first()).toContainText('選択日の予定');
- await expect(host.locator('.origin-today-shortcuts [data-kind="events"]')).toHaveAttribute('data-date',date);
  await expect(host.locator('.origin-today-todo-add')).toBeVisible();
+ // 右下の追加ボタンから作る予定も、選んだ日で始まる。
+ await host.locator('#createBtn').click();
+ await host.locator('#createMenu [data-kind="events"]').click();
+ await expect(host.locator('#editForm [name="startAt"]')).toHaveValue(new RegExp('^'+date));
  const width=await page.evaluate(()=>document.documentElement.scrollWidth);
  expect(width).toBeLessThanOrEqual(323);
 });
@@ -638,7 +642,7 @@ test('Origin memo inspector keeps paper color and exposes all swatches',async({p
    });
    if(!result?.ok)throw new Error('memo create failed');
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  await host.locator('.origin-memo-shell .memo-card',{hasText:'色を引き継ぐメモ'}).click();
  const sheet=host.locator('#sheet');
  await expect(sheet.locator('.origin-memo-paper')).toHaveAttribute('data-paper-color','peach');
@@ -880,7 +884,7 @@ test('Origin task groups collapse without changing data or resetting mobile stat
  const rail=host.locator('.status-rail');
  const scroll=await rail.evaluate(el=>{el.scrollLeft=120;return el.scrollLeft});
  expect(scroll).toBeGreaterThan(20);
- await rows.first().locator('[data-action="bulk-toggle"]').check();
+ await pickTask(host,await rows.first().locator('.item-name').getAttribute('data-id'));
  await expect(host.locator('.bulkbar')).toContainText('1件選択中');
  await group.click();
  await expect(host.locator('.bulkbar')).toHaveCount(0);
@@ -940,14 +944,8 @@ test('Origin memo compact list preserves card workflow and filtered position at 
  await expect(cards).toHaveCount(2);
  await expect(host.locator('.origin-filter-current')).toContainText('手順書');
  await page.setViewportSize({width:320,height:760});
- // Every swatch remains touch-sized, in one horizontally scrollable strip.
- const swatches=host.locator('.origin-memo-list .origin-memo-shell').first().locator('.origin-color-dot');
- await expect(swatches).toHaveCount(6);
- const targets=await swatches.evaluateAll(nodes=>nodes.map(el=>{
-   const r=el.getBoundingClientRect();return {top:r.top,height:r.height};
- }));
- expect(Math.max(...targets.map(t=>t.top))-Math.min(...targets.map(t=>t.top))).toBeLessThan(2);
- expect(targets.every(t=>t.height>=44)).toBe(true);
+ // スマホの一覧では、色の変更は編集の画面で行う。
+ await expect(host.locator('.origin-memo-list .origin-memo-shell').first().locator('.origin-color-dot').first()).toBeHidden();
  await expect(host.locator('[data-action="memo-advanced-toggle"]')).toHaveAttribute('aria-expanded','false');
  await host.locator('[data-action="memo-advanced-toggle"]').click();
  const colors=host.locator('.origin-memo-filters');
@@ -1050,7 +1048,7 @@ test('Origin search result detail returns to the same query and type filter',asy
 
 test('Origin filtered memo recolor keeps keyboard focus on a visible item or color filter',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-color-filter-focus-room',390);
+ const host=await launchOriginV415(page,'origin-color-filter-focus-room',1366);
  const fixtures=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteMemoBridgeV369;
    const {roomId,currentUser}=window.WorkBoardPaletteBridge.readSnapshot();
@@ -1063,8 +1061,7 @@ test('Origin filtered memo recolor keeps keyboard focus on a visible item or col
    }
    return bridge.readSnapshot().map(({id,updatedAt})=>({id,updatedAt}));
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
- await host.locator('[data-action="memo-advanced-toggle"]').click();
+ await openRoute(host,1366,'notes');
  const mintFilter=host.locator('[data-action="memo-color-filter"][data-value="mint"]');
  await mintFilter.click();
  const cards=host.locator('.origin-memo-shell .memo-card');
@@ -1104,10 +1101,9 @@ test('Origin removes remotely completed tasks from bulk selection before acting'
  await host.locator('#mobileNav [data-route="tasks"]').click();
  const rows=host.locator('.origin-task-collection .item-row');
  await expect(rows).toHaveCount(2);
- const selected=rows.first().locator('[data-action="bulk-toggle"]');
- const targetId=await selected.getAttribute('data-id');
+ const targetId=await rows.first().locator('.item-name').getAttribute('data-id');
  expect(ids).toContain(targetId);
- await selected.check();
+ await pickTask(host,targetId);
  await expect(host.locator('.bulkbar')).toContainText('1件選択中');
  // The completion action normally requests a completion memo. Simulate a remote
  // state transition through the existing non-interactive canonical writer.
@@ -1120,7 +1116,7 @@ test('Origin removes remotely completed tasks from bulk selection before acting'
  expect(result?.ok).toBe(true);
  await expect(rows).toHaveCount(1);
  await expect(host.locator('.bulkbar')).toHaveCount(0);
- await expect(rows.first().locator('[data-action="bulk-toggle"]')).toBeFocused();
+ await expect(rows.first().locator('.item-name')).toBeFocused();
  const saved=await page.evaluate(id=>window.WorkBoardPaletteBridge.readSnapshot()
    .tasks.find(t=>t.id===id),targetId);
  expect(saved?.completed).toBe(true);
@@ -1200,7 +1196,7 @@ test('Origin long titles and theme contrast fit at 320, 390 and desktop widths',
  for(const width of [320,390,1366]){
    await page.setViewportSize({width,height:820});
    for(const theme of ['light','dark']){
-     if(await host.getAttribute('data-theme')!==theme){await host.locator('#originSettingsToggle').click();await host.locator('#themeBtn').click();await host.locator('#originSettingsPanel [data-action="settings-close"]').click();}
+     if(await host.getAttribute('data-theme')!==theme){await openSettings(host);await host.locator('#themeBtn').click();await host.locator('#originSettingsPanel [data-action="settings-close"]').click();}
      await expect(host).toHaveAttribute('data-theme',theme);
      const contrast=await host.locator('#createBtn').evaluate(el=>{
        const css=getComputedStyle(el);
@@ -1222,8 +1218,7 @@ test('Origin long titles and theme contrast fit at 320, 390 and desktop widths',
      expect(colorsTransition).not.toContain('background-color');
      expect(colorsTransition).not.toContain('color');
      for(const route of routes){
-       const nav=width<=770?'#mobileNav':'#desktopNav';
-       await host.locator(nav+' [data-route="'+route+'"]').click();
+       await openRoute(host,width,route);
        const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);
        expect(overflow,route+' at '+width+'px '+theme).toBeLessThanOrEqual(3);
        const selector=route==='tasks'?'.origin-task-collection .item-name'
@@ -1245,7 +1240,9 @@ test('Origin long titles and theme contrast fit at 320, 390 and desktop widths',
          // Visually clamped titles remain available in full without opening
          // the record; desktop users can hover, touch users still open details.
          const openTarget=route==='notes'?title.locator('..'):title;
-         expect(await openTarget.getAttribute('title')).toBe((await title.textContent()).trim());
+         // スマホの一覧は、件名の読み上げ名（〇〇の詳細を開く）で全文が分かる。
+         const phoneRow=await openTarget.evaluate(el=>Boolean(el.closest('.phone-row')));
+         expect(phoneRow?await openTarget.evaluate(el=>el.getAttribute('aria-label')||el.textContent):await openTarget.getAttribute('title')).toContain((await title.textContent()).trim());
        }else{
          await expect(host.locator('.origin-schedule-view')).toBeVisible();
        }
@@ -1392,7 +1389,7 @@ test('Origin 320px and 390px inspectors keep long headings scrollable and footer
      {route:'todos',selector:'.origin-todo-main .todo-entry .todo-text',kind:'todos'},
      {route:'notes',selector:'.origin-memo-shell .memo-card',kind:'notes'}
    ]){
-     await host.locator('#mobileNav [data-route="'+entry.route+'"]').click();
+     await openRoute(host,width,entry.route);
      await host.locator(entry.selector).first().click();
      await expect(host.locator('#overlay')).toBeVisible();
      await expect(heading).toHaveText(titles[entry.kind]);
@@ -1650,7 +1647,7 @@ test('Origin mobile ToDo search opens on demand and finds pending title or memo'
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
 });
 
-test('Origin mobile task and memo search remain first and jump to visible records',async({page})=>{
+test('Origin mobile task and memo search remain first and show visible records',async({page})=>{
  test.setTimeout(90000);
  const host=await launchOriginV415(page,'origin-search-first-task-memo-v588',390);
  await page.evaluate(async()=>{
@@ -1681,9 +1678,8 @@ test('Origin mobile task and memo search remain first and jump to visible record
  expect(order.search).toBeLessThan(order.filters);
  await host.locator('#originTaskQuery').fill('IPアドレス');
  await expect(host.locator('.origin-task-collection .item-row')).toHaveCount(1);
- await host.locator('[data-action="jump-result"][data-kind="tasks"]').click();
- await expect(host.locator('.origin-task-collection .item-name')).toBeFocused();
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await host.locator('#originTaskQuery').blur();
+ await openRoute(host,390,'notes');
  const memoOrder=await host.evaluate(el=>{
   const s=el.shadowRoot;
   return {search:s.querySelector('#originMemoQuery').getBoundingClientRect().top,
@@ -1694,13 +1690,10 @@ test('Origin mobile task and memo search remain first and jump to visible record
  await expect(grid).toHaveClass(/origin-memo-list/);
  await host.locator('#originMemoQuery').fill('ネットワーク');
  await expect(host.locator('.memo-grid .memo-card')).toHaveCount(1);
- await host.locator('[data-action="jump-result"][data-kind="memos"]').click();
- await expect(host.locator('.memo-grid .memo-card')).toBeFocused();
  await host.locator('[data-action="memo-layout"][data-value="cards"]').click();
  await expect(grid).not.toHaveClass(/origin-memo-list/);
  await host.locator('#mobileNav [data-route="calendar"]').click();
- await expect(host.locator('[data-action="jump-result"][data-kind="events"]')).toBeDisabled();
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  await expect(grid).not.toHaveClass(/origin-memo-list/);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
 });
@@ -1734,7 +1727,7 @@ test('Origin 320px advanced filter drawers reduce unused controls without changi
  await expect(host.locator('.status-rail')).toBeHidden();
  await expect(host.locator('#originTaskSort')).toBeHidden();
  await expect(host.locator('.tab-pills [data-action="task-filter"]').first()).toBeVisible();
- await expect(host.locator('[data-action="new"][data-kind="tasks"]').first()).toBeVisible();
+ await expect(host.locator('#createBtn')).toBeVisible();
  await toggler.click();
  await expect(toggler).toHaveAttribute('aria-expanded','true');
  await expect(host.locator('.status-rail')).toBeVisible();
@@ -1749,12 +1742,12 @@ test('Origin 320px advanced filter drawers reduce unused controls without changi
  await expect(host.locator('.condition-chip')).toContainText('状態 '+chosen);
  await host.locator('[data-action="task-reset"]').click();
  await expect(toggler).not.toContainText('適用中');
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  const memoToggle=host.locator('[data-action="memo-advanced-toggle"]');
  await expect(memoToggle).toHaveAttribute('aria-expanded','false');
  await expect(host.locator('.origin-memo-filters')).toBeHidden();
  await expect(host.locator('#originMemoSort')).toBeHidden();
- await expect(host.locator('[data-action="new"][data-kind="memos"]').first()).toBeVisible();
+ await expect(host.locator('#createBtn')).toBeVisible();
  await memoToggle.click();
  await expect(host.locator('.origin-memo-filters')).toBeVisible();
  await host.locator('[data-action="memo-color-filter"][data-value="mint"]').click();
@@ -1798,7 +1791,7 @@ test('Origin progressively displays large task groups and never changes canonica
  await expect(summary).toContainText('表示 55件');
  await expect(summary).toContainText('画面に24件');
  await expect(host.locator('.origin-task-group-toggle').first()).toContainText('55件');
- await expect(host.locator('.origin-task-mobile-assignee').first()).toBeVisible();
+ await expect(host.locator('.phone-meta').first()).toBeVisible();
  const group=host.locator('.origin-task-group-rows').first();
  await expect(group.locator('.origin-task-more')).toContainText('24 / 55件');
  await group.locator('[data-action="task-load-more"]').click();
@@ -1810,7 +1803,7 @@ test('Origin progressively displays large task groups and never changes canonica
  await group.locator('[data-action="task-show-all"]').click();
  await expect(rows).toHaveCount(55);
  await expect(group.locator('.origin-task-more')).toHaveCount(0);
- await rows.first().locator('[data-action="bulk-toggle"]').check();
+ await pickTask(host,await rows.first().locator('.item-name').getAttribute('data-id'));
  await expect(host.locator('.bulkbar')).toContainText('1件選択中');
  const toggle=host.locator('.origin-task-group-toggle').first();
  await toggle.click();
@@ -1888,7 +1881,7 @@ test('Origin 390px memo library progressively shows 29 notes without modifying t
   }
   return memo.readSnapshot().map(({id,revision,updatedAt,paperColor})=>({id,revision,updatedAt,paperColor}));
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  const cards=host.locator('.memo-grid .memo-card');
  const grid=host.locator('.memo-grid');
  const summary=host.locator('.origin-memo-result');
@@ -1946,7 +1939,7 @@ test('Origin returns to the edited memo after it moves beyond the initial 24 car
   }
   return bridge.readSnapshot().find(m=>m.title==='復帰位置テスト 005').id;
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  await host.locator('[data-action="memo-advanced-toggle"]').click();
  await host.locator('#originMemoSort').selectOption('title');
  const cards=host.locator('.memo-grid .memo-card');
@@ -2035,7 +2028,7 @@ test('Origin detail next/previous crosses the first 24 tasks and memos without m
  await expect(taskRows).toHaveCount(26);
  await expect(host.locator('.origin-task-collection .item-name',{hasText:targetTask})).toBeFocused();
 
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  const cards=host.locator('.memo-grid .memo-card');
  await expect(cards).toHaveCount(24);
  await cards.nth(23).click();
@@ -2127,7 +2120,7 @@ test('Origin mobile details share a readable hierarchy for tasks, ToDo, appointm
  await expect(reading.locator('.origin-detail-section .record-description')).toContainText('次の行');
  await sheet.locator('.sheet-close').click();
 
- await nav.locator('[data-route="notes"]').click();
+ await openRoute(host,390,'notes');
  await host.locator('.origin-memo-shell .memo-card',{hasText:'詳細のメモ表示'}).click();
  await expect(reading).toHaveAttribute('data-kind','memos');
  await expect(reading.locator('.origin-memo-summary')).toContainText('固定');
@@ -2463,7 +2456,7 @@ test('Origin ToDo progressively renders pending and archived rows with continuou
 
 test('Origin task, ToDo and note rows edit directly and restore the inspected list row',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-list-quick-edit-v499-room',320);
+ const host=await launchOriginV415(page,'origin-list-quick-edit-v499-room',1366);
  const ids=await page.evaluate(async()=>{
   const bridge=window.WorkBoardPaletteBridge,memoBridge=window.WorkBoardPaletteMemoBridgeV369,s=bridge.readSnapshot();
   const task=await bridge.dispatch({
@@ -2486,7 +2479,7 @@ test('Origin task, ToDo and note rows edit directly and restore the inspected li
  });
  expect(Object.values(ids).every(Boolean)).toBe(true);
  const sheet=host.locator('#sheet');
- await host.locator('#mobileNav [data-route="tasks"]').click();
+ await host.locator('#desktopNav [data-route="tasks"]').click();
  const task=host.locator('.origin-task-collection .item-row',{hasText:'直接編集するタスク'});
  await expect(task.locator('.origin-task-detail-arrow')).toBeVisible();
  await expect(task.locator('[data-action="task-done"]')).toBeVisible();
@@ -2495,7 +2488,7 @@ test('Origin task, ToDo and note rows edit directly and restore the inspected li
    width:button.getBoundingClientRect().width,height:button.getBoundingClientRect().height,
    display:getComputedStyle(button).display
  }));
- expect(taskEditHit.width).toBeGreaterThanOrEqual(64);
+ expect(taskEditHit.width).toBeGreaterThanOrEqual(44);
  expect(taskEditHit.height).toBeGreaterThanOrEqual(44);
  expect(taskEditHit.display).toBe('flex');
  await task.locator('[data-action="list-quick-edit"]').click();
@@ -2518,7 +2511,7 @@ test('Origin task, ToDo and note rows edit directly and restore the inspected li
  await changedTask.locator('.item-name').click();
  await expect(sheet.locator('#panelHeading')).toHaveText('直接編集するタスク・更新');
  await sheet.locator('.sheet-close').click();
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  const todo=host.locator('.origin-todo-list .todo-entry',{hasText:'直接編集するToDo'});
  await expect(todo.locator('[data-action="list-quick-edit"]')).toBeVisible();
  await expect(todo.locator('.todo-edit[data-action="open"]')).toBeVisible();
@@ -2538,7 +2531,7 @@ test('Origin task, ToDo and note rows edit directly and restore the inspected li
  await todo.locator('.todo-edit').click();
  await expect(sheet).toContainText('一覧から補足を更新');
  await sheet.locator('.sheet-close').click();
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,1366,'notes');
  const note=host.locator('.origin-memo-shell',{hasText:'直接編集するメモ'});
  const actionRow=note.locator('.origin-memo-action-row');
  await expect(actionRow.locator('.origin-memo-colors [data-action="memo-color"]')).not.toHaveCount(0);
@@ -2584,7 +2577,7 @@ test('Origin task, ToDo and note rows edit directly and restore the inspected li
   return {task:task?.title,todo:todo?.memo,memo:memo?.body};
  },ids);
  expect(state).toEqual({task:'直接編集するタスク・更新',todo:'一覧から補足を更新',memo:'一覧から本文を更新'});
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 
@@ -2652,14 +2645,14 @@ test('Origin inline error persists through unrelated edits until the invalid val
 
 test('Origin memo revision conflict retains the draft and exposes safe copying',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-memo-conflict-recovery-20261107',320);
+ const host=await launchOriginV415(page,'origin-memo-conflict-recovery-20261107',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteMemoBridgeV369,s=window.WorkBoardPaletteBridge.readSnapshot();
    const result=await b.dispatch({type:'memo.create',ownerRoom:s.roomId,ownerUser:s.currentUser,
      title:'更新競合の確認',body:'編集前の本文',category:'手順',tags:[],pinned:false,paperColor:'ivory'});
    if(!result?.ok)throw Error('memo.create '+result?.error);
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,1366,'notes');
  await host.locator('.origin-memo-shell',{hasText:'更新競合の確認'}).locator('[data-action="list-quick-edit"]').click();
  const form=host.locator('#editForm[data-kind="memos"]');
  await expect(form).toBeVisible();
@@ -2713,14 +2706,14 @@ test('Origin offers a guarded explicit retry after a failed existing memo update
       }
     });
   });
-  const host=await launchOriginV415(page,'origin-memo-retry-recovery-20261107',320);
+  const host=await launchOriginV415(page,'origin-memo-retry-recovery-20261107',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteMemoBridgeV369,s=window.WorkBoardPaletteBridge.readSnapshot();
    const result=await b.dispatch({type:'memo.create',ownerRoom:s.roomId,ownerUser:s.currentUser,
      title:'通信失敗の確認',body:'元の本文',category:'手順',tags:[],pinned:false,paperColor:'mint'});
    if(!result?.ok)throw Error('memo.create '+result?.error);
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,1366,'notes');
  await host.locator('.origin-memo-shell',{hasText:'通信失敗の確認'}).locator('[data-action="list-quick-edit"]').click();
  const form=host.locator('#editForm[data-kind="memos"]');
  await form.locator('[data-origin-note-editor]').fill('通信回復後に保存する本文');
@@ -2740,7 +2733,7 @@ test('Origin offers a guarded explicit retry after a failed existing memo update
 
 test('Origin ToDo edit commits title, memo and completion as a single revision',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-atomic-20261107',320);
+ const host=await launchOriginV415(page,'origin-todo-atomic-20261107',1366);
  const before=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge;
    const result=await bridge.dispatch({type:'todo.create',text:'原子更新するToDo',memo:'古い補足'});
@@ -2748,7 +2741,7 @@ test('Origin ToDo edit commits title, memo and completion as a single revision',
    const item=bridge.readSnapshot().todos.find(todo=>todo.text==='原子更新するToDo');
    return {id:item.id,revision:item.revision};
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('.origin-todo-list .todo-entry',{hasText:'原子更新するToDo'})
    .locator('[data-action="list-quick-edit"]').click();
  const form=host.locator('#editForm[data-kind="todos"]');
@@ -2774,18 +2767,18 @@ test('Origin ToDo edit commits title, memo and completion as a single revision',
  expect(unchanged.completed).toBe(true);
  expect(unchanged.completedAt).toBe(after.completedAt);
  expect(unchanged.revision).toBe(after.revision+1);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin ToDo edit detects a newer revision without losing changes or toggling status',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-conflict-20261107',320);
+ const host=await launchOriginV415(page,'origin-todo-conflict-20261107',1366);
  await page.evaluate(async()=>{
    const result=await window.WorkBoardPaletteBridge.dispatch({
      type:'todo.create',text:'他端末更新を検出するToDo',memo:'最初の補足'});
    if(!result?.ok)throw Error('create: '+result?.error);
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('.origin-todo-list .todo-entry',{hasText:'他端末更新を検出するToDo'})
    .locator('[data-action="list-quick-edit"]').click();
  const form=host.locator('#editForm[data-kind="todos"]');
@@ -2814,8 +2807,8 @@ test('Origin ToDo edit detects a newer revision without losing changes or toggli
 
 test('Origin new ToDo honors its initial completed status in one create',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-create-completed-20261107',320);
- await host.locator('#mobileNav [data-route="todos"]').click();
+ const host=await launchOriginV415(page,'origin-todo-create-completed-20261107',1366);
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('#workspace [data-action="new"][data-kind="todos"]').click();
  const form=host.locator('#editForm[data-kind="todos"]');
  await expect(form).toBeVisible();
@@ -2894,7 +2887,7 @@ test('Origin ToDo reopen returns focus to remaining history without jumping to p
 
 test('Origin ToDo editing completion returns to neighboring list row rather than auto-opening history',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-edited-status-focus-v511',320);
+ const host=await launchOriginV415(page,'origin-todo-edited-status-focus-v511',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    for(const title of ['編集移動A','編集移動B','編集移動C']){
@@ -2902,7 +2895,7 @@ test('Origin ToDo editing completion returns to neighboring list row rather than
      if(!r?.ok)throw Error('create: '+r?.error);
    }
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  const pending=host.locator('.origin-todo-list .todo-entry');
  const nextId=await pending.nth(2).locator('[data-action="todo-check"]').getAttribute('data-id');
  await pending.nth(1).locator('[data-action="list-quick-edit"]').click();
@@ -2918,7 +2911,7 @@ test('Origin ToDo editing completion returns to neighboring list row rather than
 
 test('Origin searches completed ToDos by explicit opt-in without changing progress totals',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-completed-search-v513',320);
+ const host=await launchOriginV415(page,'origin-completed-search-v513',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    for(const [text,memo,done] of [
@@ -2930,7 +2923,7 @@ test('Origin searches completed ToDos by explicit opt-in without changing progre
      if(!r?.ok)throw Error('create: '+r?.error);
    }
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  const workspace=host.locator('#workspace');
  await expect(workspace.locator('.origin-todo-metrics')).toContainText('完了 2件');
  await expect(workspace.locator('[role="progressbar"]')).toHaveAttribute('aria-valuenow','67');
@@ -2967,12 +2960,12 @@ test('Origin searches completed ToDos by explicit opt-in without changing progre
  await expect(workspace.locator('#originCompletedTodos .todo-entry')).toHaveCount(2);
  await expect(workspace.locator('.origin-todo-list .todo-entry')).toHaveCount(1);
  await expect(host.locator('[data-action="todo-search-toggle"]')).toHaveAttribute('aria-expanded','true');
- await expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
+ await expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin keeps search and focuses the next matching edit after a ToDo leaves the query',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-query-edit-continuity-v513',390);
+ const host=await launchOriginV415(page,'origin-query-edit-continuity-v513',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    for(const title of ['検索候補A','検索候補B','検索候補C','別のToDo']){
@@ -2980,7 +2973,7 @@ test('Origin keeps search and focuses the next matching edit after a ToDo leaves
      if(!r?.ok)throw Error('create: '+r?.error);
    }
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('[data-action="todo-search-toggle"]').click();
  const query=host.locator('#originTodoQuery');
  await query.fill('検索候補');
@@ -3000,12 +2993,12 @@ test('Origin keeps search and focuses the next matching edit after a ToDo leaves
  await expect(host.locator('#editForm [name="title"]')).toHaveValue('検索候補B');
  await host.locator('#sheet .sheet-close').click();
  await expect(query).toHaveValue('検索候補');
- await expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+ await expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin preserves completed history filters and edit position after saving',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-history-continuous-editor-v513',320);
+ const host=await launchOriginV415(page,'origin-history-continuous-editor-v513',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    for(const title of ['履歴対象A','履歴対象B','履歴対象C']){
@@ -3013,7 +3006,7 @@ test('Origin preserves completed history filters and edit position after saving'
      if(!r?.ok)throw Error('create: '+r?.error);
    }
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('[data-action="todo-search-toggle"]').click();
  await host.locator('[data-action="todo-search-history"]').click();
  const query=host.locator('#originTodoQuery');
@@ -3041,7 +3034,7 @@ test('Origin preserves completed history filters and edit position after saving'
 
 test('Origin deletion keeps the filtered ToDo list and confirms only once',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-delete-search-v558',320);
+ const host=await launchOriginV415(page,'origin-todo-delete-search-v558',1366);
  const initial=await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge,ids=[];
    for(const text of ['削除検索候補A','削除検索候補B','削除検索外C']){
@@ -3051,7 +3044,7 @@ test('Origin deletion keeps the filtered ToDo list and confirms only once',async
    }
    return ids;
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('[data-action="todo-search-toggle"]').click();
  const query=host.locator('#originTodoQuery');
  await query.fill('削除検索候補');
@@ -3084,12 +3077,12 @@ test('Origin deletion keeps the filtered ToDo list and confirms only once',async
  expect(initial).toContain(deletedId);
  expect(state.some(x=>x.id===deletedId)).toBe(false);
  expect(state).toHaveLength(2);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin completed-history deletion of last search match returns to the search field',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-last-history-delete-v558',390);
+ const host=await launchOriginV415(page,'origin-todo-last-history-delete-v558',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    for(const [text,completed] of [['最後の履歴検索対象',true],['別の履歴',true],['未完了の別件',false]]){
@@ -3097,7 +3090,7 @@ test('Origin completed-history deletion of last search match returns to the sear
      if(!result?.ok)throw Error('create: '+result?.error);
    }
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('[data-action="todo-search-toggle"]').click();
  await host.locator('[data-action="todo-search-history"]').click();
  const query=host.locator('#originTodoQuery');
@@ -3119,12 +3112,12 @@ test('Origin completed-history deletion of last search match returns to the sear
  await expect(host.locator('.origin-todo-metrics')).toContainText('完了 1件');
  const stillExists=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().todos);
  expect(stillExists).toHaveLength(2);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin stale ToDo deletion rejects without a confirmation or data loss',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-stale-todo-delete-v558',320);
+ const host=await launchOriginV415(page,'origin-stale-todo-delete-v558',1366);
  const created=await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    const r=await b.dispatch({type:'todo.create',text:'競合削除の対象',memo:'元のメモ'});
@@ -3132,7 +3125,7 @@ test('Origin stale ToDo deletion rejects without a confirmation or data loss',as
    const t=b.readSnapshot().todos.find(item=>item.text==='競合削除の対象');
    return {id:t.id,revision:t.revision};
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  await host.locator('.origin-todo-list .todo-entry',{hasText:'競合削除の対象'})
    .locator('[data-action="list-quick-edit"]').click();
  const form=host.locator('#editForm[data-kind="todos"]');
@@ -3196,7 +3189,7 @@ test('Origin last pending search result can be completed and reopened without lo
 
 test('Origin returns to quick-add or archive after deleting the last unfiltered ToDo',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-todo-empty-list-focus-v559',320);
+ const host=await launchOriginV415(page,'origin-todo-empty-list-focus-v559',1366);
  await page.evaluate(async()=>{
    const b=window.WorkBoardPaletteBridge;
    for(const [text,completed] of [['未完了最後の一件',false],['完了履歴最後の一件',true]]){
@@ -3204,7 +3197,7 @@ test('Origin returns to quick-add or archive after deleting the last unfiltered 
      if(!r?.ok)throw Error('create: '+r?.error);
    }
  });
- await host.locator('#mobileNav [data-route="todos"]').click();
+ await host.locator('#desktopNav [data-route="todos"]').click();
  const queryToggle=host.locator('[data-action="todo-search-toggle"]');
  await expect(queryToggle).toHaveAttribute('aria-expanded','false');
  const pending=host.locator('.origin-todo-list .todo-entry');
@@ -3227,13 +3220,13 @@ test('Origin returns to quick-add or archive after deleting the last unfiltered 
  await expect(host.locator('.origin-todo-archive-toggle')).toHaveAttribute('aria-expanded','true');
  const remaining=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().todos);
  expect(remaining).toHaveLength(0);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 
 test('Origin task deletion from a filtered list keeps the next edit reachable',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-task-neighbor-return-v560',390);
+ const host=await launchOriginV415(page,'origin-task-neighbor-return-v560',1366);
  await page.evaluate(async()=>{
    const bridge=window.WorkBoardPaletteBridge,s=bridge.readSnapshot();
    for(const title of ['復帰確認タスク A','復帰確認タスク B','対象外タスク']){
@@ -3247,7 +3240,7 @@ test('Origin task deletion from a filtered list keeps the next edit reachable',a
      if(!result?.ok)throw Error('task.create: '+result?.error);
    }
  });
- await host.locator('#mobileNav [data-route="tasks"]').click();
+ await host.locator('#desktopNav [data-route="tasks"]').click();
  const query=host.locator('#originTaskQuery');
  await query.fill('復帰確認タスク');
  const rows=host.locator('.origin-task-collection .item-row');
@@ -3275,12 +3268,12 @@ test('Origin task deletion from a filtered list keeps the next edit reachable',a
  await expect(query).toHaveValue('復帰確認タスク');
  const remaining=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks);
  expect(remaining.some(task=>task.id===removedId||task.id===nextId)).toBe(false);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin memo filter preserves the nearest quick edit after a title change and deletion',async({page})=>{
  test.setTimeout(90000);
- const host=await launchOriginV415(page,'origin-memo-neighbor-return-v560',320);
+ const host=await launchOriginV415(page,'origin-memo-neighbor-return-v560',1366);
  await page.evaluate(async()=>{
    const memo=window.WorkBoardPaletteMemoBridgeV369,s=window.WorkBoardPaletteBridge.readSnapshot();
    for(const title of ['検索継続メモ A','検索継続メモ B']){
@@ -3289,7 +3282,7 @@ test('Origin memo filter preserves the nearest quick edit after a title change a
      if(!result?.ok)throw Error('memo.create: '+result?.error);
    }
  });
- await host.locator('#mobileNav [data-route="notes"]').click();
+ await openRoute(host,1366,'notes');
  const query=host.locator('#originMemoQuery');
  await query.fill('検索継続メモ');
  const cards=host.locator('.origin-memo-shell');
@@ -3313,7 +3306,7 @@ test('Origin memo filter preserves the nearest quick edit after a title change a
  await expect(cards).toHaveCount(0);
  await expect(query).toBeFocused();
  await expect(query).toHaveValue('検索継続メモ');
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(323);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1369);
 });
 
 test('Origin mobile weekly schedule returns to the next event then the filter controls',async({page})=>{
@@ -3444,7 +3437,7 @@ test('Origin header preserves all six tabs and groups appearance and user settin
  await expect(panel).toBeHidden();
  for(const width of [390,320]){
   await page.setViewportSize({width,height:740});
-  await settings.click();
+  await openSettings(host);
   await expect(panel).toBeVisible();
   const bounds=await panel.evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right}});
   expect(bounds.left).toBeGreaterThanOrEqual(0);
@@ -3452,7 +3445,7 @@ test('Origin header preserves all six tabs and groups appearance and user settin
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+3);
   await panel.locator('[data-action="settings-close"]').click();
   await expect(panel).toBeHidden();
-  await host.locator('#mobileNav [data-route="tools"]').click();
+  await openRoute(host,390,'tools');
   await expect(host.locator('#workspace')).toContainText('その他');
  }
 });
@@ -3546,7 +3539,7 @@ for(const width of [320,390]){
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(shortcut).toBeFocused();
-  await host.locator('#mobileNav [data-route="tools"]').click();
+  await openRoute(host,390,'tools');
   await expect(host.locator('.origin-tool-nav button')).toHaveCount(7);
   await expect(host.locator('.origin-tool-nav')).not.toContainText('受信箱');
  });
@@ -3884,16 +3877,20 @@ for(const width of [1366,390,320]){
   await host.locator((width>770?'#desktopNav':'#mobileNav')+' [data-route="tasks"]').click();
   const row=host.locator('.origin-task-collection .item-row').first();
   await expect(row).toContainText('貸出端末の点検');
-  const insight=row.locator('.origin-task-insight');
+  // スマホの行には作業項目の数をいつも出し、くわしい表示では説明を足す。
+  const insight=row.locator(width<=770?'.phone-note':'.origin-task-insight');
   await expect(insight).toBeHidden();
   if(width<=770)await host.locator('[data-action="task-advanced-toggle"]').click();
   await host.locator('[data-action="task-density"]').click();
   await expect(host.locator('.origin-task-collection')).not.toHaveClass(/origin-tasks-compact/);
   await expect(insight).toBeVisible();
   await expect(insight).toContainText('シリアル番号');
-  await expect(insight).toContainText('情報システム課');
-  await expect(insight).toContainText('1 / 2');
-  await expect(insight).toContainText('#貸出');
+  if(width<=770)await expect(row.locator('.phone-meta')).toContainText('1/2');
+  else{
+   await expect(insight).toContainText('情報システム課');
+   await expect(insight).toContainText('1 / 2');
+   await expect(insight).toContainText('#貸出');
+  }
   await host.locator('[data-action="task-density"]').click();
   await expect(insight).toBeHidden();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+3);

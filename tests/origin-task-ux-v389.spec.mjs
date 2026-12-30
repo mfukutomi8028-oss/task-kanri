@@ -17,7 +17,8 @@ async function boot(page,room,user,width=390){
 test('Origin mobile task checklist supports create, remove, toggle and date time editing',async({page})=>{
  test.setTimeout(90000);
  const root=await boot(page,'origin-task-v389-smoke','福冨');
- await root.locator('[data-action="new"][data-kind="tasks"]').first().click();
+ await root.locator('#createBtn').click();
+ await root.locator('#createMenu [data-kind="tasks"]').click();
  const form=root.locator('#editForm[data-kind="tasks"]');
  await form.locator('[name="title"]').fill('モバイル操作検証タスク');
  await form.locator('.origin-task-optional:not(.origin-recurrence) summary').click();

@@ -1,3 +1,4 @@
+import { pickTask } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Selecting a row re-renders the toolbar. Keep the same task visible and
@@ -45,19 +46,15 @@ for(const width of [320,390,1366]){
   await root.locator('#originTaskQuery').fill('選択位置の検証');
   const rows=root.locator('.origin-task-collection .item-row');
   await expect(rows).toHaveCount(24);
-  const id=await rows.nth(12).locator('[data-action="bulk-toggle"]').getAttribute('data-id');
+  const id=await rows.nth(12).locator('.item-name').getAttribute('data-id');
   // nth remains stable: selection toggles do not reorder the visible rows.
   const row=rows.nth(12);
-  await expect(row.locator('[data-action="bulk-toggle"]')).toHaveAttribute('data-id',id);
   await row.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
   const checkbox=root.locator('[data-action="bulk-toggle"][data-id="'+id+'"]');
   const before=await row.evaluate(el=>el.getBoundingClientRect().top);
-  await checkbox.evaluate(el=>{
-   el.focus({preventScroll:true});
-   el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
-  });
+  await pickTask(root,id);
   await expect(root.locator('.bulkbar')).toContainText('1件選択中');
-  await expect(checkbox).toBeFocused();
+  if(width>=768)await expect(checkbox).toBeFocused();
   const after=await row.evaluate(el=>el.getBoundingClientRect().top);
   expect(Math.abs(after-before)).toBeLessThanOrEqual(6);
   await checkbox.evaluate(el=>{
@@ -65,7 +62,7 @@ for(const width of [320,390,1366]){
    el.checked=false;el.dispatchEvent(new Event('change',{bubbles:true}));
   });
   await expect(root.locator('.bulkbar')).toHaveCount(0);
-  await expect(checkbox).toBeFocused();
+  await expect(width<768?row.locator('.item-name'):checkbox).toBeFocused();
   const cleared=await row.evaluate(el=>el.getBoundingClientRect().top);
   expect(Math.abs(cleared-before)).toBeLessThanOrEqual(6);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);

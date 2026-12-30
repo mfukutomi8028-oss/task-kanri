@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // Synthetic in-memory sticky service: test presentation, never patient/real data.
@@ -82,7 +83,7 @@ async function origin(page,width=1366) {
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
- await root.locator((width<=770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
+ await openRoute(root,width,'notes');
  if(width<=770){await root.locator('[data-memo-header-mode="personal"]').click();}
  else{await root.locator('#desktopNav .origin-memo-nav').hover();await root.locator('#desktopNav [data-memo-nav-mode="personal"]').click();}
  await expect(root.locator('#originStickyMountV659')).toBeVisible();

@@ -19,8 +19,13 @@ async function origin(page,width,slug){
  await root.locator((width<768?'#mobileNav':'#desktopNav')+' [data-route="tasks"]').click();
  return root;
 }
+async function openNew(root,kind){
+ if(root.page().viewportSize().width>770)return root.locator('.origin-page-primary[data-action="new"][data-kind="'+kind+'"]').click();
+ await root.locator('#createBtn').click();
+ await root.locator('#createMenu [data-kind="'+kind+'"]').click();
+}
 async function openTaskEditor(root){
- await root.locator('[data-action="new"][data-kind="tasks"]').first().click();
+ await openNew(root,'tasks');
  const form=root.locator('#editForm[data-kind="tasks"]');
  await expect(form).toBeVisible();
  return form;
@@ -57,7 +62,7 @@ test('Origin 390px task and schedule editors accept exactly four year digits wit
  await root.locator('#sheet .sheet-close').click();
  await expect(root.locator('#overlay')).toBeHidden();
  await root.locator('#mobileNav [data-route="calendar"]').click();
- await root.locator('[data-action="new"][data-kind="events"]').first().click();
+ await openNew(root,'events');
  const eventForm=root.locator('#editForm[data-kind="events"]');
  await expect(eventForm).toBeVisible();
  const start=eventForm.locator('[name="startAt"]');

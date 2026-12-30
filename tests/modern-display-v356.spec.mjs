@@ -1,3 +1,4 @@
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 const ROOM='modern-origin-v373-browser';
@@ -44,7 +45,7 @@ test('Origin dark mode can be switched from the settings panel',async ({page})=>
   await boot(page);
   const root=await modern(page);
   const previous=await root.getAttribute('data-theme');
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await expect(root.locator('#originSettingsPanel')).toBeVisible();
   await root.locator('#themeBtn').click();
   await expect(root).not.toHaveAttribute('data-theme',previous);

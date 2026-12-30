@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // お知らせの相手のグループを、端末内だけの合成データで確認する。
@@ -13,7 +14,7 @@ async function open(page, { width = 1366, height = 900 } = {}) {
   await page.goto('/?room=test-groups');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');
   const root = page.locator('#modernOriginRoot');
-  await root.locator('[data-route="tools"]:visible').first().click();
+  await openRoute(root,null,'tools');
   await root.locator('[data-action="tool-tab"][data-value="settings"]').click();
   return root;
 }
@@ -41,7 +42,8 @@ for (const width of [1366, 390]) test(`${width}px：グループを作り、相�
   await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');
   expect((await snapshot(page)).peopleGroups[0]).toMatchObject({ name: '外来', members: ['田中', '佐藤', '鈴木'] });
 
-  await root.locator('[data-action="new"]:visible').first().click();
+  if (width < 771) { await root.locator('#createBtn').click(); await root.locator('#createMenu [data-kind="tasks"]').click(); }
+  else await root.locator('[data-action="new"]:visible').first().click();
   const picker = root.locator('.people-picker:visible'), everyone = picker.getByRole('button', { name: '全社の全員（3人）' }), group = picker.locator('[data-action="people-group"]:not([data-id="everyone"])'), chosen = () => picker.locator('[name="notify"]:checked').evaluateAll(boxes => boxes.map(box => box.value));
   await expect(group).toHaveText('外来（2人）'); // 自分は数えない
   await picker.getByRole('checkbox', { name: '佐藤' }).check();
@@ -76,7 +78,7 @@ test('紛らわしい名前は断り、いなくなった人は自動で外れ�
   await page.evaluate(() => localStorage.setItem('system-task-users:test-groups', JSON.stringify(['田中', '佐藤', '鈴木'])));
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.modernOriginReady === 'true');
-  await root.locator('[data-route="tools"]:visible').first().click();
+  await openRoute(root,null,'tools');
   await root.locator('[data-action="tool-tab"][data-value="settings"]').click();
   await expect(root.locator('.group-list')).toContainText('1人：鈴木');
   await root.locator('[data-action="group-edit"][data-id]').click();

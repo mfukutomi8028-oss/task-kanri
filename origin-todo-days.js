@@ -21,10 +21,9 @@
 .todo-later-days button{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;font-weight:650;cursor:pointer}
 .todo-later-days button:hover{border-color:var(--accent);background:var(--accent-bg)}
 .todo-later-days small{color:var(--muted);font-size:12px;font-weight:400}
-@media(max-width:770px){.origin-todo-list .todo-entry>.row-choice{display:none}}
 @media(pointer:coarse){.row-choice{min-height:44px}}`;
 
-  // save(todo, hiddenUntil, label) は保存できたら true を返す。saved(id) は、そのあとの画面の戻し方。
+  // save(todo, hiddenUntil, label, more) は保存できたら true を返す。saved(id) は、そのあとの画面の戻し方。
   function create({ mount, esc, icon, notify, today, getTodo, dateControl, attachDates, save, saved, toggleList }) {
     let dialog = null, target = '';
     const day = value => core.dayText(value);
@@ -87,7 +86,11 @@
       const todo = getTodo(button.dataset.todoBack);
       if (todo) void save(todo, '', '一覧に戻しました').then(ok => { if (ok) saved(todo.id); });
     }, true);
-    return Object.freeze({ tag, dueTag, rowAction, laterList, detail });
+    async function changeDue(id, due) {
+      const todo = getTodo(id);
+      if (todo && due !== (todo.due || '')) await save(todo, todo.later || '', due ? `期限を${day(due)}に変更しました` : '期限をなくしました', { dueDate: due });
+    }
+    return Object.freeze({ tag, dueTag, rowAction, laterList, detail, open, changeDue });
   }
   root.WorkBoardOriginTodoDays = Object.freeze({ css, create });
 })(globalThis);

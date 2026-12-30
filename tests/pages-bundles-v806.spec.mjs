@@ -28,7 +28,7 @@ async function open(page, { block = '', edit = null } = {}) {
   await page.goto('/?room=test-bundles');
   await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && document.documentElement.dataset.modernOriginReady === 'true');
   const summary = await page.evaluate(() => window.WORK_BOARD_ASSET_SUMMARY);
-  await expect(page.locator('#modernOriginRoot').locator('#originSettingsToggle')).toBeVisible();
+  await expect(page.locator('#modernOriginRoot').locator('#originSettingsToggle, #sideToggle').filter({ visible: true }).first()).toBeVisible();
   return { asked, summary };
 }
 const parts = asked => asked.filter(name => name.startsWith('origin-') && name.endsWith('.js'));

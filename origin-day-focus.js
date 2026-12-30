@@ -35,7 +35,7 @@
 .day-summary-list input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .day-summary-list fieldset.is-off>label,.day-summary-list fieldset.is-off>p{opacity:.45}
 @media(pointer:coarse){.day-summary-list label{min-height:44px}.day-pick-actions button{min-width:44px;min-height:44px}}
-@media(max-width:560px){.day-pick{flex-wrap:wrap;gap:4px 10px;padding:8px 0}.day-pick-main{flex-basis:calc(100% - 40px)}.day-pick-actions{width:100%;justify-content:flex-end}}`;
+`;
 
   // find(kind, id) は、まだ終わっていないタスク・ToDoを画面用の値で返す。
   function create({ mount, esc, icon, notify, today, getSnapshot, getEvents, find, dueText, eventTime, refresh }) {
@@ -80,6 +80,8 @@
       const { kind, id, record, key } = item, due = dueText(kind, record), name = esc(record.title);
       const main = `<div class="day-pick-main"><button type="button" class="day-pick-name" data-action="open" data-kind="${kind}" data-id="${esc(id)}">${name}</button><small${due.late ? ' class="is-late"' : ''}>${kind === 'tasks' ? 'タスク' : 'ToDo'}${due.text ? ` ・ ${esc(due.text)}` : ''}</small></div>`;
       const act = (act, label, text, off = false) => `<button type="button" data-day-act="${act}" data-day-key="${esc(key)}" aria-label="${name}${label}"${off ? ' disabled' : ''}>${text}</button>`;
+      const PHONE = root.WorkBoardOriginPhone;
+      if (PHONE.isPhone() && !left) return `<li class="day-pick phone-row" data-id="${esc(id)}" data-swipe="${kind}"><div class="phone-face">${PHONE.check({ esc, id, title: record.title, late: due.late, action: kind === 'tasks' ? 'task-done' : 'todo-toggle' })}<div class="phone-main"><button type="button" class="item-name" data-action="open" data-kind="${kind}" data-id="${esc(id)}"><span class="phone-name">${name}</span></button><div class="phone-meta"><span>${kind === 'tasks' ? 'タスク' : 'ToDo'}</span>${due.text ? `<span${due.late ? ' class="is-late"' : ''}>${esc(due.text)}</span>` : ''}</div><div data-phone-actions hidden>${act('up', 'を上へ動かす', '上へ動かす', !index)}${act('down', 'を下へ動かす', '下へ動かす', index === count - 1)}</div></div>${PHONE.more(esc, kind, id, record.title)}</div></li>`;
       if (left) return `<li class="day-pick">${main}<div class="day-pick-actions">${act('keep', 'を今日も続ける', '続ける')}${act('drop', 'を外す', '外す')}</div></li>`;
       const done = `<button type="button" data-action="${kind === 'tasks' ? 'task-done' : 'todo-toggle'}" data-id="${esc(id)}" aria-label="${name}を完了にする">完了</button>`;
       return `<li class="day-pick"><span class="day-pick-order">${index + 1}</span>${main}<div class="day-pick-actions">${act('up', 'を上へ', '↑', !index)}${act('down', 'を下へ', '↓', index === count - 1)}${act('drop', 'を今日やることから外す', '外す')}${done}</div></li>`;
@@ -171,7 +173,7 @@ ${left.length ? `<div class="day-picks-left"><div><h3>${title} ${left.length}件
       else if (button.dataset.dayPick) void pick(button);
       else void openSummary(button.dataset.daySummary);
     }, true);
-    return Object.freeze({ markup, toggle, summaryButton });
+    return Object.freeze({ markup, toggle, isPicked, summaryButton });
   }
   root.WorkBoardOriginDayFocus = Object.freeze({ css, create });
 })(globalThis);

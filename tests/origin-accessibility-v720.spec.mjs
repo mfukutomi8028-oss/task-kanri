@@ -1,4 +1,5 @@
 // Ver.720: 読み上げの情報と色の濃さ。主な画面に「重大」「深刻」な問題と、見出しの順番の飛びが無いこと。
+import { openRoute } from './helpers/origin-nav.mjs';
 import { createRequire } from 'node:module';
 import { test, expect } from '@playwright/test';
 
@@ -38,9 +39,8 @@ for (const [width, theme] of [[1366, 'light'], [1366, 'dark'], [390, 'light']]) 
         .map(item => `${item.id}: ${item.nodes.slice(0, 3).map(node => `${node.target.flat().join(' ')} ${node.failureSummary}`).join(' / ')}`));
       expect.soft(found, name).toEqual([]);
     };
-    const nav = width > 770 ? '#desktopNav' : '#mobileNav';
     for (const name of ['today', 'todos', 'calendar', 'notes', 'tools', 'tasks']) {
-      await root.locator(`${nav} [data-route="${name}"]`).click();
+      await openRoute(root, width, name);
       await check(name);
     }
     await root.locator('#workspace .item-name').first().click();

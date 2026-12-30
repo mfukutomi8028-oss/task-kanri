@@ -2604,10 +2604,11 @@ async function transitionTaskStatus(task, status, memo = "") {
   return result;
 }
 
-async function completeTaskWithMemo(id) {
+// memo を渡したときは、その内容で完了にする。渡さないときだけ、メモをたずねる。
+async function completeTaskWithMemo(id, memo) {
   const task = state.tasks.find(t => t.id === id);
   if (!task) return { ok: false, error: 'not-found' };
-  const memo = prompt("完了メモを残しますか？\n再発時の確認点や対応内容があれば入力してください。", task.completedMemo || "");
+  memo ??= prompt("完了メモを残しますか？\n再発時の確認点や対応内容があれば入力してください。", task.completedMemo || "");
   if (memo === null) return { ok: false, error: 'cancelled' };
   // Keep the revision captured before the prompt. Another browser might
   // have edited the task while the operator was entering a completion memo.
@@ -4596,7 +4597,7 @@ window.WorkBoardPaletteBridge = Object.freeze({
         break;
       }
       case 'task.complete':
-        result = await completeTaskWithMemo(id);
+        result = await completeTaskWithMemo(id, command.memo);
         break;
       case 'task.reopen':
         result = await changeStatus(id, getDefaultOpenStatus(state.tasks.find(task => task.id === id)?.projectId));

@@ -1,3 +1,4 @@
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // 受け取るお知らせの設定を、端末内だけの合成データで確認する。
@@ -29,7 +30,7 @@ const arrive = (page, id, type, title) => page.evaluate(({ id, type, title }) =>
 }, { id, type, title });
 const notified = page => page.evaluate(() => window.__notifications.map(item => item.title));
 async function settings(root) {
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await root.locator('#originNoticeSettingsButton').click();
   await expect(root.locator('#noticeSettingsDialog')).toBeVisible();
   return root.locator('#noticeSettingsDialog');

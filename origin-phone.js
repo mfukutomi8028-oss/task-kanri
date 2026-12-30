@@ -1,0 +1,648 @@
+// スマホの幅（770px以下）で使う操作と見た目。画面の内容は origin-modern-v372.js が作り、ここは
+// 指の操作（スワイプ・長押し・引き下げ）、下から出る操作の一覧、完了の動きだけを受け持つ。
+(function installOriginPhone(root) {
+  'use strict';
+  if (root.WorkBoardOriginPhone) return;
+  const PHONE = root.matchMedia('(max-width:770px)'), CALM = root.matchMedia('(prefers-reduced-motion:reduce)');
+  const isPhone = () => PHONE.matches, calm = () => CALM.matches;
+  const FINISH_TIME = 520, PRESS_TIME = 420, SLOP = 9, ARM = 76, PULL = 110;
+  // iPhoneは、本物の切り替えスイッチを指で押したときだけ軽く振動する。完了の丸の上に見えないスイッチを重ねる。
+  const TAP_SWITCH = 'switch' in root.HTMLInputElement.prototype && root.navigator.maxTouchPoints > 0;
+  const buzz = (length = 12) => { try { root.navigator.vibrate?.(length); } catch { /* 振動のない端末 */ } };
+  const wait = time => new Promise(done => root.setTimeout(done, time));
+  const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7.4 12.4l3.1 3.1 6.2-6.6"/></svg>';
+  const DOTS = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>';
+
+  // 文字は、px で書かれた書式をまとめて読みやすい大きさへ直す（origin-text-size.js）。ここの大きさは、そのまま使う。
+  const css = `
+.phone-title,.phone-menu,.phone-check,.phone-more,.phone-search-close{display:none}
+@media(max-width:770px){
+#app{--phone-nav:calc(62px + env(safe-area-inset-bottom,0px));--phone-ease:cubic-bezier(.2,.8,.2,1);--phone-spring:cubic-bezier(.3,1.45,.5,1)}
+#app button,#app label,#app [data-action]{touch-action:manipulation}
+#app :is(button,.phone-chip):active{transition:transform .08s;transform:scale(.97)}
+
+/* 上の帯 */
+#app .header{padding-top:env(safe-area-inset-top,0px);background:var(--bg);backdrop-filter:none;border-bottom:1px solid transparent;transition:border-color .2s,background .2s}
+#app[data-scrolled] .header{background:var(--paper);border-color:var(--line)}
+#app .header-inner{min-height:56px;padding:0 6px 0 16px;gap:8px}
+#app :is(.brand,#originSettingsToggle,.kbd){display:none}
+.phone-title{display:block;flex:1 1 auto;min-width:0;line-height:1.25}
+.phone-title strong{display:block;overflow:hidden;font-size:22px;font-weight:800;letter-spacing:-.02em;text-overflow:ellipsis;white-space:nowrap;transform-origin:0 50%;transition:transform .2s var(--phone-ease)}
+.phone-title small{display:block;overflow:hidden;color:var(--muted);font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+#app[data-scrolled] .phone-title strong{transform:scale(.86)}
+#app .header-tools{flex:0 0 auto;gap:0}
+#app .header-inner:focus-within:has(.searchbox:focus-within) .phone-title{visibility:hidden}
+#app .searchbox:focus-within{position:fixed;left:10px;right:10px;top:calc(6px + env(safe-area-inset-top,0px));width:auto}
+#app .searchbox:focus-within .phone-search-close{display:grid;flex:none;place-items:center;width:44px;height:44px;margin-right:-12px;border:0;background:none;color:var(--ink-soft)}
+#app .searchbox input::-webkit-search-cancel-button{display:none}
+#app .search-results{position:fixed;left:10px;right:10px;top:calc(58px + env(safe-area-inset-top,0px));width:auto;max-width:none;max-height:calc(100dvh - 76px);overflow:auto;border-radius:16px}
+
+/* 本文 */
+#app .workspace{padding:4px 12px calc(var(--phone-nav) + 92px)}
+#app .page-heading{min-height:0;margin:0 0 10px;gap:8px}
+#app .page-heading>div:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#app .page-heading:not(:has(.heading-meta :is(button,select,a):not(.origin-page-primary)),:has(.origin-memo-header-switch)){margin:0;height:0;overflow:hidden}
+#app .heading-meta{margin:0;width:100%;overflow-x:auto;scrollbar-width:none}
+#app .heading-meta>:is(span:not(.project-chooser)),#app .origin-page-primary{display:none}
+#app .surface{border:0;border-radius:18px;box-shadow:0 1px 2px rgba(24,33,58,.05)}
+#app .surface-section{padding:14px 14px 10px}
+#app .section-head{align-items:center;flex-wrap:nowrap;margin-bottom:6px}
+#app .section-head h2{font-size:18px}
+#app .section-head .text-button{margin-right:0;padding-inline:0}
+#app :is(input,select,textarea){font-size:16px}
+#app.phone-entering-next .workspace{animation:phone-next .2s var(--phone-ease)}
+#app.phone-entering-back .workspace{animation:phone-back .2s var(--phone-ease)}
+
+/* 下の帯と、右下の追加ボタン */
+#app .mobile-nav{position:fixed;inset:auto 0 0;z-index:40;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;min-height:0;height:var(--phone-nav);margin:0;padding:6px 6px env(safe-area-inset-bottom,0px);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--paper);box-shadow:none;transition:transform .2s var(--phone-ease)}
+#app .mobile-nav::before{content:"";position:absolute;top:7px;left:6px;width:calc((100% - 12px)/5);height:30px;border-radius:15px;background:radial-gradient(var(--accent-bg),var(--accent-bg)) center/58px 30px no-repeat;clip-path:inset(0 calc(50% - 29px) round 15px);transform:translateX(calc(var(--tab,0)*100%));transition:transform .32s var(--phone-spring)}
+#app .mobile-nav button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;width:auto;min-width:0;height:54px;min-height:0;margin:0;padding:5px 0 0;border:0;border-radius:12px;background:none;color:var(--muted);font-size:12px;font-weight:650;line-height:1.2}
+#app .mobile-nav button.active{color:var(--accent-dark);font-weight:800}
+#app .mobile-nav button svg{width:22px;height:22px;transition:transform .3s var(--phone-spring)}
+#app .mobile-nav button.active svg{transform:scale(1.08)}
+#app #createBtn{position:fixed;right:16px;bottom:calc(var(--phone-nav) + 16px);z-index:1;width:58px;height:58px;min-height:0;padding:0;border:0;border-radius:19px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 38%,transparent),0 2px 6px rgba(20,28,50,.18);gap:0;font-size:0;transition:transform .25s var(--phone-spring),opacity .15s}
+#app #createBtn svg{width:26px;height:26px;transition:transform .25s var(--phone-spring)}
+#app #createBtn[aria-expanded=true] svg{transform:rotate(135deg)}
+#app:has(.bulkbar) #createBtn,#app.phone-typing #createBtn{opacity:0;pointer-events:none;transform:scale(.6)}
+#app.phone-typing .mobile-nav{transform:translateY(110%)}
+#app #createMenu:not([hidden]){inset:auto 16px calc(var(--phone-nav) + 86px) auto;display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0;padding:0;border:0;background:none;box-shadow:none}
+#app #createMenu::before{content:"";position:fixed;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 86%,transparent);animation:phone-fade .16s}
+#app #createMenu .pop-row{width:auto;min-height:50px;padding:10px 20px 10px 16px;border-radius:25px;background:var(--paper);box-shadow:0 4px 16px rgba(20,28,50,.14);font-size:16px;animation:phone-rise .26s var(--phone-spring) both}
+#app #createMenu .pop-row:nth-last-child(2){animation-delay:.03s}#app #createMenu .pop-row:nth-last-child(3){animation-delay:.06s}#app #createMenu .pop-row:nth-last-child(4){animation-delay:.09s}#app #createMenu .pop-row:nth-last-child(5){animation-delay:.12s}
+#app:has(#createMenu:not([hidden])) .header{z-index:56}
+
+/* 下から出る面。つまみを引き下げて閉じられる */
+#app .side-nav{inset:auto 0 0;z-index:90;width:auto;height:auto;max-height:86dvh;padding:26px 14px calc(16px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:22px 22px 0 0;box-shadow:0 -10px 40px rgba(17,24,38,.2);transform:translateY(103%);transition:transform .3s var(--phone-ease),visibility .3s}
+#app .side-nav.is-open{transform:none}
+#app .side-nav.is-open~.side-backdrop{animation:phone-fade .2s}
+#app .side-nav .side-list{max-height:none;overflow:visible}
+#app .side-link{min-height:48px;font-size:16px;border-radius:12px}
+#app .side-heading{padding-left:4px;font-size:13px}
+.phone-menu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.phone-menu button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:76px;padding:8px 4px;border:0;border-radius:16px;background:var(--bg);color:var(--ink);font:inherit;font-size:14px;font-weight:700}
+.phone-menu button svg{color:var(--accent-dark)}
+.phone-menu button[aria-current=page]{background:var(--accent-bg);color:var(--accent-dark)}
+#app:has(#originSettingsPanel:not([hidden])) .header{z-index:95}
+#app #originSettingsPanel{position:fixed;inset:auto 0 0;z-index:2;width:auto;max-width:none;max-height:86dvh;padding:26px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;border:0;border-radius:22px 22px 0 0;box-shadow:0 0 0 100vmax rgba(17,24,38,.42);animation:phone-up .3s var(--phone-ease)}
+:is(#app .side-nav,#app #originSettingsPanel,#app .sheet-head,.phone-sheet-body)::before{content:"";position:absolute;top:9px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:var(--line)}
+#app .overlay{align-items:flex-end;background:rgba(17,24,38,.42);transition:opacity .2s,display .2s allow-discrete}
+#app .overlay[hidden]{opacity:0;pointer-events:none}
+#app .sheet{width:100%;max-width:none;border:0;border-radius:22px 22px 0 0;transition:transform .3s var(--phone-ease)}
+#app .overlay[hidden] .sheet{transform:translateY(60%)}
+@starting-style{#app .overlay:not([hidden]){opacity:0}#app .overlay:not([hidden]) .sheet{transform:translateY(100%)}}
+#app .sheet:not([data-origin-keyboard=true]){height:auto;max-height:calc(var(--origin-visible-height,100dvh) - 34px - var(--origin-shared-toast-room,0px))}
+#app .sheet-head{position:relative;padding:24px 16px 10px;touch-action:none}
+#app .sheet-head h2{font-size:20px;line-height:1.45}
+#app .sheet-body{padding:12px 16px 20px}
+#app .sheet-foot{padding:10px 16px max(12px,env(safe-area-inset-bottom,0px))}
+dialog:not(.origin-inbox-dialog,.origin-message-host *){transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s,display .28s allow-discrete,overlay .28s allow-discrete}
+dialog.status-ask:not(#_){box-sizing:border-box;width:100%;max-width:100%;max-height:88dvh;margin:auto 0 0;padding:22px 18px calc(18px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:22px 22px 0 0;transform:translateY(100%)}
+dialog.status-ask[open]:not(#_){transform:none}
+@starting-style{dialog.status-ask[open]:not(#_){transform:translateY(100%)}}
+dialog.status-ask:not(#_)>form{width:auto;padding:0}
+dialog.status-ask::before{content:"";display:block;width:38px;height:5px;margin:-12px auto 14px;border-radius:3px;background:var(--line)}
+#app .origin-inbox-dialog{width:100%;max-width:100%;height:calc(100dvh - 34px);max-height:none;margin:34px 0 0;border:0;border-radius:22px 22px 0 0}
+dialog::backdrop{background:rgba(17,24,38,.42)}
+.phone-pulling{transition:none!important}
+
+/* 件数や「すべて見る」は、入らないとき次の行へ送る */
+#app .day-grid .section-head{flex-wrap:wrap}
+
+/* 指の操作の案内 */
+.phone-hint{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin:0 0 12px;padding:6px 6px 6px 16px;border-radius:14px;background:var(--accent-bg);color:var(--ink)}
+.phone-hint p{flex:1 1 180px;margin:0;font-size:14px;line-height:1.6}
+.phone-hint button{flex:none;margin-left:auto;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:var(--accent-dark);font:inherit;font-size:14px;font-weight:700}
+
+/* 項目の操作の一覧 */
+#phoneSheet{color:var(--ink);background:var(--paper)}
+#phoneSheet h2{display:-webkit-box;margin:0;overflow:hidden;font-size:18px;line-height:1.5;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;margin:0}
+#phoneSheet h3{margin:16px 0 8px;color:var(--muted);font-size:14px;font-weight:700}
+.phone-chips{display:flex;flex-wrap:wrap;gap:8px}
+.phone-chip{display:inline-flex;align-items:center;gap:6px;min-height:46px;padding:8px 16px;border:1.5px solid var(--line);border-radius:23px;background:var(--paper);color:var(--ink);font:inherit;font-size:15px;font-weight:650}
+.phone-chip small{color:var(--muted);font-size:13px;font-weight:500}
+.phone-chip[aria-pressed=true]{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-dark)}
+.phone-date{position:relative}
+.phone-date input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;font-size:16px}
+.phone-date input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%}
+.phone-date:focus-within{outline:3px solid var(--origin-focus-ring);outline-offset:2px}
+.phone-rows{display:grid;margin-top:12px;border-top:1px solid var(--line-soft)}
+.phone-rows button{display:flex;align-items:center;gap:14px;width:100%;min-height:54px;padding:8px 4px;border:0;border-bottom:1px solid var(--line-soft);background:none;color:var(--ink);font:inherit;font-size:16px;font-weight:600;text-align:left}
+.phone-rows button:last-child{border-bottom:0}
+.phone-rows button:disabled{display:none}
+.phone-rows svg{flex:none;color:var(--accent-dark)}
+
+/* 1件の行。左の丸で完了、件名で詳細、右の「…」で操作の一覧 */
+.phone-check{position:relative;display:grid;flex:none;place-items:center;width:48px;height:48px}
+.phone-check button{display:grid;place-items:center;width:48px;height:48px;padding:0;border:0;border-radius:50%;background:none}
+.phone-check svg{width:27px;height:27px;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.phone-check circle{stroke:color-mix(in srgb,var(--muted) 62%,var(--paper));transition:fill .16s,stroke .16s}
+.phone-check path{stroke:var(--paper);stroke-width:2.4;stroke-dasharray:16;stroke-dashoffset:16;transition:stroke-dashoffset .24s .08s var(--phone-ease,ease)}
+.phone-check[data-tone=late] circle{stroke:var(--red)}
+.phone-check[data-done] circle,.is-finishing .phone-check circle{fill:var(--success);stroke:var(--success)}
+.phone-check[data-done] path,.is-finishing .phone-check path{stroke-dashoffset:0}
+.phone-check input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}
+.phone-check input[data-action]{cursor:pointer}
+.phone-check:has(input:focus-visible){border-radius:50%;outline:3px solid var(--origin-focus-ring);outline-offset:-4px}
+.is-finishing .phone-check svg{animation:phone-pop .36s var(--phone-spring,ease)}
+.phone-more{display:grid;flex:none;place-items:center;width:44px;height:48px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted)}
+#app .phone-row{position:relative;display:block;min-height:0;margin:0;padding:0;overflow:hidden;border:0;border-radius:0;background:none;box-shadow:none;touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#app .phone-row+.phone-row::before{content:"";position:absolute;z-index:1;top:0;left:50px;right:0;height:1px;background:var(--line-soft)}
+.phone-face{position:relative;display:flex;align-items:flex-start;min-height:60px;padding:4px 0;background:var(--paper)}
+.phone-row.is-swiping .phone-face{transition:none}
+.phone-face{transition:transform .28s var(--phone-ease,ease)}
+.phone-row:has(.item-name:active,.todo-text:active) .phone-face{background:var(--hover)}
+.phone-main{flex:1 1 auto;align-self:center;min-width:0;padding:9px 0 9px}
+#app .phone-main :is(.item-name,.todo-text){display:block;width:100%;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--ink);font-size:16px;font-weight:650;line-height:1.5;text-align:left;white-space:normal}
+#app .phone-main .phone-name{display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.phone-main :is(.item-name,.todo-text)::after{content:"";position:absolute;inset:0 44px 0 48px}
+.phone-meta{display:flex;flex-wrap:wrap;gap:1px 10px;margin:2px 0 0;color:var(--muted);font-size:14px;line-height:1.5}
+.phone-meta:empty{display:none}
+.phone-meta>*{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phone-meta .is-late{color:var(--red);font-weight:700}.phone-meta .is-today{color:var(--accent-dark);font-weight:700}
+.phone-meta .is-high{color:var(--warn);font-weight:700}
+.phone-note{display:-webkit-box;margin:4px 0 0;overflow:hidden;color:var(--ink-soft);font-size:14px;line-height:1.55;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.phone-back{position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;color:#fff;font-size:15px;font-weight:750;opacity:.72;transition:opacity .12s}
+.phone-back[data-side=right]{background:#23786e}.phone-back[data-side=left]{justify-content:flex-end;background:#a35a2c}
+.phone-back span{display:inline-flex;align-items:center;gap:8px;transform:scale(.9);transition:transform .2s var(--phone-spring,ease)}
+.phone-back.is-armed{opacity:1}.phone-back.is-armed span{transform:scale(1.08)}
+.phone-row.is-finishing{pointer-events:none}
+.phone-row.is-finishing .phone-name{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--success)}
+.phone-row.is-away .phone-face{transform:translateX(105%)!important}
+.phone-row.is-leaving{opacity:0;transition:height .22s var(--phone-ease,ease),opacity .18s}
+.phone-spark{position:absolute;left:24px;top:24px;width:6px;height:6px;margin:-3px;border-radius:50%;pointer-events:none}
+#app .phone-row .origin-task-select-hit{position:static;display:grid;flex:none;place-items:center;width:48px;height:48px;margin:0;padding:0}
+#app .phone-row .origin-task-select-hit::after{content:"";position:absolute;inset:0;z-index:2}
+#app .phone-row .origin-task-select-hit{background:none;box-shadow:none;outline:0}
+#app .phone-row .task-select-check{position:relative;z-index:3;width:25px;height:25px;margin:0;border-radius:8px}
+#app .phone-row.origin-task-selected .phone-face{background:var(--accent-bg)}
+
+/* まとまりの見出しと一覧 */
+#app .work-collection:not(.origin-task-layout-board){padding:0;overflow:visible;background:none;box-shadow:none}
+#app .origin-task-layout-list .origin-task-group{margin:0 0 14px;padding:0;border:0;background:none}
+#app .origin-task-layout-list .group-title{position:sticky;top:calc(56px + env(safe-area-inset-top,0px));z-index:3;margin:0;padding:0;border:0;background:var(--bg)}
+#app .origin-task-group-toggle{min-height:44px;padding:6px 6px;font-size:15px}
+#app .origin-task-layout-list .origin-task-group-rows{overflow:hidden;border-radius:18px;background:var(--paper);box-shadow:0 1px 2px rgba(24,33,58,.05)}
+
+/* ボード：1列ずつ横へめくり、長押しでカードを動かす */
+#app .origin-board-lane-nav{position:sticky;top:calc(56px + env(safe-area-inset-top,0px));z-index:4;display:flex;gap:8px;margin:0 -12px 8px;padding:6px 12px;overflow-x:auto;scrollbar-width:none;background:var(--bg)}
+#app .origin-board-lane-nav button{display:inline-flex;flex-direction:row;align-items:center;flex:none;min-height:44px;padding:6px 14px;border:1.5px solid var(--line);border-radius:22px;background:var(--paper);color:var(--ink-soft);font-size:15px;font-weight:700;white-space:nowrap;transition:background .2s,color .2s,border-color .2s}
+#app .origin-board-lane-nav button[aria-current=true]{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}
+#app .origin-board-lane-nav small{display:inline;margin-left:4px;color:inherit;opacity:.82}
+#app .origin-task-layout-board{display:flex;align-items:flex-start;gap:10px;margin:0 -12px;padding:0 12px 14px;overflow-x:auto;overscroll-behavior-x:contain;scroll-padding-inline:12px;scroll-snap-type:x mandatory;scrollbar-width:none;border:0;border-radius:0;background:none;box-shadow:none}
+#app .origin-task-layout-board>.origin-task-group{flex:0 0 min(86%,360px);width:auto;min-height:46dvh;margin:0;padding:4px 8px 12px;scroll-snap-align:start;border:0;border-top:3px solid var(--lane,var(--line));border-radius:16px;background:color-mix(in srgb,var(--line-soft) 70%,var(--paper));transition:background .18s,box-shadow .18s}
+#app .origin-task-layout-board.is-dragging{scroll-snap-type:none}
+#app .origin-task-layout-board>.origin-task-group.is-over{background:var(--accent-bg);box-shadow:inset 0 0 0 2px var(--accent)}
+#app .origin-task-layout-board .origin-task-group-rows:not([hidden]){display:grid;gap:8px;max-height:none;overflow:visible}
+#app .origin-task-layout-board .phone-row{border-radius:14px;box-shadow:0 1px 3px rgba(24,33,58,.09);touch-action:pan-x pan-y}
+#app .origin-task-layout-board .phone-row::before{display:none}
+#app .origin-task-layout-board .phone-row.is-lifted{box-shadow:inset 0 0 0 2px var(--accent)}
+#app .origin-task-layout-board .phone-row.is-lifted .phone-face{opacity:.25}
+.phone-ghost{position:fixed;z-index:70;left:0;top:0;border-radius:14px;overflow:hidden;background:var(--paper);box-shadow:0 18px 44px rgba(17,24,38,.3);pointer-events:none;will-change:transform}
+
+/* 切り替え（なぞるように動く背景）と、絞り込み */
+#app .tab-pills{position:relative;gap:0;padding:3px;border:0;border-radius:14px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
+#app .tab-pills::before{content:"";position:absolute;top:3px;bottom:3px;left:0;width:var(--pill-w,0);border-radius:11px;background:var(--phone-pill,var(--paper));box-shadow:0 1px 4px rgba(20,28,50,.16);transform:translateX(var(--pill-x,0));transition:transform .28s var(--phone-ease),width .28s var(--phone-ease)}
+#app .tab-pills button{position:relative;flex:1 0 auto;min-height:44px;background:none;font-size:15px}
+#app .tab-pills button:is(.active,[aria-pressed=true]){border-color:transparent;box-shadow:none;background:none;color:var(--accent-dark)}
+#app :is(.origin-task-toolbar,.origin-today-groups).tab-pills,#app .origin-task-toolbar .tab-pills{gap:8px;padding:2px 0;border-radius:0;background:none;scrollbar-width:none}
+#app :is(.origin-today-groups.tab-pills,.origin-task-toolbar .tab-pills)::before{display:none}
+#app :is(.origin-today-groups.tab-pills,.origin-task-toolbar .tab-pills) button{flex:none;min-height:44px;padding:6px 15px;border:1.5px solid var(--line);border-radius:22px;background:var(--paper)}
+#app :is(.origin-today-groups.tab-pills,.origin-task-toolbar .tab-pills) button:is(.active,[aria-pressed=true]){border-color:var(--accent);background:var(--accent-bg);color:var(--accent-dark)}
+
+/* 今日 */
+#app .strip{gap:4px;margin:0 0 12px;padding:2px 0}
+#app .day-chip{flex:1 1 0;min-width:0;min-height:62px;padding:6px 0;border:0;border-radius:16px;background:none;box-shadow:none}
+#app .day-chip.active{background:var(--accent)}
+#app .day-chip .number{font-size:18px}
+#app .status-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 10px;padding:0;border:0}
+#app .status-summary>.origin-summary-filter{display:grid;grid-template-columns:auto 1fr;justify-items:start;gap:0 6px;min-height:58px;margin:0;padding:8px clamp(6px,2.5vw,10px);border-radius:14px;background:var(--bg);color:var(--ink-soft);font-size:13px;white-space:nowrap}
+#app .origin-summary-filter .bullet{align-self:center}
+#app .origin-summary-filter strong{grid-column:1/-1;font-size:20px;line-height:1.2}
+#app .surface-section>.phone-row,#app .day-picks ol{margin-inline:-14px}
+#app .surface-section>.phone-row .phone-face{padding-inline:4px}
+#app .origin-today-groups{margin:0 0 4px}
+#app .status-summary .origin-wide-only{display:none}
+#app .origin-today-more{justify-content:center;width:100%;margin:0;font-size:14px}
+#app .day-pick:not(.phone-row){flex-wrap:wrap}
+.phone-end{display:flex;justify-content:center;margin:14px 0 0}
+
+/* タスク */
+#app .origin-task-command{position:relative;display:grid;gap:10px;margin:0 0 10px;padding:0;border:0;background:none}
+#app .origin-task-command .origin-task-tools{padding:0}
+#app .origin-task-tools #originTaskQuery{flex:0 0 calc(100% - 96px)}
+#app .origin-task-tools .origin-density-button{flex:1 1 100%}
+#app :is(#originTaskQuery,#originMemoQuery){max-width:none;min-height:48px;padding:0 16px;border:0;border-radius:15px;background:var(--paper);box-shadow:0 1px 2px rgba(24,33,58,.05)}
+#app .origin-jump-result{display:none}
+#app .origin-task-command .origin-mobile-advanced-switch{position:absolute;top:0;right:0;width:88px;margin:0}
+#app .origin-mobile-advanced-switch button{width:100%;min-height:48px;border:0;border-radius:15px;background:var(--paper);font-size:15px;box-shadow:0 1px 2px rgba(24,33,58,.05)}
+#app .origin-mobile-advanced-switch button:is([aria-expanded=true],:has(.origin-advanced-count)){background:var(--accent-bg);color:var(--accent-dark)}
+#app .origin-task-command .origin-layout-controls{display:block}
+#app .origin-task-command .origin-layout-controls .tab-pills{display:flex;padding:3px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
+#app .origin-task-toolbar{margin:0 -12px 4px;padding:0 12px;overflow-x:auto;scrollbar-width:none}
+#app .origin-task-toolbar .tab-pills{display:inline-flex;overflow:visible;max-width:none}
+#app .origin-task-filterbar:not(:has([data-mobile-advanced=true],.condition-chip)) .condition-bar{display:none}
+#app .origin-task-summary{min-height:32px;padding:0 6px!important;font-size:14px}
+#app:not(:has(.bulkbar)) :is(.origin-task-select-shown,.origin-task-select-hint){display:none}
+
+/* ToDo */
+#app .origin-todo-summary{margin:0 0 12px;padding:10px 14px 12px;border:0;border-radius:18px}
+#app .origin-todo-main :is([data-action=todo-history-jump],.origin-todo-section-actions>.text-button){display:none}
+#app .small-add input{min-height:48px;border-radius:14px}
+#app .small-add button{width:48px;min-height:48px;border-radius:14px}
+#app :is(.origin-todo-list,.todo-later,#originCompletedTodos){margin-inline:-14px}
+#app .origin-todo-main .phone-face{padding-inline:4px}
+#app .todo-later-toggle{padding-inline:14px}
+.phone-meta .todo-day{font-size:14px}
+
+:host([data-theme=dark]) #app{--phone-pill:color-mix(in srgb,var(--ink) 18%,var(--paper))}
+
+/* 予定 */
+#app .origin-schedule-toolbar{gap:10px;margin:0 0 10px;padding:0;border:0;background:none}
+#app .origin-schedule-toolbar .calendar-tools{order:0;flex:1 1 auto;width:auto;padding:2px;border-radius:15px;background:var(--paper)}
+#app .origin-schedule-toolbar .calendar-tools button{border:0;background:none}
+#app .origin-schedule-toolbar .calendar-tools .period{font-size:16px;font-weight:750;text-align:center}
+#app .origin-schedule-toolbar>[data-action=pick-today]{order:1;flex:none;min-height:48px;border:0;border-radius:15px}
+#app .origin-schedule-toolbar{flex-wrap:wrap}
+@media(max-width:359px){#app .origin-schedule-toolbar{gap:8px 6px}#app .origin-schedule-toolbar .calendar-tools{min-width:0}#app .origin-schedule-toolbar .calendar-tools .period{min-width:0;font-size:14px}#app .origin-schedule-toolbar>[data-action=pick-today]{padding-inline:8px;font-size:12px}}
+#app .origin-schedule-toolbar .origin-calendar-controls{order:2;flex:1 1 100%}
+#app .origin-calendar-controls .origin-schedule-view{order:0;display:flex;padding:3px;border:0;border-radius:14px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
+#app :is(.tab-pills,.origin-schedule-view) button:not(.active,[aria-pressed=true]){color:color-mix(in srgb,var(--ink) 30%,var(--ink-soft))}
+#app .origin-schedule-view button{flex:1;min-height:44px;border:0;border-radius:11px;background:none;font-size:15px}
+#app .origin-schedule-view button.active{background:var(--phone-pill,var(--paper));box-shadow:0 1px 4px rgba(20,28,50,.16);color:var(--accent-dark)}
+#app .origin-calendar-controls #originDateJump{order:1;flex:1 1 130px;border:0;border-radius:14px;background:var(--paper)}
+#app .origin-schedule-filter-toggle{order:1;flex:1 1 130px;justify-content:center;border:0;border-radius:14px;background:var(--paper);font-size:15px}
+#app .origin-schedule-filter-summary{display:none}
+#app [data-phone-page]{touch-action:pan-y;padding:4px 0 0;overflow:hidden}
+#app .origin-week-jump{gap:0;padding:8px 8px 4px}
+#app .origin-week-jump button{flex:1 1 0;min-width:0;min-height:68px;border:0;border-radius:16px;background:none;box-shadow:none}
+#app .origin-week-jump button strong{font-size:18px}
+#app .origin-week-jump button small{min-height:18px;font-size:13px}
+#app .origin-week-jump button.origin-week-today strong{color:var(--accent-dark)}
+#app .origin-week-jump button[aria-pressed=true]{background:var(--accent);box-shadow:none;color:var(--on-accent)}
+#app .origin-week-jump button[aria-pressed=true] :is(strong,small){color:inherit}
+#app .mobile-agenda{padding:4px 14px 8px}
+#app .mobile-agenda .agenda-day,#app .mobile-agenda .agenda-day.origin-selected{padding:10px 0;border:0;border-bottom:1px solid var(--line-soft);border-radius:0;outline:0;background:none;box-shadow:none}
+#app .mobile-agenda .agenda-day-head button{border:0;background:none}
+#app .mobile-agenda .agenda-day-head{margin-bottom:4px}
+#app .mobile-agenda .agenda-entry{border:0;border-left:4px solid var(--accent);border-radius:4px 14px 14px 4px;background:var(--bg)}
+#app .agenda-name{font-size:16px}
+#app .origin-mobile-week-actions button{border:0;background:none;font-size:14px}
+
+/* メモ */
+#app .origin-memo-header-switch{width:100%;margin:0;padding:3px;border:0;border-radius:14px;background:color-mix(in srgb,var(--line) 62%,var(--bg))}
+#app .origin-memo-header-switch button{flex:1;border-radius:11px;font-size:15px}
+#app .origin-memo-header-switch button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px rgba(20,28,50,.16)}
+#app .origin-memo-utility{gap:8px}
+#app .origin-memo-utility .origin-mobile-advanced-switch{width:auto}
+#app .memo-toolbar .tab-pills{padding:2px 0;gap:8px;border-radius:0;background:none;scrollbar-width:none}
+#app .memo-toolbar .tab-pills::before{display:none}
+#app .memo-toolbar .tab-pills button{border:1.5px solid var(--line);border-radius:22px;background:var(--paper)}
+#app .memo-toolbar .tab-pills button.active{border-color:var(--accent);background:var(--accent-bg)}
+#app .origin-memo-action-row{display:none}
+#app .origin-memo-shell{border-radius:18px}
+#app .origin-memo-layout button{text-decoration:none}
+#app .memo-card h3{font-size:16px}
+
+/* お知らせは、右下の追加ボタンを避けて下の帯の上に出す */
+#app .toast,.done-notice{left:12px;right:86px;bottom:calc(78px + env(safe-area-inset-bottom,0px));width:auto;max-width:none;margin:0;transform:none;border-radius:16px;font-size:15px;animation:phone-toast .3s cubic-bezier(.3,1.45,.5,1)}
+.done-notice{flex-wrap:nowrap;gap:6px;padding:7px 6px 7px 16px}
+.done-notice p{flex:1 1 auto}.done-notice label{display:none}
+/* 記録を開いている間は、下の保存ボタンを隠さないよう上へ出す */
+#app:has(#overlay:not([hidden])) .toast,#app:has(#overlay:not([hidden]))~.done-notice{top:calc(8px + env(safe-area-inset-top,0px));bottom:auto}
+#app .origin-task-tip{display:none}
+.done-notice button{white-space:nowrap;border-color:transparent;padding:6px 10px;color:#c9d0ff}.done-notice .done-close{width:40px;color:#fff}
+#app .bulkbar{position:fixed;inset:auto 0 var(--phone-nav);z-index:39;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:12px;border:0;border-radius:18px 18px 0 0;background:var(--paper);color:var(--ink);box-shadow:0 -8px 28px rgba(17,24,38,.16);animation:phone-up .26s var(--phone-ease)}
+}
+@keyframes phone-fade{from{opacity:0}}
+@keyframes phone-up{from{transform:translateY(100%)}}
+@keyframes phone-rise{from{opacity:0;transform:translateY(18px) scale(.92)}}
+@keyframes phone-toast{from{opacity:0;transform:translateY(24px)}}
+@keyframes phone-next{from{opacity:.2;transform:translateX(22px)}}
+@keyframes phone-back{from{opacity:.2;transform:translateX(-22px)}}
+@keyframes phone-pop{40%{transform:scale(1.28)}}
+@media(max-width:770px) and (prefers-reduced-motion:reduce){*,*::before,*::after,dialog::backdrop{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important}}`;
+
+  // 完了の丸。control は、もともとのチェック欄を使うとき（ToDo）に渡す。
+  function check({ esc, id = '', title, done = false, late = false, locked = false, action = 'task-done', control = '' }) {
+    const button = locked ? CHECK : control || `<button type="button" data-action="${action}" data-id="${esc(id)}" aria-label="${esc(title)}を${done ? '未完了に戻す' : '完了にする'}">${CHECK}</button>`;
+    return `<span class="phone-check"${done ? ' data-done' : ''}${late ? ' data-tone="late"' : ''}>${control ? CHECK : ''}${button}${TAP_SWITCH && !locked ? '<input type="checkbox" switch data-phone-tap tabindex="-1" aria-hidden="true">' : ''}</span>`;
+  }
+  const more = (esc, kind, id, title) => `<button type="button" class="phone-more" data-phone-menu="${kind}" data-id="${esc(id)}" aria-haspopup="dialog" aria-label="${esc(title)}の操作">${DOTS}</button>`;
+
+  // menuFor(kind, id) は、その項目でできる操作 { title, due, days, statuses, rows } を返す。
+  function create({ mount, esc, icon, today, menuFor, changeDue, setStatus, putOff, select, closePanel, closeMenu, closeSearch, closeSideNav, turnPage, render, getView }) {
+    const $ = selector => mount.querySelector(selector), app = $('#app');
+    let held = '', running = null, gesture = null, quietUntil = 0, pressed = false;
+    const waiting = [];
+
+    // 指の操作の直後に届く「押した」は、行を開く操作として扱わない。
+    const quiet = () => { quietUntil = Date.now() + 400; };
+    // 長押しで開いた一覧は、押したままの指の下に出る。指を離しただけで、下にある項目を押した扱いにしない。
+    mount.addEventListener('click', event => { if (pressed && event.isTrusted) { pressed = false; event.stopImmediatePropagation(); event.preventDefault(); } }, true);
+    mount.addEventListener('click', event => { if (Date.now() < quietUntil && event.isTrusted && !event.target.closest?.('dialog')) { event.stopImmediatePropagation(); event.preventDefault(); quietUntil = 0; } }, true);
+
+    // ---- 上の帯の題名、下の帯のメニュー --------------------------------------
+    const title = document.createElement('div');
+    title.className = 'phone-title'; title.setAttribute('aria-hidden', 'true');
+    $('.header-inner').prepend(title);
+    const menu = document.createElement('div');
+    menu.className = 'phone-menu'; menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'そのほかの画面と設定');
+    menu.innerHTML = [['data-memo-nav-mode="business"', 'notes', '業務メモ'], ['data-memo-nav-mode="personal"', 'edit', '個人付箋'], ['data-route="tools"', 'more', 'その他'], ['data-action="settings-toggle"', 'settings', '設定'], ['data-action="guide"', 'info', '使い方']]
+      .map(([attribute, glyph, label]) => `<button type="button" ${attribute}>${icon(glyph, 23)}<span>${label}</span></button>`).join('');
+    $('#sideNav').prepend(menu);
+    const leave = document.createElement('button');
+    leave.type = 'button'; leave.className = 'phone-search-close'; leave.setAttribute('aria-label', '検索を閉じる'); leave.innerHTML = icon('close', 18);
+    leave.addEventListener('click', event => { event.stopPropagation(); closeSearch(); leave.blur(); });
+    $('#originSearchInput').after(leave);
+    const onScroll = () => { if (isPhone()) app.toggleAttribute('data-scrolled', root.scrollY > 14); };
+    root.addEventListener('scroll', onScroll, { passive: true });
+
+    // ---- 描き直しのあと ------------------------------------------------------
+    const pills = new Map();
+    function afterRender() {
+      const heading = $('#workspace h1');
+      if (heading) title.innerHTML = `<strong>${esc(heading.dataset.phoneTitle || heading.textContent)}</strong>${heading.dataset.phoneSub ? `<small>${esc(heading.dataset.phoneSub)}</small>` : ''}`;
+      const view = getView(), memo = view === 'notes' ? $('.origin-memo-header-switch [aria-pressed=true]')?.dataset.memoHeaderMode : '';
+      for (const button of menu.children) button.toggleAttribute('aria-current', false);
+      const current = memo ? menu.querySelector(`[data-memo-nav-mode="${memo}"]`) : view === 'tools' ? menu.querySelector('[data-route=tools]') : null;
+      current?.setAttribute('aria-current', 'page');
+      if (!isPhone()) return;
+      // 時計や電波の並ぶ帯を、画面の上の色とつなげる。
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', root.getComputedStyle($('.header')).backgroundColor);
+      onScroll(); syncLaneTabs(); showHint();
+      for (const box of mount.querySelectorAll('#workspace .tab-pills')) {
+        const active = box.querySelector('.active,[aria-pressed=true]'), key = box.getAttribute('aria-label') || '';
+        if (!active) continue;
+        const next = [`${active.offsetLeft}px`, `${active.offsetWidth}px`], last = pills.get(key) || next;
+        const put = ([x, width]) => { box.style.setProperty('--pill-x', x); box.style.setProperty('--pill-w', width); };
+        put(last); if (last[0] !== next[0]) box.getBoundingClientRect();
+        put(next); pills.set(key, next);
+      }
+    }
+    // なぞる操作は見ただけでは分からないので、使うか「わかりました」を押すまで、一覧の上で知らせる。
+    const HINT = 'work-board-phone-hint', known = () => { try { return root.localStorage.getItem(HINT) === 'done'; } catch { return true; } };
+    function showHint() {
+      if (!['tasks', 'todos'].includes(getView()) || known()) return;
+      const list = $('#workspace :is(.origin-task-layout-list .origin-task-group,.origin-todo-list):has([data-swipe])');
+      if (!list || $('#workspace .phone-hint')) return;
+      const hint = document.createElement('div');
+      hint.className = 'phone-hint';
+      hint.innerHTML = `<p><b>右へなぞる</b>と完了、<b>左へなぞる</b>と${getView() === 'tasks' ? '期限の変更' : '「あとで」'}</p><button type="button" data-phone-hint>わかりました</button>`;
+      list.before(hint);
+    }
+    function learned() {
+      if (!known()) { try { root.localStorage.setItem(HINT, 'done'); } catch { /* 保存できない端末では、開くたびに知らせる。 */ } }
+      $('#workspace .phone-hint')?.remove();
+    }
+    function entered(direction) {
+      if (!isPhone() || !direction || calm()) return;
+      const name = direction > 0 ? 'phone-entering-next' : 'phone-entering-back';
+      app.classList.remove('phone-entering-next', 'phone-entering-back'); void app.offsetWidth; app.classList.add(name);
+    }
+    app.addEventListener('animationend', event => { if (event.target.id === 'workspace') app.classList.remove('phone-entering-next', 'phone-entering-back'); });
+
+    // ---- 完了の動き ----------------------------------------------------------
+    // 動きの間は一覧を描き直さず、保存と動きの両方が終わってから最新の内容にする。
+    // 完了の動きで描き直しを待たせている間は、カーソルを戻す処理も描き直しの後へ回す。
+    const settled = action => { if (isHeld()) waiting.push(action); else action(); };
+    const show = () => { held = ''; render(); for (const action of waiting.splice(0)) action(); };
+    const isHeld = () => Boolean(held) && held === getView();
+    function sparks(row) {
+      const place = row.querySelector('.phone-check'); if (!place) return;
+      ['--success', '--accent', '--warn', '--success', '--accent', '--blue'].forEach((color, index) => {
+        const dot = document.createElement('i'), angle = index * Math.PI / 3 + .4;
+        dot.className = 'phone-spark'; dot.style.background = `var(${color})`; place.append(dot);
+        dot.animate([{ transform: 'scale(0)', opacity: 1 }, { transform: `translate(${Math.cos(angle) * 24}px,${Math.sin(angle) * 24}px) scale(1)`, opacity: 1, offset: .6 }, { transform: `translate(${Math.cos(angle) * 30}px,${Math.sin(angle) * 30}px) scale(0)`, opacity: 0 }], { duration: 460, delay: 60, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'both' });
+      });
+    }
+    async function finish(control, run, away = false) {
+      const row = control?.closest?.('.phone-row');
+      if (!row || !isPhone() || row.querySelector('.phone-check')?.hasAttribute('data-done')) return run();
+      if (calm()) { buzz(14); return run(); }
+      // 続けて押したときは、前の保存が終わってから次を保存する。
+      if (running) { await running; return run(); }
+      return running = leaveRow(row, run, away).finally(() => { running = null; });
+    }
+    async function leaveRow(row, run, away) {
+      held = getView();
+      const saving = Promise.resolve().then(run).catch(error => { console.warn('完了を保存できませんでした', error); return false; });
+      // 確認の画面で「やめる」を選んだときや、すぐに断られたときは動かさない。
+      if (await Promise.race([saving, wait(20)]) === false) { show(); return false; }
+      buzz(14);
+      row.classList.add('is-finishing'); row.classList.toggle('is-away', away);
+      if (!away) sparks(row);
+      await wait(away ? 180 : FINISH_TIME - 220);
+      row.style.height = `${row.offsetHeight}px`; void row.offsetHeight;
+      row.classList.add('is-leaving'); row.style.height = '0';
+      await Promise.all([saving, wait(220)]);
+      show();
+      return saving;
+    }
+
+    // ---- 項目の操作の一覧 ----------------------------------------------------
+    let sheet = null, target = null;
+    const dayText = value => { const day = new Date(`${value}T00:00`); return `${day.getMonth() + 1}/${day.getDate()}（${'日月火水木金土'[day.getDay()]}）`; };
+    function openSheet(kind, id, { onlyDue = false, from = null } = {}) {
+      const item = menuFor(kind, id); if (!item) return;
+      target = { kind, id };
+      if (!sheet) {
+        sheet = document.createElement('dialog');
+        sheet.className = 'status-ask'; sheet.id = 'phoneSheet'; sheet.setAttribute('aria-labelledby', 'phoneSheetTitle');
+        mount.append(sheet);
+        sheet.addEventListener('click', event => { if (event.target === sheet) sheet.close(); });
+        sheet.addEventListener('change', event => { event.stopPropagation(); if (event.target.name === 'phoneDue' && event.target.value) act(() => changeDue(target.kind, target.id, event.target.value)); });
+      }
+      const picks = root.WorkBoardOriginDatePicks, chosen = item.due || '';
+      const days = item.canEdit ? `<h3 id="phoneSheetDue">期限${chosen ? `：${esc(dayText(chosen))}` : '：なし'}</h3><div class="phone-chips" role="group" aria-labelledby="phoneSheetDue">${[['today', '今日'], ['tomorrow', '明日'], ['three', '3日後'], ['monday', '来週の月曜'], ['month-end', '月末'], ['none', '期限なし']].map(([key, label]) => {
+        const value = picks.dateFor(key, today());
+        return `<button type="button" class="phone-chip" data-phone-due="${value}" aria-pressed="${value === chosen}">${label}${value ? `<small>${esc(dayText(value))}</small>` : ''}</button>`;
+      }).join('')}<label class="phone-chip phone-date">${icon('calendar', 18)}日付を選ぶ<input type="date" name="phoneDue" value="${esc(chosen)}" aria-label="期限の日付を選ぶ"></label></div>` : '';
+      const states = !onlyDue && item.canEdit && item.statuses?.length ? `<h3 id="phoneSheetStatus">状態</h3><div class="phone-chips" role="group" aria-labelledby="phoneSheetStatus">${item.statuses.map(name => `<button type="button" class="phone-chip" data-phone-status="${esc(name)}" aria-pressed="${name === item.status}">${esc(name)}</button>`).join('')}</div>` : '';
+      const extra = [...from?.querySelectorAll('[data-phone-actions] button:not(:disabled)') || []].map(button => { const copy = button.cloneNode(true); copy.removeAttribute('class'); return copy.outerHTML; }).join('');
+      sheet.innerHTML = `<h2 id="phoneSheetTitle" tabindex="-1" autofocus>${esc(item.title)}</h2>${days}${states}${onlyDue ? '' : `<div class="phone-rows">${item.rows}${extra}</div>`}`;
+      sheet.showModal(); buzz(8);
+    }
+    const act = run => { sheet?.close(); void run(); };
+    mount.addEventListener('click', event => {
+      const hit = event.target;
+      if (!(hit instanceof root.Element)) return;
+      if (hit.id === 'createMenu') return closeMenu();
+      if (hit.closest('[data-phone-hint]')) { event.stopPropagation(); return learned(); }
+      if (sheet?.open && sheet.contains(hit) && hit.closest('button')) sheet.close();
+      if (hit.closest('.phone-menu')) closeSideNav();
+      const tap = hit.closest('[data-phone-tap]');
+      if (tap) { event.stopPropagation(); return tap.parentElement.querySelector('[data-action]').click(); }
+      const button = hit.closest('[data-phone-menu],[data-phone-due],[data-phone-status],[data-phone-select]');
+      if (!button) return;
+      event.stopPropagation();
+      const { phoneMenu, phoneDue, phoneStatus, phoneSelect, id } = button.dataset;
+      if (phoneMenu) openSheet(phoneMenu, id, { from: button.closest('li,.phone-row') });
+      else if (phoneDue !== undefined) act(() => changeDue(target.kind, target.id, phoneDue));
+      else if (phoneStatus) act(() => setStatus(target.id, phoneStatus));
+      else if (phoneSelect) act(() => select(phoneSelect));
+    }, true);
+    mount.addEventListener('change', event => { if (event.target.matches?.('[data-phone-tap]')) event.stopImmediatePropagation(); }, true);
+
+    // ---- 文字を入力している間は、下の帯と追加ボタンをどける ------------------
+    const typing = node => node?.matches?.('#workspace :is(input:not([type=checkbox],[type=radio],[type=date],[type=button]),textarea,[contenteditable=true])');
+    // 入力欄を選んだだけでは隠さず、画面のキーボードが出て見える高さが縮んだときだけ隠す。
+    let tallest = 0, widest = 0;
+    const syncTyping = () => {
+      const shown = root.visualViewport;
+      if (!shown || shown.scale > 1.05) return;
+      if (shown.width !== widest) { widest = shown.width; tallest = 0; }
+      tallest = Math.max(tallest, shown.height);
+      app.classList.toggle('phone-typing', isPhone() && tallest - shown.height > 120 && Boolean(typing(mount.activeElement)));
+    };
+    root.visualViewport?.addEventListener('resize', syncTyping);
+    mount.addEventListener('focusin', syncTyping);
+    mount.addEventListener('focusout', () => app.classList.remove('phone-typing'));
+    syncTyping();
+
+    // ---- ボードの列 ----------------------------------------------------------
+    const boardOf = () => $('#workspace .origin-task-layout-board');
+    const lanesOf = board => [...board.querySelectorAll(':scope > .origin-task-group')];
+    function syncLaneTabs() {
+      const board = boardOf(), nav = $('#workspace .origin-board-lane-nav');
+      if (!board || !nav) return;
+      const lanes = lanesOf(board), near = board.scrollLeft + board.clientWidth >= board.scrollWidth - 4 ? lanes.length - 1
+        : lanes.reduce((best, lane, index) => Math.abs(lane.offsetLeft - lanes[0].offsetLeft - board.scrollLeft) < Math.abs(lanes[best].offsetLeft - lanes[0].offsetLeft - board.scrollLeft) ? index : best, 0);
+      [...nav.children].forEach((button, index) => {
+        if ((button.getAttribute('aria-current') === 'true') === (index === near)) return;
+        button.setAttribute('aria-current', String(index === near));
+        if (index === near) nav.scrollTo({ left: button.offsetLeft - (nav.clientWidth - button.offsetWidth) / 2, behavior: calm() ? 'instant' : 'smooth' });
+      });
+    }
+    function showLane(index) {
+      const board = boardOf(), lanes = board && lanesOf(board);
+      if (!lanes?.[index]) return;
+      // 送っている途中で近くの列に吸い付いて止まらないよう、着くまで位置合わせを止める。
+      const snap = () => { root.clearTimeout(late); board.removeEventListener('scrollend', snap); board.style.scrollSnapType = ''; }, late = root.setTimeout(snap, 900);
+      board.style.scrollSnapType = 'none'; board.addEventListener('scrollend', snap);
+      board.scrollTo({ left: lanes[index].offsetLeft - lanes[0].offsetLeft, behavior: calm() ? 'instant' : 'smooth' });
+    }
+    mount.addEventListener('scroll', event => { if (isPhone() && event.target === boardOf()) root.requestAnimationFrame(syncLaneTabs); }, true);
+
+    // ---- 指の操作 ------------------------------------------------------------
+    // 横に動かしたら行のスワイプ、動かさずに押し続けたら長押し、つまみの部分を下へ引いたら閉じる。縦の動きは画面に任せる。
+    mount.addEventListener('contextmenu', event => { if (gesture && event.target.closest?.('.phone-row')) event.preventDefault(); });
+    function pullable(node, y) {
+      if (node.closest('button,a,input,select,textarea,summary')) return null;
+      const head = node.closest('#sheet .sheet-head');
+      if (head) return { box: $('#sheet'), close: () => closePanel() };
+      const dialog = node.closest('dialog.status-ask'), near = box => y - box.getBoundingClientRect().top < 72 && box.scrollTop <= 0;
+      if (dialog) return near(dialog) ? { box: dialog, close: () => { if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close(); return !dialog.open; } } : null;
+      const side = node.closest('.side-nav.is-open');
+      if (side) return near(side) ? { box: side, close: () => { closeSideNav(true); return true; } } : null;
+      const settings = node.closest('#originSettingsPanel');
+      return settings && near(settings) ? { box: settings, close: () => { $('.origin-settings-close').click(); return true; } } : null;
+    }
+    function drop() {
+      if (!gesture) return;
+      root.clearTimeout(gesture.timer); root.cancelAnimationFrame(gesture.frame);
+      gesture.ghost?.remove(); gesture.row?.classList.remove('is-swiping', 'is-lifted');
+      boardOf()?.classList.remove('is-dragging');
+      for (const lane of mount.querySelectorAll('.origin-task-group.is-over')) lane.classList.remove('is-over');
+      gesture = null;
+    }
+    mount.addEventListener('pointerdown', event => {
+      pressed = false; quietUntil = 0;
+      if (!isPhone() || event.pointerType === 'mouse' || !(event.target instanceof root.Element)) return;
+      if (gesture) return drop();
+      const { clientX: x, clientY: y, pointerId, target: node } = event, base = { pointerId, x, y, at: event.timeStamp, mode: '' };
+      const pull = pullable(node, y);
+      if (pull) { gesture = { ...base, ...pull, mode: 'pull' }; return; }
+      const row = node.closest('.phone-row[data-swipe]');
+      if (row) {
+        gesture = { ...base, row, face: row.querySelector('.phone-face'), kind: row.dataset.swipe, id: row.dataset.id, card: row.hasAttribute('data-card') };
+        gesture.timer = root.setTimeout(() => press(), PRESS_TIME);
+        return;
+      }
+      const page = node.closest('[data-phone-page]');
+      if (page && !node.closest('input,select,textarea')) gesture = { ...base, mode: 'page' };
+    });
+    function press() {
+      if (!gesture || gesture.mode) return;
+      buzz(18); quiet(); pressed = true;
+      if (!gesture.card) { const { kind, id, row } = gesture; gesture = null; return openSheet(kind, id, { from: row }); }
+      const { row } = gesture, box = row.getBoundingClientRect(), ghost = document.createElement('div');
+      ghost.className = 'phone-ghost'; ghost.inert = true; ghost.append(row.querySelector('.phone-face').cloneNode(true)); ghost.style.width = `${box.width}px`;
+      app.append(ghost); row.classList.add('is-lifted'); boardOf()?.classList.add('is-dragging');
+      Object.assign(gesture, { mode: 'drag', ghost, left: box.left, top: box.top, px: gesture.x, py: gesture.y, lane: row.closest('[data-lane]') });
+      follow();
+    }
+    // カードを端まで運ぶと、となりの列や上下へ送る。
+    function follow() {
+      if (gesture?.mode !== 'drag') return;
+      const { px, py, x, y, left, top, ghost } = gesture, board = boardOf(), edge = 46;
+      ghost.style.transform = `translate(${left + px - x}px,${top + py - y}px) rotate(1.6deg) scale(1.03)`;
+      if (board) board.scrollLeft += px < edge ? -8 : px > root.innerWidth - edge ? 8 : 0;
+      root.scrollBy(0, py < 130 ? -8 : py > root.innerHeight - 120 ? 8 : 0);
+      const lane = mount.elementFromPoint(px, py)?.closest?.('[data-lane]') || null;
+      if (lane !== gesture.over) { gesture.over?.classList.remove('is-over'); lane?.classList.add('is-over'); if (lane) buzz(6); gesture.over = lane; }
+      gesture.frame = root.requestAnimationFrame(follow);
+    }
+    mount.addEventListener('pointermove', event => {
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
+      if (gesture.mode === 'drag') { gesture.px = event.clientX; gesture.py = event.clientY; return; }
+      if (gesture.mode === 'page') return;
+      if (gesture.mode === 'pull') {
+        if (!gesture.pulling && Math.abs(dy) < SLOP) return;
+        gesture.pulling = true; gesture.box.classList.add('phone-pulling');
+        gesture.box.style.transform = `translateY(${Math.max(0, dy)}px)`; return;
+      }
+      if (!gesture.mode) {
+        if (Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
+        root.clearTimeout(gesture.timer);
+        if (gesture.card || Math.abs(dx) < Math.abs(dy) * 1.3) return drop();
+        gesture.mode = 'swipe'; gesture.row.classList.add('is-swiping'); gesture.row.setPointerCapture?.(event.pointerId);
+        gesture.back = document.createElement('div'); gesture.back.className = 'phone-back'; gesture.row.prepend(gesture.back);
+      }
+      const side = dx > 0 ? 'right' : 'left', { back, face, kind } = gesture;
+      if (back.dataset.side !== side) { back.dataset.side = side; back.innerHTML = side === 'right' ? `<span>${icon('check', 21)}完了</span>` : `<span>${kind === 'tasks' ? '期限' : 'あとで'}${icon('calendar', 21)}</span>`; }
+      const armed = Math.abs(dx) > ARM;
+      if (armed !== gesture.armed) { gesture.armed = armed; back.classList.toggle('is-armed', armed); if (armed) buzz(9); }
+      // 決まる位置を越えたら、引く重さで止まりを伝える。
+      const shown = armed ? Math.sign(dx) * (ARM + (Math.abs(dx) - ARM) * (side === 'right' ? .9 : .35)) : dx;
+      face.style.transform = `translateX(${shown}px)`;
+    });
+    async function release(event) {
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      const done = gesture, dx = event.clientX - done.x, dy = event.clientY - done.y, speed = time => Math.abs(time) / Math.max(1, event.timeStamp - done.at), cancelled = event.type === 'pointercancel';
+      const lane = done.over; drop();
+      if (done.mode === 'drag') { quiet(); if (!cancelled && lane && lane !== done.lane) await setStatus(done.id, lane.dataset.lane); return; }
+      if (done.mode === 'page') { if (!cancelled && Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.8) { quiet(); turnPage(dx < 0 ? 1 : -1); entered(dx < 0 ? 1 : -1); } return; }
+      if (done.mode === 'pull') {
+        if (!done.pulling) return;
+        quiet(); done.box.classList.remove('phone-pulling');
+        const leave = !cancelled && (dy > PULL || dy > 36 && speed(dy) > .7);
+        if (!leave || done.close() === false) { done.box.style.transform = ''; return; }
+        root.setTimeout(() => { done.box.style.transform = ''; }, 300);
+        return;
+      }
+      if (done.mode !== 'swipe') return;
+      quiet();
+      const go = !cancelled && (done.armed || Math.abs(dx) > 38 && speed(dx) > .55);
+      const back = () => { done.face.style.transform = ''; root.setTimeout(() => done.back.remove(), 280); };
+      if (!go) return back();
+      learned();
+      if (dx > 0) { return void finish(done.row, menuFor(done.kind, done.id).finish, true); }
+      back();
+      if (done.kind === 'tasks') openSheet('tasks', done.id, { onlyDue: true }); else putOff(done.id);
+    }
+    mount.addEventListener('pointerup', event => void release(event));
+    mount.addEventListener('pointercancel', event => void release(event));
+    // カードを持ち上げている間と、面を引き下げている間だけ、画面の縦の動きを止める。受け口は、最初の動きから確実に届く画面全体に置く。
+    root.addEventListener('touchmove', event => { if (event.cancelable && (['drag', 'swipe'].includes(gesture?.mode) || gesture?.pulling)) event.preventDefault(); }, { passive: false });
+    PHONE.addEventListener('change', () => { drop(); closeSideNav(); app.classList.remove('phone-typing'); render(); });
+
+    return Object.freeze({ afterRender, entered, finish, isHeld, settled, showLane });
+  }
+
+  // 「使い方」に、キー操作の代わりに出す指の操作。
+  const GESTURES = Object.freeze([['右へなぞる', '完了にする'], ['左へなぞる', 'タスクは期限を変える。ToDoは「あとで」に送る'], ['長く押す', '操作の一覧を出す。ボードでは、カードを持ち上げて別の列へ動かす'],
+    ['「…」を押す', '操作の一覧を出す（なぞる操作と同じことができる）'], ['予定を左右になぞる', '前後の日・週・月へ移る'], ['面の上の方を下へ引く', '開いた面を閉じる']]);
+  root.WorkBoardOriginPhone = Object.freeze({ css, GESTURES, create, isPhone, check, more });
+})(globalThis);

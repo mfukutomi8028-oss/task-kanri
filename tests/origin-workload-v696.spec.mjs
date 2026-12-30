@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // 担当者ごとの仕事量を、端末内だけの合成データで確認する。今日は2027年1月13日（水）。
@@ -23,7 +24,7 @@ async function open(page, { width = 1366, height = 900 } = {}) {
     await make({ title: '資料の整理', assignee: '佐藤', estimate: 5 });
   });
   const root = page.locator('#modernOriginRoot');
-  await root.locator('[data-route="tools"]:visible').first().click();
+  await openRoute(root,null,'tools');
   await root.locator('[data-action="tool-tab"][data-value="report"]').click();
   await root.locator('[data-action="load-page"][data-value="load"]').click();
   return root;

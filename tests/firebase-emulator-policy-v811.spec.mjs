@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { createAccount, deleteDb, login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
@@ -31,7 +32,7 @@ async function open(browser, name, { width = 1366, server } = {}) {
   return { page, asked, control };
 }
 const account = async (page, title) => { await page.evaluate(() => window.WorkBoardAccount.open()); await page.getByText(title, { exact: true }).click(); return page.locator('details').filter({ has: page.getByText(title, { exact: true }) }); };
-const manage = async page => { await page.locator('[data-route="tools"]:visible').first().click(); await page.locator('[data-action="tool-tab"][data-value="settings"]').click(); };
+const manage = async page => { await openRoute(page,null,'tools'); await page.locator('[data-action="tool-tab"][data-value="settings"]').click(); };
 const actions = async () => Object.values(await readDb(`roomsV2/${ROOM}/audit`) || {}).map(item => item.action);
 
 test.beforeEach(async () => {

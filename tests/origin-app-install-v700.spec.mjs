@@ -1,3 +1,4 @@
+import { openSettings } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 
 // アプリとしての追加と、新しい版の知らせを、端末内だけの合成データで確認する。
@@ -50,7 +51,7 @@ for (const width of [1366, 390]) test(`${width}px：設定から追加し、3日
   await ready(page, () => page.reload());
   await offer(page);
   await expect(bar).toBeHidden();
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await expect(root.locator('#originAppStatus')).toContainText('専用の窓');
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/app-settings-${width}.png` });
   await root.locator('#originAppButton').click();

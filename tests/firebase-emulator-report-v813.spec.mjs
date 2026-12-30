@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import { test, expect } from '@playwright/test';
 import { createAccount, deleteDb, login, putDb, readDb, resetBoard, serveFirebaseSdk, sharedPath, uidOf } from './helpers/board-login.mjs';
 
@@ -30,7 +31,7 @@ async function open(browser, name, { width = 1366, path = `/?room=${ROOM}`, late
   if (!path.startsWith('/admin')) await page.waitForFunction(() => window.WORK_BOARD_ASSETS_READY === true && window.WorkBoardPaletteBridge?.readSnapshot().connectionMode === 'remote-online' && document.documentElement.dataset.modernOriginReady === 'true' && window.WorkBoardCompany?.state() === 'ready');
   return page;
 }
-const tool = async (page, value) => { await page.locator('[data-route="tools"]:visible').first().click(); await page.locator(`[data-action="tool-tab"][data-value="${value}"]`).click(); };
+const tool = async (page, value) => { await openRoute(page,null,'tools'); await page.locator(`[data-action="tool-tab"][data-value="${value}"]`).click(); };
 
 test.beforeEach(async () => {
   for (const name of NAMES) { await deleteDb(`userBoards/${uidOf(name)}`); await createAccount(PROJECT, name); }

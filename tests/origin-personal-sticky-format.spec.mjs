@@ -1,3 +1,4 @@
+import { openRoute } from './helpers/origin-nav.mjs';
 import {selectNoteText} from './helpers/origin-note-editing.mjs';
 import {test,expect} from '@playwright/test';
 
@@ -7,7 +8,7 @@ async function openStickyBoard(page,width){
  await page.waitForFunction(()=>window.WORK_BOARD_ASSETS_READY===true);
  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const root=page.locator('#modernOriginRoot');
- await root.locator((width<=770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
+ await openRoute(root,width,'notes');
  if(width<=770)await root.locator('[data-memo-header-mode="personal"]').click();
  else {
   await root.locator('#desktopNav .origin-memo-nav').hover();

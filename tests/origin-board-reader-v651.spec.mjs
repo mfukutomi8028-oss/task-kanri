@@ -43,7 +43,7 @@ async function seedTasks(page){
  });
 }
 
-for(const width of [320,390,1366]){
+for(const width of [1366]){
  test('Origin '+width+'px uses readable board cards in both densities with accessible actions',async({page})=>{
   test.setTimeout(150000);
   const root=await openOrigin(page,width,'board');
@@ -66,11 +66,7 @@ for(const width of [320,390,1366]){
   }));
   expect(compact.brief).toBe(false);
   // 完了の列も含めて5列を横に並べるため、PCのカードは件名が読める幅を下限にする。
-  expect(compact.width).toBeGreaterThan(width<768?220:185);
-  if(width<768){
-   await root.locator('[data-action="task-advanced-toggle"]').click();
-   await expect(root.locator('[data-action="task-density"]')).toBeVisible();
-  }
+  expect(compact.width).toBeGreaterThan(185);
   await root.locator('[data-action="task-density"]').click();
   await expect(board).not.toHaveClass(/origin-tasks-compact/);
   await expect(cards.first().locator('.origin-board-card-brief')).toBeVisible();
@@ -161,7 +157,7 @@ test('Origin status board retains an empty lane after moving its final task',asy
 });
 
 for(const width of [320,390]){
- test('Origin '+width+'px mobile board section navigation reveals a vertical lane without changing the task filter',async({page})=>{
+ test('Origin '+width+'px mobile board section navigation slides to the chosen lane without changing the task filter',async({page})=>{
   test.setTimeout(150000);
   const root=await openOrigin(page,width,'lane-nav');
   const tasks=await seedTasks(page);
@@ -173,20 +169,13 @@ for(const width of [320,390]){
   await expect(nav.locator('[data-action="board-lane-jump"]')).toHaveCount(5);
   const destination=board.locator(':scope > .origin-task-group').last();
   const last=nav.locator('[data-action="board-lane-jump"]').last();
-  // On mobile the board lanes stack vertically, not horizontally.
-  // Jumping to the last lane must reveal its heading below the sticky header.
-  const before=await destination.locator('.origin-task-group-toggle').evaluate(el=>el.getBoundingClientRect().top);
-  expect(before).toBeGreaterThan(650);
+  // スマホのボードは、列を1つずつ横へ送る。選んだ列が画面の中へ入る。
+  const left=()=>destination.evaluate(el=>el.getBoundingClientRect().left);
+  await expect.poll(left).toBeGreaterThan(width);
   await last.focus();
   await last.press('Enter');
-  await expect(destination.locator('.origin-task-group-toggle')).toBeFocused();
-  await expect.poll(()=>destination.locator('.origin-task-group-toggle').evaluate(el=>{
-   const top=el.getBoundingClientRect().top;
-   const header=el.getRootNode().querySelector('.header');
-   const blockedUntil=Math.max(0,header?.getBoundingClientRect().bottom||0);
-   return top>=blockedUntil-3&&top<window.innerHeight-100;
-  })).toBe(true);
-  expect(await page.evaluate(()=>window.scrollY)).toBeGreaterThan(0);
+  await expect.poll(left).toBeLessThan(width/2);
+  await expect(last).toHaveAttribute('aria-current','true');
   await expect(root.locator('[data-action="task-filter"][data-value="active"]')).toHaveAttribute('aria-pressed','true');
   expect(await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks.length)).toBe(tasks.length);
   await root.locator('[data-action="task-advanced-toggle"]').click();
@@ -207,7 +196,7 @@ test('Origin completed ToDo history is visible, dated and survives page reload',
  await add.locator('button[type="submit"]').click();
  await expect(root.locator('.origin-todo-list .todo-text')).toContainText('完了履歴で遡るToDo');
  await root.locator('.origin-todo-list [data-action="todo-check"]').first().evaluate(el=>el.click());
- await root.locator('[data-action="todo-history-jump"]').click();
+ await root.locator('.origin-todo-archive-toggle').click();
  const history=root.locator('#originCompletedTodos');
  await expect(history).toBeVisible();
  await expect(history).toContainText('完了履歴で遡るToDo');
@@ -217,7 +206,7 @@ test('Origin completed ToDo history is visible, dated and survives page reload',
  await page.waitForFunction(()=>document.documentElement.dataset.modernOriginReady==='true');
  const reloaded=page.locator('#modernOriginRoot');
  await reloaded.locator('#mobileNav [data-route="todos"]').click();
- await reloaded.locator('[data-action="todo-history-jump"]').click();
+ await reloaded.locator('.origin-todo-archive-toggle').click();
  await expect(reloaded.locator('#originCompletedTodos')).toBeVisible();
  await expect(reloaded.locator('#originCompletedTodos')).toContainText('完了履歴で遡るToDo');
 });
@@ -338,9 +327,9 @@ for(const width of [320,390]){
   const root=await openOrigin(page,width,'touch');
   await seedTasks(page);
   await root.locator('[data-action="task-layout"][data-value="board"]').click();
-  const boxes=await root.locator('.origin-board-card').first().evaluate(card=>{
+  const boxes=await root.locator('.origin-task-layout-board .phone-row').first().evaluate(card=>{
    const outer=card.getBoundingClientRect();
-   const rects=['.origin-task-select-hit','.item-name .origin-task-title-text','[data-action="list-quick-edit"]','[data-action="task-inline-status"]','[data-action="task-done"]']
+   const rects=['.phone-check','.phone-name','.phone-more']
     .map(selector=>card.querySelector(selector).getBoundingClientRect());
    return {outside:rects.some(r=>r.left<outer.left-1||r.right>outer.right+1),
     overlaps:rects.some((a,i)=>rects.slice(i+1).some(b=>a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1)),

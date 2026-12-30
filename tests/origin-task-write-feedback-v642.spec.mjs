@@ -1,3 +1,4 @@
+import { pickTask, setStatus } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Intercept only the external write boundary. The UI, canonical data and
@@ -63,11 +64,7 @@ async function makeTasks(page,count=3){
 }
 async function selectTwo(root,ids){
  for(const id of ids.slice(0,2)){
-  const check=root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+id+'"]');
-  await check.evaluate(el=>{
-   el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
-  });
-  await expect(check).toBeChecked();
+  await pickTask(root,id);
  }
 }
 async function armGate(page,type,fail=false){
@@ -107,7 +104,8 @@ for(const width of [320,1366]){
   await expect(root.locator('[data-action="bulk-done"]')).toBeDisabled();
   await expect(root.locator('[data-action="bulk-clear"]')).toBeDisabled();
   await expect(root.locator('.origin-task-collection [data-action="bulk-toggle"]').first()).toBeDisabled();
-  await expect(root.locator('.origin-task-collection [data-action="task-done"]').first()).toBeDisabled();
+  // スマホでは、選んでいる間は完了の丸の代わりに選択の印を出す。
+  if(width>770)await expect(root.locator('.origin-task-collection [data-action="task-done"]').first()).toBeDisabled();
   await releaseGate(page);
   await expect(region).toBeHidden();
   await expect(root.locator('.bulkbar')).toHaveCount(0);
@@ -155,21 +153,22 @@ test('Origin retains selected tasks, target and an actionable error after a fail
  expect(saved.find(t=>t.id===data.ids[0]).status).toBe(data.target);
  expect(saved.find(t=>t.id===data.ids[1]).status).toBe(data.target);
 });
-test('Origin inline status change has pending feedback and restores keyboard operation',async({page})=>{
+test('Origin status change has pending feedback and restores keyboard operation',async({page})=>{
  test.setTimeout(120000);
  const root=await openOrigin(page,390,'inline');
  const data=await makeTasks(page,2);
  await root.locator('#originTaskQuery').fill('書き込み状態を確認');
- const select=root.locator('.origin-task-collection [data-action="task-inline-status"][data-id="'+data.ids[0]+'"]');
+ const row=root.locator('.origin-task-collection .phone-row[data-id="'+data.ids[0]+'"]');
  await armGate(page,'task.status');
- await select.selectOption(data.target);
+ await setStatus(root,data.ids[0],data.target);
  await waitForGate(page);
  await expect(root.locator('#originTaskWriteFeedback')).toContainText('保存中');
  await expect(root.locator('.origin-task-collection [data-action="task-done"]').first()).toBeDisabled();
  await releaseGate(page);
  await expect(root.locator('#originTaskWriteFeedback')).toBeHidden();
- await expect(select).toHaveValue(data.target);
- await expect(select).toBeEnabled();
+ await expect(row.locator('.phone-meta')).toContainText(data.target);
+ await expect(row.locator('[data-action="task-done"]')).toBeEnabled();
+ await expect(row.locator(':focus')).toHaveCount(1);
  await expect(root.locator('#originTaskQuery')).toHaveValue('書き込み状態を確認');
  expect((await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks)).find(t=>t.id===data.ids[0]).status).toBe(data.target);
 });

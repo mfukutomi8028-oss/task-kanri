@@ -53,13 +53,15 @@ test('Origin desktop week grid restores the exact appointment after closing deta
 });
 
 for(const width of [320,390]){
- test('Origin '+width+'px selected-day overview restores its original scroll and focus after detail close',async({page})=>{
+ test('Origin '+width+'px selected day restores its original scroll and focus after detail close',async({page})=>{
    test.setTimeout(90000);
    const root=await launch(page,width,'overview');
    const {id}=await seed(page,'選択日概要から開いた予定');
    await root.locator('#mobileNav [data-route="calendar"]').click();
-   const overview=root.locator('.origin-schedule-day-overview');
-   const source=overview.locator('.origin-schedule-day-next[data-id="'+id+'"]');
+   // 画面が入ってくる動きが終わってから、位置を測る。
+   await root.locator('#workspace').evaluate(el=>Promise.all(el.getAnimations().map(item=>item.finished)));
+   const overview=root.locator('.mobile-agenda .agenda-day.origin-selected');
+   const source=overview.locator('.agenda-entry[data-id="'+id+'"]');
    // The 320px fixed mobile navigation can overlap an entry at the bottom.
    // Stabilize the actionable viewport *before* measuring the return anchor:
    // Playwright is otherwise allowed to scroll just before dispatching click.
@@ -84,7 +86,7 @@ test('Origin mobile editor changing a schedule week preserves context and offers
  const root=await launch(page,390,'moved');
  const event=await seed(page,'日付変更した予定');
  await root.locator('#mobileNav [data-route="calendar"]').click();
- const source=root.locator('.origin-schedule-day-overview .origin-schedule-day-next[data-id="'+event.id+'"]');
+ const source=root.locator('.mobile-agenda .agenda-entry[data-id="'+event.id+'"]');
  await source.click();
  await root.locator('#sheet [data-action="edit"]').click();
  const form=root.locator('#editForm[data-kind="events"]');
@@ -114,7 +116,7 @@ test('Origin preserves schedule search conditions after a moved date until the u
  const toggle=root.locator('[data-action="schedule-filter-toggle"]');
  await toggle.click();
  await root.locator('#originScheduleSearch').fill('変更前');
- await root.locator('.origin-schedule-day-overview .origin-schedule-day-next[data-id="'+event.id+'"]').click();
+ await root.locator('.mobile-agenda .agenda-entry[data-id="'+event.id+'"]').click();
  await root.locator('#sheet [data-action="edit"]').click();
  const form=root.locator('#editForm[data-kind="events"]');
  await form.locator('[name="title"]').fill('変更後の予約');

@@ -1,3 +1,4 @@
+import { openRoute, openSettings } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
 import { installSessionStub } from './helpers/session-stub.mjs';
 const ROOM='origin-reader-reactions',TASK='reader-task',PARENT='reader-comment';
@@ -45,7 +46,7 @@ for(const width of [320,390,1366])test('Origin reader separates content and reac
  await sheet.screenshot({path:testInfo.outputPath('origin-reader-overview-'+width+'.png')});
  if(width===320){
    await root.locator('#originCommentText').fill('');await root.locator('.sheet-close').click();
-   await root.locator('#originSettingsToggle').click();
+   await openSettings(root);
    await expect(root.locator('#originSettingsPanel')).toBeVisible();
    await root.locator('#themeBtn').click();await page.keyboard.press('Escape');await root.locator('.item-name',{hasText:'Origin 詳細の読みやすさ'}).click();
    await sheet.screenshot({path:testInfo.outputPath('origin-reader-dark-320.png')});
@@ -70,7 +71,7 @@ test('Origin reaction failure leaves the draft and count intact and permits a su
 });
 test('Origin local reactions explain availability and tool cards retain their native routes',async({page})=>{
  const root=await boot(page,320);await expect(root.locator('[data-action="comment-reaction"]').first()).toBeDisabled();await expect(root.locator('.origin-comment-connect')).toContainText('共同編集をON');
- await root.locator('.sheet-close').click();await root.locator('#mobileNav [data-route="tools"]').click();await expect(root.locator('.origin-tool-nav button')).toHaveCount(7);await expect(root.locator('#originInboxButton')).toBeAttached();
+ await root.locator('.sheet-close').click();await openRoute(root,390,'tools');await expect(root.locator('.origin-tool-nav button')).toHaveCount(7);await expect(root.locator('#originInboxButton')).toBeAttached();
  await root.locator('[data-action="tool-tab"][data-value="settings"]').click();await expect(root.locator('.origin-management')).toHaveCount(4);expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
 });
 

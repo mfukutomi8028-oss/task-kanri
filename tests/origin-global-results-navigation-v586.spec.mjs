@@ -52,6 +52,8 @@ for(const width of [320,1366]){
     const jump=host.locator('[data-action="jump-result"][data-kind="events"]');
     await expect(jump).toBeEnabled();
     await expect(jump).toHaveAttribute('aria-label','全期間の検索結果の先頭へ移動');
+    // スマホは結果がすぐ下に並ぶため、「結果へ」のボタンは出さない。
+    if(width<=390){await expect(jump).toBeHidden();return;}
     await jump.click();
     await expect(match).toBeFocused();
     await expect(host.locator('.origin-schedule-global-results .origin-schedule-global-head')).toContainText('1件一致');
@@ -68,8 +70,6 @@ test('Origin global schedule jump skips an unrelated event in the current week',
   await host.locator('#originScheduleSearch').fill('本当に見つけたい');
   const match=host.locator('.origin-schedule-global-results [data-action="open"][data-id="'+id+'"]');
   await expect(match).toBeVisible();
-  await host.locator('[data-action="jump-result"][data-kind="events"]').click();
-  await expect(match).toBeFocused();
   await expect(host.locator('.mobile-agenda .agenda-entry')).toHaveCount(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
 });

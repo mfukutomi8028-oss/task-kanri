@@ -1,3 +1,4 @@
+import { openRoute, openSettings } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
 
 test.use({locale:'ja-JP',timezoneId:'Asia/Tokyo',serviceWorkers:'block'});
@@ -20,7 +21,7 @@ async function openSyntheticMemos(page,baseURL,width,theme){
  const root=page.locator('#modernOriginRoot');
  await expect(root).toBeVisible();
  if(await root.getAttribute('data-theme')!==theme){
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await root.locator('#themeBtn').click();
   await root.locator('#originSettingsPanel [data-action="settings-close"]').click();
  }
@@ -37,7 +38,7 @@ async function openSyntheticMemos(page,baseURL,width,theme){
   }
   return readSnapshot();
  });
- await root.locator((width<=770?'#mobileNav':'#desktopNav')+' [data-route="notes"]').click();
+ await openRoute(root,width,'notes');
  await expect(root.locator('.memo-card')).toHaveCount(3);
  return {root,saved};
 }
@@ -67,7 +68,6 @@ for(const [width,theme] of [[320,'light'],[390,'light'],[390,'dark']]){
  test('Origin mobile business memos share one compact search row at '+width+'px ('+theme+')',async({page,baseURL},testInfo)=>{
   const {root,saved}=await openSyntheticMemos(page,baseURL,width,theme);
   const search=root.getByRole('searchbox',{name:'メモを検索',exact:true});
-  const jump=root.getByRole('button',{name:'表示中のメモの先頭へ移動'});
   const advanced=root.locator('[data-action="memo-advanced-toggle"]');
   const sort=root.getByRole('combobox',{name:'メモの並び順',exact:true});
   const filters=root.getByRole('group',{name:'メモの色で絞り込む'});
@@ -80,14 +80,13 @@ for(const [width,theme] of [[320,'light'],[390,'light'],[390,'dark']]){
   await testInfo.attach('memo-screen', {body:await page.screenshot({animations:'disabled'}),contentType:'image/png'});
   const sameRow=metrics=>{
    expect(metrics.overflow).toBe(0);
-   for(const button of [metrics.jump,metrics.advanced]){
+   for(const button of [metrics.advanced]){
     expect(button.width).toBeGreaterThanOrEqual(44);
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(Math.abs(button.y-metrics.search.y)).toBeLessThanOrEqual(1);
    }
    expect(metrics.search.height).toBeGreaterThanOrEqual(44);
-   expect(metrics.search.right).toBeLessThan(metrics.jump.x);
-   expect(metrics.jump.right).toBeLessThan(metrics.advanced.x);
+   expect(metrics.search.right).toBeLessThan(metrics.advanced.x);
    expect(metrics.advanced.right).toBeLessThanOrEqual(metrics.categories.right);
   };
   sameRow(initial);
@@ -96,8 +95,6 @@ for(const [width,theme] of [[320,'light'],[390,'light'],[390,'dark']]){
   expect(initial.result.bottom).toBeGreaterThan(initial.layout.y);
   expect(initial.gallery.y).toBeLessThan(initial.search.y+192);
   await search.focus();
-  await page.keyboard.press('Tab');
-  await expect(jump).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(advanced).toBeFocused();
   expect(await advanced.evaluate(el=>getComputedStyle(el).outlineStyle)).not.toBe('none');
@@ -121,8 +118,6 @@ for(const [width,theme] of [[320,'light'],[390,'light'],[390,'dark']]){
   await expect(root.locator('.origin-memo-result')).toContainText('色：ミント');
   await root.locator('[data-action="memo-layout"][data-value="list"]').click();
   await expect(root.locator('.memo-grid')).toHaveClass(/origin-memo-list/);
-  await jump.click();
-  await expect(root.locator('.memo-card').first()).toBeFocused();
   expect(await page.evaluate(()=>window.WorkBoardPaletteMemoBridgeV369.readSnapshot())).toEqual(saved);
  });
 }

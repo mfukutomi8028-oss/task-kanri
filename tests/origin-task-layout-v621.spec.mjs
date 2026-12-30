@@ -75,22 +75,27 @@ for(const width of [320,390,1366]){
   const statusOrder=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().statuses);
   expect(groupNames).toEqual([...statusOrder.filter(name=>name!=='完了'),'完了']);
   const row=board.locator('.item-row',{hasText:'最終確認の手配'});
-  await expect(row.locator('.origin-board-card-person')).toContainText('担当');
-  await expect(row.locator('.origin-board-card-due.urgent')).toContainText('期限');
-  await expect(row.locator('.origin-board-card-due.urgent')).toBeVisible();
-  await expect(row.locator('.origin-task-progress-pill')).toContainText('残り1件');
-  await expect(row.locator('[data-action="list-quick-edit"]')).toBeVisible();
-  await expect(row.locator('[data-action="task-inline-status"]')).toBeVisible();
+  if(width<768){
+   await expect(row.locator('.phone-meta .is-late')).toContainText('期限超過');
+   await expect(row.locator('.phone-meta .is-high')).toContainText('優先度 高');
+   await expect(row.locator('.phone-meta')).toContainText('1/2');
+   await expect(row.locator('.phone-more')).toBeAttached();
+  }else{
+   await expect(row.locator('.origin-board-card-person')).toContainText('担当');
+   await expect(row.locator('.origin-board-card-due.urgent')).toContainText('期限');
+   await expect(row.locator('.origin-board-card-due.urgent')).toBeVisible();
+   await expect(row.locator('.origin-task-progress-pill')).toContainText('残り1件');
+   await expect(row.locator('[data-action="list-quick-edit"]')).toBeVisible();
+   await expect(row.locator('[data-action="task-inline-status"]')).toBeVisible();
+  }
   const dimensions=await board.evaluate(el=>({
    documentOverflow:document.documentElement.scrollWidth-window.innerWidth,
    boardOverflow:el.scrollWidth-el.clientWidth,
    display:getComputedStyle(el).display
   }));
   expect(dimensions.documentOverflow).toBeLessThanOrEqual(3);
-  if(width<768){
-   expect(dimensions.boardOverflow).toBeLessThanOrEqual(3);
-   expect(dimensions.display).toBe('grid');
-  }
+  // スマホは、列を横に並べて1列ずつ送る。
+  if(width<768)expect(dimensions.boardOverflow).toBeGreaterThan(width);
   expect(await taskRevisionSnapshot(page)).toEqual(initial);
   if(width===1366){
    const select=board.locator('[data-action="task-inline-status"][data-id="'+ids[0]+'"]');
@@ -187,7 +192,8 @@ for(const width of [390,1366]){
   if(width<768){expect(box.width).toBeGreaterThanOrEqual(44);expect(box.height).toBeGreaterThanOrEqual(42);}
   await done.click();
   await expect.poll(()=>completed(first)).toBe(true);
-  expect(asked).toHaveLength(1);
+  // 完了メモは、広い画面でだけ毎回たずねる。
+  expect(asked).toHaveLength(width<771?0:1);
   await expect(root.locator('#overlay')).toBeHidden();
   await expect(done).toHaveCount(0);
   // 行が消えたあとは、次の行から続けられる。

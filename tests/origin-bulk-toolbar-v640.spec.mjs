@@ -1,3 +1,4 @@
+import { pickTask } from './helpers/origin-phone.mjs';
 import {test,expect} from '@playwright/test';
 
 // Keep the canonical bridge isolated; test real Origin UI controls.
@@ -50,10 +51,7 @@ for(const width of [320,390,1366]){
   await expect(rows).toHaveCount(24);
   const selectedId=await rows.nth(12).locator('.item-name').getAttribute('data-id');
   const checkbox=root.locator('.origin-task-collection [data-action="bulk-toggle"][data-id="'+selectedId+'"]');
-  await checkbox.evaluate(el=>{
-   el.focus({preventScroll:true});
-   el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
-  });
+  await pickTask(root,selectedId);
   await expect(checkbox).toBeChecked();
   const bar=root.locator('.bulkbar');
   await expect(bar).toBeVisible();
@@ -62,6 +60,8 @@ for(const width of [320,390,1366]){
   // Simulate working deeper in a long list, then taking the batch action.
   await rows.nth(20).scrollIntoViewIfNeeded();
   await page.evaluate(()=>window.scrollBy({top:260,behavior:'instant'}));
+  // 帯が入ってくる動きが終わってから測る。
+  await bar.evaluate(el=>Promise.all(el.getAnimations().map(item=>item.finished)));
   const position=await bar.evaluate(el=>{
    const r=el.getBoundingClientRect();
    const header=el.getRootNode().querySelector('.header').getBoundingClientRect();
@@ -72,8 +72,9 @@ for(const width of [320,390,1366]){
   const before=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks.length);
   await bar.locator('[data-action="bulk-clear"]').click();
   await expect(bar).toHaveCount(0);
-  await expect(checkbox).not.toBeChecked();
-  await expect(checkbox).toBeFocused();
+  // スマホでは選択をやめると印が消えるので、同じタスクの件名へ戻る。
+  if(width<768)await expect(rows.nth(12).locator('.item-name')).toBeFocused();
+  else{await expect(checkbox).not.toBeChecked();await expect(checkbox).toBeFocused();}
   await expect(query).toHaveValue('選択操作の検証');
   expect(await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().tasks.length)).toBe(before);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);

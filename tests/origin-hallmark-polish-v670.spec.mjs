@@ -1,3 +1,4 @@
+import { openRoute, openSettings } from './helpers/origin-nav.mjs';
 import {test,expect} from '@playwright/test';
 
 const base='http://127.0.0.1:4173';
@@ -69,7 +70,7 @@ for(const width of [320,390,1024,1366]){
 for(const width of [320,390]){
   test('Origin Memo keeps the mobile mode control focused after keyboard switching at '+width+'px',async({page})=>{
     const root=await launch(page,width);
-    await root.locator('#mobileNav [data-route="notes"]').click();
+    await openRoute(root,390,'notes');
     const personal=root.locator('[data-memo-header-mode="personal"]');
     const business=root.locator('[data-memo-header-mode="business"]');
     await personal.press('Enter');
@@ -88,10 +89,10 @@ for(const width of [320,390]){
 }
 
 for(const width of [320,390]){
-  test('Origin dark Schedule keeps selected-day count contrast readable at '+width+'px',async({page})=>{
+  test('Origin dark Schedule keeps the selected day readable at '+width+'px',async({page})=>{
     const root=await launch(page,width);
     await root.locator('#mobileNav [data-route="calendar"]').click();
-    await root.locator('#originSettingsToggle').click();
+    await openSettings(root);
     await root.locator('#themeBtn').click();
     await root.locator('#originSettingsPanel [data-action="settings-close"]').click();
     await expect(root).toHaveAttribute('data-theme','dark');
@@ -100,11 +101,11 @@ for(const width of [320,390]){
       const channels=color=>(color.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
       const linear=value=>{const n=value/255;return n<=0.04045?n/12.92:((n+0.055)/1.055)**2.4};
       const l=color=>{const [r,g,b]=channels(color).map(linear);return .2126*r+.7152*g+.0722*b;};
-      const front=l(getComputedStyle(element.querySelector('small')).color);
+      const front=l(getComputedStyle(element.querySelector('strong')).color);
       const back=l(getComputedStyle(element).backgroundColor);
       return (Math.max(front,back)+.05)/(Math.min(front,back)+.05);
     });
-    await expect(date.locator('small')).toBeVisible();
+    await expect(date.locator('strong')).toBeVisible();
     // 切り替えの色の動きが終わった後の、実際に読む色で確かめる。
     await expect.poll(()=>contrast(date)).toBeGreaterThanOrEqual(4.5);
     const another=root.locator('.origin-week-jump button[aria-pressed="false"]').first();
@@ -132,7 +133,7 @@ test('Origin header focus indicators reach 3:1 on light and dark surfaces',async
     expect(paint.ratio).toBeGreaterThanOrEqual(3);
   }
   await ratio();
-  await root.locator('#originSettingsToggle').click();
+  await openSettings(root);
   await root.locator('#themeBtn').click();
   await root.locator('#originSettingsPanel [data-action="settings-close"]').click();
   await ratio();

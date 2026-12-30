@@ -44,7 +44,7 @@ async function attachScreenshot(testInfo,page,title){
   await testInfo.attach(title,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
 }
 
-for(const width of [320,390,1366]){
+for(const width of [1366]){
   test('Origin compact list shows separated and scannable work rows at '+width+'px',async({page},testInfo)=>{
     test.setTimeout(90000);
     const {host,rows}=await openOrigin(page,width,'compact');
@@ -56,18 +56,6 @@ for(const width of [320,390,1366]){
       return {y:r.y,height:r.height,borderRadius:parseFloat(getComputedStyle(el).borderTopLeftRadius),font:parseFloat(getComputedStyle(title).fontSize)};
     }));
     expect(geometry.every(x=>x.borderRadius>=10&&x.font>=14)).toBe(true);
-    if(width<768){
-      // Keep the task name readable: the action cluster must occupy the next row.
-      const placement=await rows.first().evaluate(el=>{
-        const main=el.querySelector('.origin-task-main').getBoundingClientRect();
-        const actions=el.querySelector('.row-last').getBoundingClientRect();
-        return {mainWidth:main.width,mainBottom:main.bottom,actionsTop:actions.top};
-      });
-      // 320px uses a larger 44px action hit-area; 200px of text is still readable
-      // and the separate actions row plus no document overflow remain mandatory.
-      expect(placement.mainWidth).toBeGreaterThanOrEqual(195);
-      expect(placement.actionsTop).toBeGreaterThanOrEqual(placement.mainBottom-1);
-    }
     for(let i=1;i<geometry.length;i++)expect(geometry[i].y-(geometry[i-1].y+geometry[i-1].height)).toBeGreaterThanOrEqual(5);
     await expect(rows.first().locator('[data-action="open"][data-kind="tasks"]')).toBeVisible();
     await expect(rows.first().locator('[data-action="list-quick-edit"]')).toBeVisible();
@@ -91,15 +79,18 @@ for(const width of [390,1366]){
     await attachScreenshot(testInfo,page,'origin-tasks-detailed-'+width);
     const titleSize=await rows.first().locator('.item-name').evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
     expect(titleSize).toBeGreaterThanOrEqual(width>=768?16:15);
-    const description=rows.first().locator('.origin-task-insight-description');
+    const description=rows.first().locator(width>=768?'.origin-task-insight-description':'.phone-note');
     await expect(description).toBeVisible();
     if(width>=768){
       await expect(rows.first().locator('.item-date .origin-task-fact-label')).toBeVisible();
       await expect(rows.first().locator('.item-assignee .origin-task-fact-label')).toBeVisible();
     }
+    // スマホの一覧は細い線で区切る。行どうしのすき間と角丸は、広い画面だけ。
+    if(width>=768){
     const cards=await rows.evaluateAll(elements=>elements.map(el=>({y:el.getBoundingClientRect().y,height:el.getBoundingClientRect().height,radius:parseFloat(getComputedStyle(el).borderTopLeftRadius)})));
     expect(cards.every(x=>x.radius>=12)).toBe(true);
     for(let i=1;i<cards.length;i++)expect(cards[i].y-(cards[i-1].y+cards[i-1].height)).toBeGreaterThanOrEqual(8);
+    }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
   });
 
@@ -127,11 +118,10 @@ for(const width of [390,1366]){
 }
 
 
-for(const width of [390,1366]){
+for(const width of [1366]){
   test('Origin inline task status keeps keyboard context after regrouping at '+width+'px',async({page})=>{
     test.setTimeout(90000);
     const {host,seeded}=await openOrigin(page,width,'status-return');
-    if(width<768)await host.locator('[data-action="task-advanced-toggle"]').click();
     await host.locator('#groupSelect').selectOption('status');
     const select=host.locator('.origin-task-collection [data-action="task-inline-status"][data-id="'+seeded[0]+'"]');
     await select.focus();
@@ -145,7 +135,8 @@ for(const width of [390,1366]){
     expect(groupName).toContain('対応中');
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(3);
   });
-
+}
+for(const width of [390,1366]){
   test('Origin task completion keeps the next actionable row focused at '+width+'px',async({page})=>{
     test.setTimeout(90000);
     const {host,seeded}=await openOrigin(page,width,'done-return');
@@ -189,7 +180,7 @@ test('Origin returns focus to filtered neighbor or search when a task leaves the
   await expect(search).toBeFocused();
 });
 
-test('Origin mobile board keeps its vertical lanes and cards when density changes',async({page})=>{
+test('Origin mobile board keeps its side-by-side lanes and cards when density changes',async({page})=>{
   test.setTimeout(90000);
   const {host,seeded}=await openOrigin(page,390,'board-scroll');
   const result=await page.evaluate(async ids=>{
@@ -205,7 +196,7 @@ test('Origin mobile board keeps its vertical lanes and cards when density change
   const lanes=board.locator(':scope > .origin-task-group');
   const statuses=await page.evaluate(()=>window.WorkBoardPaletteBridge.readSnapshot().statuses.filter(name=>name!=='完了').concat('完了'));
   await expect(lanes.locator('.group-title strong')).toHaveText(statuses);
-  // Current 390px board is intentionally a vertical stack, not a horizontal rail.
+  // スマホのボードは、列を横に並べて1列ずつ送る。
   // Check the displayed group order and preserve the same cards after density changes.
   const placement=()=>board.evaluate(el=>({
     overflow:el.scrollWidth-el.clientWidth,
@@ -215,11 +206,11 @@ test('Origin mobile board keeps its vertical lanes and cards when density change
     })
   }));
   const start=await placement();
-  expect(start.overflow).toBeLessThanOrEqual(2);
+  expect(start.overflow).toBeGreaterThan(300);
   await expect(board.locator('.origin-board-lane-empty')).toHaveCount(statuses.length-seeded.length);
   for(let i=1;i<start.groups.length;i++){
-    expect(start.groups[i].top).toBeGreaterThan(start.groups[i-1].top);
-    expect(Math.abs(start.groups[i].left-start.groups[0].left)).toBeLessThanOrEqual(2);
+    expect(start.groups[i].left).toBeGreaterThan(start.groups[i-1].left);
+    expect(Math.abs(start.groups[i].top-start.groups[0].top)).toBeLessThanOrEqual(2);
   }
   await host.locator('[data-action="task-advanced-toggle"]').click();
   await host.locator('[data-action="task-density"]').click();
@@ -227,11 +218,11 @@ test('Origin mobile board keeps its vertical lanes and cards when density change
   const cardIds=await board.locator('.item-name').evaluateAll(nodes=>nodes.map(node=>node.dataset.id));
   expect(cardIds.sort()).toEqual([...seeded].sort());
   const end=await placement();
-  expect(end.overflow).toBeLessThanOrEqual(2);
+  expect(end.overflow).toBe(start.overflow);
   expect(end.groups).toHaveLength(start.groups.length);
   for(let i=1;i<end.groups.length;i++){
-    expect(end.groups[i].top).toBeGreaterThan(end.groups[i-1].top);
-    expect(Math.abs(end.groups[i].left-end.groups[0].left)).toBeLessThanOrEqual(2);
+    expect(end.groups[i].left).toBeGreaterThan(end.groups[i-1].left);
+    expect(Math.abs(end.groups[i].top-end.groups[0].top)).toBeLessThanOrEqual(2);
   }
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(3);
 });
@@ -282,31 +273,25 @@ for(const width of [320,390,1366]){
 }
 
 for(const width of [320,390]){
-  test('Origin mobile task actions show a readable edit label and fit the row at '+width+'px',async({page})=>{
+  test('Origin mobile task row keeps its controls touch-sized and opens every action from one sheet at '+width+'px',async({page})=>{
     test.setTimeout(90000);
     const {host,rows}=await openOrigin(page,width,'edit-label');
     const row=rows.first();
-    const edit=row.locator('[data-action="list-quick-edit"]');
-    const status=row.locator('[data-action="task-inline-status"]');
-    const done=row.locator('[data-action="task-done"]');
-    await expect(edit.locator('.origin-task-edit-label')).toBeVisible();
-    await expect(edit).toContainText('編集');
-    await expect(status).toBeVisible();
-    await expect(done).toBeVisible();
     const boxes=await row.evaluate(el=>{
       const outer=el.getBoundingClientRect();
-      const nodes=['task-inline-status','list-quick-edit','task-done']
-        .map(name=>el.querySelector('[data-action="'+name+'"]').getBoundingClientRect());
+      const nodes=['.phone-check button','.item-name','.phone-more'].map(name=>el.querySelector(name).getBoundingClientRect());
       return {outside:nodes.some(r=>r.left<outer.left-1||r.right>outer.right+1),
         overlaps:nodes.some((a,i)=>nodes.slice(i+1).some(b=>
           a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1)),
-        sizes:nodes.map(r=>({w:r.width,h:r.height}))};
+        sizes:[nodes[0],nodes[2]].map(r=>({w:r.width,h:r.height})),
+        font:parseFloat(getComputedStyle(el.querySelector('.item-name')).fontSize)};
     });
     expect(boxes.outside).toBe(false);
     expect(boxes.overlaps).toBe(false);
     expect(boxes.sizes.every(b=>b.h>=44&&b.w>=44)).toBe(true);
-    expect(boxes.sizes[1].w).toBeGreaterThanOrEqual(64);
-    await edit.click();
+    expect(boxes.font).toBeGreaterThanOrEqual(16);
+    await row.locator('.phone-more').click();
+    await host.locator('#phoneSheet').getByRole('button',{name:'編集する'}).click();
     await expect(host.locator('#sheet #editForm[data-kind="tasks"]')).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
   });
