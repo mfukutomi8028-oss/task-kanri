@@ -1,4 +1,4 @@
-// 名簿のCSVから、何人もまとめて招待する画面。アカウント画面の「招待」から開く。
+// 名簿のCSVから、何人もまとめて招待する画面。「利用者の管理」の「招待」から開く。
 // 名簿の読み取りは company-work-core.js、招待の保存は board-account.js。名簿そのものは、どこにも送らず残さない。
 (function installBoardRoster(root) {
   'use strict';

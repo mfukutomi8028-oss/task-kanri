@@ -122,7 +122,7 @@
       const divides = company?.kind() === 'company' && company.isCompanyAdmin() && company.company().registered;
       return [
         divides && { done: company.departments().length > 0, title: '部署を作る', note: '部署ごとに、入っている人だけが見られる場所を分けます。部署に分けずに、全員で1つの場所を使うこともできます。', label: '部署と権限を開く', action: 'dept-manage' },
-        canAdmin && intake?.state !== 'local' && { done: users.length > 1, title: '一緒に使う人を招く', note: '「アカウント」で名前・権限・部署を決めて、招待リンクを作ります。本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。', label: 'アカウントを開く', action: 'account' },
+        canAdmin && intake?.state !== 'local' && { done: users.length > 1, title: '一緒に使う人を招く', note: '「利用者の管理」で名前・権限・部署を決めて、招待リンクを作ります。本人に送ると、相手がメールアドレスとパスワードを決めて使い始めます。', label: '利用者の管理を開く', action: 'people-manage' },
         { done: projects.length > 0, title: 'プロジェクトを作る', note: '仕事のまとまりです。下のテンプレートを選ぶと、タスクと日程も一緒に用意できます。', label: '自分で作る', action: 'project-new' },
         { done: tasks.length > 0, title: 'タスクを登録する', note: '担当者と期限を決めると、「今日」とガントチャートに出ます。ほかのサービスから書き出したCSVも取り込めます。', label: 'タスクを作る', action: 'new', kind: 'tasks' },
         { done: getData().tasks.some(task => task.projectId && task.startDate && task.due), title: 'ガントチャートで日程を見る', note: 'タスクに開始日と期限を入れると、棒で表示されます。棒を動かして日程を変えられます。', label: 'プロジェクトを開く', action: 'project-open', id: 'all' },

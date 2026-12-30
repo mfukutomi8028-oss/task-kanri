@@ -84,17 +84,17 @@ test('メールの確認から設定し、次のログインからコードも�
 
 test('管理者が全員に求めると、使っていない人は設定するまで使えない。なくした人の分は管理者が外せる', async ({ browser }) => {
   let boss = await visit(browser, '社長'); await ready(boss);
-  const rule = page => page.locator('.account-admin').getByText('ログインのきまり', { exact: true }), check = page => page.getByRole('checkbox', { name: '全員に2段階認証を求める' });
-  await boss.evaluate(() => window.WorkBoardAccount.open()); await rule(boss).click();
-  await expect(boss.locator('.account-admin')).toContainText('先に、下の「2段階認証」で自分の設定を済ませ'); await expect(check(boss)).toBeDisabled();
+  const rule = page => page.locator('#peopleTabRules').getByText('ログインのきまり', { exact: true }), check = page => page.getByRole('checkbox', { name: '全員に2段階認証を求める' });
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople('rules')); await rule(boss).click();
+  await expect(boss.locator('#peopleTabRules')).toContainText('先に、「アカウント」の「2段階認証」で自分の設定を済ませ'); await expect(check(boss)).toBeDisabled();
   await boss.context().close();
 
   enrolled.add(uidOf('社長'));
   const staff = await visit(browser, '社員', undefined, { width: 390, height: 844 }); await ready(staff);
   boss = await visit(browser, '社長'); await enter(boss, CODE, 'ログイン'); await ready(boss);
-  await boss.evaluate(() => window.WorkBoardAccount.open()); await rule(boss).click();
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople('rules')); await rule(boss).click();
   await check(boss).check();
-  await expect(boss.locator('#accountDialog')).toContainText('全員に2段階認証を求めるようにしました');
+  await expect(boss.locator('#peopleDialog')).toContainText('全員に2段階認証を求めるようにしました');
   expect(await readDb(`roomsV2/${ROOM}/access/secondFactor`)).toBe(true);
   await shot(boss, 'v812-second-rule');
 
@@ -107,6 +107,7 @@ test('管理者が全員に求めると、使っていない人は設定する�
   await staff.locator('#accountSecond summary').click();
   await expect(staff.getByRole('button', { name: '2段階認証をやめる' })).toBeDisabled();
 
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople());
   await boss.getByRole('button', { name: '社員の端末を見る' }).click();
   const dialog = boss.locator('#loginsDialog');
   await expect(dialog).toContainText('（2段階認証）');

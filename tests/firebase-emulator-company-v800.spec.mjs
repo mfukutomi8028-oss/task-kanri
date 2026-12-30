@@ -76,8 +76,8 @@ test('運営が企業を作り、最初の管理者が登録して、部署つ�
   await expect(boss.locator('.dept-stack').getByRole('alert')).toContainText('部署数の上限（1）に達しています');
 
   await boss.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await boss.evaluate(() => window.WorkBoardAccount.open());
-  const dialog = boss.locator('#accountDialog');
+  await boss.evaluate(() => window.WorkBoardAccount.openPeople());
+  const dialog = boss.locator('#peopleDialog');
   await expect(dialog).not.toContainText('別の組織');
   await expect(dialog).toContainText('2人のうち1人');
   await dialog.getByLabel('招待する人の名前').fill('一般');
@@ -178,13 +178,13 @@ test('部署は入っている人だけに見え、表で権限を決め、企�
 
   // 企業の利用を止めると、部署からも外れて、後ろの人の席が詰まる。
   await page.goto(`/?room=${ROOM}`); await ready(page);
-  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.evaluate(() => window.WorkBoardAccount.openPeople());
   await page.locator('.account-members li').filter({ has: page.locator('strong', { hasText: '社員' }) }).getByRole('button', { name: '利用を停止' }).click();
   await expect.poll(() => role(id, '社員')).toBeUndefined();
   expect(await readDb(`roomsV2/${ROOM}/access/seats`)).toEqual({ s1: uidOf('社長'), s2: uidOf('課員') });
   expect((await readDb(`roomsV2/${ROOM}/access/members/${uidOf('課員')}`)).seat).toBe(2);
   // しまうと部署の一覧から消え、戻せる。
-  await page.locator('#accountDialog [aria-label="アカウントを閉じる"]').click();
+  await page.locator('#peopleDialog [aria-label="利用者の管理を閉じる"]').click();
   await page.locator('.side-places [data-action="dept-manage"]').click();
   await page.getByRole('button', { name: 'しまう' }).click();
   await expect(page.locator('.dept-stack')).toContainText('しまった部署');

@@ -1,4 +1,4 @@
-// 本人のデータの開示と削除。企業の管理者が、アカウント画面から使う。
+// 本人のデータの開示と削除。企業の管理者が、「利用者の管理」から使う。
 // 集める計算は person-data-core.js、消すのはサーバー（board-site.mjs の forgetPerson）。付箋・ToDo・メッセージは管理者にも見えないため、集める対象に入らない。
 (function installBoardPersonData(root) {
   'use strict';

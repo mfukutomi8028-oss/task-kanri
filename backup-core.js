@@ -2,7 +2,7 @@
 (function installBackupCore(root) {
   'use strict';
   if (root.WorkBoardBackupCore) return;
-  const FORMAT = 'work-board-backup', VERSION = 1, DAY = 86400000, DUE_DAYS = 30, CHUNK = 1500000, MAX_BYTES = 80000000;
+  const FORMAT = 'work-board-backup', COMPANY_FORMAT = 'work-board-company-backup', VERSION = 1, DAY = 86400000, DUE_DAYS = 30, CHUNK = 1500000, MAX_BYTES = 80000000;
   const PARTS = ['shared', 'documents', 'worklogs', 'workTotals', 'projectTemplates', 'views', 'meetings', 'weeklies', 'ledger'];
   const LABELS = [['tasks', 'タスク'], ['schedules', '予定'], ['memos', '業務メモ'], ['knowledge', 'ナレッジ'], ['projects', 'プロジェクト'], ['documents', '文書'], ['worklogs', '作業時間の記録']];
   const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -32,13 +32,23 @@
     const data = tidy(raw);
     return { format: FORMAT, version: VERSION, board: name, savedAt: now, by, counts: counts(data), digest: await digest(data), data };
   }
+  // 会社全体の控え。1つの場所の控えを、そのまま並べて持つ。
+  const makeCompany = (boards, { name, by, now }) => ({ format: COMPANY_FORMAT, version: VERSION, company: name, savedAt: now, by, boards });
+  // 読み取った結果は、どちらの控えでも「場所ごとの控えの並び」にそろえる。
   async function read(text) {
     let file;
     try { file = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { return { error: 'not-json' }; }
+    if (file?.format !== COMPANY_FORMAT) { const one = await readBoard(file); return one.error ? one : { boards: [one.board] }; }
+    if (file.version !== VERSION) return { error: 'newer' };
+    const boards = [];
+    for (const item of Array.isArray(file.boards) ? file.boards : []) { const one = await readBoard(item); if (one.error) return one; boards.push(one.board); }
+    return boards.length ? { company: String(file.company || ''), boards } : { error: 'broken' };
+  }
+  async function readBoard(file) {
     if (file?.format !== FORMAT || !file.data || typeof file.data !== 'object') return { error: 'not-backup' };
     if (file.version !== VERSION) return { error: 'newer' };
     if (Object.keys(file.data).some(part => !PARTS.includes(part)) || await digest(file.data) !== file.digest) return { error: 'broken' };
-    return { file: { board: String(file.board || ''), savedAt: Number(file.savedAt) || 0, by: String(file.by || ''), counts: counts(file.data), data: file.data } };
+    return { board: { name: String(file.board || ''), savedAt: Number(file.savedAt) || 0, by: String(file.by || ''), counts: counts(file.data), data: file.data } };
   }
 
   // 書き戻す単位。units は一緒に書かないと許可されない組（文書の一覧と本文と版など）。1回の更新が大きくなりすぎないように束ねる。
@@ -87,5 +97,5 @@
   }
   // 前回から30日を過ぎたら知らせる。一度も保存していないときは、使い始めて30日を過ぎたら知らせる。
   const due = (last, since, now) => now - (last?.at ?? since) > DUE_DAYS * DAY;
-  root.WorkBoardBackupCore = Object.freeze({ PARTS, MAX_BYTES, DUE_DAYS, make, read, chunks, compare, counts, describe, due, stable });
+  root.WorkBoardBackupCore = Object.freeze({ PARTS, MAX_BYTES, DUE_DAYS, make, makeCompany, read, chunks, compare, counts, describe, due, stable });
 })(globalThis);

@@ -109,7 +109,7 @@ test('いまあるプロジェクトを限定へ移し、選ばれていない�
   const second = await (await browser.newContext()).newPage();
   second.on('dialog', dialog => void dialog.accept());
   await visit(second); await login(second, '副管理'); await ready(second);
-  await second.evaluate(() => window.WorkBoardAccount.open());
+  await second.evaluate(() => window.WorkBoardAccount.openPeople());
   await second.locator('.account-members li').filter({ has: second.locator('strong', { hasText: '編集' }) }).getByRole('button', { name: '利用を停止' }).click();
   await expect.poll(async () => Object.keys(await readDb(`${base}/access/members`)).sort()).toEqual([uidOf('管理'), uidOf('副管理')].sort());
   expect(await privateOf('編集')).toBe('');

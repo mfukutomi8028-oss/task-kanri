@@ -13,7 +13,7 @@
     conflict: 'ほかの端末の更新と重なったか、権限がないため、変えられませんでした。画面を読み込み直して、もう一度お試しください。', network: '保存できませんでした。通信を確認して、もう一度お試しください。',
     'permission-denied': 'この操作は、企業の管理者だけが行えます。', unregistered: '部署を使うには、Matoriaの運営者による企業の登録が必要です。'
   });
-  const FULL = '使わない部署をしまうか、「アカウント」の「上限を増やす申し込み」から申し込んでください。';
+  const FULL = '使わない部署をしまうか、「利用者の管理」の「上限を増やす申し込み」から申し込んでください。';
   const errorText = result => result.error === 'department-limit' ? `部署数の上限（${result.limit}）に達しています。${FULL}` : ERRORS[result.error] || ERRORS.network;
 
   const css = `
@@ -85,7 +85,8 @@
     }
     const company = () => ({ id: store.companyId(), name: '全社', due: store.company().due, tasks: store.company().tasks });
     function sideMarkup(activeView) {
-      const staff = store.state() === 'ready' ? peopleLink(activeView) : '';
+      const manage = store.state() === 'ready' && store.isCompanyAdmin() ? `<button type="button" class="side-link" data-action="people-manage">${PEOPLE}<span>利用者の管理</span></button>` : '';
+      const staff = (store.state() === 'ready' ? peopleLink(activeView) : '') + manage;
       if (!shown()) return staff && `<div class="side-places">${staff}</div>`;
       const label = store.canManage() ? '部署と権限' : '部署';
       return `<div class="side-places"><div class="side-heading"><span>部署</span></div><div class="side-list" role="group" aria-label="全社と部署">${placeRow(company(), BUILDING)}${store.departments().map(item => placeRow(item, LOCK)).join('')}</div>${store.canManage() ? `<button type="button" class="side-link" data-action="dept-manage"${activeView === 'departments' ? ' aria-current="page"' : ''}>${PEOPLE}<span>${label}</span></button>` : ''}${staff}</div>
@@ -114,7 +115,7 @@
       if (!store.isCompanyAdmin() || !store.company().registered) return '';
       const { reviewed, review } = store.company(), admins = table.people.filter(item => item.role === 'admin').length;
       return `<section class="project-panel"><div class="project-panel-head" style="margin:0"><h2>権限の見直し</h2><span class="project-note">${reviewed ? `前回：${dayText(reviewed.at)} ${esc(reviewed.by)}` : 'まだ確かめていません'}</span></div>
-<p class="project-note" style="margin-top:6px">3か月ごとに、辞めた人や異動した人が残っていないか、管理者が多すぎないかを確かめます。いまは${table.people.length}人が使っていて、企業の管理者は${admins}人です。人の一覧は「アカウント」で確かめられます。${review.due ? '<strong>見直しの時期です。</strong>' : review.next ? `次の目安は${dayText(review.next)}です。` : ''}</p>
+<p class="project-note" style="margin-top:6px">3か月ごとに、辞めた人や異動した人が残っていないか、管理者が多すぎないかを確かめます。いまは${table.people.length}人が使っていて、企業の管理者は${admins}人です。人の一覧は「利用者の管理」で確かめられます。${review.due ? '<strong>見直しの時期です。</strong>' : review.next ? `次の目安は${dayText(review.next)}です。` : ''}</p>
 <button type="button" class="secondary-button" data-action="dept-review" style="margin-top:10px"${busy ? ' disabled' : ''}>確かめたことを記録する</button></section>`;
     }
 
@@ -162,7 +163,7 @@
       const form = moving ? `<form class="project-form" data-dept-form="move" style="margin-top:12px"><label>異動する人<select id="moveUid" name="uid" required><option value="">選んでください</option>${people.map(item => `<option value="${esc(item.uid)}"${item.uid === moving.uid ? ' selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label><label>この日から${dateControl('date', moving.date, 'date', true)}</label>
 ${person ? `<fieldset class="dept-moves"><legend>その日からの権限</legend>${active.map(item => { const now = item.members[person.uid]?.role || '', value = moving.roles[item.id] || ''; return `<label>${esc(item.name)}<small>いま：${esc(roles[now] || 'なし')}</small><select name="role:${esc(item.id)}"><option value="">変えない</option><option value="none"${value === 'none' ? ' selected' : ''}>なし</option>${Object.entries(roles).map(([id, label]) => `<option value="${id}"${value === id ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`; }).join('')}</fieldset>` : ''}
 ${moving.error ? `<p class="project-error" role="alert">${esc(moving.error)}</p>` : ''}<div class="project-actions"><button class="primary-button"${busy ? ' disabled' : ''}>予約する</button><button type="button" class="secondary-button" data-action="dept-move" data-value="">やめる</button></div></form>` : '';
-      return `<section class="project-panel"><h2>異動の予約</h2><p class="project-note" style="margin-top:6px">4月1日付の異動などを先に入れておくと、その日の0時までに権限が切り替わります。担当中の仕事は動きません。「アカウント」の「引き継ぐ」で渡してください。</p>
+      return `<section class="project-panel"><h2>異動の予約</h2><p class="project-note" style="margin-top:6px">4月1日付の異動などを先に入れておくと、その日の0時までに権限が切り替わります。担当中の仕事は動きません。「利用者の管理」の「引き継ぐ」で渡してください。</p>
 ${table.moves.length ? `<ul class="dept-list">${table.moves.map(item => `<li><div><strong>${esc(item.name)}</strong><small>${esc(item.date.replaceAll('-', '/'))}から　${esc(changeText(item))}</small></div><button type="button" class="text-button" data-action="dept-move-cancel" data-id="${esc(item.id)}"${busy ? ' disabled' : ''}>取り消す</button></li>`).join('')}</ul>` : ''}${form || '<button type="button" class="secondary-button" data-action="dept-move" data-value="new" style="margin-top:10px">異動を予約する</button>'}</section>`;
     }
     function manageMarkup() {
@@ -183,7 +184,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
     function render() {
       const manage = store.canManage(), states = { loading: '読み込んでいます…', error: '部署を読めませんでした。通信を確認して、画面を読み込み直してください。' };
       const body = store.state() !== 'ready' ? `<section class="project-panel"><p class="project-note" role="status">${states[store.state()] || '部署は、共同データに接続しているときに使えます。'}</p></section>` : manage ? manageMarkup() : listMarkup();
-      return `<div class="page-heading"><div><h1>${manage ? '部署と権限' : '部署'}</h1></div></div><div class="dept-stack">${body}</div>`;
+      return `<div class="page-heading"><div><h1>${manage ? '部署と権限' : '部署'}</h1></div>${store.isCompanyAdmin() ? '<button type="button" class="secondary-button" data-action="people-manage">利用者の管理</button>' : ''}</div><div class="dept-stack">${body}</div>`;
     }
 
     // ---- 操作 ----------------------------------------------------------------
@@ -274,7 +275,7 @@ ${away.length ? `<section class="project-panel"><h2>しまった部署</h2><p cl
     // 解約の手続き中の案内。企業の管理者だけに出し、控えを受け取ったことを記録してもらう。
     function closingMarkup({ lastDay, copiedAt }, over) {
       const last = dayText(Date.parse(`${lastDay}T00:00:00`));
-      return `<div class="company-notice is-closed" role="status"><p>${over ? `利用の最終日（${last}）を過ぎました。いまは、読むことと控えの保存だけできます。` : `解約の手続き中です。利用の最終日は${last}で、その後は読むことと控えの保存だけできます。`}\n${copiedAt ? `控えは${dayText(copiedAt)}に受け取り済みです。` : '全社と部署のそれぞれを開いて、控えを保存してください。添付ファイルは控えに入らないため、必要なものを別に保存してください。'}</p><button type="button" class="secondary-button" data-action="backup-save">控えを保存</button>${copiedAt ? '' : `<button type="button" class="secondary-button" data-action="dept-copied"${busy ? ' disabled' : ''}>控えを受け取った</button>`}</div>`;
+      return `<div class="company-notice is-closed" role="status"><p>${over ? `利用の最終日（${last}）を過ぎました。いまは、読むことと控えの保存だけできます。` : `解約の手続き中です。利用の最終日は${last}で、その後は読むことと控えの保存だけできます。`}\n${copiedAt ? `控えは${dayText(copiedAt)}に受け取り済みです。` : '会社全体の控えを保存してください。掲示板、点検表、申請、会話、添付ファイルなどは控えに入らないため、必要なものを別に保存してください。'}</p><button type="button" class="secondary-button" data-action="backup-save">控えを保存</button>${copiedAt ? '' : `<button type="button" class="secondary-button" data-action="dept-copied"${busy ? ' disabled' : ''}>控えを受け取った</button>`}</div>`;
     }
     const demoMarkup = () => '<div class="company-notice is-closed" role="status"><p>見本の企業です。自由に試せます。入れた内容はどこにも送らず、このタブを閉じると消えます。会話と添付は使えません。</p><button type="button" class="secondary-button" data-action="dept-demo-reset">最初に戻す</button><button type="button" class="secondary-button" data-action="dept-demo-end">見本を終える</button></div>';
     function banner() {

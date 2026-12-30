@@ -2850,7 +2850,7 @@ function renderOriginTools(){
  }
  if(originTool==='trash')body=originTrash.markup(match,originToolLimit);
  if(originTool==='settings')body=originManagementMarkup()+originPeopleGroups.section()+originAutomation.rulesSection()+originAutomation.featuresSection()+originRetention.section()+originCompanyBrand.section()+originBackup.section()+originAuditLog.section();
- if(originTool==='report')body=originWorkload.switcher()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isWeekly()?originWeekly.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
+ if(originTool==='report')body=originWorkload.switcher()+originReportScope()+(originWorkload.isOpen()?originWorkload.markup():originWorkload.isWeekly()?originWeekly.markup():originWorkload.isOverview()?originCompanyOverview.markup():originWorkTools.reportMarkup());
  if(originTool==='transfer')body=originWorkTools.transferMarkup();
  const links=[['bookings',originBookings,'予約','会議室や備品の空きを見る'],['duty',originDuty,'当番表','電話当番などの割り当てと交代'],['meetings',originMeetings,'会議の記録','決まったことと宿題'],['ledger',originLedger,'台帳','機器の貸し出しと契約の期限']].filter(([,part])=>part.available());
  return `${head('その他','')}<nav class="origin-tool-nav" aria-label="業務ツール">${tabs.map(([id,label,hint,glyph])=>`<button type="button" class="${originTool===id?'active':''}" data-action="tool-tab" data-value="${id}" aria-pressed="${originTool===id}">${icon(glyph,20)}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}${links.map(([id,,label,hint])=>`<button type="button" data-action="${id}-open">${window['WorkBoardOrigin'+id[0].toUpperCase()+id.slice(1)].ICON}<span><strong>${label}</strong><small>${hint}</small></span></button>`).join('')}</nav>${!['report','transfer','settings'].includes(originTool)?`<label class="form-field origin-tool-search">この一覧を検索<input type="search" id="originToolQuery" value="${esc(originToolQuery)}"/></label>`:''}<section class="surface surface-section">${body}</section>`;
@@ -4288,6 +4288,8 @@ function originCompletionFilter(action,current,counts,labels={}){
 }
 // Point to hidden matches instead of claiming that nothing exists.
 // 部署に分けている企業では、開いている場所だけを探している。見つからないときに、その範囲を伝える。
+// 部署に分けている企業では、「全社」を開いていても会社全体の数字ではない。取り違えないよう、数えた範囲を書く。
+function originReportScope(){const name=originDepartments.place();return name&&!originWorkload.isOverview()?`<p class="work-note">「${esc(name)}」に入っている分だけの数字です。${originCompanyOverview.available()?'会社全体は「部署ごとの状況」で見られます。':'ほかの部署の分は含みません。'}</p>`:''}
 function originSearchScope(){const name=originDepartments.place();return name?`<br>探したのは「${esc(name)}」だけです。ほかの部署は、左のメニューで切り替えてから探してください。`:''}
 function originCompletionHint(action,current,counts,labels={}){
  const other=current==='open'?counts.done:current==='done'?counts.open:0;
@@ -4795,6 +4797,7 @@ function handleAction(el,event){const a=el.dataset.action,id=el.dataset.id,kind=
   },{resetToTop:true});
  }
  if(a==='account'){window.WorkBoardAccount?.open();return;}
+ if(a==='people-manage'){window.WorkBoardAccount?.openPeople();return;}
  if(a==='tool-tab'){if(!['templates','archive','trash','knowledge','report','transfer','settings'].includes(value))return;originTool=value;originToolQuery='';originToolLimit=60;return render();}
  if(a==='work-tool')return originWorkTools.action(el);
  if(a.startsWith('load-'))return originWorkload.action(el);

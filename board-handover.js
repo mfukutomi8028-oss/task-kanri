@@ -1,4 +1,4 @@
-// 退職・休職する人の担当を、後任へまとめて渡す画面。企業の管理者が、アカウント画面のメンバーから開く。
+// 退職・休職する人の担当を、後任へまとめて渡す画面。企業の管理者が、「利用者の管理」から開く。
 // 集める・渡す処理は company-store.js、1件ごとの変え方は company-work-core.js。
 (function installBoardHandover(root) {
   'use strict';

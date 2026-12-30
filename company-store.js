@@ -160,6 +160,12 @@
     return { ok: !failed, done, skipped, failed };
   }
 
+  // 利用を停止した人。新しい順。
+  async function stoppedPeople() {
+    const home = session.companyId, [audit, logins, members] = await Promise.all([read(`${base(home)}/audit`), read(access(home, 'logins')), read(access(home, 'members'))]);
+    return root.WorkBoardPersonDataCore.stopped(audit, logins, members);
+  }
+
   // ---- 部署ごとの状況 ----
   // 企業の管理者だけが使う。必要な分だけを読むため、終わっていないタスクと、最近終わったタスクに分けて取り出す。
   async function overview() {
@@ -375,7 +381,7 @@
     canManage: () => (isCompanyAdmin() && company.registered) || departments.some(item => item.role === 'admin'),
     departments: () => departments.filter(item => !item.archived), companyId: () => session?.companyId || '', roomId: () => session?.roomId || '',
     link: id => `${root.location.pathname}?room=${encodeURIComponent(id)}`,
-    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, everywhere, openWork, handOver, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive, guests, inviteGuest, cancelGuest, endGuest, extendGuest, supports, setSupport,
+    peopleChanged, requestPlan, capacity, takeSeats, freeSeats, reviewed, copied, everywhere, openWork, handOver, stoppedPeople, overview, follow, membersOf, open, discard, withAdmins, create, board, setRole, setParent, reserveMove, cancelMove, rename, archive, guests, inviteGuest, cancelGuest, endGuest, extendGuest, supports, setSupport,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   });
 })(window);

@@ -68,7 +68,7 @@ for (const width of [1366, 390]) test(`${width}px：権限の変更と書き出�
   await page.setViewportSize({ width, height: 860 });
   await putDb(`roomsV2/${ROOM}/audit/old`, { at: Date.now() - 400 * DAY, uid: uidOf('編集'), name: '編集', action: 'delete.memo', target: 'm0' });
   await visit(page, '管理');
-  await page.evaluate(() => window.WorkBoardAccount.open());
+  await page.evaluate(() => window.WorkBoardAccount.openPeople());
   await page.getByLabel('閲覧の権限').selectOption('editor');
   await expect.poll(audit).toHaveLength(2);
   expect((await audit())[1]).toEqual(['管理', 'member.role', '閲覧', '閲覧者→編集者']);

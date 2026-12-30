@@ -135,6 +135,17 @@
 .dialog.account-dialog[data-theme] :is(label, .account-note, .account-self, small) { color: var(--account-muted); }
 .dialog.account-dialog[data-theme] :is(input, select, .ghost-button, .icon-button) { border: 1px solid var(--account-line); background: var(--account-field); color: var(--account-ink); }
 .dialog.account-dialog { width: min(560px, calc(100vw - 24px)); padding: 24px; }
+.dialog.account-dialog.people-dialog { width: min(820px, calc(100vw - 24px)); }
+@media (max-width: 480px) { .people-dialog .account-members .account-row-actions { grid-column: 1 / -1; justify-content: flex-start; } }
+@media (min-width: 760px) { .people-dialog .account-members li:not(.account-request) { grid-template-columns: minmax(0, 1fr) 128px 300px; } }
+#peopleTabRules .account-roles { border-bottom: 1px solid var(--account-line); }
+#peopleTabRules summary { min-height: 48px; padding: 12px 0; font-size: 15px; font-weight: 650; cursor: pointer; }
+.people-tabs { display: flex; gap: 4px; margin: 4px 0 14px; border-bottom: 1px solid var(--account-line); }
+.people-tabs button { min-height: 44px; padding: 8px 14px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--account-muted); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.people-tabs button[aria-pressed="true"] { border-bottom-color: #505bd0; color: var(--account-ink); }
+.account-admin[hidden], .account-find[hidden] { display: none !important; }
+.account-find input { width: 100%; min-height: 44px; margin-bottom: 8px; }
+.account-stopped small { display: block; margin-top: 2px; font-size: 12px; }
 .account-profile { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 16px; font-size: 14px; }
 .account-profile dt { font-weight: 700; }
 .account-profile dd { margin: 0; overflow-wrap: anywhere; }
