@@ -1,5 +1,7 @@
 // Ver.230: segmented keyboard controller for native date and datetime-local inputs.
 // Origin attaches it inside its Shadow DOM through window.WorkBoardDateSegments.
+// 指で使う端末では数字の入力欄に分けず、欄の全体を押すと端末の日付の選択が開く形にする。
+// iPhoneでは showPicker() と click() で開けない（WebKit 261703）ため、本物の欄を透明にして上に重ね、指で直接押してもらう。
 (function installDateSegmentControlsV230() {
   const SELECTOR = 'input[type="date"], input[type="datetime-local"]';
   const DATE_MIN = "1900-01-01";
@@ -78,6 +80,36 @@
     return directText || "日付";
   }
 
+  const byTouch = () => window.matchMedia("(hover:none) and (pointer:coarse)").matches;
+
+  function touchText(value) {
+    const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/);
+    if (!match) return "";
+    const [, year, month, day, time] = match, date = new Date(Number(year), Number(month) - 1, Number(day));
+    const sameYear = Number(year) === new Date().getFullYear();
+    return `${sameYear ? "" : `${year}年`}${Number(month)}月${Number(day)}日（${"日月火水木金土"[date.getDay()]}）${time ? ` ${time}` : ""}`;
+  }
+
+  function buildTouchControl(source) {
+    const wrapper = document.createElement("div"), text = document.createElement("span");
+    wrapper.className = "date-touch-control";
+    text.className = "date-touch-text";
+    text.setAttribute("aria-hidden", "true");
+    const mark = document.createElement("span");
+    mark.className = "date-touch-mark";
+    mark.innerHTML = pickerIcon();
+    source.before(wrapper);
+    wrapper.append(mark, text, source);
+    if (!source.closest("label") && !source.getAttribute("aria-label")) source.setAttribute("aria-label", "日付");
+    const show = () => {
+      text.textContent = touchText(source.value) || (source.type === "date" ? "日付を選ぶ" : "日時を選ぶ");
+      wrapper.classList.toggle("is-empty", !source.value);
+    };
+    source.addEventListener("input", show);
+    source.addEventListener("change", show);
+    show();
+  }
+
   function buildControl(source) {
     if (!source || source.dataset.dateSegmentV127 === "true") return;
     if (source.closest?.(".date-segment-control-v127")) {
@@ -87,6 +119,7 @@
     const parent = source.parentNode;
     if (!parent) return;
     source.dataset.dateSegmentV127 = "true";
+    if (byTouch()) return buildTouchControl(source);
 
     const kind = source.type;
     const hasTime = kind === "datetime-local";
@@ -314,6 +347,8 @@
     },
     // The native source is visually hidden; focus and messages belong to its segments.
     presentation(source) {
+      const touch = source.closest(".date-touch-control");
+      if (touch) return { wrapper: touch, field: source };
       const wrapper = source.closest(".date-segment-control-v127");
       return wrapper ? { wrapper, field: wrapper.querySelector(".date-segment-input-v127") } : null;
     }
