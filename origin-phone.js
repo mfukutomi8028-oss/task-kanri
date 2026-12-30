@@ -534,10 +534,14 @@ dialog#phoneSheet .phone-chip{display:inline-flex;flex-direction:row;width:auto;
       const current = memo ? menu.querySelector(`[data-memo-nav-mode="${memo}"]`) : view === 'tools' ? menu.querySelector('[data-route=tools]') : null;
       current?.setAttribute('aria-current', 'page');
       if (shownView !== view) { shownView = view; showBar(); }
+      slidePills();
       if (!isPhone()) return;
       // 時計や電波の並ぶ帯を、画面の上の色とつなげる。
       document.querySelector('meta[name=theme-color]')?.setAttribute('content', root.getComputedStyle(app).backgroundColor);
       onScroll(); syncLaneTabs(); showHint();
+    }
+    // 選んだ所へ印が滑るよう、切り替えの印の位置と幅を渡す。パソコンの幅でも使う。
+    function slidePills() {
       for (const box of mount.querySelectorAll('#workspace .tab-pills')) {
         const active = box.querySelector('.active,[aria-pressed=true]'), key = box.getAttribute('aria-label') || '';
         if (!active) continue;

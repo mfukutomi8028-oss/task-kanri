@@ -7,6 +7,11 @@
   const HOUR = 48, STEP = 15, MONTH_LANES = 3, TASK_KEY = 'workBoardCalendarTasks', DAYS = '日月火水木金土';
 
   const css = `
+.agenda-now{position:relative;display:flex;align-items:center;gap:8px;margin:0 0 6px;color:var(--red);font-size:11px;font-weight:750;font-variant-numeric:tabular-nums}
+.agenda-now::after{content:"";flex:1;height:1px;background:var(--red)}
+.agenda-now::before{content:"";position:absolute;left:-20px;width:7px;height:7px;border-radius:50%;background:var(--red)}
+.agenda-entry.is-past :is(.agenda-name,.agenda-location){color:var(--muted);font-weight:500}
+.agenda-entry.is-past::before{background:var(--line)}
 .cal-item{box-sizing:border-box;min-width:0;border:0;border-left:3px solid var(--cal,var(--accent));border-radius:5px;background:color-mix(in srgb,var(--cal,var(--accent)) 14%,var(--paper));color:var(--ink);font:inherit;font-size:12px;line-height:1.35;text-align:left;cursor:pointer;transition:background-color .15s}
 @media(prefers-reduced-motion:reduce){.cal-item{transition:none}}
 .cal-item:hover{background:color-mix(in srgb,var(--cal,var(--accent)) 24%,var(--paper))}
