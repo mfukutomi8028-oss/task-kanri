@@ -1,7 +1,8 @@
 // 操作の記録。だれが、いつ、何を消した・書き出した・権限を変えたかを、追加だけができる場所（roomsV2/{board}/audit）へ残す。
 // 書くのは対象の番号と操作だけで、件名や本文は書かない。直す・消すことは Rules が拒み、1年より古い記録だけ管理者が整理できる。
 // 限定プロジェクトの中での操作も、元のボードに残す。管理者が1か所で確かめられ、限定をやめても記録が残るようにするため。
-// 各自の画面から書くため、改造した画面からの操作までは証明できない。
+// 権限・部署・公開範囲・社外の人・安全の設定は、同じ更新で記録を足さないと Rules が変更を断るため、改造した画面からでも記録が残る。
+// 記録の番号を auditLast に書いて、Rules に確かめてもらう。それ以外（削除や書き出しなど）は画面が記録する。
 (function installAuditLog(root) {
   'use strict';
   if (root.WorkBoardAudit) return;
@@ -11,13 +12,14 @@
     'delete.task': 'タスクを削除', 'delete.schedule': '予定を削除', 'delete.series': '繰り返しをまとめて削除', 'delete.memo': '業務メモを削除', 'delete.knowledge': 'ナレッジを削除', 'delete.comment': 'コメントを削除',
     'delete.document': '文書を削除', 'delete.file': '添付を削除', 'delete.project': 'プロジェクトを削除', 'delete.template': 'テンプレートを削除', 'delete.intake': '受付を削除',
     'delete.forever': 'ごみ箱から完全に削除', 'delete.expired': '30日を過ぎて削除', 'restore.task': 'タスクを復元', 'restore.schedule': '予定を復元', 'restore.memo': '業務メモを復元', 'restore.knowledge': 'ナレッジを復元', 'restore.document': '文書を復元', 'restore.project': 'プロジェクトを復元',
-    'export.file': 'ファイルに書き出し', 'member.approve': '利用を承認', 'member.role': '権限を変更', 'member.stop': '利用を停止', 'member.reject': '申請を却下', 'member.invite': '招待リンクを作成', 'member.device': '端末を外す', 'member.release': '2段階認証を外す', 'member.second': '全員への2段階認証', 'member.keep': '会話の保存期間', 'member.export': '書き出せる人', 'member.guard': '保存前の番号の確認', 'member.login-days': 'もう一度ログインするまでの日数', 'member.task-keep': '完了したタスクを残す年数', 'member.gather': '本人のデータを集める', 'member.forget': '本人のデータを削除', 'member.uninvite': '招待を取り消し', 'member.reserve': '異動を予約', 'member.unreserve': '異動の予約を取り消し', 'member.move': '予約した異動', 'member.expire': '期間が終わった権限を外す', 'member.handover': '担当を引き継ぎ', 'member.review': '権限を見直し',
+    'export.file': 'ファイルに書き出し', 'member.approve': '利用を承認', 'member.role': '権限を変更', 'member.stop': '利用を停止', 'member.reject': '申請を却下', 'member.invite': '招待リンクを作成', 'member.device': '端末を外す', 'member.release': '2段階認証を外す', 'member.second': '全員への2段階認証', 'member.keep': '会話の保存期間', 'member.export': '書き出せる人', 'member.guard': '保存前の番号の確認', 'member.login-days': 'もう一度ログインするまでの日数', 'member.task-keep': '完了したタスクを残す年数', 'member.feature': '使う機能を変更', 'member.gather': '本人のデータを集める', 'member.forget': '本人のデータを削除', 'member.uninvite': '招待を取り消し', 'member.reserve': '異動を予約', 'member.unreserve': '異動の予約を取り消し', 'member.move': '予約した異動', 'member.expire': '期間が終わった権限を外す', 'member.handover': '担当を引き継ぎ', 'member.review': '権限を見直し',
     'privacy.create': '限定プロジェクトを作成', 'privacy.restrict': '限定に変更', 'privacy.release': '限定をやめる', 'privacy.people': '見られる人を変更', 'department.create': '部署を作成', 'department.rename': '部署の名前を変更', 'department.parent': '部署の並べ方を変更', 'department.role': '部署での権限を変更', 'department.archive': '部署をしまう', 'department.restore': '部署を戻す', 'privacy.relocate': '別の場所へ移す',
     'company.request': '上限を増やす申し込み', 'company.brand': '企業のロゴと色を変更', 'company.withdraw': '申し込みを取り下げ',
     'guest.invite': '社外の人を招待', 'guest.uninvite': '社外の人の招待を取り消し', 'guest.until': '社外の人の期間を変更', 'guest.role': '社外の人の権限を変更', 'guest.end': '社外の人の利用を終了',
     'support.allow': '運営者に見せる', 'support.end': '運営者に見せるのをやめる', 'support.open': '運営者が開いた',
     'audit.purge': '1年より古い記録を整理'
   });
+  const LOGGED = /^(member|department|privacy|guest|support)\./;
   let session = null;
   const ready = Promise.resolve(root.WorkBoardSession?.ready).then(value => { session = value || {}; });
   const active = () => Boolean(session?.account);
@@ -37,8 +39,8 @@
   async function entry(action, target, detail = '', room = '') {
     await ready;
     if (!active()) return {};
-    const { ref, push, serverTimestamp } = session.sdk.database, path = `roomsV2/${room || await board()}/audit`;
-    return { [`${path}/${push(ref(session.db, path)).key}`]: { at: serverTimestamp(), uid: session.uid, name: session.user, action, target: short(target, 120), ...(detail ? { detail: short(detail, 80) } : {}) } };
+    const { ref, push, serverTimestamp } = session.sdk.database, home = `roomsV2/${room || await board()}`, id = push(ref(session.db, `${home}/audit`)).key;
+    return { ...(LOGGED.test(action) ? { [`${home}/auditLast`]: id } : {}), [`${home}/audit/${id}`]: { at: serverTimestamp(), uid: session.uid, name: session.user, action, target: short(target, 120), ...(detail ? { detail: short(detail, 80) } : {}) } };
   }
   async function record(action, target, detail) {
     const changes = await entry(action, target, detail);

@@ -5,6 +5,7 @@
   'use strict';
   if (root.WorkBoardOriginNews) return;
   const NEWS = Object.freeze([
+    { no: 816, day: '2026-12-30', all: [], admin: ['メンバー、部署、安全の設定の変更は、必ず「操作の記録」に残るようになりました。記録を残さずに変えることはできません。'] },
     { no: 815, day: '2026-12-30', all: ['取引先など社外の人と、部署や限定プロジェクトを一緒に使えるようになりました。招くのは企業の管理者です。', '「ボードを閉じていても受け取る」を入れた端末に、確認リマインダーも届きます。'],
       admin: ['社外の人は「部署と権限」から招きます。使える場所と最後の日を決めます。', '困ったときは、アカウントの「メンバー」にある「運営者に見てもらう」で、決めた時間だけ画面を見せられます。'] },
     { no: 814, day: '2026-12-30', all: ['レポートに「週報」ができました。その週に終わったこと、遅れていること、次の週の予定が、部署ごとに読めます。', 'レポートの「印刷・PDF」が、会議で配れる形になりました。先月との比較とグラフが入ります。'],
@@ -37,11 +38,13 @@
       const { ref, onValue } = session.sdk.database;
       onValue(ref(session.db, path()), item => { seen = Number(item.val()) || 0; render(); }, error => console.warn('読んだお知らせの記録を読めませんでした', error));
     });
-    const lines = list => `<ul class="news-list">${list.map(text => `<li>${esc(text)}</li>`).join('')}</ul>`;
+    const lines = list => !list.length ? '' : `<ul class="news-list">${list.map(text => `<li>${esc(text)}</li>`).join('')}</ul>`;
     const entry = item => `${lines(item.all)}${admin() && item.admin.length ? `<p class="news-for">企業の管理者へ</p>${lines(item.admin)}` : ''}`;
+    // 企業の管理者だけに関わる版は、ほかの人には知らせない。
+    const mine = () => NEWS.filter(item => item.all.length || admin() && item.admin.length);
     // 何版もたまっていても、「今日」に出すのは最新の1つだけにする。
     function banner() {
-      const fresh = seen === null || busy ? [] : unread(NEWS, seen, session.since);
+      const fresh = seen === null || busy ? [] : unread(mine(), seen, session.since);
       return !fresh.length ? '' : `<section class="news-banner" aria-labelledby="newsTitle"><h2 id="newsTitle">Matoriaが新しくなりました</h2>${entry(fresh[0])}<div class="news-actions"><button type="button" class="primary-button" data-action="news-seen">確認しました</button>${fresh.length > 1 ? '<button type="button" class="secondary-button" data-action="news-open">これまでの変更も見る</button>' : ''}</div></section>`;
     }
     async function keep() {
@@ -54,7 +57,7 @@
     function open() {
       const back = mount.activeElement, dialog = document.createElement('dialog');
       dialog.className = 'status-ask news-dialog'; dialog.setAttribute('aria-labelledby', 'newsDialogTitle');
-      dialog.innerHTML = `<form method="dialog"><h2 id="newsDialogTitle">変わったこと</h2>${NEWS.map(item => `<h3>${item.day.replaceAll('-', '/')}</h3>${entry(item)}`).join('')}<footer><button type="submit" class="primary-button">閉じる</button></footer></form>`;
+      dialog.innerHTML = `<form method="dialog"><h2 id="newsDialogTitle">変わったこと</h2>${mine().map(item => `<h3>${item.day.replaceAll('-', '/')}</h3>${entry(item)}`).join('')}<footer><button type="submit" class="primary-button">閉じる</button></footer></form>`;
       mount.appendChild(dialog);
       dialog.addEventListener('close', () => { dialog.remove(); (back?.isConnected ? back : mount.querySelector('#workspace h1'))?.focus?.({ preventScroll: true }); });
       dialog.showModal(); dialog.scrollTop = 0;

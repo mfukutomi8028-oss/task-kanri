@@ -1,11 +1,12 @@
 // firebase-rules.json の許可と拒否を、Auth / Database Emulator と合成アカウントで確認する。
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
+import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously, linkWithCredential, OAuthProvider, signInWithCredential, signOut } from 'firebase/auth';
 import {
   getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, runTransaction, serverTimestamp, increment
 } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
+import { withLog } from './logged-writes.mjs';
 
 const PROJECT = 'demo-task-kanri';
 if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
@@ -17,10 +18,11 @@ async function connect(name) {
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
   if (name === '匿名') await signInAnonymously(auth);
   else if (name !== '未ログイン') await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
+  const write = changes => { const all = withLog(changes, { uid: auth.currentUser?.uid || 'nobody', name, at: serverTimestamp() }); return Object.keys(all).length === 1 ? set(ref(db, Object.keys(all)[0]), Object.values(all)[0]) : update(ref(db), all); };
   return {
     uid: auth.currentUser?.uid || 'nobody',
-    get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value),
-    update: changes => update(ref(db), changes),
+    get: child => get(ref(db, child)), set: (child, value) => write({ [child]: value }),
+    update: write,
     transact: (child, change) => new Promise(resolve => onValue(ref(db, child), resolve, { onlyOnce: true }))
       .then(() => runTransaction(ref(db, child), change)).then(result => assert.ok(result.committed))
   };
@@ -49,6 +51,17 @@ try {
     await deny(`${label} 共有の書込`, () => user.set(`${B1}/shared/meta/roomName`, 'x'));
     await deny(`${label} 自分の個人データの作成`, () => user.set(`${B1}/personal/${user.uid}/todos/x`, { revision: 1 }));
     await deny(`${label} 旧保存場所の読取`, () => user.get(OLD));
+  }
+  // 会社のMicrosoftアカウントでのログインは、結び付けた本人と同じ権限になる。ほかの方法でのログインは受け付けない。
+  for (const [provider, check] of [['microsoft.com', allow], ['google.com', deny]]) {
+    const app = initializeApp({ apiKey: 'demo', projectId: PROJECT, databaseURL: `http://127.0.0.1:9000/?ns=${PROJECT}` }, `rules-${provider}`), auth = getAuth(app), db = getDatabase(app);
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectDatabaseEmulator(db, '127.0.0.1', 9000);
+    const credential = () => new OAuthProvider(provider).credential({ idToken: JSON.stringify({ sub: `${provider}-編集`, email: emailOf('編集') }) });
+    await linkWithCredential((await signInWithEmailAndPassword(auth, emailOf('編集'), PASSWORD)).user, credential()).catch(error => { if (error.code !== 'auth/provider-already-linked') throw error; });
+    await signOut(auth); await signInWithCredential(auth, credential());
+    assert.equal((await auth.currentUser.getIdTokenResult()).signInProvider, provider);
+    await check(`${provider} でログインした本人の読取`, () => get(ref(db, `${B1}/shared`)));
+    await check(`${provider} でログインした本人の書込`, () => set(ref(db, `${B1}/personal/${auth.currentUser.uid}/todos/ms`), { title: '合成', revision: 1 }));
   }
   for (const user of [admin, editor, viewer]) {
     await allow('共有の読取', () => user.get(`${B1}/shared`));

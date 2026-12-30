@@ -79,6 +79,20 @@
   cursor: pointer;
 }
 .board-session-primary:hover { background: #1b4d74; }
+.board-session-secondary {
+  width: 100%;
+  min-height: 48px;
+  margin: 0 0 8px;
+  padding: 8px 16px;
+  border: 1px solid #7a8896;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.board-session-secondary:hover { background: #e9f0f6; }
 .board-session-link {
   min-height: 44px;
   padding: 4px 0;
@@ -91,6 +105,8 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
+/* 下に並ぶリンクどうしが、1つの文に見えないようにする。 */
+.board-session-panel > .board-session-link { margin-right: 20px; }
 .board-session-boards { margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); list-style: none; }
 .board-session-board {
   display: block;

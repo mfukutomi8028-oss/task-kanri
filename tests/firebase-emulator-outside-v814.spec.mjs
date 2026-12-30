@@ -44,6 +44,8 @@ test.beforeEach(async () => {
   await putDb(sharedPath(DEPT), { meta: { ...meta, roomName: '共同作業' }, tasks: { both: task('一緒に進める仕事') } });
 });
 
+// 欄が描き直されている途中なら、新しい欄でやり直す。
+const show = panel => expect(() => panel.scrollIntoViewIfNeeded({ timeout: 1000 })).toPass();
 for (const width of [1366, 390]) test(`${width}px：社外の人は招かれた部署だけを使え、利用を終えると開けなくなる`, async ({ browser }) => {
   test.setTimeout(75_000);
   const boss = await open(browser, '社長', { width });
@@ -55,9 +57,9 @@ for (const width of [1366, 390]) test(`${width}px：社外の人は招かれた�
   await panel.getByLabel('名前（12文字まで）').fill('社長'); await panel.getByLabel('使う場所').selectOption({ label: '共同作業' }); await panel.getByLabel('権限').selectOption('editor');
   await panel.getByRole('button', { name: '招待リンクを作る' }).click();
   await expect(panel.getByRole('alert')).toContainText('同じ名前の人');
-  await panel.getByLabel('名前（12文字まで）').fill('取引先'); await panel.scrollIntoViewIfNeeded(); await shot(boss, `v814-guest-form-${width}`); await fits(boss);
+  await panel.getByLabel('名前（12文字まで）').fill('取引先'); await show(panel); await shot(boss, `v814-guest-form-${width}`); await fits(boss);
   await panel.getByRole('button', { name: '招待リンクを作る' }).click();
-  await expect(panel).toContainText('招待中'); await expect(panel).toContainText('上限に達しています'); await panel.scrollIntoViewIfNeeded(); await shot(boss, `v814-guest-waiting-${width}`);
+  await expect(panel).toContainText('招待中'); await expect(panel).toContainText('上限に達しています'); await show(panel); await shot(boss, `v814-guest-waiting-${width}`);
   const [token] = Object.keys(await readDb(`roomsV2/${ROOM}/access/guestInvites`));
 
   const guest = await open(browser, '取引先', { width, path: `/?room=${ROOM}#guest=${token}`, board: false });
@@ -81,7 +83,7 @@ for (const width of [1366, 390]) test(`${width}px：社外の人は招かれた�
   await panel.getByRole('button', { name: '保存' }).click();
   await expect.poll(async () => (await readDb(`roomsV2/${ROOM}/access/guests/${uidOf('取引先')}/until`)) - Date.now()).toBeLessThan(12 * 86400000);
   await settled(guest); await expect(guest.getByText('この場所を使えるのは')).toBeVisible();
-  await panel.scrollIntoViewIfNeeded(); await shot(boss, `v814-guest-list-${width}`); await fits(boss);
+  await show(panel); await shot(boss, `v814-guest-list-${width}`); await fits(boss);
   // 期間が過ぎた人には、理由を見せる。
   const until = await readDb(`roomsV2/${ROOM}/access/guests/${uidOf('取引先')}/until`);
   await putDb(`roomsV2/${ROOM}/access/guests/${uidOf('取引先')}/until`, Date.now() - 1000);

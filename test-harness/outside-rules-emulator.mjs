@@ -4,6 +4,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import { getDatabase, connectDatabaseEmulator, ref, get, set, update, serverTimestamp } from 'firebase/database';
 import { PASSWORD, createAccount, database, emailOf, prepareBoard, uidOf } from '../tests/helpers/board-login.mjs';
+import { withLog } from './logged-writes.mjs';
 
 const PROJECT = 'demo-task-kanri';
 if (process.env.FIREBASE_DATABASE_EMULATOR_HOST !== '127.0.0.1:9000') throw new Error('Database emulator required');
@@ -16,7 +17,8 @@ async function connect(name) {
   connectDatabaseEmulator(db, '127.0.0.1', 9000);
   await signInWithEmailAndPassword(auth, emailOf(name), PASSWORD);
   const login = Number((await auth.currentUser.getIdTokenResult()).claims.auth_time);
-  return { login, uid: auth.currentUser.uid, get: child => get(ref(db, child)), set: (child, value) => set(ref(db, child), value), update: changes => update(ref(db), changes) };
+  const write = changes => { const all = withLog(changes, { uid: auth.currentUser?.uid || 'nobody', name, at: serverTimestamp() }); return Object.keys(all).length === 1 ? set(ref(db, Object.keys(all)[0]), Object.values(all)[0]) : update(ref(db), all); };
+  return { login, uid: auth.currentUser.uid, get: child => get(ref(db, child)), set: (child, value) => write({ [child]: value }), update: write, raw: changes => update(ref(db), changes) };
 }
 const allow = async (label, work) => { checks += 1; await assert.doesNotReject(work, `許可されるはず: ${label}`); };
 const deny = async (label, work) => { checks += 1; await assert.rejects(work, /permission/i, `拒否されるはず: ${label}`); };
@@ -113,6 +115,22 @@ try {
   await allow('その部署の操作の記録に残す', () => site.set(`roomsV2/${D}/audit/s${Date.now()}`, entry('運営者'))); await deny('ほかの人を名乗る記録', () => site.set(`roomsV2/${D}/audit/t${Date.now()}`, entry('社長')));
   await put(`siteSupport/${D}/until`, Date.now() - 1000); await deny('時間を過ぎた読取', () => site.get(`roomsV2/${D}/shared`));
   await allow('許可を出し直す', () => support(boss, D)); await allow('全体の管理者が終える', () => site.set(`siteSupport/${D}`, null)); await deny('終えた後の読取', () => site.get(`roomsV2/${D}/shared`));
+
+  // 権限と安全の設定は、同じ更新で操作の記録を足さないと変えられない。ここは記録を自動で足さない書き方で確かめる。
+  let serial = 0;
+  const logged = (user, change, { place = C, name = '社長', action = 'member.role', id = `raw${Date.now()}${String(serial += 1).padStart(4, '0')}`, pointed = id, at = stamp } = {}) =>
+    user.raw({ ...change, [`roomsV2/${place}/audit/${id}`]: { at, uid: user.uid, name, action, target: '検査' }, [`roomsV2/${place}/auditLast`]: pointed }).then(() => id);
+  const role = value => ({ [`${A}/members/${staff.uid}/role`]: value });
+  const settings = [role('viewer'), { [`${A}/members/${staff.uid}`]: null }, { [`${A}/exportFrom`]: 'admin' }, { [`${A}/loginDays`]: 30 }, { [`${A}/guard/phone`]: true }, { [`${A}/off/approvals`]: true }, { [`${A}/taskKeep`]: 3 }, { [`${A}/departments/${D}/name`]: '総務' }, { [`siteSupport/${D}`]: { company: C, name: '合成', until: Date.now() + HOUR, by: '社長', uid: boss.uid, at: stamp } }, { [`roomsV2/${D}/access/members/${staff.uid}/role`]: 'viewer' }];
+  for (const change of settings) await deny(`記録の無い変更 ${Object.keys(change)[0].split('/').slice(2, 4)}`, () => boss.raw(change));
+  await deny('番号の無い記録での変更', () => boss.raw({ ...role('viewer'), [`roomsV2/${C}/audit/raw-no-pointer-0001`]: { at: stamp, uid: boss.uid, name: '社長', action: 'member.role', target: '検査' } }));
+  await deny('関係のない操作としての記録', () => logged(boss, role('viewer'), { action: 'delete.task' })); await deny('ほかの人を名乗る記録', () => logged(boss, role('viewer'), { name: '社員' }));
+  await deny('ほかの場所への記録', () => logged(boss, role('viewer'), { place: D }));
+  let last; await allow('記録と同時の変更', async () => { last = await logged(boss, role('viewer')); });
+  await deny('前の記録の使い回し', () => boss.raw({ ...role('editor'), [`roomsV2/${C}/auditLast`]: last })); await deny('前の記録を指す変更', () => logged(boss, role('editor'), { pointed: last }));
+  await deny('番号だけを消す', () => boss.raw({ [`roomsV2/${C}/auditLast`]: null }));
+  await put(`roomsV2/${D}/auditLast`, null);
+  await allow('部署の権限の変更を、企業の記録に残す', () => logged(boss, { [`roomsV2/${D}/access/members/${staff.uid}/role`]: 'viewer' }));
 
   console.log(`社外の人と代理確認の許可と拒否: ${checks}項目すべて想定どおり`);
   process.exit(0);

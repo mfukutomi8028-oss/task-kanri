@@ -40,7 +40,7 @@
           el('section', {}, el('h3', {}, 'メンバー'), usage, growth, list, roleTable(),
             el('button', { type: 'button', class: 'ghost-button', onclick: () => void copy(boardLink) }, 'このボードのリンクをコピー')),
           inviteSection(), requireSection(), root.WorkBoardPolicy.section((changes, done, audit) => saveWith(async () => changes, done, audit)), keepSection(), root.WorkBoardPersonData.section(() => members), supportSection(), message) : null,
-    session.outside === 'support' ? null : secondSection(), root.WorkBoardLogins?.section(), idleSection(),
+    session.outside === 'support' ? null : secondSection(), session.outside === 'support' ? null : companyLoginSection(), root.WorkBoardLogins?.section(), idleSection(),
     el('div', { class: 'dialog-actions account-actions' },
       session.outside ? null : el('button', { type: 'button', class: 'ghost-button', onclick: () => { dialog.close(); root.WorkBoardInquiry.open(); } }, '問い合わせ'),
       session.siteAdmin ? el('a', { class: 'ghost-button', href: 'admin.html' }, '管理者ボード') : null,
@@ -48,6 +48,29 @@
         ? el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.chooseBoard) }, 'ボードを切り替える') : null,
       el('button', { type: 'button', class: 'ghost-button', onclick: () => leaveWith(board.signOut) }, 'ログアウト')));
   document.body.append(dialog);
+
+  // 会社のMicrosoftアカウントと、いまのアカウントを結び付ける。ログインの方法が増えるだけで、中身や権限は変わらない。
+  function companyLoginSection() {
+    const { company } = session;
+    if (!company.enabled) return null;
+    const title = el('summary', {}), body = el('div', {}), result = el('p', { class: 'account-part-status', role: 'status' });
+    const box = el('details', { class: 'account-roles', id: 'accountCompanyLogin' }, title, body, result);
+    function draw(text = '', error = false) {
+      const linked = company.linked(), only = linked && !company.hasPassword();
+      title.textContent = `会社のMicrosoftアカウント（${linked ? '使用中' : '未設定'}）`;
+      result.textContent = text; result.classList.toggle('is-error', error);
+      const act = el('button', { type: 'button', class: 'ghost-button', disabled: only, onclick: async () => {
+        if (linked && !root.confirm('Microsoftアカウントでのログインをやめますか？\nこれからは、メールアドレスとパスワードでログインします。')) return;
+        act.disabled = true;
+        try { await (linked ? company.unlink() : company.link()); draw(linked ? 'やめました。' : '設定しました。次のログインから、どちらでも使えます。'); }
+        catch (failure) { console.warn('Microsoftアカウントの設定を変えられませんでした', failure); draw(company.messageOf(failure), true); }
+      } }, linked ? 'Microsoftアカウントでのログインをやめる' : 'Microsoftアカウントを使う');
+      body.replaceChildren(el('p', { class: 'account-note' }, only ? 'いまはこの方法だけでログインしています。やめるときは、先にログイン画面の「パスワードを設定・再設定する」でパスワードを決めてください。'
+        : linked ? `${linked.email || 'Microsoftアカウント'} でもログインできます。` : '会社で使っているMicrosoftアカウントでも、ログインできるようにします。いまの内容や権限は変わりません。'), act);
+    }
+    draw();
+    return box;
+  }
 
   // 自分の2段階認証。
   function secondSection() {

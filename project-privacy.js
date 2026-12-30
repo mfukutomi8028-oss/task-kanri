@@ -114,7 +114,8 @@
       const { people, names } = await chosen(uids);
       id = await open(people);
       // 権限は書き込む前の状態で判定されるため、見られる人を先に加える。中身はまだ無い。
-      await write({ ...invite(id, people), [`${base(id)}/shared/meta`]: core.firstMeta(bundle.shared.meta, { name: bundle.shared.projects[projectId].name, users: people.map(person => person.name), statuses }) });
+      await write({ ...invite(id, people), [`${base(id)}/shared/meta`]: core.firstMeta(bundle.shared.meta, { name: bundle.shared.projects[projectId].name, users: people.map(person => person.name), statuses }),
+        ...await audited('privacy.people', projectId, `${people.length}人`) });
       const result = await move(session.roomId, id, projectId, bundle, {}, names, await audited('privacy.restrict', projectId));
       if (!result.ok) await withdraw(id, people);
       return { ...result, id };

@@ -17,6 +17,8 @@ window.firebaseConfig = {
 // Keep false; enable only together with WORKBOARD_MESSAGING_RECORD_LINKS_ENABLED
 // on the Edge function, after review findings I1-I3 are resolved.
 window.WORK_BOARD_MESSAGING = Object.freeze({ enabled: true, endpoint: 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-messaging', attachmentsEnabled: true, recordLinksEnabled: false, region: 'us-east-1' });
+// 会社のMicrosoftアカウントでのログイン（board-company-login.js）。Firebase の Authentication で「Microsoft」を有効にしてから true にする。
+window.WORK_BOARD_SIGN_IN = Object.freeze({ microsoft: false });
 // タスクと文書への添付。メッセージと同じ保管場所と上限を使い、入口だけを分けている。
 window.WORK_BOARD_FILES = Object.freeze({ enabled: true, endpoint: 'https://aocorhluftiqcygqxdeu.supabase.co/functions/v1/workboard-files', region: 'us-east-1' });
 // 閉じていても届くお知らせ。鍵はサーバーが作って持ち、公開の側だけを画面へ渡す。

@@ -68,7 +68,7 @@ for (const width of [1366, 390]) test(`${width}px：控えを保存し、新し�
   const path = await save(page), text = fs.readFileSync(path, 'utf8');
   expect(text).not.toContain(PRIVATE);
   await expect(section).toContainText('（管理さん・タスク4件）');
-  const before = await readDb(BOARD), rest = value => ({ ...value, access: { ...value.access, departments: null, departmentSlots: null }, audit: null });
+  const before = await readDb(BOARD), rest = value => ({ ...value, access: { ...value.access, departments: null, departmentSlots: null }, audit: null, auditLast: null });
   await section.getByRole('button', { name: '控えから新しい部署を作る' }).click();
   const dialog = page.locator('#originBackupDialog');
   await dialog.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(text.replace('大きな仕事', '別の仕事')) });
@@ -88,7 +88,7 @@ for (const width of [1366, 390]) test(`${width}px：控えを保存し、新し�
   expect([made.worklogs, made.workTotals, made.documents, made.meetings, made.ledger]).toEqual([before.worklogs, before.workTotals, before.documents, before.meetings, before.ledger]);
   expect([made.projectTemplates.body, made.views['view-synthetic-1'].name, made.shared.meta.roomName]).toEqual([before.projectTemplates.body, '自分の確認待ち', '合成の部署（復元）']);
   expect(Object.keys(made.access.members)).toEqual([uidOf('管理')]);
-  expect([made.access.moving, made.shared.backup, made.personal, made.audit]).toEqual([undefined, undefined, undefined, undefined]);
+  expect([made.access.moving, made.shared.backup, made.personal, made.audit, made.auditLast]).toEqual([undefined, undefined, undefined, undefined, undefined]);
   await dialog.locator('a.primary-button').click();
   await page.waitForFunction(room => window.WorkBoardPaletteBridge?.readSnapshot().roomId === room && window.WorkBoardPaletteBridge.readSnapshot().tasks.length === 4, id, { timeout: 30_000 });
 });
