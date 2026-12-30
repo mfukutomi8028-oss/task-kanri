@@ -1,5 +1,7 @@
 # 業務管理ボード：Firebaseバックアップ／復元手順（2026-11-06）
 
+> **2026-12-30（Ver.825）から、毎日の自動の控えが動いている**（Supabaseの非公開バケット `workboard-backups-v1`、直近7日と日曜の5回分）。全体を戻すときは、日付のフォルダーを取り出し、`node security/restore-backup.mjs <フォルダー> <書き出すファイル.json>` で1つのJSONにしてから、下の「復旧時に必要なこと」に従う。以下は、自動の控えが使えないときに手で取る手順。
+
 ## この文書の位置づけ
 
 運用環境は GitHub Pages の公開サイトと Firebase Realtime Database のデータ保存を使用する。**GitHubのソース履歴だけではFirebaseの業務データを復元できない。** この文書はバックアップ取得前の確認と、データを外部に漏らさないための手順を示す。ここに記しただけではバックアップは取得されない。
@@ -26,7 +28,7 @@
 ### 仮の世代管理案
 
 - 日次7世代、週次4世代、月次3世代を目安にする。実際の世代数は容量・重要度・運用担当者と決める。
-- 月1回以上の読み取りと復号検証、四半期ごとの隔離環境での復元演習を推奨する。これは提案値であり、現時点で自動実行されない。
+- 月1回以上の読み取りと復号検証、四半期ごとの隔離環境での復元演習を推奨する。これは手で取る分の提案値。自動の分は上の枠のとおり。
 - エクスポートが大きい場合や毎日自動化が必要になった場合は、Firebaseの**Blazeプランの自動バックアップ（Cloud Storage）**を検討する。ストレージ料金と保存期限に注意する。
 
 ## 復旧時に必要なこと
@@ -41,6 +43,5 @@
 - Freeでも非公開リポジトリは作成可能。ただし、公開`task-kanri`に業務バックアップは置かない。
 - Actions成果物には無料枠（500MB）と保持期間（既定90日）があり、単独の長期バックアップ先にしない。
 - Git履歴は差分が残り続けるため、大容量の定期JSONダンプをリポジトリへコミットし続けない。
-- **現段階では実際のバックアップ、クラウド側のアクセス設定変更、自動定期実行、暗号化鍵の作成・設置は行っていない。**
 
 参考（公式）：[Firebase JSONのエクスポート](https://firebase.google.com/docs/database/manage-data-console)、[Firebase自動バックアップ](https://firebase.google.com/docs/database/backups)、[GitHub Free](https://docs.github.com/en/get-started/learning-about-github/githubs-plans)、[GitHub Actions上限](https://docs.github.com/en/actions/reference/limits)。

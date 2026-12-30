@@ -23,7 +23,7 @@
 .meeting-line>button{align-self:center;margin-top:20px}
 @media(max-width:770px){.meeting-line{grid-template-columns:minmax(0,1fr) auto;padding-bottom:12px;border-bottom:1px solid var(--line-soft)}.meeting-line>label{grid-column:1/-1}.meeting-line>button{margin-top:0}}`;
 
-  function create({ mount, esc, icon, notify, dateLabel, dateControl, getData, getSnapshot, dispatch, openView, refresh, sideChanged, isActive }) {
+  function create({ mount, esc, icon, notify, dateLabel, dateControl, getData, getSnapshot, dispatch, drafts, openView, refresh, sideChanged, isActive }) {
     let opened = '', form = null, words = '', limit = STEP;
     const work = parts.runner(notify), available = () => office.uses('meetings'), can = () => office.canWrite(office.here()), today = () => office.today();
     store.subscribe(() => { sideChanged(); if (isActive() && !form) refresh(); });
@@ -94,12 +94,14 @@ ${past?.items.length ? `<section class="project-panel meeting-body"><h2>前の�
     const explain = result => result.error === 'unlinked' ? 'タスクは作りましたが、会議の記録と結び付けられませんでした。タスクの画面で確かめてください。' : result.error === 'part' ? `${result.failed}件はタスクにできませんでした。もう一度お試しください。` : '';
     async function action(element) {
       const { action: name, id, value } = element.dataset, meeting = find(opened);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'meetings-open' && form) return openView('meetings');
       if (name === 'meetings-open' || name === 'meetings-back') { opened = ''; form = null; work.error = ''; limit = STEP; return openView('meetings'); }
       if (name === 'meetings-show') { opened = id; form = null; work.error = ''; openView('meetings'); return root.scrollTo({ top: 0, behavior: 'instant' }); }
       if (name === 'meetings-more') { limit += STEP; return refresh(); }
-      if (name === 'meetings-new' || name === 'meetings-next') { form = { title: name === 'meetings-next' ? meeting.title : '', people: name === 'meetings-next' ? meeting.people || '' : '', day: today(), agenda: '', decisions: '', homework: [blank()] }; work.error = ''; refresh(); return focus('#meetingTitle'); }
-      if (name === 'meetings-edit') { form = { ...meeting, base: meeting, homework: core.homework(meeting) }; work.error = ''; refresh(); return focus('#meetingTitle'); }
-      if (name === 'meetings-cancel') { form = null; work.error = ''; return refresh(); }
+      if (name === 'meetings-new' || name === 'meetings-next') { form = { title: name === 'meetings-next' ? meeting.title : '', people: name === 'meetings-next' ? meeting.people || '' : '', day: today(), agenda: '', decisions: '', homework: [blank()] }; if (name === 'meetings-new') resume(); work.error = ''; refresh(); return focus('#meetingTitle'); }
+      if (name === 'meetings-edit') { form = { ...meeting, base: meeting, homework: core.homework(meeting) }; resume(); work.error = ''; refresh(); return focus('#meetingTitle'); }
+      if (name === 'meetings-cancel') { forget(); form = null; work.error = ''; return refresh(); }
       if (name === 'meetings-line') { form.homework = [...form.homework, blank()]; refresh(); return focus(`[data-homework="${form.homework.at(-1).id}"] [name="text"]`); }
       if (name === 'meetings-line-remove') { form.homework = form.homework.filter(item => item.id !== id); refresh(); return focus('[data-action="meetings-line"]'); }
       if (name === 'meetings-print') return print(meeting);
@@ -107,11 +109,19 @@ ${past?.items.length ? `<section class="project-panel meeting-body"><h2>前の�
       if (name === 'meetings-task' || name === 'meetings-tasks') { const target = find(value), items = core.homework(target).filter(item => id ? item.id === id : !item.task && !item.done); await work.run(() => toTasks(target, items), items.length > 1 ? `${items.length}件のタスクを作りました` : 'タスクを作りました', explain); return refresh(); }
       if (name === 'meetings-remove') { if (root.confirm(`「${meeting.title}」（${dateLabel(meeting.day)}）を削除しますか？\n元に戻せません。作ったタスクは残ります。`) && await work.run(() => store.removeMeeting(meeting), '会議の記録を削除しました')) opened = ''; return refresh(); }
     }
+    // 長い記録を失わないよう、書きかけをこの端末に残す。画面が閉じた後に同じ記録を開くと、続きから始まる。
+    const forget = () => drafts.clear('meeting', form?.id);
+    function resume() {
+      const draft = drafts.read('meeting', form.id);
+      if (!draft?.form) return;
+      form = { ...form, ...draft.form }; notify('前回の書きかけの続きを開きました。いらないときは「やめる」を押してください。');
+    }
     // 入力の途中を form に写す。日付の部品は、値が決まったときに change を出す。
     function keep(box) {
       const values = Object.fromEntries(new FormData(box));
       form = { ...form, title: values.title, day: values.day, people: values.people, agenda: values.agenda, decisions: values.decisions,
         homework: form.homework.map(item => { const line = box.querySelector(`[data-homework="${item.id}"]`); return line ? { ...item, text: line.querySelector('[name="text"]').value, who: line.querySelector('[name="who"]').value, due: line.querySelector(`[name="due-${item.id}"]`).value } : item; }) };
+      drafts.write('meeting', form.id, { form });
     }
     for (const type of ['input', 'change']) mount.addEventListener(type, event => {
       const box = event.target.closest?.('[data-meetings-form]');
@@ -128,7 +138,7 @@ ${past?.items.length ? `<section class="project-panel meeting-body"><h2>前の�
       if (!work.error) {
         const done = await work.run(() => store.saveMeeting(form.base || null, { title: text('title'), day: form.day, people: text('people'), agenda: text('agenda'), decisions: text('decisions'), homework: JSON.stringify(homework) }), '会議の記録を保存しました',
           result => result.error === 'refused' ? 'ほかの人が先に直したか、権限がないため保存できませんでした。書いた内容をコピーしてから、「やめる」で開き直してください。' : '');
-        if (done) { opened = done.id; form = null; }
+        if (done) { forget(); opened = done.id; form = null; }
       }
       refresh();
     }, true);

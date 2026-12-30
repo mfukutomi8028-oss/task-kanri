@@ -170,11 +170,11 @@ ${bars.length ? `<div class="cal-top"><span>終日</span>${bars.map(entry => lin
 ${days.map(day => `<div class="cal-day ${tone(day)} ${tone(day) ? 'is-off' : ''}" data-cal-day="${day}">${day === today() ? `<i class="cal-now" style="top:${nowTop()}px"></i>` : ''}${core.dayColumns(day, timed).map(eventMarkup).join('')}</div>`).join('')}</div></div></div>`;
     }
     const nowTop = () => { const at = new Date(); return (at.getHours() * 60 + at.getMinutes()) * HOUR / 60; };
-    // 描き直しても、見ていた時刻を保つ。初めて開いたときは、今日ならいまの時刻の少し前、ほかの日は8時に合わせる。
+    // 描き直しても、見ていた時刻を保つ。初めて開いたときは、今日ならいまの時刻の少し前、ほかの日は8時に合わせる。週の表示では、夕方に開いても日中の予定が隠れないよう、8時より後ろにはしない。
     function afterRender() {
       const box = mount.querySelector('[data-cal-scroll]');
       if (!box) return;
-      if (scrollTop === null) scrollTop = scrollKey.includes(today()) ? Math.max(0, nowTop() - HOUR * 2) : 8 * HOUR;
+      if (scrollTop === null) scrollTop = !scrollKey.includes(today()) ? 8 * HOUR : scrollKey.includes(',') ? Math.min(8 * HOUR, Math.max(0, nowTop() - HOUR * 2)) : Math.max(0, nowTop() - HOUR * 2);
       box.scrollTop = scrollTop;
       box.closest('.cal-grid').style.setProperty('--bar', `${box.offsetWidth - box.clientWidth}px`);
       box.addEventListener('scroll', () => { scrollTop = box.scrollTop; }, { passive: true });

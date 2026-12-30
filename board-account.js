@@ -388,8 +388,10 @@
     report('');
     const work = left ? `\n終わっていない担当の仕事が${left}件あります。停止した後でも、「利用を停止した人」から引き継げます。` : left === null ? '\n担当中の仕事の件数は、確かめられませんでした。' : '';
     if (!root.confirm(`${member.name}の利用を停止しますか？\nすべての部署からも外れます。本人の付箋やToDoは残り、「利用を停止した人」からいつでも再開できます。${work}`)) return;
+    // 再開するときに入れ直す部署が分かるよう、外す前に名前を控える。読めなくても停止は進める。
+    const places = await company.board().then(({ departments }) => departments.filter(item => item.members[uid]).map(item => item.name), error => { console.warn('入っている部署を確かめられませんでした', error); return []; });
     if (await saveWith(async () => ({ [`${path('members')}/${uid}`]: null, [`userBoards/${uid}/${session.roomId}`]: null, ...await company.follow(uid, null), ...await company.freeSeats([uid]) }),
-      `${member.name}の利用を停止しました。`, ['member.stop', member.name, root.WorkBoardPersonDataCore.stopDetail(uid)])) await showStopped();
+      `${member.name}の利用を停止しました。`, ['member.stop', member.name, root.WorkBoardPersonDataCore.stopDetail(uid, places)])) await showStopped();
   }
 
   // 利用を停止した人。だれを停止したかは、操作の記録とログインの記録から求める。
@@ -400,8 +402,8 @@
     stoppedSection.hidden = !found.length;
     stopped.replaceChildren(...found.map(stoppedRow));
   }
-  function stoppedRow({ uid, name, at }) {
-    const day = at ? `${new Date(at).toLocaleDateString('ja-JP')}に停止` : '停止した日の記録なし', note = el('small', {}, day), role = roleSelect('editor', `${name}を再開するときの権限`, INVITE_ROLES);
+  function stoppedRow({ uid, name, places, at }) {
+    const day = at ? `${new Date(at).toLocaleDateString('ja-JP')}に停止${places ? `・入っていた部署：${places}` : ''}` : '停止した日の記録なし', note = el('small', {}, day), role = roleSelect('editor', `${name}を再開するときの権限`, INVITE_ROLES);
     void workLeft(name).then(left => { note.textContent = left ? `${day}・担当のまま残っている仕事 ${left}件` : day; });
     return el('li', {}, el('div', {}, el('strong', {}, name), note), role, el('div', { class: 'account-row-actions' },
       el('button', { type: 'button', class: 'ghost-button', 'aria-label': `${name}の担当を引き継ぐ`, onclick: () => root.WorkBoardHandover.open({ uid, name, members }) }, '引き継ぐ'),

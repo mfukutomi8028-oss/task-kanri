@@ -67,6 +67,8 @@ ${value ? `<div class="booking-bar" style="--hour:${200 / (to - from)}%" aria-hi
     const find = id => store.resources().find(item => item.id === id);
     async function action(element) {
       const { action: name, id, value } = element.dataset, item = find(id);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'bookings-open' && (form || editing)) return openView('bookings');
       if (name === 'bookings-open') { day = today(); form = editing = null; work.error = ''; return openView('bookings'); }
       if (name === 'bookings-day') { day = value === '0' ? today() : addDays(day, Number(value)); form = null; return refresh(); }
       if (name === 'bookings-new') { editing = { title: '', note: '' }; form = null; work.error = ''; refresh(); return focus('#bookingResource'); }

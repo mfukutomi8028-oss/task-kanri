@@ -30,7 +30,7 @@
 .done-notice :is(select,button):focus-visible{outline:2px solid #fff;outline-offset:2px}
 .done-notice .done-close{width:44px;padding:0;border-color:transparent;font-size:18px}
 /* 記録や入力の窓を開いている間は、下の保存ボタンを隠さないよう上へ出す */
-#app:has(#overlay:not([hidden]))~.done-notice{top:14px;bottom:auto}
+#app.has-sheet .done-notice{top:14px;bottom:auto}
 @media(max-width:770px){.done-notice{bottom:calc(80px + env(safe-area-inset-bottom,0px));width:calc(100vw - 28px)}}`;
 
   function shiftDate(value, days) {
@@ -209,7 +209,7 @@ ${planMarkup()}
     const box = document.createElement('div');
     box.className = 'done-notice'; box.id = 'originDoneNotice'; box.hidden = true;
     box.setAttribute('role', 'status');
-    mount.appendChild(box);
+    mount.querySelector('#app').appendChild(box);
     const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (box.matches(':hover') || box.contains(mount.activeElement)) wait(); else hide(); }, NOTICE_TIME); };
     function hide() { clearTimeout(timer); box.hidden = true; box.replaceChildren(); notice = null; }
 

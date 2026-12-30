@@ -69,6 +69,8 @@ ${store.isAdmin() ? `<label>管理者のメモ（任意。企業の管理者だ�
     }
     async function action(element) {
       const { action: name, id, kind } = element.dataset, item = store.list().find(person => person.uid === id);
+      // 書きかけのまま別の画面へ行って戻ったときは、続きから書けるようにする。やめるときは「やめる」を押してもらう。
+      if (name === 'staff-open' && editing) return openView('people');
       if (name === 'staff-open') { editing = null; error = ''; return openView('people'); }
       if (name === 'staff-cancel') { const { uid, kind: was } = editing; editing = null; error = ''; refresh(); return back(uid, was); }
       if (name === 'staff-edit') {

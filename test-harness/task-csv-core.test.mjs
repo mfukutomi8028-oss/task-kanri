@@ -78,10 +78,17 @@ test('exports neutralised formulas and restores its own file unchanged', () => {
   const source = { title: '=HYPERLINK("x")', description: '-1行目\n"引用", 2', status: '確認待ち', priority: '高', category: '機器', assignee: '佐藤',
     requester: '総務', dueDate: '2026-12-31', dueTime: '17:00', tags: ['月次', '点検'], checklist: [{ text: '手順', done: true }, { text: '報告', done: false }],
     createdAt: new Date(2026, 11, 1, 8, 30).getTime(), completedAt: 0 };
-  const text = csv.exportTasks([source]);
+  const text = csv.exportTasks([{ ...source, id: 't1' }], [], { t1: { date: '2026-12-20' } });
   assert.ok(text.startsWith('\ufeff') && text.includes(`"'=HYPERLINK(""x"")"`));
   const [restored] = planOf(text).tasks;
   for (const key of Object.keys(source)) assert.deepEqual(restored[key], source[key], key);
+  assert.equal(restored.startDate, '2026-12-20');
+});
+
+test('年のない日付は、いまに近い年として読む', () => {
+  const at = new Date(2026, 11, 30).getTime(), read = text => csv.parseMoment(text, '', at)?.date;
+  assert.deepEqual(['1月20日', '1/20', '12/25', '11/5', '13/40', '2027/1/20'].map(read), ['2027-01-20', '2027-01-20', '2026-12-25', '2026-11-05', undefined, '2027-01-20']);
+  assert.equal(csv.parseMoment('1/20'), null);
 });
 
 // ---- 引っ越し ----

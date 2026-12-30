@@ -3017,8 +3017,10 @@ function getDefaultOpenStatus(projectId = '') {
 function normalizeStatus(value) {
   const raw = sanitizeStatus(value);
   if (!raw) return getDefaultOpenStatus();
-  const exact = getStatusList().find(status => normalizeText(status) === normalizeText(raw));
-  return exact || raw;
+  // 受信のたびに全タスクで呼ばれる。状態の一覧をその都度作ると件数の2乗の時間がかかるため、見つかった所で止める。
+  const key = normalizeText(raw), same = status => normalizeText(status) === key;
+  return getStatusList({ includeTaskOnly: false }).find(same)
+    || sanitizeStatus((state.tasks || []).find(task => same(sanitizeStatus(task.status)))?.status) || raw;
 }
 async function addStatus(rawName) {
   const name = sanitizeStatus(rawName);

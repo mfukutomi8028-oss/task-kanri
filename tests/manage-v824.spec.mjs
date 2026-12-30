@@ -23,7 +23,7 @@ for (const width of [1366, 390]) test(`${width}px：利用者の管理は自分�
   await expect(people.locator('.account-members').getByText('佐藤', { exact: true })).toBeVisible();
   await expect(people).not.toContainText('ログインのきまり', { useInnerText: true });
   await people.getByRole('button', { name: '佐藤の担当を引き継ぐ' }).locator('xpath=..').getByRole('button', { name: '利用を停止' }).click();
-  await expect(people.locator('.account-stopped')).toContainText(/佐藤.*停止・担当のまま残っている仕事 5件/);
+  await expect(people.locator('.account-stopped')).toContainText(/佐藤.*停止・入っていた部署：営業部・担当のまま残っている仕事 5件/);
   expect(await people.evaluate(box => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
   await people.getByRole('button', { name: 'きまりと安全' }).click();
   await expect(people.getByText('ログインのきまり', { exact: true })).toBeVisible();
